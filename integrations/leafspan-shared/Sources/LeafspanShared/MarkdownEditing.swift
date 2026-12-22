@@ -157,7 +157,7 @@ public enum MarkdownEditing {
             repeating: "`",
             count: max(3, inlineCodeDelimiter(for: selected).count)
         )
-        let closingLineBreak = selected.hasSuffix("\n") || selected.hasSuffix("\r")
+        let closingLineBreak = hasTrailingLineBreak(selected)
             ? ""
             : lineEnding
         let block = delimiter + lineEnding + selected + closingLineBreak + delimiter
@@ -233,20 +233,22 @@ public enum MarkdownEditing {
     ) -> MarkdownEditResult {
         let ns = text as NSString
         let lineRange = ns.lineRange(for: range)
-        let original = ns.substring(with: lineRange)
-        let hasTrailingNewline = original.hasSuffix("\n")
-        var lines = original.components(separatedBy: "\n")
-        if hasTrailingNewline { lines.removeLast() }
-
-        let firstLine = ns.substring(to: lineRange.location).reduce(into: 0) { count, character in
-            if character == "\n" { count += 1 }
-        }
+        let slices = splitLines(ns.substring(with: lineRange))
+        let firstCodeLine = lineIndexBefore(lineRange.location, in: ns)
         let codeLines = LeafspanMarkdownBlockClassifier.blockCodeLineFlags(in: text)
-        let contentLines = lines.enumerated().compactMap { offset, line -> String? in
-            let absoluteLine = firstLine + offset
-            guard !codeLines[absoluteLine],
-                  !line.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
-            return line
+
+        var contentScanCodeLine = firstCodeLine
+        let contentLines = slices.compactMap { slice -> String? in
+            defer {
+                if slice.ending.utf8.last == 0x0A { contentScanCodeLine += 1 }
+            }
+            let isCodeLine = codeLines.indices.contains(contentScanCodeLine)
+                && codeLines[contentScanCodeLine]
+            guard !isCodeLine,
+                  !slice.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                return nil
+            }
+            return slice.content
         }
         let hasExistingList = contentLines.contains { parseListLine($0) != nil }
         let removesExistingList = !contentLines.isEmpty && contentLines.allSatisfy { line in
@@ -263,44 +265,51 @@ public enum MarkdownEditing {
         }
 
         var orderedLevels: [OrderedListLevel] = []
-        let formattedLines = lines.enumerated().map { offset, line -> String in
-            let absoluteLine = firstLine + offset
-            if codeLines[absoluteLine] {
+        var formatCodeLine = firstCodeLine
+        let formattedLines = slices.map { slice -> String in
+            defer {
+                if slice.ending.utf8.last == 0x0A { formatCodeLine += 1 }
+            }
+            let line = slice.content
+            let isCodeLine = codeLines.indices.contains(formatCodeLine)
+                && codeLines[formatCodeLine]
+            if isCodeLine {
                 return formatCodeBlockListLine(
                     line,
                     kind: kind,
                     removesExistingList: removesExistingList,
                     hasExistingList: hasExistingList
-                )
+                ) + slice.ending
             }
-            if line.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && lines.count > 1 { return line }
+            if line.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && slices.count > 1 {
+                return line + slice.ending
+            }
 
             let parsed = parseListLine(line)
             let indentation = parsed?.indentation
                 ?? String(line.prefix { $0 == " " || $0 == "\t" })
             let content = parsed?.content ?? String(line.dropFirst(indentation.count))
             if removesExistingList {
-                return indentation + content
+                return indentation + content + slice.ending
             }
             switch kind {
             case .bullet:
-                return indentation + "- " + content
+                return indentation + "- " + content + slice.ending
             case .task:
                 if let parsed, case let .task(checked) = parsed.kind {
-                    return indentation + "- [\(checked)] " + parsed.content
+                    return indentation + "- [\(checked)] " + parsed.content + slice.ending
                 }
-                return indentation + "- [ ] " + content
+                return indentation + "- [ ] " + content + slice.ending
             case .ordered:
                 return formatOrderedListLine(
                     indentation: indentation,
                     content: content,
                     orderedLevels: &orderedLevels
-                )
+                ) + slice.ending
             }
         }
 
-        let replacement = formattedLines.joined(separator: "\n")
-            + (hasTrailingNewline ? "\n" : "")
+        let replacement = formattedLines.joined()
         let updated = ns.replacingCharacters(in: lineRange, with: replacement)
         return .init(
             text: updated,
@@ -608,38 +617,38 @@ public enum MarkdownEditing {
     ) -> MarkdownEditResult {
         let ns = text as NSString
         let lineRange = ns.lineRange(for: range)
-        let original = ns.substring(with: lineRange)
-        let hasTrailingNewline = original.hasSuffix("\n")
-        var lines = original.components(separatedBy: "\n")
-        if hasTrailingNewline { lines.removeLast() }
-        let firstLine = ns.substring(to: lineRange.location).reduce(into: 0) { count, character in
-            if character == "\n" { count += 1 }
-        }
+        let slices = splitLines(ns.substring(with: lineRange))
+        var codeLineIndex = lineIndexBefore(lineRange.location, in: ns)
         let codeLines = LeafspanMarkdownBlockClassifier.blockCodeLineFlags(in: text)
         let prefix = String(repeating: "#", count: min(6, max(1, level))) + " "
 
-        let formatted = lines.enumerated().map { offset, line -> String in
-            if codeLines[firstLine + offset] { return line }
-            if line.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && lines.count > 1 {
-                return line
+        let formatted = slices.map { slice -> String in
+            defer {
+                if slice.ending.utf8.last == 0x0A { codeLineIndex += 1 }
+            }
+            let line = slice.content
+            let isCodeLine = codeLines.indices.contains(codeLineIndex) && codeLines[codeLineIndex]
+            if isCodeLine { return line + slice.ending }
+            if line.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && slices.count > 1 {
+                return line + slice.ending
             }
             let indentation = String(line.prefix { $0 == " " })
-            guard indentation.count <= 3 else { return prefix + line }
+            guard indentation.count <= 3 else { return prefix + line + slice.ending }
             let content = String(line.dropFirst(indentation.count))
             let hashes = content.prefix { $0 == "#" }.count
-            guard (1...6).contains(hashes) else { return prefix + line }
+            guard (1...6).contains(hashes) else { return prefix + line + slice.ending }
             let remainder = content.dropFirst(hashes)
             if remainder.isEmpty {
-                return indentation + prefix
+                return indentation + prefix + slice.ending
             }
             guard remainder.first == " " || remainder.first == "\t" else {
-                return prefix + line
+                return prefix + line + slice.ending
             }
             let headingContent = remainder.drop(while: { $0 == " " || $0 == "\t" })
-            return indentation + prefix + headingContent
+            return indentation + prefix + headingContent + slice.ending
         }
 
-        let replacement = formatted.joined(separator: "\n") + (hasTrailingNewline ? "\n" : "")
+        let replacement = formatted.joined()
         let updated = ns.replacingCharacters(in: lineRange, with: replacement)
         return .init(
             text: updated,
@@ -650,35 +659,80 @@ public enum MarkdownEditing {
     private static func toggleQuoteLines(_ text: String, range: NSRange) -> MarkdownEditResult {
         let ns = text as NSString
         let lineRange = ns.lineRange(for: range)
-        let original = ns.substring(with: lineRange)
-        let hasTrailingNewline = original.hasSuffix("\n")
-        var lines = original.components(separatedBy: "\n")
-        if hasTrailingNewline { lines.removeLast() }
+        let slices = splitLines(ns.substring(with: lineRange))
 
-        let contentLines = lines.filter {
+        let contentLines = slices.map(\.content).filter {
             !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         }
         let removesQuote = !contentLines.isEmpty && contentLines.allSatisfy {
             quoteLineContent($0) != nil
         }
 
-        let formatted = lines.map { line -> String in
-            if line.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && lines.count > 1 {
-                return line
+        let formatted = slices.map { slice -> String in
+            let line = slice.content
+            if line.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && slices.count > 1 {
+                return line + slice.ending
             }
             if let content = quoteLineContent(line) {
                 let indentation = String(line.prefix { $0 == " " })
-                return removesQuote ? indentation + content : line
+                return (removesQuote ? indentation + content : line) + slice.ending
             }
-            return "> " + line
+            return "> " + line + slice.ending
         }
 
-        let replacement = formatted.joined(separator: "\n") + (hasTrailingNewline ? "\n" : "")
+        let replacement = formatted.joined()
         let updated = ns.replacingCharacters(in: lineRange, with: replacement)
         return .init(
             text: updated,
             selection: NSRange(location: lineRange.location, length: (replacement as NSString).length)
         )
+    }
+
+    private struct LineSlice {
+        let content: String
+        let ending: String
+    }
+
+    private static func hasTrailingLineBreak(_ text: String) -> Bool {
+        text.utf8.last == 0x0A || text.utf8.last == 0x0D
+    }
+
+    private static func lineIndexBefore(_ location: Int, in text: NSString) -> Int {
+        guard location > 0 else { return 0 }
+        // Count raw 0x0A bytes because Swift treats "\r\n" as one Character
+        // while LeafspanMarkdownBlockClassifier indexes lines by UTF-8 0x0A.
+        return text.substring(to: location).utf8.reduce(into: 0) { count, byte in
+            if byte == 0x0A { count += 1 }
+        }
+    }
+
+    private static func splitLines(_ text: String) -> [LineSlice] {
+        let utf8 = text.utf8
+        var slices: [LineSlice] = []
+        var lineStart = text.startIndex
+        var index = text.startIndex
+
+        while index < text.endIndex {
+            let byte = utf8[index]
+            if byte == 0x0D || byte == 0x0A {
+                let content = String(text[lineStart..<index])
+                var endingEnd = utf8.index(after: index)
+                if byte == 0x0D, endingEnd < text.endIndex, utf8[endingEnd] == 0x0A {
+                    endingEnd = utf8.index(after: endingEnd)
+                }
+                let ending = String(text[index..<endingEnd])
+                slices.append(LineSlice(content: content, ending: ending))
+                lineStart = endingEnd
+                index = endingEnd
+            } else {
+                index = utf8.index(after: index)
+            }
+        }
+
+        if lineStart < text.endIndex || slices.isEmpty {
+            slices.append(LineSlice(content: String(text[lineStart..<text.endIndex]), ending: ""))
+        }
+        return slices
     }
 
     private static func quoteLineContent(_ line: String) -> String? {
