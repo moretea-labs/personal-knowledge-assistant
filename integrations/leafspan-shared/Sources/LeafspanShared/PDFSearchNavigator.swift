@@ -77,7 +77,7 @@ public enum LeafspanPDFSearchNavigator {
         maxFileSizeBytes: Int = 64 * 1024 * 1024,
         maxPages: Int = 200
     ) -> Int? {
-        guard !Task.isCancelled, maxFileSizeBytes > 0, maxPages > 0 else { return nil }
+        guard !Task.isCancelled, url.isFileURL, maxFileSizeBytes > 0, maxPages > 0 else { return nil }
         guard !LeafspanSearchFileAccess.isDataless(url) else { return nil }
         let resolvedURL = url.resolvingSymlinksInPath()
         if resolvedURL.path != url.path, LeafspanSearchFileAccess.isDataless(resolvedURL) {
@@ -178,7 +178,7 @@ public enum LeafspanPDFSearchNavigator {
         guard cleaned.count >= 2, maxFiles > 0, maxFileSizeBytes > 0, maxPagesPerPDF > 0, maxHits > 0 else { return [] }
 
         let normalizedExcluded: Set<String> = Set(excludingURIs.map { raw in
-            if raw.hasPrefix("file://"), let parsed = URL(string: raw), parsed.isFileURL {
+            if raw.lowercased().hasPrefix("file://"), let parsed = URL(string: raw), parsed.isFileURL {
                 return parsed.standardizedFileURL.path
             }
             if raw.hasPrefix("/") {
@@ -187,7 +187,7 @@ public enum LeafspanPDFSearchNavigator {
             return raw
         })
         let pdfEntries: [(entry: LeafspanSearchEntry, uri: String)] = entries.compactMap { entry in
-            guard entry.item.url.pathExtension.lowercased() == "pdf" else { return nil }
+            guard entry.item.url.isFileURL, entry.item.url.pathExtension.lowercased() == "pdf" else { return nil }
             let uri = entry.item.url.standardizedFileURL.path
             guard !normalizedExcluded.contains(uri) else { return nil }
             return (entry, uri)

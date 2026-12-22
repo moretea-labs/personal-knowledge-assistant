@@ -164,4 +164,47 @@ final class PDFSearchNavigatorTests: XCTestCase {
         XCTAssertNil(page)
         XCTAssertTrue(hits.isEmpty)
     }
+
+    func testNonFileURLAndCaseInsensitiveFileSchemeExclusionGuards() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("leafspan-pdf-scheme-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let pdfData = try LeafspanStarterGuideKit.generateSamplePDFData(isChinese: false)
+        let pdfURL = root.appendingPathComponent("Scheme-Sample.pdf")
+        try pdfData.write(to: pdfURL)
+
+        let remoteURL = try XCTUnwrap(URL(string: "https://example.com/Scheme-Sample.pdf"))
+        XCTAssertNil(LeafspanPDFSearchNavigator.findFirstMatchingPage(for: "local-first", in: remoteURL))
+
+        let remoteEntry = LeafspanSearchEntry(
+            item: LeafspanSearchDocument(url: remoteURL, name: "Remote", isMarkdown: false),
+            insertionOrder: 0
+        )
+        XCTAssertTrue(
+            LeafspanPDFSearchNavigator.searchWorkspacePDFs(
+                entries: [remoteEntry],
+                root: root,
+                query: "local-first"
+            ).isEmpty
+        )
+
+        let uppercaseFileURI = pdfURL.standardizedFileURL.absoluteString.replacingOccurrences(
+            of: "file://",
+            with: "FILE://"
+        )
+        let localEntry = LeafspanSearchEntry(
+            item: LeafspanSearchDocument(url: pdfURL, name: "Scheme-Sample", isMarkdown: false),
+            insertionOrder: 1
+        )
+        XCTAssertTrue(
+            LeafspanPDFSearchNavigator.searchWorkspacePDFs(
+                entries: [localEntry],
+                root: root,
+                query: "local-first",
+                excludingURIs: [uppercaseFileURI]
+            ).isEmpty
+        )
+    }
 }
