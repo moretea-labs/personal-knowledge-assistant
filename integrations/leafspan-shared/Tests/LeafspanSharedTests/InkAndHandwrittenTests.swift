@@ -543,4 +543,127 @@ final class InkAndHandwrittenTests: XCTestCase {
         XCTAssertEqual(oversizedSearch.coverage.skippedFiles, 1)
         XCTAssertEqual(oversizedSearch.coverage.readFiles, 0)
     }
+
+    func testInkPackageStoreProtectsEvictedCloudPlaceholdersSymlinksAndOversizedIDs() async throws {
+        let fm = FileManager.default
+        let tempRoot = fm.temporaryDirectory
+            .appendingPathComponent("leafspan-ink-hardening-\(UUID().uuidString)", isDirectory: true)
+        let outsideDir = fm.temporaryDirectory
+            .appendingPathComponent("leafspan-ink-outside-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: tempRoot, withIntermediateDirectories: true)
+        try fm.createDirectory(at: outsideDir, withIntermediateDirectories: true)
+        defer {
+            try? fm.removeItem(at: tempRoot)
+            try? fm.removeItem(at: outsideDir)
+        }
+
+        let pageID = LeafspanInkPageID(rawValue: "page-1")
+        let layer = LeafspanInkLayerDescriptor(
+            id: LeafspanInkLayerID(rawValue: "layer-1"),
+            pageID: pageID
+        )
+        let doc = LeafspanInkDocumentDescriptor(
+            pages: [
+                LeafspanInkPageDescriptor(
+                    id: pageID,
+                    coordinateSpace: LeafspanInkCoordinateSpace(
+                        canvasSize: LeafspanInkCanvasSize(width: 840, height: 1188)
+                    )
+                )
+            ],
+            layers: [layer]
+        )
+
+        // 1. Evicted manifest placeholder (.manifest.json.icloud) must never look like an empty package.
+        let evictedPkg = tempRoot.appendingPathComponent("EvictedManifest.leafnote", isDirectory: true)
+        try fm.createDirectory(at: evictedPkg, withIntermediateDirectories: true)
+        try Data().write(to: evictedPkg.appendingPathComponent(".manifest.json.icloud"))
+        let evictedStore = LeafspanInkPackageStore(rootURL: evictedPkg)
+        do {
+            _ = try await evictedStore.loadDocument()
+            XCTFail("Expected loadDocument to reject evicted manifest placeholder")
+        } catch let error as LeafspanInkPackageStore.Failure {
+            XCTAssertEqual(error, .cloudPlaceholderEvicted)
+        }
+        do {
+            try await evictedStore.saveDocument(doc)
+            XCTFail("Expected saveDocument not to overwrite an evicted manifest placeholder")
+        } catch let error as LeafspanInkPackageStore.Failure {
+            XCTAssertEqual(error, .cloudPlaceholderEvicted)
+        }
+        let evictedManifestReport = try await evictedStore.verifyPackageIntegrity()
+        XCTAssertFalse(evictedManifestReport.manifestPresent)
+        XCTAssertFalse(evictedManifestReport.isComplete)
+
+        // 2. Evicted layer placeholder (.icloud) must throw on loadPayload and report evicted in integrity check.
+        let partialPkg = tempRoot.appendingPathComponent("EvictedLayer.leafnote", isDirectory: true)
+        let partialStore = LeafspanInkPackageStore(rootURL: partialPkg)
+        try await partialStore.saveDocument(doc)
+        let layerStem = Data("layer-1".utf8).base64EncodedString()
+            .replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: "+", with: "-")
+            .replacingOccurrences(of: "=", with: "")
+        let evictedLayerPlaceholder = partialPkg
+            .appendingPathComponent("layers", isDirectory: true)
+            .appendingPathComponent(".\(layerStem).ink.icloud")
+        try Data().write(to: evictedLayerPlaceholder)
+        do {
+            _ = try await partialStore.loadPayload(for: layer)
+            XCTFail("Expected loadPayload to reject evicted layer placeholder")
+        } catch let error as LeafspanInkPackageStore.Failure {
+            XCTAssertEqual(error, .cloudPlaceholderEvicted)
+        }
+        let layerReport = try await partialStore.verifyPackageIntegrity()
+        XCTAssertTrue(layerReport.manifestPresent)
+        XCTAssertEqual(layerReport.evictedLayerIDs, [layer.id])
+        XCTAssertTrue(layerReport.missingLayerIDs.isEmpty)
+        XCTAssertFalse(layerReport.isComplete)
+
+        // 3. Symlinked package root or layer target escaping the package must be rejected.
+        let outsideFile = outsideDir.appendingPathComponent("secret.ink")
+        try Data("secret".utf8).write(to: outsideFile)
+
+        let symlinkRootPkg = tempRoot.appendingPathComponent("SymlinkRoot.leafnote", isDirectory: true)
+        try fm.createSymbolicLink(at: symlinkRootPkg, withDestinationURL: outsideDir)
+        let symlinkRootStore = LeafspanInkPackageStore(rootURL: symlinkRootPkg)
+        do {
+            _ = try await symlinkRootStore.loadDocument()
+            XCTFail("Expected symlinked package root to be rejected")
+        } catch is LeafspanPathSecurityError {
+            // Expected
+        }
+
+        let symlinkLayerPkg = tempRoot.appendingPathComponent("SymlinkLayer.leafnote", isDirectory: true)
+        let symlinkLayerStore = LeafspanInkPackageStore(rootURL: symlinkLayerPkg)
+        try await symlinkLayerStore.saveDocument(doc)
+        let layerFileURL = symlinkLayerPkg
+            .appendingPathComponent("layers", isDirectory: true)
+            .appendingPathComponent("\(layerStem).ink")
+        try fm.createSymbolicLink(at: layerFileURL, withDestinationURL: outsideFile)
+        do {
+            _ = try await symlinkLayerStore.loadPayload(for: layer)
+            XCTFail("Expected symlinked layer payload to be rejected")
+        } catch is LeafspanPathSecurityError {
+            // Expected
+        }
+        do {
+            try await symlinkLayerStore.deletePayload(for: layer)
+            XCTFail("Expected deletePayload on symlinked layer to be rejected")
+        } catch is LeafspanPathSecurityError {
+            // Expected
+        }
+        XCTAssertTrue(fm.fileExists(atPath: outsideFile.path))
+
+        // 4. Oversized page/layer identifiers exceeding APFS filename safety bounds must be rejected.
+        let longID = LeafspanInkLayerDescriptor(
+            id: LeafspanInkLayerID(rawValue: String(repeating: "a", count: 200)),
+            pageID: pageID
+        )
+        do {
+            _ = try await partialStore.loadPayload(for: longID)
+            XCTFail("Expected oversized layer ID to be rejected")
+        } catch let error as LeafspanInkPackageStore.Failure {
+            XCTAssertEqual(error, .invalidIdentifier)
+        }
+    }
 }

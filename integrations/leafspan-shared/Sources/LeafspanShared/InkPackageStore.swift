@@ -39,6 +39,7 @@ public actor LeafspanInkPackageStore: LeafspanInkLayerStore {
         case invalidPackage
         case unsupportedSchema
         case invalidIdentifier
+        case cloudPlaceholderEvicted
 
         public var errorDescription: String? {
             switch self {
@@ -48,6 +49,8 @@ public actor LeafspanInkPackageStore: LeafspanInkLayerStore {
                 "The Ink package uses an unsupported schema version."
             case .invalidIdentifier:
                 "The Ink package contains an invalid page or layer identifier."
+            case .cloudPlaceholderEvicted:
+                "The Ink package is stored in the cloud and has not finished downloading yet."
             }
         }
     }
@@ -64,12 +67,15 @@ public actor LeafspanInkPackageStore: LeafspanInkLayerStore {
     }
 
     public func loadDocument() throws -> LeafspanInkDocumentDescriptor? {
-        let manifest = manifestURL
+        let manifest = try validatedContainedURL(manifestURL)
         guard fileManager.fileExists(atPath: manifest.path) else {
+            if LeafspanCloudFileInspector.hasEvictedPlaceholder(at: manifest, fileManager: fileManager) {
+                throw Failure.cloudPlaceholderEvicted
+            }
             return nil
         }
 
-        let data = try Data(contentsOf: manifest)
+        let data = try LeafspanCoordinatedFileIO.coordinatedRead(from: manifest, fileManager: fileManager)
         let descriptor = try JSONDecoder().decode(
             LeafspanInkDocumentDescriptor.self,
             from: data
@@ -88,50 +94,49 @@ public actor LeafspanInkPackageStore: LeafspanInkLayerStore {
             throw Failure.unsupportedSchema
         }
         try validate(descriptor)
+        let manifest = try validatedContainedURL(manifestURL)
+        if !fileManager.fileExists(atPath: manifest.path),
+           LeafspanCloudFileInspector.hasEvictedPlaceholder(at: manifest, fileManager: fileManager) {
+            throw Failure.cloudPlaceholderEvicted
+        }
         try ensurePackageDirectories()
 
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         let data = try encoder.encode(descriptor)
-        try LeafspanCoordinatedFileIO.coordinatedWrite(data, to: manifestURL, fileManager: fileManager)
+        try LeafspanCoordinatedFileIO.coordinatedWrite(data, to: manifest, fileManager: fileManager)
     }
 
     public func loadPayload(
         for layer: LeafspanInkLayerDescriptor
     ) async throws -> Data? {
-        let url = try payloadURL(for: layer)
-        guard fileManager.fileExists(atPath: url.path) else {
-            return nil
-        }
-        return try Data(contentsOf: url)
+        try loadContainedData(at: try payloadURL(for: layer))
     }
 
     public func savePayload(
         _ payload: Data,
         for layer: LeafspanInkLayerDescriptor
     ) async throws {
-        try ensurePackageDirectories()
-        let url = try payloadURL(for: layer)
-        try LeafspanCoordinatedFileIO.coordinatedWrite(payload, to: url, fileManager: fileManager)
+        try saveContainedData(payload, to: try payloadURL(for: layer))
     }
 
     public func deletePayload(
         for layer: LeafspanInkLayerDescriptor
     ) async throws {
-        let url = try payloadURL(for: layer)
+        let url = try validatedContainedURL(try payloadURL(for: layer))
         guard fileManager.fileExists(atPath: url.path) else { return }
-        try fileManager.removeItem(at: url)
+        if LeafspanCloudFileInspector.isCloudBackedURL(url, fileManager: fileManager) {
+            try coordinatedDelete(at: url)
+        } else {
+            try fileManager.removeItem(at: url)
+        }
     }
 
     public func loadPreview(
         pageID: LeafspanInkPageID,
         format: LeafspanInkPreviewFormat
     ) throws -> Data? {
-        let url = try previewURL(pageID: pageID, format: format)
-        guard fileManager.fileExists(atPath: url.path) else {
-            return nil
-        }
-        return try Data(contentsOf: url)
+        try loadContainedData(at: try previewURL(pageID: pageID, format: format))
     }
 
     public func savePreview(
@@ -139,22 +144,22 @@ public actor LeafspanInkPackageStore: LeafspanInkLayerStore {
         pageID: LeafspanInkPageID,
         format: LeafspanInkPreviewFormat
     ) throws {
-        try ensurePackageDirectories()
-        let url = try previewURL(pageID: pageID, format: format)
-        try LeafspanCoordinatedFileIO.coordinatedWrite(data, to: url, fileManager: fileManager)
+        try saveContainedData(data, to: try previewURL(pageID: pageID, format: format))
     }
 
     public func verifyPackageIntegrity() throws -> LeafspanInkPackageIntegrityReport {
-        guard fileManager.fileExists(atPath: manifestURL.path) else {
+        let manifest = try validatedContainedURL(manifestURL)
+        var hasConflicts = LeafspanCloudConflictDetector.hasUnresolvedCloudConflicts(at: manifest)
+        guard fileManager.fileExists(atPath: manifest.path),
+              !LeafspanCloudFileInspector.isDataless(manifest) else {
             return LeafspanInkPackageIntegrityReport(
                 manifestPresent: false,
                 missingLayerIDs: [],
                 evictedLayerIDs: [],
-                hasUnresolvedConflicts: false
+                hasUnresolvedConflicts: hasConflicts
             )
         }
 
-        var hasConflicts = LeafspanCloudConflictDetector.hasUnresolvedCloudConflicts(at: manifestURL)
         let descriptor = try loadDocument()
         guard let descriptor else {
             return LeafspanInkPackageIntegrityReport(
@@ -168,20 +173,14 @@ public actor LeafspanInkPackageStore: LeafspanInkLayerStore {
         var missing: [LeafspanInkLayerID] = []
         var evicted: [LeafspanInkLayerID] = []
         for layer in descriptor.layers {
-            let url = try payloadURL(for: layer)
+            let url = try validatedContainedURL(try payloadURL(for: layer))
             if LeafspanCloudConflictDetector.hasUnresolvedCloudConflicts(at: url) {
                 hasConflicts = true
             }
-            if LeafspanCloudFileInspector.isDataless(url) {
+            if LeafspanCloudFileInspector.hasEvictedPlaceholder(at: url, fileManager: fileManager) {
                 evicted.append(layer.id)
             } else if !fileManager.fileExists(atPath: url.path) {
-                let hiddenPlaceholder = url.deletingLastPathComponent()
-                    .appendingPathComponent(".\(url.lastPathComponent).icloud")
-                if fileManager.fileExists(atPath: hiddenPlaceholder.path) {
-                    evicted.append(layer.id)
-                } else {
-                    missing.append(layer.id)
-                }
+                missing.append(layer.id)
             }
         }
 
@@ -205,17 +204,76 @@ public actor LeafspanInkPackageStore: LeafspanInkLayerStore {
         rootURL.appendingPathComponent("previews", isDirectory: true)
     }
 
+    private func validatedPackageRoot() throws -> URL {
+        guard rootURL.path != "/" else {
+            throw Failure.invalidPackage
+        }
+        return try LeafspanPathSecurity.validateContainedURL(
+            rootURL,
+            in: rootURL.deletingLastPathComponent(),
+            allowSymlinks: false,
+            fileManager: fileManager
+        ).get()
+    }
+
+    private func validatedContainedURL(_ url: URL) throws -> URL {
+        let packageRoot = try validatedPackageRoot()
+        return try LeafspanPathSecurity.validateContainedURL(
+            url,
+            in: packageRoot,
+            allowSymlinks: false,
+            fileManager: fileManager
+        ).get()
+    }
+
+    private func loadContainedData(at candidateURL: URL) throws -> Data? {
+        let url = try validatedContainedURL(candidateURL)
+        guard fileManager.fileExists(atPath: url.path) else {
+            if LeafspanCloudFileInspector.hasEvictedPlaceholder(at: url, fileManager: fileManager) {
+                throw Failure.cloudPlaceholderEvicted
+            }
+            return nil
+        }
+        return try LeafspanCoordinatedFileIO.coordinatedRead(from: url, fileManager: fileManager)
+    }
+
+    private func saveContainedData(_ data: Data, to candidateURL: URL) throws {
+        try ensurePackageDirectories()
+        let url = try validatedContainedURL(candidateURL)
+        try LeafspanCoordinatedFileIO.coordinatedWrite(data, to: url, fileManager: fileManager)
+    }
+
+    private func coordinatedDelete(at url: URL) throws {
+        var coordinationError: NSError?
+        var deleteError: Error?
+        let coordinator = NSFileCoordinator(filePresenter: nil)
+        coordinator.coordinate(writingItemAt: url, options: .forDeleting, error: &coordinationError) { coordinatedURL in
+            do {
+                if fileManager.fileExists(atPath: coordinatedURL.path) {
+                    try fileManager.removeItem(at: coordinatedURL)
+                }
+            } catch {
+                deleteError = error
+            }
+        }
+        if let deleteError { throw deleteError }
+        if let coordinationError { throw coordinationError }
+    }
+
     private func ensurePackageDirectories() throws {
+        let safeRoot = try validatedPackageRoot()
+        let safeLayers = try validatedContainedURL(layersURL)
+        let safePreviews = try validatedContainedURL(previewsURL)
         try fileManager.createDirectory(
-            at: rootURL,
+            at: safeRoot,
             withIntermediateDirectories: true
         )
         try fileManager.createDirectory(
-            at: layersURL,
+            at: safeLayers,
             withIntermediateDirectories: true
         )
         try fileManager.createDirectory(
-            at: previewsURL,
+            at: safePreviews,
             withIntermediateDirectories: true
         )
     }
@@ -266,7 +324,7 @@ public actor LeafspanInkPackageStore: LeafspanInkLayerStore {
 
     private func safeFilename(_ identifier: String) throws -> String {
         guard !identifier.isEmpty,
-              identifier.utf8.count <= 512 else {
+              identifier.utf8.count <= 180 else {
             throw Failure.invalidIdentifier
         }
 
@@ -276,7 +334,8 @@ public actor LeafspanInkPackageStore: LeafspanInkLayerStore {
             .replacingOccurrences(of: "+", with: "-")
             .replacingOccurrences(of: "=", with: "")
 
-        guard !encoded.isEmpty else {
+        guard !encoded.isEmpty,
+              encoded.utf8.count <= 240 else {
             throw Failure.invalidIdentifier
         }
         return encoded
