@@ -31,13 +31,16 @@ struct IPadEditorialMarkdownReader: View {
         }
 
         let source: String
+        let frontmatter: LeafspanLiveFrontmatterSummary?
         let items: [FlatItem]
         let stats: IPadReadingStats
         let hasVisibleContent: Bool
 
         static func build(from markdown: String) -> PreparedContent {
             let run: () -> PreparedContent = {
-                let preprocessed = LeafspanMarkdownMathPreprocessor.transformForPreview(markdown)
+                let split = LeafspanLiveFrontmatterSummary.split(in: markdown)
+                let bodyMarkdown = split.body
+                let preprocessed = LeafspanMarkdownMathPreprocessor.transformForPreview(bodyMarkdown)
                 let segments = LeafspanMarkdownRichBlockParser.segments(in: preprocessed)
                 var items: [FlatItem] = []
                 items.reserveCapacity(max(16, segments.count * 4))
@@ -73,12 +76,13 @@ struct IPadEditorialMarkdownReader: View {
                 }
                 return PreparedContent(
                     source: markdown,
+                    frontmatter: split.summary,
                     items: items,
-                    stats: IPadReadingStats.compute(from: markdown),
+                    stats: IPadReadingStats.compute(from: bodyMarkdown),
                     hasVisibleContent: !items.isEmpty
                 )
             }
-            if markdown.utf8.count >= 16_384 {
+            if bodyMarkdown.utf8.count >= 16_384 {
                 return LeafspanPerfSignpost.measure(.markdownRender, label: "IPadMarkdownPrepare", operation: run).value
             }
             return run()
@@ -143,8 +147,9 @@ struct IPadEditorialMarkdownReader: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 18) {
                     if let ready = activePrepared {
-                        if ready.hasVisibleContent {
-                            readingMetaHeader
+                        let tags = ready.frontmatter?.tags ?? []
+                        if ready.hasVisibleContent || !tags.isEmpty {
+                            readingMetaHeader(frontmatterTags: tags, hasBodyContent: ready.hasVisibleContent)
                                 .padding(.bottom, 6)
                         }
 
@@ -231,41 +236,69 @@ struct IPadEditorialMarkdownReader: View {
         scrollToHeadingID?.wrappedValue = nil
     }
 
-    private var readingMetaHeader: some View {
-        HStack(spacing: 10) {
-            HStack(spacing: 8) {
-                Label {
-                    Text(readingStats.formattedCount)
-                        .monospacedDigit()
-                } icon: {
-                    Image(systemName: "text.alignleft")
-                }
+    @ViewBuilder
+    private func readingMetaHeader(frontmatterTags: [String], hasBodyContent: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if hasBodyContent {
+                HStack(spacing: 10) {
+                    HStack(spacing: 8) {
+                        Label {
+                            Text(readingStats.formattedCount)
+                                .monospacedDigit()
+                        } icon: {
+                            Image(systemName: "text.alignleft")
+                        }
 
-                Circle()
-                    .fill(appearance.theme.mutedInk.opacity(0.45))
-                    .frame(width: 3, height: 3)
+                        Circle()
+                            .fill(appearance.theme.mutedInk.opacity(0.45))
+                            .frame(width: 3, height: 3)
 
-                Label {
-                    Text(readingStats.formattedMinutes)
-                        .monospacedDigit()
-                } icon: {
-                    Image(systemName: "clock")
+                        Label {
+                            Text(readingStats.formattedMinutes)
+                                .monospacedDigit()
+                        } icon: {
+                            Image(systemName: "clock")
+                        }
+                    }
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(appearance.theme.secondaryInk)
+                    .padding(.horizontal, 11)
+                    .padding(.vertical, 5)
+                    .background(
+                        Capsule(style: .continuous)
+                            .fill(appearance.theme.surface.opacity(0.85))
+                    )
+                    .overlay(
+                        Capsule(style: .continuous)
+                            .strokeBorder(appearance.theme.hairline, lineWidth: 0.75)
+                    )
+
+                    Spacer(minLength: 0)
                 }
             }
-            .font(.caption.weight(.medium))
-            .foregroundStyle(appearance.theme.secondaryInk)
-            .padding(.horizontal, 11)
-            .padding(.vertical, 5)
-            .background(
-                Capsule(style: .continuous)
-                    .fill(appearance.theme.surface.opacity(0.85))
-            )
-            .overlay(
-                Capsule(style: .continuous)
-                    .strokeBorder(appearance.theme.hairline, lineWidth: 0.75)
-            )
 
-            Spacer(minLength: 0)
+            if !frontmatterTags.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach(frontmatterTags, id: \.self) { tag in
+                            Text("#\(tag)")
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(appearance.theme.secondaryInk)
+                                .padding(.horizontal, 9)
+                                .padding(.vertical, 4)
+                                .background(
+                                    Capsule(style: .continuous)
+                                        .fill(appearance.theme.surface.opacity(0.85))
+                                )
+                                .overlay(
+                                    Capsule(style: .continuous)
+                                        .strokeBorder(appearance.theme.hairline, lineWidth: 0.75)
+                                )
+                        }
+                    }
+                }
+                .accessibilityIdentifier("leafspan.editorial.frontmatterTags")
+            }
         }
     }
 

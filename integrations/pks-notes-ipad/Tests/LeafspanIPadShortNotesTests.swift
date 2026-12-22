@@ -529,4 +529,56 @@ final class LeafspanIPadShortNotesTests: XCTestCase {
         XCTAssertTrue(toggled.contains("- [x] Real task 0\r\n"))
         XCTAssertTrue(toggled.contains("- [x] Real task 1"))
     }
+
+    func testEditorialReaderHidesYAMLFrontmatterExtractsTagsAndAlignsTaskAndHeadingIndices() throws {
+        let markdown = [
+            "---",
+            "# yaml comment",
+            "type: short-note",
+            "note: - [ ] not a task",
+            "price: $100 and $x$",
+            "tags: [idea, reading]",
+            "---",
+            "",
+            "# Short Note Heading",
+            "",
+            "- [ ] Body task zero",
+            "",
+            "Body prose."
+        ].joined(separator: "\r\n")
+
+        let prepared = IPadEditorialMarkdownReader.PreparedContent.build(from: markdown)
+        XCTAssertEqual(prepared.frontmatter?.tags, ["idea", "reading"])
+        XCTAssertEqual(prepared.stats.wordOrCharCount, 9) // "# Short Note Heading - [ ] Body task zero Body prose." -> 9 whitespace-separated tokens, excluding YAML
+        XCTAssertFalse(prepared.items.contains { item in
+            if case .block(let block) = item, case .thematicBreak = block.kind { return true }
+            return false
+        })
+
+        let headings: [(title: String, index: Int)] = prepared.items.compactMap { item in
+            guard case .block(let block) = item,
+                  case .heading(_, let title, let headingIndex) = block.kind else {
+                return nil
+            }
+            return (title, headingIndex)
+        }
+        XCTAssertEqual(headings.map(\.title), ["Short Note Heading"])
+        XCTAssertEqual(headings.map(\.index), [0])
+        XCTAssertEqual(headings.map(\.index), LeafspanMarkdownParser.headings(in: markdown).map(\.id))
+
+        let taskIndices: [Int] = prepared.items.compactMap { item in
+            guard case .block(let block) = item,
+                  case .listItem(_, _, _, let checked, let taskIndex) = block.kind,
+                  checked != nil,
+                  let taskIndex else {
+                return nil
+            }
+            return taskIndex
+        }
+        XCTAssertEqual(taskIndices, [0])
+
+        let toggled = try XCTUnwrap(IPadMarkdownBlockParser.toggleTaskOccurrence(0, in: markdown))
+        XCTAssertTrue(toggled.contains("note: - [ ] not a task\r\n"))
+        XCTAssertTrue(toggled.contains("- [x] Body task zero\r\n"))
+    }
 }

@@ -22,6 +22,40 @@ final class CoreDomainTests: XCTestCase {
         XCTAssertEqual(presentation.headings.map(\.level), [1, 2, 3])
     }
 
+    func testMarkdownParserSkipsYAMLFrontmatterCommentsAndSplitsBodyCleanly() {
+        let md = [
+            "---",
+            "# YAML comment that looks like H1",
+            "type: short-note",
+            "tags: [swift, ios]",
+            "---",
+            "",
+            "# Actual Document Heading",
+            "## Subheading"
+        ].joined(separator: "\r\n")
+
+        let split = LeafspanLiveFrontmatterSummary.split(in: md)
+        XCTAssertEqual(split.summary?.tags, ["swift", "ios"])
+        XCTAssertEqual(split.bodyStartLineIndex, 5)
+        XCTAssertTrue(split.body.hasPrefix("\r\n# Actual Document Heading"))
+
+        let headings = LeafspanMarkdownParser.headings(in: md)
+        XCTAssertEqual(headings.map(\.title), ["Actual Document Heading", "Subheading"])
+        XCTAssertEqual(headings.map(\.id), [0, 1])
+        XCTAssertEqual(headings.map(\.sectionID), [1, 2])
+
+        let withBOM = "\u{FEFF}---\ntags: [bom]\n---\n# BOM Heading"
+        let bomSplit = LeafspanLiveFrontmatterSummary.split(in: withBOM)
+        XCTAssertEqual(bomSplit.summary?.tags, ["bom"])
+        XCTAssertEqual(bomSplit.body, "# BOM Heading")
+
+        let unclosed = "---\ntitle: Not Closed\n# Real Heading"
+        let unclosedSplit = LeafspanLiveFrontmatterSummary.split(in: unclosed)
+        XCTAssertNil(unclosedSplit.summary)
+        XCTAssertEqual(unclosedSplit.bodyStartLineIndex, 0)
+        XCTAssertEqual(LeafspanMarkdownParser.headings(in: unclosed).map(\.title), ["Real Heading"])
+    }
+
     func testMindMapCreateAndStructuralEditing() {
         let initial = LeafspanMindMapEditing.createMap(title: "Product Plan")
         let nodes = LeafspanMindMapProjection.nodes(in: initial)

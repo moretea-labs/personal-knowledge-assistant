@@ -366,12 +366,14 @@ enum IPadMarkdownBlockParser {
 
     static func toggleTaskOccurrence(_ targetIndex: Int, in markdown: String) -> String? {
         guard targetIndex >= 0 else { return nil }
+        let frontmatterLineCount = LeafspanLiveFrontmatterSummary.split(in: markdown).bodyStartLineIndex
         var lines = markdown.utf8.split(separator: 0x0A, omittingEmptySubsequences: false).map {
             String(decoding: $0, as: UTF8.self)
         }
         var activeFence: CodeFence?
         var currentTask = 0
         for idx in lines.indices {
+            if idx < frontmatterLineCount { continue }
             let hasCR = lines[idx].hasSuffix("\r")
             let line = hasCR ? String(lines[idx].dropLast()) : lines[idx]
             if let fence = activeFence {

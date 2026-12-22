@@ -64,6 +64,7 @@ public enum LeafspanMarkdownParser {
         }
         guard codeLines.count == lines.count else { return [] }
 
+        let frontmatterLineCount = LeafspanLiveFrontmatterSummary.split(in: source).bodyStartLineIndex
         var result: [LeafspanMarkdownHeading] = []
         var utf16Offset = 0
         var sectionID = 0
@@ -71,20 +72,22 @@ public enum LeafspanMarkdownParser {
 
         for (index, line) in lines.enumerated() {
             if index.isMultiple(of: 128), Task.isCancelled { return [] }
-            if !codeLines[index], let heading = heading(in: line) {
-                if currentSectionHasLines { sectionID += 1 }
-                result.append(
-                    LeafspanMarkdownHeading(
-                        id: result.count,
-                        level: heading.level,
-                        title: heading.title,
-                        utf16Offset: utf16Offset,
-                        sectionID: sectionID
+            if index >= frontmatterLineCount {
+                if !codeLines[index], let heading = heading(in: line) {
+                    if currentSectionHasLines { sectionID += 1 }
+                    result.append(
+                        LeafspanMarkdownHeading(
+                            id: result.count,
+                            level: heading.level,
+                            title: heading.title,
+                            utf16Offset: utf16Offset,
+                            sectionID: sectionID
+                        )
                     )
-                )
+                }
+                currentSectionHasLines = true
             }
 
-            currentSectionHasLines = true
             utf16Offset += line.utf16.count
             if index < lines.count - 1 { utf16Offset += 1 }
         }

@@ -30,6 +30,38 @@ public struct LeafspanLiveFrontmatterSummary: Equatable, Sendable {
     }
 }
 
+/// Result of splitting optional leading YAML frontmatter (`---` ... `---` / `...`) from Markdown body.
+public struct LeafspanFrontmatterSplit: Equatable, Sendable {
+    public let summary: LeafspanLiveFrontmatterSummary?
+    public let body: String
+    public let bodyStartLineIndex: Int
+
+    public init(summary: LeafspanLiveFrontmatterSummary?, body: String, bodyStartLineIndex: Int) {
+        self.summary = summary
+        self.body = body
+        self.bodyStartLineIndex = bodyStartLineIndex
+    }
+}
+
+public extension LeafspanLiveFrontmatterSummary {
+    /// Splits leading YAML frontmatter from the Markdown body while reporting the 0-based
+    /// line index where body content begins in `\n`-split source lines.
+    static func split(in source: String) -> LeafspanFrontmatterSplit {
+        let normalizedSource = source.hasPrefix("\u{FEFF}") ? String(source.dropFirst()) : source
+        guard let summary = LeafspanLiveMarkdownEngine.extractFrontmatter(in: normalizedSource) else {
+            return LeafspanFrontmatterSplit(summary: nil, body: normalizedSource, bodyStartLineIndex: 0)
+        }
+        let ns = normalizedSource as NSString
+        let end = min(ns.length, NSMaxRange(summary.range))
+        let prefix = ns.substring(to: end)
+        let body = ns.substring(from: end)
+        let newlineCount = prefix.utf8.reduce(0) { $0 + ($1 == 0x0A ? 1 : 0) }
+        let endsWithNewline = prefix.utf8.last == 0x0A || prefix.utf8.last == 0x0D
+        let bodyStartLineIndex = endsWithNewline ? newlineCount : (newlineCount + 1)
+        return LeafspanFrontmatterSplit(summary: summary, body: body, bodyStartLineIndex: bodyStartLineIndex)
+    }
+}
+
 public enum LeafspanCalloutKind: String, Equatable, Sendable {
     case note
     case tip

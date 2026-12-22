@@ -720,13 +720,10 @@ public enum LeafspanLiveMarkdownEngine {
     }
 
     private static func strippingLineEnding(_ line: String) -> String {
-        if line.hasSuffix("\r\n") {
-            return String(line.dropLast(2))
-        }
-        if line.hasSuffix("\n") || line.hasSuffix("\r") {
-            return String(line.dropLast())
-        }
-        return line
+        var scalars = line.unicodeScalars
+        if scalars.last == "\n" { scalars.removeLast() }
+        if scalars.last == "\r" { scalars.removeLast() }
+        return String(scalars)
     }
 
     private static func parseTagsFromYAMLLines(_ yamlLines: [String]) -> [String] {
