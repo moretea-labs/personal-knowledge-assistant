@@ -47,6 +47,20 @@ public struct LeafspanPreviewCodeFence: Sendable {
         return splitLFStrippingCR(text)
     }
 
+    public static func frontmatterBodyStartIndex(in lines: [String], maxLines: Int = 202) -> Int {
+        guard let first = lines.first else { return 0 }
+        let strippedFirst = first.hasPrefix("\u{FEFF}") ? String(first.dropFirst()) : first
+        guard strippedFirst.trimmingCharacters(in: .whitespaces) == "---" else { return 0 }
+        let limit = min(lines.count, maxLines)
+        for idx in 1..<limit {
+            let trimmed = lines[idx].trimmingCharacters(in: .whitespaces)
+            if trimmed == "---" || trimmed == "..." {
+                return idx + 1
+            }
+        }
+        return 0
+    }
+
     public static func parse(_ line: String) -> LeafspanPreviewCodeFence? {
         var leadingSpaces = 0
         var idx = line.startIndex
@@ -250,7 +264,7 @@ public enum LeafspanMarkdownRichBlockParser {
         var nextID = 0
         var index = 0
 
-        let bodyStartIndex = frontmatterBodyStartIndex(in: lines)
+        let bodyStartIndex = LeafspanPreviewCodeFence.frontmatterBodyStartIndex(in: lines)
         if bodyStartIndex > 0 {
             markdownBuffer.append(contentsOf: lines[0..<bodyStartIndex])
             index = bodyStartIndex
@@ -292,20 +306,6 @@ public enum LeafspanMarkdownRichBlockParser {
 
         flushMarkdown()
         return segments
-    }
-
-    private static func frontmatterBodyStartIndex(in lines: [String]) -> Int {
-        guard let first = lines.first else { return 0 }
-        let strippedFirst = first.hasPrefix("\u{FEFF}") ? String(first.dropFirst()) : first
-        guard strippedFirst.trimmingCharacters(in: .whitespaces) == "---" else { return 0 }
-        let limit = min(lines.count, 202)
-        for idx in 1..<limit {
-            let trimmed = lines[idx].trimmingCharacters(in: .whitespaces)
-            if trimmed == "---" || trimmed == "..." {
-                return idx + 1
-            }
-        }
-        return 0
     }
 
     private static func findClosingFenceIndex(

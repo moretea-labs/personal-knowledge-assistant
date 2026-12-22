@@ -102,4 +102,20 @@ final class MarkdownLeafnoteEmbedsTests: XCTestCase {
         XCTAssertTrue(output.contains("![C# \\[Flow\\]](C%23%20Notes.leafnote#page-2)"))
         XCTAssertTrue(output.contains("Prefix ![[unclosed ![Recovered](Recovered.leafnote)"))
     }
+
+    func testEncodesFragmentDelimitersAndHandlesCRAndOversizedFrontmatter() {
+        let fragInput = "![[Flow.leafnote#section(1)[a]|Diagram]]"
+        let fragOutput = LeafspanMarkdownLeafnoteEmbeds.rewriteEmbeds(in: fragInput)
+        XCTAssertEqual(fragOutput, "![Diagram](Flow.leafnote#section%281%29%5Ba%5D)")
+
+        let crInput = "\u{FEFF}---\rcover: ![[Cover.leafnote]]\r...\r![[Body.leafnote]]"
+        let crOutput = LeafspanMarkdownLeafnoteEmbeds.rewriteEmbeds(in: crInput)
+        XCTAssertEqual(crOutput, "\u{FEFF}---\ncover: ![[Cover.leafnote]]\n...\n![Body](Body.leafnote)")
+
+        // Oversized (>202 lines) unclosed frontmatter block must not swallow subsequent embeds.
+        let oversized = (["---", "cover: ![[Cover.leafnote]]"] + (0..<202).map { "k\($0): v" } + ["---", "![[Body.leafnote]]"]).joined(separator: "\n")
+        let oversizedOutput = LeafspanMarkdownLeafnoteEmbeds.rewriteEmbeds(in: oversized)
+        XCTAssertTrue(oversizedOutput.contains("cover: ![Cover](Cover.leafnote)"))
+        XCTAssertTrue(oversizedOutput.contains("![Body](Body.leafnote)"))
+    }
 }

@@ -12,6 +12,14 @@ public enum LeafspanMarkdownLeafnoteEmbeds {
         return allowed
     }()
 
+    private static let fragmentAllowedCharacters: CharacterSet = {
+        var allowed = CharacterSet.urlFragmentAllowed
+        // Keep Markdown destination delimiters and literal `%` percent-encoded
+        // so `![Caption](path#fragment)` never terminates early.
+        allowed.remove(charactersIn: "()[]|%")
+        return allowed
+    }()
+
     /// Parses a `#page-N`, `#page=N`, `#pN`, `#p-N`, `#p.N`, or `#N` fragment into a 0-based page index.
     public static func pageIndex(fromFragment fragment: String?) -> Int {
         guard let fragment else { return 0 }
@@ -56,11 +64,11 @@ public enum LeafspanMarkdownLeafnoteEmbeds {
             return markdown
         }
 
-        let lines = splitLinesNormalized(markdown)
+        let lines = LeafspanPreviewCodeFence.splitLinesNormalized(markdown)
         var outputLines: [String] = []
         outputLines.reserveCapacity(lines.count)
 
-        let bodyStartIndex = frontmatterBodyStartIndex(in: lines)
+        let bodyStartIndex = LeafspanPreviewCodeFence.frontmatterBodyStartIndex(in: lines)
         if bodyStartIndex > 0 {
             outputLines.append(contentsOf: lines[0..<bodyStartIndex])
         }
@@ -89,30 +97,6 @@ public enum LeafspanMarkdownLeafnoteEmbeds {
         }
 
         return outputLines.joined(separator: "\n")
-    }
-
-    private static func splitLinesNormalized(_ text: String) -> [String] {
-        if text.utf8.contains(0x0D) {
-            let normalized = text
-                .replacingOccurrences(of: "\r\n", with: "\n")
-                .replacingOccurrences(of: "\r", with: "\n")
-            return LeafspanPreviewCodeFence.splitLFStrippingCR(normalized)
-        }
-        return LeafspanPreviewCodeFence.splitLFStrippingCR(text)
-    }
-
-    private static func frontmatterBodyStartIndex(in lines: [String]) -> Int {
-        guard let first = lines.first else { return 0 }
-        let strippedFirst = first.hasPrefix("\u{FEFF}") ? String(first.dropFirst()) : first
-        guard strippedFirst.trimmingCharacters(in: .whitespaces) == "---" else { return 0 }
-        let limit = min(lines.count, 202)
-        for idx in 1..<limit {
-            let trimmed = lines[idx].trimmingCharacters(in: .whitespaces)
-            if trimmed == "---" || trimmed == "..." {
-                return idx + 1
-            }
-        }
-        return 0
     }
 
     private static func rewriteLine(_ line: String) -> String {
@@ -258,7 +242,7 @@ public enum LeafspanMarkdownLeafnoteEmbeds {
 
         let destination: String
         if let fragment {
-            let encodedFrag = fragment.addingPercentEncoding(withAllowedCharacters: .urlFragmentAllowed) ?? fragment
+            let encodedFrag = fragment.addingPercentEncoding(withAllowedCharacters: fragmentAllowedCharacters) ?? fragment
             destination = "\(encodedPath)#\(encodedFrag)"
         } else {
             destination = encodedPath
