@@ -67,21 +67,27 @@ public struct LeafspanTagIndex: Equatable, Sendable {
     }
 
     /// Builds a derived index by enumerating local Markdown files directly under `root`.
-    /// Skips hidden files/folders and package bundles (`.leafnote`, `.mindnode`, `.app`, `.git`)
-    /// while enforcing symlink containment and dataless-file safety.
+    /// Skips hidden files/folders, `.leafspanignore` rules, and package bundles
+    /// (`.leafnote`, `.mindnode`, `.app`, `.git`) while enforcing symlink containment
+    /// and dataless-file safety.
     public static func build(
         root: URL,
         maxFiles: Int = 2000,
         maxBytesPerFile: Int = 512 * 1024
     ) -> LeafspanTagIndex {
         let standardizedRoot = root.standardizedFileURL
+        let canonicalRoot = standardizedRoot.resolvingSymlinksInPath().standardizedFileURL
         let rootPath = standardizedRoot.path
-        let canonicalRootPath = standardizedRoot.resolvingSymlinksInPath().standardizedFileURL.path
+        let canonicalRootPath = canonicalRoot.path
         let fm = FileManager.default
         let skippedBundleExtensions: Set<String> = ["leafnote", "mindnode", "app", "xcworkspace", "xcodeproj"]
+        let ignoreRules = LeafspanIgnoreRules.load(fromWorkspaceRoot: canonicalRoot, fileManager: fm)
+        let rootIsSymlink = (try? standardizedRoot.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) == true
+        let enumRoot = rootIsSymlink ? canonicalRoot : standardizedRoot
+        let enumPrefix = enumRoot.path == "/" ? "/" : (enumRoot.path.hasSuffix("/") ? enumRoot.path : enumRoot.path + "/")
 
         guard let enumerator = fm.enumerator(
-            at: standardizedRoot,
+            at: enumRoot,
             includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey],
             options: [.skipsHiddenFiles, .skipsPackageDescendants]
         ) else {
@@ -93,16 +99,28 @@ public struct LeafspanTagIndex: Equatable, Sendable {
 
         for case let url as URL in enumerator {
             guard inspected < maxFiles else { break }
-            let ext = url.pathExtension.lowercased()
             let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
-            if values?.isDirectory == true {
+            let isDir = values?.isDirectory == true
+            if values?.isSymbolicLink == true {
+                if isDir { enumerator.skipDescendants() }
+                continue
+            }
+            let standardized = url.standardizedFileURL
+            let relPath = standardized.path.hasPrefix(enumPrefix)
+                ? String(standardized.path.dropFirst(enumPrefix.count))
+                : standardized.lastPathComponent
+            if ignoreRules.isIgnored(relativePath: relPath, isDirectory: isDir) {
+                if isDir { enumerator.skipDescendants() }
+                continue
+            }
+            let ext = url.pathExtension.lowercased()
+            if isDir {
                 if skippedBundleExtensions.contains(ext) {
                     enumerator.skipDescendants()
                 }
                 continue
             }
             guard ext == "md" || ext == "markdown" else { continue }
-            let standardized = url.standardizedFileURL
             guard let stamp = LeafspanSearchFileAccess.fileStampIfContained(
                 standardized,
                 inRootPath: rootPath,

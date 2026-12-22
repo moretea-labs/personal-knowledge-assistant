@@ -248,4 +248,50 @@ final class TagAndFrontmatterIndexTests: XCTestCase {
         )
         XCTAssertEqual(meta.frontmatterTags, ["study/notes", "swift-6"])
     }
+
+    func testBuildFromScannedCanonicalDocsUnderSymlinkedWorkspaceRootAndIgnoreRules() throws {
+        let fm = FileManager.default
+        let base = fm.temporaryDirectory.appendingPathComponent("LeafspanTagSymlink-\(UUID().uuidString)", isDirectory: true)
+        let realRoot = base.appendingPathComponent("RealVault", isDirectory: true)
+        let linkRoot = base.appendingPathComponent("VaultLink", isDirectory: true)
+        let outside = base.appendingPathComponent("Outside", isDirectory: true)
+        let ignoredDir = realRoot.appendingPathComponent("node_modules/pkg", isDirectory: true)
+        let customIgnoredDir = realRoot.appendingPathComponent("Archive", isDirectory: true)
+
+        try fm.createDirectory(at: realRoot, withIntermediateDirectories: true)
+        try fm.createDirectory(at: outside, withIntermediateDirectories: true)
+        try fm.createDirectory(at: ignoredDir, withIntermediateDirectories: true)
+        try fm.createDirectory(at: customIgnoredDir, withIntermediateDirectories: true)
+        try fm.createSymbolicLink(at: linkRoot, withDestinationURL: realRoot)
+        defer { try? fm.removeItem(at: base) }
+
+        try "Archive/\n*.draft.md\n".write(
+            to: realRoot.appendingPathComponent(".leafspanignore"),
+            atomically: true,
+            encoding: .utf8
+        )
+        let keptNote = realRoot.appendingPathComponent("Study.md")
+        try "---\ntags: [kernel]\n---\nReal #notes/swift".write(to: keptNote, atomically: true, encoding: .utf8)
+        try "#polluted-node-modules".write(to: ignoredDir.appendingPathComponent("README.md"), atomically: true, encoding: .utf8)
+        try "#polluted-archive".write(to: customIgnoredDir.appendingPathComponent("Old.md"), atomically: true, encoding: .utf8)
+        try "#polluted-draft".write(to: realRoot.appendingPathComponent("Idea.draft.md"), atomically: true, encoding: .utf8)
+
+        let outsideNote = outside.appendingPathComponent("Secret.md")
+        try "#escaped-secret".write(to: outsideNote, atomically: true, encoding: .utf8)
+        try fm.createSymbolicLink(at: realRoot.appendingPathComponent("Escape.md"), withDestinationURL: outsideNote)
+
+        let scanned = try LeafspanWorkspaceScanner.scan(root: linkRoot)
+        let fromScanned = LeafspanTagIndex.build(from: scanned, root: linkRoot)
+        XCTAssertEqual(fromScanned.documentsByPath.count, 1)
+        XCTAssertEqual(Set(fromScanned.tags.map(\.id)), Set(["kernel", "notes", "notes/swift"]))
+        XCTAssertTrue(fromScanned.paths(matchingTag: "escaped-secret").isEmpty)
+
+        let fromRoot = LeafspanTagIndex.build(root: linkRoot)
+        XCTAssertEqual(fromRoot.documentsByPath.count, 1)
+        XCTAssertEqual(Set(fromRoot.tags.map(\.id)), Set(["kernel", "notes", "notes/swift"]))
+        XCTAssertTrue(fromRoot.paths(matchingTag: "polluted-node-modules").isEmpty)
+        XCTAssertTrue(fromRoot.paths(matchingTag: "polluted-archive").isEmpty)
+        XCTAssertTrue(fromRoot.paths(matchingTag: "polluted-draft").isEmpty)
+        XCTAssertTrue(fromRoot.paths(matchingTag: "escaped-secret").isEmpty)
+    }
 }

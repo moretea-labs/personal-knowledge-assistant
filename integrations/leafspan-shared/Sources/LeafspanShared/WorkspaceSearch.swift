@@ -206,14 +206,19 @@ public enum LeafspanWorkspaceSearch {
         let canonicalRootPath: String
         let rootPathPrefix: String
         let rootPathPrefixLength: Int
+        let canonicalRootPathPrefix: String
+        let canonicalRootPathPrefixLength: Int
         let foldedRootPath: String
         let foldedFolderPrefix: String
+        let foldedCanonicalRootPath: String
+        let foldedCanonicalFolderPrefix: String
         let foldedQuery: String
         let foldedTerms: [String]
         let fuzzyQueryTerms: [[Character]?]
         let queryTransliteration: LeafspanSearchTransliterationKey
         let canMatchPinyin: Bool
         let rootTransliterationLength: Int
+        let canonicalRootTransliterationLength: Int
     }
 
     private struct BodyReadState {
@@ -270,9 +275,12 @@ public enum LeafspanWorkspaceSearch {
         guard !terms.isEmpty else { return nil }
         let rootPath = root.standardizedFileURL.path
         let canonicalRootPath = root.standardizedFileURL.resolvingSymlinksInPath().path
-        let rootPathPrefix = rootPath.hasSuffix("/") ? rootPath : rootPath + "/"
+        let rootPathPrefix = rootPath == "/" ? "/" : (rootPath.hasSuffix("/") ? rootPath : rootPath + "/")
+        let canonicalRootPathPrefix = canonicalRootPath == "/" ? "/" : (canonicalRootPath.hasSuffix("/") ? canonicalRootPath : canonicalRootPath + "/")
         let foldedRootPath = fold(rootPath)
         let foldedFolderPrefix = foldedRootPath.hasSuffix("/") ? foldedRootPath : foldedRootPath + "/"
+        let foldedCanonicalRootPath = canonicalRootPath == rootPath ? foldedRootPath : fold(canonicalRootPath)
+        let foldedCanonicalFolderPrefix = foldedCanonicalRootPath.hasSuffix("/") ? foldedCanonicalRootPath : foldedCanonicalRootPath + "/"
         // Normalize the query once. NaturalLanguage tokenization and pinyin
         // transforms are substantially more expensive than literal path checks.
         let queryTransliteration = queryTransliterationKey(query)
@@ -280,20 +288,31 @@ public enum LeafspanWorkspaceSearch {
         let rootTransliterationLength = canMatchPinyin
             ? queryTransliterationKey(rootPath).value.count
             : 0
+        let canonicalRootTransliterationLength: Int
+        if canMatchPinyin && canonicalRootPath != rootPath {
+            canonicalRootTransliterationLength = queryTransliterationKey(canonicalRootPath).value.count
+        } else {
+            canonicalRootTransliterationLength = rootTransliterationLength
+        }
         return PreparedSearchQuery(
             terms: terms,
             rootPath: rootPath,
             canonicalRootPath: canonicalRootPath,
             rootPathPrefix: rootPathPrefix,
             rootPathPrefixLength: rootPathPrefix.count,
+            canonicalRootPathPrefix: canonicalRootPathPrefix,
+            canonicalRootPathPrefixLength: canonicalRootPathPrefix.count,
             foldedRootPath: foldedRootPath,
             foldedFolderPrefix: foldedFolderPrefix,
+            foldedCanonicalRootPath: foldedCanonicalRootPath,
+            foldedCanonicalFolderPrefix: foldedCanonicalFolderPrefix,
             foldedQuery: fold(query),
             foldedTerms: terms.map(fold),
             fuzzyQueryTerms: terms.map(fuzzyQueryCharacters),
             queryTransliteration: queryTransliteration,
             canMatchPinyin: canMatchPinyin,
-            rootTransliterationLength: rootTransliterationLength
+            rootTransliterationLength: rootTransliterationLength,
+            canonicalRootTransliterationLength: canonicalRootTransliterationLength
         )
     }
 
@@ -309,16 +328,35 @@ public enum LeafspanWorkspaceSearch {
         state: inout BodyReadState
     ) -> (hit: LeafspanSearchHit, rank: Int, order: Int)? {
         let item = entry.item
-        guard item.id.hasPrefix(prepared.rootPathPrefix) else { return nil }
-        let path = String(item.id.dropFirst(prepared.rootPathPrefixLength))
-        let foldedPath = foldedRelativePath(for: entry, path: path, prepared: prepared)
+        let matchedPrefixLength: Int
+        let matchedRootTransliterationLength: Int
+        let useCanonicalRoot: Bool
+        if item.id.hasPrefix(prepared.rootPathPrefix) {
+            matchedPrefixLength = prepared.rootPathPrefixLength
+            matchedRootTransliterationLength = prepared.rootTransliterationLength
+            useCanonicalRoot = false
+        } else if prepared.canonicalRootPathPrefix != prepared.rootPathPrefix,
+                  item.id.hasPrefix(prepared.canonicalRootPathPrefix) {
+            matchedPrefixLength = prepared.canonicalRootPathPrefixLength
+            matchedRootTransliterationLength = prepared.canonicalRootTransliterationLength
+            useCanonicalRoot = true
+        } else {
+            return nil
+        }
+        let path = String(item.id.dropFirst(matchedPrefixLength))
+        let foldedPath = foldedRelativePath(
+            for: entry,
+            path: path,
+            prepared: prepared,
+            useCanonicalRoot: useCanonicalRoot
+        )
         let rawPathTerms = prepared.foldedTerms.allSatisfy { foldedPath.contains($0) }
         let fuzzyPathTerms = matchesFuzzyTerms(in: foldedPath, rawText: path, prepared: prepared)
         let pathPinyinMatch = prepared.canMatchPinyin && !rawPathTerms
             && matchesTransliteration(
                 entry.pathTransliterationKey,
                 query: prepared.queryTransliteration,
-                minimumTokenStart: prepared.rootTransliterationLength
+                minimumTokenStart: matchedRootTransliterationLength
             )
         let nameMatch = fuzzyPathTerms || pathPinyinMatch
         var content: String?
@@ -368,16 +406,19 @@ public enum LeafspanWorkspaceSearch {
     private static func foldedRelativePath(
         for entry: LeafspanSearchEntry,
         path: String,
-        prepared: PreparedSearchQuery
+        prepared: PreparedSearchQuery,
+        useCanonicalRoot: Bool
     ) -> String {
         // Quick Open already owns normalized folder/name keys for this exact
         // workspace snapshot. Reuse them rather than case/diacritic-folding
         // every path and filename again on each search keystroke.
-        if entry.foldedFolder == prepared.foldedRootPath {
+        let targetRoot = useCanonicalRoot ? prepared.foldedCanonicalRootPath : prepared.foldedRootPath
+        let targetPrefix = useCanonicalRoot ? prepared.foldedCanonicalFolderPrefix : prepared.foldedFolderPrefix
+        if entry.foldedFolder == targetRoot {
             return entry.foldedName
         }
-        if entry.foldedFolder.hasPrefix(prepared.foldedFolderPrefix) {
-            let relativeFolder = entry.foldedFolder.dropFirst(prepared.foldedFolderPrefix.count)
+        if entry.foldedFolder.hasPrefix(targetPrefix) {
+            let relativeFolder = entry.foldedFolder.dropFirst(targetPrefix.count)
             return relativeFolder.isEmpty
                 ? entry.foldedName
                 : String(relativeFolder) + "/" + entry.foldedName

@@ -243,7 +243,7 @@ public enum LeafspanTemplateKit {
         }
 
         let targetStandardized = targetDirectory.standardizedFileURL
-        let targetIsRoot = targetStandardized.path == rootPath
+        let targetIsRoot = targetStandardized.path == rootPath || targetStandardized.path == canonicalRootPath
         if !targetIsRoot {
             guard LeafspanSearchFileAccess.fileStampIfContained(
                 targetStandardized,

@@ -93,4 +93,31 @@ final class TemplateKitTests: XCTestCase {
         let discovered = LeafspanTemplateKit.discoverTemplates(in: root)
         XCTAssertEqual(discovered.map(\.name), ["Valid"])
     }
+
+    func testDiscoverAndCreateNoteWorksWhenWorkspaceRootIsSymlinked() throws {
+        let fm = FileManager.default
+        let base = fm.temporaryDirectory.appendingPathComponent("LeafspanTplSymlink-\(UUID().uuidString)", isDirectory: true)
+        let realRoot = base.appendingPathComponent("RealVault", isDirectory: true)
+        let linkRoot = base.appendingPathComponent("VaultLink", isDirectory: true)
+        let templatesDir = realRoot.appendingPathComponent("Templates", isDirectory: true)
+        let notesDir = realRoot.appendingPathComponent("Notes", isDirectory: true)
+        try fm.createDirectory(at: templatesDir, withIntermediateDirectories: true)
+        try fm.createDirectory(at: notesDir, withIntermediateDirectories: true)
+        try fm.createSymbolicLink(at: linkRoot, withDestinationURL: realRoot)
+        defer { try? fm.removeItem(at: base) }
+
+        try "# {{title}}".write(to: templatesDir.appendingPathComponent("Brief.md"), atomically: true, encoding: .utf8)
+
+        let discovered = LeafspanTemplateKit.discoverTemplates(in: linkRoot)
+        XCTAssertEqual(discovered.map(\.name), ["Brief"])
+        let template = try XCTUnwrap(discovered.first)
+
+        // Create note in canonicalized workspace root and canonicalized subfolder.
+        let canonicalRoot = realRoot.standardizedFileURL.resolvingSymlinksInPath()
+        let canonicalNotesDir = notesDir.standardizedFileURL.resolvingSymlinksInPath()
+        let rootNote = try LeafspanTemplateKit.createNote(from: template, in: canonicalRoot, workspaceRoot: linkRoot, title: "Root Note")
+        let subNote = try LeafspanTemplateKit.createNote(from: template, in: canonicalNotesDir, workspaceRoot: linkRoot, title: "Sub Note")
+        XCTAssertTrue(fm.fileExists(atPath: rootNote.path))
+        XCTAssertTrue(fm.fileExists(atPath: subNote.path))
+    }
 }

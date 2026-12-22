@@ -12,15 +12,29 @@ struct LeafspanSearchFileStamp: Equatable, Sendable {
 }
 
 enum LeafspanSearchFileAccess {
+    private static func normalizedFolderPrefix(_ path: String) -> String {
+        if path == "/" { return "/" }
+        return path.hasSuffix("/") ? path : path + "/"
+    }
+
     static func fileStampIfContained(
         _ candidate: URL,
         inRootPath rootPath: String,
         canonicalRootPath: String
     ) -> LeafspanSearchFileStamp? {
         let path = candidate.standardizedFileURL.path
-        let prefix = rootPath.hasSuffix("/") ? rootPath : rootPath + "/"
-        guard path.hasPrefix(prefix) else { return nil }
-        let components = Array(path.dropFirst(prefix.count).split(separator: "/"))
+        let rootPrefix = normalizedFolderPrefix(rootPath)
+        let relativeSubstring: Substring
+        if path.hasPrefix(rootPrefix) {
+            relativeSubstring = path.dropFirst(rootPrefix.count)
+        } else {
+            let canonicalPrefix = normalizedFolderPrefix(canonicalRootPath)
+            guard canonicalPrefix != rootPrefix, path.hasPrefix(canonicalPrefix) else {
+                return nil
+            }
+            relativeSubstring = path.dropFirst(canonicalPrefix.count)
+        }
+        let components = Array(relativeSubstring.split(separator: "/"))
         guard !components.isEmpty else { return nil }
 
         var cursor = URL(fileURLWithPath: canonicalRootPath, isDirectory: true)

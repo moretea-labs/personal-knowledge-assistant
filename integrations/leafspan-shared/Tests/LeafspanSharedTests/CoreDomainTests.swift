@@ -524,4 +524,39 @@ final class CoreDomainTests: XCTestCase {
             "https://en.wikipedia.org/wiki/Foo_(bar)",
         ])
     }
+
+    func testWorkspaceSearchSupportsSymlinkedWorkspaceRootWithScannedCanonicalEntries() throws {
+        let fm = FileManager.default
+        let base = fm.temporaryDirectory.appendingPathComponent("LeafspanSearchSymlink-\(UUID().uuidString)", isDirectory: true)
+        let realRoot = base.appendingPathComponent("RealVault", isDirectory: true)
+        let linkRoot = base.appendingPathComponent("VaultLink", isDirectory: true)
+        let sub = realRoot.appendingPathComponent("Research", isDirectory: true)
+        let outside = base.appendingPathComponent("Outside", isDirectory: true)
+        try fm.createDirectory(at: sub, withIntermediateDirectories: true)
+        try fm.createDirectory(at: outside, withIntermediateDirectories: true)
+        try fm.createSymbolicLink(at: linkRoot, withDestinationURL: realRoot)
+        defer { try? fm.removeItem(at: base) }
+
+        let note = sub.appendingPathComponent("Architecture.md")
+        try "Body token: SYMLINK_ROOT_VERIFIED".write(to: note, atomically: true, encoding: .utf8)
+
+        let outsideNote = outside.appendingPathComponent("Secret.md")
+        try "SYMLINK_ROOT_VERIFIED".write(to: outsideNote, atomically: true, encoding: .utf8)
+        let escapeSymlink = realRoot.appendingPathComponent("Escape.md")
+        try fm.createSymbolicLink(at: escapeSymlink, withDestinationURL: outsideNote)
+
+        let scanned = try LeafspanWorkspaceScanner.scan(root: linkRoot)
+        let entries = LeafspanSearchEntry.entries(from: scanned) + [
+            LeafspanSearchEntry(
+                item: LeafspanSearchDocument(url: escapeSymlink, name: "Escape", isMarkdown: true),
+                insertionOrder: 99
+            )
+        ]
+
+        let bodyResult = LeafspanWorkspaceSearch.search(entries: entries, root: linkRoot, query: "SYMLINK_ROOT_VERIFIED")
+        XCTAssertEqual(bodyResult.hits.map(\.title), ["Architecture"])
+
+        let pathResult = LeafspanWorkspaceSearch.search(entries: entries, root: linkRoot, query: "Research Architecture", searchBodies: false)
+        XCTAssertEqual(pathResult.hits.map(\.title), ["Architecture"])
+    }
 }
