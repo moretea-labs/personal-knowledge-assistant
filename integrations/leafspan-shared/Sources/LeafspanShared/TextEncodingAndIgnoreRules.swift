@@ -100,10 +100,14 @@ public enum LeafspanTextEncodingPolicy: Sendable {
         }
 
         if data.starts(with: [0xFF, 0xFE]) {
-            guard let raw = String(data: data, encoding: .utf16LittleEndian) else {
+            guard data.count.isMultiple(of: 2),
+                  let raw = String(data: data, encoding: .utf16LittleEndian) else {
                 return .failure(.unsupportedEncoding)
             }
             let cleaned = raw.hasPrefix("\u{FEFF}") ? String(raw.dropFirst()) : raw
+            guard !cleaned.unicodeScalars.contains("\0") else {
+                return .failure(.binaryDataDetected)
+            }
             return .success(LeafspanDecodedText(
                 textNormalizedLF: LeafspanLineEnding.normalizeToLF(cleaned),
                 encoding: .utf16LittleEndian,
@@ -112,10 +116,14 @@ public enum LeafspanTextEncodingPolicy: Sendable {
         }
 
         if data.starts(with: [0xFE, 0xFF]) {
-            guard let raw = String(data: data, encoding: .utf16BigEndian) else {
+            guard data.count.isMultiple(of: 2),
+                  let raw = String(data: data, encoding: .utf16BigEndian) else {
                 return .failure(.unsupportedEncoding)
             }
             let cleaned = raw.hasPrefix("\u{FEFF}") ? String(raw.dropFirst()) : raw
+            guard !cleaned.unicodeScalars.contains("\0") else {
+                return .failure(.binaryDataDetected)
+            }
             return .success(LeafspanDecodedText(
                 textNormalizedLF: LeafspanLineEnding.normalizeToLF(cleaned),
                 encoding: .utf16BigEndian,
@@ -221,9 +229,33 @@ public struct LeafspanIgnoreRules: Equatable, Sendable {
         return LeafspanIgnoreRules(rules: parsed)
     }
 
+    private static let maxIgnoreFileBytes = 1 * 1024 * 1024
+
     public static func load(fromWorkspaceRoot root: URL, fileManager: FileManager = .default) -> LeafspanIgnoreRules {
-        let ignoreURL = root.appendingPathComponent(".leafspanignore")
-        guard let data = try? Data(contentsOf: ignoreURL),
+        let canonicalRoot = root.standardizedFileURL.resolvingSymlinksInPath()
+        let ignoreURL = canonicalRoot.appendingPathComponent(".leafspanignore", isDirectory: false)
+        guard case .success(let validatedURL) = LeafspanPathSecurity.validateContainedURL(
+            ignoreURL,
+            in: canonicalRoot,
+            allowSymlinks: false,
+            fileManager: fileManager
+        ) else {
+            return .default
+        }
+        guard !LeafspanCloudFileInspector.hasEvictedPlaceholder(at: validatedURL, fileManager: fileManager) else {
+            return .default
+        }
+        guard let values = try? validatedURL.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]),
+              values.isRegularFile == true,
+              values.isSymbolicLink != true,
+              (values.fileSize ?? 0) <= maxIgnoreFileBytes else {
+            return .default
+        }
+        guard let data = try? LeafspanCoordinatedFileIO.coordinatedRead(
+            from: validatedURL,
+            fileManager: fileManager
+        ),
+              data.count <= maxIgnoreFileBytes,
               case .success(let decoded) = LeafspanTextEncodingPolicy.decode(data) else {
             return .default
         }
@@ -231,9 +263,12 @@ public struct LeafspanIgnoreRules: Equatable, Sendable {
     }
 
     public func isIgnored(relativePath: String, isDirectory: Bool) -> Bool {
-        let cleanRel = relativePath.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-        guard !cleanRel.isEmpty else { return false }
-        let components = cleanRel.split(separator: "/").map(String.init)
+        let components = relativePath
+            .split(separator: "/")
+            .map(String.init)
+            .filter { !$0.isEmpty && $0 != "." }
+        guard !components.isEmpty else { return false }
+        let cleanRel = components.joined(separator: "/")
         let basename = components.last ?? cleanRel
 
         if isDirectory && Self.defaultIgnoredDirectoryNames.contains(basename) {
@@ -245,6 +280,25 @@ public struct LeafspanIgnoreRules: Equatable, Sendable {
             }
         }
 
+        // Propagate directory-level ignore rules to descendant paths when callers
+        // query a nested file path directly rather than pruning during traversal.
+        if components.count > 1 {
+            var ancestor = components[0]
+            if matchesCustomRules(cleanRel: ancestor, basename: components[0], isDirectory: true) {
+                return true
+            }
+            for component in components.dropFirst().dropLast() {
+                ancestor += "/" + component
+                if matchesCustomRules(cleanRel: ancestor, basename: component, isDirectory: true) {
+                    return true
+                }
+            }
+        }
+
+        return matchesCustomRules(cleanRel: cleanRel, basename: basename, isDirectory: isDirectory)
+    }
+
+    private func matchesCustomRules(cleanRel: String, basename: String, isDirectory: Bool) -> Bool {
         var ignored = false
         for rule in rules {
             if rule.directoryOnly && !isDirectory {

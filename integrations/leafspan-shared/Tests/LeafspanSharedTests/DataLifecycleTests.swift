@@ -1462,6 +1462,76 @@ final class DataLifecycleTests: XCTestCase {
         XCTAssertFalse(rules.isIgnored(relativePath: "keep.tmp", isDirectory: false))
         XCTAssertTrue(rules.isIgnored(relativePath: "drafts", isDirectory: true))
         XCTAssertFalse(rules.isIgnored(relativePath: "drafts", isDirectory: false))
+        XCTAssertTrue(rules.isIgnored(relativePath: "drafts/note.md", isDirectory: false))
+        XCTAssertTrue(rules.isIgnored(relativePath: "./drafts//sub/note.md", isDirectory: false))
+    }
+
+    func testDL13IgnoreRulesLoadGuardsSymlinksPlaceholdersAndUTF16DecodeRejectsOddOrNulData() throws {
+        // Odd-byte UTF-16 payloads and UTF-32/NUL-containing UTF-16 payloads are rejected safely
+        XCTAssertEqual(
+            LeafspanTextEncodingPolicy.decode(Data([0xFF, 0xFE, 0x41])),
+            .failure(.unsupportedEncoding)
+        )
+        XCTAssertEqual(
+            LeafspanTextEncodingPolicy.decode(Data([0xFE, 0xFF, 0x00, 0x41, 0x00])),
+            .failure(.unsupportedEncoding)
+        )
+        XCTAssertEqual(
+            LeafspanTextEncodingPolicy.decode(Data([0xFF, 0xFE, 0x00, 0x00, 0x41, 0x00, 0x00, 0x00])),
+            .failure(.binaryDataDetected)
+        )
+        XCTAssertEqual(
+            LeafspanTextEncodingPolicy.decode(Data([0xFE, 0xFF, 0x00, 0x00])),
+            .failure(.binaryDataDetected)
+        )
+
+        // Valid UTF-16LE with CJK/emoji still round-trips cleanly
+        let utf16Encoded = LeafspanTextEncodingPolicy.encode("中文 🌱\nline2", preservingLineEnding: .crlf, encoding: .utf16LittleEndian)
+        let utf16Decoded = try LeafspanTextEncodingPolicy.decode(utf16Encoded).get()
+        XCTAssertEqual(utf16Decoded.encoding, .utf16LittleEndian)
+        XCTAssertEqual(utf16Decoded.originalLineEnding, .crlf)
+        XCTAssertEqual(utf16Decoded.textNormalizedLF, "中文 🌱\nline2")
+
+        let fm = FileManager.default
+        let tempBase = fm.temporaryDirectory.appendingPathComponent("leafspan-dl13-ignore-\(UUID().uuidString)", isDirectory: true)
+        let workspace = tempBase.appendingPathComponent("workspace", isDirectory: true)
+        let externalSecret = tempBase.appendingPathComponent("external-ignore.txt")
+        let symlinkWorkspace = tempBase.appendingPathComponent("workspace-link", isDirectory: true)
+        try fm.createDirectory(at: workspace, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: tempBase) }
+
+        try Data("*.secret\n".utf8).write(to: externalSecret)
+
+        // 1. Symlinked .leafspanignore escaping workspace is ignored safely
+        let ignoreURL = workspace.appendingPathComponent(".leafspanignore")
+        try fm.createSymbolicLink(at: ignoreURL, withDestinationURL: externalSecret)
+        let symlinkRules = LeafspanIgnoreRules.load(fromWorkspaceRoot: workspace, fileManager: fm)
+        XCTAssertTrue(symlinkRules.rules.isEmpty)
+        XCTAssertFalse(symlinkRules.isIgnored(relativePath: "note.secret", isDirectory: false))
+        try fm.removeItem(at: ignoreURL)
+
+        // 2. Evicted hidden iCloud placeholder for .leafspanignore returns .default without downloading
+        let placeholderURL = workspace.appendingPathComponent("..leafspanignore.icloud")
+        try Data("placeholder".utf8).write(to: placeholderURL)
+        let evictedRules = LeafspanIgnoreRules.load(fromWorkspaceRoot: workspace, fileManager: fm)
+        XCTAssertTrue(evictedRules.rules.isEmpty)
+        try fm.removeItem(at: placeholderURL)
+
+        // 3. UTF-16LE CRLF .leafspanignore loaded via symlinked workspace root propagates directory rules
+        try fm.createSymbolicLink(at: symlinkWorkspace, withDestinationURL: workspace)
+        let ignoreContent = "drafts/\n/private_root\n!/keep.tmp\n"
+        let ignoreData = LeafspanTextEncodingPolicy.encode(
+            ignoreContent,
+            preservingLineEnding: .crlf,
+            encoding: .utf16LittleEndian
+        )
+        try ignoreData.write(to: ignoreURL)
+
+        let loaded = LeafspanIgnoreRules.load(fromWorkspaceRoot: symlinkWorkspace, fileManager: fm)
+        XCTAssertTrue(loaded.isIgnored(relativePath: "drafts/sub/note.md", isDirectory: false))
+        XCTAssertTrue(loaded.isIgnored(relativePath: "private_root/secret.md", isDirectory: false))
+        XCTAssertFalse(loaded.isIgnored(relativePath: "nested/private_root/ok.md", isDirectory: false))
+        XCTAssertFalse(loaded.isIgnored(relativePath: "drafts", isDirectory: false))
     }
 
     func testDL14PDFContentAndOCRIndependentScope() throws {
