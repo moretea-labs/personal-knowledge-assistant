@@ -284,4 +284,52 @@ final class WorkspaceIndexAndLinkGraphTests: XCTestCase {
         XCTAssertNil(LeafspanBrokenLinkNoteCreator.proposedNoteURL(for: "https://example.com/doc", relativeTo: source, workspaceRoot: root))
         XCTAssertNil(LeafspanBrokenLinkNoteCreator.proposedNoteURL(for: "slides.pdf", relativeTo: source, workspaceRoot: root))
     }
+
+    func testParserRespectsNestedFencesMultiBacktickInlineCodeBOMHeadingsAndParenLinks() {
+        let markdown = """
+        \u{FEFF}---
+        title: "C# & Swift Guide"
+        tags: [swift, markdown]
+        ---
+
+        ````markdown
+        # Fake Heading Inside Outer Fence
+        ```
+        [[fake-after-inner-backticks]]
+        ```
+        ````
+
+        ```inline-triple``` before [[real-after-inline-triple]]
+
+        ``use `backtick` inside`` and [[real-after-multibacktick]]
+        Unclosed ` backtick before [[real-after-unclosed]]
+        Escaped \\` backtick \\` before [[real-after-escaped-tick]]
+        Escaped \\[not-link\\](ignored.md) and \\[[ignored-wiki]]
+        [Meeting](notes/Meeting_(2026).md)
+
+        # C#
+        ## Section ###
+        """
+
+        let parsed = LeafspanWorkspaceIndexParser.parseMarkdown(markdown, fallbackTitle: "Fallback")
+        XCTAssertEqual(parsed.title, "C# & Swift Guide")
+        XCTAssertEqual(parsed.headings.map(\.text), ["C#", "Section"])
+        XCTAssertEqual(
+            parsed.outgoingLinks.map(\.targetPathComponent),
+            [
+                "real-after-inline-triple",
+                "real-after-multibacktick",
+                "real-after-unclosed",
+                "real-after-escaped-tick",
+                "notes/Meeting_(2026).md"
+            ]
+        )
+
+        var index = LeafspanWorkspaceIndex(workspaceRootPath: "/tmp/vault")
+        let fp = LeafspanDocumentFingerprint(fileSize: 120, modifiedAt: 50)
+        index.upsertMarkdownIfChanged(relativePath: "guide.md", fingerprint: fp) { markdown }
+        index.upsertMarkdownIfChanged(relativePath: "notes/Meeting_(2026).md", fingerprint: fp) { "# Meeting" }
+        let resolvedTargets = index.outgoingLinks(from: "guide.md").compactMap(\.targetRelativePath)
+        XCTAssertEqual(resolvedTargets, ["notes/Meeting_(2026).md"])
+    }
 }

@@ -121,30 +121,31 @@ public enum LeafspanWorkspaceIndexParser {
         fallbackTitle: String,
         maxSearchableBytes: Int = 65_536
     ) -> ParsedContent {
-        let normalized = text.replacingOccurrences(of: "\r\n", with: "\n")
-        let lines = normalized.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        let bomStripped = text.hasPrefix("\u{FEFF}") ? String(text.dropFirst()) : text
+        let normalized = bomStripped
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\r", with: "\n")
+        let lines = LeafspanPreviewCodeFence.splitLFStrippingCR(normalized)
         let frontmatter = parseFrontmatterTitle(lines: lines)
         var headings: [LeafspanIndexedHeading] = []
         var links: [LeafspanIndexedLink] = []
         var firstH1: String?
-        var inFencedCode = false
-        var fenceMarker = ""
+        var activeFence: LeafspanPreviewCodeFence?
 
         for index in frontmatter.bodyStartIndex..<lines.count {
             let line = lines[index]
-            let trimmed = line.trimmingCharacters(in: .whitespaces)
-            if let fence = fencePrefix(trimmed) {
-                if !inFencedCode {
-                    inFencedCode = true
-                    fenceMarker = fence
-                } else if trimmed.hasPrefix(fenceMarker) {
-                    inFencedCode = false
-                    fenceMarker = ""
+            if let fence = activeFence {
+                if fence.isClosed(by: line) {
+                    activeFence = nil
                 }
                 continue
             }
-            if inFencedCode { continue }
+            if let opening = LeafspanPreviewCodeFence.parse(line) {
+                activeFence = opening
+                continue
+            }
 
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
             let lineNumber = index + 1
             if let heading = parseHeading(trimmed, lineNumber: lineNumber) {
                 headings.append(heading)
@@ -206,26 +207,33 @@ public enum LeafspanWorkspaceIndexParser {
             return (nil, 0)
         }
         var title: String?
-        for idx in 1..<lines.count {
+        let limit = min(lines.count, 202)
+        for idx in 1..<limit {
             let trimmed = lines[idx].trimmingCharacters(in: .whitespaces)
             if trimmed == "---" || trimmed == "..." {
                 return (title, idx + 1)
             }
             if trimmed.lowercased().hasPrefix("title:") {
-                let raw = trimmed.dropFirst("title:".count).trimmingCharacters(in: .whitespaces)
-                let unquoted = raw.trimmingCharacters(in: CharacterSet(charactersIn: "\"\'"))
-                if !unquoted.isEmpty {
-                    title = unquoted
+                let raw = String(trimmed.dropFirst("title:".count)).trimmingCharacters(in: .whitespaces)
+                let cleaned = unquoteFrontmatterScalar(raw)
+                if !cleaned.isEmpty {
+                    title = cleaned
                 }
             }
         }
         return (nil, 0)
     }
 
-    private static func fencePrefix(_ trimmed: String) -> String? {
-        if trimmed.hasPrefix("```") { return "```" }
-        if trimmed.hasPrefix("~~~") { return "~~~" }
-        return nil
+    private static func unquoteFrontmatterScalar(_ raw: String) -> String {
+        guard !raw.isEmpty else { return "" }
+        if raw.count >= 2,
+           ((raw.hasPrefix("\"") && raw.hasSuffix("\"")) || (raw.hasPrefix("'") && raw.hasSuffix("'"))) {
+            return String(raw.dropFirst().dropLast())
+        }
+        if let commentStart = raw.range(of: " #")?.lowerBound {
+            return String(raw[..<commentStart]).trimmingCharacters(in: .whitespaces)
+        }
+        return raw
     }
 
     private static func parseHeading(_ trimmed: String, lineNumber: Int) -> LeafspanIndexedHeading? {
@@ -237,8 +245,14 @@ public enum LeafspanWorkspaceIndexParser {
         let rest = trimmed.dropFirst(level)
         guard rest.first == " " || rest.first == "\t" else { return nil }
         var text = rest.trimmingCharacters(in: .whitespaces)
-        while text.hasSuffix("#") { text.removeLast() }
-        text = text.trimmingCharacters(in: .whitespaces)
+        let withoutTrailingHashes = text.reversed().drop(while: { $0 == "#" })
+        if withoutTrailingHashes.count < text.count {
+            if withoutTrailingHashes.isEmpty {
+                text = ""
+            } else if let preceding = withoutTrailingHashes.first, preceding == " " || preceding == "\t" {
+                text = String(withoutTrailingHashes.reversed()).trimmingCharacters(in: .whitespaces)
+            }
+        }
         guard !text.isEmpty else { return nil }
         return LeafspanIndexedHeading(
             text: text,
@@ -262,16 +276,71 @@ public enum LeafspanWorkspaceIndexParser {
 
     private static func stripInlineCodeSpans(_ line: String) -> String {
         guard line.contains("`") else { return line }
+        let chars = Array(line)
+        let count = chars.count
         var out = ""
-        var inCode = false
-        for ch in line {
-            if ch == "`" {
-                inCode.toggle()
-            } else if !inCode {
-                out.append(ch)
+        out.reserveCapacity(count)
+        var i = 0
+
+        while i < count {
+            if chars[i] == "\\" && i + 1 < count {
+                out.append(chars[i])
+                out.append(chars[i + 1])
+                i += 2
+                continue
+            }
+            guard chars[i] == "`" else {
+                out.append(chars[i])
+                i += 1
+                continue
+            }
+            var openLen = 0
+            while i + openLen < count && chars[i + openLen] == "`" {
+                openLen += 1
+            }
+            if let closeEnd = closingBacktickEnd(in: chars, from: i + openLen, length: openLen) {
+                out.append(" ")
+                i = closeEnd
+            } else {
+                out.append(contentsOf: chars[i..<(i + openLen)])
+                i += openLen
             }
         }
         return out
+    }
+
+    private static func closingBacktickEnd(in chars: [Character], from start: Int, length openLen: Int) -> Int? {
+        var scan = start
+        while scan < chars.count {
+            guard chars[scan] == "`" else {
+                scan += 1
+                continue
+            }
+            var runLen = 0
+            while scan + runLen < chars.count && chars[scan + runLen] == "`" {
+                runLen += 1
+            }
+            if runLen == openLen {
+                return scan + runLen
+            }
+            scan += runLen
+        }
+        return nil
+    }
+
+    private static func isEscaped(in line: String, at index: String.Index) -> Bool {
+        var backslashes = 0
+        var cursor = index
+        while cursor > line.startIndex {
+            let prev = line.index(before: cursor)
+            if line[prev] == "\\" {
+                backslashes += 1
+                cursor = prev
+            } else {
+                break
+            }
+        }
+        return backslashes % 2 == 1
     }
 
     private static func extractWikiLinks(
@@ -283,6 +352,10 @@ public enum LeafspanWorkspaceIndexParser {
     ) {
         var cursor = line.startIndex
         while let openRange = line.range(of: "[[", range: cursor..<line.endIndex) {
+            if isEscaped(in: line, at: openRange.lowerBound) {
+                cursor = line.index(after: openRange.lowerBound)
+                continue
+            }
             let isEmbed = openRange.lowerBound > line.startIndex && line[line.index(before: openRange.lowerBound)] == "!"
             guard let closeRange = line.range(of: "]]", range: openRange.upperBound..<line.endIndex) else {
                 break
@@ -315,6 +388,10 @@ public enum LeafspanWorkspaceIndexParser {
     ) {
         var cursor = line.startIndex
         while let openBracket = line[cursor...].firstIndex(of: "[") {
+            if isEscaped(in: line, at: openBracket) {
+                cursor = line.index(after: openBracket)
+                continue
+            }
             let isImage = openBracket > line.startIndex && line[line.index(before: openBracket)] == "!"
             let nextIdx = line.index(after: openBracket)
             if nextIdx < line.endIndex && line[nextIdx] == "[" {
@@ -328,7 +405,7 @@ public enum LeafspanWorkspaceIndexParser {
                 continue
             }
             let targetStart = line.index(after: afterBracket)
-            guard let closeParen = line[targetStart...].firstIndex(of: ")") else { break }
+            guard let closeParen = closingLinkParenIndex(in: line, from: targetStart) else { break }
             cursor = line.index(after: closeParen)
             if isImage { continue }
 
@@ -350,6 +427,29 @@ public enum LeafspanWorkspaceIndexParser {
                 results.append(link)
             }
         }
+    }
+
+    private static func closingLinkParenIndex(in line: String, from start: String.Index) -> String.Index? {
+        var idx = start
+        var parenDepth = 0
+        while idx < line.endIndex {
+            let ch = line[idx]
+            if ch == "\\" {
+                let next = line.index(after: idx)
+                idx = next < line.endIndex ? line.index(after: next) : next
+                continue
+            }
+            if ch == "(" {
+                parenDepth += 1
+            } else if ch == ")" {
+                if parenDepth == 0 {
+                    return idx
+                }
+                parenDepth -= 1
+            }
+            idx = line.index(after: idx)
+        }
+        return nil
     }
 
     private static func isExternalScheme(_ destination: String) -> Bool {
