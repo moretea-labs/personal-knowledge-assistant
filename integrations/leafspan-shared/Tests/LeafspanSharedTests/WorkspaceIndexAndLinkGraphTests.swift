@@ -332,4 +332,106 @@ final class WorkspaceIndexAndLinkGraphTests: XCTestCase {
         let resolvedTargets = index.outgoingLinks(from: "guide.md").compactMap(\.targetRelativePath)
         XCTAssertEqual(resolvedTargets, ["notes/Meeting_(2026).md"])
     }
+
+    func testCanExpandReflectsUnrevealedNeighborsOnly() {
+        var index = LeafspanWorkspaceIndex(workspaceRootPath: "/tmp/vault")
+        let fp = LeafspanDocumentFingerprint(fileSize: 80, modifiedAt: 20)
+
+        index.upsertMarkdownIfChanged(relativePath: "a.md", fingerprint: fp) {
+            "# A\n[[b]]\n[[c]]\n[[d]]\n[D](d.md)"
+        }
+        index.upsertMarkdownIfChanged(relativePath: "b.md", fingerprint: fp) {
+            "# B\n[[a]]\n[[c]]"
+        }
+        index.upsertMarkdownIfChanged(relativePath: "c.md", fingerprint: fp) {
+            "# C\n[[e]]"
+        }
+        index.upsertMarkdownIfChanged(relativePath: "d.md", fingerprint: fp) {
+            "# D"
+        }
+        index.upsertMarkdownIfChanged(relativePath: "e.md", fingerprint: fp) {
+            "# E"
+        }
+
+        let graph1 = LeafspanDocumentLinkGraphBuilder.build(from: index, centeredAt: "a.md")
+        let nodeB = graph1.nodes.first(where: { $0.relativePath == "b.md" })
+        let nodeC = graph1.nodes.first(where: { $0.relativePath == "c.md" })
+        let nodeD = graph1.nodes.first(where: { $0.relativePath == "d.md" })
+        XCTAssertEqual(nodeB?.canExpand, false, "Mutual/triangle links to already-visible nodes must not report canExpand")
+        XCTAssertEqual(nodeD?.canExpand, false, "Duplicate incoming links must not report canExpand")
+        XCTAssertEqual(nodeC?.canExpand, true, "Node with unrevealed 2-hop neighbor e.md must report canExpand")
+
+        let graph2 = LeafspanDocumentLinkGraphBuilder.build(from: index, centeredAt: "a.md", expandedPaths: ["c.md"])
+        XCTAssertEqual(graph2.nodes.first(where: { $0.relativePath == "c.md" })?.canExpand, false)
+        XCTAssertEqual(graph2.nodes.first(where: { $0.relativePath == "e.md" })?.hopDistance, 2)
+    }
+
+    func testBrokenLinkNoteCreatorHandlesPercentEncodingRelativePathsAndSymlinkEscapes() throws {
+        let tempBase = FileManager.default.temporaryDirectory
+            .appendingPathComponent("leafspan-broken-link-edge-\(UUID().uuidString)", isDirectory: true)
+        let root = tempBase.appendingPathComponent("vault", isDirectory: true)
+        let outside = tempBase.appendingPathComponent("outside", isDirectory: true)
+        let subDir = root.appendingPathComponent("sub", isDirectory: true)
+        try FileManager.default.createDirectory(at: subDir, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: outside, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempBase) }
+
+        let escapeLink = root.appendingPathComponent("escape")
+        try FileManager.default.createSymbolicLink(at: escapeLink, withDestinationURL: outside)
+
+        let source = subDir.appendingPathComponent("Index.md")
+        try Data("# Index\n[Study Guide](Study%20Guide.md)\n[Week 1](/Lectures/Week%201.md#intro)\n".utf8).write(to: source)
+
+        let encodedCreated = try LeafspanBrokenLinkNoteCreator.createMissingNote(
+            for: "Study%20Guide.md",
+            relativeTo: source,
+            workspaceRoot: root
+        )
+        XCTAssertEqual(encodedCreated.lastPathComponent, "Study Guide.md")
+        XCTAssertEqual(encodedCreated.deletingLastPathComponent().lastPathComponent, "sub")
+
+        let rootRelCreated = try LeafspanBrokenLinkNoteCreator.createMissingNote(
+            for: "/Lectures/Week%201.md#intro",
+            relativeTo: source,
+            workspaceRoot: root
+        )
+        XCTAssertEqual(rootRelCreated.lastPathComponent, "Week 1.md")
+        XCTAssertEqual(rootRelCreated.deletingLastPathComponent().lastPathComponent, "Lectures")
+
+        let angleCreated = try LeafspanBrokenLinkNoteCreator.createMissingNote(
+            for: "<Angle Target.md>",
+            relativeTo: source,
+            workspaceRoot: root
+        )
+        XCTAssertEqual(angleCreated.lastPathComponent, "Angle Target.md")
+
+        let siblingCreated = try LeafspanBrokenLinkNoteCreator.createMissingNote(
+            for: "./Sibling.md",
+            relativeTo: source,
+            workspaceRoot: root
+        )
+        XCTAssertEqual(siblingCreated.lastPathComponent, "Sibling.md")
+        XCTAssertEqual(siblingCreated.deletingLastPathComponent().lastPathComponent, "sub")
+
+        let parentCreated = try LeafspanBrokenLinkNoteCreator.createMissingNote(
+            for: "../shared/Topic",
+            relativeTo: source,
+            workspaceRoot: root
+        )
+        XCTAssertEqual(parentCreated.lastPathComponent, "Topic.md")
+        XCTAssertEqual(parentCreated.deletingLastPathComponent().lastPathComponent, "shared")
+
+        let rebuilt = LeafspanWorkspaceIndex.rebuild(workspaceRoot: root)
+        XCTAssertTrue(rebuilt.brokenLinks(in: "sub/Index.md").isEmpty)
+
+        // Rejects directory-like targets, disallowed schemes, traversal, and symlink escapes
+        XCTAssertNil(LeafspanBrokenLinkNoteCreator.proposedNoteURL(for: "/../../etc/passwd", relativeTo: source, workspaceRoot: root))
+        XCTAssertNil(LeafspanBrokenLinkNoteCreator.proposedNoteURL(for: "..", relativeTo: source, workspaceRoot: root))
+        XCTAssertNil(LeafspanBrokenLinkNoteCreator.proposedNoteURL(for: ".", relativeTo: source, workspaceRoot: root))
+        XCTAssertNil(LeafspanBrokenLinkNoteCreator.proposedNoteURL(for: "folder/", relativeTo: source, workspaceRoot: root))
+        XCTAssertNil(LeafspanBrokenLinkNoteCreator.proposedNoteURL(for: "tel:+15551234", relativeTo: source, workspaceRoot: root))
+        XCTAssertNil(LeafspanBrokenLinkNoteCreator.proposedNoteURL(for: "javascript:alert(1)", relativeTo: source, workspaceRoot: root))
+        XCTAssertNil(LeafspanBrokenLinkNoteCreator.proposedNoteURL(for: "data:text/plain,hello", relativeTo: source, workspaceRoot: root))
+        XCTAssertNil(LeafspanBrokenLinkNoteCreator.proposedNoteURL(for: "/escape/pwned", relativeTo: source, workspaceRoot: root))
+    }
 }

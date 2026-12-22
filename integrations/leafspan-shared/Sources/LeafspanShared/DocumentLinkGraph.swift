@@ -289,7 +289,14 @@ public enum LeafspanDocumentLinkGraphBuilder {
                 let outgoingAll = index.outgoingLinks(from: path)
                 let resolvedOutCount = outgoingAll.filter { $0.targetRelativePath != nil && $0.targetRelativePath != path }.count
                 let brokenCount = outgoingAll.filter(\.isBroken).count
-                let incomingCount = index.backlinks(to: path).count
+                let backlinks = index.backlinks(to: path)
+                let incomingCount = backlinks.count
+                let hasUnrevealedNeighbor = outgoingAll.contains { resolved in
+                    if let target = resolved.targetRelativePath, hopByPath[target] == nil {
+                        return true
+                    }
+                    return false
+                } || backlinks.contains { hopByPath[$0.sourceRelativePath] == nil }
 
                 let directionFromCenter: LeafspanDocumentLinkDirection?
                 if path == centerKey {
@@ -304,7 +311,7 @@ public enum LeafspanDocumentLinkGraphBuilder {
                 }
 
                 let isExpanded = expandedActual.contains(path)
-                let canExpand = !isExpanded && (resolvedOutCount + incomingCount > 1)
+                let canExpand = !isExpanded && hasUnrevealedNeighbor
                 nodes.append(LeafspanDocumentLinkNode(
                     relativePath: path,
                     title: doc.title,
@@ -364,7 +371,7 @@ public enum LeafspanBrokenLinkNoteCreator: Sendable {
         workspaceRoot: URL
     ) -> URL? {
         var cleaned = rawTarget.trimmingCharacters(in: .whitespacesAndNewlines)
-        if cleaned.hasPrefix("[[") && cleaned.hasSuffix("]]") {
+        if cleaned.hasPrefix("[[") && cleaned.hasSuffix("]]") && cleaned.count >= 4 {
             cleaned = String(cleaned.dropFirst(2).dropLast(2))
         }
         if let pipeIndex = cleaned.firstIndex(of: "|") {
@@ -374,25 +381,32 @@ public enum LeafspanBrokenLinkNoteCreator: Sendable {
             cleaned = String(cleaned[..<hashIndex])
         }
         cleaned = cleaned.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !cleaned.isEmpty else { return nil }
+        if cleaned.hasPrefix("<") && cleaned.hasSuffix(">") && cleaned.count >= 2 {
+            cleaned = String(cleaned.dropFirst().dropLast()).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        guard !cleaned.isEmpty, !hasDisallowedScheme(cleaned) else { return nil }
 
-        let lowered = cleaned.lowercased()
-        if lowered.hasPrefix("http://")
-            || lowered.hasPrefix("https://")
-            || lowered.hasPrefix("mailto:")
-            || lowered.hasPrefix("file://") {
+        let decoded = (cleaned.removingPercentEncoding ?? cleaned)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !decoded.isEmpty,
+              !decoded.hasSuffix("/"),
+              !decoded.contains(where: { $0 == "\0" || $0.isNewline }),
+              !hasDisallowedScheme(decoded) else {
             return nil
         }
 
-        let components = cleaned.split(separator: "/").map(String.init)
+        let components = decoded.split(separator: "/").map(String.init)
         guard !components.isEmpty,
-              !components.contains(where: { $0 == "." || $0 == ".." || $0.contains(":") }) else {
+              !components.contains(where: { $0.contains(":") }),
+              let lastComponent = components.last,
+              lastComponent != ".",
+              lastComponent != ".." else {
             return nil
         }
 
-        let isRootRelative = cleaned.hasPrefix("/")
+        let isRootRelative = decoded.hasPrefix("/")
         let relativeSubpath = components.joined(separator: "/")
-        let ext = URL(fileURLWithPath: relativeSubpath).pathExtension.lowercased()
+        let ext = (lastComponent as NSString).pathExtension.lowercased()
         let finalSubpath: String
         if ext.isEmpty {
             finalSubpath = relativeSubpath + ".md"
@@ -403,17 +417,47 @@ public enum LeafspanBrokenLinkNoteCreator: Sendable {
         }
 
         let canonicalRoot = LeafspanWorkspaceIdentity.canonicalRoot(workspaceRoot)
+        let rootPrefix = canonicalRoot.path.hasSuffix("/") ? canonicalRoot.path : canonicalRoot.path + "/"
         let baseDir = isRootRelative
             ? canonicalRoot
             : sourceURL.standardizedFileURL.deletingLastPathComponent().resolvingSymlinksInPath()
+        guard baseDir.path == canonicalRoot.path || baseDir.path.hasPrefix(rootPrefix) else {
+            return nil
+        }
         let candidate = baseDir.appendingPathComponent(finalSubpath).standardizedFileURL
 
-        let rootPrefix = canonicalRoot.path.hasSuffix("/") ? canonicalRoot.path : canonicalRoot.path + "/"
         guard candidate.path.hasPrefix(rootPrefix),
-              candidate.path != canonicalRoot.path else {
+              candidate.path != canonicalRoot.path,
+              isDeepestExistingAncestorContained(of: candidate.deletingLastPathComponent(), in: canonicalRoot, rootPrefix: rootPrefix) else {
             return nil
         }
         return candidate
+    }
+
+    private static func hasDisallowedScheme(_ target: String) -> Bool {
+        let lowered = target.lowercased()
+        return lowered.hasPrefix("http://")
+            || lowered.hasPrefix("https://")
+            || lowered.hasPrefix("mailto:")
+            || lowered.hasPrefix("tel:")
+            || lowered.hasPrefix("file://")
+            || lowered.hasPrefix("data:")
+            || lowered.hasPrefix("javascript:")
+    }
+
+    private static func isDeepestExistingAncestorContained(
+        of directory: URL,
+        in canonicalRoot: URL,
+        rootPrefix: String
+    ) -> Bool {
+        var probe = directory
+        while !FileManager.default.fileExists(atPath: probe.path) {
+            let parent = probe.deletingLastPathComponent()
+            if parent.path == probe.path { break }
+            probe = parent
+        }
+        let resolved = probe.resolvingSymlinksInPath()
+        return resolved.path == canonicalRoot.path || resolved.path.hasPrefix(rootPrefix)
     }
 
     /// Creates a new Markdown note with a level-1 title heading using
