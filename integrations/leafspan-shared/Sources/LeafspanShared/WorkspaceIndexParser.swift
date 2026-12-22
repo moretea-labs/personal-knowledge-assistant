@@ -411,8 +411,13 @@ public enum LeafspanWorkspaceIndexParser {
 
             let label = String(line[nextIdx..<closeBracket]).trimmingCharacters(in: .whitespaces)
             var rawDest = String(line[targetStart..<closeParen]).trimmingCharacters(in: .whitespaces)
-            if rawDest.hasPrefix("<") && rawDest.hasSuffix(">") && rawDest.count >= 2 {
-                rawDest = String(rawDest.dropFirst().dropLast())
+            if rawDest.hasPrefix("<") {
+                let afterAngle = rawDest.index(after: rawDest.startIndex)
+                if let closeAngle = rawDest[afterAngle...].firstIndex(of: ">") {
+                    rawDest = String(rawDest[afterAngle..<closeAngle])
+                } else {
+                    rawDest = ""
+                }
             } else if let spaceIdx = rawDest.firstIndex(where: { $0.isWhitespace }) {
                 rawDest = String(rawDest[..<spaceIdx])
             }

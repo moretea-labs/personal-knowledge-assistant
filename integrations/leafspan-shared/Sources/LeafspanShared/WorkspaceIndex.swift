@@ -250,62 +250,161 @@ public struct LeafspanWorkspaceIndex: Equatable, Sendable {
         return true
     }
 
-    /// Rebuilds the index completely from a workspace directory on disk.
-    public static func rebuild(workspaceRoot: URL, fileManager: FileManager = .default) -> LeafspanWorkspaceIndex {
+    /// Rebuilds the index completely from a workspace directory on disk, enforcing
+    /// symlink containment, iCloud dataless guards, bundle exclusions, and bounded reads.
+    public static func rebuild(
+        workspaceRoot: URL,
+        fileManager: FileManager = .default,
+        maxBytesPerFile: Int = 2 * 1024 * 1024
+    ) -> LeafspanWorkspaceIndex {
         let root = workspaceRoot.standardizedFileURL
-        var index = LeafspanWorkspaceIndex(workspaceRootPath: root.path, revision: 0)
+        let rootPath = root.path
+        let canonicalRootPath = root.resolvingSymlinksInPath().standardizedFileURL.path
+        let skippedBundleExtensions: Set<String> = ["leafnote", "mindnode", "app", "xcworkspace", "xcodeproj"]
+
+        var index = LeafspanWorkspaceIndex(workspaceRootPath: rootPath, revision: 0)
         guard let enumerator = fileManager.enumerator(
             at: root,
-            includingPropertiesForKeys: [.isDirectoryKey, .fileSizeKey, .contentModificationDateKey],
-            options: [.skipsHiddenFiles]
+            includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey, .fileSizeKey, .contentModificationDateKey],
+            options: [.skipsHiddenFiles, .skipsPackageDescendants]
         ) else {
             return index
         }
 
-        let rootPrefix = root.path.hasSuffix("/") ? root.path : root.path + "/"
+        let rootPrefix = rootPath.hasSuffix("/") ? rootPath : rootPath + "/"
         while let item = enumerator.nextObject() as? URL {
+            let values = try? item.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+            if values?.isSymbolicLink == true {
+                if values?.isDirectory == true { enumerator.skipDescendants() }
+                continue
+            }
+
             let standardized = item.standardizedFileURL
             guard standardized.path.hasPrefix(rootPrefix) else { continue }
             let relative = String(standardized.path.dropFirst(rootPrefix.count))
             let ext = standardized.pathExtension.lowercased()
-            let kind = LeafspanIndexedDocumentKind.from(pathExtension: ext)
 
             if ext == "leafnote" {
                 enumerator.skipDescendants()
-                let manifestURL = standardized.appendingPathComponent("manifest.json")
-                let fp = fileFingerprint(at: manifestURL, fileManager: fileManager)
-                index.upsertLeafnoteIfChanged(relativePath: relative, fingerprint: fp) {
-                    guard let data = try? Data(contentsOf: manifestURL) else { return nil }
-                    return try? JSONDecoder().decode(LeafspanInkDocumentDescriptor.self, from: data)
+                indexLeafnotePackage(
+                    standardized,
+                    relativePath: relative,
+                    rootPath: rootPath,
+                    canonicalRootPath: canonicalRootPath,
+                    maxBytesPerFile: maxBytesPerFile,
+                    fileManager: fileManager,
+                    into: &index
+                )
+                continue
+            }
+
+            if values?.isDirectory == true {
+                if skippedBundleExtensions.contains(ext) {
+                    enumerator.skipDescendants()
                 }
                 continue
             }
 
-            let values = try? standardized.resourceValues(forKeys: [.isDirectoryKey, .fileSizeKey, .contentModificationDateKey])
-            if values?.isDirectory == true { continue }
-
-            let fp = LeafspanDocumentFingerprint(
-                fileSize: Int64(values?.fileSize ?? 0),
-                modifiedAt: values?.contentModificationDate?.timeIntervalSince1970 ?? 0
+            indexRegularDocument(
+                standardized,
+                relativePath: relative,
+                extensionLowercased: ext,
+                rootPath: rootPath,
+                canonicalRootPath: canonicalRootPath,
+                maxBytesPerFile: maxBytesPerFile,
+                into: &index
             )
-            switch kind {
-            case .markdown:
-                index.upsertMarkdownIfChanged(relativePath: relative, fingerprint: fp) {
-                    (try? String(contentsOf: standardized, encoding: .utf8)) ?? ""
-                }
-            case .pdf:
-                let title = standardized.deletingPathExtension().lastPathComponent
-                index.upsert(LeafspanIndexedDocument(
-                    relativePath: relative,
-                    title: title,
-                    kind: .pdf,
-                    fingerprint: fp
-                ))
-            case .leafnote, .other:
-                break
-            }
         }
         return index
+    }
+
+    private static func indexLeafnotePackage(
+        _ packageURL: URL,
+        relativePath: String,
+        rootPath: String,
+        canonicalRootPath: String,
+        maxBytesPerFile: Int,
+        fileManager: FileManager,
+        into index: inout LeafspanWorkspaceIndex
+    ) {
+        guard LeafspanSearchFileAccess.fileStampIfContained(
+            packageURL,
+            inRootPath: rootPath,
+            canonicalRootPath: canonicalRootPath
+        ) != nil else {
+            return
+        }
+        let manifestURL = packageURL.appendingPathComponent("manifest.json", isDirectory: false)
+        let documentURL = packageURL.appendingPathComponent("document.json", isDirectory: false)
+        let descriptorURL = fileManager.fileExists(atPath: manifestURL.path) ? manifestURL : documentURL
+
+        guard let stamp = LeafspanSearchFileAccess.fileStampIfContained(
+            descriptorURL,
+            inRootPath: rootPath,
+            canonicalRootPath: canonicalRootPath
+        ),
+        !LeafspanSearchFileAccess.isDataless(descriptorURL),
+        stamp.size > 0,
+        stamp.size <= Int64(maxBytesPerFile) else {
+            let fallbackFP = fileFingerprint(at: packageURL, fileManager: fileManager)
+            index.upsertLeafnoteIfChanged(relativePath: relativePath, fingerprint: fallbackFP) { nil }
+            return
+        }
+
+        let fp = fingerprint(from: stamp)
+        index.upsertLeafnoteIfChanged(relativePath: relativePath, fingerprint: fp) {
+            guard let data = try? Data(contentsOf: descriptorURL, options: [.mappedIfSafe]),
+                  data.count <= maxBytesPerFile else {
+                return nil
+            }
+            return try? JSONDecoder().decode(LeafspanInkDocumentDescriptor.self, from: data)
+        }
+    }
+
+    private static func indexRegularDocument(
+        _ fileURL: URL,
+        relativePath: String,
+        extensionLowercased ext: String,
+        rootPath: String,
+        canonicalRootPath: String,
+        maxBytesPerFile: Int,
+        into index: inout LeafspanWorkspaceIndex
+    ) {
+        let kind = LeafspanIndexedDocumentKind.from(pathExtension: ext)
+        guard kind == .markdown || kind == .pdf else { return }
+        guard let stamp = LeafspanSearchFileAccess.fileStampIfContained(
+            fileURL,
+            inRootPath: rootPath,
+            canonicalRootPath: canonicalRootPath
+        ) else {
+            return
+        }
+        let fp = fingerprint(from: stamp)
+        switch kind {
+        case .markdown:
+            guard !LeafspanSearchFileAccess.isDataless(fileURL),
+                  stamp.size <= Int64(maxBytesPerFile) else {
+                return
+            }
+            index.upsertMarkdownIfChanged(relativePath: relativePath, fingerprint: fp) {
+                if stamp.size == 0 { return "" }
+                guard let data = try? Data(contentsOf: fileURL, options: [.mappedIfSafe]),
+                      data.count <= maxBytesPerFile else {
+                    return ""
+                }
+                return String(data: data, encoding: .utf8) ?? String(data: data, encoding: .utf16) ?? ""
+            }
+        case .pdf:
+            let title = fileURL.deletingPathExtension().lastPathComponent
+            index.upsert(LeafspanIndexedDocument(
+                relativePath: relativePath,
+                title: title,
+                kind: .pdf,
+                fingerprint: fp
+            ))
+        case .leafnote, .other:
+            break
+        }
     }
 
     /// Outgoing links resolved from one workspace document.
@@ -394,27 +493,49 @@ public struct LeafspanWorkspaceIndex: Equatable, Sendable {
         return components.joined(separator: "/")
     }
 
+    private static func resolvingRelativePathWithinRoot(_ path: String) -> String? {
+        var cleaned = path.replacingOccurrences(of: "\\", with: "/")
+        while cleaned.hasPrefix("./") { cleaned.removeFirst(2) }
+        while cleaned.hasPrefix("/") { cleaned.removeFirst() }
+        var components: [String] = []
+        for part in cleaned.split(separator: "/") {
+            if part == "." { continue }
+            if part == ".." {
+                if components.isEmpty { return nil }
+                components.removeLast()
+            } else {
+                components.append(String(part))
+            }
+        }
+        return components.joined(separator: "/")
+    }
+
     private func resolve(link: LeafspanIndexedLink, fromRelativePath sourcePath: String) -> LeafspanLinkResolutionStatus {
         let raw = link.targetPathComponent.replacingOccurrences(of: "\\", with: "/")
         let sourceDir = (sourcePath as NSString).deletingLastPathComponent
 
+        if raw == "." || raw == ".." {
+            return .broken(rawTarget: link.rawTarget)
+        }
+
         // 1. Explicit root-relative (`/a/b`) or relative (`./a`, `../b`) or nested path (`dir/note`)
         if raw.hasPrefix("/") {
-            let rootCandidate = Self.normalizeRelativePath(String(raw.dropFirst()))
-            if let resolved = lookupExactOrWithExtension(rootCandidate) {
-                return .resolved(targetRelativePath: resolved, anchorExists: verifyAnchor(link.headingAnchor, in: resolved))
+            guard let rootCandidate = Self.resolvingRelativePathWithinRoot(String(raw.dropFirst())),
+                  let resolved = lookupExactOrWithExtension(rootCandidate) else {
+                return .broken(rawTarget: link.rawTarget)
             }
-            return .broken(rawTarget: link.rawTarget)
+            return .resolved(targetRelativePath: resolved, anchorExists: verifyAnchor(link.headingAnchor, in: resolved))
         }
 
         if raw.hasPrefix("./") || raw.hasPrefix("../") || raw.contains("/") {
             let combined = sourceDir.isEmpty ? raw : sourceDir + "/" + raw
-            let relativeCandidate = Self.normalizeRelativePath(combined)
-            if let resolved = lookupExactOrWithExtension(relativeCandidate) {
+            if let relativeCandidate = Self.resolvingRelativePathWithinRoot(combined),
+               let resolved = lookupExactOrWithExtension(relativeCandidate) {
                 return .resolved(targetRelativePath: resolved, anchorExists: verifyAnchor(link.headingAnchor, in: resolved))
             }
-            let vaultCandidate = Self.normalizeRelativePath(raw)
-            if let resolved = lookupExactOrWithExtension(vaultCandidate) {
+            if !raw.hasPrefix("./") && !raw.hasPrefix("../"),
+               let vaultCandidate = Self.resolvingRelativePathWithinRoot(raw),
+               let resolved = lookupExactOrWithExtension(vaultCandidate) {
                 return .resolved(targetRelativePath: resolved, anchorExists: verifyAnchor(link.headingAnchor, in: resolved))
             }
             return .broken(rawTarget: link.rawTarget)
@@ -549,6 +670,11 @@ public struct LeafspanWorkspaceIndex: Equatable, Sendable {
         let filename = (path as NSString).lastPathComponent
         let stem = (filename as NSString).deletingPathExtension
         return (stem.isEmpty ? filename : stem).lowercased()
+    }
+
+    private static func fingerprint(from stamp: LeafspanSearchFileStamp) -> LeafspanDocumentFingerprint {
+        let mod = TimeInterval(stamp.modificationSeconds) + TimeInterval(stamp.modificationNanoseconds) / 1_000_000_000.0
+        return LeafspanDocumentFingerprint(fileSize: stamp.size, modifiedAt: mod)
     }
 
     private static func fileFingerprint(at url: URL, fileManager: FileManager) -> LeafspanDocumentFingerprint {

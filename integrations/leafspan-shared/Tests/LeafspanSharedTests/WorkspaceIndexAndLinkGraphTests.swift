@@ -434,4 +434,92 @@ final class WorkspaceIndexAndLinkGraphTests: XCTestCase {
         XCTAssertNil(LeafspanBrokenLinkNoteCreator.proposedNoteURL(for: "data:text/plain,hello", relativeTo: source, workspaceRoot: root))
         XCTAssertNil(LeafspanBrokenLinkNoteCreator.proposedNoteURL(for: "/escape/pwned", relativeTo: source, workspaceRoot: root))
     }
+
+    func testRebuildExcludesSymlinksBundlesAndOversizedFilesAndSupportsLegacyDocumentJSONAndUTF16() throws {
+        let tempBase = FileManager.default.temporaryDirectory
+            .appendingPathComponent("leafspan-index-security-\(UUID().uuidString)", isDirectory: true)
+        let root = tempBase.appendingPathComponent("vault", isDirectory: true)
+        let outside = tempBase.appendingPathComponent("outside", isDirectory: true)
+        let mindnodePkg = root.appendingPathComponent("Map.mindnode", isDirectory: true)
+        let legacyBoardDir = root.appendingPathComponent("boards/legacy.leafnote", isDirectory: true)
+        let outsideBoardDir = outside.appendingPathComponent("secret.leafnote", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: outside, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: mindnodePkg, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: legacyBoardDir, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: outsideBoardDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempBase) }
+
+        let outsideNote = outside.appendingPathComponent("secret.md")
+        try "# Top Secret\nclassified-token".write(to: outsideNote, atomically: true, encoding: .utf8)
+        let outsidePDF = outside.appendingPathComponent("secret.pdf")
+        try Data("%PDF-1.4".utf8).write(to: outsidePDF)
+        let outsideDescriptor = LeafspanInkDocumentDescriptor(
+            pages: [LeafspanInkPageDescriptor(id: LeafspanInkPageID(rawValue: "p1"), coordinateSpace: LeafspanInkCoordinateSpace(canvasSize: LeafspanInkCanvasSize(width: 400, height: 300)))],
+            layers: [],
+            nodes: [LeafspanCanvasNode(pageID: LeafspanInkPageID(rawValue: "p1"), title: "outside-leafnote-secret", x: 0, y: 0)]
+        )
+        try JSONEncoder().encode(outsideDescriptor).write(to: outsideBoardDir.appendingPathComponent("manifest.json"))
+
+        // Symlinked note, PDF, and .leafnote package inside vault pointing outside
+        try FileManager.default.createSymbolicLink(at: root.appendingPathComponent("linked-secret.md"), withDestinationURL: outsideNote)
+        try FileManager.default.createSymbolicLink(at: root.appendingPathComponent("linked-secret.pdf"), withDestinationURL: outsidePDF)
+        try FileManager.default.createSymbolicLink(at: root.appendingPathComponent("linked-board.leafnote"), withDestinationURL: outsideBoardDir)
+
+        // Markdown inside .mindnode bundle should not be indexed as a workspace note
+        try "# Bundle Internal\nbundle-token".write(to: mindnodePkg.appendingPathComponent("internal.md"), atomically: true, encoding: .utf8)
+
+        // Legacy .leafnote using document.json
+        let legacyDescriptor = LeafspanInkDocumentDescriptor(
+            pages: [LeafspanInkPageDescriptor(id: LeafspanInkPageID(rawValue: "p1"), coordinateSpace: LeafspanInkCoordinateSpace(canvasSize: LeafspanInkCanvasSize(width: 400, height: 300)))],
+            layers: [],
+            nodes: [LeafspanCanvasNode(pageID: LeafspanInkPageID(rawValue: "p1"), title: "Legacy board [[utf16-note]]", x: 0, y: 0)]
+        )
+        try JSONEncoder().encode(legacyDescriptor).write(to: legacyBoardDir.appendingPathComponent("document.json"))
+
+        // UTF-16 valid note + empty note + oversized note
+        let utf16Data = try XCTUnwrap("# UTF16 Note\nvalid-utf16-token".data(using: .utf16))
+        try utf16Data.write(to: root.appendingPathComponent("utf16-note.md"))
+        try Data().write(to: root.appendingPathComponent("empty.md"))
+        try String(repeating: "a", count: 600).write(to: root.appendingPathComponent("huge.md"), atomically: true, encoding: .utf8)
+
+        let index = LeafspanWorkspaceIndex.rebuild(workspaceRoot: root, maxBytesPerFile: 512)
+        XCTAssertNil(index.document(at: "linked-secret.md"))
+        XCTAssertNil(index.document(at: "linked-secret.pdf"))
+        XCTAssertNil(index.document(at: "linked-board.leafnote"))
+        XCTAssertNil(index.document(at: "Map.mindnode/internal.md"))
+        XCTAssertNil(index.document(at: "huge.md"))
+        XCTAssertTrue(index.search(query: "classified-token").isEmpty)
+        XCTAssertTrue(index.search(query: "outside-leafnote-secret").isEmpty)
+        XCTAssertTrue(index.search(query: "bundle-token").isEmpty)
+
+        XCTAssertNotNil(index.document(at: "utf16-note.md"))
+        XCTAssertNotNil(index.document(at: "empty.md"))
+        XCTAssertEqual(index.backlinks(to: "utf16-note.md").map(\.sourceRelativePath), ["boards/legacy.leafnote"])
+    }
+
+    func testResolveRejectsRootEscapeTraversalAndParsesAngleBracketLinksWithTitles() {
+        var index = LeafspanWorkspaceIndex(workspaceRootPath: "/tmp/vault")
+        let fp = LeafspanDocumentFingerprint(fileSize: 64, modifiedAt: 10)
+
+        index.upsertMarkdownIfChanged(relativePath: "secret.md", fingerprint: fp) { "# Secret" }
+        index.upsertMarkdownIfChanged(relativePath: "notes/Study Guide.md", fingerprint: fp) { "# Study Guide" }
+        index.upsertMarkdownIfChanged(relativePath: "sub/index.md", fingerprint: fp) {
+            """
+            # Index
+            - Root escape: [[/../../secret]]
+            - Relative escape: [Escape](../../secret.md)
+            - Dot escape: [[..]]
+            - Angle with title: [Course](<../notes/Study Guide.md> "2026 Syllabus")
+            """
+        }
+
+        let outgoing = index.outgoingLinks(from: "sub/index.md")
+        XCTAssertEqual(outgoing.count, 4)
+        XCTAssertTrue(outgoing[0].isBroken, "Root-relative traversal above vault root must remain broken")
+        XCTAssertTrue(outgoing[1].isBroken, "Relative traversal above vault root must not clamp into vault")
+        XCTAssertTrue(outgoing[2].isBroken, "Dot-dot target must remain broken")
+        XCTAssertEqual(outgoing[3].status, .resolved(targetRelativePath: "notes/Study Guide.md", anchorExists: nil))
+        XCTAssertEqual(index.backlinks(to: "notes/Study Guide.md").map(\.sourceRelativePath), ["sub/index.md"])
+    }
 }
