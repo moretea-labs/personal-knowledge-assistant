@@ -609,9 +609,11 @@ public enum LeafspanWorkspaceSearch {
             + (end < content.endIndex ? "…" : "")
     }
 
-    private static func sanitizeSnippetMarkdown(_ excerpt: String) -> String {
+    private static let wikiLinkSnippetRegex = try? NSRegularExpression(pattern: #"\[\[([^\]]+)\]\]"#)
+
+    public static func sanitizeSnippetMarkdown(_ excerpt: String) -> String {
         var text = excerpt
-        if let regex = try? NSRegularExpression(pattern: #"\[\[([^\]]+)\]\]"#) {
+        if let regex = wikiLinkSnippetRegex {
             let range = NSRange(text.startIndex..., in: text)
             for match in regex.matches(in: text, range: range).reversed() {
                 guard let fullRange = Range(match.range, in: text),
@@ -625,6 +627,18 @@ public enum LeafspanWorkspaceSearch {
                 }
                 text.replaceSubrange(fullRange, with: label)
             }
+        }
+        // Collapse an unclosed trailing wikilink fragment left when a snippet is truncated mid-link.
+        if let openRange = text.range(of: "[[", options: .backwards),
+           text[openRange.upperBound...].contains("]]") == false {
+            let inner = String(text[openRange.upperBound...])
+            let label: String
+            if let pipe = inner.firstIndex(of: "|") {
+                label = String(inner[inner.index(after: pipe)...])
+            } else {
+                label = inner.split(separator: "/").last.map(String.init) ?? inner
+            }
+            text.replaceSubrange(openRange.lowerBound..<text.endIndex, with: label)
         }
         text = text.replacingOccurrences(of: #"(^|\s)#{1,6}\s+"#, with: "$1", options: .regularExpression)
         for token in ["**", "__", "`"] {

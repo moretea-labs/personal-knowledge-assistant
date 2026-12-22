@@ -606,6 +606,15 @@ struct LiveMarkdownTextEditor: View {
                 proxy.scrollTo(target.stableID, anchor: .center)
             }
         }
+        // Re-center once async rich blocks (Mermaid/tables) above the target finish laying out.
+        if segments.contains(where: { if case .rich = $0 { return true }; return false }) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                MainActor.assumeIsolated {
+                    guard guardRef.isValid(token: token, documentIdentity: targetIdentity) else { return }
+                    proxy.scrollTo(target.stableID, anchor: .center)
+                }
+            }
+        }
         if let localOffset = target.localOffset {
             segmentFocusSequence &+= 1
             pendingSegmentFocus = LiveMarkdownSegmentFocus(

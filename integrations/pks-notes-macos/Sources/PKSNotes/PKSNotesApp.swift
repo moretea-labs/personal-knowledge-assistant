@@ -4349,10 +4349,15 @@ struct NotesWindow: View {
                                                     .lineLimit(1)
                                             }
                                             if let snippet = hit.snippet, !snippet.isEmpty {
-                                                highlighted(snippet.replacingOccurrences(of: "\n", with: " "), query: model.query)
-                                                    .font(.caption)
-                                                    .foregroundStyle(.secondary)
-                                                    .lineLimit(2)
+                                                let cleanedSnippet = LeafspanWorkspaceSearch.sanitizeSnippetMarkdown(
+                                                    snippet.replacingOccurrences(of: "\n", with: " ")
+                                                )
+                                                if !cleanedSnippet.isEmpty {
+                                                    highlighted(cleanedSnippet, query: model.query)
+                                                        .font(.caption)
+                                                        .foregroundStyle(.secondary)
+                                                        .lineLimit(2)
+                                                }
                                             }
                                         }
                                         .frame(maxWidth: .infinity, alignment: .leading)
