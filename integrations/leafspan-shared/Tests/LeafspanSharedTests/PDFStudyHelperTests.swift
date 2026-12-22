@@ -84,6 +84,127 @@ struct PDFStudyHelperTests {
         #expect(try Data(contentsOf: savedFiles[0]) == dummyPNG)
     }
 
+    @Test("Does not overwrite existing region excerpt PNG on rapid same-second captures and skips invalid PDFs without writing")
+    func avoidsRegionExcerptCollisionsAndOrphanedFiles() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("leafspan-pdf-collision-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let pdf = root.appendingPathComponent("Exam.pdf")
+        let firstPNG = Data([0x89, 0x50, 0x4E, 0x47, 0x01])
+        let secondPNG = Data([0x89, 0x50, 0x4E, 0x47, 0x02])
+
+        let md1 = try LeafspanPDFStudyHelper.saveRegionExcerptPNG(
+            firstPNG,
+            pdfURL: pdf,
+            page: 2,
+            targetDirectory: root,
+            root: root
+        )
+        let md2 = try LeafspanPDFStudyHelper.saveRegionExcerptPNG(
+            secondPNG,
+            pdfURL: pdf,
+            page: 2,
+            targetDirectory: root,
+            root: root
+        )
+        #expect(md1 != nil)
+        #expect(md2 != nil)
+        #expect(md1 != md2)
+
+        let assetsDir = root.appendingPathComponent("assets", isDirectory: true)
+        let savedFiles = try FileManager.default.contentsOfDirectory(at: assetsDir, includingPropertiesForKeys: nil)
+        #expect(savedFiles.count == 2)
+        let payloads = try Set(savedFiles.map { try Data(contentsOf: $0) })
+        #expect(payloads == [firstPNG, secondPNG])
+
+        // Invalid page or external PDF must not leave orphaned PNGs on disk.
+        let invalidDir = root.appendingPathComponent("invalid-target", isDirectory: true)
+        try FileManager.default.createDirectory(at: invalidDir, withIntermediateDirectories: true)
+        let outsidePDF = URL(fileURLWithPath: "/etc/hosts")
+        let invalidPage = try LeafspanPDFStudyHelper.saveRegionExcerptPNG(
+            firstPNG,
+            pdfURL: pdf,
+            page: 0,
+            targetDirectory: invalidDir,
+            root: root
+        )
+        let outsideResult = try LeafspanPDFStudyHelper.saveRegionExcerptPNG(
+            firstPNG,
+            pdfURL: outsidePDF,
+            page: 1,
+            targetDirectory: invalidDir,
+            root: root
+        )
+        #expect(invalidPage == nil)
+        #expect(outsideResult == nil)
+        #expect(!FileManager.default.fileExists(atPath: invalidDir.appendingPathComponent("assets").path))
+    }
+
+    @Test("Normalizes CRLF newlines in task and note snippets and encodes special chars in region image paths")
+    func normalizesCRLFAndEncodesRegionImagePaths() throws {
+        let root = URL(fileURLWithPath: "/tmp/leafspan-crlf-root", isDirectory: true)
+        let pdf = root.appendingPathComponent("Guide.pdf")
+
+        let task = LeafspanPDFStudyHelper.formatTaskExcerptMarkdown(
+            excerptText: "Line 1\r\nLine 2",
+            pdfURL: pdf,
+            page: 2,
+            root: root
+        )
+        #expect(task?.contains("> Line 1\n> Line 2") == true)
+        #expect(task?.contains("> \n") == false)
+
+        let fp = try #require(LeafspanPDFSourceAnchor.fingerprint(for: "Line 1\r\nLine 2"))
+        let anchor = try #require(
+            LeafspanPDFSourceAnchor(
+                page: 2,
+                normalizedRects: [CGRect(x: 0.1, y: 0.1, width: 0.4, height: 0.2)],
+                fingerprint: fp
+            )
+        )
+        let snippet = LeafspanPDFPageReference.noteSnippet(
+            for: pdf,
+            page: 2,
+            root: root,
+            selectedText: "Line 1\r\nLine 2",
+            anchor: anchor
+        )
+        #expect(snippet?.contains("> Line 1\n> Line 2") == true)
+        #expect(snippet?.contains("> \n") == false)
+
+        let region = LeafspanPDFStudyHelper.formatRegionExcerptMarkdown(
+            imageRelativePath: "assets/fig (1)#v2.png",
+            pdfURL: pdf,
+            page: 2,
+            root: root
+        )
+        #expect(region?.contains("![excerpt](assets/fig%20%281%29%23v2.png)") == true)
+    }
+
+    @Test("Formats dropped workspace files with escaped labels, safe URL encoding, and case-insensitive Markdown extensions")
+    func formatsDroppedFilesWithSpecialCharactersAndUppercaseExtensions() {
+        let root = URL(fileURLWithPath: "/tmp/leafspan-drop-edge", isDirectory: true)
+        let note = root.appendingPathComponent("Notes/Active.md")
+        let upperMD = root.appendingPathComponent("Notes/README.MD")
+        let mixedMD = root.appendingPathComponent("Guides/Intro.Markdown")
+        let pdf = root.appendingPathComponent("Papers/1) Intro [Draft].pdf")
+        let image = root.appendingPathComponent("Figures/Diagram (1)#v2.png")
+
+        let formatted = LeafspanDropLinkFormatter.formatDroppedFileLinks(
+            [upperMD, mixedMD, pdf, image],
+            relativeTo: note,
+            workspaceRoot: root
+        )
+        #expect(formatted == """
+        [[Notes/README]]
+        [[Guides/Intro]]
+        [1) Intro &#91;Draft&#93;](../Papers/1%29%20Intro%20%5BDraft%5D.pdf)
+        ![Diagram (1)#v2](../Figures/Diagram%20%281%29%23v2.png)
+        """)
+    }
+
     @Test("Formats dropped workspace files into canonical embeds and links while skipping external files")
     func formatsDroppedFileLinks() {
         let root = URL(fileURLWithPath: "/tmp/leafspan-drop-root", isDirectory: true)
