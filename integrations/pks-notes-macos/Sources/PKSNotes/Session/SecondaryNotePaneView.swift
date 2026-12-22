@@ -321,6 +321,9 @@ struct SecondaryNotePaneView: View {
                         findRequestSequence: liveFindSequence,
                         onFocusDidBegin: { onActivate?() }
                     )
+                    .onAppear {
+                        classicFocusController.acknowledgeFindSequence(classicFindSequence)
+                    }
                 } else {
                     let bodySize = theme.typography.bodySize + fontAdjustment
                     TextEditor(text: draftBinding)
@@ -365,8 +368,7 @@ struct SecondaryNotePaneView: View {
                                 )
                                 _ = classicFocusController.applyFindRequestIfNeeded(
                                     sequence: classicFindSequence,
-                                    currentDocumentIdentity: effectiveDocumentIdentity,
-                                    fallbackTextView: textView
+                                    currentDocumentIdentity: effectiveDocumentIdentity
                                 )
                             }
                             .frame(width: 0, height: 0)
@@ -439,6 +441,7 @@ struct SecondaryNotePaneView: View {
             session.readingMode = .edit
         }
         if editorEngineMode == .livePreview {
+            classicFocusController.acknowledgeFindSequence(classicFindSequence)
             liveFindSequence &+= 1
             return
         }
