@@ -637,4 +637,69 @@ final class WorkspaceIndexAndLinkGraphTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: cloudTarget.path))
         XCTAssertTrue(FileManager.default.fileExists(atPath: evictedPlaceholder.path))
     }
+
+    func testParserIgnoresNestedYAMLTitlePreservesPercentEncodedHashesAndParsesEscapedOrBadgeLinks() throws {
+        let markdown = """
+        ---
+        title: "Architecture Spec"
+        author:
+          name: Alice
+          title: Staff Engineer
+        ---
+
+        # Body Heading
+
+        - Encoded hash filename: [C# Guide](C%23%20Notes.md#Generics)
+        - Encoded hash without anchor: [Issue #42](Issue%20%2342.md)
+        - Escaped bracket label: [Array\\[0\\]](notes/Array.md)
+        - Nested image badge link: [![diagram](assets/thumb.png)](notes/Spec.md#Overview)
+        - Unclosed bracket before link: TODO [draft and [Target](Target.md)
+        - Wrapped bracket before link: [Section [Target2](Target2.md) text]
+        """
+
+        let parsed = LeafspanWorkspaceIndexParser.parseMarkdown(markdown, fallbackTitle: "Fallback")
+        XCTAssertEqual(parsed.title, "Architecture Spec", "Nested YAML `title:` must not overwrite top-level title")
+        XCTAssertEqual(
+            parsed.outgoingLinks.map(\.targetPathComponent),
+            [
+                "C# Notes.md",
+                "Issue #42.md",
+                "notes/Array.md",
+                "notes/Spec.md",
+                "Target.md",
+                "Target2.md"
+            ]
+        )
+        XCTAssertEqual(parsed.outgoingLinks.first?.headingAnchor, "Generics")
+        XCTAssertNil(parsed.outgoingLinks[1].headingAnchor)
+        XCTAssertEqual(parsed.outgoingLinks[3].headingAnchor, "Overview")
+
+        // Nested-only YAML `title:` must fall back to `# Body Heading`, not the nested field
+        let nestedOnly = """
+        ---
+        author:
+          title: Staff Engineer
+        ---
+
+        # Body Heading
+        """
+        XCTAssertEqual(
+            LeafspanWorkspaceIndexParser.parseMarkdown(nestedOnly, fallbackTitle: "Fallback").title,
+            "Body Heading"
+        )
+
+        // End-to-end WorkspaceIndex + LinkGraph resolution for `%23` hash filename
+        var index = LeafspanWorkspaceIndex(workspaceRootPath: "/tmp/vault")
+        let fp = LeafspanDocumentFingerprint(fileSize: 64, modifiedAt: 10)
+        index.upsertMarkdownIfChanged(relativePath: "hub.md", fingerprint: fp) { markdown }
+        index.upsertMarkdownIfChanged(relativePath: "C# Notes.md", fingerprint: fp) { "# C# Notes\n## Generics\nDetails." }
+        index.upsertMarkdownIfChanged(relativePath: "Issue #42.md", fingerprint: fp) { "# Issue 42" }
+        index.upsertMarkdownIfChanged(relativePath: "notes/Spec.md", fingerprint: fp) { "# Spec\n## Overview\nSummary." }
+
+        let outgoing = index.outgoingLinks(from: "hub.md")
+        XCTAssertEqual(outgoing[0].status, .resolved(targetRelativePath: "C# Notes.md", anchorExists: true))
+        XCTAssertEqual(outgoing[1].status, .resolved(targetRelativePath: "Issue #42.md", anchorExists: nil))
+        XCTAssertEqual(outgoing[3].status, .resolved(targetRelativePath: "notes/Spec.md", anchorExists: true))
+        XCTAssertEqual(index.backlinks(to: "C# Notes.md").map(\.sourceRelativePath), ["hub.md"])
+    }
 }

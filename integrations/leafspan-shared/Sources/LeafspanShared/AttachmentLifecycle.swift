@@ -899,7 +899,7 @@ private enum LeafspanAttachmentReferenceParser {
                 cursor = line.index(after: nextIdx)
                 continue
             }
-            guard let closeBracket = closingBracketIndex(in: line, from: nextIdx) else {
+            guard let closeBracket = LeafspanWorkspaceIndexParser.closingBracketIndex(in: line, from: nextIdx) else {
                 cursor = nextIdx
                 continue
             }
@@ -918,29 +918,6 @@ private enum LeafspanAttachmentReferenceParser {
             // Re-scan nested bracketed content (e.g., `[![thumb](a.png)](b.pdf)`).
             cursor = line[nextIdx..<closeBracket].contains("[") ? nextIdx : line.index(after: closeParen)
         }
-    }
-
-    private static func closingBracketIndex(in line: String, from start: String.Index) -> String.Index? {
-        var idx = start
-        var depth = 0
-        while idx < line.endIndex {
-            let ch = line[idx]
-            if ch == "\\" {
-                let next = line.index(after: idx)
-                idx = next < line.endIndex ? line.index(after: next) : next
-                continue
-            }
-            if ch == "[" {
-                depth += 1
-            } else if ch == "]" {
-                if depth == 0 {
-                    return idx
-                }
-                depth -= 1
-            }
-            idx = line.index(after: idx)
-        }
-        return nil
     }
 
     private static func extractMarkdownReferenceDefinitions(

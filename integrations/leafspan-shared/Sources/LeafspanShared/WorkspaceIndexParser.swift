@@ -207,11 +207,13 @@ public enum LeafspanWorkspaceIndexParser {
         var title: String?
         let limit = min(lines.count, 202)
         for idx in 1..<limit {
-            let trimmed = lines[idx].trimmingCharacters(in: .whitespaces)
+            let line = lines[idx]
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
             if trimmed == "---" || trimmed == "..." {
                 return (title, idx + 1)
             }
-            if trimmed.lowercased().hasPrefix("title:") {
+            let isTopLevel = !line.hasPrefix(" ") && !line.hasPrefix("\t")
+            if isTopLevel, trimmed.lowercased().hasPrefix("title:") {
                 let raw = String(trimmed.dropFirst("title:".count)).trimmingCharacters(in: .whitespaces)
                 let cleaned = unquoteFrontmatterScalar(raw)
                 if !cleaned.isEmpty {
@@ -401,10 +403,13 @@ public enum LeafspanWorkspaceIndexParser {
                 cursor = line.index(after: nextIdx)
                 continue
             }
-            guard let closeBracket = line[nextIdx...].firstIndex(of: "]") else { break }
+            guard let closeBracket = closingBracketIndex(in: line, from: nextIdx) else {
+                cursor = nextIdx
+                continue
+            }
             let afterBracket = line.index(after: closeBracket)
             guard afterBracket < line.endIndex, line[afterBracket] == "(" else {
-                cursor = afterBracket
+                cursor = nextIdx
                 continue
             }
             let targetStart = line.index(after: afterBracket)
@@ -412,8 +417,11 @@ public enum LeafspanWorkspaceIndexParser {
                 cursor = targetStart
                 continue
             }
-            cursor = line.index(after: closeParen)
-            if isImage { continue }
+            if isImage {
+                cursor = line.index(after: closeParen)
+                continue
+            }
+            cursor = line[nextIdx..<closeBracket].contains("[") ? nextIdx : line.index(after: closeParen)
 
             let label = String(line[nextIdx..<closeBracket]).trimmingCharacters(in: .whitespaces)
             var rawDest = String(line[targetStart..<closeParen]).trimmingCharacters(in: .whitespaces)
@@ -438,6 +446,29 @@ public enum LeafspanWorkspaceIndexParser {
                 results.append(link)
             }
         }
+    }
+
+    static func closingBracketIndex(in line: String, from start: String.Index) -> String.Index? {
+        var idx = start
+        var depth = 0
+        while idx < line.endIndex {
+            let ch = line[idx]
+            if ch == "\\" {
+                let next = line.index(after: idx)
+                idx = next < line.endIndex ? line.index(after: next) : next
+                continue
+            }
+            if ch == "[" {
+                depth += 1
+            } else if ch == "]" {
+                if depth == 0 {
+                    return idx
+                }
+                depth -= 1
+            }
+            idx = line.index(after: idx)
+        }
+        return nil
     }
 
     static func closingLinkParenIndex(in line: String, from start: String.Index) -> String.Index? {
@@ -482,15 +513,23 @@ public enum LeafspanWorkspaceIndexParser {
         snippet: String,
         sourceKind: LeafspanIndexedLinkSourceKind
     ) -> LeafspanIndexedLink? {
-        let decoded = rawTarget.removingPercentEncoding ?? rawTarget
-        let trimmed = decoded.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return nil }
-        let hashParts = trimmed.split(separator: "#", maxSplits: 1, omittingEmptySubsequences: false)
-        let pathPart = String(hashParts[0]).trimmingCharacters(in: .whitespaces)
-        let anchorPart = hashParts.count > 1
-            ? String(hashParts[1]).trimmingCharacters(in: .whitespaces)
-            : nil
-        let anchor = (anchorPart?.isEmpty == false) ? anchorPart : nil
+        let trimmedRaw = rawTarget.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedRaw.isEmpty else { return nil }
+        // Split `#fragment` before percent-decoding so `%23` inside filenames
+        // (e.g. `C%23%20Notes.md#Generics`) is not treated as a heading separator.
+        let hashParts = trimmedRaw.split(separator: "#", maxSplits: 1, omittingEmptySubsequences: false)
+        let rawPath = String(hashParts[0])
+        let pathPart = (rawPath.removingPercentEncoding ?? rawPath)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let anchor: String?
+        if hashParts.count > 1 {
+            let rawAnchor = String(hashParts[1])
+            let decodedAnchor = (rawAnchor.removingPercentEncoding ?? rawAnchor)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            anchor = decodedAnchor.isEmpty ? nil : decodedAnchor
+        } else {
+            anchor = nil
+        }
         // Same-file heading links (`#section`) are intra-document anchors, not cross-document edges.
         guard !pathPart.isEmpty else { return nil }
         return LeafspanIndexedLink(
