@@ -74,4 +74,74 @@ final class MarkdownHTMLExporterTests: XCTestCase {
         XCTAssertTrue(html.contains("<ol start=\"5\"><li>Fifth</li><li>Sixth</li></ol>"))
         XCTAssertTrue(html.contains("<ol><li>First paren</li><li>Second paren</li></ol>"))
     }
+
+    func testMultiBacktickFencesYAMLListTagsAndEmbeddedLeafnoteLinks() {
+        let md = """
+        ---
+        author: "Ada Lovelace"
+        tags:
+          - swift
+          - ios-notes
+        ---
+
+        ````markdown
+        ```swift
+        let x = 1
+        ```
+        [fenced-ref]: https://example.com/should-not-resolve
+        ````
+
+        Check ``code with `tick` inside``, `snake_case__identifier` vs foo__bar__baz, and 2 * 3 * 4.
+        Embed: ![[Diagram.leafnote]] and ![[Flow.leafnote|System Flow]].
+        Ref in prose: [fenced-ref][fenced-ref].
+        """
+
+        let html = LeafspanMarkdownHTMLExporter.renderHTML(
+            markdown: md,
+            options: LeafspanMarkdownExportOptions(title: "Fence & YAML Test", inlineRichAssets: false)
+        )
+
+        XCTAssertTrue(html.contains("<span>author: Ada Lovelace</span>"))
+        XCTAssertTrue(html.contains("<span>tags: swift, ios-notes</span>"))
+        XCTAssertTrue(html.contains("<pre><code class=\"language-markdown\">```swift\nlet x = 1\n```\n[fenced-ref]: https://example.com/should-not-resolve</code></pre>"))
+        XCTAssertTrue(html.contains("<code>code with `tick` inside</code>"))
+        XCTAssertTrue(html.contains("foo__bar__baz"))
+        XCTAssertFalse(html.contains("foo<strong>bar</strong>baz"))
+        XCTAssertTrue(html.contains("2 * 3 * 4"))
+        XCTAssertFalse(html.contains("<em> 3 </em>"))
+        XCTAssertTrue(html.contains("<span class=\"wikilink\">Diagram.leafnote</span>"))
+        XCTAssertTrue(html.contains("<span class=\"wikilink\">System Flow</span>"))
+        XCTAssertFalse(html.contains("!<span class=\"wikilink\">"))
+        XCTAssertFalse(html.contains("https://example.com/should-not-resolve\""))
+    }
+
+    func testSanitizesUnsafeURLsAndPreservesEscapedTablePipesAndParagraphBoundaries() {
+        let md = """
+        Unsafe inline [bad](javascript:alert(1)), ref [badref][js], and ![badimg](data:text/html,<script>alert(1)</script>).
+        Safe [site](https://leafspan.app) and [mail](mailto:hi@leafspan.app).
+
+        Paragraph before rule.
+        ***
+
+        Paragraph before table.
+        | Expr | Meaning |
+        | --- | --- |
+        | a \\| b | bitwise or |
+
+        [js]: javascript:alert(2)
+        """
+
+        let html = LeafspanMarkdownHTMLExporter.renderHTML(
+            markdown: md,
+            options: LeafspanMarkdownExportOptions(title: "Safety & Table", inlineRichAssets: false)
+        )
+
+        XCTAssertFalse(html.contains("javascript:alert"))
+        XCTAssertFalse(html.contains("data:text/html"))
+        XCTAssertTrue(html.contains("<a href=\"https://leafspan.app\">site</a>"))
+        XCTAssertTrue(html.contains("<a href=\"mailto:hi@leafspan.app\">mail</a>"))
+        XCTAssertTrue(html.contains("<p>Paragraph before rule.</p>\n<hr>"))
+        XCTAssertTrue(html.contains("<p>Paragraph before table.</p>\n<table>"))
+        XCTAssertTrue(html.contains("<td>a | b</td><td>bitwise or</td>"))
+    }
 }

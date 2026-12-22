@@ -256,16 +256,54 @@ public enum LeafspanMarkdownHTMLExporter {
         }
         guard let end = endIndex else { return ([:], text) }
         var meta: [String: String] = [:]
+        var activeListKey: String?
+        var listItems: [String] = []
+
+        func flushList() {
+            if let key = activeListKey, !listItems.isEmpty {
+                meta[key] = listItems.joined(separator: ", ")
+            }
+            activeListKey = nil
+            listItems.removeAll(keepingCapacity: true)
+        }
+
         for line in lines[1..<end] {
+            let trimmedLine = line.trimmingCharacters(in: .whitespaces)
+            if trimmedLine.isEmpty { continue }
+            if activeListKey != nil,
+               (line.hasPrefix(" ") || line.hasPrefix("\t") || trimmedLine.hasPrefix("- ")),
+               trimmedLine.hasPrefix("-") {
+                let item = String(trimmedLine.dropFirst())
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                    .trimmingCharacters(in: CharacterSet(charactersIn: "\"'"))
+                if !item.isEmpty { listItems.append(item) }
+                continue
+            }
+            flushList()
             guard let colon = line.firstIndex(of: ":") else { continue }
             let key = String(line[..<colon]).trimmingCharacters(in: .whitespaces).lowercased()
-            let val = String(line[line.index(after: colon)...])
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-                .trimmingCharacters(in: CharacterSet(charactersIn: "\"'"))
-            if !key.isEmpty && !val.isEmpty {
-                meta[key] = val
+            guard !key.isEmpty else { continue }
+            let rawVal = String(line[line.index(after: colon)...]).trimmingCharacters(in: .whitespacesAndNewlines)
+            if rawVal.isEmpty {
+                activeListKey = key
+                continue
+            }
+            if rawVal.hasPrefix("[") && rawVal.hasSuffix("]") {
+                let items = rawVal.dropFirst().dropLast()
+                    .split(separator: ",")
+                    .map {
+                        String($0)
+                            .trimmingCharacters(in: .whitespacesAndNewlines)
+                            .trimmingCharacters(in: CharacterSet(charactersIn: "\"'"))
+                    }
+                    .filter { !$0.isEmpty }
+                if !items.isEmpty { meta[key] = items.joined(separator: ", ") }
+            } else {
+                let val = rawVal.trimmingCharacters(in: CharacterSet(charactersIn: "\"'"))
+                if !val.isEmpty { meta[key] = val }
             }
         }
+        flushList()
         let body = lines[(end + 1)...].joined(separator: "\n")
         return (meta, body)
     }
@@ -284,16 +322,23 @@ public enum LeafspanMarkdownHTMLExporter {
         var refs: [String: String] = [:]
         var keptLines: [String] = []
         let regex = try? NSRegularExpression(pattern: #"^\s*\[([^\]]+)\]:\s*(\S+)(?:\s+.*)?$"#)
-        var inFence = false
+        var activeFence: LeafspanPreviewCodeFence?
 
         for line in text.components(separatedBy: "\n") {
             let trimmed = line.trimmingCharacters(in: .whitespaces)
-            if trimmed.hasPrefix("```") || trimmed.hasPrefix("~~~") {
-                inFence.toggle()
+            if let fence = activeFence {
+                if fence.isClosed(by: trimmed) {
+                    activeFence = nil
+                }
                 keptLines.append(line)
                 continue
             }
-            if !inFence, let regex {
+            if let opening = LeafspanPreviewCodeFence.parse(trimmed) {
+                activeFence = opening
+                keptLines.append(line)
+                continue
+            }
+            if let regex {
                 let nsRange = NSRange(line.startIndex..<line.endIndex, in: line)
                 if let match = regex.firstMatch(in: line, options: [], range: nsRange),
                    let keyRange = Range(match.range(at: 1), in: line),
@@ -335,8 +380,8 @@ public enum LeafspanMarkdownHTMLExporter {
                 continue
             }
 
-            if trimmed.hasPrefix("```") || trimmed.hasPrefix("~~~") {
-                out.append(consumeFencedBlock(lines: lines, index: &i, trimmed: trimmed, hasMath: &hasMath, hasMermaid: &hasMermaid))
+            if let fence = LeafspanPreviewCodeFence.parse(trimmed) {
+                out.append(consumeFencedBlock(lines: lines, index: &i, openingFence: fence, hasMath: &hasMath, hasMermaid: &hasMermaid))
             } else if trimmed.hasPrefix("$$") {
                 hasMath = true
                 out.append(consumeDisplayMathBlock(lines: lines, index: &i, trimmed: trimmed))
@@ -345,7 +390,7 @@ public enum LeafspanMarkdownHTMLExporter {
                 if inline.hasMath { hasMath = true }
                 out.append("<h\(heading.level)>\(inline.html)</h\(heading.level)>")
                 i += 1
-            } else if trimmed.range(of: #"^(\*{3,}|-{3,}|_{3,})$"#, options: .regularExpression) != nil {
+            } else if isHorizontalRule(trimmed) {
                 out.append("<hr>")
                 i += 1
             } else if trimmed.hasPrefix(">") {
@@ -367,16 +412,15 @@ public enum LeafspanMarkdownHTMLExporter {
     private static func consumeFencedBlock(
         lines: [String],
         index i: inout Int,
-        trimmed: String,
+        openingFence: LeafspanPreviewCodeFence,
         hasMath: inout Bool,
         hasMermaid: inout Bool
     ) -> String {
-        let fenceChar = trimmed.hasPrefix("```") ? "```" : "~~~"
-        let lang = String(trimmed.dropFirst(3)).trimmingCharacters(in: .whitespaces)
+        let lang = openingFence.language
         var codeLines: [String] = []
         i += 1
         while i < lines.count {
-            if lines[i].trimmingCharacters(in: .whitespaces).hasPrefix(fenceChar) {
+            if openingFence.isClosed(by: lines[i].trimmingCharacters(in: .whitespaces)) {
                 i += 1
                 break
             }
@@ -554,8 +598,10 @@ public enum LeafspanMarkdownHTMLExporter {
         var paraLines: [String] = []
         while i < lines.count {
             let cur = lines[i].trimmingCharacters(in: .whitespaces)
-            if cur.isEmpty || cur.hasPrefix("```") || cur.hasPrefix("~~~") || cur.hasPrefix("$$")
+            if cur.isEmpty || LeafspanPreviewCodeFence.parse(cur) != nil || cur.hasPrefix("$$")
                 || cur.hasPrefix(">") || parseHeading(cur) != nil
+                || isHorizontalRule(cur)
+                || (cur.contains("|") && i + 1 < lines.count && isTableSeparator(lines[i + 1]))
                 || isUnorderedListLine(cur) || isOrderedListLine(cur) {
                 break
             }
@@ -585,10 +631,8 @@ public enum LeafspanMarkdownHTMLExporter {
 
         var working = raw
 
-        // 1. Inline code spans `...`
-        working = replaceRegex(working, pattern: #"`([^`\n]+)`"#) { groups in
-            stash("<code>\(escapeHTML(groups[1]))</code>")
-        }
+        // 1. Inline code spans (supports single and multi-backtick runs)
+        working = stashInlineCodeSpans(in: working, stash: stash)
 
         // 2. Inline math $...$ (avoiding currency like $10 and $$)
         working = replaceRegex(working, pattern: #"(?<!\\)\$(?!\s)([^$\n]+?)(?<!\s)\$"#) { groups in
@@ -603,17 +647,30 @@ public enum LeafspanMarkdownHTMLExporter {
 
         // 3. Images ![alt](src)
         working = replaceRegex(working, pattern: #"!\[([^\]]*)\]\(([^)\s]+)(?:\s+\"[^\"]*\")?\)"#) { groups in
-            let alt = escapeAttribute(groups[1])
-            let resolved = resolveResourceURL(groups[2], baseURL: baseURL)
-            return stash("<img src=\"\(escapeAttribute(resolved))\" alt=\"\(alt)\">")
+            let alt = groups[1]
+            let rawTarget = groups[2]
+            guard isSafeExportURL(rawTarget, allowDataImage: true) else {
+                return stash(escapeHTML(alt))
+            }
+            let resolved = resolveResourceURL(rawTarget, baseURL: baseURL)
+            return stash("<img src=\"\(escapeAttribute(resolved))\" alt=\"\(escapeAttribute(alt))\">")
         }
 
-        // 4. Reference-style links [label][ref] (including [p.1][pdf-1])
+        // 4. Embedded wikilinks ![[Target]] or ![[Target|Alias]] (e.g. .leafnote embeds)
+        working = replaceRegex(working, pattern: #"!\[\[([^\]|]+)(?:\|([^\]]+))?\]\]"#) { groups in
+            let label = groups.count > 2 && !groups[2].isEmpty ? groups[2] : groups[1]
+            return stash("<span class=\"wikilink\">\(escapeHTML(label))</span>")
+        }
+
+        // 5. Reference-style links [label][ref] (including [p.1][pdf-1])
         working = replaceRegex(working, pattern: #"\[([^\]]+)\]\[([^\]]+)\]"#) { groups in
             let label = groups[1]
             let key = groups[2].lowercased()
             guard let target = references[key] else {
                 return groups[0]
+            }
+            guard isSafeExportURL(target, allowDataImage: false) else {
+                return stash(escapeHTML(label))
             }
             if target.lowercased().contains(".pdf") {
                 return stash("<span class=\"pdf-cite\" title=\"\(escapeAttribute(target))\">↗ \(escapeHTML(label))</span>")
@@ -621,17 +678,20 @@ public enum LeafspanMarkdownHTMLExporter {
             return stash("<a href=\"\(escapeAttribute(target))\">\(escapeHTML(label))</a>")
         }
 
-        // 5. Inline links [label](url)
+        // 6. Inline links [label](url)
         working = replaceRegex(working, pattern: #"\[([^\]]+)\]\(([^)\s]+)(?:\s+\"[^\"]*\")?\)"#) { groups in
             let label = groups[1]
             let url = groups[2]
+            guard isSafeExportURL(url, allowDataImage: false) else {
+                return stash(escapeHTML(label))
+            }
             if url.lowercased().contains(".pdf#page=") {
                 return stash("<span class=\"pdf-cite\" title=\"\(escapeAttribute(url))\">↗ \(escapeHTML(label))</span>")
             }
             return stash("<a href=\"\(escapeAttribute(url))\">\(escapeHTML(label))</a>")
         }
 
-        // 6. Wikilinks [[Target]] or [[Target|Alias]]
+        // 7. Wikilinks [[Target]] or [[Target|Alias]]
         working = replaceRegex(working, pattern: #"\[\[([^\]|]+)(?:\|([^\]]+))?\]\]"#) { groups in
             let label = groups.count > 2 && !groups[2].isEmpty ? groups[2] : groups[1]
             return stash("<span class=\"wikilink\">\(escapeHTML(label))</span>")
@@ -640,11 +700,11 @@ public enum LeafspanMarkdownHTMLExporter {
         // Escape remaining raw HTML
         working = escapeHTML(working)
 
-        // 7. Bold, Italic, Strikethrough
-        working = replaceRegex(working, pattern: #"\*\*([^\*\n]+)\*\*"#) { "<strong>\($0[1])</strong>" }
-        working = replaceRegex(working, pattern: #"__([^_\n]+)__"#) { "<strong>\($0[1])</strong>" }
-        working = replaceRegex(working, pattern: #"\*([^\*\n]+)\*"#) { "<em>\($0[1])</em>" }
-        working = replaceRegex(working, pattern: #"~~([^~\n]+)~~"#) { "<del>\($0[1])</del>" }
+        // 8. Bold, Italic, Strikethrough
+        working = replaceRegex(working, pattern: #"\*\*(?=\S)(.+?)(?<=\S)\*\*(?!\*)"#) { "<strong>\($0[1])</strong>" }
+        working = replaceRegex(working, pattern: #"(?<![_\p{L}\p{N}])__(?=\S)(.+?)(?<=\S)__(?![_\p{L}\p{N}])"#) { "<strong>\($0[1])</strong>" }
+        working = replaceRegex(working, pattern: #"(?<!\*)\*(?!\*)(?=\S)([^\*\n]+?)(?<=\S)\*"#) { "<em>\($0[1])</em>" }
+        working = replaceRegex(working, pattern: #"~~(?=\S)([^~\n]+?)(?<=\S)~~"#) { "<del>\($0[1])</del>" }
 
         // Restore stashed HTML tokens
         for (idx, html) in placeholders.enumerated() {
@@ -756,6 +816,96 @@ public enum LeafspanMarkdownHTMLExporter {
         return (count, String(rest.dropFirst()).trimmingCharacters(in: .whitespaces))
     }
 
+    private static func isHorizontalRule(_ trimmed: String) -> Bool {
+        trimmed.range(of: #"^(\*{3,}|-{3,}|_{3,})$"#, options: .regularExpression) != nil
+    }
+
+    private static func stashInlineCodeSpans(
+        in input: String,
+        stash: (String) -> String
+    ) -> String {
+        guard input.contains("`") else { return input }
+        let chars = Array(input)
+        let count = chars.count
+        var out = ""
+        out.reserveCapacity(count)
+        var i = 0
+
+        while i < count {
+            let isEscaped = i > 0 && chars[i - 1] == "\\"
+            guard chars[i] == "`", !isEscaped else {
+                out.append(chars[i])
+                i += 1
+                continue
+            }
+            var openLen = 0
+            while i + openLen < count && chars[i + openLen] == "`" {
+                openLen += 1
+            }
+            var scan = i + openLen
+            var closeStart: Int?
+            while scan < count {
+                if chars[scan] == "`" {
+                    var runLen = 0
+                    while scan + runLen < count && chars[scan + runLen] == "`" {
+                        runLen += 1
+                    }
+                    if runLen == openLen {
+                        closeStart = scan
+                        break
+                    }
+                    scan += runLen
+                } else {
+                    scan += 1
+                }
+            }
+            guard let closeIdx = closeStart else {
+                out.append(contentsOf: chars[i..<(i + openLen)])
+                i += openLen
+                continue
+            }
+            var inner = String(chars[(i + openLen)..<closeIdx])
+            if inner.count >= 2 && inner.hasPrefix(" ") && inner.hasSuffix(" ") && inner.contains(where: { $0 != " " }) {
+                inner = String(inner.dropFirst().dropLast())
+            }
+            out += stash("<code>\(escapeHTML(inner))</code>")
+            i = closeIdx + openLen
+        }
+        return out
+    }
+
+    private static func isSafeExportURL(_ raw: String, allowDataImage: Bool) -> Bool {
+        let cleaned = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleaned.isEmpty,
+              cleaned.rangeOfCharacter(from: .controlCharacters) == nil else { return false }
+        let lower = cleaned.lowercased()
+        if allowDataImage && (
+            lower.hasPrefix("data:image/png")
+            || lower.hasPrefix("data:image/jpeg")
+            || lower.hasPrefix("data:image/jpg")
+            || lower.hasPrefix("data:image/gif")
+            || lower.hasPrefix("data:image/webp")
+        ) {
+            return true
+        }
+        if lower.hasPrefix("http://") || lower.hasPrefix("https://")
+            || lower.hasPrefix("mailto:") || lower.hasPrefix("leafspan://")
+            || lower.hasPrefix("file://") {
+            return true
+        }
+        if cleaned.hasPrefix("#") || cleaned.hasPrefix("/") || cleaned.hasPrefix("./") || cleaned.hasPrefix("../") {
+            return true
+        }
+        // Reject explicit dangerous schemes (`javascript:`, `vbscript:`, `data:text/html`, etc.).
+        if let colon = cleaned.firstIndex(of: ":") {
+            let prefix = cleaned[..<colon]
+            if prefix.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "+" || $0 == "-" || $0 == "." }) {
+                return false
+            }
+        }
+        return true
+    }
+
     private static func isTableSeparator(_ line: String) -> Bool {
         let trimmed = line.trimmingCharacters(in: .whitespaces)
         guard trimmed.contains("-") && trimmed.contains("|") else { return false }
@@ -769,8 +919,26 @@ public enum LeafspanMarkdownHTMLExporter {
     private static func splitTableRow(_ row: String) -> [String] {
         var trimmed = row.trimmingCharacters(in: .whitespaces)
         if trimmed.hasPrefix("|") { trimmed.removeFirst() }
-        if trimmed.hasSuffix("|") { trimmed.removeLast() }
-        return trimmed.components(separatedBy: "|").map { $0.trimmingCharacters(in: .whitespaces) }
+        if trimmed.hasSuffix("|") && !trimmed.hasSuffix("\\|") { trimmed.removeLast() }
+        var cells: [String] = []
+        var current = ""
+        var escaped = false
+        for ch in trimmed {
+            if escaped {
+                current.append(ch == "|" ? "|" : "\\\(ch)")
+                escaped = false
+            } else if ch == "\\" {
+                escaped = true
+            } else if ch == "|" {
+                cells.append(current.trimmingCharacters(in: .whitespaces))
+                current = ""
+            } else {
+                current.append(ch)
+            }
+        }
+        if escaped { current.append("\\") }
+        cells.append(current.trimmingCharacters(in: .whitespaces))
+        return cells
     }
 
     private static func isUnorderedListLine(_ trimmed: String) -> Bool {
