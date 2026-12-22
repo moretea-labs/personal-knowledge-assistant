@@ -541,6 +541,28 @@ final class DataLifecycleTests: XCTestCase {
         XCTAssertEqual(conflicts.first?.kind, .conflictCopy)
     }
 
+    func testOfflineWriteJournalPreservesCorruptBackupWithoutOverwritingExistingBackup() throws {
+        let fm = FileManager.default
+        let tempDir = fm.temporaryDirectory.appendingPathComponent("Leafspan-JournalCorrupt-\(UUID().uuidString)", isDirectory: true)
+        let root = tempDir.appendingPathComponent("Workspace", isDirectory: true)
+        let journalURL = tempDir.appendingPathComponent("journal.json", isDirectory: false)
+        let backupURL = journalURL.deletingPathExtension().appendingPathExtension("corrupt.bak")
+        try fm.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: tempDir) }
+
+        let corruptPayload = Data("{not-valid-json".utf8)
+        try corruptPayload.write(to: journalURL, options: .atomic)
+
+        let journal = LeafspanOfflineWriteJournal(workspaceRoot: root, journalURL: journalURL)
+        XCTAssertTrue(journal.pendingEntries().isEmpty)
+        XCTAssertEqual(try Data(contentsOf: backupURL), corruptPayload)
+
+        let secondCorruptPayload = Data("{second-corrupt".utf8)
+        try secondCorruptPayload.write(to: journalURL, options: .atomic)
+        XCTAssertTrue(journal.pendingEntries().isEmpty)
+        XCTAssertEqual(try Data(contentsOf: backupURL), corruptPayload)
+    }
+
     func testWorkspaceIsolationAndAccessEvaluatorAndParityContract() throws {
         let fm = FileManager.default
         let ws1 = fm.temporaryDirectory.appendingPathComponent("Leafspan-WS1-\(UUID().uuidString)", isDirectory: true)
