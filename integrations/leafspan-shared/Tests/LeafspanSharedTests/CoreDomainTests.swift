@@ -636,5 +636,110 @@ final class CoreDomainTests: XCTestCase {
 
         let pathResult = LeafspanWorkspaceSearch.search(entries: entries, root: linkRoot, query: "Research Architecture", searchBodies: false)
         XCTAssertEqual(pathResult.hits.map(\.title), ["Architecture"])
+
+        // Unsaved draft opened via symlinked root still overrides canonical scanned disk file.
+        let draftSymlinkURL = linkRoot.appendingPathComponent("Research/Architecture.md")
+        let draftResult = LeafspanWorkspaceSearch.search(
+            entries: entries,
+            root: linkRoot,
+            query: "UNSAVED_DRAFT_SYMLINK_TOKEN",
+            draftURL: draftSymlinkURL,
+            draft: "Live draft UNSAVED_DRAFT_SYMLINK_TOKEN"
+        )
+        XCTAssertEqual(draftResult.hits.map(\.title), ["Architecture"])
+        XCTAssertTrue(draftResult.hits.first?.snippet?.contains("UNSAVED_DRAFT_SYMLINK_TOKEN") == true)
+
+        // Merging local and remote hits deduplicates across symlinked vs canonical paths.
+        let localHit = LeafspanSearchHit(
+            documentId: "workspace:\(draftSymlinkURL.path)",
+            chunkId: nil,
+            title: "Architecture",
+            uri: draftSymlinkURL.path,
+            sourceType: "local",
+            snippet: "local",
+            score: nil,
+            headingPath: nil
+        )
+        let remoteHit = LeafspanSearchHit(
+            documentId: "remote-1",
+            chunkId: "c1",
+            title: "Architecture",
+            uri: note.standardizedFileURL.path,
+            sourceType: "managed",
+            snippet: "managed",
+            score: 0.9,
+            headingPath: nil
+        )
+        let merged = LeafspanWorkspaceSearch.merging(local: [localHit], remote: [remoteHit])
+        XCTAssertEqual(merged.count, 1)
+        XCTAssertEqual(merged.first?.sourceType, "managed")
+
+        // Search cache invalidate and prune work across symlinked vs canonical root aliases.
+        let cache = LeafspanWorkspaceSearchCache()
+        _ = LeafspanWorkspaceSearch.search(
+            entries: entries,
+            root: linkRoot,
+            query: "SYMLINK_ROOT_VERIFIED",
+            cache: cache
+        )
+        XCTAssertEqual(cache.count, 1)
+        let prunedKeep = cache.prune(underRoot: linkRoot.path, keepingPaths: [draftSymlinkURL.path])
+        XCTAssertEqual(prunedKeep, 0)
+        XCTAssertEqual(cache.count, 1)
+        cache.invalidate(path: draftSymlinkURL.path)
+        XCTAssertEqual(cache.count, 0)
+
+        _ = LeafspanWorkspaceSearch.search(
+            entries: entries,
+            root: linkRoot,
+            query: "SYMLINK_ROOT_VERIFIED",
+            cache: cache
+        )
+        XCTAssertEqual(cache.count, 1)
+        let prunedRemoved = cache.prune(underRoot: linkRoot.path, keepingPaths: [])
+        XCTAssertEqual(prunedRemoved, 1)
+        XCTAssertEqual(cache.count, 0)
+    }
+
+    func testWorkspaceSearchDecodesUTF16AndUTF8BOMNotesAndSkipsBinaryDisguisedMarkdown() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("LeafspanSearchEncoding-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+
+        let utf16LENote = root.appendingPathComponent("NotesLE.md")
+        let utf16BENote = root.appendingPathComponent("NotesBE.md")
+        let utf8BOMNote = root.appendingPathComponent("NotesBOM.md")
+        let binaryNote = root.appendingPathComponent("Corrupt.md")
+
+        let leData = LeafspanTextEncodingPolicy.encode("UTF16_LE_TOKEN 中文笔记", encoding: .utf16LittleEndian)
+        let beData = LeafspanTextEncodingPolicy.encode("UTF16_BE_TOKEN 笔记", encoding: .utf16BigEndian)
+        let bomData = LeafspanTextEncodingPolicy.encode("UTF8_BOM_TOKEN hello", encoding: .utf8BOM)
+        let binData = Data([0x41, 0x00, 0x42, 0x43]) + Data("UTF_SHARED_TOKEN".utf8)
+
+        try leData.write(to: utf16LENote)
+        try beData.write(to: utf16BENote)
+        try bomData.write(to: utf8BOMNote)
+        try binData.write(to: binaryNote)
+
+        let entries = LeafspanSearchEntry.entries(from: [
+            LeafspanDocument(url: utf16LENote, kind: .markdown),
+            LeafspanDocument(url: utf16BENote, kind: .markdown),
+            LeafspanDocument(url: utf8BOMNote, kind: .markdown),
+            LeafspanDocument(url: binaryNote, kind: .markdown)
+        ])
+
+        let leResult = LeafspanWorkspaceSearch.search(entries: entries, root: root, query: "UTF16_LE_TOKEN")
+        XCTAssertEqual(leResult.hits.map(\.title), ["NotesLE"])
+
+        let beResult = LeafspanWorkspaceSearch.search(entries: entries, root: root, query: "UTF16_BE_TOKEN")
+        XCTAssertEqual(beResult.hits.map(\.title), ["NotesBE"])
+
+        let bomResult = LeafspanWorkspaceSearch.search(entries: entries, root: root, query: "UTF8_BOM_TOKEN")
+        XCTAssertEqual(bomResult.hits.map(\.title), ["NotesBOM"])
+        XCTAssertFalse(bomResult.hits.first?.snippet?.contains("\u{FEFF}") ?? true)
+
+        let binResult = LeafspanWorkspaceSearch.search(entries: entries, root: root, query: "UTF_SHARED_TOKEN")
+        XCTAssertTrue(binResult.hits.isEmpty)
     }
 }

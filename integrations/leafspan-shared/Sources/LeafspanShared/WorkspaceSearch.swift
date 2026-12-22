@@ -56,29 +56,43 @@ public final class LeafspanWorkspaceSearchCache: @unchecked Sendable {
     }
 
     public func invalidate(path: String) {
-        let stdPath = URL(fileURLWithPath: path).standardizedFileURL.path
+        let stdURL = URL(fileURLWithPath: path).standardizedFileURL
+        let stdPath = stdURL.path
+        let canonicalPath = stdURL.resolvingSymlinksInPath().standardizedFileURL.path
         lock.lock()
-        if let removed = entries.removeValue(forKey: stdPath) {
-            currentTotalBytes = max(0, currentTotalBytes - removed.bytes)
-        }
-        let leafnoteDescriptor = stdPath + "/document.json"
-        if let removed = entries.removeValue(forKey: leafnoteDescriptor) {
-            currentTotalBytes = max(0, currentTotalBytes - removed.bytes)
+        for candidate in Set([stdPath, canonicalPath]) {
+            if let removed = entries.removeValue(forKey: candidate) {
+                currentTotalBytes = max(0, currentTotalBytes - removed.bytes)
+            }
+            let leafnoteDescriptor = candidate + "/document.json"
+            if let removed = entries.removeValue(forKey: leafnoteDescriptor) {
+                currentTotalBytes = max(0, currentTotalBytes - removed.bytes)
+            }
         }
         lock.unlock()
     }
 
     @discardableResult
     public func prune(underRoot rootPath: String, keepingPaths validPaths: Set<String>) -> Int {
-        let standardizedRoot = URL(fileURLWithPath: rootPath).standardizedFileURL.path
-        let prefix = standardizedRoot.hasSuffix("/") ? standardizedRoot : standardizedRoot + "/"
+        let rootURL = URL(fileURLWithPath: rootPath).standardizedFileURL
+        let standardizedRoot = rootURL.path
+        let canonicalRoot = rootURL.resolvingSymlinksInPath().standardizedFileURL.path
+        let prefixes = Set([standardizedRoot, canonicalRoot]).map {
+            $0 == "/" ? "/" : ($0.hasSuffix("/") ? $0 : $0 + "/")
+        }
+        var expandedValidPaths = validPaths
+        for path in validPaths {
+            let url = URL(fileURLWithPath: path).standardizedFileURL
+            expandedValidPaths.insert(url.path)
+            expandedValidPaths.insert(url.resolvingSymlinksInPath().standardizedFileURL.path)
+        }
         lock.lock()
         defer { lock.unlock() }
         var removedCount = 0
-        for key in Array(entries.keys) where key.hasPrefix(prefix) {
-            let isDocumentAlive = validPaths.contains(key)
+        for key in Array(entries.keys) where prefixes.contains(where: { key.hasPrefix($0) }) {
+            let isDocumentAlive = expandedValidPaths.contains(key)
                 || (key.hasSuffix("/document.json")
-                    && validPaths.contains(String(key.dropLast("/document.json".count))))
+                    && expandedValidPaths.contains(String(key.dropLast("/document.json".count))))
             if !isDocumentAlive, let removed = entries.removeValue(forKey: key) {
                 currentTotalBytes = max(0, currentTotalBytes - removed.bytes)
                 removedCount += 1
@@ -453,7 +467,7 @@ public enum LeafspanWorkspaceSearch {
         prepared: PreparedSearchQuery,
         state: inout BodyReadState
     ) -> String? {
-        if item.isMarkdown, item.url == draftURL, let draft {
+        if item.isMarkdown, let draft, isMatchingDraftURL(item.url, draftURL: draftURL) {
             return draft
         }
         if isLeafnote {
@@ -588,16 +602,30 @@ public enum LeafspanWorkspaceSearch {
     }
 
     public static func merging(local: [LeafspanSearchHit], remote: [LeafspanSearchHit]) -> [LeafspanSearchHit] {
-        let localPaths = Set(local.map(\.uri))
-        let remoteByPath = Dictionary(grouping: remote.compactMap { hit -> LeafspanSearchHit? in
-            guard let path = hit.localFileURL?.path, localPaths.contains(path) else { return nil }
-            return hit
-        }, by: { $0.localFileURL!.path })
-        return local.flatMap { remoteByPath[$0.uri] ?? [$0] }
+        let localKeys = Set(local.map { canonicalLocalKey(forPath: $0.uri) })
+        let remoteByKey = Dictionary(grouping: remote.compactMap { hit -> LeafspanSearchHit? in
+            guard let path = hit.localFileURL?.path else { return nil }
+            let key = canonicalLocalKey(forPath: path)
+            return localKeys.contains(key) ? hit : nil
+        }, by: { canonicalLocalKey(forPath: $0.localFileURL!.path) })
+        return local.flatMap { remoteByKey[canonicalLocalKey(forPath: $0.uri)] ?? [$0] }
             + remote.filter { hit in
                 guard let path = hit.localFileURL?.path else { return true }
-                return !localPaths.contains(path)
+                return !localKeys.contains(canonicalLocalKey(forPath: path))
             }
+    }
+
+    private static func canonicalLocalKey(forPath path: String) -> String {
+        URL(fileURLWithPath: path).standardizedFileURL.resolvingSymlinksInPath().standardizedFileURL.path
+    }
+
+    private static func isMatchingDraftURL(_ itemURL: URL, draftURL: URL?) -> Bool {
+        guard let draftURL else { return false }
+        let stdItem = itemURL.standardizedFileURL
+        let stdDraft = draftURL.standardizedFileURL
+        if stdItem == stdDraft { return true }
+        return stdItem.resolvingSymlinksInPath().standardizedFileURL
+            == stdDraft.resolvingSymlinksInPath().standardizedFileURL
     }
 
     private static func transliterationToken(_ token: String) -> String? {
@@ -881,26 +909,17 @@ public enum LeafspanWorkspaceSearch {
               info.st_mode & mode_t(S_IFMT) == mode_t(S_IFREG),
               info.st_flags & UInt32(SF_DATALESS) == 0,
               info.st_size <= maxBytes,
-              let data = try? file.read(upToCount: maxBytes + 1), data.count <= maxBytes,
-              let decoded = try? JSONDecoder().decode(LeafspanInkDocumentDescriptor.self, from: data) else {
+              let raw = try? file.read(upToCount: maxBytes + 1), raw.count <= maxBytes else {
             return nil
         }
-        return (decoded.searchableText, data.count)
+        let payload = raw.starts(with: [0xEF, 0xBB, 0xBF]) ? Data(raw.dropFirst(3)) : raw
+        guard let decoded = try? JSONDecoder().decode(LeafspanInkDocumentDescriptor.self, from: payload) else {
+            return nil
+        }
+        return (decoded.searchableText, raw.count)
     }
 
     private static func readLocalMarkdown(_ url: URL, maxBytes: Int) -> (text: String, bytes: Int)? {
-        guard maxBytes > 0 else { return nil }
-        let descriptor = Darwin.open(url.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
-        guard descriptor >= 0 else { return nil }
-        let file = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
-        defer { try? file.close() }
-        var info = stat()
-        guard fstat(descriptor, &info) == 0,
-              info.st_mode & mode_t(S_IFMT) == mode_t(S_IFREG),
-              info.st_flags & UInt32(SF_DATALESS) == 0,
-              info.st_size <= maxBytes,
-              let data = try? file.read(upToCount: maxBytes + 1), data.count <= maxBytes,
-              let text = String(data: data, encoding: .utf8) else { return nil }
-        return (text, data.count)
+        LeafspanSearchFileAccess.readLocalMarkdown(url, maxBytes: maxBytes)
     }
 }

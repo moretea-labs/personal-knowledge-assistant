@@ -522,8 +522,9 @@ public final class LeafspanIncrementalBacklinkIndex: @unchecked Sendable {
 
     public func reconcile(
         files: [(url: URL, stamp: LeafspanFileStamp)],
-        readContent: (URL) -> String? = { try? String(contentsOf: $0, encoding: .utf8) }
+        readContent: ((URL) -> String?)? = nil
     ) -> ReconcileStats {
+        let reader = readContent ?? { LeafspanSearchFileAccess.readLocalMarkdown($0, maxBytes: 4 * 1024 * 1024)?.text }
         var activeKeys: Set<String> = []
         activeKeys.reserveCapacity(files.count)
         for item in files {
@@ -548,7 +549,7 @@ public final class LeafspanIncrementalBacklinkIndex: @unchecked Sendable {
                 skippedUnchangedCount += 1
                 continue
             }
-            guard let content = readContent(item.url) else { continue }
+            guard let content = reader(item.url) else { continue }
             let targets = Self.extractTargetKeys(from: content)
             lock.lock()
             updateLocked(sourceKey: sourceKey, stamp: item.stamp, targetKeys: targets)

@@ -1561,6 +1561,48 @@ final class DataLifecycleTests: XCTestCase {
         )
     }
 
+    func testIncrementalBacklinkIndexReconcileSupportsUTF16AndSkipsSymlinksSafely() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory
+            .appendingPathComponent("leafspan-backlink-utf16-\(UUID().uuidString)", isDirectory: true)
+        let outside = fm.temporaryDirectory
+            .appendingPathComponent("leafspan-backlink-outside-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: root, withIntermediateDirectories: true)
+        try fm.createDirectory(at: outside, withIntermediateDirectories: true)
+        defer {
+            try? fm.removeItem(at: root)
+            try? fm.removeItem(at: outside)
+        }
+
+        let targetURL = root.appendingPathComponent("Target.md")
+        let utf16LENote = root.appendingPathComponent("UTF16LE.md")
+        let utf16BENote = root.appendingPathComponent("UTF16BE.md")
+        let outsideNote = outside.appendingPathComponent("Outside.md")
+        let symlinkNote = root.appendingPathComponent("Escape.md")
+
+        try "# Target".write(to: targetURL, atomically: true, encoding: .utf8)
+        let leData = LeafspanTextEncodingPolicy.encode("See [[Target]] in UTF-16LE", encoding: .utf16LittleEndian)
+        let beData = LeafspanTextEncodingPolicy.encode("See [[Target]] in UTF-16BE", encoding: .utf16BigEndian)
+        try leData.write(to: utf16LENote)
+        try beData.write(to: utf16BENote)
+        try "See [[Target]] outside".write(to: outsideNote, atomically: true, encoding: .utf8)
+        try fm.createSymbolicLink(at: symlinkNote, withDestinationURL: outsideNote)
+
+        let index = LeafspanIncrementalBacklinkIndex()
+        let stats = index.reconcile(files: [
+            (targetURL, LeafspanFileStamp(modifiedTimeInterval: 100, fileSize: 8)),
+            (utf16LENote, LeafspanFileStamp(modifiedTimeInterval: 100, fileSize: Int64(leData.count))),
+            (utf16BENote, LeafspanFileStamp(modifiedTimeInterval: 100, fileSize: Int64(beData.count))),
+            (symlinkNote, LeafspanFileStamp(modifiedTimeInterval: 100, fileSize: 22))
+        ])
+
+        XCTAssertEqual(stats.parsedCount, 3)
+        XCTAssertEqual(
+            index.candidateSources(forTarget: targetURL),
+            [utf16LENote.standardizedFileURL.path, utf16BENote.standardizedFileURL.path]
+        )
+    }
+
     func testAttachmentAuditorHandlesBalancedParensCodeIsolationBOMCRLFAndWorkspaceBoundary() throws {
         let fm = FileManager.default
         let tempBase = fm.temporaryDirectory.appendingPathComponent("Leafspan-AttachEdge-\(UUID().uuidString)", isDirectory: true)

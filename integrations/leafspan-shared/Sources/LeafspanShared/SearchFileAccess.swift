@@ -67,4 +67,23 @@ enum LeafspanSearchFileAccess {
         }
         return (info.st_flags & UInt32(SF_DATALESS)) != 0
     }
+
+    static func readLocalMarkdown(_ url: URL, maxBytes: Int) -> (text: String, bytes: Int)? {
+        guard maxBytes > 0 else { return nil }
+        let descriptor = Darwin.open(url.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
+        guard descriptor >= 0 else { return nil }
+        let file = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
+        defer { try? file.close() }
+        var info = stat()
+        guard fstat(descriptor, &info) == 0,
+              info.st_mode & mode_t(S_IFMT) == mode_t(S_IFREG),
+              info.st_flags & UInt32(SF_DATALESS) == 0,
+              info.st_size <= maxBytes,
+              let data = try? file.read(upToCount: maxBytes + 1),
+              data.count <= maxBytes,
+              case .success(let decoded) = LeafspanTextEncodingPolicy.decode(data) else {
+            return nil
+        }
+        return (decoded.textNormalizedLF, data.count)
+    }
 }
