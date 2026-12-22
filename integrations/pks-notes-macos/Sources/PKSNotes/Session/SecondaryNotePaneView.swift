@@ -109,6 +109,9 @@ struct SecondaryNotePaneView: View {
             }
         }
         .background(theme.canvas)
+        .onAppear {
+            lastHandledFindSequence = findRequestSequence
+        }
         .onChange(of: findRequestSequence) { _, _ in
             applyPendingFindRequest()
         }
@@ -428,7 +431,6 @@ struct SecondaryNotePaneView: View {
                 }
                 .onAppear {
                     applyPendingEditorJump()
-                    applyPendingFindRequest()
                 }
                 .accessibilityIdentifier("pks-secondary-note-editor")
         }
