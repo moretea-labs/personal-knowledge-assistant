@@ -434,4 +434,94 @@ final class CoreDomainTests: XCTestCase {
             "Heading with spacing"
         )
     }
+
+    func testBacklinkScannerIsolatesCodeBlocksFrontmatterSubstringsAndFolderPaths() async throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("leafspan-backlink-edge-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: root.appendingPathComponent("Work", isDirectory: true), withIntermediateDirectories: true)
+        try fm.createDirectory(at: root.appendingPathComponent("Personal", isDirectory: true), withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+
+        let workSpec = root.appendingPathComponent("Work/Spec.md")
+        let personalSpec = root.appendingPathComponent("Personal/Spec.md")
+        let codeAndProse = root.appendingPathComponent("FalsePositives.md")
+        let folderLink = root.appendingPathComponent("Work/Index.md")
+        let encodedLink = root.appendingPathComponent("Personal/Notes.md")
+
+        try "# Work Spec".write(to: workSpec, atomically: true, encoding: .utf8)
+        try "# Personal Spec".write(to: personalSpec, atomically: true, encoding: .utf8)
+
+        let falsePositiveContent = """
+        \u{FEFF}---\r
+        title: Notes\r
+        related: "[[Spec]]"\r
+        ---\r
+        Plain prose mentioning MySpec.md or Spec.md without a link.\r
+        Inline code `[[Spec]]` and ``[doc](Spec.md)`` should be ignored.\r
+        Escaped \\[[Spec]] and \\[doc](Spec.md) should be ignored.\r
+        ````markdown\r
+        ```md\r
+        [[Work/Spec]]\r
+        [spec](Spec.md)\r
+        ```\r
+        ````\r
+        """
+        try Data(falsePositiveContent.utf8).write(to: codeAndProse)
+        try "See [[Work/Spec | Architecture]] and [local](./Spec.md).".write(to: folderLink, atomically: true, encoding: .utf8)
+        try "Check [personal](../Personal/Spec) and [also](<../Personal/Spec.md#goals>).".write(to: encodedLink, atomically: true, encoding: .utf8)
+
+        let workSpecDoc = LeafspanDocument(url: workSpec, kind: .markdown)
+        let personalSpecDoc = LeafspanDocument(url: personalSpec, kind: .markdown)
+        let candidates = [
+            workSpecDoc,
+            personalSpecDoc,
+            LeafspanDocument(url: codeAndProse, kind: .markdown),
+            LeafspanDocument(url: folderLink, kind: .markdown),
+            LeafspanDocument(url: encodedLink, kind: .markdown),
+        ]
+
+        let workHits = await LeafspanBacklinkScanner.scan(target: workSpecDoc, candidates: candidates)
+        XCTAssertEqual(Set(workHits.map(\.url.lastPathComponent)), ["Index.md"])
+
+        let personalHits = await LeafspanBacklinkScanner.scan(target: personalSpecDoc, candidates: candidates)
+        XCTAssertEqual(Set(personalHits.map(\.url.lastPathComponent)), ["Notes.md"])
+    }
+
+    func testOutlinkScannerHandlesCodeIsolationBalancedParensAngleBracketsAndSchemes() {
+        let root = URL(fileURLWithPath: "/tmp/vault")
+        let source = LeafspanDocument(url: root.appendingPathComponent("Index.md"), kind: .markdown)
+        let specDoc = LeafspanDocument(url: root.appendingPathComponent("Docs/Spec_(v1).md"), kind: .markdown)
+        let csharpDoc = LeafspanDocument(url: root.appendingPathComponent("Docs/C#.md"), kind: .markdown)
+        let telDoc = LeafspanDocument(url: root.appendingPathComponent("12345.md"), kind: .markdown)
+
+        let markdown = """
+        \u{FEFF}---\r
+        title: Index\r
+        url: https://ignored-frontmatter.example.com\r
+        ---\r
+        Inline `[[Spec_(v1)]] https://ignored-inline.example.com` and \\[[Spec_(v1)]].\r
+        ```md\r
+        [Ignored](Docs/Spec_(v1).md)\r
+        https://ignored-fence.example.com\r
+        ```\r
+        Real docs: [Spec](<Docs/Spec_(v1).md#top> "Spec Title") and [C#](Docs/C%23.md#intro).\r
+        Non-local schemes: [Call](tel:12345) and [Mail](mailto:12345@example.com).\r
+        Web links: [Wiki](https://en.wikipedia.org/wiki/Markdown_(markup)), <https://example.com/auto>, (https://example.com/paren), and https://en.wikipedia.org/wiki/Foo_(bar).\r
+        """
+
+        let result = LeafspanOutlinkScanner.extract(
+            from: markdown,
+            source: source,
+            candidates: [source, specDoc, csharpDoc, telDoc],
+            workspaceRoot: root
+        )
+
+        XCTAssertEqual(result.documents.map(\.url.lastPathComponent), ["Spec_(v1).md", "C#.md"])
+        XCTAssertEqual(result.webLinks.map(\.url.absoluteString), [
+            "https://en.wikipedia.org/wiki/Markdown_(markup)",
+            "https://example.com/auto",
+            "https://example.com/paren",
+            "https://en.wikipedia.org/wiki/Foo_(bar)",
+        ])
+    }
 }

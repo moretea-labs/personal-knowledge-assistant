@@ -176,21 +176,394 @@ public enum LeafspanWorkspacePathUtilities: Sendable {
     }
 }
 
+private enum LeafspanMarkdownLinkExtractor {
+    enum Token {
+        case wikiLink(target: String)
+        case markdownLink(label: String, destination: String)
+        case webURL(String, label: String?)
+    }
+
+    static func tokens(in markdownContent: String) -> [Token] {
+        let body = LeafspanLiveFrontmatterSummary.split(in: markdownContent).body
+        let lines = LeafspanPreviewCodeFence.splitLFStrippingCR(body)
+        var result: [Token] = []
+        var activeFence: LeafspanPreviewCodeFence?
+
+        for line in lines {
+            if let fence = activeFence {
+                if fence.isClosed(by: line) {
+                    activeFence = nil
+                }
+                continue
+            }
+            if let opening = LeafspanPreviewCodeFence.parse(line) {
+                activeFence = opening
+                continue
+            }
+            scanLine(line, into: &result)
+        }
+        return result
+    }
+
+    static func localPath(fromRawTarget rawTarget: String) -> String? {
+        let withoutAnchor = rawTarget.split(separator: "#", maxSplits: 1, omittingEmptySubsequences: false)
+            .first
+            .map(String.init) ?? rawTarget
+        let decoded = withoutAnchor.removingPercentEncoding ?? withoutAnchor
+        let trimmed = decoded
+            .replacingOccurrences(of: "\\", with: "/")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        return trimmed
+    }
+
+    static func isWebScheme(_ destination: String) -> Bool {
+        let lower = destination.lowercased()
+        return lower.hasPrefix("http://") || lower.hasPrefix("https://")
+    }
+
+    static func hasNonWebURIScheme(_ destination: String) -> Bool {
+        guard let colon = destination.firstIndex(of: ":") else { return false }
+        let scheme = destination[..<colon]
+        guard let first = scheme.first, first.isLetter else { return false }
+        guard scheme.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "+" || $0 == "." || $0 == "-" }) else {
+            return false
+        }
+        return !isWebScheme(destination)
+    }
+
+    private static func scanLine(_ line: String, into tokens: inout [Token]) {
+        var idx = line.startIndex
+        while idx < line.endIndex {
+            let ch = line[idx]
+
+            if ch == "\\" {
+                let next = line.index(after: idx)
+                idx = next < line.endIndex ? line.index(after: next) : next
+                continue
+            }
+
+            if ch == "`" {
+                if let afterCode = skipInlineCodeSpan(in: line, from: idx) {
+                    idx = afterCode
+                    continue
+                }
+                idx = line.index(after: idx)
+                continue
+            }
+
+            // Wiki link: `[[...]]` or `![[...]]`
+            let isWikiEmbed = ch == "!"
+                && line.index(after: idx) < line.endIndex
+                && line[line.index(after: idx)...].hasPrefix("[[")
+            if isWikiEmbed || line[idx...].hasPrefix("[[") {
+                let openEnd = line.index(idx, offsetBy: isWikiEmbed ? 3 : 2)
+                if let closeRange = line.range(of: "]]", range: openEnd..<line.endIndex) {
+                    let inner = String(line[openEnd..<closeRange.lowerBound])
+                    let targetPart = inner.split(separator: "|", maxSplits: 1, omittingEmptySubsequences: false)
+                        .first
+                        .map(String.init) ?? inner
+                    let cleaned = targetPart.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !cleaned.isEmpty {
+                        tokens.append(.wikiLink(target: cleaned))
+                    }
+                    idx = closeRange.upperBound
+                    continue
+                }
+            }
+
+            // Standard Markdown link/image: `[label](dest)` or `![label](dest)`
+            let isImageLink = ch == "!"
+                && line.index(after: idx) < line.endIndex
+                && line[line.index(after: idx)] == "["
+            if isImageLink || ch == "[" {
+                let bracketStart = isImageLink ? line.index(after: idx) : idx
+                if let parsed = parseMarkdownLink(in: line, openBracket: bracketStart) {
+                    if !parsed.destination.isEmpty {
+                        if isWebScheme(parsed.destination) {
+                            tokens.append(.webURL(parsed.destination, label: parsed.label))
+                        } else if !parsed.destination.hasPrefix("#"), !hasNonWebURIScheme(parsed.destination) {
+                            tokens.append(.markdownLink(label: parsed.label, destination: parsed.destination))
+                        }
+                    }
+                    idx = parsed.endIndex
+                    continue
+                }
+            }
+
+            // Autolink: `<https://...>` or `<http://...>`
+            if ch == "<", let autolink = parseAngleAutolink(in: line, from: idx) {
+                tokens.append(.webURL(autolink.urlString, label: nil))
+                idx = autolink.endIndex
+                continue
+            }
+
+            // Bare web URL: `http://...` or `https://...`
+            if (line[idx...].hasPrefix("http://") || line[idx...].hasPrefix("https://")),
+               isBareWebBoundary(in: line, at: idx),
+               let bare = parseBareWebURL(in: line, from: idx) {
+                tokens.append(.webURL(bare.urlString, label: nil))
+                idx = bare.endIndex
+                continue
+            }
+
+            idx = line.index(after: idx)
+        }
+    }
+
+    private static func skipInlineCodeSpan(in line: String, from start: String.Index) -> String.Index? {
+        var openCount = 0
+        var scan = start
+        while scan < line.endIndex, line[scan] == "`" {
+            openCount += 1
+            scan = line.index(after: scan)
+        }
+        guard openCount > 0 else { return nil }
+        while scan < line.endIndex {
+            guard line[scan] == "`" else {
+                scan = line.index(after: scan)
+                continue
+            }
+            var runCount = 0
+            while scan < line.endIndex, line[scan] == "`" {
+                runCount += 1
+                scan = line.index(after: scan)
+            }
+            if runCount == openCount {
+                return scan
+            }
+        }
+        return nil
+    }
+
+    private static func parseMarkdownLink(
+        in line: String,
+        openBracket: String.Index
+    ) -> (label: String, destination: String, endIndex: String.Index)? {
+        let labelStart = line.index(after: openBracket)
+        if labelStart < line.endIndex, line[labelStart] == "[" {
+            return nil
+        }
+
+        var cursor = labelStart
+        var bracketDepth = 0
+        var closeBracket: String.Index?
+        while cursor < line.endIndex {
+            let ch = line[cursor]
+            if ch == "\\" {
+                let next = line.index(after: cursor)
+                cursor = next < line.endIndex ? line.index(after: next) : next
+                continue
+            }
+            if ch == "`", let afterCode = skipInlineCodeSpan(in: line, from: cursor) {
+                cursor = afterCode
+                continue
+            }
+            if ch == "[" {
+                bracketDepth += 1
+            } else if ch == "]" {
+                if bracketDepth == 0 {
+                    closeBracket = cursor
+                    break
+                }
+                bracketDepth -= 1
+            }
+            cursor = line.index(after: cursor)
+        }
+
+        guard let closeBracket else { return nil }
+        let afterBracket = line.index(after: closeBracket)
+        guard afterBracket < line.endIndex, line[afterBracket] == "(" else { return nil }
+
+        let targetStart = line.index(after: afterBracket)
+        guard let closeParen = LeafspanWorkspaceIndexParser.closingLinkParenIndex(in: line, from: targetStart) else {
+            return nil
+        }
+
+        let label = String(line[labelStart..<closeBracket]).trimmingCharacters(in: .whitespaces)
+        let rawBody = String(line[targetStart..<closeParen]).trimmingCharacters(in: .whitespaces)
+        let destination = extractMarkdownDestination(from: rawBody)
+        return (label, destination, line.index(after: closeParen))
+    }
+
+    private static func extractMarkdownDestination(from rawBody: String) -> String {
+        guard !rawBody.isEmpty else { return "" }
+        if rawBody.hasPrefix("<") {
+            var cursor = rawBody.index(after: rawBody.startIndex)
+            while cursor < rawBody.endIndex {
+                let ch = rawBody[cursor]
+                if ch == "\\" {
+                    let next = rawBody.index(after: cursor)
+                    cursor = next < rawBody.endIndex ? rawBody.index(after: next) : next
+                    continue
+                }
+                if ch == ">" {
+                    return String(rawBody[rawBody.index(after: rawBody.startIndex)..<cursor])
+                        .trimmingCharacters(in: .whitespaces)
+                }
+                cursor = rawBody.index(after: cursor)
+            }
+        }
+        if let spaceIdx = rawBody.firstIndex(where: { $0.isWhitespace }) {
+            let rest = rawBody[spaceIdx...].drop(while: { $0.isWhitespace })
+            guard let first = rest.first, first == "\"" || first == "'" || first == "(" else {
+                return ""
+            }
+            return String(rawBody[..<spaceIdx])
+        }
+        return rawBody
+    }
+
+    private static func parseAngleAutolink(
+        in line: String,
+        from openAngle: String.Index
+    ) -> (urlString: String, endIndex: String.Index)? {
+        let contentStart = line.index(after: openAngle)
+        guard line[contentStart...].hasPrefix("http://") || line[contentStart...].hasPrefix("https://") else {
+            return nil
+        }
+        var cursor = contentStart
+        while cursor < line.endIndex {
+            let ch = line[cursor]
+            if ch == ">" {
+                let urlString = String(line[contentStart..<cursor])
+                return (urlString, line.index(after: cursor))
+            }
+            if ch.isWhitespace || ch == "<" {
+                return nil
+            }
+            cursor = line.index(after: cursor)
+        }
+        return nil
+    }
+
+    private static func isBareWebBoundary(in line: String, at index: String.Index) -> Bool {
+        guard index > line.startIndex else { return true }
+        let prev = line[line.index(before: index)]
+        return !["[", "\"", "'", "=", "/"].contains(prev) && !prev.isLetter && !prev.isNumber
+    }
+
+    private static func parseBareWebURL(
+        in line: String,
+        from start: String.Index
+    ) -> (urlString: String, endIndex: String.Index)? {
+        var cursor = start
+        var parenDepth = 0
+        while cursor < line.endIndex {
+            let ch = line[cursor]
+            if ch.isWhitespace || ch == "<" || ch == ">" || ch == "[" || ch == "]" || ch == "\"" || ch == "'" {
+                break
+            }
+            if ch == "(" {
+                parenDepth += 1
+            } else if ch == ")" {
+                if parenDepth == 0 {
+                    break
+                }
+                parenDepth -= 1
+            }
+            cursor = line.index(after: cursor)
+        }
+        guard cursor > start else { return nil }
+        return (String(line[start..<cursor]), cursor)
+    }
+}
+
 /// Shared Markdown backlink matcher and asynchronous scanner.
 public enum LeafspanBacklinkScanner: Sendable {
     public static func matches(markdownContent: String, target: LeafspanDocument) -> Bool {
-        let targetName = target.name
-        let targetFilename = target.url.lastPathComponent
-        let wikiNeedle = "[[\(targetName)]]"
-        let wikiPipeNeedle = "[[\(targetName)|"
-        let wikiHashNeedle = "[[\(targetName)#"
-        let encodedFileNeedle = targetFilename.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? targetFilename
+        matches(markdownContent: markdownContent, target: target, sourceURL: nil)
+    }
 
-        return markdownContent.localizedCaseInsensitiveContains(wikiNeedle)
-            || markdownContent.localizedCaseInsensitiveContains(wikiPipeNeedle)
-            || markdownContent.localizedCaseInsensitiveContains(wikiHashNeedle)
-            || markdownContent.localizedCaseInsensitiveContains(targetFilename)
-            || (encodedFileNeedle != targetFilename && markdownContent.localizedCaseInsensitiveContains(encodedFileNeedle))
+    static func matches(
+        markdownContent: String,
+        target: LeafspanDocument,
+        sourceURL: URL?
+    ) -> Bool {
+        let targetStdURL = target.url.standardizedFileURL
+        let targetStdPath = targetStdURL.path
+        let targetFilenameLower = targetStdURL.lastPathComponent.lowercased()
+        let targetStemLower = targetStdURL.deletingPathExtension().lastPathComponent.lowercased()
+        let targetExtLower = targetStdURL.pathExtension.lowercased()
+        let targetWithoutExtLower = targetStdURL.deletingPathExtension().path.lowercased()
+        let targetStdPathLower = targetStdPath.lowercased()
+        let sourceDir = sourceURL?.deletingLastPathComponent()
+
+        let tokens = LeafspanMarkdownLinkExtractor.tokens(in: markdownContent)
+        for token in tokens {
+            let rawTarget: String
+            switch token {
+            case .wikiLink(let targetPath):
+                rawTarget = targetPath
+            case .markdownLink(_, let destination):
+                rawTarget = destination
+            case .webURL:
+                continue
+            }
+
+            guard let cleaned = LeafspanMarkdownLinkExtractor.localPath(fromRawTarget: rawTarget) else {
+                continue
+            }
+            if targetMatches(
+                cleanedPath: cleaned,
+                sourceDir: sourceDir,
+                targetStdPathLower: targetStdPathLower,
+                targetWithoutExtLower: targetWithoutExtLower,
+                targetFilenameLower: targetFilenameLower,
+                targetStemLower: targetStemLower,
+                targetExtLower: targetExtLower
+            ) {
+                return true
+            }
+        }
+        return false
+    }
+
+    private static func targetMatches(
+        cleanedPath: String,
+        sourceDir: URL?,
+        targetStdPathLower: String,
+        targetWithoutExtLower: String,
+        targetFilenameLower: String,
+        targetStemLower: String,
+        targetExtLower: String
+    ) -> Bool {
+        let lower = cleanedPath.lowercased()
+        let isExplicitRelative = lower.hasPrefix("./") || lower.hasPrefix("../")
+
+        if let sourceDir {
+            let resolved = URL(fileURLWithPath: cleanedPath, relativeTo: sourceDir).standardizedFileURL
+            let resolvedLower = resolved.path.lowercased()
+            if resolvedLower == targetStdPathLower {
+                return true
+            }
+            if ["md", "markdown", "leafnote", "pdf"].contains(targetExtLower),
+               resolvedLower + ".\(targetExtLower)" == targetStdPathLower {
+                return true
+            }
+            if isExplicitRelative {
+                return false
+            }
+        }
+
+        var normalized = lower
+        while normalized.hasPrefix("./") { normalized.removeFirst(2) }
+        while normalized.hasPrefix("/") { normalized.removeFirst() }
+        guard !normalized.isEmpty else { return false }
+
+        if normalized.contains("/") {
+            let collapsed = URL(fileURLWithPath: "/\(normalized)").standardizedFileURL.path.lowercased()
+            if targetStdPathLower.hasSuffix(collapsed) {
+                return true
+            }
+            if ["md", "markdown", "leafnote", "pdf"].contains(targetExtLower),
+               targetWithoutExtLower.hasSuffix(collapsed) {
+                return true
+            }
+            return false
+        }
+
+        return normalized == targetFilenameLower || normalized == targetStemLower
     }
 
     public static func scan(
@@ -217,7 +590,7 @@ public enum LeafspanBacklinkScanner: Sendable {
                       let content = readContent(doc.url) else {
                     continue
                 }
-                if Self.matches(markdownContent: content, target: target) {
+                if Self.matches(markdownContent: content, target: target, sourceURL: doc.url) {
                     matches.append(doc)
                 }
             }
@@ -260,18 +633,16 @@ public struct LeafspanOutlinkScanResult: Sendable {
 
 /// Shared Markdown outgoing-link extractor and resolver (wikilinks, relative links, web URLs).
 public enum LeafspanOutlinkScanner: Sendable {
-    private static let wikiLinkRegex = try? NSRegularExpression(pattern: #"!?\[\[([^\]\n]+)\]\]"#)
-    private static let markdownLinkRegex = try? NSRegularExpression(pattern: #"!?\[([^\]\n]*)\]\(([^)\s\n]+)(?:\s+"[^"]*")?\)"#)
-    private static let bareWebRegex = try? NSRegularExpression(pattern: #"(?<![(\["'=/])https?://[^\s<>\)\]]+"#)
-
     private struct CandidateIndex {
         private static let candidateExtensions = ["md", "markdown", "pdf", "leafnote"]
 
-        let byStandardPath: [String: LeafspanDocument]
+        let candidates: [LeafspanDocument]
+        let byStandardPathLower: [String: LeafspanDocument]
         let byFilenameLower: [String: LeafspanDocument]
         let byStemLower: [String: LeafspanDocument]
 
         init(candidates: [LeafspanDocument], excludingSourcePath sourcePath: String) {
+            var ordered: [LeafspanDocument] = []
             var paths: [String: LeafspanDocument] = [:]
             var filenames: [String: LeafspanDocument] = [:]
             var stems: [String: LeafspanDocument] = [:]
@@ -279,29 +650,35 @@ public enum LeafspanOutlinkScanner: Sendable {
             for doc in candidates {
                 let stdPath = doc.url.standardizedFileURL.path
                 guard stdPath != sourcePath else { continue }
-                paths[stdPath] = doc
+                ordered.append(doc)
+                let pathKey = stdPath.lowercased()
+                if paths[pathKey] == nil {
+                    paths[pathKey] = doc
+                }
                 let filenameKey = doc.url.lastPathComponent.lowercased()
                 if filenames[filenameKey] == nil {
                     filenames[filenameKey] = doc
                 }
-                let stemKey = doc.name.lowercased()
+                let stemKey = doc.url.deletingPathExtension().lastPathComponent.lowercased()
                 if stems[stemKey] == nil {
                     stems[stemKey] = doc
                 }
             }
 
-            self.byStandardPath = paths
+            self.candidates = ordered
+            self.byStandardPathLower = paths
             self.byFilenameLower = filenames
             self.byStemLower = stems
         }
 
         private func matchBaseOrWithExtensions(_ baseURL: URL) -> LeafspanDocument? {
-            if let hit = byStandardPath[baseURL.path] {
+            let baseLower = baseURL.path.lowercased()
+            if let hit = byStandardPathLower[baseLower] {
                 return hit
             }
             for ext in Self.candidateExtensions {
                 let withExt = baseURL.appendingPathExtension(ext).standardizedFileURL
-                if let hit = byStandardPath[withExt.path] {
+                if let hit = byStandardPathLower[withExt.path.lowercased()] {
                     return hit
                 }
             }
@@ -309,10 +686,9 @@ public enum LeafspanOutlinkScanner: Sendable {
         }
 
         func resolveLocalTarget(_ rawTarget: String, sourceDir: URL, workspaceRoot: URL?) -> LeafspanDocument? {
-            let decoded = rawTarget.removingPercentEncoding ?? rawTarget
-            let withoutAnchor = decoded.split(separator: "#", maxSplits: 1).first.map(String.init) ?? decoded
-            let trimmed = withoutAnchor.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !trimmed.isEmpty else { return nil }
+            guard let trimmed = LeafspanMarkdownLinkExtractor.localPath(fromRawTarget: rawTarget) else {
+                return nil
+            }
 
             // 1. Relative to source document directory
             let relativeToSource = URL(fileURLWithPath: trimmed, relativeTo: sourceDir).standardizedFileURL
@@ -329,12 +705,32 @@ public enum LeafspanOutlinkScanner: Sendable {
                 }
             }
 
-            // 3. Filename or stem fallback
-            let lastComponent = (trimmed as NSString).lastPathComponent.lowercased()
-            if let hit = byFilenameLower[lastComponent] {
+            // 3. Explicit path suffix match when root is unknown or nested path was given
+            if trimmed.contains("/") {
+                let normalized = trimmed
+                    .trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+                    .lowercased()
+                if workspaceRoot == nil, !normalized.isEmpty {
+                    let suffix = "/\(normalized)"
+                    if let hit = candidates.first(where: { doc in
+                        let stdLower = doc.url.standardizedFileURL.path.lowercased()
+                        if stdLower.hasSuffix(suffix) { return true }
+                        let extLower = doc.url.pathExtension.lowercased()
+                        return Self.candidateExtensions.contains(extLower)
+                            && doc.url.deletingPathExtension().standardizedFileURL.path.lowercased().hasSuffix(suffix)
+                    }) {
+                        return hit
+                    }
+                }
+                return nil
+            }
+
+            // 4. Single-component filename or stem fallback
+            let lower = trimmed.lowercased()
+            if let hit = byFilenameLower[lower] {
                 return hit
             }
-            let stem = ((trimmed as NSString).lastPathComponent as NSString).deletingPathExtension.lowercased()
+            let stem = (trimmed as NSString).deletingPathExtension.lowercased()
             return byStemLower[stem]
         }
     }
@@ -376,93 +772,23 @@ public enum LeafspanOutlinkScanner: Sendable {
         let index = CandidateIndex(candidates: candidates, excludingSourcePath: sourcePath)
         var accumulator = OutlinkAccumulator(sourcePath: sourcePath)
 
-        let nsText = markdownContent as NSString
-        let fullRange = NSRange(location: 0, length: nsText.length)
-
-        scanWikiLinks(
-            in: markdownContent,
-            nsText: nsText,
-            fullRange: fullRange,
-            index: index,
-            sourceDir: sourceDir,
-            workspaceRoot: workspaceRoot,
-            accumulator: &accumulator
-        )
-        scanMarkdownLinks(
-            in: markdownContent,
-            nsText: nsText,
-            fullRange: fullRange,
-            index: index,
-            sourceDir: sourceDir,
-            workspaceRoot: workspaceRoot,
-            accumulator: &accumulator
-        )
-        scanBareWebURLs(
-            in: markdownContent,
-            nsText: nsText,
-            fullRange: fullRange,
-            accumulator: &accumulator
-        )
-
-        return LeafspanOutlinkScanResult(documents: accumulator.matchedDocs, webLinks: accumulator.webLinks)
-    }
-
-    private static func scanWikiLinks(
-        in markdownContent: String,
-        nsText: NSString,
-        fullRange: NSRange,
-        index: CandidateIndex,
-        sourceDir: URL,
-        workspaceRoot: URL?,
-        accumulator: inout OutlinkAccumulator
-    ) {
-        guard let regex = wikiLinkRegex else { return }
-        for match in regex.matches(in: markdownContent, options: [], range: fullRange) {
-            guard match.numberOfRanges >= 2 else { continue }
-            let inner = nsText.substring(with: match.range(at: 1))
-            let targetPart = inner.split(separator: "|", maxSplits: 1).first.map(String.init) ?? inner
-            if let doc = index.resolveLocalTarget(targetPart, sourceDir: sourceDir, workspaceRoot: workspaceRoot) {
-                accumulator.recordDoc(doc)
-            }
-        }
-    }
-
-    private static func scanMarkdownLinks(
-        in markdownContent: String,
-        nsText: NSString,
-        fullRange: NSRange,
-        index: CandidateIndex,
-        sourceDir: URL,
-        workspaceRoot: URL?,
-        accumulator: inout OutlinkAccumulator
-    ) {
-        guard let regex = markdownLinkRegex else { return }
-        for match in regex.matches(in: markdownContent, options: [], range: fullRange) {
-            guard match.numberOfRanges >= 3 else { continue }
-            let label = nsText.substring(with: match.range(at: 1))
-            let dest = nsText.substring(with: match.range(at: 2))
-            let lowerDest = dest.lowercased()
-            if lowerDest.hasPrefix("http://") || lowerDest.hasPrefix("https://") {
-                accumulator.recordWeb(dest, label: label)
-            } else if !dest.hasPrefix("#"), !lowerDest.hasPrefix("mailto:") {
-                if let doc = index.resolveLocalTarget(dest, sourceDir: sourceDir, workspaceRoot: workspaceRoot) {
+        for token in LeafspanMarkdownLinkExtractor.tokens(in: markdownContent) {
+            switch token {
+            case .wikiLink(let target):
+                if let doc = index.resolveLocalTarget(target, sourceDir: sourceDir, workspaceRoot: workspaceRoot) {
                     accumulator.recordDoc(doc)
                 }
+            case .markdownLink(let label, let destination):
+                _ = label
+                if let doc = index.resolveLocalTarget(destination, sourceDir: sourceDir, workspaceRoot: workspaceRoot) {
+                    accumulator.recordDoc(doc)
+                }
+            case .webURL(let rawURL, let label):
+                accumulator.recordWeb(rawURL, label: label)
             }
         }
-    }
 
-    private static func scanBareWebURLs(
-        in markdownContent: String,
-        nsText: NSString,
-        fullRange: NSRange,
-        accumulator: inout OutlinkAccumulator
-    ) {
-        guard let regex = bareWebRegex else { return }
-        for match in regex.matches(in: markdownContent, options: [], range: fullRange) {
-            let raw = nsText.substring(with: match.range)
-            accumulator.recordWeb(raw)
-        }
+        return LeafspanOutlinkScanResult(documents: accumulator.matchedDocs, webLinks: accumulator.webLinks)
     }
 
     public static func scan(
