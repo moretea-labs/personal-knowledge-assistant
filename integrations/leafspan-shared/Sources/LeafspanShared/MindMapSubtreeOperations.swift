@@ -190,6 +190,7 @@ enum LeafspanMindMapSubtreeOperations {
             return nil
         }
         var lines = source.components(separatedBy: "\n")
+        let hadBOM = LeafspanMindMapLineSupport.detachLeadingBOM(from: &lines)
         guard lines.indices.contains(nodeID),
               LeafspanMindMapLineSupport.isListLine(lines[nodeID]) else {
             return nil
@@ -217,6 +218,7 @@ enum LeafspanMindMapSubtreeOperations {
         }
         guard !remainingNodes.isEmpty else { return nil }
         LeafspanMindMapLineSupport.removeLines(nodeID..<endID, from: &lines)
+        LeafspanMindMapLineSupport.restoreLeadingBOM(hadBOM, to: &lines)
         return lines.joined(separator: "\n")
     }
 
@@ -233,6 +235,8 @@ enum LeafspanMindMapSubtreeOperations {
               let targetPosition = parsed.firstIndex(where: { $0.id == targetID }) else { return nil }
 
         var lines = source.components(separatedBy: "\n")
+        let usesCRLF = source.contains("\r\n")
+        let hadBOM = LeafspanMindMapLineSupport.detachLeadingBOM(from: &lines)
         guard lines.indices.contains(nodeID), lines.indices.contains(targetID),
               let sourceMarker = LeafspanMindMapLineSupport.listMarker(in: lines[nodeID]) else { return nil }
 
@@ -258,6 +262,8 @@ enum LeafspanMindMapSubtreeOperations {
         let adjustedInsertion = insertion.insertionLine > nodeID ? insertion.insertionLine - removedCount : insertion.insertionLine
         guard adjustedInsertion >= 0, adjustedInsertion <= lines.count else { return nil }
         lines.insert(contentsOf: moved, at: adjustedInsertion)
+        LeafspanMindMapLineSupport.normalizeCRLFLineArray(&lines, usesCRLF: usesCRLF)
+        LeafspanMindMapLineSupport.restoreLeadingBOM(hadBOM, to: &lines)
         let updated = lines.joined(separator: "\n")
         if placement == .child, !LeafspanMindMapLineSupport.moveResultPreservesHierarchy(
             before: parsed, after: updated, lineCount: lines.count,
@@ -315,7 +321,7 @@ enum LeafspanMindMapSubtreeOperations {
         sourceMarker: LeafspanMindMapLineSupport.ListMarker, targetMarker: LeafspanMindMapLineSupport.ListMarker?, placement: LeafspanMindMapDropPlacement
     ) -> [String]? {
         var moved = Array(lines[range])
-        for index in moved.indices where !moved[index].trimmingCharacters(in: .whitespaces).isEmpty {
+        for index in moved.indices where !moved[index].trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             guard let shifted = LeafspanMindMapLineSupport.shiftingIndentation(in: moved[index], by: delta) else { return nil }
             moved[index] = shifted
         }
@@ -340,6 +346,8 @@ enum LeafspanMindMapSubtreeOperations {
         }
 
         var lines = source.components(separatedBy: "\n")
+        let usesCRLF = source.contains("\r\n")
+        let hadBOM = LeafspanMindMapLineSupport.detachLeadingBOM(from: &lines)
         guard lines.indices.contains(nodeID),
               lines.indices.contains(targetID),
               let sourceLevel = LeafspanMindMapLineSupport.headingLevel(in: lines[nodeID]),
@@ -383,6 +391,8 @@ enum LeafspanMindMapSubtreeOperations {
             : plan.insertionLine
         guard adjustedInsertion >= 0, adjustedInsertion <= lines.count else { return nil }
         lines.insert(contentsOf: moved, at: adjustedInsertion)
+        LeafspanMindMapLineSupport.normalizeCRLFLineArray(&lines, usesCRLF: usesCRLF)
+        LeafspanMindMapLineSupport.restoreLeadingBOM(hadBOM, to: &lines)
         let updated = lines.joined(separator: "\n")
         if placement == .child {
             guard LeafspanMindMapLineSupport.moveResultPreservesHierarchy(

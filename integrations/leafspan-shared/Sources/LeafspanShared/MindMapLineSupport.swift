@@ -369,6 +369,35 @@ enum LeafspanMindMapLineSupport {
         return ("", line)
     }
 
+    static func detachLeadingBOM(from lines: inout [String]) -> Bool {
+        guard !lines.isEmpty, lines[0].hasPrefix("\u{FEFF}") else {
+            return false
+        }
+        lines[0].removeFirst()
+        return true
+    }
+
+    static func restoreLeadingBOM(_ hadBOM: Bool, to lines: inout [String]) {
+        guard hadBOM,
+              !lines.isEmpty,
+              lines.contains(where: { !$0.isEmpty }),
+              !lines[0].hasPrefix("\u{FEFF}") else {
+            return
+        }
+        lines[0] = "\u{FEFF}" + lines[0]
+    }
+
+    static func normalizeCRLFLineArray(_ lines: inout [String], usesCRLF: Bool) {
+        guard usesCRLF, !lines.isEmpty else { return }
+        let lastIndex = lines.count - 1
+        for index in 0..<lastIndex where !lines[index].hasSuffix("\r") {
+            lines[index].append("\r")
+        }
+        if lines[lastIndex].hasSuffix("\r") {
+            lines[lastIndex].removeLast()
+        }
+    }
+
     static func listMarker(in line: String) -> ListMarker? {
         let content = strippingLeadingBOM(line).content.drop(while: { $0 == " " || $0 == "\t" })
         guard let first = content.first else { return nil }

@@ -406,4 +406,137 @@ final class MindMapEditingHierarchyTests: XCTestCase {
             ["Fragment Item"]
         )
     }
+
+    func testBOMLineZeroMovesAndRootDeletionsKeepBOMAtFileStart() throws {
+        // 1. Heading moves on BOM-prefixed documents must never carry U+FEFF into mid-file lines.
+        let bomHeadings = "\u{FEFF}# First\n# Second\n"
+        let movedHeadingAfter = try XCTUnwrap(
+            LeafspanMindMapEditing.moveNodeSubtreeWithOutcome(
+                in: bomHeadings,
+                nodeID: 0,
+                relativeTo: 1,
+                placement: .after
+            )
+        )
+        XCTAssertEqual(movedHeadingAfter.source, "\u{FEFF}# Second\n# First\n")
+        XCTAssertEqual(movedHeadingAfter.movedNodeID, 1)
+        XCTAssertEqual(
+            LeafspanMindMapProjection.nodes(in: movedHeadingAfter.source).map(\.title),
+            ["Second", "First"]
+        )
+
+        let movedHeadingChild = try XCTUnwrap(
+            LeafspanMindMapEditing.moveNodeSubtreeWithOutcome(
+                in: bomHeadings,
+                nodeID: 0,
+                relativeTo: 1,
+                placement: .child
+            )
+        )
+        XCTAssertEqual(movedHeadingChild.source, "\u{FEFF}# Second\n## First\n")
+        XCTAssertEqual(parentTitles(movedHeadingChild.source), ["Second": "", "First": "Second"])
+
+        let movedSecondBeforeFirst = try XCTUnwrap(
+            LeafspanMindMapEditing.moveNodeSubtreeWithOutcome(
+                in: bomHeadings,
+                nodeID: 1,
+                relativeTo: 0,
+                placement: .before
+            )
+        )
+        XCTAssertEqual(movedSecondBeforeFirst.source, "\u{FEFF}# Second\n# First\n")
+        XCTAssertEqual(
+            LeafspanMindMapProjection.nodes(in: movedSecondBeforeFirst.source).map(\.title),
+            ["Second", "First"]
+        )
+
+        // 2. List moves on BOM-prefixed documents must preserve BOM at byte 0 and keep moved items parseable.
+        let bomLists = "\u{FEFF}- First\n- Second\n"
+        let movedListChild = try XCTUnwrap(
+            LeafspanMindMapEditing.moveNodeSubtreeWithOutcome(
+                in: bomLists,
+                nodeID: 0,
+                relativeTo: 1,
+                placement: .child
+            )
+        )
+        XCTAssertEqual(movedListChild.source, "\u{FEFF}- Second\n  - First\n")
+        XCTAssertEqual(parentTitles(movedListChild.source), ["Second": "", "First": "Second"])
+
+        // 3. Deleting a BOM-prefixed line-0 node keeps BOM when content remains and avoids stray BOM when empty.
+        XCTAssertEqual(
+            LeafspanMindMapEditing.deleteLeaf(in: bomLists, nodeID: 0),
+            "\u{FEFF}- Second\n"
+        )
+        XCTAssertEqual(
+            LeafspanMindMapEditing.deleteNodeSubtree(in: "\u{FEFF}# A\n## A1\n# B\n", nodeID: 0),
+            "\u{FEFF}# B\n"
+        )
+        XCTAssertEqual(
+            LeafspanMindMapEditing.deleteNodeSubtree(in: "\u{FEFF}- A\n  - A1\n- B\n", nodeID: 0),
+            "\u{FEFF}- B\n"
+        )
+        XCTAssertEqual(
+            LeafspanMindMapEditing.deleteLeaf(in: "\u{FEFF}- Only\n", nodeID: 0),
+            ""
+        )
+    }
+
+    func testCRLFListShiftAndMovePreserveBlankLinesAndUnterminatedTail() throws {
+        // 1. Blank "\r" lines inside a CRLF list subtree must not block outdent/promote or gain spaces on indent/demote.
+        let spacedCRLF = "# R\r\n- A\r\n  - B\r\n\r\n    - B1\r\n"
+        let promoted = try XCTUnwrap(
+            LeafspanMindMapEditing.shiftNodeSubtree(in: spacedCRLF, nodeID: 2, deeper: false)
+        )
+        XCTAssertEqual(promoted, "# R\r\n- A\r\n- B\r\n\r\n  - B1\r\n")
+
+        let demotedBack = try XCTUnwrap(
+            LeafspanMindMapEditing.shiftNodeSubtree(in: promoted, nodeID: 2, deeper: true)
+        )
+        XCTAssertEqual(demotedBack, spacedCRLF)
+
+        let movedOut = try XCTUnwrap(
+            LeafspanMindMapEditing.moveNodeSubtreeWithOutcome(
+                in: spacedCRLF,
+                nodeID: 2,
+                relativeTo: 1,
+                placement: .before
+            )
+        )
+        XCTAssertEqual(movedOut.source, "# R\r\n- B\r\n\r\n  - B1\r\n- A\r\n")
+
+        // 2. Unterminated CRLF reordering must keep CRLF between lines without leaving a dangling trailing "\r".
+        let unterminatedHeadings = "# First\r\n# Second"
+        let movedUnterminatedAfter = try XCTUnwrap(
+            LeafspanMindMapEditing.moveNodeSubtreeWithOutcome(
+                in: unterminatedHeadings,
+                nodeID: 0,
+                relativeTo: 1,
+                placement: .after
+            )
+        )
+        XCTAssertEqual(movedUnterminatedAfter.source, "# Second\r\n# First")
+        XCTAssertFalse(movedUnterminatedAfter.source.hasSuffix("\r"))
+
+        let movedUnterminatedChild = try XCTUnwrap(
+            LeafspanMindMapEditing.moveNodeSubtreeWithOutcome(
+                in: unterminatedHeadings,
+                nodeID: 0,
+                relativeTo: 1,
+                placement: .child
+            )
+        )
+        XCTAssertEqual(movedUnterminatedChild.source, "# Second\r\n## First")
+
+        let unterminatedLists = "- First\r\n- Second"
+        let movedListBefore = try XCTUnwrap(
+            LeafspanMindMapEditing.moveNodeSubtreeWithOutcome(
+                in: unterminatedLists,
+                nodeID: 1,
+                relativeTo: 0,
+                placement: .before
+            )
+        )
+        XCTAssertEqual(movedListBefore.source, "- Second\r\n- First")
+    }
 }

@@ -287,7 +287,9 @@ public enum LeafspanMindMapEditing {
             return nil
         }
         var lines = context.lines
+        let hadBOM = LeafspanMindMapLineSupport.detachLeadingBOM(from: &lines)
         LeafspanMindMapLineSupport.removeLines(nodeID..<(nodeID + 1), from: &lines)
+        LeafspanMindMapLineSupport.restoreLeadingBOM(hadBOM, to: &lines)
         return lines.joined(separator: "\n")
     }
 
@@ -334,7 +336,9 @@ public enum LeafspanMindMapEditing {
         guard !remainingNodes.isEmpty else { return nil }
 
         var lines = context.lines
+        let hadBOM = LeafspanMindMapLineSupport.detachLeadingBOM(from: &lines)
         LeafspanMindMapLineSupport.removeLines(nodeID..<endLine, from: &lines)
+        LeafspanMindMapLineSupport.restoreLeadingBOM(hadBOM, to: &lines)
         return lines.joined(separator: "\n")
     }
 
@@ -388,7 +392,7 @@ public enum LeafspanMindMapEditing {
 
             for index in nodeID..<endLine
             where !lines[index].trimmingCharacters(
-                in: .whitespaces
+                in: .whitespacesAndNewlines
             ).isEmpty {
                 guard let shifted = LeafspanMindMapLineSupport.shiftingIndentation(
                     in: lines[index],
