@@ -67,10 +67,20 @@ public enum LeafspanXMindImport {
             throw Failure.malformed
         }
         guard let size = values.fileSize,
-              size <= 64 * 1_024 * 1_024,
-              let archive = try? Data(contentsOf: url, options: .mappedIfSafe),
-              archive.count <= 64 * 1_024 * 1_024 else {
+              size <= 64 * 1_024 * 1_024 else {
             throw Failure.tooLarge
+        }
+        let archive: Data
+        do {
+            archive = try Data(contentsOf: url, options: .mappedIfSafe)
+        } catch {
+            throw Failure.failedToRead
+        }
+        guard archive.count <= 64 * 1_024 * 1_024 else {
+            throw Failure.tooLarge
+        }
+        guard archive.count == size else {
+            throw Failure.failedToRead
         }
 
         do {
@@ -88,6 +98,7 @@ public enum LeafspanXMindImport {
                 let xml = try readEntry("content.xml", from: archive)
                 let roots = try LegacyParser(
                     archive: archive,
+                    allowEmptyTopicTitle: allowEmptyTopicTitle,
                     resolveEmbeddedImage: resolveEmbeddedImage
                 ).parse(xml)
                 guard !roots.isEmpty else { throw Failure.malformed }
@@ -147,6 +158,9 @@ public enum LeafspanXMindImport {
                 .replacingOccurrences(of: ")", with: "%29")
                 .replacingOccurrences(of: "<", with: "%3C")
                 .replacingOccurrences(of: ">", with: "%3E")
+                .replacingOccurrences(of: "[", with: "%5B")
+                .replacingOccurrences(of: "]", with: "%5D")
+                .replacingOccurrences(of: "\\", with: "%5C")
             return "[Open link](\(target))"
         case "xmind":
             return escapeInlineText("XMind topic reference: \(url.fragment ?? value)")
@@ -270,11 +284,17 @@ public enum LeafspanXMindImport {
             )
         }
 
-        if let labels = object["labels"] as? String {
-            let value = oneLine(labels)
-            if !value.isEmpty {
-                paragraphs.append(escapeInlineText("Labels: \(value)"))
-            }
+        let labelsList: [String]
+        if let labelsArray = object["labels"] as? [String] {
+            labelsList = labelsArray.map(oneLine).filter { !$0.isEmpty }
+        } else if let labelsString = object["labels"] as? String {
+            let value = oneLine(labelsString)
+            labelsList = value.isEmpty ? [] : [value]
+        } else {
+            labelsList = []
+        }
+        if !labelsList.isEmpty {
+            paragraphs.append(escapeInlineText("Labels: \(labelsList.joined(separator: ", "))"))
         }
 
         if let markers = object["markers"] as? [[String: Any]] {
@@ -393,23 +413,33 @@ public enum LeafspanXMindImport {
         private final class MutableTopic {
             var title = ""
             var note = ""
+            var labels: [String] = []
+            var href: String?
             var imageReferences: [String] = []
             var imageMarkers: [String] = []
             var children: [MutableTopic] = []
         }
 
         private let archive: Data
+        private let allowEmptyTopicTitle: Bool
         private let resolveEmbeddedImage: EmbeddedImageResolver?
         private var roots: [MutableTopic] = []
         private var stack: [MutableTopic] = []
+        private var elementStack: [String] = []
         private var titleBuffer: String?
         private var noteBuffer: String?
+        private var labelBuffer: String?
         private var count = 0
         private var failure: Failure?
         private var externalError: Error?
 
-        init(archive: Data, resolveEmbeddedImage: EmbeddedImageResolver?) {
+        init(
+            archive: Data,
+            allowEmptyTopicTitle: Bool,
+            resolveEmbeddedImage: EmbeddedImageResolver?
+        ) {
             self.archive = archive
+            self.allowEmptyTopicTitle = allowEmptyTopicTitle
             self.resolveEmbeddedImage = resolveEmbeddedImage
         }
 
@@ -433,6 +463,12 @@ public enum LeafspanXMindImport {
                 var paragraphs = node.note.isEmpty
                     ? []
                     : LeafspanMindMapImportSupport.splitLinesNormalized(node.note).map(escapeInlineText)
+                if !node.labels.isEmpty {
+                    paragraphs.append(escapeInlineText("Labels: \(node.labels.joined(separator: ", "))"))
+                }
+                if let href = node.href {
+                    paragraphs.append(hrefParagraph(href))
+                }
                 paragraphs.append(contentsOf: node.imageReferences.map(escapeInlineText))
                 return .init(
                     title: node.title,
@@ -453,6 +489,10 @@ public enum LeafspanXMindImport {
             attributes attributeDict: [String: String] = [:]
         ) {
             let key = elementName.split(separator: ":").last.map(String.init) ?? elementName
+            let parentKey = elementStack.last
+            let grandparentKey = elementStack.count >= 2 ? elementStack[elementStack.count - 2] : nil
+            elementStack.append(key)
+
             switch key {
             case "topic":
                 guard stack.count < 64 else {
@@ -467,6 +507,12 @@ public enum LeafspanXMindImport {
                     return
                 }
                 let topic = MutableTopic()
+                if let rawHref = attributeDict["xlink:href"] ?? attributeDict["href"] {
+                    let cleanedHref = LeafspanMindMapImportSupport.flattenOneLine(rawHref)
+                    if !cleanedHref.isEmpty {
+                        topic.href = cleanedHref
+                    }
+                }
                 if let parent = stack.last {
                     parent.children.append(topic)
                 } else {
@@ -474,11 +520,23 @@ public enum LeafspanXMindImport {
                 }
                 stack.append(topic)
             case "title":
-                if !stack.isEmpty { titleBuffer = "" }
+                if !stack.isEmpty && parentKey == "topic" {
+                    titleBuffer = ""
+                }
             case "plain":
-                if !stack.isEmpty { noteBuffer = "" }
+                if !stack.isEmpty && parentKey == "notes" && grandparentKey == "topic" {
+                    noteBuffer = ""
+                }
+            case "label":
+                if !stack.isEmpty && parentKey == "labels" && grandparentKey == "topic" {
+                    labelBuffer = ""
+                }
             case "img":
-                guard let topic = stack.last else { return }
+                guard let topic = stack.last,
+                      !elementStack.contains("boundary"),
+                      !elementStack.contains("extension") else {
+                    return
+                }
                 let value = attributeDict["xhtml:src"]
                     ?? attributeDict["src"]
                     ?? attributeDict["xlink:href"]
@@ -505,6 +563,7 @@ public enum LeafspanXMindImport {
         func parser(_ parser: XMLParser, foundCharacters string: String) {
             if titleBuffer != nil { titleBuffer! += string }
             if noteBuffer != nil { noteBuffer! += string }
+            if labelBuffer != nil { labelBuffer! += string }
         }
 
         func parser(
@@ -514,14 +573,29 @@ public enum LeafspanXMindImport {
             qualifiedName qName: String?
         ) {
             let key = elementName.split(separator: ":").last.map(String.init) ?? elementName
-            if key == "title", let titleBuffer, let topic = stack.last {
+            _ = elementStack.popLast()
+            let parentKey = elementStack.last
+            let grandparentKey = elementStack.count >= 2 ? elementStack[elementStack.count - 2] : nil
+
+            if key == "title", parentKey == "topic", let titleBuffer, let topic = stack.last {
                 topic.title = LeafspanMindMapImportSupport.flattenOneLine(titleBuffer)
                 self.titleBuffer = nil
-            } else if key == "plain", let noteBuffer, let topic = stack.last {
+            } else if key == "plain", parentKey == "notes", grandparentKey == "topic",
+                      let noteBuffer, let topic = stack.last {
                 topic.note = noteBuffer
                 self.noteBuffer = nil
-            } else if key == "topic", !stack.isEmpty {
-                stack.removeLast()
+            } else if key == "label", parentKey == "labels", grandparentKey == "topic",
+                      let labelBuffer, let topic = stack.last {
+                let cleaned = LeafspanMindMapImportSupport.flattenOneLine(labelBuffer)
+                if !cleaned.isEmpty {
+                    topic.labels.append(cleaned)
+                }
+                self.labelBuffer = nil
+            } else if key == "topic", let topic = stack.popLast() {
+                if !allowEmptyTopicTitle && topic.title.isEmpty {
+                    failure = .malformed
+                    parser.abortParsing()
+                }
             }
         }
 

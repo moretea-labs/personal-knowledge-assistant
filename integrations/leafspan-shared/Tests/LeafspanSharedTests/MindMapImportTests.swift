@@ -182,6 +182,139 @@ final class MindMapImportTests: XCTestCase {
         )
     }
 
+    func testXMindModernJSONImportsArrayAndStringLabelsAndEscapesHrefBracketsAndBackslash() throws {
+        let dir = try makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let payload: [[String: Any]] = [[
+            "rootTopic": [
+                "title": "Study Map",
+                "labels": ["exam", "  ", "biology\nv2"],
+                "href": #"https://example.com/docs/[v1]\guide"#,
+                "children": [
+                    "attached": [
+                        [
+                            "title": "Legacy String Label",
+                            "labels": "review, urgent"
+                        ]
+                    ]
+                ]
+            ]
+        ]]
+        let jsonData = try JSONSerialization.data(withJSONObject: payload)
+        let archive = dir.appendingPathComponent("labels.xmind")
+        try makeStoredZip(entries: [("content.json", jsonData)]).write(to: archive)
+
+        let markdown = try LeafspanXMindImport.markdown(from: archive)
+        XCTAssertEqual(
+            markdown,
+            """
+            # Study Map
+            > Labels: exam, biology v2
+            > [Open link](https://example.com/docs/%5Bv1%5D%5Cguide)
+            - Legacy String Label
+              > Labels: review, urgent
+
+            """
+        )
+    }
+
+    func testXMindLegacyXMLScopesTopicTitlesAndPreservesLabelsHrefAndEmptyTitlePolicy() throws {
+        let dir = try makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let xml = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <xmap-content xmlns="urn:xmind:xmap:xmlns:content:2.0" xmlns:xlink="http://www.w3.org/1999/xlink">
+          <sheet id="s1">
+            <title>Main Sheet</title>
+            <topic id="root" xlink:href="https://example.com/root(1)">
+              <title>Real Root</title>
+              <labels>
+                <label>focus</label>
+                <label>phase-1</label>
+              </labels>
+              <boundaries>
+                <boundary id="b1">
+                  <title>Boundary Should Not Overwrite</title>
+                </boundary>
+              </boundaries>
+              <extensions>
+                <extension provider="org.xmind.ui.map">
+                  <content><title>Extension Should Not Overwrite</title></content>
+                </extension>
+              </extensions>
+              <children>
+                <topics type="attached">
+                  <topic id="c1">
+                    <title>Child Topic</title>
+                    <notes><plain>Note body</plain></notes>
+                  </topic>
+                </topics>
+              </children>
+            </topic>
+          </sheet>
+        </xmap-content>
+        """
+        let archive = dir.appendingPathComponent("scoped.xmind")
+        try makeStoredZip(entries: [("content.xml", Data(xml.utf8))]).write(to: archive)
+
+        let markdown = try LeafspanXMindImport.markdown(from: archive)
+        XCTAssertEqual(
+            markdown,
+            """
+            # Real Root
+            > Labels: focus, phase\\-1
+            > [Open link](https://example.com/root%281%29)
+            - Child Topic
+              > Note body
+
+            """
+        )
+
+        let emptyTitleXML = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <xmap-content xmlns="urn:xmind:xmap:xmlns:content:2.0">
+          <sheet><topic><title>   </title></topic></sheet>
+        </xmap-content>
+        """
+        let emptyArchive = dir.appendingPathComponent("empty-title.xmind")
+        try makeStoredZip(entries: [("content.xml", Data(emptyTitleXML.utf8))]).write(to: emptyArchive)
+
+        XCTAssertThrowsError(try LeafspanXMindImport.markdown(from: emptyArchive)) { error in
+            guard case LeafspanXMindImport.Failure.malformed = error else {
+                return XCTFail("Expected malformed error, got \(error)")
+            }
+        }
+        XCTAssertEqual(
+            try LeafspanXMindImport.markdown(from: emptyArchive, allowEmptyTopicTitle: true),
+            "# \n"
+        )
+    }
+
+    func testXMindUnreadableFileReportsFailedToReadInsteadOfTooLarge() throws {
+        guard geteuid() != 0 else {
+            throw XCTSkip("Permission check requires non-root execution.")
+        }
+        let dir = try makeTemporaryDirectory()
+        defer {
+            try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: dir.path)
+            try? FileManager.default.removeItem(at: dir)
+        }
+
+        let file = dir.appendingPathComponent("locked.xmind")
+        let validZip = makeStoredZip(entries: [("content.json", Data(#"[{"rootTopic":{"title":"Locked"}}]"#.utf8))])
+        try validZip.write(to: file)
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: file.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: file.path) }
+
+        XCTAssertThrowsError(try LeafspanXMindImport.markdown(from: file)) { error in
+            guard case LeafspanXMindImport.Failure.failedToRead = error else {
+                return XCTFail("Expected failedToRead error, got \(error)")
+            }
+        }
+    }
+
     func testOrderedListEscapingOnlyEscapesLeadingDelimiterInOPML() throws {
         let opml = """
         <opml version="2.0"><body>
