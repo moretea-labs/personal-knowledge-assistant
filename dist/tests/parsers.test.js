@@ -5,7 +5,7 @@ import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { PKSService } from '../src/core/service.js';
-import { supportedExtensions } from '../src/parsers/index.js';
+import { supportedExtensions, parseDocument } from '../src/parsers/index.js';
 test('PKS indexes and searches Leafspan .markdown notes in its canonical FTS index', async () => {
     const root = await mkdtemp(join(tmpdir(), 'pks-markdown-alias-'));
     const docs = join(root, 'docs');
@@ -35,6 +35,19 @@ test('PKS indexes and searches Leafspan .markdown notes in its canonical FTS ind
     }
     finally {
         service.db.close();
+        await rm(root, { recursive: true, force: true });
+    }
+});
+test('parseDocument handles invalid/unreadable PDF asynchronously without throwing', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'pks-async-parser-'));
+    try {
+        const fakePdf = join(root, 'empty.pdf');
+        await writeFile(fakePdf, 'not-a-valid-pdf');
+        const parsed = await parseDocument(fakePdf);
+        assert.equal(parsed.text, '');
+        assert.equal(parsed.metadata?.pdfIndexScope, 'metadata_only');
+    }
+    finally {
         await rm(root, { recursive: true, force: true });
     }
 });
