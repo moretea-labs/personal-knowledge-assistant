@@ -61,4 +61,23 @@ final class VaultRegistryTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: note.path))
         XCTAssertTrue(VaultRegistry(defaults: defaults).all().isEmpty)
     }
+
+    func testCorruptPayloadPreservesBackupWithoutOverwritingExistingBackup() throws {
+        let suiteName = "VaultRegistryTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defaults.removePersistentDomain(forName: suiteName)
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let corruptPayload = Data("{not-valid-json".utf8)
+        defaults.set(corruptPayload, forKey: "LeafspanRegisteredVaultsV1")
+
+        let registry = VaultRegistry(defaults: defaults)
+        XCTAssertTrue(registry.all().isEmpty)
+        XCTAssertEqual(defaults.data(forKey: "LeafspanRegisteredVaultsV1.corruptBackup"), corruptPayload)
+
+        let secondCorruptPayload = Data("{second-corrupt".utf8)
+        defaults.set(secondCorruptPayload, forKey: "LeafspanRegisteredVaultsV1")
+        XCTAssertTrue(registry.all().isEmpty)
+        XCTAssertEqual(defaults.data(forKey: "LeafspanRegisteredVaultsV1.corruptBackup"), corruptPayload)
+    }
 }
