@@ -2602,10 +2602,7 @@ final class NotesModel: ObservableObject {
             globalFileIndexSnapshot: { [weak self] in self?.globalFileIndexSnapshot },
             globalFileIndexRevision: { [weak self] in self?.globalFileIndexRevision ?? 0 },
             ensureGlobalFileIndex: { [weak self] in await self?.ensureGlobalFileIndex() ?? false },
-            libraryProvider: { [weak self] in
-                guard let self else { preconditionFailure("NotesModel deallocated") }
-                return self.libraryProvider
-            },
+            libraryProvider: { [weak self] in self?.libraryProvider },
             message: { [weak self] in self?.message },
             setMessage: { [weak self] in self?.message = $0 },
             openSourceLink: { [weak self] in self?.openSourceLink($0) },

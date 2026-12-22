@@ -19,7 +19,7 @@ final class WorkspaceRelationshipCoordinator {
         let globalFileIndexSnapshot: () -> WorkspaceFileIndexSnapshot?
         let globalFileIndexRevision: () -> UInt64
         let ensureGlobalFileIndex: () async -> Bool
-        let libraryProvider: () -> any LibrarySearchProviding
+        let libraryProvider: () -> (any LibrarySearchProviding)?
         let message: () -> String?
         let setMessage: (String?) -> Void
         let openSourceLink: (URL) -> Void
@@ -224,7 +224,10 @@ final class WorkspaceRelationshipCoordinator {
             return
         }
 
-        let provider = host.libraryProvider()
+        guard let provider = host.libraryProvider() else {
+            presentation.loadingRelated = false
+            return
+        }
         relatedTask = Task { [weak self] in
             guard let self else { return }
             do {
