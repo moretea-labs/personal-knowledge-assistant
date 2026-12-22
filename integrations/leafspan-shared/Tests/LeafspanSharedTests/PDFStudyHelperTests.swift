@@ -236,4 +236,59 @@ struct PDFStudyHelperTests {
         #expect(web?.scheme == "https")
         #expect(web?.fragment == "sec-2")
     }
+
+    @Test("Round-trips WikiLinks containing percent signs, @, colons, parentheses, CJK, and fragments without double-decoding")
+    func roundTripsSpecialWikiLinkTargets() throws {
+        let cases: [(input: String, expectedTarget: String, expectedFragment: String?)] = [
+            ("100% Done", "100% Done", nil),
+            ("Folder/50% Off", "Folder/50% Off", nil),
+            ("a%20b", "a%20b", nil),
+            ("Note#50% Complete", "Note", "50% Complete"),
+            ("@daily", "@daily", nil),
+            ("alice@notes", "alice@notes", nil),
+            ("Team/@meeting", "Team/@meeting", nil),
+            ("Note:10", "Note:10", nil),
+            ("Part 1: Overview", "Part 1: Overview", nil),
+            ("Note (1)#Section (A)", "Note (1)", "Section (A)"),
+            ("1) Item", "1) Item", nil),
+            ("学习笔记/总结#第一节 (重点)", "学习笔记/总结", "第一节 (重点)"),
+            ("Books/Study Guide.pdf#page=5", "Books/Study Guide.pdf", "page=5")
+        ]
+
+        for entry in cases {
+            let encoded = try #require(LeafspanWikiLinkCodec.encodeTarget(entry.input))
+            #expect(!encoded.contains("@"))
+            #expect(!encoded.contains("("))
+            #expect(!encoded.contains(")"))
+
+            let wikiURL = try #require(LeafspanWikiLinkCodec.wikiLinkURL(for: entry.input))
+            let decoded = try #require(LeafspanWikiLinkCodec.decodeTarget(from: wikiURL))
+            #expect(decoded.target == entry.expectedTarget)
+            #expect(decoded.fragment == entry.expectedFragment)
+
+            let relative = try #require(LeafspanWikiLinkCodec.relativeURL(fromWikiLink: wikiURL))
+            let relativeComponents = try #require(URLComponents(url: relative, resolvingAgainstBaseURL: false))
+            #expect(relative.scheme == nil)
+            #expect(relative.relativePath == entry.expectedTarget)
+            #expect(relativeComponents.fragment == entry.expectedFragment)
+        }
+
+        // Also preserve legacy/unencoded authority tokens (@, :port, ///path, %23) if passed directly.
+        let unencodedAt = try #require(URL(string: "leafspan-wikilink://@daily"))
+        #expect(LeafspanWikiLinkCodec.decodeTarget(from: unencodedAt)?.target == "@daily")
+
+        let unencodedUser = try #require(URL(string: "leafspan-wikilink://alice@notes/Sub"))
+        #expect(LeafspanWikiLinkCodec.decodeTarget(from: unencodedUser)?.target == "alice@notes/Sub")
+
+        let unencodedPort = try #require(URL(string: "leafspan-wikilink://Note:10"))
+        #expect(LeafspanWikiLinkCodec.decodeTarget(from: unencodedPort)?.target == "Note:10")
+
+        let tripleSlash = try #require(URL(string: "leafspan-wikilink:///Books/Note"))
+        #expect(LeafspanWikiLinkCodec.decodeTarget(from: tripleSlash)?.target == "Books/Note")
+
+        let encodedHashInTitle = try #require(URL(string: "leafspan-wikilink://C%23%20Notes"))
+        let decodedHash = try #require(LeafspanWikiLinkCodec.decodeTarget(from: encodedHashInTitle))
+        #expect(decodedHash.target == "C# Notes")
+        #expect(decodedHash.fragment == nil)
+    }
 }

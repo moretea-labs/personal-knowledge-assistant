@@ -561,6 +561,18 @@ public enum LeafspanDropLinkFormatter {
 public enum LeafspanWikiLinkCodec {
     public static let scheme = "leafspan-wikilink"
 
+    private static let targetPathAllowed: CharacterSet = {
+        var allowed = CharacterSet.urlPathAllowed
+        allowed.remove(charactersIn: "@():")
+        return allowed
+    }()
+
+    private static let targetFragmentAllowed: CharacterSet = {
+        var allowed = CharacterSet.urlFragmentAllowed
+        allowed.remove(charactersIn: "()")
+        return allowed
+    }()
+
     /// Percent-encodes a WikiLink target (`Note`, `Folder/Note`, `Folder/Study Guide.pdf#page=5`)
     /// while preserving `/` path separators and a single `#fragment` delimiter.
     public static func encodeTarget(_ target: String) -> String? {
@@ -571,16 +583,16 @@ public enum LeafspanWikiLinkCodec {
             let fragment = String(trimmed[trimmed.index(after: hashIndex)...])
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             guard !base.isEmpty,
-                  let encodedBase = base.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) else {
+                  let encodedBase = base.addingPercentEncoding(withAllowedCharacters: targetPathAllowed) else {
                 return nil
             }
             guard !fragment.isEmpty else { return encodedBase }
-            guard let encodedFragment = fragment.addingPercentEncoding(withAllowedCharacters: .urlFragmentAllowed) else {
+            guard let encodedFragment = fragment.addingPercentEncoding(withAllowedCharacters: targetFragmentAllowed) else {
                 return nil
             }
             return "\(encodedBase)#\(encodedFragment)"
         }
-        return trimmed.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed)
+        return trimmed.addingPercentEncoding(withAllowedCharacters: targetPathAllowed)
     }
 
     public static func wikiLinkURL(for target: String) -> URL? {
@@ -590,21 +602,42 @@ public enum LeafspanWikiLinkCodec {
 
     /// Extracts `(targetPath, fragment)` from a `leafspan-wikilink://` URL.
     public static func decodeTarget(from url: URL) -> (target: String, fragment: String?)? {
-        guard url.scheme?.lowercased() == scheme else { return nil }
-        let hostPart = url.host?.removingPercentEncoding ?? ""
-        let pathPart = url.path.removingPercentEncoding ?? ""
-        let combined = (!hostPart.isEmpty && !pathPart.isEmpty)
-            ? (hostPart + pathPart)
-            : (!hostPart.isEmpty ? hostPart : pathPart)
-        let rawTarget = combined.trimmingCharacters(in: CharacterSet(charactersIn: "/ "))
-        let targetName = rawTarget.split(separator: "#", maxSplits: 1, omittingEmptySubsequences: false)
-            .first.map(String.init)?
-            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard url.scheme?.lowercased() == scheme,
+              let components = URLComponents(url: url, resolvingAgainstBaseURL: false) else {
+            return nil
+        }
+        let authority = reconstructedAuthority(from: components)
+        let pathPart = components.path
+        let combined: String
+        if !authority.isEmpty && !pathPart.isEmpty {
+            combined = authority + pathPart
+        } else {
+            combined = !authority.isEmpty ? authority : pathPart
+        }
+        let trimSet = CharacterSet(charactersIn: "/").union(.whitespacesAndNewlines)
+        let targetName = combined.trimmingCharacters(in: trimSet)
         guard !targetName.isEmpty else { return nil }
-        let fragment = url.fragment?.removingPercentEncoding?
-            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let fragment = components.fragment?.trimmingCharacters(in: .whitespacesAndNewlines)
         let normalizedFragment = (fragment?.isEmpty == false) ? fragment : nil
         return (targetName, normalizedFragment)
+    }
+
+    private static func reconstructedAuthority(from components: URLComponents) -> String {
+        var authority = ""
+        if let user = components.user {
+            authority += user
+            if let password = components.password {
+                authority += ":\(password)"
+            }
+            authority += "@"
+        }
+        if let host = components.host {
+            authority += host
+        }
+        if let port = components.port {
+            authority += ":\(port)"
+        }
+        return authority
     }
 
     /// Converts a `leafspan-wikilink://` URL into a relative URL (preserving `#fragment`)
