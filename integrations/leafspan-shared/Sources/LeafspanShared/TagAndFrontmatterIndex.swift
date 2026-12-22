@@ -197,7 +197,7 @@ public enum LeafspanTagAndFrontmatterParser {
         if source.hasPrefix("\u{FEFF}") {
             source.removeFirst()
         }
-        let lines = splitLinesNormalized(source)
+        let lines = LeafspanPreviewCodeFence.splitLinesNormalized(source)
         guard let firstLine = lines.first,
               firstLine.trimmingCharacters(in: .whitespaces) == "---" else {
             return (nil, source)
@@ -228,16 +228,6 @@ public enum LeafspanTagAndFrontmatterParser {
         let frontmatter = parseYAMLBlock(lines: yamlLines, rawBlock: rawBlock)
         let body = endIdx + 1 < lines.count ? lines[(endIdx + 1)...].joined(separator: "\n") : ""
         return (frontmatter, body)
-    }
-
-    private static func splitLinesNormalized(_ text: String) -> [String] {
-        if text.utf8.contains(0x0D) {
-            let normalized = text
-                .replacingOccurrences(of: "\r\n", with: "\n")
-                .replacingOccurrences(of: "\r", with: "\n")
-            return LeafspanPreviewCodeFence.splitLFStrippingCR(normalized)
-        }
-        return LeafspanPreviewCodeFence.splitLFStrippingCR(text)
     }
 
     private static func parseYAMLBlock(lines: [String], rawBlock: String) -> LeafspanFrontmatter {
@@ -436,7 +426,7 @@ public enum LeafspanTagAndFrontmatterParser {
         var tags: [String] = []
         var activeFence: LeafspanPreviewCodeFence?
 
-        let lines = splitLinesNormalized(body)
+        let lines = LeafspanPreviewCodeFence.splitLinesNormalized(body)
         for line in lines {
             if let fence = activeFence {
                 if fence.isClosed(by: line) {
