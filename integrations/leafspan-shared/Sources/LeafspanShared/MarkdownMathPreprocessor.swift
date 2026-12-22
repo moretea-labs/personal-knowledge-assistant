@@ -7,8 +7,7 @@ import Foundation
 ///    code fences, inline code spans, escaped `\$`, and currency like `$100`).
 public enum LeafspanMarkdownMathPreprocessor {
     private static let currencyRegex = try? NSRegularExpression(pattern: #"^\d[\d,.]*(?:\s*(?:to|-|–|~)\s*\d[\d,.]*)?$"#)
-    private static let fracRegex = try? NSRegularExpression(pattern: #"\\frac\{([^{}]+)\}\{([^{}]+)\}"#)
-    private static let sqrtRegex = try? NSRegularExpression(pattern: #"\\sqrt\{([^{}]+)\}"#)
+    private static let maxMacroNestingDepth = 8
 
     public static func transformForPreview(_ markdown: String) -> String {
         guard markdown.contains("$") else { return markdown }
@@ -121,24 +120,18 @@ public enum LeafspanMarkdownMathPreprocessor {
         var result = ""
         result.reserveCapacity(n)
         var i = 0
-        var inInlineCode = false
 
         while i < n {
             let ch = chars[i]
-            if ch == "`" {
-                inInlineCode.toggle()
+            if ch == "\\" && i + 1 < n && (chars[i + 1] == "$" || chars[i + 1] == "`") {
                 result.append(ch)
-                i += 1
-                continue
-            }
-            if inInlineCode {
-                result.append(ch)
-                i += 1
-                continue
-            }
-            if ch == "\\" && i + 1 < n && chars[i + 1] == "$" {
-                result.append("\\$")
+                result.append(chars[i + 1])
                 i += 2
+                continue
+            }
+            if ch == "`" {
+                let nextIndex = appendInlineCodeSpanOrRun(chars, from: i, to: &result)
+                i = nextIndex
                 continue
             }
             if ch == "$" {
@@ -148,40 +141,74 @@ public enum LeafspanMarkdownMathPreprocessor {
                     i += 2
                     continue
                 }
-                // Opening `$` cannot be followed by whitespace
-                if i + 1 < n && !chars[i + 1].isWhitespace {
-                    // Find matching closing `$` on the same line
-                    var j = i + 1
-                    var foundClose: Int? = nil
-                    while j < n {
-                        if chars[j] == "\\" && j + 1 < n {
-                            j += 2
-                            continue
-                        }
-                        if chars[j] == "`" { break }
-                        if chars[j] == "$" {
-                            if j > i + 1 && !chars[j - 1].isWhitespace {
-                                foundClose = j
-                            }
-                            break
-                        }
-                        j += 1
-                    }
-                    if let close = foundClose {
-                        let expr = String(chars[(i + 1)..<close])
-                        if looksLikeMath(expr) {
-                            let rendered = renderInlineUnicodeMath(expr)
-                            result.append("*\(rendered)*")
-                            i = close + 1
-                            continue
-                        }
-                    }
+                if let match = matchInlineMathSpan(in: chars, from: i) {
+                    let rendered = renderInlineUnicodeMath(match.expression)
+                    result.append("*\(rendered)*")
+                    i = match.nextIndex
+                    continue
                 }
             }
             result.append(ch)
             i += 1
         }
         return result
+    }
+
+    private static func appendInlineCodeSpanOrRun(
+        _ chars: [Character],
+        from start: Int,
+        to result: inout String
+    ) -> Int {
+        let n = chars.count
+        var openLen = 0
+        while start + openLen < n && chars[start + openLen] == "`" {
+            openLen += 1
+        }
+        var scan = start + openLen
+        while scan < n {
+            if chars[scan] == "`" {
+                var runLen = 0
+                while scan + runLen < n && chars[scan + runLen] == "`" {
+                    runLen += 1
+                }
+                if runLen == openLen {
+                    let end = scan + runLen
+                    result.append(contentsOf: chars[start..<end])
+                    return end
+                }
+                scan += runLen
+            } else {
+                scan += 1
+            }
+        }
+        let runEnd = start + openLen
+        result.append(contentsOf: chars[start..<runEnd])
+        return runEnd
+    }
+
+    private static func matchInlineMathSpan(
+        in chars: [Character],
+        from start: Int
+    ) -> (expression: String, nextIndex: Int)? {
+        let n = chars.count
+        // Opening `$` cannot be followed by whitespace
+        guard start + 1 < n, !chars[start + 1].isWhitespace else { return nil }
+        var j = start + 1
+        while j < n {
+            if chars[j] == "\\" && j + 1 < n {
+                j += 2
+                continue
+            }
+            if chars[j] == "`" { return nil }
+            if chars[j] == "$" {
+                guard j > start + 1, !chars[j - 1].isWhitespace else { return nil }
+                let expr = String(chars[(start + 1)..<j])
+                guard looksLikeMath(expr) else { return nil }
+                return (expr, j + 1)
+            }
+            j += 1
+        }
+        return nil
     }
 
     private static func looksLikeMath(_ expr: String) -> Bool {
@@ -208,46 +235,37 @@ public enum LeafspanMarkdownMathPreprocessor {
         return hasMathCue
     }
 
-    private static let latexCommands: [(String, String)] = [
-        ("\\alpha", "α"), ("\\beta", "β"), ("\\gamma", "γ"), ("\\delta", "δ"),
-        ("\\epsilon", "ε"), ("\\varepsilon", "ε"), ("\\zeta", "ζ"), ("\\eta", "η"),
-        ("\\theta", "θ"), ("\\lambda", "λ"), ("\\mu", "μ"), ("\\nu", "ν"),
-        ("\\xi", "ξ"), ("\\pi", "π"), ("\\rho", "ρ"), ("\\sigma", "σ"),
-        ("\\tau", "τ"), ("\\phi", "φ"), ("\\varphi", "φ"), ("\\chi", "χ"),
-        ("\\psi", "ψ"), ("\\omega", "ω"),
-        ("\\Gamma", "Γ"), ("\\Delta", "Δ"), ("\\Theta", "Θ"), ("\\Lambda", "Λ"),
-        ("\\Pi", "Π"), ("\\Sigma", "Σ"), ("\\Phi", "Φ"), ("\\Psi", "Ψ"), ("\\Omega", "Ω"),
-        ("\\infty", "∞"), ("\\sum", "∑"), ("\\prod", "∏"), ("\\int", "∫"),
-        ("\\partial", "∂"), ("\\nabla", "∇"), ("\\forall", "∀"), ("\\exists", "∃"),
-        ("\\in", "∈"), ("\\notin", "∉"), ("\\subset", "⊂"), ("\\subseteq", "⊆"),
-        ("\\cup", "∪"), ("\\cap", "∩"), ("\\emptyset", "∅"),
-        ("\\leq", "≤"), ("\\le", "≤"), ("\\geq", "≥"), ("\\ge", "≥"),
-        ("\\neq", "≠"), ("\\ne", "≠"), ("\\approx", "≈"), ("\\equiv", "≡"),
-        ("\\sim", "∼"), ("\\propto", "∝"), ("\\pm", "±"), ("\\mp", "∓"),
-        ("\\times", "×"), ("\\cdot", "·"), ("\\div", "÷"), ("\\circ", "∘"),
-        ("\\to", "→"), ("\\rightarrow", "→"), ("\\leftarrow", "←"),
-        ("\\Rightarrow", "⇒"), ("\\Leftarrow", "⇐"), ("\\leftrightarrow", "↔"),
-        ("\\Leftrightarrow", "⇔"), ("\\mapsto", "↦"),
-        ("\\dots", "…"), ("\\ldots", "…"), ("\\cdots", "⋯"),
-        ("\\sqrt", "√"), ("\\angle", "∠"), ("\\degree", "°"),
-        ("\\left", ""), ("\\right", ""), ("\\,", " "), ("\\;", " "), ("\\quad", "  ")
+    private static let latexCommandMap: [String: String] = [
+        "\\alpha": "α", "\\beta": "β", "\\gamma": "γ", "\\delta": "δ",
+        "\\epsilon": "ε", "\\varepsilon": "ε", "\\zeta": "ζ", "\\eta": "η",
+        "\\theta": "θ", "\\lambda": "λ", "\\mu": "μ", "\\nu": "ν",
+        "\\xi": "ξ", "\\pi": "π", "\\rho": "ρ", "\\sigma": "σ",
+        "\\tau": "τ", "\\phi": "φ", "\\varphi": "φ", "\\chi": "χ",
+        "\\psi": "ψ", "\\omega": "ω",
+        "\\Gamma": "Γ", "\\Delta": "Δ", "\\Theta": "Θ", "\\Lambda": "Λ",
+        "\\Pi": "Π", "\\Sigma": "Σ", "\\Phi": "Φ", "\\Psi": "Ψ", "\\Omega": "Ω",
+        "\\infty": "∞", "\\sum": "∑", "\\prod": "∏", "\\int": "∫",
+        "\\partial": "∂", "\\nabla": "∇", "\\forall": "∀", "\\exists": "∃",
+        "\\in": "∈", "\\notin": "∉", "\\subset": "⊂", "\\subseteq": "⊆",
+        "\\cup": "∪", "\\cap": "∩", "\\emptyset": "∅",
+        "\\leq": "≤", "\\le": "≤", "\\geq": "≥", "\\ge": "≥",
+        "\\neq": "≠", "\\ne": "≠", "\\approx": "≈", "\\equiv": "≡",
+        "\\sim": "∼", "\\propto": "∝", "\\pm": "±", "\\mp": "∓",
+        "\\times": "×", "\\cdot": "·", "\\div": "÷", "\\circ": "∘",
+        "\\to": "→", "\\rightarrow": "→", "\\leftarrow": "←",
+        "\\Rightarrow": "⇒", "\\Leftarrow": "⇐", "\\leftrightarrow": "↔",
+        "\\Leftrightarrow": "⇔", "\\mapsto": "↦",
+        "\\dots": "…", "\\ldots": "…", "\\cdots": "⋯",
+        "\\sqrt": "√", "\\angle": "∠", "\\degree": "°",
+        "\\left": "", "\\right": "", "\\,": " ", "\\;": " ", "\\quad": "  "
     ]
 
     public static func renderInlineUnicodeMath(_ expr: String) -> String {
         var s = expr
 
         if s.contains("\\") {
-            if let fracRegex {
-                let range = NSRange(location: 0, length: (s as NSString).length)
-                s = fracRegex.stringByReplacingMatches(in: s, range: range, withTemplate: "($1)/($2)")
-            }
-            if let sqrtRegex {
-                let range = NSRange(location: 0, length: (s as NSString).length)
-                s = sqrtRegex.stringByReplacingMatches(in: s, range: range, withTemplate: "√($1)")
-            }
-            for (cmd, sym) in latexCommands {
-                s = s.replacingOccurrences(of: cmd, with: sym)
-            }
+            s = expandBraceMacros(in: s, depth: 0)
+            s = replaceLatexCommands(in: s)
         }
 
         let supMap: [Character: Character] = [
@@ -295,5 +313,114 @@ public enum LeafspanMarkdownMathPreprocessor {
         s = mapScript(s, marker: "^", table: supMap)
         s = mapScript(s, marker: "_", table: subMap)
         return s.trimmingCharacters(in: .whitespaces)
+    }
+
+    private static func isASCIILetter(_ ch: Character) -> Bool {
+        ("a"..."z").contains(ch) || ("A"..."Z").contains(ch)
+    }
+
+    private static func expandBraceMacros(in input: String, depth: Int) -> String {
+        guard depth < maxMacroNestingDepth, input.contains("\\frac") || input.contains("\\sqrt") else {
+            return input
+        }
+        let chars = Array(input)
+        let n = chars.count
+        var out = ""
+        out.reserveCapacity(n)
+        var i = 0
+
+        while i < n {
+            if chars[i] == "\\",
+               matchesCommand(chars, at: i, name: "frac"),
+               let num = readBraceGroup(chars, from: i + 5),
+               let den = readBraceGroup(chars, from: num.nextIndex) {
+                let expandedNum = expandBraceMacros(in: num.content, depth: depth + 1)
+                let expandedDen = expandBraceMacros(in: den.content, depth: depth + 1)
+                out.append("(\(expandedNum))/(\(expandedDen))")
+                i = den.nextIndex
+                continue
+            }
+            if chars[i] == "\\",
+               matchesCommand(chars, at: i, name: "sqrt"),
+               let radicand = readBraceGroup(chars, from: i + 5) {
+                let expanded = expandBraceMacros(in: radicand.content, depth: depth + 1)
+                out.append("√(\(expanded))")
+                i = radicand.nextIndex
+                continue
+            }
+            out.append(chars[i])
+            i += 1
+        }
+        return out
+    }
+
+    private static func matchesCommand(_ chars: [Character], at index: Int, name: String) -> Bool {
+        let nameChars = Array(name)
+        let end = index + 1 + nameChars.count
+        guard end <= chars.count else { return false }
+        for offset in 0..<nameChars.count where chars[index + 1 + offset] != nameChars[offset] {
+            return false
+        }
+        return end == chars.count || !isASCIILetter(chars[end])
+    }
+
+    private static func readBraceGroup(_ chars: [Character], from start: Int) -> (content: String, nextIndex: Int)? {
+        let n = chars.count
+        var k = start
+        while k < n && (chars[k] == " " || chars[k] == "\t") {
+            k += 1
+        }
+        guard k < n, chars[k] == "{" else { return nil }
+        var depth = 1
+        var m = k + 1
+        while m < n {
+            if chars[m] == "\\" && m + 1 < n {
+                m += 2
+                continue
+            }
+            if chars[m] == "{" {
+                depth += 1
+            } else if chars[m] == "}" {
+                depth -= 1
+                if depth == 0 {
+                    return (String(chars[(k + 1)..<m]), m + 1)
+                }
+            }
+            m += 1
+        }
+        return nil
+    }
+
+    private static func replaceLatexCommands(in input: String) -> String {
+        let chars = Array(input)
+        let n = chars.count
+        var out = ""
+        out.reserveCapacity(n)
+        var i = 0
+
+        while i < n {
+            if chars[i] == "\\" && i + 1 < n {
+                let next = chars[i + 1]
+                if isASCIILetter(next) {
+                    var end = i + 2
+                    while end < n && isASCIILetter(chars[end]) {
+                        end += 1
+                    }
+                    let cmd = String(chars[i..<end])
+                    out.append(latexCommandMap[cmd] ?? cmd)
+                    i = end
+                    continue
+                }
+                if next == "," || next == ";" {
+                    let cmd = String(chars[i...(i + 1)])
+                    out.append(latexCommandMap[cmd] ?? cmd)
+                    i += 2
+                    continue
+                }
+            }
+            out.append(chars[i])
+            i += 1
+        }
+        return out
     }
 }

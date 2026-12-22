@@ -151,4 +151,35 @@ final class MarkdownMathPreprocessorTests: XCTestCase {
         XCTAssertEqual(richBlocks[0].kind, .mermaid)
         XCTAssertEqual(richBlocks[0].source, "flowchart TD\n    Real --> Rendered")
     }
+
+    func testBoundarySafeLatexCommandsPreventPrefixCorruption() {
+        let line = "$\\left(x \\leftarrow y\\right)$, $x \\leftrightarrow y$, $A \\subseteq B$, $\\inf_{x} f(x)$, $\\top$, $\\simeq$"
+        let out = LeafspanMarkdownMathPreprocessor.transformInlineMath(in: line)
+        XCTAssertTrue(out.contains("*(x ← y)*"), "Unexpected output: \(out)")
+        XCTAssertTrue(out.contains("*x ↔ y*"), "Unexpected output: \(out)")
+        XCTAssertTrue(out.contains("*A ⊆ B*"), "Unexpected output: \(out)")
+        XCTAssertTrue(out.contains("*\\infₓ f(x)*"), "Unexpected output: \(out)")
+        XCTAssertTrue(out.contains("*\\top*"), "Unexpected output: \(out)")
+        XCTAssertTrue(out.contains("*\\simeq*"), "Unexpected output: \(out)")
+        XCTAssertFalse(out.contains("≤ft"))
+        XCTAssertFalse(out.contains("⊂eq"))
+        XCTAssertFalse(out.contains("∈f"))
+    }
+
+    func testNestedBracesInFracAndSqrtAndUnclosedBraceSafety() {
+        let line = "Nested $\\frac{x^{2}}{y_{1}}$, combined $\\frac{\\sqrt{\\pi}}{2}$, root $\\sqrt{a^{2} + b^{2}}$, unclosed $\\frac{x$"
+        let out = LeafspanMarkdownMathPreprocessor.transformInlineMath(in: line)
+        XCTAssertTrue(out.contains("*(x²)/(y₁)*"), "Unexpected output: \(out)")
+        XCTAssertTrue(out.contains("*(√(π))/(2)*"), "Unexpected output: \(out)")
+        XCTAssertTrue(out.contains("*√(a² + b²)*"), "Unexpected output: \(out)")
+        XCTAssertTrue(out.contains("*\\frac{x*"), "Unexpected output: \(out)")
+    }
+
+    func testMultiBacktickInlineCodeAndUnmatchedBacktickProtection() {
+        let line = "Double ``$x^2$`` and inner ``$a`b$`` stay literal, unmatched ` stays harmless before $a + b$ and $100."
+        let out = LeafspanMarkdownMathPreprocessor.transformInlineMath(in: line)
+        XCTAssertTrue(out.contains("Double ``$x^2$``"), "Unexpected output: \(out)")
+        XCTAssertTrue(out.contains("inner ``$a`b$``"), "Unexpected output: \(out)")
+        XCTAssertTrue(out.contains("before *a + b* and $100."), "Unexpected output: \(out)")
+    }
 }
