@@ -1633,4 +1633,119 @@ final class DataLifecycleTests: XCTestCase {
         XCTAssertEqual(brokenTargets, Set(["../Outside/secret.png"]))
         XCTAssertTrue(report.referenceGraph.brokenReferences.allSatisfy { $0.targetRelativePath == nil })
     }
+
+    func testAttachmentAuditorDecodesUTF16AndBOMNotesWithoutFalseOrphans() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("Leafspan-AttachUTF16-\(UUID().uuidString)", isDirectory: true)
+        let attDir = root.appendingPathComponent("attachments", isDirectory: true)
+        try fm.createDirectory(at: attDir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+
+        let leImg = attDir.appendingPathComponent("le-diagram.png")
+        let bePdf = attDir.appendingPathComponent("be-guide.pdf")
+        let realOrphan = attDir.appendingPathComponent("real-orphan.png")
+        for url in [leImg, bePdf, realOrphan] {
+            try Data([0x89, 0x50, 0x4E, 0x47]).write(to: url)
+        }
+
+        let leData = LeafspanTextEncodingPolicy.encode(
+            "# UTF16 LE\n![Diagram](attachments/le-diagram.png)\n",
+            preservingLineEnding: .cr,
+            encoding: .utf16LittleEndian
+        )
+        try leData.write(to: root.appendingPathComponent("NoteLE.md"))
+
+        let beData = LeafspanTextEncodingPolicy.encode(
+            "# UTF16 BE\n[[attachments/be-guide.pdf]]\n",
+            preservingLineEnding: .crlf,
+            encoding: .utf16BigEndian
+        )
+        try beData.write(to: root.appendingPathComponent("NoteBE.md"))
+
+        let report = LeafspanAttachmentAuditor.audit(workspaceRoot: root)
+        XCTAssertEqual(report.scannedNotes, 2)
+        XCTAssertEqual(report.scannedAttachments, 3)
+        XCTAssertFalse(report.isCloudAuditIncomplete)
+        XCTAssertEqual(report.orphanedAttachments.map(\.relativePath), ["attachments/real-orphan.png"])
+        XCTAssertEqual(
+            report.referenceGraph.referencingSources(forAttachmentRelativePath: "attachments/le-diagram.png"),
+            ["NoteLE.md"]
+        )
+        XCTAssertEqual(
+            report.referenceGraph.referencingSources(forAttachmentRelativePath: "attachments/be-guide.pdf"),
+            ["NoteBE.md"]
+        )
+    }
+
+    func testAttachmentAuditorSuppressesOrphansWhenEvictedCloudPlaceholderExists() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("Leafspan-AttachCloud-\(UUID().uuidString)", isDirectory: true)
+        let attDir = root.appendingPathComponent("attachments", isDirectory: true)
+        let sidecarDir = root.appendingPathComponent(".leafspan", isDirectory: true)
+        let bundleDir = root.appendingPathComponent("Sketch.leafnote", isDirectory: true)
+        try fm.createDirectory(at: attDir, withIntermediateDirectories: true)
+        try fm.createDirectory(at: sidecarDir, withIntermediateDirectories: true)
+        try fm.createDirectory(at: bundleDir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+
+        try Data([0x89, 0x50, 0x4E, 0x47]).write(to: attDir.appendingPathComponent("referenced-by-evicted.png"))
+        try Data("icloud-placeholder".utf8).write(to: root.appendingPathComponent(".Evicted.md.icloud"))
+        try Data("icloud-sidecar".utf8).write(to: sidecarDir.appendingPathComponent(".pdf-annotations.json.icloud"))
+        try Data("icloud-bundle".utf8).write(to: bundleDir.appendingPathComponent(".document.json.icloud"))
+
+        let report = LeafspanAttachmentAuditor.audit(workspaceRoot: root)
+        XCTAssertEqual(report.scannedAttachments, 1)
+        XCTAssertEqual(report.skippedCloudPlaceholderCount, 3)
+        XCTAssertTrue(report.isCloudAuditIncomplete)
+        XCTAssertTrue(report.orphanedAttachments.isEmpty)
+    }
+
+    func testAttachmentAuditorRespectsLeafspanIgnoreAndDefaultIgnoredDirectories() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("Leafspan-AttachIgnore-\(UUID().uuidString)", isDirectory: true)
+        let attDir = root.appendingPathComponent("attachments", isDirectory: true)
+        let nodeModules = root.appendingPathComponent("node_modules/pkg", isDirectory: true)
+        let drafts = root.appendingPathComponent("drafts", isDirectory: true)
+        try fm.createDirectory(at: attDir, withIntermediateDirectories: true)
+        try fm.createDirectory(at: nodeModules, withIntermediateDirectories: true)
+        try fm.createDirectory(at: drafts, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+
+        try "drafts/\n".write(to: root.appendingPathComponent(".leafspanignore"), atomically: true, encoding: .utf8)
+        try Data([1, 2]).write(to: nodeModules.appendingPathComponent("icon.png"))
+        try Data([3, 4]).write(to: drafts.appendingPathComponent("ignored.png"))
+        try "# Ignored".write(to: drafts.appendingPathComponent("Draft.md"), atomically: true, encoding: .utf8)
+        try Data([5, 6]).write(to: attDir.appendingPathComponent("real-orphan.png"))
+
+        let report = LeafspanAttachmentAuditor.audit(workspaceRoot: root)
+        XCTAssertEqual(report.scannedNotes, 0)
+        XCTAssertEqual(report.scannedAttachments, 1)
+        XCTAssertEqual(report.orphanedAttachments.map(\.relativePath), ["attachments/real-orphan.png"])
+    }
+
+    func testAttachmentAuditorRejectsSymlinkedFoldersAndEscapingBundleSidecars() throws {
+        let fm = FileManager.default
+        let base = fm.temporaryDirectory.appendingPathComponent("Leafspan-AttachSym-\(UUID().uuidString)", isDirectory: true)
+        let root = base.appendingPathComponent("vault", isDirectory: true)
+        let outside = base.appendingPathComponent("outside", isDirectory: true)
+        let attDir = root.appendingPathComponent("attachments", isDirectory: true)
+        let bundleDir = root.appendingPathComponent("Board.leafnote", isDirectory: true)
+        try fm.createDirectory(at: attDir, withIntermediateDirectories: true)
+        try fm.createDirectory(at: bundleDir, withIntermediateDirectories: true)
+        try fm.createDirectory(at: outside, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: base) }
+
+        try Data([1, 2, 3]).write(to: attDir.appendingPathComponent("target.png"))
+        let outsideJSON = outside.appendingPathComponent("external.json")
+        try #"{"assets":["attachments/target.png"]}"#.write(to: outsideJSON, atomically: true, encoding: .utf8)
+        try Data([4, 5, 6]).write(to: outside.appendingPathComponent("leak.png"))
+
+        try fm.createSymbolicLink(at: root.appendingPathComponent("linked-outside"), withDestinationURL: outside)
+        try fm.createSymbolicLink(at: bundleDir.appendingPathComponent("document.json"), withDestinationURL: outsideJSON)
+
+        let report = LeafspanAttachmentAuditor.audit(workspaceRoot: root)
+        XCTAssertEqual(report.scannedSidecars, 0)
+        XCTAssertEqual(report.scannedAttachments, 1)
+        XCTAssertEqual(report.orphanedAttachments.map(\.relativePath), ["attachments/target.png"])
+    }
 }

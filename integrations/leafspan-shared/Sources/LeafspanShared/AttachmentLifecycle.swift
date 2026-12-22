@@ -92,6 +92,11 @@ public struct LeafspanAttachmentAuditReport: Equatable, Sendable {
     public let scannedAttachments: Int
     public let orphanedAttachments: [LeafspanOrphanedAttachment]
     public let referenceGraph: LeafspanAttachmentReferenceGraph
+    public let skippedCloudPlaceholderCount: Int
+
+    public var isCloudAuditIncomplete: Bool {
+        skippedCloudPlaceholderCount > 0
+    }
 
     public var reclaimableBytes: UInt64 {
         orphanedAttachments.reduce(0) { $0 + $1.byteSize }
@@ -102,13 +107,15 @@ public struct LeafspanAttachmentAuditReport: Equatable, Sendable {
         scannedSidecars: Int = 0,
         scannedAttachments: Int,
         orphanedAttachments: [LeafspanOrphanedAttachment],
-        referenceGraph: LeafspanAttachmentReferenceGraph = LeafspanAttachmentReferenceGraph()
+        referenceGraph: LeafspanAttachmentReferenceGraph = LeafspanAttachmentReferenceGraph(),
+        skippedCloudPlaceholderCount: Int = 0
     ) {
         self.scannedNotes = scannedNotes
         self.scannedSidecars = scannedSidecars
         self.scannedAttachments = scannedAttachments
         self.orphanedAttachments = orphanedAttachments
         self.referenceGraph = referenceGraph
+        self.skippedCloudPlaceholderCount = skippedCloudPlaceholderCount
     }
 }
 
@@ -127,7 +134,8 @@ public enum LeafspanAttachmentAuditor: Sendable {
     private struct WorkspaceScanResult {
         let noteURLs: [URL]
         let sidecarURLs: [URL]
-        let attachmentURLs: [(url: URL, rel: String, size: UInt64)]
+        let attachmentURLs: [(url: URL, rel: String, size: UInt64, isEvicted: Bool)]
+        let skippedCloudPlaceholderCount: Int
     }
 
     private struct ReferenceScanContext {
@@ -149,10 +157,25 @@ public enum LeafspanAttachmentAuditor: Sendable {
         fileManager: FileManager = .default
     ) -> LeafspanAttachmentAuditReport {
         let root = workspaceRoot.standardizedFileURL.resolvingSymlinksInPath()
+        var isRootDir: ObjCBool = false
+        guard fileManager.fileExists(atPath: root.path, isDirectory: &isRootDir), isRootDir.boolValue else {
+            return LeafspanAttachmentAuditReport(
+                scannedNotes: 0,
+                scannedSidecars: 0,
+                scannedAttachments: 0,
+                orphanedAttachments: []
+            )
+        }
         let rootPath = root.path
         let rootPrefix = rootPath.hasSuffix("/") ? rootPath : rootPath + "/"
+        let ignoreRules = LeafspanIgnoreRules.load(fromWorkspaceRoot: root, fileManager: fileManager)
 
-        guard let scan = scanWorkspace(root: root, rootPrefix: rootPrefix, fileManager: fileManager) else {
+        guard let scan = scanWorkspace(
+            root: root,
+            rootPrefix: rootPrefix,
+            ignoreRules: ignoreRules,
+            fileManager: fileManager
+        ) else {
             return LeafspanAttachmentAuditReport(
                 scannedNotes: 0,
                 scannedSidecars: 0,
@@ -170,23 +193,29 @@ public enum LeafspanAttachmentAuditor: Sendable {
 
         var edges: [LeafspanAttachmentReferenceEdge] = []
         var referencedByAttachmentPath: [String: Set<String>] = [:]
+        var skippedCloudCount = scan.skippedCloudPlaceholderCount
+        var unreadableSourceCount = 0
 
         collectNoteReferences(
             noteURLs: scan.noteURLs,
             context: context,
             edges: &edges,
-            referencedByAttachmentPath: &referencedByAttachmentPath
+            referencedByAttachmentPath: &referencedByAttachmentPath,
+            skippedCloudCount: &skippedCloudCount,
+            unreadableSourceCount: &unreadableSourceCount
         )
         collectSidecarReferences(
             sidecarURLs: scan.sidecarURLs,
             context: context,
             edges: &edges,
-            referencedByAttachmentPath: &referencedByAttachmentPath
+            referencedByAttachmentPath: &referencedByAttachmentPath,
+            skippedCloudCount: &skippedCloudCount
         )
 
         let (nodes, orphaned) = buildNodesAndOrphans(
             attachmentURLs: scan.attachmentURLs,
-            referencedByAttachmentPath: referencedByAttachmentPath
+            referencedByAttachmentPath: referencedByAttachmentPath,
+            suppressOrphans: skippedCloudCount > 0 || unreadableSourceCount > 0
         )
 
         let graph = LeafspanAttachmentReferenceGraph(edges: edges, attachmentNodes: nodes)
@@ -195,13 +224,15 @@ public enum LeafspanAttachmentAuditor: Sendable {
             scannedSidecars: scan.sidecarURLs.count,
             scannedAttachments: scan.attachmentURLs.count,
             orphanedAttachments: orphaned,
-            referenceGraph: graph
+            referenceGraph: graph,
+            skippedCloudPlaceholderCount: skippedCloudCount
         )
     }
 
     private static func scanWorkspace(
         root: URL,
         rootPrefix: String,
+        ignoreRules: LeafspanIgnoreRules,
         fileManager: FileManager
     ) -> WorkspaceScanResult? {
         guard let enumerator = fileManager.enumerator(
@@ -214,64 +245,135 @@ public enum LeafspanAttachmentAuditor: Sendable {
 
         var noteURLs: [URL] = []
         var sidecarURLs: [URL] = []
-        var attachmentURLs: [(url: URL, rel: String, size: UInt64)] = []
+        var attachmentURLs: [(url: URL, rel: String, size: UInt64, isEvicted: Bool)] = []
+        var skippedCloudPlaceholderCount = 0
 
         while let next = enumerator.nextObject() as? URL {
             guard let values = try? next.resourceValues(
                 forKeys: [.isRegularFileKey, .isDirectoryKey, .isSymbolicLinkKey, .fileSizeKey]
             ) else { continue }
             if values.isSymbolicLink == true {
-                enumerator.skipDescendants()
+                if values.isDirectory == true { enumerator.skipDescendants() }
+                continue
+            }
+            guard case .success(let validated) = LeafspanPathSecurity.validateContainedURL(
+                next,
+                in: root,
+                allowSymlinks: false,
+                fileManager: fileManager
+            ) else {
+                if values.isDirectory == true { enumerator.skipDescendants() }
                 continue
             }
 
-            let name = next.lastPathComponent
-            let std = next.standardizedFileURL
-            let rel = relativePath(of: std, rootPrefix: rootPrefix)
-            let ext = next.pathExtension.lowercased()
+            let name = validated.lastPathComponent
+            let rel = relativePath(of: validated, rootPrefix: rootPrefix)
+            let isDir = values.isDirectory == true
+            if ignoreRules.isIgnored(relativePath: rel, isDirectory: isDir) {
+                if isDir { enumerator.skipDescendants() }
+                continue
+            }
 
-            if values.isDirectory == true {
+            if isDir {
                 handleScannedDirectory(
-                    std: std,
+                    std: validated,
+                    root: root,
                     name: name,
                     rel: rel,
-                    ext: ext,
+                    ext: validated.pathExtension.lowercased(),
                     enumerator: enumerator,
                     fileManager: fileManager,
-                    sidecarURLs: &sidecarURLs
+                    sidecarURLs: &sidecarURLs,
+                    skippedCloudPlaceholderCount: &skippedCloudPlaceholderCount
                 )
                 continue
             }
 
             guard values.isRegularFile == true, name != ".DS_Store" else { continue }
-
-            // Sidecar JSON files inside `.leafspan/` (excluding attachment-trash).
-            if rel.hasPrefix(".leafspan/") && !rel.hasPrefix(".leafspan/attachment-trash/") {
-                if ext == "json" {
-                    sidecarURLs.append(std)
-                }
-                continue
-            }
-
-            if noteExtensions.contains(ext) {
-                noteURLs.append(std)
-            } else if isTrackableAttachment(url: std, relativePath: rel, ext: ext) {
-                let size = UInt64(max(0, values.fileSize ?? 0))
-                attachmentURLs.append((std, rel, size))
-            }
+            classifyRegularFile(
+                validated,
+                name: name,
+                rel: rel,
+                fileSize: values.fileSize,
+                fileManager: fileManager,
+                noteURLs: &noteURLs,
+                sidecarURLs: &sidecarURLs,
+                attachmentURLs: &attachmentURLs,
+                skippedCloudPlaceholderCount: &skippedCloudPlaceholderCount
+            )
         }
 
-        return WorkspaceScanResult(noteURLs: noteURLs, sidecarURLs: sidecarURLs, attachmentURLs: attachmentURLs)
+        return WorkspaceScanResult(
+            noteURLs: noteURLs,
+            sidecarURLs: sidecarURLs,
+            attachmentURLs: attachmentURLs,
+            skippedCloudPlaceholderCount: skippedCloudPlaceholderCount
+        )
+    }
+
+    private static func classifyRegularFile(
+        _ validated: URL,
+        name: String,
+        rel: String,
+        fileSize: Int?,
+        fileManager: FileManager,
+        noteURLs: inout [URL],
+        sidecarURLs: inout [URL],
+        attachmentURLs: inout [(url: URL, rel: String, size: UInt64, isEvicted: Bool)],
+        skippedCloudPlaceholderCount: inout Int
+    ) {
+        if let unwrappedName = unwrappedICloudPlaceholderName(name) {
+            let unwrappedExt = (unwrappedName as NSString).pathExtension.lowercased()
+            let relFolder = (rel as NSString).deletingLastPathComponent
+            let unwrappedRel = relFolder.isEmpty ? unwrappedName : "\(relFolder)/\(unwrappedName)"
+            if noteExtensions.contains(unwrappedExt) || isLeafspanSidecarRelativePath(unwrappedRel, ext: unwrappedExt) {
+                skippedCloudPlaceholderCount += 1
+            }
+            return
+        }
+
+        let ext = validated.pathExtension.lowercased()
+        let isEvicted = LeafspanCloudFileInspector.hasEvictedPlaceholder(at: validated, fileManager: fileManager)
+        if isLeafspanSidecarRelativePath(rel, ext: ext) {
+            if isEvicted { skippedCloudPlaceholderCount += 1 } else { sidecarURLs.append(validated) }
+            return
+        }
+        if rel.hasPrefix(".leafspan/") { return }
+
+        if noteExtensions.contains(ext) {
+            if isEvicted { skippedCloudPlaceholderCount += 1 } else { noteURLs.append(validated) }
+        } else if isTrackableAttachment(url: validated, relativePath: rel, ext: ext) {
+            let size = UInt64(max(0, fileSize ?? 0))
+            attachmentURLs.append((validated, rel, size, isEvicted))
+        }
+    }
+
+    private static func unwrappedICloudPlaceholderName(_ filename: String) -> String? {
+        guard filename.hasPrefix("."),
+              filename.hasSuffix(".icloud"),
+              filename.count > ".icloud".count + 1 else {
+            return nil
+        }
+        let start = filename.index(after: filename.startIndex)
+        let end = filename.index(filename.endIndex, offsetBy: -".icloud".count)
+        let inner = String(filename[start..<end])
+        return inner.isEmpty ? nil : inner
+    }
+
+    private static func isLeafspanSidecarRelativePath(_ rel: String, ext: String) -> Bool {
+        rel.hasPrefix(".leafspan/") && !rel.hasPrefix(".leafspan/attachment-trash/") && ext == "json"
     }
 
     private static func handleScannedDirectory(
         std: URL,
+        root: URL,
         name: String,
         rel: String,
         ext: String,
         enumerator: FileManager.DirectoryEnumerator,
         fileManager: FileManager,
-        sidecarURLs: inout [URL]
+        sidecarURLs: inout [URL],
+        skippedCloudPlaceholderCount: inout Int
     ) {
         if name == ".git" || name == ".Trash" || rel == ".leafspan/attachment-trash" {
             enumerator.skipDescendants()
@@ -284,8 +386,22 @@ public enum LeafspanAttachmentAuditor: Sendable {
                 std.appendingPathComponent("content.json"),
                 std.appendingPathComponent("metadata.json")
             ]
-            for candidate in candidates where fileManager.fileExists(atPath: candidate.path) {
-                sidecarURLs.append(candidate.standardizedFileURL)
+            for candidate in candidates {
+                guard case .success(let validatedCandidate) = LeafspanPathSecurity.validateContainedURL(
+                    candidate,
+                    in: root,
+                    allowSymlinks: false,
+                    fileManager: fileManager
+                ) else {
+                    continue
+                }
+                if LeafspanCloudFileInspector.hasEvictedPlaceholder(at: validatedCandidate, fileManager: fileManager) {
+                    skippedCloudPlaceholderCount += 1
+                    continue
+                }
+                if fileManager.fileExists(atPath: validatedCandidate.path) {
+                    sidecarURLs.append(validatedCandidate)
+                }
             }
             enumerator.skipDescendants()
         }
@@ -294,7 +410,7 @@ public enum LeafspanAttachmentAuditor: Sendable {
     private static func makeReferenceScanContext(
         workspaceRoot: URL,
         rootPrefix: String,
-        attachmentURLs: [(url: URL, rel: String, size: UInt64)],
+        attachmentURLs: [(url: URL, rel: String, size: UInt64, isEvicted: Bool)],
         fileManager: FileManager
     ) -> ReferenceScanContext {
         let attachmentByPath: [String: String] = Dictionary(
@@ -317,10 +433,21 @@ public enum LeafspanAttachmentAuditor: Sendable {
         noteURLs: [URL],
         context: ReferenceScanContext,
         edges: inout [LeafspanAttachmentReferenceEdge],
-        referencedByAttachmentPath: inout [String: Set<String>]
+        referencedByAttachmentPath: inout [String: Set<String>],
+        skippedCloudCount: inout Int,
+        unreadableSourceCount: inout Int
     ) {
         for noteURL in noteURLs {
-            guard let content = try? String(contentsOf: noteURL, encoding: .utf8) else { continue }
+            if LeafspanCloudFileInspector.hasEvictedPlaceholder(at: noteURL, fileManager: context.fileManager) {
+                skippedCloudCount += 1
+                continue
+            }
+            guard let data = try? LeafspanCoordinatedFileIO.coordinatedRead(from: noteURL, fileManager: context.fileManager),
+                  case .success(let decoded) = LeafspanTextEncodingPolicy.decode(data) else {
+                unreadableSourceCount += 1
+                continue
+            }
+            let content = decoded.textNormalizedLF
             let sourceRel = relativePath(of: noteURL, rootPrefix: context.rootPrefix)
             let source = SourceLocation(
                 sourceRel: sourceRel,
@@ -348,10 +475,15 @@ public enum LeafspanAttachmentAuditor: Sendable {
         sidecarURLs: [URL],
         context: ReferenceScanContext,
         edges: inout [LeafspanAttachmentReferenceEdge],
-        referencedByAttachmentPath: inout [String: Set<String>]
+        referencedByAttachmentPath: inout [String: Set<String>],
+        skippedCloudCount: inout Int
     ) {
         for sidecarURL in sidecarURLs {
-            guard let data = try? Data(contentsOf: sidecarURL),
+            if LeafspanCloudFileInspector.hasEvictedPlaceholder(at: sidecarURL, fileManager: context.fileManager) {
+                skippedCloudCount += 1
+                continue
+            }
+            guard let data = try? LeafspanCoordinatedFileIO.coordinatedRead(from: sidecarURL, fileManager: context.fileManager),
                   let jsonObject = try? JSONSerialization.jsonObject(with: data) else { continue }
             let sourceRel = relativePath(of: sidecarURL, rootPrefix: context.rootPrefix)
             let source = SourceLocation(
@@ -373,8 +505,9 @@ public enum LeafspanAttachmentAuditor: Sendable {
     }
 
     private static func buildNodesAndOrphans(
-        attachmentURLs: [(url: URL, rel: String, size: UInt64)],
-        referencedByAttachmentPath: [String: Set<String>]
+        attachmentURLs: [(url: URL, rel: String, size: UInt64, isEvicted: Bool)],
+        referencedByAttachmentPath: [String: Set<String>],
+        suppressOrphans: Bool
     ) -> (nodes: [LeafspanAttachmentNodeSummary], orphaned: [LeafspanOrphanedAttachment]) {
         var nodes: [LeafspanAttachmentNodeSummary] = []
         var orphaned: [LeafspanOrphanedAttachment] = []
@@ -389,7 +522,7 @@ public enum LeafspanAttachmentAuditor: Sendable {
                     referencedBy: sources
                 )
             )
-            if sources.isEmpty {
+            if !suppressOrphans && !item.isEvicted && sources.isEmpty {
                 orphaned.append(
                     LeafspanOrphanedAttachment(url: item.url, relativePath: item.rel, byteSize: item.size)
                 )
