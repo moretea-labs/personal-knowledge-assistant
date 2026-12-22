@@ -12,13 +12,20 @@ public enum LeafspanMarkdownMathPreprocessor {
     public static func transformForPreview(_ markdown: String) -> String {
         guard markdown.contains("$") else { return markdown }
 
-        let lines = LeafspanPreviewCodeFence.splitLFStrippingCR(markdown)
+        let hasBOM = markdown.hasPrefix("\u{FEFF}")
+        let source = hasBOM ? String(markdown.dropFirst()) : markdown
+        let bomPrefix = hasBOM ? "\u{FEFF}" : ""
+        let lines = splitLinesNormalized(source)
         var output: [String] = []
         output.reserveCapacity(lines.count)
+        let bodyStartIndex = frontmatterBodyStartIndex(in: lines)
+        if bodyStartIndex > 0 {
+            output.append(contentsOf: lines[0..<bodyStartIndex])
+        }
         var activeFence: LeafspanPreviewCodeFence?
         var lastMathFenceLine: Int?
         var didScanMathFence = false
-        var i = 0
+        var i = bodyStartIndex
 
         while i < lines.count {
             let line = lines[i]
@@ -87,7 +94,32 @@ public enum LeafspanMarkdownMathPreprocessor {
             i += 1
         }
 
-        return output.joined(separator: "\n")
+        return bomPrefix + output.joined(separator: "\n")
+    }
+
+    private static func splitLinesNormalized(_ text: String) -> [String] {
+        if text.utf8.contains(0x0D) {
+            let normalized = text
+                .replacingOccurrences(of: "\r\n", with: "\n")
+                .replacingOccurrences(of: "\r", with: "\n")
+            return LeafspanPreviewCodeFence.splitLFStrippingCR(normalized)
+        }
+        return LeafspanPreviewCodeFence.splitLFStrippingCR(text)
+    }
+
+    private static func frontmatterBodyStartIndex(in lines: [String]) -> Int {
+        guard let first = lines.first,
+              first.trimmingCharacters(in: .whitespaces) == "---" else {
+            return 0
+        }
+        let limit = min(lines.count, 202)
+        for idx in 1..<limit {
+            let trimmed = lines[idx].trimmingCharacters(in: .whitespaces)
+            if trimmed == "---" || trimmed == "..." {
+                return idx + 1
+            }
+        }
+        return 0
     }
 
     private static func findNonFenceMathDelimiterLine(
@@ -123,11 +155,14 @@ public enum LeafspanMarkdownMathPreprocessor {
 
         while i < n {
             let ch = chars[i]
-            if ch == "\\" && i + 1 < n && (chars[i + 1] == "$" || chars[i + 1] == "`") {
-                result.append(ch)
-                result.append(chars[i + 1])
-                i += 2
-                continue
+            if ch == "\\" && i + 1 < n {
+                let next = chars[i + 1]
+                if next == "\\" || next == "$" || next == "`" {
+                    result.append(ch)
+                    result.append(next)
+                    i += 2
+                    continue
+                }
             }
             if ch == "`" {
                 let nextIndex = appendInlineCodeSpanOrRun(chars, from: i, to: &result)
@@ -202,6 +237,9 @@ public enum LeafspanMarkdownMathPreprocessor {
             if chars[j] == "`" { return nil }
             if chars[j] == "$" {
                 guard j > start + 1, !chars[j - 1].isWhitespace else { return nil }
+                if j + 1 < n && chars[j + 1].isASCII && chars[j + 1].isNumber {
+                    return nil
+                }
                 let expr = String(chars[(start + 1)..<j])
                 guard looksLikeMath(expr) else { return nil }
                 return (expr, j + 1)
@@ -221,6 +259,10 @@ public enum LeafspanMarkdownMathPreprocessor {
                 return false
             }
         }
+        // Reject prose/currency fragments ending in an open delimiter or separator.
+        if let last = trimmed.last, "(,[;:–—".contains(last) {
+            return false
+        }
         let hasMathCue = trimmed.contains("\\")
             || trimmed.contains("^")
             || trimmed.contains("_")
@@ -231,8 +273,16 @@ public enum LeafspanMarkdownMathPreprocessor {
             || trimmed.contains("/")
             || trimmed.contains("<")
             || trimmed.contains(">")
-            || trimmed.count <= 8
-        return hasMathCue
+        if trimmed.first?.isNumber == true {
+            if let last = trimmed.last, "-+/*=".contains(last) {
+                return false
+            }
+            if hasMathCue {
+                return true
+            }
+            return trimmed.count <= 8 && !trimmed.contains(where: { $0.isWhitespace })
+        }
+        return hasMathCue || trimmed.count <= 8
     }
 
     private static let latexCommandMap: [String: String] = [

@@ -182,4 +182,34 @@ final class MarkdownMathPreprocessorTests: XCTestCase {
         XCTAssertTrue(out.contains("inner ``$a`b$``"), "Unexpected output: \(out)")
         XCTAssertTrue(out.contains("before *a + b* and $100."), "Unexpected output: \(out)")
     }
+
+    func testIsolatesBOMFrontmatterAndCRLineEndings() {
+        let md = [
+            "\u{FEFF}---",
+            "title: Budget $100-$200",
+            "formula: $E = mc^2$",
+            "marker: $$",
+            "...",
+            "",
+            "Body $x^2$ and $100-$200",
+            "",
+            "$$",
+            "a^2 + b^2 = c^2",
+            "$$",
+        ].joined(separator: "\r")
+
+        let out = LeafspanMarkdownMathPreprocessor.transformForPreview(md)
+        XCTAssertTrue(out.hasPrefix("\u{FEFF}---\ntitle: Budget $100-$200\nformula: $E = mc^2$\nmarker: $$\n..."))
+        XCTAssertTrue(out.contains("Body *x²* and $100-$200"), "Unexpected output: \(out)")
+        XCTAssertTrue(out.contains("```leafspan-math\na^2 + b^2 = c^2\n```"))
+    }
+
+    func testPreservesCurrencyRangesPairsAndEscapedBackslashes() {
+        let line = "Ranges $100-$200, $100–$200, $50/$100, $50,$100, ($100) ($x$), ($5 each)$y$, and \\\\$z^2$ vs \\$w^2$ and $2x$."
+        let out = LeafspanMarkdownMathPreprocessor.transformInlineMath(in: line)
+        XCTAssertTrue(out.contains("Ranges $100-$200, $100–$200, $50/$100, $50,$100"), "Unexpected output: \(out)")
+        XCTAssertTrue(out.contains("($100) (*x*)"), "Unexpected output: \(out)")
+        XCTAssertTrue(out.contains("($5 each)*y*"), "Unexpected output: \(out)")
+        XCTAssertTrue(out.contains("\\\\*z²* vs \\$w^2$ and *2x*."), "Unexpected output: \(out)")
+    }
 }
