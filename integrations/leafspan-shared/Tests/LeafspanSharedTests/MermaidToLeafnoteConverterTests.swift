@@ -47,4 +47,106 @@ final class MermaidToLeafnoteConverterTests: XCTestCase {
         XCTAssertEqual(loaded.nodes.count, 2)
         XCTAssertEqual(loaded.connectors.count, 1)
     }
+
+    func testParsesStarterGuideBidirectionalEdgesWithoutCorruptingNodeTokens() {
+        let mermaid = """
+        flowchart LR
+            A[PDF Highlights] --> B[Markdown Study Notes]
+            B <--> C[Mind Map Projection]
+            B <--> D[Whiteboard Canvas]
+        """
+        let parsed = LeafspanMermaidToLeafnoteConverter.parseFlowchart(source: mermaid)
+        XCTAssertEqual(parsed.direction, .leftRight)
+        XCTAssertEqual(parsed.nodes.map(\.id), ["mermaid-A", "mermaid-B", "mermaid-C", "mermaid-D"])
+
+        let byID = Dictionary(uniqueKeysWithValues: parsed.nodes.map { ($0.id, $0) })
+        XCTAssertEqual(byID["mermaid-B"]?.title, "Markdown Study Notes")
+        XCTAssertEqual(byID["mermaid-C"]?.title, "Mind Map Projection")
+        XCTAssertEqual(byID["mermaid-D"]?.title, "Whiteboard Canvas")
+        XCTAssertEqual(parsed.connectors.count, 5)
+        XCTAssertTrue(parsed.connectors.contains { $0.fromNodeID == "mermaid-B" && $0.toNodeID == "mermaid-C" })
+        XCTAssertTrue(parsed.connectors.contains { $0.fromNodeID == "mermaid-C" && $0.toNodeID == "mermaid-B" })
+        XCTAssertTrue(parsed.connectors.contains { $0.fromNodeID == "mermaid-B" && $0.toNodeID == "mermaid-D" })
+        XCTAssertTrue(parsed.connectors.contains { $0.fromNodeID == "mermaid-D" && $0.toNodeID == "mermaid-B" })
+    }
+
+    func testParsesChainedEdgesMultiTargetsSemicolonsAndCRLF() {
+        let mermaid = [
+            "flowchart\tLR; A[\"Start;1\"] --> B[Step] -->|ok| C([Done])",
+            "B -.->|retry| D & E",
+            "C <-- sync --> D"
+        ].joined(separator: "\r\n")
+
+        let parsed = LeafspanMermaidToLeafnoteConverter.parseFlowchart(source: mermaid)
+        XCTAssertEqual(parsed.direction, .leftRight)
+        XCTAssertEqual(Set(parsed.nodes.map(\.id)), ["mermaid-A", "mermaid-B", "mermaid-C", "mermaid-D", "mermaid-E"])
+
+        let byID = Dictionary(uniqueKeysWithValues: parsed.nodes.map { ($0.id, $0) })
+        XCTAssertEqual(byID["mermaid-A"]?.title, "Start;1")
+        XCTAssertEqual(byID["mermaid-B"]?.title, "Step")
+        XCTAssertEqual(byID["mermaid-B"]?.shape, .rectangle)
+        XCTAssertEqual(byID["mermaid-C"]?.shape, .rounded)
+        XCTAssertGreaterThan(byID["mermaid-C"]?.x ?? 0, byID["mermaid-B"]?.x ?? 0)
+
+        XCTAssertTrue(parsed.connectors.contains {
+            $0.fromNodeID == "mermaid-A" && $0.toNodeID == "mermaid-B" && $0.style == .curved
+        })
+        XCTAssertTrue(parsed.connectors.contains {
+            $0.fromNodeID == "mermaid-B" && $0.toNodeID == "mermaid-C" && $0.label == "ok"
+        })
+        XCTAssertTrue(parsed.connectors.contains {
+            $0.fromNodeID == "mermaid-B" && $0.toNodeID == "mermaid-D" && $0.label == "retry" && $0.style == .dashed
+        })
+        XCTAssertTrue(parsed.connectors.contains {
+            $0.fromNodeID == "mermaid-B" && $0.toNodeID == "mermaid-E" && $0.label == "retry" && $0.style == .dashed
+        })
+    }
+
+    func testParsesParallelogramClassShorthandBreaksInlineLabelsAndCycles() {
+        let mermaid = """
+        flowchart TD
+            direction LR
+            A[/"Input<br/>Stream"/]:::primary -. async .-> B[\\Output\\]
+            B == done ==> C[[Subprocess]]
+            linkStyle 0 stroke:#ff3
+            click A "https://example.com"
+            X --> Y
+            Y --> X
+        """
+        let parsed = LeafspanMermaidToLeafnoteConverter.parseFlowchart(source: mermaid)
+        let byID = Dictionary(uniqueKeysWithValues: parsed.nodes.map { ($0.id, $0) })
+
+        XCTAssertEqual(byID["mermaid-A"]?.shape, .parallelogram)
+        XCTAssertEqual(byID["mermaid-A"]?.title, "Input\nStream")
+        XCTAssertEqual(byID["mermaid-B"]?.shape, .parallelogram)
+        XCTAssertEqual(byID["mermaid-B"]?.title, "Output")
+        XCTAssertEqual(byID["mermaid-C"]?.shape, .subprocess)
+        XCTAssertNil(byID["mermaid-linkStyle"])
+        XCTAssertNil(byID["mermaid-click"])
+
+        XCTAssertTrue(parsed.connectors.contains {
+            $0.fromNodeID == "mermaid-A" && $0.toNodeID == "mermaid-B" && $0.label == "async" && $0.style == .dashed
+        })
+        XCTAssertTrue(parsed.connectors.contains {
+            $0.fromNodeID == "mermaid-B" && $0.toNodeID == "mermaid-C" && $0.label == "done"
+        })
+        // Disconnected cycle nodes X -> Y -> X must be assigned distinct layers rather than overlapping.
+        XCTAssertNotEqual(byID["mermaid-X"]?.y, byID["mermaid-Y"]?.y)
+    }
+
+    func testCreateLeafnotePackageSanitizesUnsafeBaseTitle() async throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("leafspan-mermaid-sanitize-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let created = try await LeafspanMermaidToLeafnoteConverter.createLeafnotePackage(
+            fromMermaid: "flowchart TD\nA --> B",
+            baseTitle: "..",
+            in: dir,
+            chinese: false
+        )
+        XCTAssertEqual(created.lastPathComponent, "Flowchart Canvas.leafnote")
+        XCTAssertEqual(created.deletingLastPathComponent().standardizedFileURL, dir.standardizedFileURL)
+    }
 }
