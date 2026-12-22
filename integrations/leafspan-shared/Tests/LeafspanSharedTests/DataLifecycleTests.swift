@@ -911,6 +911,89 @@ final class DataLifecycleTests: XCTestCase {
         XCTAssertEqual(scanned.map(\.name), ["note"])
     }
 
+    func testDL13SymlinkAliasMismatchDotDotTraversalAndDotRelativePaths() throws {
+        let fm = FileManager.default
+        let base = fm.temporaryDirectory.appendingPathComponent("leafspan-dl13-sec-edge-\(UUID().uuidString)", isDirectory: true)
+        let ws = base.appendingPathComponent("ws", isDirectory: true)
+        let sub = ws.appendingPathComponent("sub", isDirectory: true)
+        let outside = base.appendingPathComponent("outside", isDirectory: true)
+        try fm.createDirectory(at: sub, withIntermediateDirectories: true)
+        try fm.createDirectory(at: outside, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: base) }
+
+        let note = ws.appendingPathComponent("note.md")
+        try "# Note".write(to: note, atomically: true, encoding: .utf8)
+        let subNote = sub.appendingPathComponent("child.md")
+        try "# Child".write(to: subNote, atomically: true, encoding: .utf8)
+
+        let internalLink = ws.appendingPathComponent("internal-link.md")
+        try fm.createSymbolicLink(at: internalLink, withDestinationURL: note)
+
+        let canonicalWS = ws.standardizedFileURL.resolvingSymlinksInPath()
+        let canonicalInternalLink = canonicalWS.appendingPathComponent("internal-link.md")
+        let canonicalNote = canonicalWS.appendingPathComponent("note.md")
+
+        // Mismatched root/candidate OS symlink aliases (/var vs /private/var) must still reject internal symlinks
+        if case .failure(.symlinkDetected) = LeafspanPathSecurity.validateContainedURL(internalLink, in: canonicalWS, allowSymlinks: false) {
+            // expected
+        } else {
+            XCTFail("Expected internal symlink via non-canonical path to be rejected against canonical root")
+        }
+
+        if case .failure(.symlinkDetected) = LeafspanPathSecurity.validateContainedURL(canonicalInternalLink, in: ws, allowSymlinks: false) {
+            // expected
+        } else {
+            XCTFail("Expected internal symlink via canonical path to be rejected against non-canonical root")
+        }
+
+        // Genuine non-symlink files succeed across alias differences
+        XCTAssertEqual(
+            try LeafspanPathSecurity.validateContainedURL(canonicalNote, in: ws, allowSymlinks: false).get(),
+            canonicalNote
+        )
+
+        // Symlinked directory followed by '..' must be caught before '..' collapses it away
+        let linkedDir = ws.appendingPathComponent("linked-dir")
+        try fm.createSymbolicLink(at: linkedDir, withDestinationURL: sub)
+        let dotDotViaSymlink = URL(fileURLWithPath: ws.path + "/linked-dir/../note.md")
+        if case .failure(.symlinkDetected) = LeafspanPathSecurity.validateContainedURL(dotDotViaSymlink, in: ws, allowSymlinks: false) {
+            // expected
+        } else {
+            XCTFail("Expected '..' traversal through symlinked directory to be rejected")
+        }
+
+        // Real directory followed by '..' inside workspace remains valid
+        let dotDotViaRealDir = URL(fileURLWithPath: ws.path + "/sub/../note.md")
+        XCTAssertEqual(
+            try LeafspanPathSecurity.validateContainedURL(dotDotViaRealDir, in: ws, allowSymlinks: false).get(),
+            canonicalNote
+        )
+
+        // External symlink pointing directly into a workspace subdirectory must be rejected
+        let externalShortcut = outside.appendingPathComponent("shortcut")
+        try fm.createSymbolicLink(at: externalShortcut, withDestinationURL: sub)
+        let viaShortcut = externalShortcut.appendingPathComponent("child.md")
+        if case .failure = LeafspanPathSecurity.validateContainedURL(viaShortcut, in: ws, allowSymlinks: false) {
+            // expected
+        } else {
+            XCTFail("Expected external symlink into workspace subdirectory to be rejected")
+        }
+
+        // '.' relative paths targeting workspace/directory root must be rejected
+        XCTAssertEqual(
+            LeafspanPathSecurity.validateRelativePath(".", in: ws),
+            .failure(.escapesWorkspaceRoot(candidate: ".", root: ws.path))
+        )
+        XCTAssertEqual(
+            LeafspanPathSecurity.validateRelativePath("./.", in: ws),
+            .failure(.escapesWorkspaceRoot(candidate: "./.", root: ws.path))
+        )
+        XCTAssertEqual(
+            LeafspanPathSecurity.validateRelativePath("sub/.", in: ws),
+            .failure(.escapesWorkspaceRoot(candidate: "sub/.", root: ws.path))
+        )
+    }
+
     func testDL13WorkspaceUnlinkCleanupPreservesCanonicalDocuments() throws {
         let fm = FileManager.default
         let base = fm.temporaryDirectory.appendingPathComponent("leafspan-dl13-unlink-\(UUID().uuidString)", isDirectory: true)
@@ -1028,6 +1111,97 @@ final class DataLifecycleTests: XCTestCase {
             LeafspanCompatibilityMatrix.evaluate(dataVersion: 99, minSupportedVersion: 1, currentVersion: 1),
             .incompatibleTooNew(dataVersion: 99, maxSupportedVersion: 1)
         )
+
+        // Unsafe '.' metadata key is rejected during backup export
+        XCTAssertThrowsError(
+            try LeafspanPortableExportManager.exportBackup(
+                from: ws,
+                to: base.appendingPathComponent("bad-export", isDirectory: true),
+                appVersion: "1.0.0",
+                coreSchemaVersion: 4,
+                extraUserMetadata: [".": Data("bad".utf8)]
+            )
+        )
+    }
+
+    func testDL13BackupRestoreRejectsDuplicateEntriesByteCountMismatchAndDirectoryEntries() throws {
+        let fm = FileManager.default
+        let base = fm.temporaryDirectory.appendingPathComponent("leafspan-dl13-backup-guard-\(UUID().uuidString)", isDirectory: true)
+        let ws = base.appendingPathComponent("ws", isDirectory: true)
+        let backupDir = base.appendingPathComponent("backup", isDirectory: true)
+        let restoreWS = base.appendingPathComponent("restored", isDirectory: true)
+        try fm.createDirectory(at: ws, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: base) }
+
+        let noteURL = ws.appendingPathComponent("Alpha.md")
+        try "# Alpha".write(to: noteURL, atomically: true, encoding: .utf8)
+
+        let exportResult = try LeafspanPortableExportManager.exportBackup(
+            from: ws,
+            to: backupDir,
+            appVersion: "1.0.0",
+            coreSchemaVersion: 4
+        )
+
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        encoder.dateEncodingStrategy = .iso8601
+
+        // 1. Duplicate relativePath in manifest must fail with invalidManifest
+        let firstEntry = try XCTUnwrap(exportResult.manifest.entries.first)
+        let dupManifest = LeafspanUserDataBackupManifest(
+            formatVersion: exportResult.manifest.formatVersion,
+            appVersion: exportResult.manifest.appVersion,
+            coreSchemaVersion: exportResult.manifest.coreSchemaVersion,
+            createdAt: exportResult.manifest.createdAt,
+            workspaceFingerprint: exportResult.manifest.workspaceFingerprint,
+            entries: [firstEntry, firstEntry]
+        )
+        try encoder.encode(dupManifest).write(to: exportResult.manifestURL, options: [.atomic])
+        XCTAssertThrowsError(try LeafspanPortableExportManager.restoreBackup(from: backupDir, to: restoreWS)) { error in
+            XCTAssertEqual(error as? LeafspanBackupError, .invalidManifest)
+        }
+
+        // 2. Mismatched byteCount (even if sha256 matches) must fail with checksumMismatch
+        let badCountEntry = LeafspanBackupManifestEntry(
+            relativePath: firstEntry.relativePath,
+            sha256: firstEntry.sha256,
+            byteCount: firstEntry.byteCount + 1,
+            category: firstEntry.category
+        )
+        let badCountManifest = LeafspanUserDataBackupManifest(
+            formatVersion: exportResult.manifest.formatVersion,
+            appVersion: exportResult.manifest.appVersion,
+            coreSchemaVersion: exportResult.manifest.coreSchemaVersion,
+            createdAt: exportResult.manifest.createdAt,
+            workspaceFingerprint: exportResult.manifest.workspaceFingerprint,
+            entries: [badCountEntry]
+        )
+        try encoder.encode(badCountManifest).write(to: exportResult.manifestURL, options: [.atomic])
+        XCTAssertThrowsError(try LeafspanPortableExportManager.restoreBackup(from: backupDir, to: restoreWS)) { error in
+            XCTAssertEqual(error as? LeafspanBackupError, .checksumMismatch(relativePath: firstEntry.relativePath))
+        }
+
+        // 3. Manifest entry targeting a directory in payload must fail with missingPayloadFile
+        try fm.createDirectory(at: backupDir.appendingPathComponent("payload/dir-entry", isDirectory: true), withIntermediateDirectories: true)
+        let dirEntry = LeafspanBackupManifestEntry(
+            relativePath: "dir-entry",
+            sha256: firstEntry.sha256,
+            byteCount: 0,
+            category: .attachment
+        )
+        let dirManifest = LeafspanUserDataBackupManifest(
+            formatVersion: exportResult.manifest.formatVersion,
+            appVersion: exportResult.manifest.appVersion,
+            coreSchemaVersion: exportResult.manifest.coreSchemaVersion,
+            createdAt: exportResult.manifest.createdAt,
+            workspaceFingerprint: exportResult.manifest.workspaceFingerprint,
+            entries: [dirEntry]
+        )
+        try encoder.encode(dirManifest).write(to: exportResult.manifestURL, options: [.atomic])
+        XCTAssertThrowsError(try LeafspanPortableExportManager.restoreBackup(from: backupDir, to: restoreWS)) { error in
+            XCTAssertEqual(error as? LeafspanBackupError, .missingPayloadFile(relativePath: "dir-entry"))
+        }
     }
 
     func testDL13EncodingLineEndingsAndIgnoreRules() throws {

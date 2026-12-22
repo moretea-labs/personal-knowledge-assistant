@@ -114,37 +114,103 @@ public enum LeafspanPathSecurity: Sendable {
         }
 
         if !allowSymlinks {
-            let stdRootPath = workspaceRoot.standardizedFileURL.path
-            let stdCandidatePath = candidate.standardizedFileURL.path
-            let rel: String
-            if stdCandidatePath == stdRootPath {
-                rel = ""
-            } else {
-                let stdPrefix = stdRootPath.hasSuffix("/") ? stdRootPath : stdRootPath + "/"
-                if stdCandidatePath.hasPrefix(stdPrefix) {
-                    rel = String(stdCandidatePath.dropFirst(stdPrefix.count))
-                } else {
-                    let canPrefix = rootPrefix
-                    if canonicalCandidate.path.hasPrefix(canPrefix) {
-                        rel = String(canonicalCandidate.path.dropFirst(canPrefix.count))
-                    } else {
-                        rel = ""
-                    }
-                }
-            }
+            let stdRoot = workspaceRoot.standardizedFileURL
+            let stdPrefix = stdRoot.path == "/" ? "/" : (stdRoot.path.hasSuffix("/") ? stdRoot.path : stdRoot.path + "/")
+            let rawSegments = rawPath.split(separator: "/", omittingEmptySubsequences: true).map(String.init)
+            let hasDotDot = rawSegments.contains("..")
 
-            if !rel.isEmpty {
-                var probe = canonicalRoot
-                for component in rel.split(separator: "/").map(String.init) where !component.isEmpty && component != "." {
-                    probe.appendPathComponent(component)
-                    if isSymbolicLink(at: probe, fileManager: fileManager) {
-                        return .failure(.symlinkDetected(probe.path))
-                    }
+            if !hasDotDot, rawPath == canonicalRoot.path || rawPath.hasPrefix(rootPrefix) {
+                let rel = rawPath == canonicalRoot.path ? "" : String(rawPath.dropFirst(rootPrefix.count))
+                if let symlinkPath = firstSymbolicLink(under: canonicalRoot, relativePath: rel, fileManager: fileManager) {
+                    return .failure(.symlinkDetected(symlinkPath))
+                }
+            } else if !hasDotDot, rawPath == stdRoot.path || rawPath.hasPrefix(stdPrefix) {
+                let rel = rawPath == stdRoot.path ? "" : String(rawPath.dropFirst(stdPrefix.count))
+                if let symlinkPath = firstSymbolicLink(under: canonicalRoot, relativePath: rel, fileManager: fileManager) {
+                    return .failure(.symlinkDetected(symlinkPath))
+                }
+            } else {
+                switch validateUnanchoredPath(
+                    rawSegments: rawSegments,
+                    canonicalRoot: canonicalRoot,
+                    canonicalCandidatePath: canonicalCandidate.path,
+                    fileManager: fileManager
+                ) {
+                case .success:
+                    break
+                case .failure(let error):
+                    return .failure(error)
                 }
             }
         }
 
         return .success(canonicalCandidate)
+    }
+
+    private static func firstSymbolicLink(
+        under canonicalRoot: URL,
+        relativePath: String,
+        fileManager: FileManager
+    ) -> String? {
+        guard !relativePath.isEmpty else { return nil }
+        var probe = canonicalRoot
+        for component in relativePath.split(separator: "/").map(String.init) where !component.isEmpty && component != "." {
+            probe.appendPathComponent(component)
+            if isSymbolicLink(at: probe, fileManager: fileManager) {
+                return probe.path
+            }
+        }
+        return nil
+    }
+
+    private static func validateUnanchoredPath(
+        rawSegments: [String],
+        canonicalRoot: URL,
+        canonicalCandidatePath: String,
+        fileManager: FileManager
+    ) -> Result<Void, LeafspanPathSecurityError> {
+        var enteredRoot = canonicalRoot.path == "/"
+        var prefixURL = URL(fileURLWithPath: "/", isDirectory: true)
+        var probe = canonicalRoot
+        var depthInsideRoot = 0
+
+        for seg in rawSegments where seg != "." {
+            if !enteredRoot {
+                if seg == ".." {
+                    if prefixURL.path != "/" {
+                        prefixURL.deleteLastPathComponent()
+                    }
+                } else {
+                    prefixURL.appendPathComponent(seg)
+                }
+                if prefixURL.standardizedFileURL.resolvingSymlinksInPath().path == canonicalRoot.path {
+                    enteredRoot = true
+                    probe = canonicalRoot
+                    depthInsideRoot = 0
+                }
+                continue
+            }
+
+            if seg == ".." {
+                guard depthInsideRoot > 0 else {
+                    return .failure(.escapesWorkspaceRoot(candidate: canonicalCandidatePath, root: canonicalRoot.path))
+                }
+                probe.deleteLastPathComponent()
+                depthInsideRoot -= 1
+                continue
+            }
+
+            probe.appendPathComponent(seg)
+            depthInsideRoot += 1
+            if isSymbolicLink(at: probe, fileManager: fileManager) {
+                return .failure(.symlinkDetected(probe.path))
+            }
+        }
+
+        guard enteredRoot else {
+            return .failure(.symlinkDetected(canonicalCandidatePath))
+        }
+        return .success(())
     }
 
     public static func validateRelativePath(
@@ -163,13 +229,13 @@ public enum LeafspanPathSecurity: Sendable {
         let normalized = trimmed.replacingOccurrences(of: "\\", with: "/")
         let segments = normalized.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
         for seg in segments {
-            if seg == ".." || seg.isEmpty {
+            if seg == ".." || seg == "." || seg.isEmpty {
                 return .failure(.escapesWorkspaceRoot(candidate: relativePath, root: workspaceRoot.path))
             }
         }
 
         var candidate = workspaceRoot.standardizedFileURL
-        for seg in segments where seg != "." {
+        for seg in segments {
             candidate.appendPathComponent(seg)
         }
         return validateContainedURL(candidate, in: workspaceRoot, allowSymlinks: allowSymlinks, fileManager: fileManager)
@@ -624,7 +690,11 @@ public enum LeafspanPortableExportManager: Sendable {
         var skippedCount = 0
         var conflictURLs: [URL] = []
 
+        var seenRelativePaths: Set<String> = []
         for entry in manifest.entries {
+            guard seenRelativePaths.insert(entry.relativePath).inserted else {
+                throw LeafspanBackupError.invalidManifest
+            }
             let sourceValidation = LeafspanPathSecurity.validateRelativePath(
                 entry.relativePath,
                 in: payloadDir,
@@ -641,17 +711,24 @@ public enum LeafspanPortableExportManager: Sendable {
                   case .success(let destURL) = destValidation else {
                 throw LeafspanBackupError.unsafePath(entry.relativePath)
             }
-            guard fileManager.fileExists(atPath: sourceURL.path) else {
+            var isSourceDirectory: ObjCBool = false
+            guard fileManager.fileExists(atPath: sourceURL.path, isDirectory: &isSourceDirectory),
+                  !isSourceDirectory.boolValue else {
                 throw LeafspanBackupError.missingPayloadFile(relativePath: entry.relativePath)
             }
             let data = try Data(contentsOf: sourceURL)
-            guard LeafspanSafeFileWriter.sha256Hex(data) == entry.sha256 else {
+            guard UInt64(data.count) == entry.byteCount,
+                  LeafspanSafeFileWriter.sha256Hex(data) == entry.sha256 else {
                 throw LeafspanBackupError.checksumMismatch(relativePath: entry.relativePath)
             }
 
             try fileManager.createDirectory(at: destURL.deletingLastPathComponent(), withIntermediateDirectories: true)
 
-            if fileManager.fileExists(atPath: destURL.path) {
+            var isDestDirectory: ObjCBool = false
+            if fileManager.fileExists(atPath: destURL.path, isDirectory: &isDestDirectory) {
+                if isDestDirectory.boolValue {
+                    throw LeafspanBackupError.unsafePath(entry.relativePath)
+                }
                 let existingData = try? Data(contentsOf: destURL)
                 if existingData == data {
                     restoredCount += 1
