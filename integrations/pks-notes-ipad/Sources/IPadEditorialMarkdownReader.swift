@@ -37,9 +37,9 @@ struct IPadEditorialMarkdownReader: View {
         let hasVisibleContent: Bool
 
         static func build(from markdown: String) -> PreparedContent {
+            let split = LeafspanLiveFrontmatterSummary.split(in: markdown)
+            let bodyMarkdown = split.body
             let run: () -> PreparedContent = {
-                let split = LeafspanLiveFrontmatterSummary.split(in: markdown)
-                let bodyMarkdown = split.body
                 let preprocessed = LeafspanMarkdownMathPreprocessor.transformForPreview(bodyMarkdown)
                 let segments = LeafspanMarkdownRichBlockParser.segments(in: preprocessed)
                 var items: [FlatItem] = []
