@@ -101,9 +101,16 @@ public enum LeafspanTemplateKit {
             return []
         }
 
+        let ignoreRules = LeafspanIgnoreRules.load(
+            fromWorkspaceRoot: URL(fileURLWithPath: canonicalRootPath, isDirectory: true),
+            fileManager: fileManager
+        )
+        let rootPrefix = rootPath.hasSuffix("/") ? rootPath : rootPath + "/"
+        let canonicalRootPrefix = canonicalRootPath.hasSuffix("/") ? canonicalRootPath : canonicalRootPath + "/"
+
         guard let enumerator = fileManager.enumerator(
             at: folder,
-            includingPropertiesForKeys: [.isRegularFileKey, .isDirectoryKey],
+            includingPropertiesForKeys: [.isRegularFileKey, .isDirectoryKey, .isSymbolicLinkKey],
             options: [.skipsHiddenFiles, .skipsPackageDescendants]
         ) else {
             return []
@@ -116,9 +123,31 @@ public enum LeafspanTemplateKit {
 
         for case let candidate as URL in enumerator {
             guard discovered.count < maxTemplates else { break }
+            let values = try? candidate.resourceValues(forKeys: [.isRegularFileKey, .isDirectoryKey, .isSymbolicLinkKey])
+            let isDir = values?.isDirectory == true
+            if values?.isSymbolicLink == true {
+                if isDir { enumerator.skipDescendants() }
+                continue
+            }
+
+            let standardized = candidate.standardizedFileURL
+            let workspaceRelativePath: String
+            if standardized.path.hasPrefix(rootPrefix) {
+                workspaceRelativePath = String(standardized.path.dropFirst(rootPrefix.count))
+            } else if standardized.path.hasPrefix(canonicalRootPrefix) {
+                workspaceRelativePath = String(standardized.path.dropFirst(canonicalRootPrefix.count))
+            } else {
+                workspaceRelativePath = standardized.lastPathComponent
+            }
+
+            if ignoreRules.isIgnored(relativePath: workspaceRelativePath, isDirectory: isDir) {
+                if isDir { enumerator.skipDescendants() }
+                continue
+            }
+
+            guard !isDir, values?.isRegularFile == true else { continue }
             let ext = candidate.pathExtension.lowercased()
             guard ext == "md" || ext == "markdown" else { continue }
-            let standardized = candidate.standardizedFileURL
             guard let stamp = LeafspanSearchFileAccess.fileStampIfContained(
                 standardized,
                 inRootPath: rootPath,
@@ -127,7 +156,7 @@ public enum LeafspanTemplateKit {
                 continue
             }
             guard stamp.size <= Int64(maxTemplateBytes),
-                  !LeafspanSearchFileAccess.isDataless(standardized) else {
+                  !LeafspanCloudFileInspector.hasEvictedPlaceholder(at: standardized, fileManager: fileManager) else {
                 continue
             }
             let relative: String
@@ -234,8 +263,25 @@ public enum LeafspanTemplateKit {
         let rootPath = workspaceRoot.standardizedFileURL.path
         let canonicalRootPath = workspaceRoot.resolvingSymlinksInPath().standardizedFileURL.path
 
+        let templateStandardized = template.url.standardizedFileURL
+        if !fileManager.fileExists(atPath: templateStandardized.path),
+           !isSymbolicLink(at: templateStandardized, fileManager: fileManager),
+           LeafspanCloudFileInspector.hasEvictedPlaceholder(at: templateStandardized, fileManager: fileManager) {
+            let parentDir = templateStandardized.deletingLastPathComponent()
+            let parentIsRoot = parentDir.path == rootPath || parentDir.path == canonicalRootPath
+            if !parentIsRoot,
+               LeafspanSearchFileAccess.fileStampIfContained(
+                parentDir,
+                inRootPath: rootPath,
+                canonicalRootPath: canonicalRootPath
+               ) == nil {
+                throw LeafspanTemplateError.outsideWorkspace
+            }
+            throw LeafspanTemplateError.unreadableTemplate
+        }
+
         guard LeafspanSearchFileAccess.fileStampIfContained(
-            template.url,
+            templateStandardized,
             inRootPath: rootPath,
             canonicalRootPath: canonicalRootPath
         ) != nil else {
@@ -254,8 +300,9 @@ public enum LeafspanTemplateKit {
             }
         }
 
-        guard let data = try? Data(contentsOf: template.url),
-              let rawContent = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .utf16) else {
+        guard !LeafspanCloudFileInspector.hasEvictedPlaceholder(at: template.url, fileManager: fileManager),
+              let data = try? LeafspanCoordinatedFileIO.coordinatedRead(from: template.url, fileManager: fileManager),
+              case .success(let decoded) = LeafspanTextEncodingPolicy.decode(data) else {
             throw LeafspanTemplateError.unreadableTemplate
         }
 
@@ -267,13 +314,14 @@ public enum LeafspanTemplateKit {
             locale: locale,
             extraVariables: extraVariables
         )
-        let rendered = render(templateContent: rawContent, context: context)
+        let rendered = render(templateContent: decoded.textNormalizedLF, context: context)
+        let finalContent = LeafspanLineEnding.apply(decoded.originalLineEnding, to: rendered)
         let destination = uniqueMarkdownURL(stem: cleanedTitle, in: targetStandardized, fileManager: fileManager)
 
-        guard let outputData = rendered.data(using: .utf8) else {
+        guard let outputData = finalContent.data(using: .utf8) else {
             throw LeafspanTemplateError.invalidDestination
         }
-        try outputData.write(to: destination, options: .atomic)
+        try LeafspanCoordinatedFileIO.coordinatedWrite(outputData, to: destination, fileManager: fileManager)
         return destination
     }
 
@@ -284,8 +332,23 @@ public enum LeafspanTemplateKit {
         preferChinese: Bool = Locale.preferredLanguages.first?.lowercased().hasPrefix("zh") == true,
         fileManager: FileManager = .default
     ) throws -> [URL] {
+        let rootPath = workspaceRoot.standardizedFileURL.path
+        let canonicalRootPath = workspaceRoot.resolvingSymlinksInPath().standardizedFileURL.path
         let folder = templatesDirectory(in: workspaceRoot, fileManager: fileManager)
-        try fileManager.createDirectory(at: folder, withIntermediateDirectories: true)
+        var isDir: ObjCBool = false
+        let exists = fileManager.fileExists(atPath: folder.path, isDirectory: &isDir)
+        if exists || isSymbolicLink(at: folder, fileManager: fileManager) {
+            guard exists, isDir.boolValue,
+                  LeafspanSearchFileAccess.fileStampIfContained(
+                    folder,
+                    inRootPath: rootPath,
+                    canonicalRootPath: canonicalRootPath
+                  ) != nil else {
+                throw LeafspanTemplateError.outsideWorkspace
+            }
+        } else {
+            try fileManager.createDirectory(at: folder, withIntermediateDirectories: true)
+        }
 
         let templates: [(filename: String, content: String)] = preferChinese
             ? [
@@ -428,8 +491,15 @@ public enum LeafspanTemplateKit {
         var created: [URL] = []
         for item in templates {
             let fileURL = folder.appendingPathComponent(item.filename)
-            if !fileManager.fileExists(atPath: fileURL.path) {
-                try item.content.write(to: fileURL, atomically: true, encoding: .utf8)
+            let placeholderURL = LeafspanCloudFileInspector.hiddenICloudPlaceholderURL(for: fileURL)
+            if !fileManager.fileExists(atPath: fileURL.path),
+               !isSymbolicLink(at: fileURL, fileManager: fileManager),
+               !fileManager.fileExists(atPath: placeholderURL.path) {
+                try LeafspanCoordinatedFileIO.coordinatedWrite(
+                    Data(item.content.utf8),
+                    to: fileURL,
+                    fileManager: fileManager
+                )
                 created.append(fileURL)
             }
         }
@@ -437,6 +507,19 @@ public enum LeafspanTemplateKit {
     }
 
     // MARK: - Helpers
+
+    private static func isSymbolicLink(at url: URL, fileManager: FileManager) -> Bool {
+        if let values = try? url.resourceValues(forKeys: [.isSymbolicLinkKey]),
+           values.isSymbolicLink == true {
+            return true
+        }
+        if let attrs = try? fileManager.attributesOfItem(atPath: url.path),
+           let type = attrs[.type] as? FileAttributeType,
+           type == .typeSymbolicLink {
+            return true
+        }
+        return false
+    }
 
     private static func sanitizeFilenameStem(_ raw: String) -> String {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -449,7 +532,9 @@ public enum LeafspanTemplateKit {
     private static func uniqueMarkdownURL(stem: String, in directory: URL, fileManager: FileManager) -> URL {
         var candidate = directory.appendingPathComponent("\(stem).md")
         var suffix = 2
-        while fileManager.fileExists(atPath: candidate.path) {
+        while fileManager.fileExists(atPath: candidate.path)
+            || isSymbolicLink(at: candidate, fileManager: fileManager)
+            || fileManager.fileExists(atPath: LeafspanCloudFileInspector.hiddenICloudPlaceholderURL(for: candidate).path) {
             candidate = directory.appendingPathComponent("\(stem) \(suffix).md")
             suffix += 1
         }

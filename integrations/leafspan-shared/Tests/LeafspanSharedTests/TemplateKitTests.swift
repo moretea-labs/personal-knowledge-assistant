@@ -120,4 +120,111 @@ final class TemplateKitTests: XCTestCase {
         XCTAssertTrue(fm.fileExists(atPath: rootNote.path))
         XCTAssertTrue(fm.fileExists(atPath: subNote.path))
     }
+
+    func testCreateNoteStripsUTF8BOMDecodesUTF16PreservesCRLFAndRejectsBinaryOrEvictedTemplates() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("LeafspanTplEncoding-\(UUID().uuidString)", isDirectory: true)
+        let templatesDir = root.appendingPathComponent("Templates", isDirectory: true)
+        try fm.createDirectory(at: templatesDir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+
+        // 1. UTF-8 with BOM + CRLF frontmatter template
+        let bomCRLF = "---\r\ntitle: \"{{title}}\"\r\n---\r\n# {{title}}\r\n"
+        var bomData = Data([0xEF, 0xBB, 0xBF])
+        bomData.append(Data(bomCRLF.utf8))
+        let bomURL = templatesDir.appendingPathComponent("BOM.md")
+        try bomData.write(to: bomURL)
+
+        let bomTemplate = LeafspanNoteTemplate(url: bomURL, relativePath: "BOM.md")
+        let bomNote = try LeafspanTemplateKit.createNote(from: bomTemplate, in: root, workspaceRoot: root, title: "Clean Frontmatter")
+        let bomNoteData = try Data(contentsOf: bomNote)
+        XCTAssertFalse(bomNoteData.starts(with: [0xEF, 0xBB, 0xBF]))
+        let bomNoteText = try XCTUnwrap(String(data: bomNoteData, encoding: .utf8))
+        XCTAssertTrue(bomNoteText.hasPrefix("---\r\ntitle: \"Clean Frontmatter\"\r\n---"))
+
+        // 2. UTF-16LE template
+        let utf16URL = templatesDir.appendingPathComponent("UTF16.md")
+        var utf16Data = Data([0xFF, 0xFE])
+        utf16Data.append(try XCTUnwrap("# {{title}}\nBody".data(using: .utf16LittleEndian)))
+        try utf16Data.write(to: utf16URL)
+        let utf16Template = LeafspanNoteTemplate(url: utf16URL, relativePath: "UTF16.md")
+        let utf16Note = try LeafspanTemplateKit.createNote(from: utf16Template, in: root, workspaceRoot: root, title: "Unicode Note")
+        XCTAssertEqual(try String(contentsOf: utf16Note, encoding: .utf8), "# Unicode Note\nBody")
+
+        // 3. Binary template is rejected
+        let binaryURL = templatesDir.appendingPathComponent("Corrupt.md")
+        try Data([0x89, 0x50, 0x4E, 0x47, 0x00, 0x01]).write(to: binaryURL)
+        let binaryTemplate = LeafspanNoteTemplate(url: binaryURL, relativePath: "Corrupt.md")
+        XCTAssertThrowsError(try LeafspanTemplateKit.createNote(from: binaryTemplate, in: root, workspaceRoot: root, title: "Bad")) { error in
+            XCTAssertEqual(error as? LeafspanTemplateError, .unreadableTemplate)
+        }
+
+        // 4. Evicted .icloud placeholder at template path is rejected
+        let evictedURL = templatesDir.appendingPathComponent("Evicted.md")
+        let hiddenPlaceholder = templatesDir.appendingPathComponent(".Evicted.md.icloud")
+        try Data("placeholder".utf8).write(to: hiddenPlaceholder)
+        let evictedTemplate = LeafspanNoteTemplate(url: evictedURL, relativePath: "Evicted.md")
+        XCTAssertThrowsError(try LeafspanTemplateKit.createNote(from: evictedTemplate, in: root, workspaceRoot: root, title: "Evicted")) { error in
+            XCTAssertEqual(error as? LeafspanTemplateError, .unreadableTemplate)
+        }
+    }
+
+    func testSeedStarterTemplatesRejectsSymlinkDirectoryAndSkipsPlaceholdersAndSymlinks() throws {
+        let fm = FileManager.default
+        let base = fm.temporaryDirectory.appendingPathComponent("LeafspanTplSeedSec-\(UUID().uuidString)", isDirectory: true)
+        let root = base.appendingPathComponent("Vault", isDirectory: true)
+        let outside = base.appendingPathComponent("Outside", isDirectory: true)
+        try fm.createDirectory(at: root, withIntermediateDirectories: true)
+        try fm.createDirectory(at: outside, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: base) }
+
+        let templatesLink = root.appendingPathComponent("Templates", isDirectory: true)
+        try fm.createSymbolicLink(at: templatesLink, withDestinationURL: outside)
+        XCTAssertThrowsError(try LeafspanTemplateKit.seedStarterTemplates(in: root, preferChinese: false)) { error in
+            XCTAssertEqual(error as? LeafspanTemplateError, .outsideWorkspace)
+        }
+        XCTAssertEqual(try fm.contentsOfDirectory(atPath: outside.path), [])
+
+        try fm.removeItem(at: templatesLink)
+        try fm.createDirectory(at: templatesLink, withIntermediateDirectories: true)
+
+        // Pre-seed a broken symlink and an evicted .icloud placeholder for existing template names;
+        // seeding must not overwrite them and must avoid colliding on createNote.
+        let placeholder = templatesLink.appendingPathComponent(".Daily Note.md.icloud")
+        try Data("evicted".utf8).write(to: placeholder)
+        let brokenLink = templatesLink.appendingPathComponent("Meeting Notes.md")
+        try fm.createSymbolicLink(at: brokenLink, withDestinationURL: outside.appendingPathComponent("NonExistent.md"))
+
+        let seeded = try LeafspanTemplateKit.seedStarterTemplates(in: root, preferChinese: false)
+        XCTAssertEqual(seeded.map(\.lastPathComponent), ["Reading & Paper Note.md"])
+
+        let discovered = LeafspanTemplateKit.discoverTemplates(in: root)
+        XCTAssertEqual(discovered.map(\.name), ["Reading & Paper Note"])
+
+        // Destination collision guard skips .icloud placeholder and broken symlink
+        try Data("evicted".utf8).write(to: root.appendingPathComponent(".Draft.md.icloud"))
+        let created = try LeafspanTemplateKit.createNote(from: discovered[0], in: root, workspaceRoot: root, title: "Draft")
+        XCTAssertEqual(created.lastPathComponent, "Draft 2.md")
+    }
+
+    func testDiscoverRespectsIgnoreRulesAndSkipsSymlinkedSubdirectories() throws {
+        let fm = FileManager.default
+        let base = fm.temporaryDirectory.appendingPathComponent("LeafspanTplIgnore-\(UUID().uuidString)", isDirectory: true)
+        let root = base.appendingPathComponent("Vault", isDirectory: true)
+        let templatesDir = root.appendingPathComponent("Templates", isDirectory: true)
+        let archiveDir = templatesDir.appendingPathComponent("Archive", isDirectory: true)
+        let outside = base.appendingPathComponent("Outside", isDirectory: true)
+        try fm.createDirectory(at: archiveDir, withIntermediateDirectories: true)
+        try fm.createDirectory(at: outside, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: base) }
+
+        try "Templates/Archive/\n".write(to: root.appendingPathComponent(".leafspanignore"), atomically: true, encoding: .utf8)
+        try "# Active".write(to: templatesDir.appendingPathComponent("Active.md"), atomically: true, encoding: .utf8)
+        try "# Archived".write(to: archiveDir.appendingPathComponent("Old.md"), atomically: true, encoding: .utf8)
+        try "# Secret".write(to: outside.appendingPathComponent("Secret.md"), atomically: true, encoding: .utf8)
+        try fm.createSymbolicLink(at: templatesDir.appendingPathComponent("LinkedSub"), withDestinationURL: outside)
+
+        let discovered = LeafspanTemplateKit.discoverTemplates(in: root)
+        XCTAssertEqual(discovered.map(\.name), ["Active"])
+    }
 }
