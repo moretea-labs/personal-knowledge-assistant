@@ -71,4 +71,47 @@ struct MarkdownEditingTests {
             #expect(restored.text == source)
         }
     }
+
+    @Test("Protects YAML frontmatter with BOM and CRLF during select-all block formatting and round-trips")
+    func protectsYAMLFrontmatterWithBOMAndCRLFDuringBlockFormatting() {
+        let source = "\u{FEFF}---\r\ntitle: Study Note\r\ntags: [swift, ios]\r\n...\r\n\r\nFirst line\r\nSecond line\r\n"
+        let fullSelection = NSRange(location: 0, length: (source as NSString).length)
+
+        let heading = MarkdownEditing.apply(.heading(2), to: source, selection: fullSelection)
+        #expect(heading.text == "\u{FEFF}---\r\ntitle: Study Note\r\ntags: [swift, ios]\r\n...\r\n\r\n## First line\r\n## Second line\r\n")
+
+        for (command, expectedBody) in [
+            (MarkdownEditCommand.bullet, "- First line\r\n- Second line\r\n"),
+            (.task, "- [ ] First line\r\n- [ ] Second line\r\n"),
+            (.ordered, "1. First line\r\n2. Second line\r\n"),
+            (.quote, "> First line\r\n> Second line\r\n")
+        ] {
+            let formatted = MarkdownEditing.apply(command, to: source, selection: fullSelection)
+            #expect(formatted.text == "\u{FEFF}---\r\ntitle: Study Note\r\ntags: [swift, ios]\r\n...\r\n\r\n" + expectedBody)
+            let restored = MarkdownEditing.apply(command, to: formatted.text, selection: formatted.selection)
+            #expect(restored.text == source)
+        }
+    }
+
+    @Test("Leaves selection and text untouched when block formatting is invoked inside YAML frontmatter")
+    func leavesSelectionUntouchedInsideYAMLFrontmatter() {
+        let source = "---\ntitle: Study Note\ntags: [swift]\n---\n\nBody line\n"
+        let fmSelection = (source as NSString).range(of: "title: Study Note")
+
+        for command in [MarkdownEditCommand.heading(1), .bullet, .task, .ordered, .quote] {
+            let result = MarkdownEditing.apply(command, to: source, selection: fmSelection)
+            #expect(result.text == source)
+            #expect(result.selection == fmSelection)
+        }
+    }
+
+    @Test("Formats new body line immediately after closing frontmatter without altering frontmatter")
+    func formatsTrailingLineImmediatelyAfterFrontmatter() {
+        let source = "---\ntitle: Empty Body\n---\n"
+        let caretAtEnd = NSRange(location: (source as NSString).length, length: 0)
+
+        #expect(MarkdownEditing.apply(.bullet, to: source, selection: caretAtEnd).text == source + "- ")
+        #expect(MarkdownEditing.apply(.heading(2), to: source, selection: caretAtEnd).text == source + "## ")
+        #expect(MarkdownEditing.apply(.quote, to: source, selection: caretAtEnd).text == source + "> ")
+    }
 }

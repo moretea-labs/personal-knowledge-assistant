@@ -234,83 +234,46 @@ public enum MarkdownEditing {
         let ns = text as NSString
         let lineRange = ns.lineRange(for: range)
         let slices = splitLines(ns.substring(with: lineRange))
+        let offsets = sliceOffsets(in: slices, baseLocation: lineRange.location)
+        let frontmatterEnd = frontmatterEndOffset(in: text)
         let firstCodeLine = lineIndexBefore(lineRange.location, in: ns)
         let codeLines = LeafspanMarkdownBlockClassifier.blockCodeLineFlags(in: text)
 
-        var contentScanCodeLine = firstCodeLine
-        let contentLines = slices.compactMap { slice -> String? in
-            defer {
-                if slice.ending.utf8.last == 0x0A { contentScanCodeLine += 1 }
-            }
-            let isCodeLine = codeLines.indices.contains(contentScanCodeLine)
-                && codeLines[contentScanCodeLine]
-            guard !isCodeLine,
-                  !slice.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-                return nil
-            }
-            return slice.content
-        }
+        let contentLines = collectListContentLines(
+            slices: slices,
+            offsets: offsets,
+            frontmatterEnd: frontmatterEnd,
+            firstCodeLine: firstCodeLine,
+            codeLines: codeLines
+        )
         let hasExistingList = contentLines.contains { parseListLine($0) != nil }
-        let removesExistingList = !contentLines.isEmpty && contentLines.allSatisfy { line in
-            guard let parsed = parseListLine(line) else { return false }
-            switch kind {
-            case .bullet:
-                if case .bullet = parsed.kind { return true }
-            case .task:
-                if case .task = parsed.kind { return true }
-            case .ordered:
-                if case .ordered = parsed.kind { return true }
-            }
-            return false
+        let removesExistingList = !contentLines.isEmpty && contentLines.allSatisfy {
+            matchesListKind($0, kind: kind)
         }
 
         var orderedLevels: [OrderedListLevel] = []
         var formatCodeLine = firstCodeLine
-        let formattedLines = slices.map { slice -> String in
-            defer {
-                if slice.ending.utf8.last == 0x0A { formatCodeLine += 1 }
-            }
-            let line = slice.content
-            let isCodeLine = codeLines.indices.contains(formatCodeLine)
-                && codeLines[formatCodeLine]
-            if isCodeLine {
-                return formatCodeBlockListLine(
-                    line,
-                    kind: kind,
-                    removesExistingList: removesExistingList,
-                    hasExistingList: hasExistingList
-                ) + slice.ending
-            }
-            if line.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && slices.count > 1 {
-                return line + slice.ending
-            }
-
-            let parsed = parseListLine(line)
-            let indentation = parsed?.indentation
-                ?? String(line.prefix { $0 == " " || $0 == "\t" })
-            let content = parsed?.content ?? String(line.dropFirst(indentation.count))
-            if removesExistingList {
-                return indentation + content + slice.ending
-            }
-            switch kind {
-            case .bullet:
-                return indentation + "- " + content + slice.ending
-            case .task:
-                if let parsed, case let .task(checked) = parsed.kind {
-                    return indentation + "- [\(checked)] " + parsed.content + slice.ending
-                }
-                return indentation + "- [ ] " + content + slice.ending
-            case .ordered:
-                return formatOrderedListLine(
-                    indentation: indentation,
-                    content: content,
-                    orderedLevels: &orderedLevels
-                ) + slice.ending
-            }
+        let formattedLines = zip(slices, offsets).map { slice, sliceStart -> String in
+            let currentCodeLine = formatCodeLine
+            if slice.ending.utf8.last == 0x0A { formatCodeLine += 1 }
+            return formatListSlice(
+                slice,
+                sliceStart: sliceStart,
+                frontmatterEnd: frontmatterEnd,
+                isCodeLine: codeLines.indices.contains(currentCodeLine) && codeLines[currentCodeLine],
+                preserveBlankLines: slices.count > 1,
+                kind: kind,
+                hasExistingList: hasExistingList,
+                removesExistingList: removesExistingList,
+                orderedLevels: &orderedLevels
+            )
         }
 
         let replacement = formattedLines.joined()
         let updated = ns.replacingCharacters(in: lineRange, with: replacement)
+        guard updated != text else {
+            return .init(text: text, selection: range)
+        }
         return .init(
             text: updated,
             selection: NSRange(
@@ -318,6 +281,88 @@ public enum MarkdownEditing {
                 length: (replacement as NSString).length
             )
         )
+    }
+
+    private static func collectListContentLines(
+        slices: [LineSlice],
+        offsets: [Int],
+        frontmatterEnd: Int,
+        firstCodeLine: Int,
+        codeLines: [Bool]
+    ) -> [String] {
+        var codeLineIndex = firstCodeLine
+        return zip(slices, offsets).compactMap { slice, sliceStart -> String? in
+            defer {
+                if slice.ending.utf8.last == 0x0A { codeLineIndex += 1 }
+            }
+            guard sliceStart >= frontmatterEnd else { return nil }
+            let isCodeLine = codeLines.indices.contains(codeLineIndex) && codeLines[codeLineIndex]
+            guard !isCodeLine,
+                  !slice.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                return nil
+            }
+            return slice.content
+        }
+    }
+
+    private static func matchesListKind(_ line: String, kind: ListOutputKind) -> Bool {
+        guard let parsed = parseListLine(line) else { return false }
+        switch (kind, parsed.kind) {
+        case (.bullet, .bullet), (.task, .task), (.ordered, .ordered):
+            return true
+        default:
+            return false
+        }
+    }
+
+    private static func formatListSlice(
+        _ slice: LineSlice,
+        sliceStart: Int,
+        frontmatterEnd: Int,
+        isCodeLine: Bool,
+        preserveBlankLines: Bool,
+        kind: ListOutputKind,
+        hasExistingList: Bool,
+        removesExistingList: Bool,
+        orderedLevels: inout [OrderedListLevel]
+    ) -> String {
+        if sliceStart < frontmatterEnd {
+            return slice.content + slice.ending
+        }
+        let line = slice.content
+        if isCodeLine {
+            return formatCodeBlockListLine(
+                line,
+                kind: kind,
+                removesExistingList: removesExistingList,
+                hasExistingList: hasExistingList
+            ) + slice.ending
+        }
+        if preserveBlankLines && line.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return line + slice.ending
+        }
+
+        let parsed = parseListLine(line)
+        let indentation = parsed?.indentation ?? String(line.prefix { $0 == " " || $0 == "\t" })
+        let content = parsed?.content ?? String(line.dropFirst(indentation.count))
+        if removesExistingList {
+            return indentation + content + slice.ending
+        }
+        switch kind {
+        case .bullet:
+            return indentation + "- " + content + slice.ending
+        case .task:
+            if let parsed, case let .task(checked) = parsed.kind {
+                return indentation + "- [\(checked)] " + parsed.content + slice.ending
+            }
+            return indentation + "- [ ] " + content + slice.ending
+        case .ordered:
+            return formatOrderedListLine(
+                indentation: indentation,
+                content: content,
+                orderedLevels: &orderedLevels
+            ) + slice.ending
+        }
     }
 
     private static func formatCodeBlockListLine(
@@ -618,14 +663,17 @@ public enum MarkdownEditing {
         let ns = text as NSString
         let lineRange = ns.lineRange(for: range)
         let slices = splitLines(ns.substring(with: lineRange))
+        let offsets = sliceOffsets(in: slices, baseLocation: lineRange.location)
+        let frontmatterEnd = frontmatterEndOffset(in: text)
         var codeLineIndex = lineIndexBefore(lineRange.location, in: ns)
         let codeLines = LeafspanMarkdownBlockClassifier.blockCodeLineFlags(in: text)
         let prefix = String(repeating: "#", count: min(6, max(1, level))) + " "
 
-        let formatted = slices.map { slice -> String in
+        let formatted = zip(slices, offsets).map { slice, sliceStart -> String in
             defer {
                 if slice.ending.utf8.last == 0x0A { codeLineIndex += 1 }
             }
+            if sliceStart < frontmatterEnd { return slice.content + slice.ending }
             let line = slice.content
             let isCodeLine = codeLines.indices.contains(codeLineIndex) && codeLines[codeLineIndex]
             if isCodeLine { return line + slice.ending }
@@ -650,6 +698,9 @@ public enum MarkdownEditing {
 
         let replacement = formatted.joined()
         let updated = ns.replacingCharacters(in: lineRange, with: replacement)
+        guard updated != text else {
+            return .init(text: text, selection: range)
+        }
         return .init(
             text: updated,
             selection: NSRange(location: lineRange.location, length: (replacement as NSString).length)
@@ -660,15 +711,24 @@ public enum MarkdownEditing {
         let ns = text as NSString
         let lineRange = ns.lineRange(for: range)
         let slices = splitLines(ns.substring(with: lineRange))
+        let offsets = sliceOffsets(in: slices, baseLocation: lineRange.location)
+        let frontmatterEnd = frontmatterEndOffset(in: text)
 
-        let contentLines = slices.map(\.content).filter {
-            !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let contentLines = zip(slices, offsets).compactMap { slice, sliceStart -> String? in
+            guard sliceStart >= frontmatterEnd,
+                  !slice.content.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                return nil
+            }
+            return slice.content
         }
         let removesQuote = !contentLines.isEmpty && contentLines.allSatisfy {
             quoteLineContent($0) != nil
         }
 
-        let formatted = slices.map { slice -> String in
+        let formatted = zip(slices, offsets).map { slice, sliceStart -> String in
+            if sliceStart < frontmatterEnd {
+                return slice.content + slice.ending
+            }
             let line = slice.content
             if line.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && slices.count > 1 {
                 return line + slice.ending
@@ -682,10 +742,31 @@ public enum MarkdownEditing {
 
         let replacement = formatted.joined()
         let updated = ns.replacingCharacters(in: lineRange, with: replacement)
+        guard updated != text else {
+            return .init(text: text, selection: range)
+        }
         return .init(
             text: updated,
             selection: NSRange(location: lineRange.location, length: (replacement as NSString).length)
         )
+    }
+
+    private static func frontmatterEndOffset(in text: String) -> Int {
+        guard let summary = LeafspanLiveMarkdownEngine.extractFrontmatter(in: text) else {
+            return 0
+        }
+        return NSMaxRange(summary.range)
+    }
+
+    private static func sliceOffsets(in slices: [LineSlice], baseLocation: Int) -> [Int] {
+        var offsets: [Int] = []
+        offsets.reserveCapacity(slices.count)
+        var cursor = baseLocation
+        for slice in slices {
+            offsets.append(cursor)
+            cursor += (slice.content as NSString).length + (slice.ending as NSString).length
+        }
+        return offsets
     }
 
     private struct LineSlice {
