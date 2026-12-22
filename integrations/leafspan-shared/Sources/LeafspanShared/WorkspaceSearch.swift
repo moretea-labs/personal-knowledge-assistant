@@ -610,6 +610,14 @@ public enum LeafspanWorkspaceSearch {
     }
 
     private static let wikiLinkSnippetRegex = try? NSRegularExpression(pattern: #"\[\[([^\]]+)\]\]"#)
+    private static let headingPrefixSnippetRegex = try? NSRegularExpression(pattern: #"(^|\s)#{1,6}\s+"#)
+
+    private static func extractWikiLinkLabel(from inner: String) -> String {
+        if let pipe = inner.firstIndex(of: "|") {
+            return String(inner[inner.index(after: pipe)...])
+        }
+        return inner.split(separator: "/").last.map(String.init) ?? inner
+    }
 
     public static func sanitizeSnippetMarkdown(_ excerpt: String) -> String {
         var text = excerpt
@@ -618,29 +626,19 @@ public enum LeafspanWorkspaceSearch {
             for match in regex.matches(in: text, range: range).reversed() {
                 guard let fullRange = Range(match.range, in: text),
                       let innerRange = Range(match.range(at: 1), in: text) else { continue }
-                let inner = String(text[innerRange])
-                let label: String
-                if let pipe = inner.firstIndex(of: "|") {
-                    label = String(inner[inner.index(after: pipe)...])
-                } else {
-                    label = inner.split(separator: "/").last.map(String.init) ?? inner
-                }
-                text.replaceSubrange(fullRange, with: label)
+                text.replaceSubrange(fullRange, with: extractWikiLinkLabel(from: String(text[innerRange])))
             }
         }
         // Collapse an unclosed trailing wikilink fragment left when a snippet is truncated mid-link.
         if let openRange = text.range(of: "[[", options: .backwards),
            text[openRange.upperBound...].contains("]]") == false {
-            let inner = String(text[openRange.upperBound...])
-            let label: String
-            if let pipe = inner.firstIndex(of: "|") {
-                label = String(inner[inner.index(after: pipe)...])
-            } else {
-                label = inner.split(separator: "/").last.map(String.init) ?? inner
-            }
+            let label = extractWikiLinkLabel(from: String(text[openRange.upperBound...]))
             text.replaceSubrange(openRange.lowerBound..<text.endIndex, with: label)
         }
-        text = text.replacingOccurrences(of: #"(^|\s)#{1,6}\s+"#, with: "$1", options: .regularExpression)
+        if let regex = headingPrefixSnippetRegex {
+            let range = NSRange(text.startIndex..., in: text)
+            text = regex.stringByReplacingMatches(in: text, range: range, withTemplate: "$1")
+        }
         for token in ["**", "__", "`"] {
             text = text.replacingOccurrences(of: token, with: "")
         }
