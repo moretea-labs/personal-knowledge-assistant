@@ -85,40 +85,61 @@ public struct LeafspanSlashCommandMatch: Sendable, Equatable {
 
 public enum LeafspanSlashCommandParser {
     /// Detects a complete slash command immediately preceding `caretUTF16Offset`
-    /// on the current line. Requires the `/` to be at the start of the line or
-    /// immediately preceded by whitespace so URLs (`https://...`) and paths
-    /// (`foo/flow`) never trigger accidentally.
+    /// on the current line, ignoring YAML frontmatter, CommonMark fenced code
+    /// blocks, and inline code spans. Requires the `/` to be at the start of the
+    /// line or immediately preceded by whitespace so URLs (`https://...`) and
+    /// paths (`foo/flow`) never trigger accidentally.
     public static func match(
         in text: String,
         caretUTF16Offset: Int
     ) -> LeafspanSlashCommandMatch? {
+        guard let hit = trailingSlashToken(in: text, caretUTF16Offset: caretUTF16Offset, minPrefixLength: 2),
+              let command = LeafspanSlashCommand.fromToken(hit.token) else {
+            return nil
+        }
+        return LeafspanSlashCommandMatch(command: command, tokenRangeUTF16: hit.rangeUTF16, rawToken: hit.token)
+    }
+
+    static func trailingSlashToken(
+        in text: String,
+        caretUTF16Offset: Int,
+        minPrefixLength: Int
+    ) -> (token: String, rangeUTF16: NSRange)? {
         let ns = text as NSString
-        guard caretUTF16Offset > 1, caretUTF16Offset <= ns.length else { return nil }
+        guard caretUTF16Offset >= minPrefixLength, caretUTF16Offset <= ns.length else { return nil }
 
         let lineRange = ns.lineRange(for: NSRange(location: caretUTF16Offset, length: 0))
         let prefixLength = caretUTF16Offset - lineRange.location
-        guard prefixLength >= 2 else { return nil }
+        guard prefixLength >= minPrefixLength else { return nil }
 
         let linePrefix = ns.substring(with: NSRange(location: lineRange.location, length: prefixLength))
         var tokenStartInPrefix = linePrefix.endIndex
         while tokenStartInPrefix > linePrefix.startIndex {
             let prev = linePrefix.index(before: tokenStartInPrefix)
-            let ch = linePrefix[prev]
-            if ch.isWhitespace {
+            if linePrefix[prev].isWhitespace {
                 break
             }
             tokenStartInPrefix = prev
         }
 
         let token = String(linePrefix[tokenStartInPrefix..<linePrefix.endIndex])
-        guard token.hasPrefix("/"),
-              let command = LeafspanSlashCommand.fromToken(token) else {
+        guard token.hasPrefix("/") else { return nil }
+
+        if LeafspanMarkdownCursorContext.isCaretInFrontmatterOrCodeFence(
+            in: ns,
+            caretUTF16Offset: caretUTF16Offset,
+            currentLineStartUTF16: lineRange.location,
+            currentLinePrefix: linePrefix
+        ) {
+            return nil
+        }
+        if LeafspanMarkdownCursorContext.isInsideInlineCodeSpan(in: linePrefix) {
             return nil
         }
 
         let tokenUTF16Len = (token as NSString).length
         let range = NSRange(location: caretUTF16Offset - tokenUTF16Len, length: tokenUTF16Len)
-        return LeafspanSlashCommandMatch(command: command, tokenRangeUTF16: range, rawToken: token)
+        return (token, range)
     }
 }
 
@@ -215,30 +236,11 @@ public extension LeafspanSlashCommandParser {
         in text: String,
         caretUTF16Offset: Int
     ) -> LeafspanSlashPrefixQuery? {
-        let ns = text as NSString
-        guard caretUTF16Offset >= 1, caretUTF16Offset <= ns.length else { return nil }
-
-        let lineRange = ns.lineRange(for: NSRange(location: caretUTF16Offset, length: 0))
-        let prefixLength = caretUTF16Offset - lineRange.location
-        guard prefixLength >= 1 else { return nil }
-
-        let linePrefix = ns.substring(with: NSRange(location: lineRange.location, length: prefixLength))
-        var tokenStartInPrefix = linePrefix.endIndex
-        while tokenStartInPrefix > linePrefix.startIndex {
-            let prev = linePrefix.index(before: tokenStartInPrefix)
-            if linePrefix[prev].isWhitespace {
-                break
-            }
-            tokenStartInPrefix = prev
+        guard let hit = trailingSlashToken(in: text, caretUTF16Offset: caretUTF16Offset, minPrefixLength: 1) else {
+            return nil
         }
-
-        let token = String(linePrefix[tokenStartInPrefix..<linePrefix.endIndex])
-        guard token.hasPrefix("/") else { return nil }
-        let suggestions = LeafspanSlashCommand.suggestions(matchingPrefix: token)
+        let suggestions = LeafspanSlashCommand.suggestions(matchingPrefix: hit.token)
         guard !suggestions.isEmpty else { return nil }
-
-        let tokenUTF16Len = (token as NSString).length
-        let range = NSRange(location: caretUTF16Offset - tokenUTF16Len, length: tokenUTF16Len)
-        return LeafspanSlashPrefixQuery(prefix: token, tokenRangeUTF16: range, suggestions: suggestions)
+        return LeafspanSlashPrefixQuery(prefix: hit.token, tokenRangeUTF16: hit.rangeUTF16, suggestions: suggestions)
     }
 }

@@ -59,4 +59,94 @@ final class SlashCommandsTests: XCTestCase {
         XCTAssertEqual(mathMatch?.command, .mathBlock)
         XCTAssertEqual(mathMatch?.command.expansionSnippet(chinese: false), "$$\nE = mc^2\n$$")
     }
+
+    func testSuppressesSlashCommandsInsideYAMLFrontmatterWithBOMAndCRLF() {
+        let doc = "\u{FEFF}---\r\nroute: /table\r\nnext: /\r\n---\r\n/flow"
+        let ns = doc as NSString
+
+        let routeCaret = ns.range(of: "/table").location + 6
+        XCTAssertNil(LeafspanSlashCommandParser.match(in: doc, caretUTF16Offset: routeCaret))
+        XCTAssertNil(LeafspanSlashCommandParser.activePrefixQuery(in: doc, caretUTF16Offset: routeCaret))
+
+        let bareCaret = ns.range(of: "next: /").location + 7
+        XCTAssertNil(LeafspanSlashCommandParser.activePrefixQuery(in: doc, caretUTF16Offset: bareCaret))
+
+        let bodyMatch = LeafspanSlashCommandParser.match(in: doc, caretUTF16Offset: ns.length)
+        XCTAssertEqual(bodyMatch?.command, .flowchart)
+        XCTAssertEqual(ns.substring(with: bodyMatch!.tokenRangeUTF16), "/flow")
+    }
+
+    func testSuppressesSlashCommandsInsideCommonMarkFencedCodeBlocks() {
+        let doc = """
+        ```bash
+        cd /state
+        ls /
+        ```
+        ~~~sh
+        /table
+        ~~~
+        ````markdown
+        ```
+        /math
+        ```
+        ````
+        /seq
+        """
+        let ns = doc as NSString
+
+        for token in ["/state", "/table", "/math"] {
+            let range = ns.range(of: token)
+            let caret = NSMaxRange(range)
+            XCTAssertNil(LeafspanSlashCommandParser.match(in: doc, caretUTF16Offset: caret))
+            XCTAssertNil(LeafspanSlashCommandParser.activePrefixQuery(in: doc, caretUTF16Offset: caret))
+        }
+
+        let bareInBash = ns.range(of: "ls /")
+        XCTAssertNil(LeafspanSlashCommandParser.activePrefixQuery(in: doc, caretUTF16Offset: NSMaxRange(bareInBash)))
+
+        let afterFences = LeafspanSlashCommandParser.match(in: doc, caretUTF16Offset: ns.length)
+        XCTAssertEqual(afterFences?.command, .sequence)
+        XCTAssertEqual(ns.substring(with: afterFences!.tokenRangeUTF16), "/seq")
+    }
+
+    func testSuppressesSlashCommandsInsideInlineCodeSpansAndRespectsEscapes() {
+        let inCode = "Run `cd /table` in shell"
+        let inCodeCaret = (inCode as NSString).range(of: "/table").location + 6
+        XCTAssertNil(LeafspanSlashCommandParser.match(in: inCode, caretUTF16Offset: inCodeCaret))
+        XCTAssertNil(LeafspanSlashCommandParser.activePrefixQuery(in: inCode, caretUTF16Offset: inCodeCaret))
+
+        let multiTick = "Use `` ` /flow `` carefully"
+        let multiCaret = (multiTick as NSString).range(of: "/flow").location + 5
+        XCTAssertNil(LeafspanSlashCommandParser.match(in: multiTick, caretUTF16Offset: multiCaret))
+        XCTAssertNil(LeafspanSlashCommandParser.activePrefixQuery(in: multiTick, caretUTF16Offset: multiCaret))
+
+        let escapedBackslashCode = "Escaped \\\\` /math"
+        let escapedBackslashCaret = (escapedBackslashCode as NSString).length
+        XCTAssertNil(LeafspanSlashCommandParser.match(in: escapedBackslashCode, caretUTF16Offset: escapedBackslashCaret))
+
+        let escapedBacktick = "Literal \\` /flow"
+        let escapedBacktickMatch = LeafspanSlashCommandParser.match(
+            in: escapedBacktick,
+            caretUTF16Offset: (escapedBacktick as NSString).length
+        )
+        XCTAssertEqual(escapedBacktickMatch?.command, .flowchart)
+
+        let afterClosedCode = "Run `ls` /table"
+        let afterClosedMatch = LeafspanSlashCommandParser.match(
+            in: afterClosedCode,
+            caretUTF16Offset: (afterClosedCode as NSString).length
+        )
+        XCTAssertEqual(afterClosedMatch?.command, .table)
+    }
+
+    func testPreservesUTF16EmojiOffsetsAndListOrQuoteContext() {
+        let doc = "> 🚀 /flow"
+        let match = LeafspanSlashCommandParser.match(in: doc, caretUTF16Offset: (doc as NSString).length)
+        XCTAssertEqual(match?.command, .flowchart)
+        XCTAssertEqual((doc as NSString).substring(with: match!.tokenRangeUTF16), "/flow")
+
+        let query = LeafspanSlashCommandParser.activePrefixQuery(in: doc, caretUTF16Offset: (doc as NSString).length)
+        XCTAssertEqual(query?.suggestions, [.flowchart])
+        XCTAssertEqual((doc as NSString).substring(with: query!.tokenRangeUTF16), "/flow")
+    }
 }

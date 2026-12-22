@@ -67,6 +67,132 @@ public struct LeafspanPreviewCodeFence: Sendable {
     }
 }
 
+enum LeafspanMarkdownCursorContext {
+    static func backtickRun(in text: String, from start: String.Index) -> (end: String.Index, count: Int) {
+        var cursor = start
+        var count = 0
+        while cursor < text.endIndex, text[cursor] == "`" {
+            count += 1
+            cursor = text.index(after: cursor)
+        }
+        return (cursor, count)
+    }
+
+    static func isInsideInlineCodeSpan(in linePrefix: String) -> Bool {
+        var activeCodeTicks: Int?
+        var index = linePrefix.startIndex
+
+        while index < linePrefix.endIndex {
+            let ch = linePrefix[index]
+            if let ticks = activeCodeTicks {
+                if ch == "`" {
+                    let (runEnd, runCount) = backtickRun(in: linePrefix, from: index)
+                    if runCount == ticks {
+                        activeCodeTicks = nil
+                    }
+                    index = runEnd
+                    continue
+                }
+                index = linePrefix.index(after: index)
+                continue
+            }
+
+            if ch == "\\" {
+                let next = linePrefix.index(after: index)
+                if next < linePrefix.endIndex {
+                    let escaped = linePrefix[next]
+                    if escaped == "`" || escaped == "\\" {
+                        index = linePrefix.index(after: next)
+                        continue
+                    }
+                }
+            }
+
+            if ch == "`" {
+                let (runEnd, runCount) = backtickRun(in: linePrefix, from: index)
+                activeCodeTicks = runCount
+                index = runEnd
+                continue
+            }
+
+            index = linePrefix.index(after: index)
+        }
+
+        return activeCodeTicks != nil
+    }
+
+    static func isCaretInFrontmatterOrCodeFence(
+        in ns: NSString,
+        caretUTF16Offset: Int,
+        currentLineStartUTF16: Int,
+        currentLinePrefix: String
+    ) -> Bool {
+        if LeafspanPreviewCodeFence.parse(currentLinePrefix) != nil {
+            return true
+        }
+
+        var cursor = 0
+        if let frontmatterEnd = frontmatterEndUTF16(in: ns) {
+            if caretUTF16Offset <= frontmatterEnd {
+                return true
+            }
+            cursor = frontmatterEnd
+        }
+
+        var activeFence: LeafspanPreviewCodeFence?
+        while cursor < currentLineStartUTF16 {
+            let lineRange = ns.lineRange(for: NSRange(location: cursor, length: 0))
+            let line = strippedTrailingNewlines(ns.substring(with: lineRange))
+            if let current = activeFence {
+                if current.isClosed(by: line) {
+                    activeFence = nil
+                }
+            } else if let opening = LeafspanPreviewCodeFence.parse(line) {
+                activeFence = opening
+            }
+            let next = NSMaxRange(lineRange)
+            if next <= cursor { break }
+            cursor = next
+        }
+
+        return activeFence != nil
+    }
+
+    private static func frontmatterEndUTF16(in ns: NSString) -> Int? {
+        guard ns.length >= 3 else { return nil }
+        let firstRange = ns.lineRange(for: NSRange(location: 0, length: 0))
+        var firstLine = strippedTrailingNewlines(ns.substring(with: firstRange))
+        if firstLine.hasPrefix("\u{FEFF}") {
+            firstLine.removeFirst()
+        }
+        guard firstLine.trimmingCharacters(in: .whitespaces) == "---" else { return nil }
+
+        var cursor = NSMaxRange(firstRange)
+        var lineCount = 1
+        while cursor < ns.length, lineCount < 202 {
+            let lineRange = ns.lineRange(for: NSRange(location: cursor, length: 0))
+            let trimmed = strippedTrailingNewlines(ns.substring(with: lineRange))
+                .trimmingCharacters(in: .whitespaces)
+            if trimmed == "---" || trimmed == "..." {
+                return NSMaxRange(lineRange)
+            }
+            let next = NSMaxRange(lineRange)
+            if next <= cursor { break }
+            cursor = next
+            lineCount += 1
+        }
+        return nil
+    }
+
+    private static func strippedTrailingNewlines(_ line: String) -> String {
+        var result = line
+        while let last = result.last, last == "\n" || last == "\r" || last == "\r\n" {
+            result.removeLast()
+        }
+        return result
+    }
+}
+
 public enum LeafspanMarkdownRichBlockParser {
     public static func segments(in markdown: String) -> [LeafspanMarkdownRenderSegment] {
         let lines = LeafspanPreviewCodeFence.splitLFStrippingCR(markdown)
