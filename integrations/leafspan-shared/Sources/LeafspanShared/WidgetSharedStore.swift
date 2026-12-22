@@ -23,10 +23,13 @@ public enum LeafspanDeepLink {
     }
 
     public static func openDocumentURL(relativePath: String) -> URL {
+        guard let safePath = sanitizedRelativePath(relativePath) else {
+            return shortNotesURL
+        }
         var components = URLComponents()
         components.scheme = scheme
         components.host = "open"
-        components.queryItems = [URLQueryItem(name: "path", value: relativePath)]
+        components.queryItems = [URLQueryItem(name: "path", value: safePath)]
         return components.url ?? shortNotesURL
     }
 
@@ -42,14 +45,32 @@ public enum LeafspanDeepLink {
             return .shortNotes
         case "open":
             let components = URLComponents(url: url, resolvingAgainstBaseURL: false)
-            if let path = components?.queryItems?.first(where: { $0.name == "path" })?.value,
-               !path.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                return .openDocument(relativePath: path)
+            if let rawPath = components?.queryItems?.first(where: { $0.name == "path" })?.value,
+               let safePath = sanitizedRelativePath(rawPath) {
+                return .openDocument(relativePath: safePath)
             }
             return nil
         default:
             return nil
         }
+    }
+
+    private static func sanitizedRelativePath(_ rawPath: String) -> String? {
+        let trimmed = rawPath.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              !trimmed.contains("\0"),
+              !trimmed.hasPrefix("/"),
+              !trimmed.hasPrefix("\\") else {
+            return nil
+        }
+        let normalized = trimmed.replacingOccurrences(of: "\\", with: "/")
+        let segments = normalized.split(separator: "/", omittingEmptySubsequences: true).map(String.init)
+        guard !segments.isEmpty,
+              !segments.contains("."),
+              !segments.contains("..") else {
+            return nil
+        }
+        return segments.joined(separator: "/")
     }
 }
 
@@ -153,66 +174,88 @@ public enum LeafspanWidgetSharedStore {
     }
 
     public static func loadSnapshot(from containerURL: URL? = containerURL()) -> LeafspanWidgetSnapshot? {
-        guard let containerURL else { return nil }
-        let url = containerURL.appendingPathComponent(snapshotFilename)
-        guard let data = coordinatedRead(from: url) else { return nil }
+        guard let containerURL,
+              let url = try? validatedFileURL(filename: snapshotFilename, in: containerURL),
+              let data = coordinatedRead(from: url, in: containerURL) else {
+            return nil
+        }
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
-        return try? decoder.decode(LeafspanWidgetSnapshot.self, from: data)
+        return try? decoder.decode(LeafspanWidgetSnapshot.self, from: strippingUTF8BOM(data))
     }
 
     public static func saveSnapshot(_ snapshot: LeafspanWidgetSnapshot, to containerURL: URL? = containerURL()) throws {
         guard let containerURL else { return }
-        try FileManager.default.createDirectory(at: containerURL, withIntermediateDirectories: true)
-        let url = containerURL.appendingPathComponent(snapshotFilename)
+        try ensureSafeContainerDirectory(containerURL)
+        let url = try validatedFileURL(filename: snapshotFilename, in: containerURL)
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
         encoder.outputFormatting = [.sortedKeys]
         let data = try encoder.encode(snapshot)
-        try coordinatedWrite(data, to: url)
+        try coordinatedWrite(data, to: url, in: containerURL)
     }
 
     public static func loadOutbox(from containerURL: URL? = containerURL()) -> [LeafspanWidgetOutboxEntry] {
-        guard let containerURL else { return [] }
-        let url = containerURL.appendingPathComponent(outboxFilename)
-        guard let data = coordinatedRead(from: url) else { return [] }
-        return decodeOutbox(data)
+        guard let containerURL,
+              let url = try? validatedFileURL(filename: outboxFilename, in: containerURL),
+              let data = coordinatedRead(from: url, in: containerURL) else {
+            return []
+        }
+        guard case .decoded(let entries) = parseOutbox(data) else { return [] }
+        return entries
     }
 
     public static func appendOutbox(_ entry: LeafspanWidgetOutboxEntry, to containerURL: URL? = containerURL()) throws {
         guard let containerURL else { return }
-        try FileManager.default.createDirectory(at: containerURL, withIntermediateDirectories: true)
-        let url = containerURL.appendingPathComponent(outboxFilename)
-        try coordinatedUpdate(at: url) { existingData in
-            var entries = existingData.map(decodeOutbox) ?? []
-            entries.append(entry)
+        try ensureSafeContainerDirectory(containerURL)
+        let url = try validatedFileURL(filename: outboxFilename, in: containerURL)
+        try coordinatedUpdate(at: url, in: containerURL) { existingData in
+            var entries: [LeafspanWidgetOutboxEntry] = []
+            if let existingData {
+                switch parseOutbox(existingData) {
+                case .empty:
+                    break
+                case .decoded(let decoded):
+                    entries = decoded
+                case .corrupt(let rawData):
+                    try preserveCorruptOutbox(rawData, in: containerURL)
+                }
+            }
+            if !entries.contains(where: { $0.id == entry.id }) {
+                entries.append(entry)
+            }
             return try encodeOutbox(entries)
         }
     }
 
     public static func removeOutboxEntries(ids: Set<String>, in containerURL: URL? = containerURL()) throws {
         guard let containerURL, !ids.isEmpty else { return }
-        let url = containerURL.appendingPathComponent(outboxFilename)
+        let url = try validatedFileURL(filename: outboxFilename, in: containerURL)
         guard FileManager.default.fileExists(atPath: url.path) else { return }
-        try coordinatedUpdate(at: url) { existingData in
-            let entries = existingData.map(decodeOutbox) ?? []
-            let remaining = entries.filter { !ids.contains($0.id) }
-            if remaining.isEmpty {
+        try coordinatedUpdate(at: url, in: containerURL) { existingData in
+            guard let existingData else { return nil }
+            switch parseOutbox(existingData) {
+            case .empty:
                 return nil
+            case .decoded(let entries):
+                let remaining = entries.filter { !ids.contains($0.id) }
+                return remaining.isEmpty ? nil : try encodeOutbox(remaining)
+            case .corrupt:
+                throw CocoaError(.fileReadCorruptFile)
             }
-            return try encodeOutbox(remaining)
         }
     }
 
     public static func clearOutbox(in containerURL: URL? = containerURL()) throws {
         guard let containerURL else { return }
-        let url = containerURL.appendingPathComponent(outboxFilename)
+        let url = try validatedFileURL(filename: outboxFilename, in: containerURL)
         guard FileManager.default.fileExists(atPath: url.path) else { return }
         var coordinatorError: NSError?
         var removeError: Error?
         let coordinator = NSFileCoordinator()
         coordinator.coordinate(writingItemAt: url, options: .forDeleting, error: &coordinatorError) { coordinatedURL in
             do {
+                try verifySafeFileTarget(coordinatedURL, in: containerURL)
                 if FileManager.default.fileExists(atPath: coordinatedURL.path) {
                     try FileManager.default.removeItem(at: coordinatedURL)
                 }
@@ -224,10 +267,24 @@ public enum LeafspanWidgetSharedStore {
         if let removeError { throw removeError }
     }
 
-    private static func decodeOutbox(_ data: Data) -> [LeafspanWidgetOutboxEntry] {
+    private enum OutboxDecodeResult {
+        case empty
+        case decoded([LeafspanWidgetOutboxEntry])
+        case corrupt(Data)
+    }
+
+    private static func parseOutbox(_ data: Data) -> OutboxDecodeResult {
+        let stripped = strippingUTF8BOM(data)
+        let isWhitespaceOnly = stripped.allSatisfy { byte in
+            byte == 0x20 || byte == 0x09 || byte == 0x0A || byte == 0x0D
+        }
+        guard !isWhitespaceOnly else { return .empty }
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
-        return (try? decoder.decode([LeafspanWidgetOutboxEntry].self, from: data)) ?? []
+        if let entries = try? decoder.decode([LeafspanWidgetOutboxEntry].self, from: stripped) {
+            return .decoded(entries)
+        }
+        return .corrupt(data)
     }
 
     private static func encodeOutbox(_ entries: [LeafspanWidgetOutboxEntry]) throws -> Data {
@@ -236,23 +293,100 @@ public enum LeafspanWidgetSharedStore {
         return try encoder.encode(entries)
     }
 
-    private static func coordinatedRead(from url: URL) -> Data? {
-        guard FileManager.default.fileExists(atPath: url.path) else { return nil }
+    private static func strippingUTF8BOM(_ data: Data) -> Data {
+        let bom: [UInt8] = [0xEF, 0xBB, 0xBF]
+        guard data.starts(with: bom) else { return data }
+        return Data(data.dropFirst(3))
+    }
+
+    private static func ensureSafeContainerDirectory(_ containerURL: URL) throws {
+        let fm = FileManager.default
+        let std = containerURL.standardizedFileURL
+        if let attrs = try? fm.attributesOfItem(atPath: std.path),
+           let type = attrs[.type] as? FileAttributeType,
+           type == .typeSymbolicLink {
+            throw LeafspanPathSecurityError.symlinkDetected(std.path)
+        }
+        try fm.createDirectory(at: std, withIntermediateDirectories: true)
+    }
+
+    private static func validatedFileURL(filename: String, in containerURL: URL) throws -> URL {
+        let fm = FileManager.default
+        let stdContainer = containerURL.standardizedFileURL
+        if let attrs = try? fm.attributesOfItem(atPath: stdContainer.path),
+           let type = attrs[.type] as? FileAttributeType,
+           type == .typeSymbolicLink {
+            throw LeafspanPathSecurityError.symlinkDetected(stdContainer.path)
+        }
+        let candidate = stdContainer.appendingPathComponent(filename, isDirectory: false)
+        let validated = try LeafspanPathSecurity.validateContainedURL(
+            candidate,
+            in: stdContainer,
+            allowSymlinks: false,
+            fileManager: fm
+        ).get()
+        try verifyNotDirectory(at: validated, fileManager: fm)
+        return validated
+    }
+
+    private static func verifySafeFileTarget(_ url: URL, in containerURL: URL) throws {
+        let fm = FileManager.default
+        _ = try LeafspanPathSecurity.validateContainedURL(
+            url,
+            in: containerURL.standardizedFileURL,
+            allowSymlinks: false,
+            fileManager: fm
+        ).get()
+        try verifyNotDirectory(at: url, fileManager: fm)
+    }
+
+    private static func verifyNotDirectory(at url: URL, fileManager: FileManager) throws {
+        var isDir: ObjCBool = false
+        if fileManager.fileExists(atPath: url.path, isDirectory: &isDir), isDir.boolValue {
+            throw CocoaError(.fileReadNoPermission)
+        }
+    }
+
+    private static func preserveCorruptOutbox(_ rawData: Data, in containerURL: URL) throws {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyyMMdd-HHmmss"
+        let baseName = "short-notes-outbox.corrupt-\(formatter.string(from: Date()))"
+        let backupURL = LeafspanWorkspacePathUtilities.uniqueDestinationURL(
+            directory: containerURL.standardizedFileURL,
+            baseName: baseName,
+            pathExtension: "json"
+        )
+        try verifySafeFileTarget(backupURL, in: containerURL)
+        try rawData.write(to: backupURL, options: .atomic)
+    }
+
+    private static func coordinatedRead(from url: URL, in containerURL: URL) -> Data? {
+        let fm = FileManager.default
+        var isDir: ObjCBool = false
+        guard fm.fileExists(atPath: url.path, isDirectory: &isDir), !isDir.boolValue else { return nil }
         var coordinatorError: NSError?
         var data: Data?
         let coordinator = NSFileCoordinator()
         coordinator.coordinate(readingItemAt: url, options: [], error: &coordinatorError) { coordinatedURL in
+            guard (try? verifySafeFileTarget(coordinatedURL, in: containerURL)) != nil,
+                  let values = try? coordinatedURL.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey]),
+                  values.isSymbolicLink != true,
+                  values.isRegularFile == true else {
+                return
+            }
             data = try? Data(contentsOf: coordinatedURL)
         }
         return coordinatorError == nil ? data : nil
     }
 
-    private static func coordinatedWrite(_ data: Data, to url: URL) throws {
+    private static func coordinatedWrite(_ data: Data, to url: URL, in containerURL: URL) throws {
         var coordinatorError: NSError?
         var writeError: Error?
         let coordinator = NSFileCoordinator()
         coordinator.coordinate(writingItemAt: url, options: .forReplacing, error: &coordinatorError) { coordinatedURL in
             do {
+                try verifySafeFileTarget(coordinatedURL, in: containerURL)
                 try data.write(to: coordinatedURL, options: .atomic)
             } catch {
                 writeError = error
@@ -262,13 +396,16 @@ public enum LeafspanWidgetSharedStore {
         if let writeError { throw writeError }
     }
 
-    private static func coordinatedUpdate(at url: URL, transform: (Data?) throws -> Data?) throws {
+    private static func coordinatedUpdate(at url: URL, in containerURL: URL, transform: (Data?) throws -> Data?) throws {
         var coordinatorError: NSError?
         var updateError: Error?
         let coordinator = NSFileCoordinator()
         coordinator.coordinate(writingItemAt: url, options: .forMerging, error: &coordinatorError) { coordinatedURL in
             do {
-                let existing = try? Data(contentsOf: coordinatedURL)
+                try verifySafeFileTarget(coordinatedURL, in: containerURL)
+                let existing = FileManager.default.fileExists(atPath: coordinatedURL.path)
+                    ? try Data(contentsOf: coordinatedURL)
+                    : nil
                 if let next = try transform(existing) {
                     try next.write(to: coordinatedURL, options: .atomic)
                 } else if FileManager.default.fileExists(atPath: coordinatedURL.path) {

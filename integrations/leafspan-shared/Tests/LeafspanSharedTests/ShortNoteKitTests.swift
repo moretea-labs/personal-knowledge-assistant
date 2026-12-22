@@ -130,6 +130,96 @@ struct ShortNoteKitTests {
         #expect(LeafspanWidgetSharedStore.loadOutbox(from: tempDir).isEmpty)
     }
 
+    @Test("Rejects traversal deep links, blocks symlinked container files, and preserves corrupt outbox backups")
+    func deepLinkTraversalSymlinkAndCorruptOutboxSafety() throws {
+        // 1. Deep link path traversal / malformed path guards
+        let validURL = LeafspanDeepLink.openDocumentURL(relativePath: "Short Notes/学习 笔记.md")
+        #expect(LeafspanDeepLink.parse(validURL) == .openDocument(relativePath: "Short Notes/学习 笔记.md"))
+        #expect(LeafspanDeepLink.parse(URL(string: "leafspan://open?path=../../etc/passwd")!) == nil)
+        #expect(LeafspanDeepLink.parse(URL(string: "leafspan://open?path=/etc/passwd")!) == nil)
+        #expect(LeafspanDeepLink.parse(URL(string: "leafspan://open?path=Short%20Notes/./note.md")!) == nil)
+        #expect(LeafspanDeepLink.parse(URL(string: "leafspan://open?path=%20%20")!) == nil)
+        #expect(LeafspanDeepLink.openDocumentURL(relativePath: "../escape.md") == LeafspanDeepLink.shortNotesURL)
+
+        let fm = FileManager.default
+        let base = fm.temporaryDirectory.appendingPathComponent("leafspan-widget-safety-\(UUID().uuidString)", isDirectory: true)
+        let container = base.appendingPathComponent("container", isDirectory: true)
+        let outsideFile = base.appendingPathComponent("outside.json")
+        try fm.createDirectory(at: container, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: base) }
+
+        // 2. Corrupt outbox preservation & deduplication
+        let outboxURL = container.appendingPathComponent(LeafspanWidgetSharedStore.outboxFilename)
+        let corruptPayload = Data("{corrupt-outbox-entry".utf8)
+        try corruptPayload.write(to: outboxURL)
+
+        #expect(LeafspanWidgetSharedStore.loadOutbox(from: container).isEmpty)
+        #expect(throws: Error.self) {
+            try LeafspanWidgetSharedStore.removeOutboxEntries(ids: ["missing-id"], in: container)
+        }
+        #expect(try Data(contentsOf: outboxURL) == corruptPayload)
+
+        let entry = LeafspanWidgetOutboxEntry(id: "entry-1", body: "Captured safely", tags: ["safe"])
+        try LeafspanWidgetSharedStore.appendOutbox(entry, to: container)
+        try LeafspanWidgetSharedStore.appendOutbox(entry, to: container) // idempotent retry
+        let recoveredOutbox = LeafspanWidgetSharedStore.loadOutbox(from: container)
+        #expect(recoveredOutbox.count == 1)
+        #expect(recoveredOutbox.first?.body == "Captured safely")
+
+        let containerItems = try fm.contentsOfDirectory(atPath: container.path)
+        let corruptBackup = containerItems.first { $0.hasPrefix("short-notes-outbox.corrupt-") }
+        #expect(corruptBackup != nil)
+        if let corruptBackup {
+            #expect(try Data(contentsOf: container.appendingPathComponent(corruptBackup)) == corruptPayload)
+        }
+
+        // 3. UTF-8 BOM snapshot decoding + symlink containment
+        let now = Date(timeIntervalSince1970: 1_765_760_200)
+        let snapshot = LeafspanWidgetSnapshot(
+            updatedAt: now,
+            workspaceName: "Vault",
+            items: [
+                LeafspanWidgetShortNoteItem(
+                    id: "Short Notes/bom.md",
+                    relativePath: "Short Notes/bom.md",
+                    title: "BOM Note",
+                    preview: "Decoded cleanly",
+                    tags: [],
+                    isPinned: false,
+                    createdAt: now,
+                    modifiedAt: now
+                )
+            ]
+        )
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        var bomSnapshotData = Data([0xEF, 0xBB, 0xBF])
+        bomSnapshotData.append(try encoder.encode(snapshot))
+        let snapshotURL = container.appendingPathComponent(LeafspanWidgetSharedStore.snapshotFilename)
+        try bomSnapshotData.write(to: snapshotURL)
+        #expect(LeafspanWidgetSharedStore.loadSnapshot(from: container) == snapshot)
+
+        // Replace snapshot and outbox with symlinks pointing outside container
+        try fm.removeItem(at: snapshotURL)
+        try fm.removeItem(at: outboxURL)
+        try Data("outside".utf8).write(to: outsideFile)
+        try fm.createSymbolicLink(at: snapshotURL, withDestinationURL: outsideFile)
+        try fm.createSymbolicLink(at: outboxURL, withDestinationURL: outsideFile)
+
+        #expect(LeafspanWidgetSharedStore.loadSnapshot(from: container) == nil)
+        #expect(LeafspanWidgetSharedStore.loadOutbox(from: container).isEmpty)
+        #expect(throws: Error.self) {
+            try LeafspanWidgetSharedStore.saveSnapshot(snapshot, to: container)
+        }
+        #expect(throws: Error.self) {
+            try LeafspanWidgetSharedStore.appendOutbox(entry, to: container)
+        }
+        #expect(throws: Error.self) {
+            try LeafspanWidgetSharedStore.clearOutbox(in: container)
+        }
+        #expect(try String(contentsOf: outsideFile, encoding: .utf8) == "outside")
+    }
+
     @Test("Scans, pins, merges, and promotes short notes via shared store")
     func sharedStoreLifecycleAndMerge() throws {
         let tempRoot = FileManager.default.temporaryDirectory
