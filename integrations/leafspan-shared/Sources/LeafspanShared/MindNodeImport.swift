@@ -150,8 +150,7 @@ public enum LeafspanMindNodeImport {
         if location.isDirectory == true {
             let contents = url.appendingPathComponent("Contents.data")
             let metadata = url.appendingPathComponent("Metadata.json")
-            if FileManager.default.fileExists(atPath: contents.path),
-               FileManager.default.fileExists(atPath: metadata.path) {
+            if packageEntryExists(contents), packageEntryExists(metadata) {
                 return try readNext(from: url)
             }
             return try readClassicDirectory(from: url)
@@ -163,16 +162,31 @@ public enum LeafspanMindNodeImport {
         return try readClassicArchive(from: url, fileSize: location.fileSize)
     }
 
+    private static func packageEntryExists(_ file: URL) -> Bool {
+        if let values = try? file.resourceValues(forKeys: [.isSymbolicLinkKey]),
+           values.isSymbolicLink == true {
+            return true
+        }
+        return FileManager.default.fileExists(atPath: file.path)
+    }
+
     private static func readClassicDirectory(from url: URL) throws -> String {
         let file = url.appendingPathComponent("contents.xml")
-        let values = try file.resourceValues(
-            forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]
-        )
+        let values: URLResourceValues
+        do {
+            values = try file.resourceValues(
+                forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]
+            )
+        } catch {
+            throw Failure.malformed
+        }
         guard values.isRegularFile == true,
               values.isSymbolicLink != true,
               let size = values.fileSize,
-              size > 0,
-              size <= 12 * 1024 * 1024 else {
+              size > 0 else {
+            throw Failure.malformed
+        }
+        guard size <= 12 * 1024 * 1024 else {
             throw Failure.tooLarge
         }
         let data = try Data(contentsOf: file)
@@ -184,9 +198,10 @@ public enum LeafspanMindNodeImport {
         from url: URL,
         fileSize: Int?
     ) throws -> String {
-        guard let fileSize,
-              fileSize > 0,
-              fileSize <= 64 * 1024 * 1024 else {
+        guard let fileSize, fileSize > 0 else {
+            throw Failure.malformed
+        }
+        guard fileSize <= 64 * 1024 * 1024 else {
             throw Failure.tooLarge
         }
 
@@ -220,22 +235,35 @@ public enum LeafspanMindNodeImport {
     }
 
     private static func parseClassicRoots(from data: Data) throws -> [[String: Any]] {
+        guard !data.isEmpty else {
+            throw Failure.malformed
+        }
         guard data.count <= 12 * 1024 * 1024 else {
             throw Failure.tooLarge
         }
+        // Reject XML/OpenStep plists up front so untrusted DTDs never reach PropertyListSerialization.
+        guard data.starts(with: Data("bplist00".utf8)) else {
+            throw Failure.unsupported
+        }
 
         var format = PropertyListSerialization.PropertyListFormat.binary
-        guard let document = try PropertyListSerialization.propertyList(
-            from: data,
-            options: [],
-            format: &format
-        ) as? [String: Any],
-        format == .binary,
-        let version = document["version"] as? Int,
-        [7, 9].contains(version),
-        let canvas = document["canvas"] as? [String: Any],
-        let maps = canvas["mindMaps"] as? [[String: Any]],
-        !maps.isEmpty else {
+        let parsed: Any
+        do {
+            parsed = try PropertyListSerialization.propertyList(
+                from: data,
+                options: [],
+                format: &format
+            )
+        } catch {
+            throw Failure.malformed
+        }
+        guard let document = parsed as? [String: Any],
+              format == .binary,
+              let version = document["version"] as? Int,
+              [7, 9].contains(version),
+              let canvas = document["canvas"] as? [String: Any],
+              let maps = canvas["mindMaps"] as? [[String: Any]],
+              !maps.isEmpty else {
             throw Failure.unsupported
         }
 
@@ -416,14 +444,21 @@ public enum LeafspanMindNodeImport {
         limit: Int
     ) throws -> Data {
         let file = url.appendingPathComponent(name)
-        let values = try file.resourceValues(
-            forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]
-        )
+        let values: URLResourceValues
+        do {
+            values = try file.resourceValues(
+                forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]
+            )
+        } catch {
+            throw Failure.malformed
+        }
         guard values.isRegularFile == true,
               values.isSymbolicLink != true,
               let size = values.fileSize,
-              size > 0,
-              size <= limit else {
+              size > 0 else {
+            throw Failure.malformed
+        }
+        guard size <= limit else {
             throw Failure.tooLarge
         }
 
@@ -641,7 +676,7 @@ public enum LeafspanMindNodeImport {
         topics: [String: NextTopic],
         visited: inout Set<String>
     ) throws -> [VisibleNextTopic] {
-        guard depth <= 64 else { throw Failure.tooDeep }
+        guard depth < 64 else { throw Failure.tooDeep }
         guard visited.insert(id).inserted,
               let topic = topics[id] else {
             throw Failure.malformed
@@ -650,10 +685,7 @@ public enum LeafspanMindNodeImport {
         let children = try topic.children.flatMap {
             try collectVisibleNextTopics($0, depth: depth + 1, topics: topics, visited: &visited)
         }
-        let title = topic.title
-            .components(separatedBy: .newlines)
-            .joined(separator: " ")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let title = LeafspanMindMapImportSupport.flattenOneLine(topic.title)
 
         guard !title.isEmpty || topic.note == nil else {
             throw Failure.malformed
@@ -661,6 +693,18 @@ public enum LeafspanMindNodeImport {
         return title.isEmpty
             ? children
             : [.init(title: title, note: topic.note, children: children)]
+    }
+
+    private static func emitNextNotes(
+        _ note: String?,
+        indent: String,
+        into lines: inout [String]
+    ) {
+        guard let note else { return }
+        for line in LeafspanMindMapImportSupport.splitLinesNormalized(note) {
+            let escaped = escape(line)
+            lines.append(indent + (escaped.isEmpty ? ">" : "> " + escaped))
+        }
     }
 
     private static func emitVisibleNextTopics(
@@ -671,9 +715,7 @@ public enum LeafspanMindNodeImport {
         for topic in topics {
             let indent = String(repeating: "  ", count: depth)
             lines.append(indent + "- " + escape(topic.title))
-            if let note = topic.note {
-                lines.append(indent + "  > " + escape(note))
-            }
+            emitNextNotes(topic.note, indent: indent + "  ", into: &lines)
             emitVisibleNextTopics(topic.children, depth: depth + 1, into: &lines)
         }
     }
@@ -685,14 +727,14 @@ public enum LeafspanMindNodeImport {
         var lines: [String] = []
         if visibleRoots.count == 1 {
             lines.append("# " + escape(visibleRoots[0].title))
-            if let note = visibleRoots[0].note {
-                lines.append("> " + escape(note))
-            }
+            emitNextNotes(visibleRoots[0].note, indent: "", into: &lines)
             emitVisibleNextTopics(visibleRoots[0].children, depth: 0, into: &lines)
         } else {
-            let title = url.deletingPathExtension().lastPathComponent
+            let rawTitle = url.deletingPathExtension().lastPathComponent
                 .replacingOccurrences(of: "-", with: " ")
                 .replacingOccurrences(of: "_", with: " ")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            let title = rawTitle.isEmpty ? "Mind Maps" : rawTitle
             lines.append("# " + escape(title))
             emitVisibleNextTopics(visibleRoots, depth: 0, into: &lines)
         }
@@ -700,7 +742,8 @@ public enum LeafspanMindNodeImport {
     }
 
     private static func noteParagraphs(_ html: String) -> [String] {
-        let blocks = html.replacingOccurrences(
+        let normalized = LeafspanLineEnding.normalizeToLF(html)
+        let blocks = normalized.replacingOccurrences(
             of: #"(?i)</p\s*>\s*"#,
             with: "\n",
             options: .regularExpression
@@ -739,41 +782,10 @@ public enum LeafspanMindNodeImport {
             value.replacingOccurrences(of: pair.0, with: pair.1)
         }
 
-        return decoded
-            .components(separatedBy: .newlines)
-            .joined(separator: " ")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return LeafspanMindMapImportSupport.flattenOneLine(decoded)
     }
 
     private static func escape(_ text: String) -> String {
-        let flattened = text
-            .components(separatedBy: .newlines)
-            .joined(separator: " ")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        let safe = flattened.replacingOccurrences(
-            of: #"&(?=[A-Za-z#][A-Za-z0-9#xX]*;)"#,
-            with: "&amp;",
-            options: .regularExpression
-        )
-        let punctuation: Set<Character> = [
-            "\\", "`", "*", "_", "{", "}", "[", "]",
-            "#", "+", "-", "!", "|", "~"
-        ]
-
-        var escaped = ""
-        for character in safe {
-            switch character {
-            case "<":
-                escaped += "&lt;"
-            case ">":
-                escaped += "&gt;"
-            default:
-                if punctuation.contains(character) {
-                    escaped.append("\\")
-                }
-                escaped.append(character)
-            }
-        }
-        return escaped
+        LeafspanMindMapImportSupport.escapeInlineText(text)
     }
 }

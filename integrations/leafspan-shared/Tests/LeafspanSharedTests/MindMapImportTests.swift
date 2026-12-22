@@ -235,4 +235,288 @@ final class MindMapImportTests: XCTestCase {
             }
         }
     }
+
+    // MARK: - MindNode Classic & Next
+
+    private func encodeVarint(_ value: UInt64) -> Data {
+        var remaining = value
+        var data = Data()
+        while true {
+            var byte = UInt8(remaining & 0x7f)
+            remaining >>= 7
+            if remaining != 0 {
+                byte |= 0x80
+                data.append(byte)
+            } else {
+                data.append(byte)
+                break
+            }
+        }
+        return data
+    }
+
+    private func encodeBytesField(tag: Int, _ payload: Data) -> Data {
+        var data = encodeVarint(UInt64((tag << 3) | 2))
+        data.append(encodeVarint(UInt64(payload.count)))
+        data.append(payload)
+        return data
+    }
+
+    private func encodeVarintField(tag: Int, _ value: UInt64) -> Data {
+        var data = encodeVarint(UInt64((tag << 3) | 0))
+        data.append(encodeVarint(value))
+        return data
+    }
+
+    private func encodeNextText(_ text: String) -> Data {
+        let run = encodeBytesField(tag: 1, Data(text.utf8))
+        let span = encodeBytesField(tag: 4, run)
+        return encodeBytesField(tag: 1, span)
+    }
+
+    private func encodeNextNote(_ note: String) -> Data {
+        let run = encodeBytesField(tag: 1, Data(note.utf8))
+        let body = encodeBytesField(tag: 4, run)
+        return encodeBytesField(tag: 1, body)
+    }
+
+    private func makeNextContentsData(
+        treeID: Data = Data(repeating: 0x11, count: 16),
+        nodes: [(id: Data, parentID: Data, order: UInt64, title: String, note: String?)]
+    ) -> Data {
+        var recordsData = Data()
+        var relationsData = Data()
+        for node in nodes {
+            var properties = encodeVarintField(tag: 7, node.order)
+            properties.append(encodeBytesField(tag: 11, encodeNextText(node.title)))
+            if let note = node.note {
+                properties.append(encodeBytesField(tag: 12, encodeNextNote(note)))
+            }
+            var record = encodeBytesField(tag: 1, node.id)
+            record.append(encodeBytesField(tag: 2, properties))
+            recordsData.append(encodeBytesField(tag: 2, record))
+
+            var relation = encodeBytesField(tag: 1, node.id)
+            relation.append(encodeBytesField(tag: 2, node.parentID))
+            relationsData.append(encodeBytesField(tag: 2, relation))
+        }
+
+        var tree = encodeBytesField(tag: 1, treeID)
+        tree.append(relationsData)
+
+        var document = recordsData
+        document.append(encodeBytesField(tag: 3, tree))
+
+        let content = encodeBytesField(tag: 1, document)
+        var snapshot = encodeBytesField(tag: 1, treeID)
+        snapshot.append(encodeBytesField(tag: 2, content))
+        return encodeBytesField(tag: 1, snapshot)
+    }
+
+    private func makeClassicMindNodePlist(
+        version: Int = 9,
+        mainNode: [String: Any]
+    ) throws -> Data {
+        let plist: [String: Any] = [
+            "version": version,
+            "canvas": [
+                "mindMaps": [
+                    ["mainNode": mainNode]
+                ]
+            ]
+        ]
+        return try PropertyListSerialization.data(
+            fromPropertyList: plist,
+            format: .binary,
+            options: 0
+        )
+    }
+
+    func testMindNodeClassicImportsTasksMultilineCRLFNotesAndEscapesOrderedListDelimiters() throws {
+        let dir = try makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let mainNode: [String: Any] = [
+            "title": ["text": "<p>Project<br/>Overview</p>"],
+            "note": ["text": "<p>First line<br/>continued</p>\r\n<p>Second\r\nThird</p>\r\n<p>1. Ordered &amp; &lt;tag&gt;</p>"],
+            "subnodes": [
+                [
+                    "title": ["text": "<p>1. Release v2.0 (final)</p>"],
+                    "task": ["state": 1],
+                    "subnodes": []
+                ],
+                [
+                    "title": ["text": "<p>1.5 Verify *italic* &amp;lt;literal&amp;gt;</p>"],
+                    "task": ["state": 2],
+                    "subnodes": []
+                ]
+            ]
+        ]
+        let plistData = try makeClassicMindNodePlist(mainNode: mainNode)
+
+        let archive = dir.appendingPathComponent("Classic.mindnode")
+        try makeStoredZip(entries: [("contents.xml", plistData)]).write(to: archive)
+
+        let expected = """
+        # Project Overview
+        > First line continued
+        > Second
+        > Third
+        > 1\\. Ordered & &lt;tag&gt;
+        - [ ] 1\\. Release v2.0 (final)
+        - [x] 1.5 Verify \\*italic\\* &amp;lt;literal&amp;gt;
+
+        """
+        XCTAssertEqual(try LeafspanMindNodeImport.markdown(from: archive), expected)
+
+        let bundle = dir.appendingPathComponent("ClassicDir.mindnode", isDirectory: true)
+        try FileManager.default.createDirectory(at: bundle, withIntermediateDirectories: true)
+        try plistData.write(to: bundle.appendingPathComponent("contents.xml"))
+        XCTAssertEqual(try LeafspanMindNodeImport.markdown(from: bundle), expected)
+    }
+
+    func testMindNodeClassicRejectsXMLPlistDTDAndClassifiesSymlinksOrEmptyAsMalformed() throws {
+        let dir = try makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let xmlPlist = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd" [<!ENTITY x "boom">]>
+        <plist version="1.0"><dict><key>version</key><integer>9</integer></dict></plist>
+        """
+        let xmlBundle = dir.appendingPathComponent("XMLPlist.mindnode", isDirectory: true)
+        try FileManager.default.createDirectory(at: xmlBundle, withIntermediateDirectories: true)
+        try Data(xmlPlist.utf8).write(to: xmlBundle.appendingPathComponent("contents.xml"))
+        XCTAssertThrowsError(try LeafspanMindNodeImport.markdown(from: xmlBundle)) { error in
+            guard case LeafspanMindNodeImport.Failure.unsupported = error else {
+                return XCTFail("Expected unsupported error, got \(error)")
+            }
+        }
+
+        let target = dir.appendingPathComponent("secret.plist")
+        try makeClassicMindNodePlist(mainNode: ["title": ["text": "<p>Leak</p>"], "subnodes": []]).write(to: target)
+        let symlinkBundle = dir.appendingPathComponent("Symlink.mindnode", isDirectory: true)
+        try FileManager.default.createDirectory(at: symlinkBundle, withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(
+            at: symlinkBundle.appendingPathComponent("contents.xml"),
+            withDestinationURL: target
+        )
+        XCTAssertThrowsError(try LeafspanMindNodeImport.markdown(from: symlinkBundle)) { error in
+            guard case LeafspanMindNodeImport.Failure.malformed = error else {
+                return XCTFail("Expected malformed error for symlink contents.xml, got \(error)")
+            }
+        }
+
+        let emptyArchive = dir.appendingPathComponent("Empty.mindnode")
+        try Data().write(to: emptyArchive)
+        XCTAssertThrowsError(try LeafspanMindNodeImport.markdown(from: emptyArchive)) { error in
+            guard case LeafspanMindNodeImport.Failure.malformed = error else {
+                return XCTFail("Expected malformed error for empty archive, got \(error)")
+            }
+        }
+
+        let missingContentsBundle = dir.appendingPathComponent("Missing.mindnode", isDirectory: true)
+        try FileManager.default.createDirectory(at: missingContentsBundle, withIntermediateDirectories: true)
+        XCTAssertThrowsError(try LeafspanMindNodeImport.markdown(from: missingContentsBundle)) { error in
+            guard case LeafspanMindNodeImport.Failure.malformed = error else {
+                return XCTFail("Expected malformed error for missing contents.xml, got \(error)")
+            }
+        }
+    }
+
+    func testMindNodeNextPreservesMultilineCRLFNotesFallbackTitleAndDepthLimits() throws {
+        let dir = try makeTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let treeID = Data(repeating: 0x01, count: 16)
+        let rootID = Data(repeating: 0x02, count: 16)
+        let childID = Data(repeating: 0x03, count: 16)
+
+        let nextBundle = dir.appendingPathComponent("Next.mindnode", isDirectory: true)
+        try FileManager.default.createDirectory(at: nextBundle, withIntermediateDirectories: true)
+        let metadata = try JSONSerialization.data(
+            withJSONObject: ["fileFormatVersion": 1, "minFileFormatVersionForReading": 1]
+        )
+        try metadata.write(to: nextBundle.appendingPathComponent("Metadata.json"))
+        let contents = makeNextContentsData(
+            treeID: treeID,
+            nodes: [
+                (id: rootID, parentID: treeID, order: 0, title: "Root\r\nTitle", note: "Line 1\r\nLine 2"),
+                (id: childID, parentID: rootID, order: 0, title: "1. Child", note: "Alpha\r\n2) Beta\rGamma")
+            ]
+        )
+        try contents.write(to: nextBundle.appendingPathComponent("Contents.data"))
+
+        XCTAssertEqual(
+            try LeafspanMindNodeImport.markdown(from: nextBundle),
+            """
+            # Root Title
+            > Line 1
+            > Line 2
+            - 1\\. Child
+              > Alpha
+              > 2\\) Beta
+              > Gamma
+
+            """
+        )
+
+        // Multi-root package whose filename sanitizes to whitespace should fall back to "Mind Maps".
+        let root2ID = Data(repeating: 0x04, count: 16)
+        let multiRootBundle = dir.appendingPathComponent("---_---.mindnode", isDirectory: true)
+        try FileManager.default.createDirectory(at: multiRootBundle, withIntermediateDirectories: true)
+        try metadata.write(to: multiRootBundle.appendingPathComponent("Metadata.json"))
+        try makeNextContentsData(
+            treeID: treeID,
+            nodes: [
+                (id: rootID, parentID: treeID, order: 0, title: "First", note: nil),
+                (id: root2ID, parentID: treeID, order: 1, title: "Second", note: nil)
+            ]
+        ).write(to: multiRootBundle.appendingPathComponent("Contents.data"))
+
+        XCTAssertEqual(
+            try LeafspanMindNodeImport.markdown(from: multiRootBundle),
+            "# Mind Maps\n- First\n- Second\n"
+        )
+
+        // Symlinked Contents.data must fail with malformed (not tooLarge).
+        let symlinkNext = dir.appendingPathComponent("SymlinkNext.mindnode", isDirectory: true)
+        try FileManager.default.createDirectory(at: symlinkNext, withIntermediateDirectories: true)
+        try metadata.write(to: symlinkNext.appendingPathComponent("Metadata.json"))
+        try FileManager.default.createSymbolicLink(
+            at: symlinkNext.appendingPathComponent("Contents.data"),
+            withDestinationURL: nextBundle.appendingPathComponent("Contents.data")
+        )
+        XCTAssertThrowsError(try LeafspanMindNodeImport.markdown(from: symlinkNext)) { error in
+            guard case LeafspanMindNodeImport.Failure.malformed = error else {
+                return XCTFail("Expected malformed error for symlinked Contents.data, got \(error)")
+            }
+        }
+
+        // Depth 65 (indices 0...64) exceeds the documented 64-level maximum.
+        var deepNodes: [(id: Data, parentID: Data, order: UInt64, title: String, note: String?)] = []
+        for level in 0...64 {
+            var nodeID = Data(repeating: 0, count: 16)
+            nodeID[0] = UInt8(level + 2)
+            let parentID: Data
+            if level == 0 {
+                parentID = treeID
+            } else {
+                var prev = Data(repeating: 0, count: 16)
+                prev[0] = UInt8(level + 1)
+                parentID = prev
+            }
+            deepNodes.append((id: nodeID, parentID: parentID, order: 0, title: "Level \(level)", note: nil))
+        }
+        let deepBundle = dir.appendingPathComponent("DeepNext.mindnode", isDirectory: true)
+        try FileManager.default.createDirectory(at: deepBundle, withIntermediateDirectories: true)
+        try metadata.write(to: deepBundle.appendingPathComponent("Metadata.json"))
+        try makeNextContentsData(treeID: treeID, nodes: deepNodes)
+            .write(to: deepBundle.appendingPathComponent("Contents.data"))
+        XCTAssertThrowsError(try LeafspanMindNodeImport.markdown(from: deepBundle)) { error in
+            guard case LeafspanMindNodeImport.Failure.tooDeep = error else {
+                return XCTFail("Expected tooDeep error, got \(error)")
+            }
+        }
+    }
 }
