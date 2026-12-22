@@ -278,4 +278,108 @@ struct ShortNoteKitTests {
         let scanned = LeafspanShortNoteStore.scanShortNotes(in: tempRoot)
         #expect(scanned.contains(where: { $0.note.relativePath == "Inbox/bom-external.md" }))
     }
+
+    @Test("Enforces symlink containment, ignore rules, and symlinked workspace roots in store")
+    func containmentIgnoreRulesAndSymlinkedRoot() throws {
+        let fm = FileManager.default
+        let base = fm.temporaryDirectory
+            .appendingPathComponent("leafspan-shortnote-sec-\(UUID().uuidString)", isDirectory: true)
+        let realRoot = base.appendingPathComponent("RealVault", isDirectory: true)
+        let linkRoot = base.appendingPathComponent("VaultLink", isDirectory: true)
+        let outsideDir = base.appendingPathComponent("Outside", isDirectory: true)
+        let shortDir = realRoot.appendingPathComponent("Short Notes", isDirectory: true)
+        let ignoredDir = realRoot.appendingPathComponent("IgnoredFolder", isDirectory: true)
+        let nodeModules = realRoot.appendingPathComponent("node_modules", isDirectory: true)
+        let bundleDir = realRoot.appendingPathComponent("Diagram.leafnote", isDirectory: true)
+        try fm.createDirectory(at: shortDir, withIntermediateDirectories: true)
+        try fm.createDirectory(at: ignoredDir, withIntermediateDirectories: true)
+        try fm.createDirectory(at: nodeModules, withIntermediateDirectories: true)
+        try fm.createDirectory(at: bundleDir, withIntermediateDirectories: true)
+        try fm.createDirectory(at: outsideDir, withIntermediateDirectories: true)
+        try fm.createSymbolicLink(at: linkRoot, withDestinationURL: realRoot)
+        defer { try? fm.removeItem(at: base) }
+
+        try "IgnoredFolder/\n".write(to: realRoot.appendingPathComponent(".leafspanignore"), atomically: true, encoding: .utf8)
+
+        // Plain note inside Short Notes without `type: short-note` frontmatter must be discovered under symlinked root.
+        let validShort = shortDir.appendingPathComponent("plain-folder-short.md")
+        try "Captured via symlinked root #focus\n".write(to: validShort, atomically: true, encoding: .utf8)
+
+        // Ignored & bundle notes must not be scanned.
+        let ignoredMD = "---\ntype: short-note\n---\n\nIgnored note\n"
+        try ignoredMD.write(to: ignoredDir.appendingPathComponent("skip.md"), atomically: true, encoding: .utf8)
+        try ignoredMD.write(to: nodeModules.appendingPathComponent("dep.md"), atomically: true, encoding: .utf8)
+        try ignoredMD.write(to: bundleDir.appendingPathComponent("inside.md"), atomically: true, encoding: .utf8)
+
+        // Symlinked file inside Short Notes pointing outside workspace must be excluded and rejected on write ops.
+        let secretOutside = outsideDir.appendingPathComponent("secret.md")
+        try "---\ntype: short-note\n---\n\nTop secret\n".write(to: secretOutside, atomically: true, encoding: .utf8)
+        let symlinkShort = shortDir.appendingPathComponent("escape.md")
+        try fm.createSymbolicLink(at: symlinkShort, withDestinationURL: secretOutside)
+
+        let scanned = LeafspanShortNoteStore.scanShortNotes(in: linkRoot)
+        #expect(scanned.count == 1)
+        #expect(scanned.first?.note.relativePath == "Short Notes/plain-folder-short.md")
+
+        #expect(throws: Error.self) {
+            try LeafspanShortNoteStore.togglePin(at: symlinkShort)
+        }
+        #expect(throws: Error.self) {
+            try LeafspanShortNoteStore.promoteToLongNote(at: symlinkShort, workspaceRoot: linkRoot)
+        }
+
+        // Merge with removeOriginals: true must ignore/skip outside/symlinked URLs and never delete them.
+        let merged = try LeafspanShortNoteStore.mergeToLongNote(
+            urls: [validShort, symlinkShort, secretOutside],
+            title: "Safe Merge",
+            workspaceRoot: linkRoot,
+            removeOriginals: true
+        )
+        let mergedContent = try String(contentsOf: merged, encoding: .utf8)
+        #expect(mergedContent.contains("Captured via symlinked root"))
+        #expect(!mergedContent.contains("Top secret"))
+        #expect(!fm.fileExists(atPath: validShort.path))
+        #expect(fm.fileExists(atPath: secretOutside.path))
+        #expect((try? fm.destinationOfSymbolicLink(atPath: symlinkShort.path)) != nil)
+    }
+
+    @Test("Supports UTF-16LE/BE short notes in scan, pin, promote, and Quick Capture migration")
+    func utf16DecodingAcrossShortNoteOperations() throws {
+        let fm = FileManager.default
+        let tempRoot = fm.temporaryDirectory
+            .appendingPathComponent("leafspan-shortnote-utf16-\(UUID().uuidString)", isDirectory: true)
+        let shortDir = tempRoot.appendingPathComponent("Short Notes", isDirectory: true)
+        let inboxDir = tempRoot.appendingPathComponent("Inbox", isDirectory: true)
+        try fm.createDirectory(at: shortDir, withIntermediateDirectories: true)
+        try fm.createDirectory(at: inboxDir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: tempRoot) }
+
+        let utf16NoteURL = inboxDir.appendingPathComponent("utf16-note.md")
+        let utf16Content = "---\ntype: short-note\npinned: false\n---\n\nUTF16 笔记 #encoding\n"
+        let utf16Data = Data([0xFF, 0xFE]) + (utf16Content.data(using: .utf16LittleEndian) ?? Data())
+        try utf16Data.write(to: utf16NoteURL)
+
+        let scanned = LeafspanShortNoteStore.scanShortNotes(in: tempRoot)
+        #expect(scanned.count == 1)
+        #expect(scanned.first?.note.body.contains("UTF16 笔记") == true)
+        #expect(scanned.first?.note.tags == ["encoding"])
+
+        let pinned = try LeafspanShortNoteStore.togglePin(at: utf16NoteURL)
+        #expect(pinned == true)
+
+        let promotedURL = try LeafspanShortNoteStore.promoteToLongNote(at: utf16NoteURL, workspaceRoot: tempRoot)
+        let promotedText = try String(contentsOf: promotedURL, encoding: .utf8)
+        #expect(promotedText.contains("UTF16 笔记"))
+        #expect(!fm.fileExists(atPath: utf16NoteURL.path))
+
+        let legacyURL = tempRoot.appendingPathComponent("Quick Capture.md")
+        let legacyBody = "# Quick Capture\n\n## 2026-12-20 11:00\n\nMigrated UTF16 #inbox\n"
+        let legacyBE = Data([0xFE, 0xFF]) + (legacyBody.data(using: .utf16BigEndian) ?? Data())
+        try legacyBE.write(to: legacyURL)
+
+        let migratedCount = try LeafspanShortNoteStore.migrateLegacyQuickCaptureIfNeeded(workspaceRoot: tempRoot)
+        #expect(migratedCount == 1)
+        let afterMigration = LeafspanShortNoteStore.scanShortNotes(in: tempRoot)
+        #expect(afterMigration.contains(where: { $0.note.body.contains("Migrated UTF16") && $0.note.tags == ["inbox"] }))
+    }
 }

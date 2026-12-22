@@ -447,12 +447,21 @@ public enum LeafspanShortNoteStore {
     }
 
     public static func scanShortNotes(in workspaceRoot: URL) -> [Entry] {
+        let maxBytesPerFile = 2 * 1024 * 1024
         let standardizedRoot = workspaceRoot.standardizedFileURL
+        let canonicalRoot = standardizedRoot.resolvingSymlinksInPath().standardizedFileURL
         let rootPath = standardizedRoot.path
+        let canonicalRootPath = canonicalRoot.path
         let fm = FileManager.default
+        let skippedBundleExtensions: Set<String> = ["leafnote", "mindnode", "app", "xcworkspace", "xcodeproj"]
+        let ignoreRules = LeafspanIgnoreRules.load(fromWorkspaceRoot: canonicalRoot, fileManager: fm)
+        let rootIsSymlink = (try? standardizedRoot.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) == true
+        let enumRoot = rootIsSymlink ? canonicalRoot : standardizedRoot
+        let enumPrefix = normalizedFolderPrefix(enumRoot.path)
+
         guard let enumerator = fm.enumerator(
-            at: standardizedRoot,
-            includingPropertiesForKeys: [.isRegularFileKey, .contentModificationDateKey],
+            at: enumRoot,
+            includingPropertiesForKeys: [.isDirectoryKey, .isRegularFileKey, .isSymbolicLinkKey, .contentModificationDateKey],
             options: [.skipsHiddenFiles, .skipsPackageDescendants]
         ) else {
             return []
@@ -460,13 +469,46 @@ public enum LeafspanShortNoteStore {
 
         var entries: [Entry] = []
         for case let fileURL as URL in enumerator {
-            guard fileURL.pathExtension.lowercased() == "md" else { continue }
-            let values = try? fileURL.resourceValues(forKeys: [.isRegularFileKey, .contentModificationDateKey])
-            guard values?.isRegularFile == true else { continue }
+            let values = try? fileURL.resourceValues(forKeys: [.isDirectoryKey, .isRegularFileKey, .isSymbolicLinkKey, .contentModificationDateKey])
+            let isDir = values?.isDirectory == true
+            if values?.isSymbolicLink == true {
+                if isDir { enumerator.skipDescendants() }
+                continue
+            }
 
-            let relPath = relativePath(for: fileURL, rootPath: rootPath)
+            let standardized = fileURL.standardizedFileURL
+            let relPath = standardized.path.hasPrefix(enumPrefix)
+                ? String(standardized.path.dropFirst(enumPrefix.count))
+                : standardized.lastPathComponent
+
+            if ignoreRules.isIgnored(relativePath: relPath, isDirectory: isDir) {
+                if isDir { enumerator.skipDescendants() }
+                continue
+            }
+
+            let ext = standardized.pathExtension.lowercased()
+            if isDir {
+                if skippedBundleExtensions.contains(ext) {
+                    enumerator.skipDescendants()
+                }
+                continue
+            }
+
+            guard ext == "md", values?.isRegularFile == true else { continue }
+            guard let stamp = LeafspanSearchFileAccess.fileStampIfContained(
+                standardized,
+                inRootPath: rootPath,
+                canonicalRootPath: canonicalRootPath
+            ) else {
+                continue
+            }
+            guard stamp.size <= Int64(maxBytesPerFile),
+                  !LeafspanSearchFileAccess.isDataless(standardized) else {
+                continue
+            }
+
             let inFolder = LeafspanShortNoteParser.isInShortNotesFolder(relativePath: relPath)
-            guard let content = readTextIfShortNoteCandidate(url: fileURL, isInShortNotesFolder: inFolder),
+            guard let content = readTextIfShortNoteCandidate(url: standardized, isInShortNotesFolder: inFolder),
                   let note = LeafspanShortNoteParser.parse(
                     markdown: content,
                     relativePath: relPath,
@@ -474,7 +516,7 @@ public enum LeafspanShortNoteStore {
                   ) else {
                 continue
             }
-            entries.append(Entry(url: fileURL, note: note))
+            entries.append(Entry(url: standardized, note: note))
         }
 
         return entries.sorted { lhs, rhs in
@@ -492,7 +534,11 @@ public enum LeafspanShortNoteStore {
         workspaceRoot: URL
     ) throws -> URL {
         let folder = workspaceRoot.appendingPathComponent(LeafspanShortNoteParser.folderName, isDirectory: true)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        if FileManager.default.fileExists(atPath: folder.path) || isSymbolicLink(at: folder) {
+            _ = try LeafspanPathSecurity.validateContainedURL(folder, in: workspaceRoot, allowSymlinks: false).get()
+        } else {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        }
 
         let now = Date()
         let baseName = LeafspanShortNoteParser.defaultFilename(for: now)
@@ -514,20 +560,34 @@ public enum LeafspanShortNoteStore {
     }
 
     public static func togglePin(at url: URL) throws -> Bool {
-        let data = try LeafspanCoordinatedFileIO.coordinatedRead(from: url)
-        let current = String(decoding: data, as: UTF8.self)
-        let wasPinned = LeafspanShortNoteParser.parse(markdown: current, relativePath: url.standardizedFileURL.path)?.isPinned ?? false
+        let standardized = url.standardizedFileURL
+        if isSymbolicLink(at: standardized) {
+            throw LeafspanPathSecurityError.symlinkDetected(standardized.path)
+        }
+        let data = try LeafspanCoordinatedFileIO.coordinatedRead(from: standardized)
+        guard let current = decodePreservingUTF8Format(data) else {
+            throw CocoaError(.fileReadInapplicableStringEncoding)
+        }
+        let wasPinned = LeafspanShortNoteParser.parse(markdown: current, relativePath: standardized.path)?.isPinned ?? false
         let nextPinned = !wasPinned
         let updated = LeafspanShortNoteParser.updatingPinned(in: current, isPinned: nextPinned)
-        try LeafspanCoordinatedFileIO.coordinatedWrite(Data(updated.utf8), to: url)
+        try LeafspanCoordinatedFileIO.coordinatedWrite(Data(updated.utf8), to: standardized)
         return nextPinned
     }
 
     public static func promoteToLongNote(at url: URL, workspaceRoot: URL, fallbackName: String = "Note") throws -> URL {
-        let data = try LeafspanCoordinatedFileIO.coordinatedRead(from: url)
-        let current = String(decoding: data, as: UTF8.self)
-        let parsed = LeafspanShortNoteParser.parse(markdown: current, relativePath: url.standardizedFileURL.path)
-        let fallbackTitle = parsed?.title ?? url.deletingPathExtension().lastPathComponent
+        let validatedURL = try LeafspanPathSecurity.validateContainedURL(
+            url,
+            in: workspaceRoot,
+            allowSymlinks: false
+        ).get()
+        let data = try LeafspanCoordinatedFileIO.coordinatedRead(from: validatedURL)
+        guard let current = decodePreservingUTF8Format(data) else {
+            throw CocoaError(.fileReadInapplicableStringEncoding)
+        }
+        let relPath = relativePath(for: validatedURL, workspaceRoot: workspaceRoot)
+        let parsed = LeafspanShortNoteParser.parse(markdown: current, relativePath: relPath)
+        let fallbackTitle = parsed?.title ?? validatedURL.deletingPathExtension().lastPathComponent
         let promoted = LeafspanShortNoteParser.promoteToLongNoteMarkdown(current, fallbackTitle: fallbackTitle)
 
         let safeBase = LeafspanWorkspacePathUtilities.sanitizedPathComponent(
@@ -540,8 +600,8 @@ public enum LeafspanShortNoteStore {
             pathExtension: "md"
         )
         try LeafspanCoordinatedFileIO.coordinatedWrite(Data(promoted.utf8), to: destination)
-        if destination.standardizedFileURL != url.standardizedFileURL {
-            try? FileManager.default.removeItem(at: url)
+        if destination.standardizedFileURL.resolvingSymlinksInPath() != validatedURL {
+            try? FileManager.default.removeItem(at: validatedURL)
         }
         return destination
     }
@@ -552,15 +612,24 @@ public enum LeafspanShortNoteStore {
         workspaceRoot: URL,
         removeOriginals: Bool = false
     ) throws -> URL {
-        let rootPath = workspaceRoot.standardizedFileURL.path
         var parsedNotes: [LeafspanShortNote] = []
+        var mergedSourceURLs: [URL] = []
         for url in urls {
-            guard let data = try? LeafspanCoordinatedFileIO.coordinatedRead(from: url) else { continue }
-            let markdown = String(decoding: data, as: UTF8.self)
-            let relPath = relativePath(for: url, rootPath: rootPath)
-            let modified = (try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? Date()
+            guard case .success(let validatedURL) = LeafspanPathSecurity.validateContainedURL(
+                url,
+                in: workspaceRoot,
+                allowSymlinks: false
+            ),
+                  !LeafspanSearchFileAccess.isDataless(validatedURL),
+                  let data = try? LeafspanCoordinatedFileIO.coordinatedRead(from: validatedURL),
+                  let markdown = decodePreservingUTF8Format(data) else {
+                continue
+            }
+            let relPath = relativePath(for: validatedURL, workspaceRoot: workspaceRoot)
+            let modified = (try? validatedURL.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? Date()
             if let note = LeafspanShortNoteParser.parse(markdown: markdown, relativePath: relPath, modifiedAt: modified) {
                 parsedNotes.append(note)
+                mergedSourceURLs.append(validatedURL)
             }
         }
 
@@ -579,7 +648,8 @@ public enum LeafspanShortNoteStore {
         )
         try LeafspanCoordinatedFileIO.coordinatedWrite(Data(mergedMarkdown.utf8), to: destination)
         if removeOriginals {
-            for url in urls where url.standardizedFileURL != destination.standardizedFileURL {
+            let canonicalDest = destination.standardizedFileURL.resolvingSymlinksInPath()
+            for url in mergedSourceURLs where url != canonicalDest {
                 try? FileManager.default.removeItem(at: url)
             }
         }
@@ -589,15 +659,34 @@ public enum LeafspanShortNoteStore {
     public static func hasLegacyQuickCapture(in workspaceRoot: URL?) -> Bool {
         guard let root = workspaceRoot else { return false }
         let legacyURL = root.appendingPathComponent("Quick Capture.md")
-        return FileManager.default.fileExists(atPath: legacyURL.path)
+        guard case .success(let validated) = LeafspanPathSecurity.validateContainedURL(
+            legacyURL,
+            in: root,
+            allowSymlinks: false
+        ) else {
+            return false
+        }
+        return FileManager.default.fileExists(atPath: validated.path)
     }
 
     @discardableResult
     public static func migrateLegacyQuickCaptureIfNeeded(workspaceRoot: URL) throws -> Int {
         let legacyURL = workspaceRoot.appendingPathComponent("Quick Capture.md")
-        guard FileManager.default.fileExists(atPath: legacyURL.path) else { return 0 }
-        let data = try LeafspanCoordinatedFileIO.coordinatedRead(from: legacyURL)
-        let content = String(decoding: data, as: UTF8.self)
+        guard FileManager.default.fileExists(atPath: legacyURL.path) || isSymbolicLink(at: legacyURL) else {
+            return 0
+        }
+        let validatedLegacyURL = try LeafspanPathSecurity.validateContainedURL(
+            legacyURL,
+            in: workspaceRoot,
+            allowSymlinks: false
+        ).get()
+        guard !LeafspanSearchFileAccess.isDataless(validatedLegacyURL) else {
+            return 0
+        }
+        let data = try LeafspanCoordinatedFileIO.coordinatedRead(from: validatedLegacyURL)
+        guard let content = decodePreservingUTF8Format(data) else {
+            throw CocoaError(.fileReadInapplicableStringEncoding)
+        }
         let drafts = LeafspanShortNoteParser.splitLegacyQuickCapture(content)
         guard !drafts.isEmpty else { return 0 }
 
@@ -622,28 +711,90 @@ public enum LeafspanShortNoteStore {
             try LeafspanCoordinatedFileIO.coordinatedWrite(Data(md.utf8), to: dest)
         }
 
-        try? FileManager.default.removeItem(at: legacyURL)
+        try? FileManager.default.removeItem(at: validatedLegacyURL)
         return drafts.count
     }
 
-    private static func relativePath(for url: URL, rootPath: String) -> String {
-        let full = url.standardizedFileURL.path
-        let prefix = rootPath.hasSuffix("/") ? rootPath : rootPath + "/"
-        if full.hasPrefix(prefix) {
-            return String(full.dropFirst(prefix.count))
+    private static func normalizedFolderPrefix(_ path: String) -> String {
+        if path == "/" { return "/" }
+        return path.hasSuffix("/") ? path : path + "/"
+    }
+
+    private static func relativePath(for url: URL, workspaceRoot: URL) -> String {
+        let stdPath = url.standardizedFileURL.path
+        let stdPrefix = normalizedFolderPrefix(workspaceRoot.standardizedFileURL.path)
+        if stdPath.hasPrefix(stdPrefix) {
+            return String(stdPath.dropFirst(stdPrefix.count))
+        }
+        let canonicalPath = url.standardizedFileURL.resolvingSymlinksInPath().path
+        let canonicalPrefix = normalizedFolderPrefix(workspaceRoot.standardizedFileURL.resolvingSymlinksInPath().path)
+        if canonicalPath.hasPrefix(canonicalPrefix) {
+            return String(canonicalPath.dropFirst(canonicalPrefix.count))
         }
         return url.lastPathComponent
+    }
+
+    private static func isSymbolicLink(at url: URL) -> Bool {
+        if let values = try? url.resourceValues(forKeys: [.isSymbolicLinkKey]),
+           values.isSymbolicLink == true {
+            return true
+        }
+        if let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
+           let type = attrs[.type] as? FileAttributeType,
+           type == .typeSymbolicLink {
+            return true
+        }
+        return false
+    }
+
+    private static func decodePreservingUTF8Format(_ data: Data) -> String? {
+        if data.starts(with: [0xFF, 0xFE]) {
+            return String(data: data, encoding: .utf16LittleEndian)
+        }
+        if data.starts(with: [0xFE, 0xFF]) {
+            return String(data: data, encoding: .utf16BigEndian)
+        }
+        if data.contains(0x00) {
+            return nil
+        }
+        return String(data: data, encoding: .utf8)
+    }
+
+    private static func decodeUTF16Prefix(_ data: Data, encoding: String.Encoding) -> String {
+        let evenLength = data.count - (data.count % 2)
+        guard evenLength >= 2 else { return "" }
+        let slice = data.prefix(evenLength)
+        if let decoded = String(data: slice, encoding: encoding) {
+            return decoded
+        }
+        if evenLength >= 4, let trimmed = String(data: slice.dropLast(2), encoding: encoding) {
+            return trimmed
+        }
+        return ""
     }
 
     private static func readTextIfShortNoteCandidate(url: URL, isInShortNotesFolder: Bool) -> String? {
         if isInShortNotesFolder {
             guard let data = try? LeafspanCoordinatedFileIO.coordinatedRead(from: url) else { return nil }
-            return String(decoding: data, as: UTF8.self)
+            return decodePreservingUTF8Format(data)
         }
         guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
         defer { try? handle.close() }
-        let prefixData = (try? handle.read(upToCount: 2048)) ?? Data()
-        var prefix = String(decoding: prefixData, as: UTF8.self)
+        let prefixData = (try? handle.read(upToCount: 4096)) ?? Data()
+        guard !prefixData.isEmpty else { return nil }
+
+        let prefixText: String
+        if prefixData.starts(with: [0xFF, 0xFE]) {
+            prefixText = decodeUTF16Prefix(prefixData, encoding: .utf16LittleEndian)
+        } else if prefixData.starts(with: [0xFE, 0xFF]) {
+            prefixText = decodeUTF16Prefix(prefixData, encoding: .utf16BigEndian)
+        } else if prefixData.contains(0x00) {
+            return nil
+        } else {
+            prefixText = String(decoding: prefixData, as: UTF8.self)
+        }
+
+        var prefix = prefixText
         if prefix.hasPrefix("\u{FEFF}") {
             prefix.removeFirst()
         }
@@ -652,6 +803,6 @@ public enum LeafspanShortNoteStore {
             return nil
         }
         guard let data = try? LeafspanCoordinatedFileIO.coordinatedRead(from: url) else { return nil }
-        return String(decoding: data, as: UTF8.self)
+        return decodePreservingUTF8Format(data)
     }
 }
