@@ -445,8 +445,7 @@ struct SecondaryNotePaneView: View {
         classicFindSequence &+= 1
         _ = classicFocusController.applyFindRequestIfNeeded(
             sequence: classicFindSequence,
-            currentDocumentIdentity: effectiveDocumentIdentity,
-            fallbackTextView: editorFocusObserver.textView
+            currentDocumentIdentity: effectiveDocumentIdentity
         )
     }
 

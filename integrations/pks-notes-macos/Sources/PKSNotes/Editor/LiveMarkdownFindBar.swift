@@ -719,6 +719,9 @@ struct LeafspanAdaptiveMarkdownEditor: View {
                 findRequestSequence: findRequestSequence,
                 onFocusDidBegin: onFocusDidBegin
             )
+            .onAppear {
+                classicFocusController.acknowledgeFindSequence(findRequestSequence)
+            }
             .onChange(of: findRequestSequence) { _, seq in
                 classicFocusController.acknowledgeFindSequence(seq)
             }
