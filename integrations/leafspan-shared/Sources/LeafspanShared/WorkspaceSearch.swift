@@ -595,16 +595,42 @@ public enum LeafspanWorkspaceSearch {
         ) ?? transliteratedMatchRange(in: content, query: queryTransliterationKey(query))
         guard let match else { return nil }
         let matchLength = content.distance(from: match.lowerBound, to: match.upperBound)
-        let context = max(8, (maximum - matchLength) / 2)
-        let start = content.index(match.lowerBound, offsetBy: -context, limitedBy: content.startIndex)
+        let leading = min(22, max(8, (maximum - matchLength) / 3))
+        let trailing = max(leading, maximum - matchLength - leading)
+        let start = content.index(match.lowerBound, offsetBy: -leading, limitedBy: content.startIndex)
             ?? content.startIndex
-        let end = content.index(match.upperBound, offsetBy: context, limitedBy: content.endIndex)
+        let end = content.index(match.upperBound, offsetBy: trailing, limitedBy: content.endIndex)
             ?? content.endIndex
-        let excerpt = content[start..<end].split(whereSeparator: \.isWhitespace).joined(separator: " ")
-        let clipped = String(excerpt.prefix(maximum))
+        let rawExcerpt = content[start..<end].split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        let cleaned = sanitizeSnippetMarkdown(rawExcerpt)
+        let clipped = String(cleaned.prefix(maximum))
         guard !clipped.isEmpty else { return nil }
         return (start > content.startIndex ? "…" : "") + clipped
             + (end < content.endIndex ? "…" : "")
+    }
+
+    private static func sanitizeSnippetMarkdown(_ excerpt: String) -> String {
+        var text = excerpt
+        if let regex = try? NSRegularExpression(pattern: #"\[\[([^\]]+)\]\]"#) {
+            let range = NSRange(text.startIndex..., in: text)
+            for match in regex.matches(in: text, range: range).reversed() {
+                guard let fullRange = Range(match.range, in: text),
+                      let innerRange = Range(match.range(at: 1), in: text) else { continue }
+                let inner = String(text[innerRange])
+                let label: String
+                if let pipe = inner.firstIndex(of: "|") {
+                    label = String(inner[inner.index(after: pipe)...])
+                } else {
+                    label = inner.split(separator: "/").last.map(String.init) ?? inner
+                }
+                text.replaceSubrange(fullRange, with: label)
+            }
+        }
+        text = text.replacingOccurrences(of: #"(^|\s)#{1,6}\s+"#, with: "$1", options: .regularExpression)
+        for token in ["**", "__", "`"] {
+            text = text.replacingOccurrences(of: token, with: "")
+        }
+        return text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
     }
 
     /// Returns the source range for a word-start pinyin match in the original text.

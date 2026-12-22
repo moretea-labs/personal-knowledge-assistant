@@ -5542,9 +5542,12 @@ struct NotesWindow: View {
                         Text(model.searchStatus)
                             .font(.system(size: 11))
                             .foregroundStyle(.secondary)
-                            .lineLimit(1)
+                            .lineLimit(2)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
                             .padding(.horizontal, 22)
-                            .frame(height: 31)
+                            .padding(.vertical, 4)
+                            .help(model.searchStatus)
                     }
                 }
             }
