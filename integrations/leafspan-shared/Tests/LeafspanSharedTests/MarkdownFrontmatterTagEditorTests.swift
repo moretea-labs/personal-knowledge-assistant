@@ -72,7 +72,79 @@ final class MarkdownFrontmatterTagEditorTests: XCTestCase {
 
     func testQuotesYAMLSpecialCharactersWithoutCorruptingFlowSequence() {
         let input = "# Note\n"
-        let updated = LeafspanFrontmatterTagEditor.updatingTags(in: input, tags: ["swift", "v1:alpha", "-flag"])
-        XCTAssertEqual(updated, "---\ntags: [swift, \"v1:alpha\", \"-flag\"]\n---\n\n# Note\n")
+        let updated = LeafspanFrontmatterTagEditor.updatingTags(in: input, tags: ["swift", "v1:alpha", "-flag", "true", "study notes"])
+        XCTAssertEqual(updated, "---\ntags: [swift, \"v1:alpha\", \"-flag\", \"true\", \"study notes\"]\n---\n\n# Note\n")
+    }
+
+    func testReplacesMultilineFlowSequenceAndSpacedBlockListAndPreservesCR() {
+        let multilineFlow = """
+        ---
+        title: Flow
+        tags: [
+          "old[1]",
+          old2
+        ]
+        status: draft
+        ---
+
+        Body
+        """
+        let updatedFlow = LeafspanFrontmatterTagEditor.updatingTags(in: multilineFlow, tags: ["clean"])
+        XCTAssertEqual(
+            updatedFlow,
+            "---\ntitle: Flow\ntags: [clean]\nstatus: draft\n---\n\nBody"
+        )
+
+        let spacedBlock = "---\rtags:\r\r  - old1\r\r  - old2\r\rstatus: active\r---\r\r# Title\r"
+        let updatedSpaced = LeafspanFrontmatterTagEditor.updatingTags(in: spacedBlock, tags: ["swift"])
+        XCTAssertEqual(updatedSpaced, "---\rtags: [swift]\r\rstatus: active\r---\r\r# Title\r")
+    }
+
+    func testSaveTagsPreservesUTF16EncodingAndRejectsBinaryAndEvictedPlaceholder() throws {
+        let fm = FileManager.default
+        let tempDir = fm.temporaryDirectory.appendingPathComponent("leafspan-tag-encoding-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: tempDir) }
+
+        // 1. UTF-16LE with CRLF must round-trip without UTF-8 corruption.
+        let utf16URL = tempDir.appendingPathComponent("WindowsNote.md")
+        let initialUTF16 = LeafspanTextEncodingPolicy.encode(
+            "---\ntitle: 双链笔记\ntags: [old]\n---\n\n正文内容",
+            preservingLineEnding: .crlf,
+            encoding: .utf16LittleEndian
+        )
+        try initialUTF16.write(to: utf16URL, options: .atomic)
+
+        let savedText = try LeafspanFrontmatterTagEditor.saveTags(["swift", "中文标签"], to: utf16URL)
+        XCTAssertTrue(savedText.contains("\r\n"))
+
+        let diskData = try Data(contentsOf: utf16URL)
+        XCTAssertTrue(diskData.starts(with: [0xFF, 0xFE]))
+        guard case .success(let decoded) = LeafspanTextEncodingPolicy.decode(diskData) else {
+            return XCTFail("Expected valid UTF-16LE file after saveTags")
+        }
+        XCTAssertEqual(decoded.encoding, .utf16LittleEndian)
+        XCTAssertEqual(decoded.originalLineEnding, .crlf)
+        let parsed = LeafspanTagAndFrontmatterParser.parse(markdown: decoded.textNormalizedLF)
+        XCTAssertEqual(parsed.frontmatter?.title, "双链笔记")
+        XCTAssertEqual(parsed.frontmatterTags, ["swift", "中文标签"])
+
+        // 2. Binary data must fail without mutating the file.
+        let binaryURL = tempDir.appendingPathComponent("Binary.md")
+        let binaryPayload = Data([0x89, 0x50, 0x4E, 0x47, 0x00, 0x01])
+        try binaryPayload.write(to: binaryURL, options: .atomic)
+        XCTAssertThrowsError(try LeafspanFrontmatterTagEditor.saveTags(["swift"], to: binaryURL)) { error in
+            XCTAssertEqual(error as? LeafspanTextEncodingError, .binaryDataDetected)
+        }
+        XCTAssertEqual(try Data(contentsOf: binaryURL), binaryPayload)
+
+        // 3. Evicted iCloud placeholder (.icloud) must fail before reading/writing.
+        let missingNoteURL = tempDir.appendingPathComponent("CloudOnly.md")
+        let placeholderURL = LeafspanCloudFileInspector.hiddenICloudPlaceholderURL(for: missingNoteURL)
+        try Data("placeholder".utf8).write(to: placeholderURL, options: .atomic)
+        XCTAssertThrowsError(try LeafspanFrontmatterTagEditor.saveTags(["swift"], to: missingNoteURL)) { error in
+            XCTAssertEqual(error as? LeafspanFrontmatterTagError, .evictedPlaceholder)
+        }
+        XCTAssertFalse(fm.fileExists(atPath: missingNoteURL.path))
     }
 }

@@ -1,9 +1,24 @@
 import Foundation
 
+public enum LeafspanFrontmatterTagError: Error, Equatable, LocalizedError, Sendable {
+    case evictedPlaceholder
+
+    public var errorDescription: String? {
+        switch self {
+        case .evictedPlaceholder:
+            return "File is an evicted iCloud placeholder and cannot be modified until downloaded."
+        }
+    }
+}
+
 /// Pure, canonical YAML frontmatter tag editor for Markdown files.
 /// Writes tags directly into the source `.md` file's YAML frontmatter without
 /// introducing any sidecar or hidden database.
 public enum LeafspanFrontmatterTagEditor {
+    private static let yamlReservedLiterals: Set<String> = [
+        "true", "false", "null", "~", "yes", "no", "on", "off"
+    ]
+
     public static func normalizedTags(_ rawTags: [String]) -> [String] {
         var seen = Set<String>()
         var result: [String] = []
@@ -27,10 +42,8 @@ public enum LeafspanFrontmatterTagEditor {
         let hasBOM = markdown.hasPrefix("\u{FEFF}")
         let source = hasBOM ? String(markdown.dropFirst()) : markdown
         let bomPrefix = hasBOM ? "\u{FEFF}" : ""
-        let newline = source.contains("\r\n") ? "\r\n" : "\n"
-        let normalizedInput = source
-            .replacingOccurrences(of: "\r\n", with: "\n")
-            .replacingOccurrences(of: "\r", with: "\n")
+        let lineEnding = LeafspanLineEnding.detect(in: source)
+        let normalizedInput = LeafspanLineEnding.normalizeToLF(source)
         let lines = normalizedInput.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
 
         if let first = lines.first, first.trimmingCharacters(in: .whitespaces) == "---" {
@@ -57,7 +70,7 @@ public enum LeafspanFrontmatterTagEditor {
                     rebuilt.append(contentsOf: bodyLines)
                     rendered = rebuilt.joined(separator: "\n")
                 }
-                let converted = newline == "\r\n" ? rendered.replacingOccurrences(of: "\n", with: "\r\n") : rendered
+                let converted = LeafspanLineEnding.apply(lineEnding, to: rendered)
                 return bomPrefix + converted
             }
         }
@@ -68,19 +81,38 @@ public enum LeafspanFrontmatterTagEditor {
         let body = normalizedInput
         let separator = body.isEmpty ? "" : (body.hasPrefix("\n") ? "\n" : "\n\n")
         let rendered = "---\n\(tagLine)\n---\(separator)\(body)"
-        let converted = newline == "\r\n" ? rendered.replacingOccurrences(of: "\n", with: "\r\n") : rendered
+        let converted = LeafspanLineEnding.apply(lineEnding, to: rendered)
         return bomPrefix + converted
     }
 
     @discardableResult
     public static func saveTags(_ rawTags: [String], to url: URL) throws -> String {
-        let rawData = try LeafspanCoordinatedFileIO.coordinatedRead(from: url)
-        let current = String(decoding: rawData, as: UTF8.self)
-        let updated = updatingTags(in: current, tags: rawTags)
-        if updated != current {
-            try LeafspanCoordinatedFileIO.coordinatedWrite(Data(updated.utf8), to: url)
+        let target = url.standardizedFileURL
+        guard !LeafspanCloudFileInspector.hasEvictedPlaceholder(at: target) else {
+            throw LeafspanFrontmatterTagError.evictedPlaceholder
         }
-        return updated
+
+        let rawData = try LeafspanCoordinatedFileIO.coordinatedRead(from: target)
+        let decoded: LeafspanDecodedText
+        switch LeafspanTextEncodingPolicy.decode(rawData) {
+        case .success(let value):
+            decoded = value
+        case .failure(let error):
+            throw error
+        }
+
+        let updatedNormalized = updatingTags(in: decoded.textNormalizedLF, tags: rawTags)
+        if updatedNormalized != decoded.textNormalizedLF {
+            let outputData = LeafspanTextEncodingPolicy.encode(
+                updatedNormalized,
+                preservingLineEnding: decoded.originalLineEnding,
+                encoding: decoded.encoding
+            )
+            try LeafspanCoordinatedFileIO.coordinatedWrite(outputData, to: target)
+        }
+
+        let formatted = LeafspanLineEnding.apply(decoded.originalLineEnding, to: updatedNormalized)
+        return decoded.encoding == .utf8BOM ? "\u{FEFF}" + formatted : formatted
     }
 
     private static func replacingTagsProperty(in yamlLines: [String], with tags: [String]) -> [String] {
@@ -95,12 +127,32 @@ public enum LeafspanFrontmatterTagEditor {
             if isTopLevel, let colon = trimmed.firstIndex(of: ":") {
                 let key = trimmed[..<colon].trimmingCharacters(in: .whitespaces).lowercased()
                 if key == "tags" || key == "tag" {
-                    // Advance past any indented list items belonging to this key.
+                    let afterColon = trimmed[trimmed.index(after: colon)...]
+                    var bracketDepth = flowBracketDelta(in: afterColon)
                     var nextIndex = index + 1
                     while nextIndex < yamlLines.count {
+                        if bracketDepth > 0 {
+                            bracketDepth += flowBracketDelta(in: yamlLines[nextIndex][...])
+                            nextIndex += 1
+                            continue
+                        }
                         let nextLine = yamlLines[nextIndex]
                         let nextTrimmed = nextLine.trimmingCharacters(in: .whitespaces)
                         if nextTrimmed.isEmpty {
+                            // Consume blank lines only when another indented or `- ` item follows for this key.
+                            var lookahead = nextIndex + 1
+                            while lookahead < yamlLines.count &&
+                                    yamlLines[lookahead].trimmingCharacters(in: .whitespaces).isEmpty {
+                                lookahead += 1
+                            }
+                            if lookahead < yamlLines.count {
+                                let aheadLine = yamlLines[lookahead]
+                                let aheadTrimmed = aheadLine.trimmingCharacters(in: .whitespaces)
+                                if aheadLine.hasPrefix(" ") || aheadLine.hasPrefix("\t") || aheadTrimmed.hasPrefix("- ") {
+                                    nextIndex = lookahead
+                                    continue
+                                }
+                            }
                             break
                         }
                         if nextLine.hasPrefix(" ") || nextLine.hasPrefix("\t") || nextTrimmed.hasPrefix("- ") {
@@ -127,6 +179,34 @@ public enum LeafspanFrontmatterTagEditor {
         return result
     }
 
+    private static func flowBracketDelta(in fragment: Substring) -> Int {
+        var delta = 0
+        var quoteChar: Character?
+        var escaping = false
+        for ch in fragment {
+            if let activeQuote = quoteChar {
+                if escaping {
+                    escaping = false
+                } else if activeQuote == "\"" && ch == "\\" {
+                    escaping = true
+                } else if ch == activeQuote {
+                    quoteChar = nil
+                }
+                continue
+            }
+            if ch == "\"" || ch == "'" {
+                quoteChar = ch
+            } else if ch == "#" {
+                break
+            } else if ch == "[" {
+                delta += 1
+            } else if ch == "]" {
+                delta -= 1
+            }
+        }
+        return delta
+    }
+
     private static func formatTagsLine(_ tags: [String]) -> String {
         let encoded = tags.map { formatYAMLValue($0) }.joined(separator: ", ")
         return "tags: [\(encoded)]"
@@ -137,10 +217,16 @@ public enum LeafspanFrontmatterTagEditor {
         let needsQuoting = value.isEmpty
             || value.hasPrefix("-")
             || value.hasPrefix("?")
+            || yamlReservedLiterals.contains(value.lowercased())
+            || value.rangeOfCharacter(from: .whitespacesAndNewlines) != nil
             || value.rangeOfCharacter(from: specialCharacters) != nil
         guard needsQuoting else { return value }
-        let escaped = value.replacingOccurrences(of: "\\", with: "\\\\")
+        let escaped = value
+            .replacingOccurrences(of: "\\", with: "\\\\")
             .replacingOccurrences(of: "\"", with: "\\\"")
+            .replacingOccurrences(of: "\n", with: "\\n")
+            .replacingOccurrences(of: "\r", with: "\\r")
+            .replacingOccurrences(of: "\t", with: "\\t")
         return "\"\(escaped)\""
     }
 }
