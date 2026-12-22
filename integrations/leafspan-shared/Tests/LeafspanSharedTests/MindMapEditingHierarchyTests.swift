@@ -330,4 +330,80 @@ final class MindMapEditingHierarchyTests: XCTestCase {
             "Notes\n\n# Map\n"
         )
     }
+
+    func testMindMapAndBlockClassifierSkipYAMLFrontmatterAndPreserveLineIDs() throws {
+        let source = [
+            "\u{FEFF}---",
+            "title: Study Guide",
+            "# YAML comment",
+            "tags:",
+            "  - swift",
+            "    - nested-four-spaces",
+            "  - architecture",
+            "---",
+            "# Main Topic",
+            "- Child A",
+            "    indented code under list? no, 6 spaces needed",
+            "      indented code",
+        ].joined(separator: "\r\n")
+
+        let nodes = LeafspanMindMapProjection.nodes(in: source)
+        XCTAssertEqual(nodes.map(\.title), ["Main Topic", "Child A"])
+        XCTAssertEqual(nodes.map(\.id), [8, 9])
+
+        let directFlags = LeafspanMarkdownBlockClassifier.blockCodeLineFlags(in: source)
+        let suppliedFlags = LeafspanMarkdownBlockClassifier.blockCodeLineFlags(in: source, nodes: nodes)
+        XCTAssertEqual(directFlags, suppliedFlags)
+        // Frontmatter lines (including 4-space indented YAML lines) must never be flagged as code.
+        XCTAssertEqual(Array(directFlags.prefix(8)), Array(repeating: false, count: 8))
+        XCTAssertFalse(directFlags[9])
+        XCTAssertTrue(directFlags[11])
+
+        let addedChild = try XCTUnwrap(
+            LeafspanMindMapEditing.addChildWithOutcome(in: source, parentID: 8, title: "Child B")
+        )
+        XCTAssertEqual(addedChild.nodeID, 9)
+        XCTAssertTrue(addedChild.source.hasPrefix("\u{FEFF}---\r\ntitle: Study Guide\r\n"))
+
+        let renamed = try XCTUnwrap(
+            LeafspanMindMapEditing.rename(in: source, nodeID: 8, to: "Updated Topic")
+        )
+        XCTAssertEqual(
+            LeafspanMindMapProjection.nodes(in: renamed).map(\.title),
+            ["Updated Topic", "Child A"]
+        )
+        XCTAssertTrue(renamed.contains("  - swift\r\n"))
+    }
+
+    func testMindMapAndBlockClassifierHandleBOMLineZeroAndFragmentBaseIndent() throws {
+        let bomHeading = "\u{FEFF}# BOM Root\n- Child"
+        let headingNodes = LeafspanMindMapProjection.nodes(in: bomHeading)
+        XCTAssertEqual(headingNodes.map(\.title), ["BOM Root", "Child"])
+        XCTAssertEqual(headingNodes.map(\.id), [0, 1])
+
+        let renamedHeading = try XCTUnwrap(
+            LeafspanMindMapEditing.rename(in: bomHeading, nodeID: 0, to: "Renamed Root")
+        )
+        XCTAssertEqual(renamedHeading, "\u{FEFF}# Renamed Root\n- Child")
+
+        let bomList = "\u{FEFF}- BOM List Root\n    not indented code because list contentIndent is 2"
+        let listNodes = LeafspanMindMapProjection.nodes(in: bomList)
+        XCTAssertEqual(listNodes.map(\.title), ["BOM List Root"])
+        XCTAssertEqual(
+            LeafspanMarkdownBlockClassifier.blockCodeLineFlags(in: bomList),
+            [false, false]
+        )
+
+        let unclosed = "---\n- Not Frontmatter\n# Real Heading"
+        XCTAssertEqual(
+            LeafspanMindMapProjection.nodes(in: unclosed).map(\.title),
+            ["Not Frontmatter", "Real Heading"]
+        )
+
+        let fragment = "---\n- Fragment Item\n"
+        XCTAssertEqual(
+            LeafspanMindMapProjection.nodes(in: fragment, baseIndent: 2).map(\.title),
+            ["Fragment Item"]
+        )
+    }
 }

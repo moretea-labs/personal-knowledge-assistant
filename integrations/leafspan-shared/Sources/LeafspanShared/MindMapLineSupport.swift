@@ -362,8 +362,15 @@ enum LeafspanMindMapLineSupport {
         return true
     }
 
+    static func strippingLeadingBOM(_ line: String) -> (bom: String, content: String) {
+        if line.hasPrefix("\u{FEFF}") {
+            return ("\u{FEFF}", String(line.dropFirst()))
+        }
+        return ("", line)
+    }
+
     static func listMarker(in line: String) -> ListMarker? {
-        let content = line.drop(while: { $0 == " " || $0 == "\t" })
+        let content = strippingLeadingBOM(line).content.drop(while: { $0 == " " || $0 == "\t" })
         guard let first = content.first else { return nil }
         let bulletSeparator = content.dropFirst().first
         if ["-", "*", "+"].contains(first),
@@ -391,12 +398,14 @@ enum LeafspanMindMapLineSupport {
         in line: String,
         with prefix: String
     ) -> String? {
-        let leading = line.prefix { $0 == " " || $0 == "\t" }
-        let content = line.dropFirst(leading.count)
+        let (bom, body) = strippingLeadingBOM(line)
+        let leading = body.prefix { $0 == " " || $0 == "\t" }
+        let content = body.dropFirst(leading.count)
         guard let marker = listMarker(in: String(content)) else {
             return nil
         }
-        return String(leading)
+        return bom
+            + String(leading)
             + prefix
             + content.dropFirst(marker.markdownPrefix.count)
     }
@@ -548,7 +557,7 @@ enum LeafspanMindMapLineSupport {
     ) -> Int {
         indentationColumns(
             in: String(
-                line.prefix(while: {
+                strippingLeadingBOM(line).content.prefix(while: {
                     $0 == " " || $0 == "\t"
                 })
             )
@@ -559,7 +568,8 @@ enum LeafspanMindMapLineSupport {
         in line: String,
         by delta: Int
     ) -> String? {
-        let leading = line.prefix {
+        let (bom, body) = strippingLeadingBOM(line)
+        let leading = body.prefix {
             $0 == " " || $0 == "\t"
         }
         let currentIndent = indentationColumns(
@@ -567,23 +577,25 @@ enum LeafspanMindMapLineSupport {
         )
         let nextIndent = currentIndent + delta
         guard nextIndent >= 0 else { return nil }
-        return String(repeating: " ", count: nextIndent)
-            + line.dropFirst(leading.count)
+        return bom
+            + String(repeating: " ", count: nextIndent)
+            + body.dropFirst(leading.count)
     }
 
     static func listContinuationIndent(
         in line: String
     ) -> Int? {
-        let leading = line.prefix {
+        let body = strippingLeadingBOM(line).content
+        let leading = body.prefix {
             $0 == " " || $0 == "\t"
         }
         let baseIndent = indentationColumns(
             in: String(leading)
         )
-        guard listMarker(in: line) != nil else {
+        guard listMarker(in: body) != nil else {
             return nil
         }
-        let content = line.dropFirst(leading.count)
+        let content = body.dropFirst(leading.count)
         let markerWidth = content.prefix(
             while: { !$0.isWhitespace }
         ).count
@@ -604,7 +616,7 @@ enum LeafspanMindMapLineSupport {
     static func atxHeading(
         in line: String
     ) -> (level: Int, title: String)? {
-        let trimmed = line.trimmingCharacters(
+        let trimmed = strippingLeadingBOM(line).content.trimmingCharacters(
             in: .whitespacesAndNewlines
         )
         let level = trimmed.prefix(
@@ -656,10 +668,11 @@ enum LeafspanMindMapLineSupport {
         guard (1...6).contains(level) else {
             return nil
         }
+        let (bom, body) = strippingLeadingBOM(line)
         let leading = String(
-            line.prefix(while: \.isWhitespace)
+            body.prefix(while: \.isWhitespace)
         )
-        let content = line.dropFirst(leading.count)
+        let content = body.dropFirst(leading.count)
         let current = content.prefix(
             while: { $0 == "#" }
         ).count
@@ -669,7 +682,8 @@ enum LeafspanMindMapLineSupport {
                 || separator == "\t" else {
             return nil
         }
-        return leading
+        return bom
+            + leading
             + String(repeating: "#", count: level)
             + String(content.dropFirst(current))
     }

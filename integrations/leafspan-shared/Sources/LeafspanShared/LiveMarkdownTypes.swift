@@ -44,6 +44,22 @@ public struct LeafspanFrontmatterSplit: Equatable, Sendable {
 }
 
 public extension LeafspanLiveFrontmatterSummary {
+    /// Returns the 0-based line index (in `\n`-split lines) immediately following
+    /// optional leading YAML frontmatter (`---` ... `---` / `...`), or `0` when absent.
+    static func bodyStartLineIndex(in source: String) -> Int {
+        guard let summary = LeafspanLiveMarkdownEngine.extractFrontmatter(in: source) else {
+            return 0
+        }
+        let ns = source as NSString
+        let end = min(ns.length, NSMaxRange(summary.range))
+        var newlineCount = 0
+        for idx in 0..<end where ns.character(at: idx) == 0x0A {
+            newlineCount += 1
+        }
+        let endsWithNewline = end > 0 && (ns.character(at: end - 1) == 0x0A || ns.character(at: end - 1) == 0x0D)
+        return endsWithNewline ? newlineCount : (newlineCount + 1)
+    }
+
     /// Splits leading YAML frontmatter from the Markdown body while reporting the 0-based
     /// line index where body content begins in `\n`-split source lines.
     static func split(in source: String) -> LeafspanFrontmatterSplit {
@@ -53,11 +69,8 @@ public extension LeafspanLiveFrontmatterSummary {
         }
         let ns = normalizedSource as NSString
         let end = min(ns.length, NSMaxRange(summary.range))
-        let prefix = ns.substring(to: end)
         let body = ns.substring(from: end)
-        let newlineCount = prefix.utf8.reduce(0) { $0 + ($1 == 0x0A ? 1 : 0) }
-        let endsWithNewline = prefix.utf8.last == 0x0A || prefix.utf8.last == 0x0D
-        let bodyStartLineIndex = endsWithNewline ? newlineCount : (newlineCount + 1)
+        let bodyStartLineIndex = bodyStartLineIndex(in: normalizedSource)
         return LeafspanFrontmatterSplit(summary: summary, body: body, bodyStartLineIndex: bodyStartLineIndex)
     }
 }

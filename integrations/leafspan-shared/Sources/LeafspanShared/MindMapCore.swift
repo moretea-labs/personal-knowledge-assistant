@@ -104,7 +104,8 @@ public enum LeafspanMindMapProjection {
     ) -> [LeafspanMindMapNode] {
         guard !Task.isCancelled else { return [] }
         let lines = markdown.components(separatedBy: "\n")
-        let result = structuralNodes(in: lines, baseIndent: baseIndent)
+        let bodyStartLineIndex = baseIndent == 0 ? LeafspanLiveFrontmatterSummary.bodyStartLineIndex(in: markdown) : 0
+        let result = structuralNodes(in: lines, baseIndent: baseIndent, startLineIndex: bodyStartLineIndex)
 
         var projected: [LeafspanMindMapNode] = []
         projected.reserveCapacity(result.count)
@@ -647,7 +648,8 @@ public enum LeafspanMindMapProjection {
 
     private static func structuralNodes(
         in lines: [String],
-        baseIndent: Int = 0
+        baseIndent: Int = 0,
+        startLineIndex: Int = 0
     ) -> [LeafspanMindMapNode] {
         guard !Task.isCancelled else { return [] }
         var result: [LeafspanMindMapNode] = []
@@ -656,8 +658,10 @@ public enum LeafspanMindMapProjection {
         var blankLineSinceListItem = false
         var activeFence: MarkdownFence?
 
-        for (index, line) in lines.enumerated() {
+        for (index, rawLine) in lines.enumerated() {
             if index.isMultiple(of: 128), Task.isCancelled { return [] }
+            if index < startLineIndex { continue }
+            let line = (index == 0 && rawLine.hasPrefix("\u{FEFF}")) ? String(rawLine.dropFirst()) : rawLine
             let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
             if let fence = activeFence {
                 if closesFence(line, matching: fence) { activeFence = nil }

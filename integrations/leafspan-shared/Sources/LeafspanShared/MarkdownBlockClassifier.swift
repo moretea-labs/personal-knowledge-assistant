@@ -37,9 +37,10 @@ public enum LeafspanMarkdownBlockClassifier {
         let lines = markdown.utf8
             .split(separator: 0x0A, omittingEmptySubsequences: false)
             .map { String(decoding: $0, as: UTF8.self) }
+        let bodyStartLineIndex = baseIndent == 0 ? LeafspanLiveFrontmatterSummary.bodyStartLineIndex(in: markdown) : 0
         let parsedNodes = suppliedNodes.map {
             $0.map { StructuralNode(id: $0.id, depth: $0.depth) }
-        } ?? structuralNodes(in: lines, baseIndent: baseIndent)
+        } ?? structuralNodes(in: lines, baseIndent: baseIndent, startLineIndex: bodyStartLineIndex)
         guard !Task.isCancelled else { return [] }
 
         var nodeCursor = 0
@@ -47,8 +48,10 @@ public enum LeafspanMarkdownBlockClassifier {
         var activeFence: MarkdownFence?
         var flags = Array(repeating: false, count: lines.count)
 
-        for (lineIndex, line) in lines.enumerated() {
+        for (lineIndex, rawLine) in lines.enumerated() {
             if lineIndex.isMultiple(of: 128), Task.isCancelled { return [] }
+            if lineIndex < bodyStartLineIndex { continue }
+            let line = (lineIndex == 0 && rawLine.hasPrefix("\u{FEFF}")) ? String(rawLine.dropFirst()) : rawLine
             while nodeCursor < parsedNodes.count && parsedNodes[nodeCursor].id < lineIndex {
                 advanceListContext(
                     for: parsedNodes[nodeCursor],
@@ -117,7 +120,8 @@ public enum LeafspanMarkdownBlockClassifier {
 
     private static func structuralNodes(
         in lines: [String],
-        baseIndent: Int
+        baseIndent: Int,
+        startLineIndex: Int = 0
     ) -> [StructuralNode] {
         guard !Task.isCancelled else { return [] }
         var result: [StructuralNode] = []
@@ -126,8 +130,10 @@ public enum LeafspanMarkdownBlockClassifier {
         var blankLineSinceListItem = false
         var activeFence: MarkdownFence?
 
-        for (index, line) in lines.enumerated() {
+        for (index, rawLine) in lines.enumerated() {
             if index.isMultiple(of: 128), Task.isCancelled { return [] }
+            if index < startLineIndex { continue }
+            let line = (index == 0 && rawLine.hasPrefix("\u{FEFF}")) ? String(rawLine.dropFirst()) : rawLine
             let strippedLeading = line.drop(while: { $0 == " " || $0 == "\t" || $0 == "\r" })
             if let fence = activeFence {
                 if closesFence(line, matching: fence) { activeFence = nil }
@@ -256,7 +262,8 @@ public enum LeafspanMarkdownBlockClassifier {
         stack: inout [(contentIndent: Int, depth: Int)]
     ) {
         guard lines.indices.contains(node.id) else { return }
-        let line = lines[node.id]
+        let rawLine = lines[node.id]
+        let line = (node.id == 0 && rawLine.hasPrefix("\u{FEFF}")) ? String(rawLine.dropFirst()) : rawLine
         if atxHeading(in: line) != nil {
             stack.removeAll(keepingCapacity: true)
             return

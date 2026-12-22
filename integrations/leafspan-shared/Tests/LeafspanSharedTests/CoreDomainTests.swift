@@ -54,6 +54,12 @@ final class CoreDomainTests: XCTestCase {
         XCTAssertNil(unclosedSplit.summary)
         XCTAssertEqual(unclosedSplit.bodyStartLineIndex, 0)
         XCTAssertEqual(LeafspanMarkdownParser.headings(in: unclosed).map(\.title), ["Real Heading"])
+
+        let bomOnlyHeading = "\u{FEFF}# BOM Only Heading\n## Child"
+        XCTAssertEqual(
+            LeafspanMarkdownParser.headings(in: bomOnlyHeading).map(\.title),
+            ["BOM Only Heading", "Child"]
+        )
     }
 
     func testMindMapCreateAndStructuralEditing() {

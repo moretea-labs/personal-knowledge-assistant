@@ -116,7 +116,7 @@ public enum LeafspanMindMapEditing {
             ) ?? subtreeEnd
         } else {
             guard let level = LeafspanMindMapLineSupport.headingLevel(in: line) else { return nil }
-            let leading = String(line.prefix(while: \.isWhitespace))
+            let leading = String(LeafspanMindMapLineSupport.strippingLeadingBOM(line).content.prefix(while: \.isWhitespace))
             insertedLine = leading + String(repeating: "#", count: level) + " " + title
             insertion = subtreeEnd
         }
@@ -250,13 +250,14 @@ public enum LeafspanMindMapEditing {
 
         let lineEnding = line.hasSuffix("\r") ? "\r" : ""
         let contentLine = lineEnding.isEmpty ? line : String(line.dropLast())
-        let leadingWhitespace = contentLine.prefix {
+        let (bom, bodyLine) = LeafspanMindMapLineSupport.strippingLeadingBOM(contentLine)
+        let leadingWhitespace = bodyLine.prefix {
             $0 == " " || $0 == "\t"
         }
         let leadingIndent = LeafspanMindMapLineSupport.indentationColumns(
             in: String(leadingWhitespace)
         )
-        let trimmed = String(contentLine.dropFirst(leadingWhitespace.count))
+        let trimmed = String(bodyLine.dropFirst(leadingWhitespace.count))
         let hashes = trimmed.prefix(while: { $0 == "#" }).count
         let prefix: String
         if hashes > 0 {
@@ -267,7 +268,7 @@ public enum LeafspanMindMapEditing {
             return nil
         }
 
-        let updatedLine = String(repeating: " ", count: leadingIndent)
+        let updatedLine = bom + String(repeating: " ", count: leadingIndent)
             + prefix + title + lineEnding
         return LeafspanMindMapLineSupport.replacingLine(
             updatedLine,

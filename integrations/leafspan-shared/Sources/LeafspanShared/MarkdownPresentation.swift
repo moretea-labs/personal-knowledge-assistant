@@ -73,7 +73,8 @@ public enum LeafspanMarkdownParser {
         for (index, line) in lines.enumerated() {
             if index.isMultiple(of: 128), Task.isCancelled { return [] }
             if index >= frontmatterLineCount {
-                if !codeLines[index], let heading = heading(in: line) {
+                let parseLine = (index == 0 && line.hasPrefix("\u{FEFF}")) ? String(line.dropFirst()) : line
+                if !codeLines[index], let heading = heading(in: parseLine) {
                     if currentSectionHasLines { sectionID += 1 }
                     result.append(
                         LeafspanMarkdownHeading(
