@@ -312,8 +312,7 @@ public enum LeafspanPDFPageReference {
         if validAnchor != nil,
            let trimmedSelection,
            !trimmedSelection.isEmpty {
-            let quote = LeafspanLineEnding.normalizeToLF(trimmedSelection)
-                .components(separatedBy: "\n")
+            let quote = LeafspanPreviewCodeFence.splitLinesNormalized(trimmedSelection)
                 .map { "> \(escapeInlineText($0))" }
                 .joined(separator: "\n")
             sections.append(quote)
@@ -446,8 +445,7 @@ public enum LeafspanPDFStudyHelper {
         if trimmed.isEmpty {
             return "- [ ] \(pageRef)\n"
         }
-        let quoted = LeafspanLineEnding.normalizeToLF(trimmed)
-            .components(separatedBy: "\n")
+        let quoted = LeafspanPreviewCodeFence.splitLinesNormalized(trimmed)
             .map { "> \($0)" }
             .joined(separator: "\n")
         return "- [ ] \(pageRef)\n\(quoted)\n"

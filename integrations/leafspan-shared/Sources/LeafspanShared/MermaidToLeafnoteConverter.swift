@@ -201,9 +201,8 @@ public enum LeafspanMermaidToLeafnoteConverter {
     }
 
     private static func extractGraph(from source: String) -> ExtractedGraph {
-        let normalized = LeafspanLineEnding.normalizeToLF(source)
         var graph = ExtractedGraph()
-        for rawLine in normalized.components(separatedBy: "\n") {
+        for rawLine in LeafspanPreviewCodeFence.splitLinesNormalized(source) {
             let trimmedLine = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !trimmedLine.isEmpty,
                   !trimmedLine.hasPrefix("%%"),

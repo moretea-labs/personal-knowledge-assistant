@@ -185,7 +185,7 @@ enum LeafspanMarkdownLinkExtractor {
 
     static func tokens(in markdownContent: String) -> [Token] {
         let body = LeafspanLiveFrontmatterSummary.split(in: markdownContent).body
-        let lines = LeafspanPreviewCodeFence.splitLFStrippingCR(body)
+        let lines = LeafspanPreviewCodeFence.splitLinesNormalized(body)
         var result: [Token] = []
         var activeFence: LeafspanPreviewCodeFence?
 
