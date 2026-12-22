@@ -207,4 +207,45 @@ final class PDFSearchNavigatorTests: XCTestCase {
             ).isEmpty
         )
     }
+
+    func testCanonicalizedExclusionMatchesSymlinkedRootAlias() throws {
+        let base = FileManager.default.temporaryDirectory
+            .appendingPathComponent("leafspan-pdf-symroot-\(UUID().uuidString)", isDirectory: true)
+        let realRoot = base.appendingPathComponent("real-vault", isDirectory: true)
+        let aliasRoot = base.appendingPathComponent("alias-vault", isDirectory: true)
+        try FileManager.default.createDirectory(at: realRoot, withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(at: aliasRoot, withDestinationURL: realRoot)
+        defer { try? FileManager.default.removeItem(at: base) }
+
+        let pdfData = try LeafspanStarterGuideKit.generateSamplePDFData(isChinese: false)
+        let realPDF = realRoot.appendingPathComponent("Alias-Sample.pdf")
+        try pdfData.write(to: realPDF)
+        let aliasPDF = aliasRoot.appendingPathComponent("Alias-Sample.pdf")
+
+        let entry = LeafspanSearchEntry(
+            item: LeafspanSearchDocument(url: aliasPDF, name: "Alias-Sample", isMarkdown: false),
+            insertionOrder: 0
+        )
+
+        // Excluding via canonical path must suppress the hit found under the symlinked root alias.
+        XCTAssertTrue(
+            LeafspanPDFSearchNavigator.searchWorkspacePDFs(
+                entries: [entry],
+                root: aliasRoot,
+                query: "local-first",
+                excludingURIs: [realPDF.standardizedFileURL.resolvingSymlinksInPath().path]
+            ).isEmpty
+        )
+
+        // Excluding via padded file:// URI targeting canonical path must also suppress it.
+        let paddedFileURI = "  " + realPDF.standardizedFileURL.absoluteString + "\n"
+        XCTAssertTrue(
+            LeafspanPDFSearchNavigator.searchWorkspacePDFs(
+                entries: [entry],
+                root: aliasRoot,
+                query: "local-first",
+                excludingURIs: [paddedFileURI]
+            ).isEmpty
+        )
+    }
 }

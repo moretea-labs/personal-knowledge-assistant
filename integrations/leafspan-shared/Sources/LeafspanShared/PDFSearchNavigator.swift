@@ -177,15 +177,22 @@ public enum LeafspanPDFSearchNavigator {
         let cleaned = collapseWhitespace(query)
         guard cleaned.count >= 2, maxFiles > 0, maxFileSizeBytes > 0, maxPagesPerPDF > 0, maxHits > 0 else { return [] }
 
-        let normalizedExcluded: Set<String> = Set(excludingURIs.map { raw in
-            if raw.lowercased().hasPrefix("file://"), let parsed = URL(string: raw), parsed.isFileURL {
-                return parsed.standardizedFileURL.path
+        var normalizedExcluded: Set<String> = []
+        for raw in excludingURIs {
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { continue }
+            if trimmed.lowercased().hasPrefix("file://"), let parsed = URL(string: trimmed), parsed.isFileURL {
+                let std = parsed.standardizedFileURL
+                normalizedExcluded.insert(std.path)
+                normalizedExcluded.insert(std.resolvingSymlinksInPath().path)
+            } else if trimmed.hasPrefix("/") {
+                let std = URL(fileURLWithPath: trimmed).standardizedFileURL
+                normalizedExcluded.insert(std.path)
+                normalizedExcluded.insert(std.resolvingSymlinksInPath().path)
+            } else {
+                normalizedExcluded.insert(trimmed)
             }
-            if raw.hasPrefix("/") {
-                return URL(fileURLWithPath: raw).standardizedFileURL.path
-            }
-            return raw
-        })
+        }
         let pdfEntries: [(entry: LeafspanSearchEntry, uri: String)] = entries.compactMap { entry in
             guard entry.item.url.isFileURL, entry.item.url.pathExtension.lowercased() == "pdf" else { return nil }
             let uri = entry.item.url.standardizedFileURL.path
@@ -204,6 +211,7 @@ public enum LeafspanPDFSearchNavigator {
             guard case .success(let canonicalURL) = LeafspanPathSecurity.validateContainedURL(url, in: root, allowSymlinks: false) else {
                 continue
             }
+            guard !normalizedExcluded.contains(canonicalURL.path) else { continue }
             guard !LeafspanSearchFileAccess.isDataless(canonicalURL) else { continue }
             guard let attrs = try? FileManager.default.attributesOfItem(atPath: canonicalURL.path),
                   (attrs[.type] as? FileAttributeType) == .typeRegular else {
