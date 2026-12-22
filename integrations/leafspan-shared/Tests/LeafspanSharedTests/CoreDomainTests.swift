@@ -373,4 +373,31 @@ final class CoreDomainTests: XCTestCase {
         try encoded.write(to: mismatched, options: .atomic)
         XCTAssertEqual(store.installed().map(\.id), [starter.id])
     }
+
+    func testSanitizeSnippetMarkdownStripsLinksHeadingsAndWikiFragments() {
+        XCTAssertEqual(
+            LeafspanWorkspaceSearch.sanitizeSnippetMarkdown("## Intro [[folder/Target|Alias]] and [[dir/Note]]"),
+            "Intro Alias and Note"
+        )
+        XCTAssertEqual(
+            LeafspanWorkspaceSearch.sanitizeSnippetMarkdown("See [Docs](https://example.com/guide) and ### **Bold** `code` __item__"),
+            "See Docs and Bold code item"
+        )
+        XCTAssertEqual(
+            LeafspanWorkspaceSearch.sanitizeSnippetMarkdown("Truncated [Guide](https://example.com/part"),
+            "Truncated Guide"
+        )
+        XCTAssertEqual(
+            LeafspanWorkspaceSearch.sanitizeSnippetMarkdown("Trailing [[notes/Design|Draft"),
+            "Trailing Draft"
+        )
+        XCTAssertEqual(
+            LeafspanWorkspaceSearch.sanitizeSnippetMarkdown("Trailing [[notes/Design"),
+            "Trailing Design"
+        )
+        XCTAssertEqual(
+            LeafspanWorkspaceSearch.sanitizeSnippetMarkdown("##### Heading   with   spacing"),
+            "Heading with spacing"
+        )
+    }
 }
