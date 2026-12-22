@@ -116,6 +116,7 @@ public struct LeafspanMarkdownSection: Identifiable, Sendable {
             : LeafspanMarkdownBlockClassifier.blockCodeLineFlags(in: source)
         guard !isCancelled(), codeLines.count == lines.count else { return [] }
 
+        let frontmatterLineCount = LeafspanLiveFrontmatterSummary.bodyStartLineIndex(in: source)
         var result: [LeafspanMarkdownSection] = []
         var currentLines: [String] = []
         var currentHeading: String?
@@ -135,10 +136,12 @@ public struct LeafspanMarkdownSection: Identifiable, Sendable {
 
         for (index, line) in lines.enumerated() {
             if index.isMultiple(of: 128), isCancelled() { return [] }
-            if !codeLines[index],
-               let heading = LeafspanMarkdownParser.heading(in: line) {
-                flush()
-                currentHeading = heading.title
+            if index >= frontmatterLineCount, !codeLines[index] {
+                let parseLine = (index == 0 && line.hasPrefix("\u{FEFF}")) ? String(line.dropFirst()) : line
+                if let heading = LeafspanMarkdownParser.heading(in: parseLine) {
+                    flush()
+                    currentHeading = heading.title
+                }
             }
             currentLines.append(line)
         }

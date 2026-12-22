@@ -375,4 +375,74 @@ struct MarkdownSmartEditingTests {
         )
         #expect(bomOutdent?.text == "\u{FEFF}- Item")
     }
+
+    @Test("Markdown sections isolate YAML frontmatter comments, handle UTF-8 BOM headings, and align sectionIDs with headings")
+    func sectionsIsolateFrontmatterHandleBOMAndAlignWithHeadings() {
+        let fmImmediate = [
+            "\u{FEFF}---",
+            "# YAML comment that must not split sections",
+            "tags: [swift]",
+            "---",
+            "# First Body Heading",
+            "Body line",
+            "## Second Body Heading",
+            "Tail"
+        ].joined(separator: "\r\n")
+
+        let headings = LeafspanMarkdownParser.headings(in: fmImmediate)
+        let sections = LeafspanMarkdownSection.sections(in: fmImmediate)
+
+        #expect(headings.map(\.title) == ["First Body Heading", "Second Body Heading"])
+        #expect(headings.map(\.sectionID) == [1, 2])
+        #expect(sections.count == 3)
+        #expect(sections[0].heading == nil)
+        #expect(sections[0].markdown.contains("# YAML comment"))
+        for heading in headings {
+            #expect(sections.indices.contains(heading.sectionID))
+            #expect(sections[heading.sectionID].heading == heading.title)
+        }
+        #expect(sections.map(\.markdown).joined(separator: "\n") == fmImmediate)
+
+        // Search navigation must land on real body heading, never a YAML comment.
+        #expect(
+            LeafspanMarkdownSection.targetIndex(
+                in: sections,
+                headingPath: "First Body Heading",
+                snippet: "Body line",
+                query: "Body"
+            ) == 1
+        )
+        #expect(
+            LeafspanMarkdownSection.targetIndex(
+                in: sections,
+                headingPath: "YAML comment",
+                snippet: nil,
+                query: "nonexistent"
+            ) == nil
+        )
+
+        // Leading UTF-8 BOM without frontmatter must recognize line-0 ATX heading in both parsers.
+        let bomDoc = "\u{FEFF}# BOM Root\nIntro\n## Child\nDetail"
+        let bomHeadings = LeafspanMarkdownParser.headings(in: bomDoc)
+        let bomSections = LeafspanMarkdownSection.sections(in: bomDoc)
+        #expect(bomHeadings.map(\.title) == ["BOM Root", "Child"])
+        #expect(bomHeadings.map(\.sectionID) == [0, 1])
+        #expect(bomSections.map(\.heading) == ["BOM Root", "Child"])
+        #expect(
+            LeafspanMarkdownSection.targetIndex(
+                in: bomSections,
+                headingPath: "BOM Root",
+                snippet: nil,
+                query: ""
+            ) == 0
+        )
+
+        // Precomputed codeLines parity and cancellation guard.
+        let codeLines = LeafspanMarkdownBlockClassifier.blockCodeLineFlags(in: fmImmediate)
+        let precomputedSections = LeafspanMarkdownSection.sections(in: fmImmediate, codeLines: codeLines)
+        #expect(precomputedSections.map(\.id) == sections.map(\.id))
+        #expect(precomputedSections.map(\.heading) == sections.map(\.heading))
+        #expect(precomputedSections.map(\.markdown) == sections.map(\.markdown))
+        #expect(LeafspanMarkdownSection.sections(in: fmImmediate, isCancelled: { true }).isEmpty)
+    }
 }

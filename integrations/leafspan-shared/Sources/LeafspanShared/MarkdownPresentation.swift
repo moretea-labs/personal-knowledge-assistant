@@ -64,11 +64,11 @@ public enum LeafspanMarkdownParser {
         }
         guard codeLines.count == lines.count else { return [] }
 
-        let frontmatterLineCount = LeafspanLiveFrontmatterSummary.split(in: source).bodyStartLineIndex
+        let frontmatterLineCount = LeafspanLiveFrontmatterSummary.bodyStartLineIndex(in: source)
         var result: [LeafspanMarkdownHeading] = []
         var utf16Offset = 0
         var sectionID = 0
-        var currentSectionHasLines = false
+        var currentSectionHasLines = frontmatterLineCount > 0
 
         for (index, line) in lines.enumerated() {
             if index.isMultiple(of: 128), Task.isCancelled { return [] }
