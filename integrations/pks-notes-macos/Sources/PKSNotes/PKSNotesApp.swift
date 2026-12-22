@@ -2303,8 +2303,7 @@ struct NotesWindow: View {
             do {
                 let markdown = try await withMindMapImportSourceAccess(to: url) {
                     try await Task.detached(priority: .userInitiated) {
-                        let data = try Data(contentsOf: url)
-                        return try MindMapInterchange.importOPML(data)
+                        try MindMapInterchange.importOPML(from: url)
                     }.value
                 }
                 guard !Task.isCancelled,

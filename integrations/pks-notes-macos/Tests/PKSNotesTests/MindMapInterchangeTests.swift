@@ -317,4 +317,75 @@ final class MindMapInterchangeTests: XCTestCase {
         XCTAssertTrue(restoredAnchor.matches(text: selectedText))
     }
 
+    func testImportOPMLRejectsUTF16DTDMapsErrorsAccuratelyAndEscapesOrderedListsCleanly() throws {
+        let dtdXML = """
+        <?xml version="1.0" encoding="UTF-16"?>
+        <!DOCTYPE opml [<!ENTITY bomb "boom">]>
+        <opml version="2.0"><body><outline text="&bomb;"/></body></opml>
+        """
+        let utf16LE = Data([0xFF, 0xFE]) + (try XCTUnwrap(dtdXML.data(using: .utf16LittleEndian)))
+        let utf16BE = Data([0xFE, 0xFF]) + (try XCTUnwrap(dtdXML.data(using: .utf16BigEndian)))
+        XCTAssertThrowsError(try MindMapInterchange.importOPML(utf16LE))
+        XCTAssertThrowsError(try MindMapInterchange.importOPML(utf16BE))
+
+        let validUTF16 = """
+        <?xml version="1.0" encoding="UTF-16"?>
+        <opml version="2.0"><body><outline text="Root"><outline text="1. Release v2.0 (final)"/></outline></body></opml>
+        """
+        let validUTF16Data = Data([0xFF, 0xFE]) + (try XCTUnwrap(validUTF16.data(using: .utf16LittleEndian)))
+        XCTAssertEqual(
+            try MindMapInterchange.importOPML(validUTF16Data),
+            "# Root\n- 1\\. Release v2.0 (final)\n"
+        )
+
+        XCTAssertThrowsError(try MindMapInterchange.importOPML(Data("<opml><body/></opml>".utf8))) { error in
+            guard case MindMapInterchange.Failure.emptyOutline = error else {
+                return XCTFail("Expected emptyOutline error, got \(error)")
+            }
+        }
+
+        let tooDeep = "<opml><body>"
+            + (0...64).map { "<outline text=\"L\($0)\">" }.joined()
+            + String(repeating: "</outline>", count: 65)
+            + "</body></opml>"
+        XCTAssertThrowsError(try MindMapInterchange.importOPML(Data(tooDeep.utf8))) { error in
+            guard case MindMapInterchange.Failure.tooDeep = error else {
+                return XCTFail("Expected tooDeep error, got \(error)")
+            }
+        }
+    }
+
+    func testImportOPMLFromURLRejectsSymlinksDirectoriesWrongExtensionsAndOversizedFiles() throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("LeafspanOPMLMacOS-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let validURL = dir.appendingPathComponent("Map.opml")
+        let validData = Data("<opml version=\"2.0\"><body><outline text=\"Alpha\"/></body></opml>".utf8)
+        try validData.write(to: validURL)
+        XCTAssertEqual(try MindMapInterchange.importOPML(from: validURL), "# Alpha\n")
+        XCTAssertEqual(try Data(contentsOf: validURL), validData)
+
+        let symlinkURL = dir.appendingPathComponent("Alias.opml")
+        try FileManager.default.createSymbolicLink(at: symlinkURL, withDestinationURL: validURL)
+        XCTAssertThrowsError(try MindMapInterchange.importOPML(from: symlinkURL))
+
+        let folderURL = dir.appendingPathComponent("Folder.opml", isDirectory: true)
+        try FileManager.default.createDirectory(at: folderURL, withIntermediateDirectories: true)
+        XCTAssertThrowsError(try MindMapInterchange.importOPML(from: folderURL))
+
+        let wrongExtURL = dir.appendingPathComponent("Map.xml")
+        try validData.write(to: wrongExtURL)
+        XCTAssertThrowsError(try MindMapInterchange.importOPML(from: wrongExtURL))
+
+        let oversizedURL = dir.appendingPathComponent("Huge.opml")
+        try Data(repeating: 0x20, count: 5 * 1024 * 1024 + 1).write(to: oversizedURL)
+        XCTAssertThrowsError(try MindMapInterchange.importOPML(from: oversizedURL)) { error in
+            guard case MindMapInterchange.Failure.tooLarge = error else {
+                return XCTFail("Expected tooLarge error, got \(error)")
+            }
+        }
+    }
+
 }
