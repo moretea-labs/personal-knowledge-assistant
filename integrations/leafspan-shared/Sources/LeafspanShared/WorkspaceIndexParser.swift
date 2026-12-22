@@ -122,9 +122,7 @@ public enum LeafspanWorkspaceIndexParser {
         maxSearchableBytes: Int = 65_536
     ) -> ParsedContent {
         let bomStripped = text.hasPrefix("\u{FEFF}") ? String(text.dropFirst()) : text
-        let normalized = bomStripped
-            .replacingOccurrences(of: "\r\n", with: "\n")
-            .replacingOccurrences(of: "\r", with: "\n")
+        let normalized = LeafspanLineEnding.normalizeToLF(bomStripped)
         let lines = LeafspanPreviewCodeFence.splitLFStrippingCR(normalized)
         let frontmatter = parseFrontmatterTitle(lines: lines)
         var headings: [LeafspanIndexedHeading] = []

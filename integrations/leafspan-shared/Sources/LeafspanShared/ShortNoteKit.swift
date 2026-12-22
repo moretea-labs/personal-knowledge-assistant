@@ -243,8 +243,7 @@ public enum LeafspanShortNoteParser {
     }
 
     private static func normalizeLineEndings(_ text: String) -> String {
-        text.replacingOccurrences(of: "\r\n", with: "\n")
-            .replacingOccurrences(of: "\r", with: "\n")
+        LeafspanLineEnding.normalizeToLF(text)
     }
 
     private static func splitFrontmatter(_ markdown: String) -> SplitFrontmatter {

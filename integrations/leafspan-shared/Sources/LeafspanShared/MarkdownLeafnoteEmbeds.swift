@@ -229,9 +229,7 @@ public enum LeafspanMarkdownLeafnoteEmbeds {
 
         let rawFallback = URL(fileURLWithPath: targetPath).deletingPathExtension().lastPathComponent
         let fallbackCaption = rawFallback.isEmpty ? URL(fileURLWithPath: targetPath).lastPathComponent : rawFallback
-        let caption = (explicitCaption ?? fallbackCaption)
-            .replacingOccurrences(of: "[", with: "\\[")
-            .replacingOccurrences(of: "]", with: "\\]")
+        let caption = escapeMarkdownAltBrackets(explicitCaption ?? fallbackCaption)
 
         let encodedPath = targetPath
             .split(separator: "/", omittingEmptySubsequences: false)
@@ -249,5 +247,24 @@ public enum LeafspanMarkdownLeafnoteEmbeds {
         }
 
         return "![\(caption)](\(destination))"
+    }
+
+    private static func escapeMarkdownAltBrackets(_ text: String) -> String {
+        var result = ""
+        result.reserveCapacity(text.count)
+        var trailingBackslashes = 0
+        for ch in text {
+            if ch == "\\" {
+                trailingBackslashes += 1
+                result.append(ch)
+                continue
+            }
+            if (ch == "[" || ch == "]") && trailingBackslashes % 2 == 0 {
+                result.append("\\")
+            }
+            trailingBackslashes = 0
+            result.append(ch)
+        }
+        return result
     }
 }

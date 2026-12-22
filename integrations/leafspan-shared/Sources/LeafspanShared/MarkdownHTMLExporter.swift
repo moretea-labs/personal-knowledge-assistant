@@ -34,9 +34,7 @@ public enum LeafspanMarkdownHTMLExporter {
         markdown: String,
         options: LeafspanMarkdownExportOptions
     ) -> String {
-        let normalized = markdown
-            .replacingOccurrences(of: "\r\n", with: "\n")
-            .replacingOccurrences(of: "\r", with: "\n")
+        let normalized = LeafspanLineEnding.normalizeToLF(markdown)
 
         let (frontmatter, bodyWithoutFM) = LeafspanTagAndFrontmatterParser.extractFrontmatterAndBody(from: normalized)
         let (referenceMap, bodyClean) = extractReferenceDefinitions(from: bodyWithoutFM)

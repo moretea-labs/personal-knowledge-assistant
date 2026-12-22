@@ -855,10 +855,7 @@ private enum LeafspanAttachmentReferenceParser {
         into results: inout [(String, LeafspanAttachmentReferenceKind)]
     ) {
         let bomStripped = content.hasPrefix("\u{FEFF}") ? String(content.dropFirst()) : content
-        let normalized = bomStripped
-            .replacingOccurrences(of: "\r\n", with: "\n")
-            .replacingOccurrences(of: "\r", with: "\n")
-        let lines = LeafspanPreviewCodeFence.splitLFStrippingCR(normalized)
+        let lines = LeafspanPreviewCodeFence.splitLinesNormalized(bomStripped)
         var activeFence: LeafspanPreviewCodeFence?
 
         for line in lines {

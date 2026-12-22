@@ -118,4 +118,10 @@ final class MarkdownLeafnoteEmbedsTests: XCTestCase {
         XCTAssertTrue(oversizedOutput.contains("cover: ![Cover](Cover.leafnote)"))
         XCTAssertTrue(oversizedOutput.contains("![Body](Body.leafnote)"))
     }
+
+    func testPreservesAlreadyEscapedBracketsInCaption() {
+        let input = #"![[Flow.leafnote|A\]B \[C\\]D]]"#
+        let output = LeafspanMarkdownLeafnoteEmbeds.rewriteEmbeds(in: input)
+        XCTAssertEqual(output, #"![A\]B \[C\\\]D](Flow.leafnote)"#)
+    }
 }
