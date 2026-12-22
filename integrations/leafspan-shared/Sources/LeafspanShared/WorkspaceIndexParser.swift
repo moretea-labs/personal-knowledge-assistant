@@ -226,9 +226,14 @@ public enum LeafspanWorkspaceIndexParser {
 
     private static func unquoteFrontmatterScalar(_ raw: String) -> String {
         guard !raw.isEmpty else { return "" }
-        if raw.count >= 2,
-           ((raw.hasPrefix("\"") && raw.hasSuffix("\"")) || (raw.hasPrefix("'") && raw.hasSuffix("'"))) {
-            return String(raw.dropFirst().dropLast())
+        if let quote = raw.first, quote == "\"" || quote == "'" {
+            let afterOpen = raw.index(after: raw.startIndex)
+            if let closeIdx = raw[afterOpen...].lastIndex(of: quote) {
+                let trailing = raw[raw.index(after: closeIdx)...].trimmingCharacters(in: .whitespaces)
+                if trailing.isEmpty || trailing.hasPrefix("#") {
+                    return String(raw[afterOpen..<closeIdx])
+                }
+            }
         }
         if let commentStart = raw.range(of: " #")?.lowerBound {
             return String(raw[..<commentStart]).trimmingCharacters(in: .whitespaces)
@@ -405,7 +410,10 @@ public enum LeafspanWorkspaceIndexParser {
                 continue
             }
             let targetStart = line.index(after: afterBracket)
-            guard let closeParen = closingLinkParenIndex(in: line, from: targetStart) else { break }
+            guard let closeParen = closingLinkParenIndex(in: line, from: targetStart) else {
+                cursor = targetStart
+                continue
+            }
             cursor = line.index(after: closeParen)
             if isImage { continue }
 
@@ -465,6 +473,8 @@ public enum LeafspanWorkspaceIndexParser {
             || lower.hasPrefix("tel:")
             || lower.hasPrefix("file://")
             || lower.hasPrefix("data:")
+            || lower.hasPrefix("javascript:")
+            || lower.hasPrefix("about:")
     }
 
     private static func makeIndexedLink(

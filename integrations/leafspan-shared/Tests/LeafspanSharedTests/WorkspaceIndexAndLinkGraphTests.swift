@@ -522,4 +522,119 @@ final class WorkspaceIndexAndLinkGraphTests: XCTestCase {
         XCTAssertEqual(outgoing[3].status, .resolved(targetRelativePath: "notes/Study Guide.md", anchorExists: nil))
         XCTAssertEqual(index.backlinks(to: "notes/Study Guide.md").map(\.sourceRelativePath), ["sub/index.md"])
     }
+
+    func testRebuildHonorsIgnoreRulesSymlinkedRootBinaryGuardAndEvictedPlaceholders() throws {
+        let tempBase = FileManager.default.temporaryDirectory
+            .appendingPathComponent("leafspan-index-ignore-\(UUID().uuidString)", isDirectory: true)
+        let realRoot = tempBase.appendingPathComponent("real-vault", isDirectory: true)
+        let linkedRoot = tempBase.appendingPathComponent("linked-vault")
+        try FileManager.default.createDirectory(at: realRoot, withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(at: linkedRoot, withDestinationURL: realRoot)
+        defer { try? FileManager.default.removeItem(at: tempBase) }
+
+        try "archive/\n*.draft.md\n".write(
+            to: realRoot.appendingPathComponent(".leafspanignore"),
+            atomically: true,
+            encoding: .utf8
+        )
+        try FileManager.default.createDirectory(at: realRoot.appendingPathComponent("archive"), withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: realRoot.appendingPathComponent("node_modules/pkg"), withIntermediateDirectories: true)
+
+        try "# Active\n[[target]]\n".write(to: realRoot.appendingPathComponent("active.md"), atomically: true, encoding: .utf8)
+        let utf8BOMData = Data([0xEF, 0xBB, 0xBF]) + Data("# Target\nbom-token\n".utf8)
+        try utf8BOMData.write(to: realRoot.appendingPathComponent("target.md"))
+        try "# Archived\narchived-secret [[active]]".write(
+            to: realRoot.appendingPathComponent("archive/old.md"),
+            atomically: true,
+            encoding: .utf8
+        )
+        try "# Draft\ndraft-secret [[active]]".write(
+            to: realRoot.appendingPathComponent("idea.draft.md"),
+            atomically: true,
+            encoding: .utf8
+        )
+        try "# Dependency\ndep-secret [[active]]".write(
+            to: realRoot.appendingPathComponent("node_modules/pkg/readme.md"),
+            atomically: true,
+            encoding: .utf8
+        )
+        try Data([0x41, 0x00, 0x42, 0x43]).write(to: realRoot.appendingPathComponent("corrupt.md"))
+        try Data("placeholder".utf8).write(to: realRoot.appendingPathComponent("active.md.icloud"))
+
+        let evictedBoard = realRoot.appendingPathComponent("boards/cloud.leafnote", isDirectory: true)
+        try FileManager.default.createDirectory(at: evictedBoard, withIntermediateDirectories: true)
+        try Data("evicted".utf8).write(to: evictedBoard.appendingPathComponent(".manifest.json.icloud"))
+        let staleLegacy = LeafspanInkDocumentDescriptor(
+            pages: [LeafspanInkPageDescriptor(id: LeafspanInkPageID(rawValue: "p1"), coordinateSpace: LeafspanInkCoordinateSpace(canvasSize: LeafspanInkCanvasSize(width: 400, height: 300)))],
+            layers: [],
+            nodes: [LeafspanCanvasNode(pageID: LeafspanInkPageID(rawValue: "p1"), title: "stale-legacy-token", x: 0, y: 0)]
+        )
+        try JSONEncoder().encode(staleLegacy).write(to: evictedBoard.appendingPathComponent("document.json"))
+
+        let index = LeafspanWorkspaceIndex.rebuild(workspaceRoot: linkedRoot)
+        XCTAssertEqual(index.workspaceRootPath, linkedRoot.standardizedFileURL.path)
+        XCTAssertNotNil(index.document(at: "active.md"))
+        XCTAssertEqual(index.document(at: "target.md")?.title, "Target")
+        XCTAssertNil(index.document(at: "archive/old.md"))
+        XCTAssertNil(index.document(at: "idea.draft.md"))
+        XCTAssertNil(index.document(at: "node_modules/pkg/readme.md"))
+        XCTAssertNil(index.document(at: "corrupt.md"))
+        XCTAssertTrue(index.search(query: "archived-secret").isEmpty)
+        XCTAssertTrue(index.search(query: "draft-secret").isEmpty)
+        XCTAssertTrue(index.search(query: "dep-secret").isEmpty)
+        XCTAssertTrue(index.search(query: "stale-legacy-token").isEmpty)
+        XCTAssertNotNil(index.document(at: "boards/cloud.leafnote"))
+        XCTAssertEqual(index.backlinks(to: "target.md").map(\.sourceRelativePath), ["active.md"])
+    }
+
+    func testParserHandlesQuotedTitleWithCommentUnclosedParenAndJavascriptLinks() {
+        let markdown = """
+        ---
+        title: "Study Guide" # trailing comment
+        ---
+
+        Broken [link](unclosed then [Target](Target.md) and [Run](javascript:alert(1))
+        """
+        let parsed = LeafspanWorkspaceIndexParser.parseMarkdown(markdown, fallbackTitle: "Fallback")
+        XCTAssertEqual(parsed.title, "Study Guide")
+        XCTAssertEqual(parsed.outgoingLinks.map(\.targetPathComponent), ["Target.md"])
+    }
+
+    func testBrokenLinkNoteCreatorRejectsTargetSymlinksDirectoriesAndPreservesEvictedCloudNotes() throws {
+        let tempBase = FileManager.default.temporaryDirectory
+            .appendingPathComponent("leafspan-broken-link-safety-\(UUID().uuidString)", isDirectory: true)
+        let root = tempBase.appendingPathComponent("vault", isDirectory: true)
+        let outside = tempBase.appendingPathComponent("outside", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: outside, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempBase) }
+
+        let source = root.appendingPathComponent("Index.md")
+        try Data("# Index\n".utf8).write(to: source)
+
+        let outsideSecret = outside.appendingPathComponent("secret.md")
+        try Data("do-not-touch".utf8).write(to: outsideSecret)
+        try FileManager.default.createSymbolicLink(at: root.appendingPathComponent("SymlinkNote.md"), withDestinationURL: outsideSecret)
+        try FileManager.default.createSymbolicLink(at: root.appendingPathComponent("DanglingNote.md"), withDestinationURL: outside.appendingPathComponent("missing.md"))
+        try FileManager.default.createDirectory(at: root.appendingPathComponent("FolderNote.md"), withIntermediateDirectories: true)
+
+        XCTAssertNil(LeafspanBrokenLinkNoteCreator.proposedNoteURL(for: "SymlinkNote", relativeTo: source, workspaceRoot: root))
+        XCTAssertNil(LeafspanBrokenLinkNoteCreator.proposedNoteURL(for: "DanglingNote", relativeTo: source, workspaceRoot: root))
+        XCTAssertNil(LeafspanBrokenLinkNoteCreator.proposedNoteURL(for: "FolderNote.md", relativeTo: source, workspaceRoot: root))
+        XCTAssertThrowsError(try LeafspanBrokenLinkNoteCreator.createMissingNote(for: "SymlinkNote", relativeTo: source, workspaceRoot: root))
+        XCTAssertThrowsError(try LeafspanBrokenLinkNoteCreator.createMissingNote(for: "DanglingNote", relativeTo: source, workspaceRoot: root))
+        XCTAssertThrowsError(try LeafspanBrokenLinkNoteCreator.createMissingNote(for: "FolderNote.md", relativeTo: source, workspaceRoot: root))
+        XCTAssertEqual(try String(contentsOf: outsideSecret, encoding: .utf8), "do-not-touch")
+
+        let evictedPlaceholder = root.appendingPathComponent(".CloudNote.md.icloud")
+        try Data("evicted-bookmark".utf8).write(to: evictedPlaceholder)
+        let cloudTarget = try LeafspanBrokenLinkNoteCreator.createMissingNote(
+            for: "CloudNote",
+            relativeTo: source,
+            workspaceRoot: root
+        )
+        XCTAssertEqual(cloudTarget.lastPathComponent, "CloudNote.md")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: cloudTarget.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: evictedPlaceholder.path))
+    }
 }

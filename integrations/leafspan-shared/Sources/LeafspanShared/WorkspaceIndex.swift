@@ -259,29 +259,38 @@ public struct LeafspanWorkspaceIndex: Equatable, Sendable {
     ) -> LeafspanWorkspaceIndex {
         let root = workspaceRoot.standardizedFileURL
         let rootPath = root.path
-        let canonicalRootPath = root.resolvingSymlinksInPath().standardizedFileURL.path
+        let canonicalRoot = root.resolvingSymlinksInPath().standardizedFileURL
+        let canonicalRootPath = canonicalRoot.path
         let skippedBundleExtensions: Set<String> = ["leafnote", "mindnode", "app", "xcworkspace", "xcodeproj"]
+        let ignoreRules = LeafspanIgnoreRules.load(fromWorkspaceRoot: canonicalRoot, fileManager: fileManager)
+        let rootIsSymlink = (try? root.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) == true
+        let enumRoot = rootIsSymlink ? canonicalRoot : root
+        let enumPrefix = enumRoot.path == "/" ? "/" : (enumRoot.path.hasSuffix("/") ? enumRoot.path : enumRoot.path + "/")
 
         var index = LeafspanWorkspaceIndex(workspaceRootPath: rootPath, revision: 0)
         guard let enumerator = fileManager.enumerator(
-            at: root,
+            at: enumRoot,
             includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey, .fileSizeKey, .contentModificationDateKey],
             options: [.skipsHiddenFiles, .skipsPackageDescendants]
         ) else {
             return index
         }
 
-        let rootPrefix = rootPath.hasSuffix("/") ? rootPath : rootPath + "/"
         while let item = enumerator.nextObject() as? URL {
             let values = try? item.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+            let isDir = values?.isDirectory == true
             if values?.isSymbolicLink == true {
-                if values?.isDirectory == true { enumerator.skipDescendants() }
+                if isDir { enumerator.skipDescendants() }
                 continue
             }
 
             let standardized = item.standardizedFileURL
-            guard standardized.path.hasPrefix(rootPrefix) else { continue }
-            let relative = String(standardized.path.dropFirst(rootPrefix.count))
+            guard standardized.path.hasPrefix(enumPrefix) else { continue }
+            let relative = String(standardized.path.dropFirst(enumPrefix.count))
+            if ignoreRules.isIgnored(relativePath: relative, isDirectory: isDir) {
+                if isDir { enumerator.skipDescendants() }
+                continue
+            }
             let ext = standardized.pathExtension.lowercased()
 
             if ext == "leafnote" {
@@ -312,6 +321,7 @@ public struct LeafspanWorkspaceIndex: Equatable, Sendable {
                 rootPath: rootPath,
                 canonicalRootPath: canonicalRootPath,
                 maxBytesPerFile: maxBytesPerFile,
+                fileManager: fileManager,
                 into: &index
             )
         }
@@ -336,7 +346,13 @@ public struct LeafspanWorkspaceIndex: Equatable, Sendable {
         }
         let manifestURL = packageURL.appendingPathComponent("manifest.json", isDirectory: false)
         let documentURL = packageURL.appendingPathComponent("document.json", isDirectory: false)
-        let descriptorURL = fileManager.fileExists(atPath: manifestURL.path) ? manifestURL : documentURL
+        let manifestExists = fileManager.fileExists(atPath: manifestURL.path)
+        if !manifestExists && LeafspanCloudFileInspector.hasEvictedPlaceholder(at: manifestURL, fileManager: fileManager) {
+            let fallbackFP = fileFingerprint(at: packageURL, fileManager: fileManager)
+            index.upsertLeafnoteIfChanged(relativePath: relativePath, fingerprint: fallbackFP) { nil }
+            return
+        }
+        let descriptorURL = manifestExists ? manifestURL : documentURL
 
         guard let stamp = LeafspanSearchFileAccess.fileStampIfContained(
             descriptorURL,
@@ -344,6 +360,7 @@ public struct LeafspanWorkspaceIndex: Equatable, Sendable {
             canonicalRootPath: canonicalRootPath
         ),
         !LeafspanSearchFileAccess.isDataless(descriptorURL),
+        !LeafspanCloudFileInspector.hasEvictedPlaceholder(at: descriptorURL, fileManager: fileManager),
         stamp.size > 0,
         stamp.size <= Int64(maxBytesPerFile) else {
             let fallbackFP = fileFingerprint(at: packageURL, fileManager: fileManager)
@@ -368,6 +385,7 @@ public struct LeafspanWorkspaceIndex: Equatable, Sendable {
         rootPath: String,
         canonicalRootPath: String,
         maxBytesPerFile: Int,
+        fileManager: FileManager,
         into index: inout LeafspanWorkspaceIndex
     ) {
         let kind = LeafspanIndexedDocumentKind.from(pathExtension: ext)
@@ -383,17 +401,22 @@ public struct LeafspanWorkspaceIndex: Equatable, Sendable {
         switch kind {
         case .markdown:
             guard !LeafspanSearchFileAccess.isDataless(fileURL),
+                  !LeafspanCloudFileInspector.hasEvictedPlaceholder(at: fileURL, fileManager: fileManager),
                   stamp.size <= Int64(maxBytesPerFile) else {
                 return
             }
-            index.upsertMarkdownIfChanged(relativePath: relativePath, fingerprint: fp) {
-                if stamp.size == 0 { return "" }
+            let text: String
+            if stamp.size == 0 {
+                text = ""
+            } else {
                 guard let data = try? Data(contentsOf: fileURL, options: [.mappedIfSafe]),
-                      data.count <= maxBytesPerFile else {
-                    return ""
+                      data.count <= maxBytesPerFile,
+                      case .success(let decoded) = LeafspanTextEncodingPolicy.decode(data) else {
+                    return
                 }
-                return String(data: data, encoding: .utf8) ?? String(data: data, encoding: .utf16) ?? ""
+                text = decoded.textNormalizedLF
             }
+            index.upsertMarkdownIfChanged(relativePath: relativePath, fingerprint: fp) { text }
         case .pdf:
             let title = fileURL.deletingPathExtension().lastPathComponent
             index.upsert(LeafspanIndexedDocument(

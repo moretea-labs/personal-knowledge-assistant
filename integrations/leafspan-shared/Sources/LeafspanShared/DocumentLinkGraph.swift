@@ -368,7 +368,8 @@ public enum LeafspanBrokenLinkNoteCreator: Sendable {
     public static func proposedNoteURL(
         for rawTarget: String,
         relativeTo sourceURL: URL,
-        workspaceRoot: URL
+        workspaceRoot: URL,
+        fileManager: FileManager = .default
     ) -> URL? {
         var cleaned = rawTarget.trimmingCharacters(in: .whitespacesAndNewlines)
         if cleaned.hasPrefix("[[") && cleaned.hasSuffix("]]") && cleaned.count >= 4 {
@@ -428,7 +429,22 @@ public enum LeafspanBrokenLinkNoteCreator: Sendable {
 
         guard candidate.path.hasPrefix(rootPrefix),
               candidate.path != canonicalRoot.path,
-              isDeepestExistingAncestorContained(of: candidate.deletingLastPathComponent(), in: canonicalRoot, rootPrefix: rootPrefix) else {
+              isDeepestExistingAncestorContained(
+                  of: candidate.deletingLastPathComponent(),
+                  in: canonicalRoot,
+                  rootPrefix: rootPrefix,
+                  fileManager: fileManager
+              ),
+              case .success = LeafspanPathSecurity.validateContainedURL(
+                  candidate,
+                  in: canonicalRoot,
+                  allowSymlinks: false,
+                  fileManager: fileManager
+              ) else {
+            return nil
+        }
+        var isDirectory: ObjCBool = false
+        if fileManager.fileExists(atPath: candidate.path, isDirectory: &isDirectory), isDirectory.boolValue {
             return nil
         }
         return candidate
@@ -448,10 +464,11 @@ public enum LeafspanBrokenLinkNoteCreator: Sendable {
     private static func isDeepestExistingAncestorContained(
         of directory: URL,
         in canonicalRoot: URL,
-        rootPrefix: String
+        rootPrefix: String,
+        fileManager: FileManager
     ) -> Bool {
         var probe = directory
-        while !FileManager.default.fileExists(atPath: probe.path) {
+        while !fileManager.fileExists(atPath: probe.path) {
             let parent = probe.deletingLastPathComponent()
             if parent.path == probe.path { break }
             probe = parent
@@ -473,11 +490,19 @@ public enum LeafspanBrokenLinkNoteCreator: Sendable {
         guard let targetURL = proposedNoteURL(
             for: rawTarget,
             relativeTo: sourceURL,
-            workspaceRoot: workspaceRoot
+            workspaceRoot: workspaceRoot,
+            fileManager: fileManager
         ) else {
             throw Failure.invalidTarget(rawTarget)
         }
-        if fileManager.fileExists(atPath: targetURL.path) {
+        var isDirectory: ObjCBool = false
+        if fileManager.fileExists(atPath: targetURL.path, isDirectory: &isDirectory) {
+            if isDirectory.boolValue {
+                throw Failure.invalidTarget(rawTarget)
+            }
+            return targetURL
+        }
+        if LeafspanCloudFileInspector.hasEvictedPlaceholder(at: targetURL, fileManager: fileManager) {
             return targetURL
         }
         let title = targetURL.deletingPathExtension().lastPathComponent
