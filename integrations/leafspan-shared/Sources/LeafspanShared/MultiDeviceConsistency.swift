@@ -119,7 +119,8 @@ public enum LeafspanFileIdentityResolver: Sendable {
         let fileSize = values?.fileSize.map { Int64($0) }
 
         let sha256: String?
-        if includeContentHash, let data = try? Data(contentsOf: resolvedURL) {
+        if includeContentHash,
+           let data = try? LeafspanCoordinatedFileIO.coordinatedRead(from: resolvedURL, fileManager: fileManager) {
             sha256 = LeafspanSafeFileWriter.sha256Hex(data)
         } else {
             sha256 = nil
@@ -227,9 +228,11 @@ public enum LeafspanCloudConflictDetector: Sendable {
         return values?.ubiquitousItemHasUnresolvedConflicts == true
     }
 
-    public static func isEvictedCloudPlaceholder(at url: URL) -> Bool {
-        let values = try? url.resourceValues(forKeys: [.ubiquitousItemDownloadingStatusKey])
-        return values?.ubiquitousItemDownloadingStatus == .notDownloaded
+    public static func isEvictedCloudPlaceholder(
+        at url: URL,
+        fileManager: FileManager = .default
+    ) -> Bool {
+        LeafspanCloudFileInspector.hasEvictedPlaceholder(at: url, fileManager: fileManager)
     }
 
     private static func isHiddenICloudPlaceholderFilename(_ filename: String) -> Bool {
@@ -333,7 +336,7 @@ public enum LeafspanCloudConflictDetector: Sendable {
             for version in versions {
                 let copyURL = LeafspanSafeFileWriter.uniqueConflictURL(for: target, now: now, fileManager: fileManager)
                 if let data = try? Data(contentsOf: version.url) {
-                    try data.write(to: copyURL, options: [.atomic])
+                    try LeafspanCoordinatedFileIO.coordinatedWrite(data, to: copyURL, fileManager: fileManager)
                     archivedURL = archivedURL ?? copyURL
                 }
                 version.isResolved = true
@@ -341,12 +344,12 @@ public enum LeafspanCloudConflictDetector: Sendable {
         case .keepConflictCopyAndArchiveCurrent(let conflictCopyURL):
             if fileManager.fileExists(atPath: target.path) {
                 let backupURL = LeafspanSafeFileWriter.uniqueConflictURL(for: target, now: now, fileManager: fileManager)
-                let currentData = try Data(contentsOf: target)
-                try currentData.write(to: backupURL, options: [.atomic])
+                let currentData = try LeafspanCoordinatedFileIO.coordinatedRead(from: target, fileManager: fileManager)
+                try LeafspanCoordinatedFileIO.coordinatedWrite(currentData, to: backupURL, fileManager: fileManager)
                 archivedURL = backupURL
             }
-            let replacementData = try Data(contentsOf: conflictCopyURL)
-            try replacementData.write(to: target, options: [.atomic])
+            let replacementData = try LeafspanCoordinatedFileIO.coordinatedRead(from: conflictCopyURL, fileManager: fileManager)
+            try LeafspanCoordinatedFileIO.coordinatedWrite(replacementData, to: target, fileManager: fileManager)
             let versions = NSFileVersion.unresolvedConflictVersionsOfItem(at: target) ?? []
             for version in versions {
                 version.isResolved = true
@@ -356,7 +359,7 @@ public enum LeafspanCloudConflictDetector: Sendable {
             for version in versions {
                 let copyURL = LeafspanSafeFileWriter.uniqueConflictURL(for: target, now: now, fileManager: fileManager)
                 if let data = try? Data(contentsOf: version.url) {
-                    try data.write(to: copyURL, options: [.atomic])
+                    try LeafspanCoordinatedFileIO.coordinatedWrite(data, to: copyURL, fileManager: fileManager)
                     archivedURL = archivedURL ?? copyURL
                 }
                 version.isResolved = true
@@ -482,16 +485,20 @@ public struct LeafspanOfflineWriteJournal: Sendable {
         var results: [LeafspanOfflineReplayStatus] = []
 
         for entry in entries {
-            let target = workspaceRoot.appendingPathComponent(entry.relativePath)
-            guard LeafspanWorkspaceIsolationGuard.contains(target, in: workspaceRoot) else {
+            guard case .success(let target) = LeafspanPathSecurity.validateRelativePath(
+                entry.relativePath,
+                in: workspaceRoot,
+                allowSymlinks: false,
+                fileManager: fileManager
+            ) else {
                 results.append(.deferred(
                     relativePath: entry.relativePath,
-                    errorDescription: "Target path escaped workspace boundary."
+                    errorDescription: "Target path escaped workspace boundary or uses a symbolic link."
                 ))
                 continue
             }
 
-            if LeafspanCloudConflictDetector.isEvictedCloudPlaceholder(at: target) {
+            if LeafspanCloudConflictDetector.isEvictedCloudPlaceholder(at: target, fileManager: fileManager) {
                 remaining.append(entry)
                 results.append(.deferred(
                     relativePath: entry.relativePath,

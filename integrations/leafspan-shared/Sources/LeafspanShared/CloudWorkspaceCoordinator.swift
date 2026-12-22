@@ -41,6 +41,29 @@ public enum LeafspanCloudFileInspector: Sendable {
         return false
     }
 
+    public static func hiddenICloudPlaceholderURL(for url: URL) -> URL {
+        let target = url.standardizedFileURL
+        return target.deletingLastPathComponent()
+            .appendingPathComponent(".\(target.lastPathComponent).icloud", isDirectory: false)
+    }
+
+    public static func hasEvictedPlaceholder(
+        at url: URL,
+        fileManager: FileManager = .default
+    ) -> Bool {
+        let target = url.standardizedFileURL
+        if isDataless(target) {
+            return true
+        }
+        if !fileManager.fileExists(atPath: target.path) {
+            let placeholder = hiddenICloudPlaceholderURL(for: target)
+            if fileManager.fileExists(atPath: placeholder.path) {
+                return true
+            }
+        }
+        return false
+    }
+
     public static func isDataless(_ url: URL) -> Bool {
         let target = url.standardizedFileURL
         let name = target.lastPathComponent

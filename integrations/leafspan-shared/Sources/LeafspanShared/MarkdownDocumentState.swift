@@ -90,8 +90,14 @@ public struct LeafspanMarkdownDocumentState: Equatable, Sendable {
 
 /// One shared UTF-8 Markdown file authority for both platform hosts.
 public enum LeafspanMarkdownFileIO {
-    public static func load(from url: URL) throws -> LeafspanMarkdownDocumentState {
-        let content = try String(contentsOf: url, encoding: .utf8)
+    public static func load(
+        from url: URL,
+        filePresenter: NSFilePresenter? = nil
+    ) throws -> LeafspanMarkdownDocumentState {
+        let data = try LeafspanCoordinatedFileIO.coordinatedRead(from: url, filePresenter: filePresenter)
+        guard let content = String(data: data, encoding: .utf8) else {
+            throw CocoaError(.fileReadInapplicableStringEncoding)
+        }
         let mod = (try? FileManager.default.attributesOfItem(atPath: url.path)[.modificationDate]) as? Date
         return LeafspanMarkdownDocumentState(fileURL: url, draft: content, diskModifiedAt: mod)
     }
@@ -99,7 +105,8 @@ public enum LeafspanMarkdownFileIO {
     @discardableResult
     public static func save(
         _ state: LeafspanMarkdownDocumentState,
-        to url: URL? = nil
+        to url: URL? = nil,
+        filePresenter: NSFilePresenter? = nil
     ) throws -> LeafspanMarkdownDocumentState {
         guard let target = url ?? state.fileURL else {
             throw CocoaError(.fileNoSuchFile)
@@ -107,7 +114,8 @@ public enum LeafspanMarkdownFileIO {
         let outcome = try LeafspanSafeFileWriter.writeTextAtomically(
             state.draft,
             to: target,
-            expectedModifiedAt: state.diskModifiedAt
+            expectedModifiedAt: state.diskModifiedAt,
+            filePresenter: filePresenter
         )
         var saved = state
         switch outcome {

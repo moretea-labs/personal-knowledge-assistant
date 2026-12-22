@@ -638,6 +638,118 @@ final class DataLifecycleTests: XCTestCase {
         XCTAssertEqual(conflicts.first?.kind, .conflictCopy)
     }
 
+    func testSafeFileWriterPreservesEvictedICloudPlaceholderAndAvoidsPlaceholderCollision() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("Leafspan-EvictedSafeWrite-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+
+        let target = root.appendingPathComponent("CloudNote.md")
+        let placeholder = LeafspanCloudFileInspector.hiddenICloudPlaceholderURL(for: target)
+        try Data("bplist00_evicted".utf8).write(to: placeholder, options: .atomic)
+
+        let fixedNow = Date(timeIntervalSince1970: 1_766_400_000)
+        let firstConflictCandidate = LeafspanSafeFileWriter.uniqueConflictURL(for: target, now: fixedNow)
+        let evictedConflictPlaceholder = LeafspanCloudFileInspector.hiddenICloudPlaceholderURL(for: firstConflictCandidate)
+        try Data("bplist00_conflict_evicted".utf8).write(to: evictedConflictPlaceholder, options: .atomic)
+
+        let outcome = try LeafspanSafeFileWriter.writeTextAtomically(
+            "# Local Offline Draft",
+            to: target,
+            expectedModifiedAt: nil,
+            now: fixedNow
+        )
+
+        guard case .conflictSaved(let conflictURL, let modifiedAt) = outcome else {
+            return XCTFail("Expected conflictSaved when evicted .icloud placeholder exists, got \(outcome)")
+        }
+        XCTAssertNil(modifiedAt)
+        XCTAssertNotEqual(conflictURL, firstConflictCandidate)
+        XCTAssertFalse(fm.fileExists(atPath: target.path), "Evicted note path must not be clobbered while placeholder exists")
+        XCTAssertTrue(fm.fileExists(atPath: placeholder.path))
+        XCTAssertEqual(try String(contentsOf: conflictURL, encoding: .utf8), "# Local Offline Draft")
+    }
+
+    func testSafeFileWriterRejectsSymbolicLinkTarget() throws {
+        let fm = FileManager.default
+        let base = fm.temporaryDirectory.appendingPathComponent("Leafspan-SafeWriteSymlink-\(UUID().uuidString)", isDirectory: true)
+        let root = base.appendingPathComponent("ws", isDirectory: true)
+        let outside = base.appendingPathComponent("outside.md")
+        try fm.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: base) }
+
+        try "# Outside Original".write(to: outside, atomically: true, encoding: .utf8)
+        let symlink = root.appendingPathComponent("escape.md")
+        try fm.createSymbolicLink(at: symlink, withDestinationURL: outside)
+
+        XCTAssertThrowsError(
+            try LeafspanSafeFileWriter.writeTextAtomically("# Overwrite", to: symlink, expectedModifiedAt: nil)
+        )
+        XCTAssertEqual(try String(contentsOf: outside, encoding: .utf8), "# Outside Original")
+    }
+
+    func testOfflineWriteJournalDefersEvictedPlaceholderAndRejectsSymlinksAndTraversal() throws {
+        let fm = FileManager.default
+        let base = fm.temporaryDirectory.appendingPathComponent("Leafspan-JournalSafety-\(UUID().uuidString)", isDirectory: true)
+        let root = base.appendingPathComponent("Workspace", isDirectory: true)
+        let journalURL = base.appendingPathComponent("journal.json")
+        let outside = base.appendingPathComponent("secret.md")
+        try fm.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: base) }
+
+        try "# Secret".write(to: outside, atomically: true, encoding: .utf8)
+        let internalTarget = root.appendingPathComponent("real.md")
+        try "# Real".write(to: internalTarget, atomically: true, encoding: .utf8)
+        let internalLink = root.appendingPathComponent("alias.md")
+        try fm.createSymbolicLink(at: internalLink, withDestinationURL: internalTarget)
+
+        let evictedNote = root.appendingPathComponent("Evicted.md")
+        let evictedPlaceholder = LeafspanCloudFileInspector.hiddenICloudPlaceholderURL(for: evictedNote)
+        try Data("bplist00_evicted".utf8).write(to: evictedPlaceholder, options: .atomic)
+
+        XCTAssertTrue(LeafspanCloudConflictDetector.isEvictedCloudPlaceholder(at: evictedNote))
+
+        let journal = LeafspanOfflineWriteJournal(workspaceRoot: root, journalURL: journalURL)
+        try journal.enqueue(relativePath: "Evicted.md", content: "# Draft", expectedModifiedAt: nil, expectedSHA256: nil, reason: "offline")
+        try journal.enqueue(relativePath: "alias.md", content: "# Clobber", expectedModifiedAt: nil, expectedSHA256: nil, reason: "offline")
+        try journal.enqueue(relativePath: "../secret.md", content: "# Escape", expectedModifiedAt: nil, expectedSHA256: nil, reason: "offline")
+        try journal.enqueue(relativePath: ".", content: "# RootOverwrite", expectedModifiedAt: nil, expectedSHA256: nil, reason: "offline")
+
+        let statuses = try journal.replayAll()
+        XCTAssertEqual(statuses.count, 4)
+        for status in statuses {
+            guard case .deferred = status else {
+                return XCTFail("Expected deferred status, got \(status)")
+            }
+        }
+        XCTAssertFalse(fm.fileExists(atPath: evictedNote.path))
+        XCTAssertEqual(try String(contentsOf: internalTarget, encoding: .utf8), "# Real")
+        XCTAssertEqual(try String(contentsOf: outside, encoding: .utf8), "# Secret")
+        // Only Evicted.md stays queued for retry once materialized; invalid paths are dropped safely.
+        XCTAssertEqual(journal.pendingEntries().map(\.relativePath), ["Evicted.md"])
+    }
+
+    func testCloudConflictResolveArchivesCurrentAndRestoresConflictCopy() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("Leafspan-ResolveConflict-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+
+        let target = root.appendingPathComponent("Shared.md")
+        let conflictCopy = root.appendingPathComponent("Shared (Conflict 2026-12-22 10-00-00).md")
+        try "# Current Version".write(to: target, atomically: true, encoding: .utf8)
+        try "# Conflict Copy Version".write(to: conflictCopy, atomically: true, encoding: .utf8)
+
+        let backupURL = try LeafspanCloudConflictDetector.resolveConflict(
+            at: target,
+            strategy: .keepConflictCopyAndArchiveCurrent(conflictCopyURL: conflictCopy),
+            now: Date(timeIntervalSince1970: 1_766_400_500)
+        )
+        let unwrappedBackup = try XCTUnwrap(backupURL)
+        XCTAssertEqual(try String(contentsOf: unwrappedBackup, encoding: .utf8), "# Current Version")
+        XCTAssertEqual(try String(contentsOf: target, encoding: .utf8), "# Conflict Copy Version")
+    }
+
     func testOfflineWriteJournalPreservesCorruptBackupWithoutOverwritingExistingBackup() throws {
         let fm = FileManager.default
         let tempDir = fm.temporaryDirectory.appendingPathComponent("Leafspan-JournalCorrupt-\(UUID().uuidString)", isDirectory: true)
