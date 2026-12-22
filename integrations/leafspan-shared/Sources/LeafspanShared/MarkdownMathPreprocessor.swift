@@ -15,10 +15,10 @@ public enum LeafspanMarkdownMathPreprocessor {
         let hasBOM = markdown.hasPrefix("\u{FEFF}")
         let source = hasBOM ? String(markdown.dropFirst()) : markdown
         let bomPrefix = hasBOM ? "\u{FEFF}" : ""
-        let lines = splitLinesNormalized(source)
+        let lines = LeafspanPreviewCodeFence.splitLinesNormalized(source)
         var output: [String] = []
         output.reserveCapacity(lines.count)
-        let bodyStartIndex = frontmatterBodyStartIndex(in: lines)
+        let bodyStartIndex = LeafspanPreviewCodeFence.frontmatterBodyStartIndex(in: lines)
         if bodyStartIndex > 0 {
             output.append(contentsOf: lines[0..<bodyStartIndex])
         }
@@ -95,31 +95,6 @@ public enum LeafspanMarkdownMathPreprocessor {
         }
 
         return bomPrefix + output.joined(separator: "\n")
-    }
-
-    private static func splitLinesNormalized(_ text: String) -> [String] {
-        if text.utf8.contains(0x0D) {
-            let normalized = text
-                .replacingOccurrences(of: "\r\n", with: "\n")
-                .replacingOccurrences(of: "\r", with: "\n")
-            return LeafspanPreviewCodeFence.splitLFStrippingCR(normalized)
-        }
-        return LeafspanPreviewCodeFence.splitLFStrippingCR(text)
-    }
-
-    private static func frontmatterBodyStartIndex(in lines: [String]) -> Int {
-        guard let first = lines.first,
-              first.trimmingCharacters(in: .whitespaces) == "---" else {
-            return 0
-        }
-        let limit = min(lines.count, 202)
-        for idx in 1..<limit {
-            let trimmed = lines[idx].trimmingCharacters(in: .whitespaces)
-            if trimmed == "---" || trimmed == "..." {
-                return idx + 1
-            }
-        }
-        return 0
     }
 
     private static func findNonFenceMathDelimiterLine(
