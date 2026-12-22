@@ -58,4 +58,21 @@ final class MarkdownFrontmatterTagEditorTests: XCTestCase {
         let parsed = LeafspanTagAndFrontmatterParser.parse(markdown: onDisk)
         XCTAssertEqual(parsed.frontmatterTags, ["study", "pks/v1-3"])
     }
+
+    func testPreservesUTF8BOMAndCRLFWhenUpdatingExistingFrontmatter() {
+        let input = "\u{FEFF}---\r\ntitle: Synced Note\r\ntags: [old]\r\n---\r\n\r\n# Heading\r\n"
+        let updated = LeafspanFrontmatterTagEditor.updatingTags(in: input, tags: ["swift", "ios"])
+        let expected = "\u{FEFF}---\r\ntitle: Synced Note\r\ntags: [swift, ios]\r\n---\r\n\r\n# Heading\r\n"
+        XCTAssertEqual(updated, expected)
+
+        let parsed = LeafspanTagAndFrontmatterParser.parse(markdown: updated)
+        XCTAssertEqual(parsed.frontmatter?.title, "Synced Note")
+        XCTAssertEqual(parsed.frontmatterTags, ["swift", "ios"])
+    }
+
+    func testQuotesYAMLSpecialCharactersWithoutCorruptingFlowSequence() {
+        let input = "# Note\n"
+        let updated = LeafspanFrontmatterTagEditor.updatingTags(in: input, tags: ["swift", "v1:alpha", "-flag"])
+        XCTAssertEqual(updated, "---\ntags: [swift, \"v1:alpha\", \"-flag\"]\n---\n\n# Note\n")
+    }
 }

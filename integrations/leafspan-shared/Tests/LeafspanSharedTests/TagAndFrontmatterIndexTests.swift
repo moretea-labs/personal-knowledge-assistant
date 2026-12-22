@@ -196,4 +196,56 @@ final class TagAndFrontmatterIndexTests: XCTestCase {
         let activeFilter = try XCTUnwrap(LeafspanFrontmatterFilter.parse("status:active"))
         XCTAssertEqual(index.paths(matchingFrontmatter: activeFilter), Set([note.standardizedFileURL.path]))
     }
+
+    func testHandlesCRLFAndUTF8BOMFrontmatterWithoutDoublingLines() {
+        let markdown = "\u{FEFF}---\r\ntitle: \"Quoted \\\"Title\\\" #1\"\r\ntags: [\"study/crlf\", swift]\r\n---\r\n\r\nBody #after-crlf"
+        let meta = LeafspanTagAndFrontmatterParser.parse(markdown: markdown)
+
+        XCTAssertEqual(meta.frontmatter?.title, "Quoted \"Title\" #1")
+        XCTAssertEqual(meta.frontmatter?.rawBlock, "title: \"Quoted \\\"Title\\\" #1\"\ntags: [\"study/crlf\", swift]")
+        XCTAssertEqual(meta.frontmatterTags, ["study/crlf", "swift"])
+        XCTAssertEqual(meta.inlineTags, ["after-crlf"])
+
+        let bomOnlyBody = "\u{FEFF}#bom-start and #second"
+        let bomMeta = LeafspanTagAndFrontmatterParser.parse(markdown: bomOnlyBody)
+        XCTAssertNil(bomMeta.frontmatter)
+        XCTAssertEqual(bomMeta.inlineTags, ["bom-start", "second"])
+    }
+
+    func testEnforcesCommonMarkCodeFencesAndLinkAutolinkSanitization() {
+        let markdown = """
+            ```indented-not-fence #from-indented
+        ```swift
+        #inside-fence
+        ```not-closing
+        #still-inside-fence
+        ```
+        ```inline` #after-backtick-info
+        Link [escaped](dir/a\\)b#not-tag) and arr[0](unclosed #real-after-unclosed
+        Autolink <HTTPS://EXAMPLE.COM/#UpperFrag> and #tail-tag
+        """
+
+        let meta = LeafspanTagAndFrontmatterParser.parse(markdown: markdown)
+        XCTAssertEqual(
+            meta.inlineTags,
+            ["from-indented", "after-backtick-info", "real-after-unclosed", "tail-tag"]
+        )
+    }
+
+    func testParsesYAMLFlowSequencesWithApostrophesAndEscapedQuotes() {
+        let markdown = """
+        ---
+        aliases: [O'Reilly, "A \\"Quoted\\" Alias", "Back\\\\Slash", 'It''s Fine']
+        tags: [study/notes, swift-6]
+        ---
+        Body
+        """
+
+        let meta = LeafspanTagAndFrontmatterParser.parse(markdown: markdown)
+        XCTAssertEqual(
+            meta.frontmatter?.aliases,
+            ["O'Reilly", "A \"Quoted\" Alias", "Back\\Slash", "It's Fine"]
+        )
+        XCTAssertEqual(meta.frontmatterTags, ["study/notes", "swift-6"])
+    }
 }

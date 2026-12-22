@@ -24,8 +24,13 @@ public enum LeafspanFrontmatterTagEditor {
 
     public static func updatingTags(in markdown: String, tags rawTags: [String]) -> String {
         let tags = normalizedTags(rawTags)
-        let newline = markdown.contains("\r\n") ? "\r\n" : "\n"
-        let normalizedInput = markdown.replacingOccurrences(of: "\r\n", with: "\n")
+        let hasBOM = markdown.hasPrefix("\u{FEFF}")
+        let source = hasBOM ? String(markdown.dropFirst()) : markdown
+        let bomPrefix = hasBOM ? "\u{FEFF}" : ""
+        let newline = source.contains("\r\n") ? "\r\n" : "\n"
+        let normalizedInput = source
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\r", with: "\n")
         let lines = normalizedInput.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
 
         if let first = lines.first, first.trimmingCharacters(in: .whitespaces) == "---" {
@@ -52,7 +57,8 @@ public enum LeafspanFrontmatterTagEditor {
                     rebuilt.append(contentsOf: bodyLines)
                     rendered = rebuilt.joined(separator: "\n")
                 }
-                return newline == "\r\n" ? rendered.replacingOccurrences(of: "\n", with: "\r\n") : rendered
+                let converted = newline == "\r\n" ? rendered.replacingOccurrences(of: "\n", with: "\r\n") : rendered
+                return bomPrefix + converted
             }
         }
 
@@ -62,7 +68,8 @@ public enum LeafspanFrontmatterTagEditor {
         let body = normalizedInput
         let separator = body.isEmpty ? "" : (body.hasPrefix("\n") ? "\n" : "\n\n")
         let rendered = "---\n\(tagLine)\n---\(separator)\(body)"
-        return newline == "\r\n" ? rendered.replacingOccurrences(of: "\n", with: "\r\n") : rendered
+        let converted = newline == "\r\n" ? rendered.replacingOccurrences(of: "\n", with: "\r\n") : rendered
+        return bomPrefix + converted
     }
 
     @discardableResult
@@ -126,8 +133,11 @@ public enum LeafspanFrontmatterTagEditor {
     }
 
     private static func formatYAMLValue(_ value: String) -> String {
-        let needsQuoting = value.contains(":") || value.contains(",") || value.contains("[")
-            || value.contains("]") || value.contains("#") || value.contains("\"") || value.contains("'")
+        let specialCharacters = CharacterSet(charactersIn: ":,[]{}#\"'\\&*!|>%@`")
+        let needsQuoting = value.isEmpty
+            || value.hasPrefix("-")
+            || value.hasPrefix("?")
+            || value.rangeOfCharacter(from: specialCharacters) != nil
         guard needsQuoting else { return value }
         let escaped = value.replacingOccurrences(of: "\\", with: "\\\\")
             .replacingOccurrences(of: "\"", with: "\\\"")

@@ -197,10 +197,10 @@ public enum LeafspanTagAndFrontmatterParser {
         if source.hasPrefix("\u{FEFF}") {
             source.removeFirst()
         }
-        let lines = source.components(separatedBy: .newlines)
+        let lines = splitLinesNormalized(source)
         guard let firstLine = lines.first,
               firstLine.trimmingCharacters(in: .whitespaces) == "---" else {
-            return (nil, markdown)
+            return (nil, source)
         }
 
         var closingIndex: Int?
@@ -215,12 +215,12 @@ public enum LeafspanTagAndFrontmatterParser {
             }
             accumulatedBytes += line.utf8.count + 1
             if accumulatedBytes > maxFrontmatterBytes {
-                return (nil, markdown)
+                return (nil, source)
             }
         }
 
         guard let endIdx = closingIndex else {
-            return (nil, markdown)
+            return (nil, source)
         }
 
         let yamlLines = Array(lines[1..<endIdx])
@@ -228,6 +228,16 @@ public enum LeafspanTagAndFrontmatterParser {
         let frontmatter = parseYAMLBlock(lines: yamlLines, rawBlock: rawBlock)
         let body = endIdx + 1 < lines.count ? lines[(endIdx + 1)...].joined(separator: "\n") : ""
         return (frontmatter, body)
+    }
+
+    private static func splitLinesNormalized(_ text: String) -> [String] {
+        if text.utf8.contains(0x0D) {
+            let normalized = text
+                .replacingOccurrences(of: "\r\n", with: "\n")
+                .replacingOccurrences(of: "\r", with: "\n")
+            return LeafspanPreviewCodeFence.splitLFStrippingCR(normalized)
+        }
+        return LeafspanPreviewCodeFence.splitLFStrippingCR(text)
     }
 
     private static func parseYAMLBlock(lines: [String], rawBlock: String) -> LeafspanFrontmatter {
@@ -300,17 +310,32 @@ public enum LeafspanTagAndFrontmatterParser {
     }
 
     private static func splitFlowSequence(_ inner: String) -> [String] {
+        let chars = Array(inner)
         var results: [String] = []
         var current = ""
         var quoteChar: Character?
-        for ch in inner {
+        var index = 0
+
+        while index < chars.count {
+            let ch = chars[index]
             if let activeQuote = quoteChar {
+                if activeQuote == "\"", ch == "\\", index + 1 < chars.count {
+                    current.append(chars[index + 1])
+                    index += 2
+                    continue
+                }
+                if activeQuote == "'", ch == "'", index + 1 < chars.count, chars[index + 1] == "'" {
+                    current.append("'")
+                    index += 2
+                    continue
+                }
                 if ch == activeQuote {
                     quoteChar = nil
                 } else {
                     current.append(ch)
                 }
-            } else if ch == "\"" || ch == "'" {
+            } else if (ch == "\"" || ch == "'"),
+                      current.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 quoteChar = ch
             } else if ch == "," {
                 let trimmed = current.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -321,6 +346,7 @@ public enum LeafspanTagAndFrontmatterParser {
             } else {
                 current.append(ch)
             }
+            index += 1
         }
         let trailing = current.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trailing.isEmpty {
@@ -342,12 +368,17 @@ public enum LeafspanTagAndFrontmatterParser {
 
     private static func stripInlineYAMLComment(_ raw: String) -> String {
         var quoteChar: Character?
+        var escaping = false
         var bracketDepth = 0
         var previousWasWhitespace = false
         for idx in raw.indices {
             let ch = raw[idx]
             if let activeQuote = quoteChar {
-                if ch == activeQuote {
+                if escaping {
+                    escaping = false
+                } else if activeQuote == "\"" && ch == "\\" {
+                    escaping = true
+                } else if ch == activeQuote {
                     quoteChar = nil
                 }
             } else if ch == "\"" || ch == "'" {
@@ -371,9 +402,29 @@ public enum LeafspanTagAndFrontmatterParser {
     static func stripMatchingQuotes(_ raw: String) -> String {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard trimmed.count >= 2 else { return trimmed }
-        if (trimmed.hasPrefix("\"") && trimmed.hasSuffix("\""))
-            || (trimmed.hasPrefix("'") && trimmed.hasSuffix("'")) {
-            return String(trimmed.dropFirst().dropLast())
+        if trimmed.hasPrefix("\"") && trimmed.hasSuffix("\"") {
+            let inner = trimmed.dropFirst().dropLast()
+            var unescaped = ""
+            unescaped.reserveCapacity(inner.count)
+            var escaping = false
+            for ch in inner {
+                if escaping {
+                    unescaped.append(ch)
+                    escaping = false
+                } else if ch == "\\" {
+                    escaping = true
+                } else {
+                    unescaped.append(ch)
+                }
+            }
+            if escaping {
+                unescaped.append("\\")
+            }
+            return unescaped
+        }
+        if trimmed.hasPrefix("'") && trimmed.hasSuffix("'") {
+            let inner = trimmed.dropFirst().dropLast()
+            return String(inner).replacingOccurrences(of: "''", with: "'")
         }
         return trimmed
     }
@@ -383,27 +434,18 @@ public enum LeafspanTagAndFrontmatterParser {
     private static func extractInlineTags(from body: String) -> [String] {
         var seen = Set<String>()
         var tags: [String] = []
-        var activeFenceChar: Character?
-        var activeFenceLength = 0
+        var activeFence: LeafspanPreviewCodeFence?
 
-        let lines = body.components(separatedBy: .newlines)
+        let lines = splitLinesNormalized(body)
         for line in lines {
-            let trimmed = line.trimmingCharacters(in: .whitespaces)
-
-            // Track fenced code blocks (``` or ~~~).
-            if let fence = detectCodeFence(in: trimmed) {
-                if let currentChar = activeFenceChar {
-                    if fence.char == currentChar && fence.length >= activeFenceLength {
-                        activeFenceChar = nil
-                        activeFenceLength = 0
-                    }
-                } else {
-                    activeFenceChar = fence.char
-                    activeFenceLength = fence.length
+            if let fence = activeFence {
+                if fence.isClosed(by: line) {
+                    activeFence = nil
                 }
                 continue
             }
-            if activeFenceChar != nil {
+            if let opening = LeafspanPreviewCodeFence.parse(line) {
+                activeFence = opening
                 continue
             }
 
@@ -435,20 +477,6 @@ public enum LeafspanTagAndFrontmatterParser {
             }
         }
         return tags
-    }
-
-    private static func detectCodeFence(in trimmedLine: String) -> (char: Character, length: Int)? {
-        guard let first = trimmedLine.first, first == "`" || first == "~" else { return nil }
-        var count = 0
-        for ch in trimmedLine {
-            if ch == first {
-                count += 1
-            } else {
-                break
-            }
-        }
-        guard count >= 3 else { return nil }
-        return (first, count)
     }
 
     /// Removes inline code spans (`...`), Markdown link destinations `](...)`, and autolinks `<http...>`.
@@ -490,34 +518,58 @@ public enum LeafspanTagAndFrontmatterParser {
 
             // Markdown link target `](...)`.
             if chars[i] == "]" && i + 1 < chars.count && chars[i + 1] == "(" {
-                out.append("]")
                 var depth = 1
                 var j = i + 2
                 while j < chars.count && depth > 0 {
+                    if chars[j] == "\\", j + 1 < chars.count {
+                        j += 2
+                        continue
+                    }
                     if chars[j] == "(" { depth += 1 }
                     else if chars[j] == ")" { depth -= 1 }
                     j += 1
                 }
-                out.append(" ")
-                i = j
-                continue
+                if depth == 0 {
+                    out.append("]")
+                    out.append(" ")
+                    i = j
+                    continue
+                }
             }
 
             // Autolink `<https://...>` or `<http://...>`.
-            if chars[i] == "<" {
-                let remaining = String(chars[(i + 1)...])
-                if remaining.hasPrefix("http://") || remaining.hasPrefix("https://"),
-                   let closeOffset = chars[(i + 1)...].firstIndex(of: ">") {
-                    out.append(" ")
-                    i = closeOffset + 1
-                    continue
-                }
+            if chars[i] == "<",
+               hasCaseInsensitiveASCIIPrefix(chars, at: i + 1, prefix: "http://")
+                || hasCaseInsensitiveASCIIPrefix(chars, at: i + 1, prefix: "https://"),
+               let closeOffset = chars[(i + 1)...].firstIndex(of: ">") {
+                out.append(" ")
+                i = closeOffset + 1
+                continue
             }
 
             out.append(chars[i])
             i += 1
         }
         return String(out)
+    }
+
+    private static func hasCaseInsensitiveASCIIPrefix(
+        _ chars: [Character],
+        at start: Int,
+        prefix: StaticString
+    ) -> Bool {
+        let prefixBytes = prefix.utf8CodeUnitCount
+        guard start + prefixBytes <= chars.count else { return false }
+        return prefix.withUTF8Buffer { buf in
+            for offset in 0..<prefixBytes {
+                guard let ascii = chars[start + offset].asciiValue else { return false }
+                let lower = (ascii >= 65 && ascii <= 90) ? ascii + 32 : ascii
+                if lower != buf[offset] {
+                    return false
+                }
+            }
+            return true
+        }
     }
 
     private static func isValidPrecedingBoundary(_ scalar: Unicode.Scalar) -> Bool {
