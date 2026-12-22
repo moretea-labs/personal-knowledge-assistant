@@ -90,4 +90,78 @@ final class PDFSearchNavigatorTests: XCTestCase {
         let matches = LeafspanPDFSearchNavigator.searchPages(query: "  local-first\n\t ", in: doc)
         XCTAssertEqual(matches.first?.page, 1)
     }
+
+    func testFileURLExclusionAndSymlinkEscapeAndLockedPDFGuards() throws {
+        let base = FileManager.default.temporaryDirectory
+            .appendingPathComponent("leafspan-pdf-hardening-\(UUID().uuidString)", isDirectory: true)
+        let root = base.appendingPathComponent("vault", isDirectory: true)
+        let outside = base.appendingPathComponent("outside", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: outside, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: base) }
+
+        let pdfData = try LeafspanStarterGuideKit.generateSamplePDFData(isChinese: false)
+        let insidePDF = root.appendingPathComponent("Inside.pdf")
+        let outsidePDF = outside.appendingPathComponent("Secret.pdf")
+        try pdfData.write(to: insidePDF)
+        try pdfData.write(to: outsidePDF)
+
+        // file:// exclusion URI should exclude the matching PDF.
+        let insideEntry = LeafspanSearchEntry(item: LeafspanSearchDocument(url: insidePDF, name: "Inside", isMarkdown: false), insertionOrder: 0)
+        XCTAssertTrue(
+            LeafspanPDFSearchNavigator.searchWorkspacePDFs(
+                entries: [insideEntry],
+                root: root,
+                query: "local-first",
+                excludingURIs: [insidePDF.standardizedFileURL.absoluteString]
+            ).isEmpty
+        )
+
+        // Symlink inside vault pointing outside vault must be rejected.
+        let symlinkPDF = root.appendingPathComponent("Escape.pdf")
+        try FileManager.default.createSymbolicLink(at: symlinkPDF, withDestinationURL: outsidePDF)
+        let symlinkEntry = LeafspanSearchEntry(item: LeafspanSearchDocument(url: symlinkPDF, name: "Escape", isMarkdown: false), insertionOrder: 1)
+        XCTAssertTrue(
+            LeafspanPDFSearchNavigator.searchWorkspacePDFs(
+                entries: [symlinkEntry],
+                root: root,
+                query: "local-first"
+            ).isEmpty
+        )
+
+        // Locked PDF must return no matches without crashing.
+        let unlockedDoc = try XCTUnwrap(PDFDocument(data: pdfData))
+        let lockedURL = root.appendingPathComponent("Locked.pdf")
+        let written = unlockedDoc.write(to: lockedURL, withOptions: [
+            .userPasswordOption: "user-secret",
+            .ownerPasswordOption: "owner-secret"
+        ])
+        XCTAssertTrue(written)
+        let lockedDoc = try XCTUnwrap(PDFDocument(url: lockedURL))
+        XCTAssertTrue(lockedDoc.isLocked)
+        XCTAssertTrue(LeafspanPDFSearchNavigator.searchPages(query: "local-first", in: lockedDoc).isEmpty)
+        XCTAssertNil(LeafspanPDFSearchNavigator.findFirstMatchingPage(for: "local-first", in: lockedURL))
+    }
+
+    func testCancelledTaskReturnsEmptyResults() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("leafspan-pdf-cancel-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let pdfData = try LeafspanStarterGuideKit.generateSamplePDFData(isChinese: false)
+        let pdfURL = root.appendingPathComponent("Cancel-Sample.pdf")
+        try pdfData.write(to: pdfURL)
+        let entry = LeafspanSearchEntry(item: LeafspanSearchDocument(url: pdfURL, name: "Cancel-Sample", isMarkdown: false), insertionOrder: 0)
+
+        let task = Task { () -> (Int?, [LeafspanSearchHit]) in
+            withUnsafeCurrentTask { $0?.cancel() }
+            let page = LeafspanPDFSearchNavigator.findFirstMatchingPage(for: "local-first", in: pdfURL)
+            let hits = LeafspanPDFSearchNavigator.searchWorkspacePDFs(entries: [entry], root: root, query: "local-first")
+            return (page, hits)
+        }
+        let (page, hits) = await task.value
+        XCTAssertNil(page)
+        XCTAssertTrue(hits.isEmpty)
+    }
 }

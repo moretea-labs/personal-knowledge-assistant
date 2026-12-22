@@ -80,6 +80,9 @@ public enum LeafspanPDFSearchNavigator {
         guard !Task.isCancelled, maxFileSizeBytes > 0, maxPages > 0 else { return nil }
         guard !LeafspanSearchFileAccess.isDataless(url) else { return nil }
         let resolvedURL = url.resolvingSymlinksInPath()
+        if resolvedURL.path != url.path, LeafspanSearchFileAccess.isDataless(resolvedURL) {
+            return nil
+        }
         guard let attrs = try? FileManager.default.attributesOfItem(atPath: resolvedURL.path),
               (attrs[.type] as? FileAttributeType) == .typeRegular else {
             return nil
@@ -171,10 +174,13 @@ public enum LeafspanPDFSearchNavigator {
         maxPagesPerPDF: Int = 80,
         maxHits: Int = 16
     ) -> [LeafspanSearchHit] {
-        let cleaned = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleaned = collapseWhitespace(query)
         guard cleaned.count >= 2, maxFiles > 0, maxFileSizeBytes > 0, maxPagesPerPDF > 0, maxHits > 0 else { return [] }
 
         let normalizedExcluded: Set<String> = Set(excludingURIs.map { raw in
+            if raw.hasPrefix("file://"), let parsed = URL(string: raw), parsed.isFileURL {
+                return parsed.standardizedFileURL.path
+            }
             if raw.hasPrefix("/") {
                 return URL(fileURLWithPath: raw).standardizedFileURL.path
             }
@@ -195,10 +201,11 @@ public enum LeafspanPDFSearchNavigator {
             guard !Task.isCancelled, scanned < maxFiles, hits.count < maxHits else { break }
             let url = entry.item.url
             guard !LeafspanSearchFileAccess.isDataless(url) else { continue }
-            if case .failure = LeafspanPathSecurity.validateContainedURL(url, in: root, allowSymlinks: false) {
+            guard case .success(let canonicalURL) = LeafspanPathSecurity.validateContainedURL(url, in: root, allowSymlinks: false) else {
                 continue
             }
-            guard let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
+            guard !LeafspanSearchFileAccess.isDataless(canonicalURL) else { continue }
+            guard let attrs = try? FileManager.default.attributesOfItem(atPath: canonicalURL.path),
                   (attrs[.type] as? FileAttributeType) == .typeRegular else {
                 continue
             }
@@ -206,7 +213,7 @@ public enum LeafspanPDFSearchNavigator {
                 continue
             }
             scanned += 1
-            guard let document = PDFDocument(url: url),
+            guard let document = PDFDocument(url: canonicalURL),
                   let firstMatch = searchPages(
                     query: cleaned,
                     in: document,
