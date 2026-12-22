@@ -109,6 +109,9 @@ struct SecondaryNotePaneView: View {
             }
         }
         .background(theme.canvas)
+        .onChange(of: findRequestSequence) { _, _ in
+            applyPendingFindRequest()
+        }
         .task(id: PreviewParseKey(sessionID: session.id, revision: session.revision)) {
             let raw = session.draft
             let headings = await Task.detached(priority: .utility) {
@@ -422,9 +425,6 @@ struct SecondaryNotePaneView: View {
                 }
                 .onChange(of: jumpRequest?.id) { _, _ in
                     applyPendingEditorJump()
-                }
-                .onChange(of: findRequestSequence) { _, _ in
-                    applyPendingFindRequest()
                 }
                 .onAppear {
                     applyPendingEditorJump()
