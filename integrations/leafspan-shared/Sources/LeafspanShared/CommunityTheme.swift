@@ -356,15 +356,36 @@ public struct LeafspanCommunityThemeStore: Sendable {
         guard data.count <= maxBytes else {
             throw LeafspanCommunityThemeError.fileTooLarge
         }
-        guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+        let jsonData = try normalizedJSONData(from: data)
+        guard let object = try? JSONSerialization.jsonObject(with: jsonData) as? [String: Any],
               Set(object.keys).isSubset(of: allowedTopLevelKeys),
-              let theme = try? JSONDecoder().decode(LeafspanCommunityTheme.self, from: data) else {
+              let theme = try? JSONDecoder().decode(LeafspanCommunityTheme.self, from: jsonData) else {
             throw LeafspanCommunityThemeError.invalidJSON
         }
         if let error = theme.validationError() {
             throw LeafspanCommunityThemeError.validationFailed(error)
         }
         return theme
+    }
+
+    private static func normalizedJSONData(from data: Data) throws -> Data {
+        if data.starts(with: [0xEF, 0xBB, 0xBF]) {
+            let stripped = Data(data.dropFirst(3))
+            guard !stripped.isEmpty, !stripped.contains(0x00) else {
+                throw LeafspanCommunityThemeError.invalidJSON
+            }
+            return stripped
+        }
+        if data.starts(with: [0xFF, 0xFE]) || data.starts(with: [0xFE, 0xFF]) {
+            guard case .success(let decoded) = LeafspanTextEncodingPolicy.decode(data) else {
+                throw LeafspanCommunityThemeError.invalidJSON
+            }
+            return Data(decoded.textNormalizedLF.utf8)
+        }
+        if data.contains(0x00) {
+            throw LeafspanCommunityThemeError.invalidJSON
+        }
+        return data
     }
 
     private func fileURL(for id: String) -> URL? {
@@ -374,8 +395,46 @@ public struct LeafspanCommunityThemeStore: Sendable {
             .appendingPathExtension(LeafspanCommunityTheme.fileExtension)
     }
 
+    private static func isSymbolicLink(at url: URL, fileManager: FileManager = .default) -> Bool {
+        if let values = try? url.resourceValues(forKeys: [.isSymbolicLinkKey]),
+           values.isSymbolicLink == true {
+            return true
+        }
+        if let attrs = try? fileManager.attributesOfItem(atPath: url.path),
+           let type = attrs[.type] as? FileAttributeType,
+           type == .typeSymbolicLink {
+            return true
+        }
+        return false
+    }
+
+    private func validatedStoredFileURL(for id: String) throws -> URL {
+        guard !Self.isSymbolicLink(at: directoryURL) else {
+            throw LeafspanCommunityThemeError.invalidFile
+        }
+        guard let targetURL = fileURL(for: id) else {
+            throw LeafspanCommunityThemeError.invalidIdentifier
+        }
+        guard !Self.isSymbolicLink(at: targetURL) else {
+            throw LeafspanCommunityThemeError.invalidFile
+        }
+        if FileManager.default.fileExists(atPath: directoryURL.path) {
+            guard case .success(let contained) = LeafspanPathSecurity.validateContainedURL(
+                targetURL,
+                in: directoryURL,
+                allowSymlinks: false
+            ) else {
+                throw LeafspanCommunityThemeError.invalidFile
+            }
+            return contained
+        }
+        return targetURL.standardizedFileURL
+    }
+
     private func readBoundedRegularFile(_ url: URL, allowedExtensions: Set<String>) throws -> Data {
-        guard allowedExtensions.contains(url.pathExtension.lowercased()) else {
+        guard allowedExtensions.contains(url.pathExtension.lowercased()),
+              !Self.isSymbolicLink(at: url),
+              !LeafspanCloudFileInspector.hasEvictedPlaceholder(at: url) else {
             throw LeafspanCommunityThemeError.invalidFile
         }
         guard let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]),
@@ -388,23 +447,36 @@ public struct LeafspanCommunityThemeStore: Sendable {
         guard size <= Self.maxBytes else {
             throw LeafspanCommunityThemeError.fileTooLarge
         }
-        return try Data(contentsOf: url)
+        let data = try LeafspanCoordinatedFileIO.coordinatedRead(from: url)
+        guard !data.isEmpty else {
+            throw LeafspanCommunityThemeError.invalidFile
+        }
+        guard data.count <= Self.maxBytes else {
+            throw LeafspanCommunityThemeError.fileTooLarge
+        }
+        return data
     }
 
     public func installed() -> [LeafspanCommunityTheme] {
-        guard let urls = try? FileManager.default.contentsOfDirectory(
-            at: directoryURL,
-            includingPropertiesForKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey],
-            options: [.skipsHiddenFiles]
-        ) else {
+        guard !Self.isSymbolicLink(at: directoryURL),
+              let urls = try? FileManager.default.contentsOfDirectory(
+                at: directoryURL,
+                includingPropertiesForKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey],
+                options: [.skipsHiddenFiles]
+              ) else {
             return []
         }
         let storedExtensions: Set<String> = [LeafspanCommunityTheme.fileExtension]
         return urls
             .compactMap { url -> LeafspanCommunityTheme? in
-                guard let data = try? readBoundedRegularFile(url, allowedExtensions: storedExtensions),
+                guard case .success(let contained) = LeafspanPathSecurity.validateContainedURL(
+                    url,
+                    in: directoryURL,
+                    allowSymlinks: false
+                ),
+                      let data = try? readBoundedRegularFile(contained, allowedExtensions: storedExtensions),
                       let theme = try? Self.decode(data),
-                      url.deletingPathExtension().lastPathComponent == theme.id else {
+                      contained.deletingPathExtension().lastPathComponent == theme.id else {
                     return nil
                 }
                 return theme
@@ -413,7 +485,7 @@ public struct LeafspanCommunityThemeStore: Sendable {
     }
 
     public func load(id: String) -> LeafspanCommunityTheme? {
-        guard let fileURL = fileURL(for: id),
+        guard let fileURL = try? validatedStoredFileURL(for: id),
               let data = try? readBoundedRegularFile(fileURL, allowedExtensions: [LeafspanCommunityTheme.fileExtension]),
               let theme = try? Self.decode(data),
               theme.id == id else {
@@ -430,11 +502,12 @@ public struct LeafspanCommunityThemeStore: Sendable {
         }
         let data = try readBoundedRegularFile(url, allowedExtensions: Self.importableExtensions)
         let theme = try Self.decode(data)
-        guard let targetURL = fileURL(for: theme.id) else {
-            throw LeafspanCommunityThemeError.invalidIdentifier
+        guard !Self.isSymbolicLink(at: directoryURL) else {
+            throw LeafspanCommunityThemeError.invalidFile
         }
         try FileManager.default.createDirectory(at: directoryURL, withIntermediateDirectories: true)
-        try encode(theme).write(to: targetURL, options: .atomic)
+        let targetURL = try validatedStoredFileURL(for: theme.id)
+        try LeafspanCoordinatedFileIO.coordinatedWrite(encode(theme), to: targetURL)
         return theme
     }
 
@@ -442,16 +515,36 @@ public struct LeafspanCommunityThemeStore: Sendable {
         if let error = theme.validationError() {
             throw LeafspanCommunityThemeError.validationFailed(error)
         }
-        try encode(theme).write(to: url, options: .atomic)
+        let target = url.standardizedFileURL
+        guard !Self.isSymbolicLink(at: target) else {
+            throw LeafspanCommunityThemeError.invalidFile
+        }
+        let needsAccess = target.startAccessingSecurityScopedResource()
+        defer {
+            if needsAccess { target.stopAccessingSecurityScopedResource() }
+        }
+        try LeafspanCoordinatedFileIO.coordinatedWrite(encode(theme), to: target)
     }
 
     public func delete(id: String) throws {
-        guard let fileURL = fileURL(for: id) else {
-            throw LeafspanCommunityThemeError.invalidIdentifier
+        let fileURL = try validatedStoredFileURL(for: id)
+        guard FileManager.default.fileExists(atPath: fileURL.path) else {
+            return
         }
-        if FileManager.default.fileExists(atPath: fileURL.path) {
-            try FileManager.default.removeItem(at: fileURL)
+        var coordinatorError: NSError?
+        var removeError: Error?
+        let coordinator = NSFileCoordinator()
+        coordinator.coordinate(writingItemAt: fileURL, options: [.forDeleting], error: &coordinatorError) { coordinatedURL in
+            do {
+                if FileManager.default.fileExists(atPath: coordinatedURL.path) {
+                    try FileManager.default.removeItem(at: coordinatedURL)
+                }
+            } catch {
+                removeError = error
+            }
         }
+        if let removeError { throw removeError }
+        if let coordinatorError { throw coordinatorError }
     }
 
     private func encode(_ theme: LeafspanCommunityTheme) throws -> Data {

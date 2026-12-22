@@ -408,6 +408,84 @@ final class CoreDomainTests: XCTestCase {
         XCTAssertEqual(store.installed().map(\.id), [starter.id])
     }
 
+    func testCommunityThemeStoreSupportsBOMAndUTF16AndGuardsSymlinkedStoreAndPlaceholders() throws {
+        let fm = FileManager.default
+        let tempDir = fm.temporaryDirectory
+            .appendingPathComponent("leafspan-theme-hardening-\(UUID().uuidString)", isDirectory: true)
+        defer { try? fm.removeItem(at: tempDir) }
+        try fm.createDirectory(at: tempDir, withIntermediateDirectories: true)
+
+        let starter = LeafspanCommunityTheme.starterTemplate()
+        let encoded = try JSONEncoder().encode(starter)
+        let jsonText = try XCTUnwrap(String(data: encoded, encoding: .utf8))
+
+        // UTF-8 BOM and UTF-16LE BOM payloads decode and import cleanly; binary NUL payloads are rejected
+        var utf8BOMData = Data([0xEF, 0xBB, 0xBF])
+        utf8BOMData.append(contentsOf: jsonText.utf8)
+        let utf8BOMDecoded = try LeafspanCommunityThemeStore.decode(utf8BOMData)
+        XCTAssertEqual(utf8BOMDecoded.id, starter.id)
+
+        var utf16LEData = Data([0xFF, 0xFE])
+        utf16LEData.append(try XCTUnwrap(jsonText.data(using: .utf16LittleEndian)))
+        let utf16File = tempDir.appendingPathComponent("utf16-theme.json")
+        try utf16LEData.write(to: utf16File, options: .atomic)
+
+        let themesDir = tempDir.appendingPathComponent("Themes", isDirectory: true)
+        try fm.createDirectory(at: themesDir, withIntermediateDirectories: true)
+        let store = LeafspanCommunityThemeStore(directoryURL: themesDir)
+        let importedUTF16 = try store.importFile(utf16File)
+        XCTAssertEqual(importedUTF16.id, starter.id)
+        XCTAssertEqual(store.load(id: starter.id)?.name, starter.name)
+
+        let binaryPayload = Data("{\"id\":\0\"bad\"}".utf8)
+        XCTAssertThrowsError(try LeafspanCommunityThemeStore.decode(binaryPayload)) { error in
+            XCTAssertEqual(error as? LeafspanCommunityThemeError, .invalidJSON)
+        }
+
+        // Evicted iCloud placeholders must not be read or surfaced
+        let evictedPlaceholder = themesDir.appendingPathComponent(".evicted-theme.leafspan-theme.icloud")
+        try Data("bplist00".utf8).write(to: evictedPlaceholder, options: .atomic)
+        let missingMaterialized = themesDir.appendingPathComponent("evicted-theme.leafspan-theme")
+        XCTAssertNil(store.load(id: "evicted-theme"))
+        XCTAssertThrowsError(try store.importFile(evictedPlaceholder)) { error in
+            XCTAssertEqual(error as? LeafspanCommunityThemeError, .invalidFile)
+        }
+        XCTAssertThrowsError(try store.importFile(missingMaterialized)) { error in
+            XCTAssertEqual(error as? LeafspanCommunityThemeError, .invalidFile)
+        }
+        XCTAssertEqual(store.installed().map(\.id), [starter.id])
+
+        // Symlinked theme entries inside Themes/ and symlinked export targets must never overwrite or delete outside files
+        let outsideFile = tempDir.appendingPathComponent("outside.leafspan-theme")
+        try Data("keep-me".utf8).write(to: outsideFile, options: .atomic)
+        let linkedStored = themesDir.appendingPathComponent("linked-stored.leafspan-theme")
+        try fm.createSymbolicLink(at: linkedStored, withDestinationURL: outsideFile)
+        XCTAssertNil(store.load(id: "linked-stored"))
+        XCTAssertThrowsError(try store.delete(id: "linked-stored")) { error in
+            XCTAssertEqual(error as? LeafspanCommunityThemeError, .invalidFile)
+        }
+        XCTAssertThrowsError(try store.export(starter, to: linkedStored)) { error in
+            XCTAssertEqual(error as? LeafspanCommunityThemeError, .invalidFile)
+        }
+        XCTAssertEqual(try String(contentsOf: outsideFile, encoding: .utf8), "keep-me")
+
+        // Symlinked Themes directory itself must be rejected
+        let realOutsideDir = tempDir.appendingPathComponent("OutsideThemes", isDirectory: true)
+        try fm.createDirectory(at: realOutsideDir, withIntermediateDirectories: true)
+        try encoded.write(
+            to: realOutsideDir.appendingPathComponent("\(starter.id).leafspan-theme"),
+            options: .atomic
+        )
+        let symlinkedThemesDir = tempDir.appendingPathComponent("LinkedThemes", isDirectory: true)
+        try fm.createSymbolicLink(at: symlinkedThemesDir, withDestinationURL: realOutsideDir)
+        let symlinkedStore = LeafspanCommunityThemeStore(directoryURL: symlinkedThemesDir)
+        XCTAssertTrue(symlinkedStore.installed().isEmpty)
+        XCTAssertNil(symlinkedStore.load(id: starter.id))
+        XCTAssertThrowsError(try symlinkedStore.importFile(utf16File)) { error in
+            XCTAssertEqual(error as? LeafspanCommunityThemeError, .invalidFile)
+        }
+    }
+
     func testSanitizeSnippetMarkdownStripsLinksHeadingsAndWikiFragments() {
         XCTAssertEqual(
             LeafspanWorkspaceSearch.sanitizeSnippetMarkdown("## Intro [[folder/Target|Alias]] and [[dir/Note]]"),
