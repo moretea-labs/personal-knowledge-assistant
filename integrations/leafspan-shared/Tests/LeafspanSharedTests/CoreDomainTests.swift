@@ -148,7 +148,7 @@ final class CoreDomainTests: XCTestCase {
             LeafspanWorkspacePathUtilities.rebasedLocator("Projects/Sub/Spec.md", oldLocator: "Projects", newLocator: nil)
         )
 
-        // Preserves dots inside stem during rename
+        // Preserves dots inside stem during rename, rejects empty/dot-only stems & null bytes
         XCTAssertEqual(
             LeafspanWorkspacePathUtilities.sanitizedRenameFilename("v1.2 Release Notes", originalFilename: "Draft.md", isFolder: false),
             "v1.2 Release Notes.md"
@@ -156,6 +156,105 @@ final class CoreDomainTests: XCTestCase {
         XCTAssertEqual(
             LeafspanWorkspacePathUtilities.sanitizedRenameFilename("v1.2.0", originalFilename: "Folder", isFolder: true),
             "v1.2.0"
+        )
+        XCTAssertNil(
+            LeafspanWorkspacePathUtilities.sanitizedRenameFilename(".md", originalFilename: "Draft.md", isFolder: false)
+        )
+        XCTAssertNil(
+            LeafspanWorkspacePathUtilities.sanitizedRenameFilename("  .MD  ", originalFilename: "Draft.md", isFolder: false)
+        )
+        XCTAssertNil(
+            LeafspanWorkspacePathUtilities.sanitizedRenameFilename("..md", originalFilename: "Draft.md", isFolder: false)
+        )
+        XCTAssertNil(
+            LeafspanWorkspacePathUtilities.sanitizedRenameFilename("...md", originalFilename: "Draft.md", isFolder: false)
+        )
+        XCTAssertEqual(
+            LeafspanWorkspacePathUtilities.sanitizedRenameFilename("Clean\0Name", originalFilename: "Draft.md", isFolder: false),
+            "CleanName.md"
+        )
+        XCTAssertEqual(
+            LeafspanWorkspacePathUtilities.sanitizedPathComponent("Alpha\0Beta"),
+            "AlphaBeta"
+        )
+    }
+
+    func testWorkspacePathUtilitiesMatchCanonicalAndSymlinkedRoots() throws {
+        let fm = FileManager.default
+        let base = fm.temporaryDirectory.appendingPathComponent("leafspan-path-utils-\(UUID().uuidString)", isDirectory: true)
+        let realRoot = base.appendingPathComponent("real", isDirectory: true)
+        let linkRoot = base.appendingPathComponent("link", isDirectory: true)
+        let projectsDir = realRoot.appendingPathComponent("Projects", isDirectory: true)
+        let subDir = projectsDir.appendingPathComponent("Sub", isDirectory: true)
+        let noteURL = subDir.appendingPathComponent("Spec.md")
+        try fm.createDirectory(at: subDir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: base) }
+        try Data("# Spec".utf8).write(to: noteURL)
+        try fm.createSymbolicLink(at: linkRoot, withDestinationURL: realRoot)
+
+        let linkProjects = linkRoot.appendingPathComponent("Projects", isDirectory: true)
+        let linkArchiveProjects = linkRoot.appendingPathComponent("Archive/Projects", isDirectory: true)
+        let canonicalNote = noteURL.resolvingSymlinksInPath()
+
+        XCTAssertTrue(LeafspanWorkspacePathUtilities.isDescendant(canonicalNote, ofFolder: linkProjects))
+        XCTAssertFalse(LeafspanWorkspacePathUtilities.isDescendant(linkProjects.resolvingSymlinksInPath(), ofFolder: linkProjects))
+        XCTAssertEqual(
+            LeafspanWorkspacePathUtilities.relativeLocator(for: canonicalNote, in: linkRoot),
+            "Projects/Sub/Spec.md"
+        )
+        XCTAssertEqual(
+            LeafspanWorkspacePathUtilities.rebasedURL(for: canonicalNote, oldRoot: linkProjects, newRoot: linkArchiveProjects)?.standardizedFileURL.path,
+            linkArchiveProjects.appendingPathComponent("Sub/Spec.md").standardizedFileURL.path
+        )
+        XCTAssertNil(
+            LeafspanWorkspacePathUtilities.rebasedURL(for: canonicalNote, oldRoot: linkProjects, newRoot: nil)
+        )
+        XCTAssertNil(
+            LeafspanWorkspacePathUtilities.rebasedURL(for: projectsDir.resolvingSymlinksInPath(), oldRoot: linkProjects, newRoot: nil)
+        )
+    }
+
+    func testBacklinkAndOutlinkScannersExtractNestedBadgeLinks() async throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("leafspan-nested-links-\(UUID().uuidString)", isDirectory: true)
+        let docsDir = root.appendingPathComponent("notes", isDirectory: true)
+        let assetsDir = root.appendingPathComponent("assets", isDirectory: true)
+        try fm.createDirectory(at: docsDir, withIntermediateDirectories: true)
+        try fm.createDirectory(at: assetsDir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+
+        let hubURL = root.appendingPathComponent("Hub.md")
+        let specURL = docsDir.appendingPathComponent("Spec.md")
+        let thumbURL = assetsDir.appendingPathComponent("thumb.png")
+        let innerURL = docsDir.appendingPathComponent("Inner.md")
+        let outerURL = docsDir.appendingPathComponent("Outer.md")
+
+        try Data("PNG".utf8).write(to: thumbURL)
+        try Data("# Spec".utf8).write(to: specURL)
+        try Data("# Inner".utf8).write(to: innerURL)
+        try Data("# Outer".utf8).write(to: outerURL)
+        try Data("""
+        [![diagram](assets/thumb.png)](notes/Spec.md#Overview)
+        [Section [Inner](notes/Inner.md) text](notes/Outer.md)
+        """.utf8).write(to: hubURL)
+
+        let hubDoc = LeafspanDocument(url: hubURL, kind: .markdown)
+        let specDoc = LeafspanDocument(url: specURL, kind: .markdown)
+        let thumbDoc = LeafspanDocument(url: thumbURL, kind: .image)
+        let innerDoc = LeafspanDocument(url: innerURL, kind: .markdown)
+        let outerDoc = LeafspanDocument(url: outerURL, kind: .markdown)
+        let candidates = [hubDoc, specDoc, thumbDoc, innerDoc, outerDoc]
+
+        let backlinksToSpec = await LeafspanBacklinkScanner.scan(target: specDoc, candidates: candidates, workspaceRoot: root)
+        XCTAssertEqual(backlinksToSpec.map(\.url.lastPathComponent), ["Hub.md"])
+
+        let backlinksToInner = await LeafspanBacklinkScanner.scan(target: innerDoc, candidates: candidates, workspaceRoot: root)
+        XCTAssertEqual(backlinksToInner.map(\.url.lastPathComponent), ["Hub.md"])
+
+        let outlinks = await LeafspanOutlinkScanner.scan(source: hubDoc, candidates: candidates, workspaceRoot: root)
+        XCTAssertEqual(
+            Set(outlinks.documents.map(\.url.lastPathComponent)),
+            ["Spec.md", "thumb.png", "Inner.md", "Outer.md"]
         )
     }
 

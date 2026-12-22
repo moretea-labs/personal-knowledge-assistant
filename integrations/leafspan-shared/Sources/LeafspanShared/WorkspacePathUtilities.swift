@@ -8,6 +8,21 @@ public enum LeafspanWorkspacePathUtilities: Sendable {
         return path.hasSuffix("/") ? path : path + "/"
     }
 
+    private static func pathAndPrefixCandidates(
+        for url: URL,
+        root: URL
+    ) -> [(path: String, rootPath: String, rootPrefix: String)] {
+        let stdPath = url.standardizedFileURL.path
+        let stdRoot = root.standardizedFileURL.path
+        var candidates = [(stdPath, stdRoot, normalizedFolderPrefix(stdRoot))]
+        let canonicalPath = url.resolvingSymlinksInPath().standardizedFileURL.path
+        let canonicalRoot = root.resolvingSymlinksInPath().standardizedFileURL.path
+        if canonicalPath != stdPath || canonicalRoot != stdRoot {
+            candidates.append((canonicalPath, canonicalRoot, normalizedFolderPrefix(canonicalRoot)))
+        }
+        return candidates
+    }
+
     public static func isContained(_ url: URL, in root: URL) -> Bool {
         if case .success = LeafspanPathSecurity.validateContainedURL(url, in: root, allowSymlinks: false) {
             return true
@@ -17,35 +32,37 @@ public enum LeafspanWorkspacePathUtilities: Sendable {
 
     public static func isDescendant(_ url: URL?, ofFolder folderURL: URL) -> Bool {
         guard let url else { return false }
-        let path = url.standardizedFileURL.path
-        let prefix = normalizedFolderPrefix(folderURL.standardizedFileURL.path)
-        return path.hasPrefix(prefix)
+        return pathAndPrefixCandidates(for: url, root: folderURL).contains { candidate in
+            candidate.path != candidate.rootPath && candidate.path.hasPrefix(candidate.rootPrefix)
+        }
     }
 
     public static func relativeLocator(for url: URL, in root: URL?) -> String? {
         guard let root else { return nil }
-        let prefix = normalizedFolderPrefix(root.standardizedFileURL.path)
-        let docPath = url.standardizedFileURL.path
-        guard docPath.hasPrefix(prefix) else { return nil }
-        let rel = String(docPath.dropFirst(prefix.count))
-        return rel.isEmpty ? nil : rel
+        for candidate in pathAndPrefixCandidates(for: url, root: root) where candidate.path.hasPrefix(candidate.rootPrefix) {
+            let rel = String(candidate.path.dropFirst(candidate.rootPrefix.count))
+            if !rel.isEmpty {
+                return rel
+            }
+        }
+        return nil
     }
 
     /// Rebase a URL when an item or folder moves/renames (`newRoot != nil`)
     /// or is deleted (`newRoot == nil`). Returns `url` unchanged if unrelated.
     public static func rebasedURL(for url: URL, oldRoot: URL, newRoot: URL?) -> URL? {
         let std = url.standardizedFileURL
-        let oldStd = oldRoot.standardizedFileURL
-        let path = std.path
-        let oldPath = oldStd.path
-        if path == oldPath {
-            return newRoot?.standardizedFileURL
+        for candidate in pathAndPrefixCandidates(for: url, root: oldRoot) {
+            if candidate.path == candidate.rootPath {
+                return newRoot?.standardizedFileURL
+            }
+            if candidate.path.hasPrefix(candidate.rootPrefix) {
+                guard let newRoot else { return nil }
+                let rel = String(candidate.path.dropFirst(candidate.rootPrefix.count))
+                return newRoot.standardizedFileURL.appendingPathComponent(rel)
+            }
         }
-        let oldPrefix = normalizedFolderPrefix(oldPath)
-        guard path.hasPrefix(oldPrefix) else { return std }
-        guard let newRoot else { return nil }
-        let rel = String(path.dropFirst(oldPrefix.count))
-        return newRoot.standardizedFileURL.appendingPathComponent(rel)
+        return std
     }
 
     /// Recursively rebase all nested `LeafspanDocument` URLs inside a renamed or moved folder.
@@ -95,6 +112,7 @@ public enum LeafspanWorkspacePathUtilities: Sendable {
         let trimmed = rawTitle.trimmingCharacters(in: .whitespacesAndNewlines)
         let base = trimmed.isEmpty ? fallback : trimmed
         let replaced = base
+            .replacingOccurrences(of: "\0", with: "")
             .replacingOccurrences(of: "/", with: "-")
             .replacingOccurrences(of: ":", with: "-")
             .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -112,9 +130,11 @@ public enum LeafspanWorkspacePathUtilities: Sendable {
         isFolder: Bool
     ) -> String? {
         let cleaned = rawTitle
+            .replacingOccurrences(of: "\0", with: "")
             .trimmingCharacters(in: .whitespacesAndNewlines)
             .replacingOccurrences(of: "/", with: "-")
             .replacingOccurrences(of: ":", with: "-")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleaned.isEmpty, cleaned != ".", cleaned != ".." else { return nil }
         if isFolder {
             return cleaned
@@ -123,7 +143,10 @@ public enum LeafspanWorkspacePathUtilities: Sendable {
         if originalExt.isEmpty {
             return cleaned
         }
-        if cleaned.lowercased().hasSuffix(".\(originalExt.lowercased())") {
+        let suffix = ".\(originalExt)"
+        if cleaned.lowercased().hasSuffix(suffix.lowercased()) {
+            let stem = String(cleaned.dropLast(suffix.count)).trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !stem.isEmpty, stem != ".", stem != ".." else { return nil }
             return cleaned
         }
         return "\(cleaned).\(originalExt)"
@@ -286,7 +309,7 @@ enum LeafspanMarkdownLinkExtractor {
                             tokens.append(.markdownLink(label: parsed.label, destination: parsed.destination))
                         }
                     }
-                    idx = parsed.endIndex
+                    idx = parsed.label.contains("[") ? line.index(after: bracketStart) : parsed.endIndex
                     continue
                 }
             }
