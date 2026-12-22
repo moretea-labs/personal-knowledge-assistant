@@ -472,35 +472,33 @@ public final class LeafspanIncrementalBacklinkIndex: @unchecked Sendable {
 
     public static func extractTargetKeys(from markdownContent: String) -> Set<String> {
         var keys: Set<String> = []
-        let ns = markdownContent as NSString
-        let fullRange = NSRange(location: 0, length: ns.length)
-
-        // Wiki links: [[Target]], [[Target|Alias]], [[Target#Heading]]
-        if let wikiRegex = try? NSRegularExpression(pattern: "\\[\\[([^\\]\\|#]+)(?:[#\\|][^\\]]*)?\\]\\]") {
-            for match in wikiRegex.matches(in: markdownContent, range: fullRange) {
-                guard match.numberOfRanges >= 2 else { continue }
-                let raw = ns.substring(with: match.range(at: 1)).trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-                if !raw.isEmpty {
-                    keys.insert(raw)
-                    keys.insert((raw as NSString).lastPathComponent)
-                    let stem = ((raw as NSString).lastPathComponent as NSString).deletingPathExtension
-                    if !stem.isEmpty { keys.insert(stem) }
-                }
+        for token in LeafspanMarkdownLinkExtractor.tokens(in: markdownContent) {
+            let rawTarget: String
+            switch token {
+            case .wikiLink(let target):
+                rawTarget = target
+            case .markdownLink(_, let destination):
+                rawTarget = destination
+            case .webURL:
+                continue
             }
-        }
 
-        // Standard Markdown links: [label](target.md#anchor)
-        if let mdRegex = try? NSRegularExpression(pattern: "\\[[^\\]]*\\]\\(([^\\)\\s#]+)(?:#[^\\)]*)?\\)") {
-            for match in mdRegex.matches(in: markdownContent, range: fullRange) {
-                guard match.numberOfRanges >= 2 else { continue }
-                let rawEncoded = ns.substring(with: match.range(at: 1)).trimmingCharacters(in: .whitespacesAndNewlines)
-                let decoded = (rawEncoded.removingPercentEncoding ?? rawEncoded).lowercased()
-                guard !decoded.isEmpty, !decoded.hasPrefix("http://"), !decoded.hasPrefix("https://") else { continue }
-                let last = (decoded as NSString).lastPathComponent
-                if !last.isEmpty {
-                    keys.insert(last)
-                    let stem = (last as NSString).deletingPathExtension
-                    if !stem.isEmpty { keys.insert(stem) }
+            guard let localPath = LeafspanMarkdownLinkExtractor.localPath(fromRawTarget: rawTarget) else {
+                continue
+            }
+            let normalized = localPath.lowercased()
+            guard !normalized.isEmpty,
+                  !LeafspanMarkdownLinkExtractor.isWebScheme(normalized),
+                  !LeafspanMarkdownLinkExtractor.hasNonWebURIScheme(normalized) else {
+                continue
+            }
+            keys.insert(normalized)
+            let last = (normalized as NSString).lastPathComponent
+            if !last.isEmpty && last != "." && last != ".." {
+                keys.insert(last)
+                let stem = (last as NSString).deletingPathExtension
+                if !stem.isEmpty {
+                    keys.insert(stem)
                 }
             }
         }

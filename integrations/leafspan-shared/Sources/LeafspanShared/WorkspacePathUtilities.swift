@@ -176,7 +176,7 @@ public enum LeafspanWorkspacePathUtilities: Sendable {
     }
 }
 
-private enum LeafspanMarkdownLinkExtractor {
+enum LeafspanMarkdownLinkExtractor {
     enum Token {
         case wikiLink(target: String)
         case markdownLink(label: String, destination: String)

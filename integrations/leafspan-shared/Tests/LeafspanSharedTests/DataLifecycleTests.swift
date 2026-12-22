@@ -1186,6 +1186,76 @@ final class DataLifecycleTests: XCTestCase {
         XCTAssertEqual(index.candidateSources(forTarget: targetDoc.url), [noteB.standardizedFileURL.path])
     }
 
+    func testIncrementalBacklinkIndexHandlesParensAnglesTitlesAndIsolatesCodeFrontmatter() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("leafspan-backlink-edge-\(UUID().uuidString)", isDirectory: true)
+        let subDir = root.appendingPathComponent("Notes", isDirectory: true)
+        try FileManager.default.createDirectory(at: subDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let targetURL = subDir.appendingPathComponent("Spec (v2).md")
+        let angleLinkNote = root.appendingPathComponent("AngleLink.md")
+        let parenTitleNote = root.appendingPathComponent("ParenTitle.md")
+        let codeAndFrontmatterOnly = root.appendingPathComponent("CodeAndFrontmatterOnly.md")
+
+        try "# Spec (v2)".write(to: targetURL, atomically: true, encoding: .utf8)
+
+        let angleBody = "See [Spec](<Notes/Spec (v2).md#overview> \"Overview\") for details."
+        let parenWithRealName = "Read [V2](Notes/Spec%20(v2).md#sec \"Title\")."
+        let isolatedBody = [
+            "\u{FEFF}---",
+            "related: \"[[Spec (v2)]]\"",
+            "---",
+            "````markdown",
+            "```md",
+            "[[Spec (v2)]]",
+            "[Fake](Notes/Spec%20(v2).md)",
+            "```",
+            "````",
+            "Inline ``[[Spec (v2)]]`` and `[Fake](<Notes/Spec (v2).md>)` and \\[[Spec (v2)]] and [Mail](mailto:Spec%20(v2).md) and [Anchor](#Spec)."
+        ].joined(separator: "\r\n")
+
+        try angleBody.write(to: angleLinkNote, atomically: true, encoding: .utf8)
+        try parenWithRealName.write(to: parenTitleNote, atomically: true, encoding: .utf8)
+        try isolatedBody.write(to: codeAndFrontmatterOnly, atomically: true, encoding: .utf8)
+
+        let stamp1 = LeafspanFileStamp(modifiedTimeInterval: 100, fileSize: Int64(angleBody.utf8.count))
+        let stamp2 = LeafspanFileStamp(modifiedTimeInterval: 100, fileSize: Int64(parenWithRealName.utf8.count))
+        let stamp3 = LeafspanFileStamp(modifiedTimeInterval: 100, fileSize: Int64(isolatedBody.utf8.count))
+        let stampT = LeafspanFileStamp(modifiedTimeInterval: 100, fileSize: 11)
+
+        let index = LeafspanIncrementalBacklinkIndex()
+        _ = index.reconcile(files: [
+            (targetURL, stampT),
+            (angleLinkNote, stamp1),
+            (parenTitleNote, stamp2),
+            (codeAndFrontmatterOnly, stamp3)
+        ])
+
+        XCTAssertEqual(
+            index.candidateSources(forTarget: targetURL),
+            [angleLinkNote.standardizedFileURL.path, parenTitleNote.standardizedFileURL.path]
+        )
+
+        // Balanced parentheses without spaces (e.g. Spec_(v2).md) must also not truncate at `)`.
+        let underscoreParenTarget = subDir.appendingPathComponent("Spec_(v2).md")
+        let underscoreKeys = LeafspanIncrementalBacklinkIndex.extractTargetKeys(
+            from: "Check [Spec](Notes/Spec_(v2).md#part-1)."
+        )
+        XCTAssertTrue(underscoreKeys.contains("spec_(v2).md"))
+        XCTAssertTrue(underscoreKeys.contains("spec_(v2)"))
+        let underscoreIndex = LeafspanIncrementalBacklinkIndex()
+        underscoreIndex.updateFile(
+            source: parenTitleNote,
+            stamp: stamp2,
+            content: "Check [Spec](Notes/Spec_(v2).md#part-1)."
+        )
+        XCTAssertEqual(
+            underscoreIndex.candidateSources(forTarget: underscoreParenTarget),
+            [parenTitleNote.standardizedFileURL.path]
+        )
+    }
+
     func testAttachmentAuditorHandlesBalancedParensCodeIsolationBOMCRLFAndWorkspaceBoundary() throws {
         let fm = FileManager.default
         let tempBase = fm.temporaryDirectory.appendingPathComponent("Leafspan-AttachEdge-\(UUID().uuidString)", isDirectory: true)
