@@ -609,6 +609,7 @@ final class IPadShelfThumbnailCache: @unchecked Sendable {
                 let nsRange = NSRange(location: 0, length: (cleaned as NSString).length)
                 cleaned = regex.stringByReplacingMatches(in: cleaned, range: nsRange, withTemplate: "$1")
             }
+            cleaned = LeafspanWorkspaceSearch.sanitizeSnippetMarkdown(cleaned)
             if !cleaned.isEmpty {
                 lines.append(cleaned)
                 if lines.count >= 5 { break }

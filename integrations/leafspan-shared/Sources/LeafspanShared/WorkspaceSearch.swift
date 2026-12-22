@@ -610,6 +610,8 @@ public enum LeafspanWorkspaceSearch {
     }
 
     private static let wikiLinkSnippetRegex = try? NSRegularExpression(pattern: #"\[\[([^\]]+)\]\]"#)
+    private static let markdownLinkSnippetRegex = try? NSRegularExpression(pattern: #"\[([^\]]+)\]\([^)]*\)"#)
+    private static let truncatedMarkdownLinkSnippetRegex = try? NSRegularExpression(pattern: #"\[([^\]]+)\]\([^)]*$"#)
     private static let headingPrefixSnippetRegex = try? NSRegularExpression(pattern: #"(^|\s)#{1,6}\s+"#)
 
     private static func extractWikiLinkLabel(from inner: String) -> String {
@@ -634,6 +636,14 @@ public enum LeafspanWorkspaceSearch {
            text[openRange.upperBound...].contains("]]") == false {
             let label = extractWikiLinkLabel(from: String(text[openRange.upperBound...]))
             text.replaceSubrange(openRange.lowerBound..<text.endIndex, with: label)
+        }
+        if let regex = markdownLinkSnippetRegex {
+            let range = NSRange(text.startIndex..., in: text)
+            text = regex.stringByReplacingMatches(in: text, range: range, withTemplate: "$1")
+        }
+        if let regex = truncatedMarkdownLinkSnippetRegex {
+            let range = NSRange(text.startIndex..., in: text)
+            text = regex.stringByReplacingMatches(in: text, range: range, withTemplate: "$1")
         }
         if let regex = headingPrefixSnippetRegex {
             let range = NSRange(text.startIndex..., in: text)
