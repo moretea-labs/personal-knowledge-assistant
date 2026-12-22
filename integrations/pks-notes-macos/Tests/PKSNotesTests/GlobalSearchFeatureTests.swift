@@ -1027,6 +1027,23 @@ final class GlobalSearchPaletteShortcutTests: XCTestCase {
         XCTAssertFalse(GlobalSearchController.isRevealShortcut(keyCode: UInt16(kVK_Return), modifiers: [.command, .shift]))
     }
 
+    func testApplicationMatchesChinesePinyinAfterDirectMatches() {
+        let apps = [
+            GlobalSearchItem.application(URL(fileURLWithPath: "/Applications/WeixinHelper.app"), title: "WeixinHelper"),
+            GlobalSearchItem.application(URL(fileURLWithPath: "/Applications/WeChat.app"), title: "微信")
+        ]
+        let results = GlobalApplicationCatalog.matches(apps, query: "weixin")
+        XCTAssertEqual(results.map(\.title), ["WeixinHelper", "微信"])
+    }
+
+    func testPathMatchRankIgnoresUsersAndHomePrefix() {
+        let url = URL(fileURLWithPath: "/Users/greyson/Documents/Quarterly/Note.md")
+        XCTAssertEqual(GlobalSearchRanker.pathMatchRank(url: url, for: "users"), 3)
+        XCTAssertEqual(GlobalSearchRanker.pathMatchRank(url: url, for: "greyson"), 3)
+        XCTAssertEqual(GlobalSearchRanker.pathMatchRank(url: url, for: "quarterly"), 0)
+        XCTAssertEqual(GlobalSearchRanker.pathMatchRank(url: url, for: "docu"), 1)
+    }
+
     func testQuickLookShortcutFollowsKeyboardLayout() {
         // QWERTY: Y key produces "y".
         XCTAssertTrue(GlobalSearchController.isQuickLookShortcut(

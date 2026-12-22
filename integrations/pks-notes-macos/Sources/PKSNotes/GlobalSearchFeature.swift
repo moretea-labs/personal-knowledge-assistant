@@ -321,6 +321,7 @@ enum GlobalApplicationCatalog {
         let q = query.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current)
             .trimmingCharacters(in: .whitespacesAndNewlines)
         guard !q.isEmpty else { return [] }
+        let qKey = WorkspaceSearch.queryTransliterationKey(q)
         return apps.compactMap { app -> (Int, GlobalSearchItem)? in
             let title = app.title.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current)
             let bundle = app.url.deletingPathExtension().lastPathComponent
@@ -328,6 +329,7 @@ enum GlobalApplicationCatalog {
             if title == q || bundle == q { return (0, app) }
             if title.hasPrefix(q) || bundle.hasPrefix(q) { return (1, app) }
             if title.contains(q) || bundle.contains(q) { return (2, app) }
+            if WorkspaceSearch.transliteratedContains(app.title, queryKey: qKey, useASCIIIndexFastPath: true) { return (3, app) }
             return nil
         }
         .sorted {
@@ -400,7 +402,11 @@ enum GlobalSearchRanker {
         let term = query.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current)
             .trimmingCharacters(in: .whitespacesAndNewlines)
         guard !term.isEmpty else { return 3 }
-        let folders = url.deletingLastPathComponent().pathComponents.map {
+        let home = FileManager.default.homeDirectoryForCurrentUser.standardizedFileURL.pathComponents
+        var raw = url.deletingLastPathComponent().standardizedFileURL.pathComponents
+        if raw.starts(with: home) { raw.removeFirst(home.count) }
+        else if raw.count >= 2 && raw[0] == "/" && raw[1] == "Users" { raw.removeFirst(min(3, raw.count)) }
+        let folders = raw.filter { $0 != "/" }.map {
             $0.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current)
         }
         if folders.contains(term) { return 0 }
