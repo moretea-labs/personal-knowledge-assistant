@@ -328,16 +328,13 @@ public enum LeafspanAttachmentAuditor: Sendable {
                 sourceDir: noteURL.deletingLastPathComponent()
             )
 
-            var extracted: [(raw: String, kind: LeafspanAttachmentReferenceKind)] = []
-            extracted.append(contentsOf: extractMarkdownTargets(from: content))
-            extracted.append(contentsOf: extractMarkdownReferenceDefinitions(from: content))
-            extracted.append(contentsOf: extractWikiTargets(from: content))
-            extracted.append(contentsOf: extractHTMLTargets(from: content))
+            var extracted: [(String, LeafspanAttachmentReferenceKind)] = []
+            LeafspanAttachmentReferenceParser.extractReferences(from: content, into: &extracted)
 
             for item in extracted {
                 recordReference(
-                    rawTarget: item.raw,
-                    kind: item.kind,
+                    rawTarget: item.0,
+                    kind: item.1,
                     source: source,
                     context: context,
                     edges: &edges,
@@ -362,7 +359,7 @@ public enum LeafspanAttachmentAuditor: Sendable {
                 sourceFolder: (sourceRel as NSString).deletingLastPathComponent,
                 sourceDir: sidecarURL.deletingLastPathComponent()
             )
-            for raw in extractSidecarTargets(from: jsonObject) {
+            for raw in LeafspanAttachmentReferenceParser.extractSidecarTargets(from: jsonObject) {
                 recordReference(
                     rawTarget: raw,
                     kind: .sidecarReference,
@@ -537,7 +534,9 @@ public enum LeafspanAttachmentAuditor: Sendable {
         referencedByAttachmentPath: inout [String: Set<String>]
     ) {
         let relCandidate = resolveRelativeTarget(cleaned, from: source.sourceDir, workspaceRoot: context.workspaceRoot)
+            .flatMap { isWithinWorkspace($0, context: context) ? $0 : nil }
         let rootCandidate = resolveFromWorkspaceRoot(cleaned, workspaceRoot: context.workspaceRoot)
+            .flatMap { isWithinWorkspace($0, context: context) ? $0 : nil }
         let resolved: URL?
         if let relCandidate,
            context.attachmentByPath[relCandidate.path] != nil || context.fileManager.fileExists(atPath: relCandidate.path) {
@@ -548,7 +547,20 @@ public enum LeafspanAttachmentAuditor: Sendable {
         } else {
             resolved = rootCandidate ?? relCandidate
         }
-        guard let resolved else { return }
+        guard let resolved else {
+            if isAttachmentLikePath(cleaned) {
+                edges.append(
+                    makeEdge(
+                        source: source,
+                        targetRel: nil,
+                        rawTarget: rawTarget,
+                        kind: kind,
+                        isResolved: false
+                    )
+                )
+            }
+            return
+        }
 
         let targetRel = relativePath(of: resolved, rootPrefix: context.rootPrefix)
         let resolvedExists = context.attachmentByPath[resolved.path] != nil
@@ -623,6 +635,12 @@ public enum LeafspanAttachmentAuditor: Sendable {
         }
 
         guard let resolved else { return }
+        guard isWithinWorkspace(resolved, context: context) else {
+            if isAttachmentLikePath(cleaned) {
+                edges.append(makeEdge(source: source, targetRel: nil, rawTarget: rawTarget, kind: kind, isResolved: false))
+            }
+            return
+        }
         let resolvedPath = resolved.path
         let targetRel = relativePath(of: resolved, rootPrefix: context.rootPrefix)
 
@@ -652,9 +670,12 @@ public enum LeafspanAttachmentAuditor: Sendable {
             if cleaned.hasPrefix("<"), let closeIdx = cleaned.firstIndex(of: ">") {
                 cleaned = String(cleaned[cleaned.index(after: cleaned.startIndex)..<closeIdx])
             } else {
-                // Strip optional Markdown title suffix: `path/to/img.png "Title"` or `'Title'`
-                if let quoteRange = cleaned.range(of: #"\s+["'(]"#, options: .regularExpression) {
+                // Strip optional Markdown title suffix (`"Title"`, `'Title'`, or trailing `(Title)`)
+                // without truncating filenames like `Screenshot (1).png`.
+                if let quoteRange = cleaned.range(of: #"\s+["']"#, options: .regularExpression) {
                     cleaned = String(cleaned[..<quoteRange.lowerBound])
+                } else if let parenTitleRange = cleaned.range(of: #"\s+\([^)]*\)$"#, options: .regularExpression) {
+                    cleaned = String(cleaned[..<parenTitleRange.lowerBound])
                 }
             }
             if let hashIdx = cleaned.firstIndex(of: "#") {
@@ -666,6 +687,18 @@ public enum LeafspanAttachmentAuditor: Sendable {
         }
         cleaned = (cleaned.removingPercentEncoding ?? cleaned).trimmingCharacters(in: .whitespacesAndNewlines)
         return cleaned
+    }
+
+    private static func isWithinWorkspace(_ url: URL, context: ReferenceScanContext) -> Bool {
+        let stdPath = url.standardizedFileURL.path
+        guard stdPath == context.workspaceRoot.path || stdPath.hasPrefix(context.rootPrefix) else {
+            return false
+        }
+        if context.fileManager.fileExists(atPath: stdPath) {
+            let resolvedPath = url.standardizedFileURL.resolvingSymlinksInPath().path
+            return resolvedPath == context.workspaceRoot.path || resolvedPath.hasPrefix(context.rootPrefix)
+        }
+        return true
     }
 
     private static func resolveFromWorkspaceRoot(_ cleaned: String, workspaceRoot: URL) -> URL? {
@@ -681,65 +714,168 @@ public enum LeafspanAttachmentAuditor: Sendable {
         }
         return noteDir.appendingPathComponent(cleaned).standardizedFileURL
     }
+}
 
-    private static func extractMarkdownTargets(from content: String) -> [(String, LeafspanAttachmentReferenceKind)] {
-        guard let regex = try? NSRegularExpression(pattern: #"(!?)\[[^\]]*\]\(([^)\n]+)\)"#) else {
-            return []
-        }
-        let ns = content as NSString
-        return regex.matches(in: content, range: NSRange(location: 0, length: ns.length)).compactMap { match in
-            guard match.numberOfRanges > 2 else { return nil }
-            let bang = ns.substring(with: match.range(at: 1))
-            let target = ns.substring(with: match.range(at: 2))
-            return (target, bang == "!" ? .markdownEmbed : .markdownLink)
+private enum LeafspanAttachmentReferenceParser {
+    static func extractReferences(
+        from content: String,
+        into results: inout [(String, LeafspanAttachmentReferenceKind)]
+    ) {
+        let bomStripped = content.hasPrefix("\u{FEFF}") ? String(content.dropFirst()) : content
+        let normalized = bomStripped
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\r", with: "\n")
+        let lines = LeafspanPreviewCodeFence.splitLFStrippingCR(normalized)
+        var activeFence: LeafspanPreviewCodeFence?
+
+        for line in lines {
+            if let fence = activeFence {
+                if fence.isClosed(by: line) {
+                    activeFence = nil
+                }
+                continue
+            }
+            if let opening = LeafspanPreviewCodeFence.parse(line) {
+                activeFence = opening
+                continue
+            }
+            let stripped = LeafspanWorkspaceIndexParser.stripInlineCodeSpans(line)
+            extractMarkdownTargets(fromLine: stripped, into: &results)
+            extractMarkdownReferenceDefinitions(fromLine: stripped, into: &results)
+            extractWikiTargets(fromLine: stripped, into: &results)
+            extractHTMLTargets(fromLine: stripped, into: &results)
         }
     }
 
-    private static func extractMarkdownReferenceDefinitions(from content: String) -> [(String, LeafspanAttachmentReferenceKind)] {
-        guard let regex = try? NSRegularExpression(
-            pattern: #"^\s*\[[^\]]+\]:\s*(<[^>]+>|[^\s\n]+)"#,
-            options: [.anchorsMatchLines]
-        ) else {
-            return []
-        }
-        let ns = content as NSString
-        return regex.matches(in: content, range: NSRange(location: 0, length: ns.length)).compactMap { match in
-            guard match.numberOfRanges > 1 else { return nil }
-            return (ns.substring(with: match.range(at: 1)), .markdownReferenceDefinition)
+    private static func extractMarkdownTargets(
+        fromLine line: String,
+        into results: inout [(String, LeafspanAttachmentReferenceKind)]
+    ) {
+        var cursor = line.startIndex
+        while let openBracket = line[cursor...].firstIndex(of: "[") {
+            if LeafspanWorkspaceIndexParser.isEscaped(in: line, at: openBracket) {
+                cursor = line.index(after: openBracket)
+                continue
+            }
+            let isImage: Bool
+            if openBracket > line.startIndex {
+                let bangIdx = line.index(before: openBracket)
+                isImage = line[bangIdx] == "!" && !LeafspanWorkspaceIndexParser.isEscaped(in: line, at: bangIdx)
+            } else {
+                isImage = false
+            }
+            let nextIdx = line.index(after: openBracket)
+            if nextIdx < line.endIndex && line[nextIdx] == "[" {
+                cursor = line.index(after: nextIdx)
+                continue
+            }
+            guard let closeBracket = closingBracketIndex(in: line, from: nextIdx) else {
+                cursor = nextIdx
+                continue
+            }
+            let afterBracket = line.index(after: closeBracket)
+            guard afterBracket < line.endIndex, line[afterBracket] == "(" else {
+                cursor = nextIdx
+                continue
+            }
+            let targetStart = line.index(after: afterBracket)
+            guard let closeParen = LeafspanWorkspaceIndexParser.closingLinkParenIndex(in: line, from: targetStart) else {
+                cursor = targetStart
+                continue
+            }
+            let rawTarget = String(line[targetStart..<closeParen])
+            results.append((rawTarget, isImage ? .markdownEmbed : .markdownLink))
+            // Re-scan nested bracketed content (e.g., `[![thumb](a.png)](b.pdf)`).
+            cursor = line[nextIdx..<closeBracket].contains("[") ? nextIdx : line.index(after: closeParen)
         }
     }
 
-    private static func extractWikiTargets(from content: String) -> [(String, LeafspanAttachmentReferenceKind)] {
-        guard let regex = try? NSRegularExpression(pattern: #"(!?)\[\[([^\]\n]+)\]\]"#) else {
-            return []
+    private static func closingBracketIndex(in line: String, from start: String.Index) -> String.Index? {
+        var idx = start
+        var depth = 0
+        while idx < line.endIndex {
+            let ch = line[idx]
+            if ch == "\\" {
+                let next = line.index(after: idx)
+                idx = next < line.endIndex ? line.index(after: next) : next
+                continue
+            }
+            if ch == "[" {
+                depth += 1
+            } else if ch == "]" {
+                if depth == 0 {
+                    return idx
+                }
+                depth -= 1
+            }
+            idx = line.index(after: idx)
         }
-        let ns = content as NSString
-        return regex.matches(in: content, range: NSRange(location: 0, length: ns.length)).compactMap { match in
-            guard match.numberOfRanges > 2 else { return nil }
-            let bang = ns.substring(with: match.range(at: 1))
-            let target = ns.substring(with: match.range(at: 2))
-            return (target, bang == "!" ? .wikiEmbed : .wikiLink)
+        return nil
+    }
+
+    private static func extractMarkdownReferenceDefinitions(
+        fromLine line: String,
+        into results: inout [(String, LeafspanAttachmentReferenceKind)]
+    ) {
+        guard let regex = referenceDefinitionRegex else { return }
+        let ns = line as NSString
+        for match in regex.matches(in: line, range: NSRange(location: 0, length: ns.length)) {
+            guard match.numberOfRanges > 1 else { continue }
+            results.append((ns.substring(with: match.range(at: 1)), .markdownReferenceDefinition))
         }
     }
 
-    private static func extractHTMLTargets(from content: String) -> [(String, LeafspanAttachmentReferenceKind)] {
-        var results: [(String, LeafspanAttachmentReferenceKind)] = []
-        let patterns = [
-            #"<(?:img|embed|source)\b[^>]*\bsrc\s*=\s*["']([^"'\n]+)["']"#,
-            #"<object\b[^>]*\bdata\s*=\s*["']([^"'\n]+)["']"#
-        ]
-        let ns = content as NSString
-        for pattern in patterns {
-            guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) else { continue }
-            for match in regex.matches(in: content, range: NSRange(location: 0, length: ns.length)) {
+    private static func extractWikiTargets(
+        fromLine line: String,
+        into results: inout [(String, LeafspanAttachmentReferenceKind)]
+    ) {
+        var cursor = line.startIndex
+        while let openRange = line.range(of: "[[", range: cursor..<line.endIndex) {
+            if LeafspanWorkspaceIndexParser.isEscaped(in: line, at: openRange.lowerBound) {
+                cursor = line.index(after: openRange.lowerBound)
+                continue
+            }
+            let isEmbed: Bool
+            if openRange.lowerBound > line.startIndex {
+                let bangIdx = line.index(before: openRange.lowerBound)
+                isEmbed = line[bangIdx] == "!" && !LeafspanWorkspaceIndexParser.isEscaped(in: line, at: bangIdx)
+            } else {
+                isEmbed = false
+            }
+            guard let closeRange = line.range(of: "]]", range: openRange.upperBound..<line.endIndex) else {
+                break
+            }
+            cursor = closeRange.upperBound
+            let target = String(line[openRange.upperBound..<closeRange.lowerBound])
+            if !target.isEmpty {
+                results.append((target, isEmbed ? .wikiEmbed : .wikiLink))
+            }
+        }
+    }
+
+    private static func extractHTMLTargets(
+        fromLine line: String,
+        into results: inout [(String, LeafspanAttachmentReferenceKind)]
+    ) {
+        let ns = line as NSString
+        for regex in htmlTargetRegexes {
+            for match in regex.matches(in: line, range: NSRange(location: 0, length: ns.length)) {
                 guard match.numberOfRanges > 1 else { continue }
                 results.append((ns.substring(with: match.range(at: 1)), .htmlEmbed))
             }
         }
-        return results
     }
 
-    private static func extractSidecarTargets(from json: Any) -> [String] {
+    private static let referenceDefinitionRegex = try? NSRegularExpression(
+        pattern: #"^\s{0,3}\[[^\]\n]+\]:\s*(<[^>\n]+>|[^\s\n]+)"#
+    )
+
+    private static let htmlTargetRegexes: [NSRegularExpression] = [
+        #"<(?:img|embed|source)\b[^>]*\bsrc\s*=\s*["']([^"'\n]+)["']"#,
+        #"<object\b[^>]*\bdata\s*=\s*["']([^"'\n]+)["']"#
+    ].compactMap { try? NSRegularExpression(pattern: $0, options: [.caseInsensitive]) }
+
+    static func extractSidecarTargets(from json: Any) -> [String] {
         var targets: [String] = []
         if let dict = json as? [String: Any] {
             if let annotations = dict["annotations"] as? [String: Any] {
@@ -766,7 +902,8 @@ public enum LeafspanAttachmentAuditor: Sendable {
             return false
         }
         let ext = URL(fileURLWithPath: trimmed).pathExtension.lowercased()
-        return attachmentExtensions.contains(ext) || scopedAttachmentExtensions.contains(ext)
+        return LeafspanAttachmentAuditor.attachmentExtensions.contains(ext)
+            || LeafspanAttachmentAuditor.scopedAttachmentExtensions.contains(ext)
     }
 }
 

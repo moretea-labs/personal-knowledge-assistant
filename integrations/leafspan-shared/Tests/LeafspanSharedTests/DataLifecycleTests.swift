@@ -1088,4 +1088,77 @@ final class DataLifecycleTests: XCTestCase {
         index.removeFile(source: noteA)
         XCTAssertEqual(index.candidateSources(forTarget: targetDoc.url), [noteB.standardizedFileURL.path])
     }
+
+    func testAttachmentAuditorHandlesBalancedParensCodeIsolationBOMCRLFAndWorkspaceBoundary() throws {
+        let fm = FileManager.default
+        let tempBase = fm.temporaryDirectory.appendingPathComponent("Leafspan-AttachEdge-\(UUID().uuidString)", isDirectory: true)
+        let root = tempBase.appendingPathComponent("Vault", isDirectory: true)
+        let outside = tempBase.appendingPathComponent("Outside", isDirectory: true)
+        let attDir = root.appendingPathComponent("attachments", isDirectory: true)
+        try fm.createDirectory(at: attDir, withIntermediateDirectories: true)
+        try fm.createDirectory(at: outside, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: tempBase) }
+
+        let parenImg = attDir.appendingPathComponent("diagram(v2).png")
+        let spaceParenImg = attDir.appendingPathComponent("Screenshot (1).png")
+        let nestedBadgeImg = attDir.appendingPathComponent("thumb(small).png")
+        let fullSpecPDF = attDir.appendingPathComponent("spec(2026).pdf")
+        let heroImg = attDir.appendingPathComponent("hero (1).png")
+        let realOrphan = attDir.appendingPathComponent("code-only-orphan.png")
+        let outsideSecret = outside.appendingPathComponent("secret.png")
+
+        for url in [parenImg, spaceParenImg, nestedBadgeImg, fullSpecPDF, heroImg, realOrphan, outsideSecret] {
+            try Data([0x89, 0x50, 0x4E, 0x47]).write(to: url)
+        }
+
+        let noteLines = [
+            "\u{FEFF}# Edge Cases",
+            "![Diagram](attachments/diagram(v2).png \"V2\")",
+            "![Shot](<attachments/Screenshot (1).png>)",
+            "[![Alt [v2]](attachments/thumb(small).png)](attachments/spec(2026).pdf)",
+            "![Hero][hero-ref]",
+            "[hero-ref]: <attachments/hero (1).png> \"Hero\"",
+            "````markdown",
+            "```md",
+            "![Fake](attachments/code-only-orphan.png)",
+            "![[code-only-orphan.png]]",
+            "<img src=\"attachments/code-only-orphan.png\" />",
+            "[fake]: attachments/missing-in-code.png",
+            "```",
+            "````",
+            "Inline ``![fake](attachments/code-only-orphan.png)`` and `![[code-only-orphan.png]]` and `<img src=\"attachments/code-only-orphan.png\">`.",
+            "Escaped \\[not-a-link\\](attachments/code-only-orphan.png), \\[[code-only-orphan.png]], and !\\[\\[code-only-orphan.png]].",
+            "![Outside](../Outside/secret.png)",
+            "![[../Outside/secret.png]]"
+        ]
+        let crlfContent = noteLines.joined(separator: "\r\n")
+        try crlfContent.write(to: root.appendingPathComponent("Edges.md"), atomically: true, encoding: .utf8)
+
+        let report = LeafspanAttachmentAuditor.audit(workspaceRoot: root)
+        XCTAssertEqual(report.scannedAttachments, 6)
+        XCTAssertEqual(report.orphanedAttachments.map(\.relativePath), ["attachments/code-only-orphan.png"])
+        XCTAssertEqual(
+            report.referenceGraph.referencingSources(forAttachmentRelativePath: "attachments/diagram(v2).png"),
+            ["Edges.md"]
+        )
+        XCTAssertEqual(
+            report.referenceGraph.referencingSources(forAttachmentRelativePath: "attachments/Screenshot (1).png"),
+            ["Edges.md"]
+        )
+        XCTAssertEqual(
+            report.referenceGraph.referencingSources(forAttachmentRelativePath: "attachments/thumb(small).png"),
+            ["Edges.md"]
+        )
+        XCTAssertEqual(
+            report.referenceGraph.referencingSources(forAttachmentRelativePath: "attachments/spec(2026).pdf"),
+            ["Edges.md"]
+        )
+        XCTAssertEqual(
+            report.referenceGraph.referencingSources(forAttachmentRelativePath: "attachments/hero (1).png"),
+            ["Edges.md"]
+        )
+        let brokenTargets = Set(report.referenceGraph.brokenReferences.map(\.rawTarget))
+        XCTAssertEqual(brokenTargets, Set(["../Outside/secret.png"]))
+        XCTAssertTrue(report.referenceGraph.brokenReferences.allSatisfy { $0.targetRelativePath == nil })
+    }
 }

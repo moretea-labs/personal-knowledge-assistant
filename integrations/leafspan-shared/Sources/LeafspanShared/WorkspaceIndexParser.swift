@@ -274,7 +274,7 @@ public enum LeafspanWorkspaceIndexParser {
         extractMarkdownLinks(from: stripped, lineNumber: lineNumber, snippet: snippet, sourceKind: overrideKind ?? .markdownLink, into: &results)
     }
 
-    private static func stripInlineCodeSpans(_ line: String) -> String {
+    static func stripInlineCodeSpans(_ line: String) -> String {
         guard line.contains("`") else { return line }
         let chars = Array(line)
         let count = chars.count
@@ -328,7 +328,7 @@ public enum LeafspanWorkspaceIndexParser {
         return nil
     }
 
-    private static func isEscaped(in line: String, at index: String.Index) -> Bool {
+    static func isEscaped(in line: String, at index: String.Index) -> Bool {
         var backslashes = 0
         var cursor = index
         while cursor > line.startIndex {
@@ -429,7 +429,7 @@ public enum LeafspanWorkspaceIndexParser {
         }
     }
 
-    private static func closingLinkParenIndex(in line: String, from start: String.Index) -> String.Index? {
+    static func closingLinkParenIndex(in line: String, from start: String.Index) -> String.Index? {
         var idx = start
         var parenDepth = 0
         while idx < line.endIndex {
