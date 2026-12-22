@@ -241,7 +241,7 @@ public enum LeafspanPathSecurity: Sendable {
         return validateContainedURL(candidate, in: workspaceRoot, allowSymlinks: allowSymlinks, fileManager: fileManager)
     }
 
-    private static func isSymbolicLink(at url: URL, fileManager: FileManager) -> Bool {
+    public static func isSymbolicLink(at url: URL, fileManager: FileManager = .default) -> Bool {
         if let values = try? url.resourceValues(forKeys: [.isSymbolicLinkKey]),
            values.isSymbolicLink == true {
             return true
@@ -682,7 +682,7 @@ public enum LeafspanPortableExportManager: Sendable {
         filename.hasPrefix(".") && filename.hasSuffix(".icloud") && filename.count > ".icloud".count + 1
     }
 
-    private static func isSymbolicLink(at url: URL, fileManager: FileManager) -> Bool {
+    public static func isSymbolicLink(at url: URL, fileManager: FileManager = .default) -> Bool {
         let standardized = url.standardizedFileURL
         if let values = try? standardized.resourceValues(forKeys: [.isSymbolicLinkKey]),
            values.isSymbolicLink == true {

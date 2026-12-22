@@ -791,6 +791,166 @@ final class DataLifecycleTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: backupURL), corruptPayload)
     }
 
+    func testFileIdentityResolverRejectsSymlinksAndSkipsIgnoredAndSymlinkedEntries() throws {
+        let fm = FileManager.default
+        let base = fm.temporaryDirectory.appendingPathComponent("Leafspan-IdentitySymlink-\(UUID().uuidString)", isDirectory: true)
+        let root = base.appendingPathComponent("ws", isDirectory: true)
+        let outside = base.appendingPathComponent("outside", isDirectory: true)
+        try fm.createDirectory(at: root, withIntermediateDirectories: true)
+        try fm.createDirectory(at: outside, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: base) }
+
+        try "ignored-dir/\n".write(to: root.appendingPathComponent(".leafspanignore"), atomically: true, encoding: .utf8)
+        let ignoredDir = root.appendingPathComponent("ignored-dir", isDirectory: true)
+        try fm.createDirectory(at: ignoredDir, withIntermediateDirectories: true)
+
+        let realNote = root.appendingPathComponent("Real.md")
+        try "# Real".write(to: realNote, atomically: true, encoding: .utf8)
+        let internalSymlink = root.appendingPathComponent("Alias.md")
+        try fm.createSymbolicLink(at: internalSymlink, withDestinationURL: realNote)
+
+        XCTAssertThrowsError(try LeafspanFileIdentityResolver.resolve(url: internalSymlink, workspaceRoot: root)) { error in
+            guard case LeafspanWorkspaceIsolationError.outsideWorkspace = error else {
+                return XCTFail("Expected outsideWorkspace for symlinked file, got \(error)")
+            }
+        }
+
+        let identity = try LeafspanFileIdentityResolver.resolve(url: realNote, workspaceRoot: root)
+        let movedNote = root.appendingPathComponent("Moved.md")
+        try fm.moveItem(at: realNote, to: movedNote)
+        // Replace old path with a symlink pointing to Moved.md; direct match must ignore symlinks.
+        try fm.createSymbolicLink(at: root.appendingPathComponent("Real.md"), withDestinationURL: movedNote)
+
+        let outsideDirSymlink = root.appendingPathComponent("linked-out", isDirectory: true)
+        try fm.createSymbolicLink(at: outsideDirSymlink, withDestinationURL: outside)
+
+        let matched = LeafspanFileIdentityResolver.matchRenamedOrMoved(identity: identity, in: root)
+        XCTAssertEqual(
+            matched?.standardizedFileURL.resolvingSymlinksInPath().path,
+            movedNote.standardizedFileURL.resolvingSymlinksInPath().path
+        )
+    }
+
+    func testCloudConflictScanSkipsSymlinksAndIgnoredDirectories() throws {
+        let fm = FileManager.default
+        let base = fm.temporaryDirectory.appendingPathComponent("Leafspan-ConflictScan-\(UUID().uuidString)", isDirectory: true)
+        let root = base.appendingPathComponent("ws", isDirectory: true)
+        let outside = base.appendingPathComponent("outside", isDirectory: true)
+        try fm.createDirectory(at: root, withIntermediateDirectories: true)
+        try fm.createDirectory(at: outside, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: base) }
+
+        try "archived-conflicts/\n".write(to: root.appendingPathComponent(".leafspanignore"), atomically: true, encoding: .utf8)
+        let ignoredDir = root.appendingPathComponent("archived-conflicts", isDirectory: true)
+        let nodeModules = root.appendingPathComponent("node_modules", isDirectory: true)
+        try fm.createDirectory(at: ignoredDir, withIntermediateDirectories: true)
+        try fm.createDirectory(at: nodeModules, withIntermediateDirectories: true)
+
+        try "ignored".write(to: ignoredDir.appendingPathComponent("A (Conflict 2026-12-22 10-00-00).md"), atomically: true, encoding: .utf8)
+        try "ignored".write(to: nodeModules.appendingPathComponent("B (Conflict 2026-12-22 10-00-00).md"), atomically: true, encoding: .utf8)
+
+        let realConflict = root.appendingPathComponent("Note (Conflict 2026-12-22 10-00-00).md")
+        try "real conflict".write(to: realConflict, atomically: true, encoding: .utf8)
+
+        let outsideConflict = outside.appendingPathComponent("Outside (Conflict 2026-12-22 10-00-00).md")
+        try "outside conflict".write(to: outsideConflict, atomically: true, encoding: .utf8)
+        try fm.createSymbolicLink(at: root.appendingPathComponent("Linked (Conflict 2026-12-22 10-00-00).md"), withDestinationURL: outsideConflict)
+        try fm.createSymbolicLink(at: root.appendingPathComponent("LinkedDir"), withDestinationURL: outside)
+
+        let conflicts = LeafspanCloudConflictDetector.scanWorkspaceConflicts(root: root)
+        XCTAssertEqual(conflicts.map(\.relativePath), ["Note (Conflict 2026-12-22 10-00-00).md"])
+    }
+
+    func testCloudConflictResolveGuardsSymlinksPlaceholdersAndMissingCopyWithoutOrphanBackup() throws {
+        let fm = FileManager.default
+        let base = fm.temporaryDirectory.appendingPathComponent("Leafspan-ResolveGuards-\(UUID().uuidString)", isDirectory: true)
+        let root = base.appendingPathComponent("ws", isDirectory: true)
+        let outside = base.appendingPathComponent("outside.md")
+        try fm.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: base) }
+
+        try "# Outside".write(to: outside, atomically: true, encoding: .utf8)
+        let target = root.appendingPathComponent("Shared.md")
+        try "# Current".write(to: target, atomically: true, encoding: .utf8)
+
+        let missingCopy = root.appendingPathComponent("Shared (Conflict 2026-12-22 10-00-00).md")
+        XCTAssertThrowsError(
+            try LeafspanCloudConflictDetector.resolveConflict(
+                at: target,
+                strategy: .keepConflictCopyAndArchiveCurrent(conflictCopyURL: missingCopy)
+            )
+        )
+        XCTAssertEqual(try fm.contentsOfDirectory(atPath: root.path), ["Shared.md"], "Failed resolution must not leave orphan backup")
+
+        let evictedPlaceholder = LeafspanCloudFileInspector.hiddenICloudPlaceholderURL(for: missingCopy)
+        try Data("bplist00_evicted".utf8).write(to: evictedPlaceholder)
+        XCTAssertThrowsError(
+            try LeafspanCloudConflictDetector.resolveConflict(
+                at: target,
+                strategy: .keepConflictCopyAndArchiveCurrent(conflictCopyURL: missingCopy)
+            )
+        )
+        XCTAssertEqual(try String(contentsOf: target, encoding: .utf8), "# Current")
+
+        let symlinkCopy = root.appendingPathComponent("SymlinkCopy (Conflict 2026-12-22 10-00-00).md")
+        try fm.createSymbolicLink(at: symlinkCopy, withDestinationURL: outside)
+        XCTAssertThrowsError(
+            try LeafspanCloudConflictDetector.resolveConflict(
+                at: target,
+                strategy: .keepConflictCopyAndArchiveCurrent(conflictCopyURL: symlinkCopy)
+            )
+        )
+
+        let symlinkTarget = root.appendingPathComponent("SymlinkTarget.md")
+        try fm.createSymbolicLink(at: symlinkTarget, withDestinationURL: outside)
+        XCTAssertThrowsError(
+            try LeafspanCloudConflictDetector.resolveConflict(
+                at: symlinkTarget,
+                strategy: .keepCurrentAndPreserveConflictCopies
+            )
+        )
+        XCTAssertEqual(try String(contentsOf: outside, encoding: .utf8), "# Outside")
+
+        XCTAssertNil(
+            try LeafspanCloudConflictDetector.resolveConflict(
+                at: target,
+                strategy: .keepConflictCopyAndArchiveCurrent(conflictCopyURL: target)
+            )
+        )
+    }
+
+    func testOfflineWriteJournalHandlesUTF8BOMAndRejectsSymlinkJournal() throws {
+        let fm = FileManager.default
+        let tempDir = fm.temporaryDirectory.appendingPathComponent("Leafspan-JournalBOM-\(UUID().uuidString)", isDirectory: true)
+        let root = tempDir.appendingPathComponent("Workspace", isDirectory: true)
+        let journalURL = tempDir.appendingPathComponent("journal.json")
+        let outsideTarget = tempDir.appendingPathComponent("outside.json")
+        try fm.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: tempDir) }
+
+        let journal = LeafspanOfflineWriteJournal(workspaceRoot: root, journalURL: journalURL)
+        try journal.enqueue(relativePath: "Note.md", content: "# Hello", expectedModifiedAt: nil, expectedSHA256: nil, reason: "offline")
+        let raw = try Data(contentsOf: journalURL)
+        var bomData = Data([0xEF, 0xBB, 0xBF])
+        bomData.append(raw)
+        try bomData.write(to: journalURL, options: .atomic)
+
+        let decoded = journal.pendingEntries()
+        XCTAssertEqual(decoded.map(\.relativePath), ["Note.md"])
+        let backupURL = journalURL.deletingPathExtension().appendingPathExtension("corrupt.bak")
+        XCTAssertFalse(fm.fileExists(atPath: backupURL.path))
+
+        try "[]".write(to: outsideTarget, atomically: true, encoding: .utf8)
+        let symlinkJournalURL = tempDir.appendingPathComponent("symlink-journal.json")
+        try fm.createSymbolicLink(at: symlinkJournalURL, withDestinationURL: outsideTarget)
+        let symlinkJournal = LeafspanOfflineWriteJournal(workspaceRoot: root, journalURL: symlinkJournalURL)
+        XCTAssertTrue(symlinkJournal.pendingEntries().isEmpty)
+        XCTAssertThrowsError(
+            try symlinkJournal.enqueue(relativePath: "Note.md", content: "# Clobber", expectedModifiedAt: nil, expectedSHA256: nil, reason: "offline")
+        )
+        XCTAssertEqual(try String(contentsOf: outsideTarget, encoding: .utf8), "[]")
+    }
+
     func testWorkspaceIsolationAndAccessEvaluatorAndParityContract() throws {
         let fm = FileManager.default
         let ws1 = fm.temporaryDirectory.appendingPathComponent("Leafspan-WS1-\(UUID().uuidString)", isDirectory: true)
