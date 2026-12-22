@@ -557,6 +557,7 @@ final class GlobalSearchResults: ObservableObject {
     private var unavailablePaths = Set<String>()
     private var searchTask: Task<Void, Never>?
     private var workspaceSearchTask: Task<Void, Never>?
+    private var spotlightTimeoutTask: Task<Void, Never>?
     private var workspaceCoverage = WorkspaceSearch.Coverage()
     private var librarySearchUnavailable = false
     private var searchGeneration: UInt64 = 0
@@ -629,8 +630,8 @@ final class GlobalSearchResults: ObservableObject {
         searchGeneration &+= 1
         searchTask?.cancel()
         searchTask = nil
-        workspaceSearchTask?.cancel()
-        workspaceSearchTask = nil
+        workspaceSearchTask?.cancel(); workspaceSearchTask = nil
+        spotlightTimeoutTask?.cancel(); spotlightTimeoutTask = nil
         spotlight.cancel()
         spotlightSearchPending = false
         workspaceSearchPending = false
@@ -737,15 +738,8 @@ final class GlobalSearchResults: ObservableObject {
             return GlobalSearchItem.file(hit, url: file)
         }
         let workspaceOnly = isWorkspaceScoped
-        let combined = GlobalSearchRanker.merge(
-            apps: workspaceOnly ? [] : appHits.filter(typeFilter.includes),
-            documents: documents.filter(typeFilter.includes),
-            spotlight: workspaceOnly ? [] : spotlightHits.filter(typeFilter.includes),
-            related: workspaceOnly ? [] : relatedHits.filter(typeFilter.includes),
-            query: query
-        ).filter {
-            !unavailablePaths.contains($0.url.standardizedFileURL.path)
-        }
+        let ok: (GlobalSearchItem) -> Bool = { [filter = typeFilter, unavailablePaths] in filter.includes($0) && !unavailablePaths.contains($0.url.standardizedFileURL.path) }
+        let combined = GlobalSearchRanker.merge(apps: workspaceOnly ? [] : appHits.filter(ok), documents: documents.filter(ok), spotlight: workspaceOnly ? [] : spotlightHits.filter(ok), related: workspaceOnly ? [] : relatedHits.filter(ok), query: query)
         items = combined
         if let selectedID, let index = combined.firstIndex(where: { $0.id == selectedID }) {
             selectedIndex = index
@@ -835,16 +829,19 @@ final class GlobalSearchResults: ObservableObject {
         // Global discovery remains unchanged outside an explicit workspace or folder scope.
         spotlight.start(text) { [weak self] hits in
             guard let self, self.searchGeneration == generation, self.query.trimmingCharacters(in: .whitespacesAndNewlines) == text else { return }
+            self.spotlightTimeoutTask?.cancel(); self.spotlightTimeoutTask = nil
             self.spotlightHits = hits
             self.spotlightSearchPending = false
             self.updateLoadingState()
             self.publish()
         }
         // A slow or unavailable metadata index must not leave the palette stuck; late results are still accepted.
-        Task { [weak self] in
+        spotlightTimeoutTask?.cancel()
+        spotlightTimeoutTask = Task { [weak self] in
             try? await Task.sleep(nanoseconds: 1_200_000_000)
-            guard let self, self.searchGeneration == generation, self.spotlightSearchPending else { return }
+            guard let self, !Task.isCancelled, self.searchGeneration == generation, self.spotlightSearchPending else { return }
             self.spotlightSearchPending = false
+            self.spotlightTimeoutTask = nil
             self.updateLoadingState()
         }
     }
