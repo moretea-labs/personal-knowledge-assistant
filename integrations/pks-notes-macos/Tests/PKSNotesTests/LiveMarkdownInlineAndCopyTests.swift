@@ -2276,4 +2276,33 @@ final class LiveMarkdownInlineAndCopyTests: XCTestCase {
         XCTAssertEqual(controller.lastHandledFindSequence, 1)
         XCTAssertFalse(controller.applyFindRequestIfNeeded(sequence: 1, currentDocumentIdentity: "note-a"))
     }
+
+    @MainActor
+    func testClassicSourceAcknowledgeFindSequencePreventsStaleReplayAfterEngineToggle() {
+        let controller = ClassicSourceFocusController()
+        let textView = NSTextView(frame: NSRect(x: 0, y: 0, width: 200, height: 100))
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 240, height: 160),
+            styleMask: [.titled],
+            backing: .buffered,
+            defer: false
+        )
+        window.contentView = textView
+        controller.attach(textView)
+
+        controller.acknowledgeFindSequence(0)
+        XCTAssertEqual(controller.lastHandledFindSequence, 0)
+
+        controller.acknowledgeFindSequence(3)
+        XCTAssertEqual(controller.lastHandledFindSequence, 3)
+        XCTAssertFalse(controller.applyFindRequestIfNeeded(sequence: 3, currentDocumentIdentity: "note-a"))
+
+        // Older sequences must never regress lastHandledFindSequence.
+        controller.acknowledgeFindSequence(2)
+        XCTAssertEqual(controller.lastHandledFindSequence, 3)
+
+        // Subsequent Find request after switching to Classic Source still fires.
+        XCTAssertTrue(controller.applyFindRequestIfNeeded(sequence: 4, currentDocumentIdentity: "note-a"))
+        XCTAssertEqual(controller.lastHandledFindSequence, 4)
+    }
 }

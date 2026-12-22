@@ -540,6 +540,12 @@ final class ClassicSourceFocusController {
         return scheduledDocumentIdentity == currentDocumentIdentity
     }
 
+    func acknowledgeFindSequence(_ sequence: UInt64) {
+        if sequence > lastHandledFindSequence {
+            lastHandledFindSequence = sequence
+        }
+    }
+
     @discardableResult
     func applyFindRequestIfNeeded(
         sequence: UInt64,
@@ -713,6 +719,9 @@ struct LeafspanAdaptiveMarkdownEditor: View {
                 findRequestSequence: findRequestSequence,
                 onFocusDidBegin: onFocusDidBegin
             )
+            .onChange(of: findRequestSequence) { _, seq in
+                classicFocusController.acknowledgeFindSequence(seq)
+            }
         } else {
             TextEditor(text: $text)
                 .focused($editorFocused)

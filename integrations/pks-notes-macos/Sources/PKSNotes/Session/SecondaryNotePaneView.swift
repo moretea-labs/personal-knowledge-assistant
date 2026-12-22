@@ -64,6 +64,7 @@ struct SecondaryNotePaneView: View {
     @State private var lastHandledFindSequence: UInt64 = 0
     @State private var liveJumpRequest: LiveMarkdownJumpRequest? = nil
     @State private var liveFindSequence: UInt64 = 0
+    @State private var classicFindSequence: UInt64 = 0
     @State private var classicFocusController = ClassicSourceFocusController()
     @State private var classicHasMarkedText = false
     @StateObject private var headingLocationStore = MarkdownHeadingLocationStore()
@@ -362,6 +363,11 @@ struct SecondaryNotePaneView: View {
                                     currentNoteURL: session.fileURL,
                                     currentDocumentIdentity: effectiveDocumentIdentity
                                 )
+                                _ = classicFocusController.applyFindRequestIfNeeded(
+                                    sequence: classicFindSequence,
+                                    currentDocumentIdentity: effectiveDocumentIdentity,
+                                    fallbackTextView: textView
+                                )
                             }
                             .frame(width: 0, height: 0)
                         }
@@ -436,26 +442,12 @@ struct SecondaryNotePaneView: View {
             liveFindSequence &+= 1
             return
         }
-        let scheduledIdentity = effectiveDocumentIdentity
-        classicFocusController.updateDocumentIdentity(scheduledIdentity)
-        let scheduledGeneration = classicFocusController.focusGeneration
-        Task { @MainActor in
-            await Task.yield()
-            let textView = classicFocusController.textView ?? editorFocusObserver.textView
-            guard let textView,
-                  ClassicSourceFocusController.shouldApplyDeferredFind(
-                      scheduledGeneration: scheduledGeneration,
-                      currentGeneration: classicFocusController.focusGeneration,
-                      scheduledDocumentIdentity: scheduledIdentity,
-                      currentDocumentIdentity: classicFocusController.activeDocumentIdentity,
-                      isAttachedToWindow: textView.window != nil
-                  ) else { return }
-            textView.usesFindBar = true
-            textView.window?.makeFirstResponder(textView)
-            let action = NSMenuItem()
-            action.tag = Int(NSTextFinder.Action.showFindInterface.rawValue)
-            textView.performFindPanelAction(action)
-        }
+        classicFindSequence &+= 1
+        _ = classicFocusController.applyFindRequestIfNeeded(
+            sequence: classicFindSequence,
+            currentDocumentIdentity: effectiveDocumentIdentity,
+            fallbackTextView: editorFocusObserver.textView
+        )
     }
 
     private func applyPendingEditorJump() {
