@@ -192,7 +192,7 @@ public enum LeafspanTagAndFrontmatterParser {
 
     // MARK: - Frontmatter Extraction
 
-    private static func extractFrontmatterAndBody(from markdown: String) -> (LeafspanFrontmatter?, String) {
+    static func extractFrontmatterAndBody(from markdown: String) -> (LeafspanFrontmatter?, String) {
         var source = markdown
         if source.hasPrefix("\u{FEFF}") {
             source.removeFirst()

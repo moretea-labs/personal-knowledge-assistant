@@ -221,7 +221,7 @@ public enum LeafspanMarkdownMathPreprocessor {
         return runEnd
     }
 
-    private static func matchInlineMathSpan(
+    static func matchInlineMathSpan(
         in chars: [Character],
         from start: Int
     ) -> (expression: String, nextIndex: Int)? {
@@ -230,6 +230,7 @@ public enum LeafspanMarkdownMathPreprocessor {
         guard start + 1 < n, !chars[start + 1].isWhitespace else { return nil }
         var j = start + 1
         while j < n {
+            if chars[j] == "\n" { return nil }
             if chars[j] == "\\" && j + 1 < n {
                 j += 2
                 continue

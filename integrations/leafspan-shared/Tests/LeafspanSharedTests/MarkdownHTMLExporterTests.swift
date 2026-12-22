@@ -209,4 +209,54 @@ final class MarkdownHTMLExporterTests: XCTestCase {
         XCTAssertTrue(html.contains("<p>Trailing unclosed $$ should stay prose After prose stays visible.</p>"))
         XCTAssertTrue(html.contains("try {\n          const { svg } = await mermaid.render") || html.contains("catch (diagramErr)"))
     }
+
+    func testUTF8BOMWithoutFrontmatterYAMLEdgeCasesCurrencyRangesAndEscapes() {
+        let md = "\u{FEFF}# Heading After BOM\n\n" + """
+        Budget ranges $100-$200, $100–$200, $50/$100, and ($100) vs math $x^2$ and \\\\$z^2$ vs \\$w^2$.
+        Escaped delimiters: \\[not link](https://example.com), \\![not img](a.png), \\[[not wiki]], \\![[not embed]].
+        Reference image: ![Architecture][arch-img] and space ref [Space PDF][space-pdf].
+
+        [arch-img]: assets/diagram.png
+        [space-pdf]: <assets/My Study.pdf#page=3>
+        """
+
+        let html = LeafspanMarkdownHTMLExporter.renderHTML(
+            markdown: md,
+            options: LeafspanMarkdownExportOptions(
+                title: "BOM & Edge Cases",
+                documentBaseURL: URL(fileURLWithPath: "/tmp/Vault/Note.md"),
+                inlineRichAssets: false
+            )
+        )
+
+        XCTAssertTrue(html.contains("<h1>Heading After BOM</h1>"), "BOM broke H1 heading: \(html)")
+        XCTAssertFalse(html.contains("\u{FEFF}"))
+        XCTAssertTrue(html.contains("$100-$200, $100–$200, $50/$100, and ($100)"))
+        XCTAssertFalse(html.contains("data-math=\"100-\""))
+        XCTAssertTrue(html.contains("<span class=\"leafspan-math-inline\" data-math=\"x^2\">x^2</span>"))
+        XCTAssertTrue(html.contains("<span class=\"leafspan-math-inline\" data-math=\"z^2\">z^2</span>"))
+        XCTAssertTrue(html.contains("\\$w^2$"))
+        XCTAssertFalse(html.contains("<a href=\"https://example.com\">not link</a>"))
+        XCTAssertFalse(html.contains("<img src=\"file:///tmp/Vault/a.png\""))
+        XCTAssertFalse(html.contains("<span class=\"wikilink\">not wiki</span>"))
+        XCTAssertFalse(html.contains("<span class=\"wikilink\">not embed</span>"))
+        XCTAssertTrue(html.contains("<img src=\"file:///tmp/Vault/assets/diagram.png\" alt=\"Architecture\">"))
+        XCTAssertFalse(html.contains("!<a"))
+        XCTAssertTrue(html.contains("<span class=\"pdf-cite\" title=\"assets/My Study.pdf#page=3\">↗ Space PDF</span>"))
+
+        let yamlMD = """
+        ---
+        author: "Ada \\"Lovelace\\"" # inline comment
+        tags: ["release, v1", swift]
+        ---
+
+        Body
+        """
+        let yamlHTML = LeafspanMarkdownHTMLExporter.renderHTML(
+            markdown: yamlMD,
+            options: LeafspanMarkdownExportOptions(title: "YAML Edge", inlineRichAssets: false)
+        )
+        XCTAssertTrue(yamlHTML.contains("<span>author: Ada \"Lovelace\"</span>"))
+        XCTAssertTrue(yamlHTML.contains("<span>tags: release, v1, swift</span>"))
+    }
 }
