@@ -88,30 +88,46 @@ public enum LeafspanAttachmentTrashManager: Sendable {
         fileManager: FileManager = .default
     ) throws -> LeafspanTrashedAttachment {
         let root = workspaceRoot.standardizedFileURL.resolvingSymlinksInPath()
-        let rootPrefix = root.path.hasSuffix("/") ? root.path : root.path + "/"
         let source = orphaned.url.standardizedFileURL
 
-        var info = Darwin.stat()
-        guard source.path.withCString({ Darwin.lstat($0, &info) }) == 0 else {
+        guard let sourceMode = lstatMode(at: source) else {
             throw LeafspanAttachmentTrashError.missingSourceFile
         }
-        if (info.st_mode & mode_t(S_IFMT)) == mode_t(S_IFLNK) {
+        let fileType = sourceMode & mode_t(S_IFMT)
+        if fileType == mode_t(S_IFLNK) {
             throw LeafspanAttachmentTrashError.symbolicLinkNotAllowed
         }
-        let resolvedSource = source.resolvingSymlinksInPath()
-        guard resolvedSource.path.hasPrefix(rootPrefix) else {
-            throw LeafspanAttachmentTrashError.outsideWorkspace
+        guard fileType == mode_t(S_IFREG) else {
+            throw LeafspanAttachmentTrashError.missingSourceFile
         }
 
+        let resolvedSource: URL
+        switch LeafspanPathSecurity.validateContainedURL(source, in: root, allowSymlinks: false, fileManager: fileManager) {
+        case .success(let validated):
+            resolvedSource = validated
+        case .failure(let error):
+            throw mapPathSecurityError(error)
+        }
+
+        switch LeafspanPathSecurity.validateRelativePath(
+            orphaned.relativePath,
+            in: root,
+            allowSymlinks: false,
+            fileManager: fileManager
+        ) {
+        case .success:
+            break
+        case .failure(let error):
+            throw mapPathSecurityError(error)
+        }
+
+        let trashDir = try validatedTrashDirectory(for: root, fileManager: fileManager)
         let data = try Data(contentsOf: resolvedSource)
         let digest = sha256Hex(of: data)
         let id = UUID().uuidString
         let fileName = resolvedSource.lastPathComponent
-        let entryDir = trashDirectoryURL(for: root).appendingPathComponent(id, isDirectory: true)
+        let entryDir = trashDir.appendingPathComponent(id, isDirectory: true)
         try fileManager.createDirectory(at: entryDir, withIntermediateDirectories: true)
-
-        let trashedFileURL = entryDir.appendingPathComponent(fileName, isDirectory: false)
-        try fileManager.moveItem(at: resolvedSource, to: trashedFileURL)
 
         let record = LeafspanTrashedAttachmentRecord(
             id: id,
@@ -123,11 +139,18 @@ public enum LeafspanAttachmentTrashManager: Sendable {
             noteContext: noteContext
         )
         let manifestURL = entryDir.appendingPathComponent("manifest.json", isDirectory: false)
-        let encoder = JSONEncoder()
-        encoder.dateEncodingStrategy = .iso8601
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        let manifestData = try encoder.encode(record)
-        try manifestData.write(to: manifestURL, options: .atomic)
+        let trashedFileURL = entryDir.appendingPathComponent(fileName, isDirectory: false)
+        do {
+            let encoder = JSONEncoder()
+            encoder.dateEncodingStrategy = .iso8601
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+            let manifestData = try encoder.encode(record)
+            try manifestData.write(to: manifestURL, options: .atomic)
+            try fileManager.moveItem(at: resolvedSource, to: trashedFileURL)
+        } catch {
+            try? fileManager.removeItem(at: entryDir)
+            throw error
+        }
 
         return LeafspanTrashedAttachment(record: record, trashedFileURL: trashedFileURL)
     }
@@ -137,12 +160,12 @@ public enum LeafspanAttachmentTrashManager: Sendable {
         fileManager: FileManager = .default
     ) -> [LeafspanTrashedAttachment] {
         let root = workspaceRoot.standardizedFileURL.resolvingSymlinksInPath()
-        let trashDir = trashDirectoryURL(for: root)
-        guard let entries = try? fileManager.contentsOfDirectory(
-            at: trashDir,
-            includingPropertiesForKeys: [.isDirectoryKey],
-            options: [.skipsHiddenFiles]
-        ) else {
+        guard let trashDir = try? validatedTrashDirectory(for: root, fileManager: fileManager),
+              let entries = try? fileManager.contentsOfDirectory(
+                  at: trashDir,
+                  includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey],
+                  options: [.skipsHiddenFiles]
+              ) else {
             return []
         }
 
@@ -151,14 +174,40 @@ public enum LeafspanAttachmentTrashManager: Sendable {
         var items: [LeafspanTrashedAttachment] = []
 
         for entryDir in entries {
-            let manifestURL = entryDir.appendingPathComponent("manifest.json", isDirectory: false)
-            guard let data = try? Data(contentsOf: manifestURL),
-                  let record = try? decoder.decode(LeafspanTrashedAttachmentRecord.self, from: data) else {
+            let entryID = entryDir.lastPathComponent
+            guard isSafeSinglePathComponent(entryID),
+                  let entryMode = lstatMode(at: entryDir),
+                  (entryMode & mode_t(S_IFMT)) == mode_t(S_IFDIR),
+                  case .success(let validatedEntryDir) = LeafspanPathSecurity.validateContainedURL(
+                      entryDir,
+                      in: trashDir,
+                      allowSymlinks: false,
+                      fileManager: fileManager
+                  ) else {
                 continue
             }
-            let payloadURL = entryDir.appendingPathComponent(record.fileName, isDirectory: false)
-            guard fileManager.fileExists(atPath: payloadURL.path) else { continue }
-            items.append(LeafspanTrashedAttachment(record: record, trashedFileURL: payloadURL))
+            let manifestURL = validatedEntryDir.appendingPathComponent("manifest.json", isDirectory: false)
+            guard let manifestMode = lstatMode(at: manifestURL),
+                  (manifestMode & mode_t(S_IFMT)) == mode_t(S_IFREG),
+                  let data = try? Data(contentsOf: manifestURL),
+                  let record = try? decoder.decode(LeafspanTrashedAttachmentRecord.self, from: data),
+                  isSafeSinglePathComponent(record.id),
+                  record.id == entryID,
+                  isSafeSinglePathComponent(record.fileName) else {
+                continue
+            }
+            let payloadURL = validatedEntryDir.appendingPathComponent(record.fileName, isDirectory: false)
+            guard let payloadMode = lstatMode(at: payloadURL),
+                  (payloadMode & mode_t(S_IFMT)) == mode_t(S_IFREG),
+                  case .success(let validatedPayloadURL) = LeafspanPathSecurity.validateContainedURL(
+                      payloadURL,
+                      in: validatedEntryDir,
+                      allowSymlinks: false,
+                      fileManager: fileManager
+                  ) else {
+                continue
+            }
+            items.append(LeafspanTrashedAttachment(record: record, trashedFileURL: validatedPayloadURL))
         }
 
         return items.sorted { $0.record.trashedAt > $1.record.trashedAt }
@@ -171,39 +220,84 @@ public enum LeafspanAttachmentTrashManager: Sendable {
     ) throws -> LeafspanAttachmentRestoreResult {
         let root = workspaceRoot.standardizedFileURL.resolvingSymlinksInPath()
         let rootPrefix = root.path.hasSuffix("/") ? root.path : root.path + "/"
-        let entryDir = trashDirectoryURL(for: root).appendingPathComponent(id, isDirectory: true)
+        let trashDir = try validatedTrashDirectory(for: root, fileManager: fileManager)
+        let entryDir = try validatedEntryDirectory(id: id, in: trashDir, fileManager: fileManager)
         let manifestURL = entryDir.appendingPathComponent("manifest.json", isDirectory: false)
+
+        guard let manifestMode = lstatMode(at: manifestURL),
+              (manifestMode & mode_t(S_IFMT)) == mode_t(S_IFREG) else {
+            throw LeafspanAttachmentTrashError.invalidTrashRecord
+        }
 
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
         guard let data = try? Data(contentsOf: manifestURL),
-              let record = try? decoder.decode(LeafspanTrashedAttachmentRecord.self, from: data) else {
+              let record = try? decoder.decode(LeafspanTrashedAttachmentRecord.self, from: data),
+              isSafeSinglePathComponent(record.id),
+              record.id == entryDir.lastPathComponent,
+              isSafeSinglePathComponent(record.fileName) else {
             throw LeafspanAttachmentTrashError.invalidTrashRecord
         }
 
         let payloadURL = entryDir.appendingPathComponent(record.fileName, isDirectory: false)
-        guard fileManager.fileExists(atPath: payloadURL.path) else {
+        guard let payloadMode = lstatMode(at: payloadURL) else {
+            throw LeafspanAttachmentTrashError.missingTrashedFile
+        }
+        let payloadType = payloadMode & mode_t(S_IFMT)
+        if payloadType == mode_t(S_IFLNK) {
+            throw LeafspanAttachmentTrashError.symbolicLinkNotAllowed
+        }
+        guard payloadType == mode_t(S_IFREG),
+              case .success(let validatedPayloadURL) = LeafspanPathSecurity.validateContainedURL(
+                  payloadURL,
+                  in: entryDir,
+                  allowSymlinks: false,
+                  fileManager: fileManager
+              ) else {
             throw LeafspanAttachmentTrashError.missingTrashedFile
         }
 
-        let intendedDestination = root.appendingPathComponent(record.originalRelativePath).standardizedFileURL
-        guard intendedDestination.path.hasPrefix(rootPrefix) else {
+        let intendedDestination: URL
+        switch LeafspanPathSecurity.validateRelativePath(
+            record.originalRelativePath,
+            in: root,
+            allowSymlinks: true,
+            fileManager: fileManager
+        ) {
+        case .success(let validated):
+            intendedDestination = validated
+        case .failure(let error):
+            throw mapPathSecurityError(error)
+        }
+        guard intendedDestination.path != root.path,
+              isSafeSinglePathComponent(intendedDestination.lastPathComponent) else {
             throw LeafspanAttachmentTrashError.outsideWorkspace
         }
 
         let parentDir = intendedDestination.deletingLastPathComponent()
+        switch LeafspanPathSecurity.validateContainedURL(
+            parentDir,
+            in: root,
+            allowSymlinks: false,
+            fileManager: fileManager
+        ) {
+        case .success:
+            break
+        case .failure(let error):
+            throw mapPathSecurityError(error)
+        }
         try fileManager.createDirectory(at: parentDir, withIntermediateDirectories: true)
 
         var finalDestination = intendedDestination
         var disambiguated = false
-        if fileManager.fileExists(atPath: finalDestination.path) {
+        if lstatMode(at: finalDestination) != nil {
             let stem = intendedDestination.deletingPathExtension().lastPathComponent
             let ext = intendedDestination.pathExtension
             var found = false
             for idx in 1...10_000 {
                 let candidateName = ext.isEmpty ? "\(stem)-restored-\(idx)" : "\(stem)-restored-\(idx).\(ext)"
                 let candidate = parentDir.appendingPathComponent(candidateName)
-                if !fileManager.fileExists(atPath: candidate.path) {
+                if lstatMode(at: candidate) == nil {
                     finalDestination = candidate
                     disambiguated = true
                     found = true
@@ -215,7 +309,7 @@ public enum LeafspanAttachmentTrashManager: Sendable {
             }
         }
 
-        try fileManager.moveItem(at: payloadURL, to: finalDestination)
+        try fileManager.moveItem(at: validatedPayloadURL, to: finalDestination)
         try? fileManager.removeItem(at: entryDir)
 
         let rel = finalDestination.path.hasPrefix(rootPrefix)
@@ -234,11 +328,83 @@ public enum LeafspanAttachmentTrashManager: Sendable {
         fileManager: FileManager = .default
     ) throws {
         let root = workspaceRoot.standardizedFileURL.resolvingSymlinksInPath()
-        let entryDir = trashDirectoryURL(for: root).appendingPathComponent(id, isDirectory: true)
-        guard fileManager.fileExists(atPath: entryDir.path) else {
+        let trashDir = try validatedTrashDirectory(for: root, fileManager: fileManager)
+        let entryDir = try validatedEntryDirectory(id: id, in: trashDir, fileManager: fileManager)
+        guard let mode = lstatMode(at: entryDir) else {
             throw LeafspanAttachmentTrashError.invalidTrashRecord
         }
+        if (mode & mode_t(S_IFMT)) == mode_t(S_IFLNK) {
+            throw LeafspanAttachmentTrashError.symbolicLinkNotAllowed
+        }
         try fileManager.removeItem(at: entryDir)
+    }
+
+    private static func isSafeSinglePathComponent(_ value: String) -> Bool {
+        !value.isEmpty
+            && value != "."
+            && value != ".."
+            && !value.contains("/")
+            && !value.contains("\\")
+            && !value.contains("\0")
+    }
+
+    private static func lstatMode(at url: URL) -> mode_t? {
+        var info = Darwin.stat()
+        guard url.path.withCString({ Darwin.lstat($0, &info) }) == 0 else {
+            return nil
+        }
+        return info.st_mode
+    }
+
+    private static func mapPathSecurityError(_ error: LeafspanPathSecurityError) -> LeafspanAttachmentTrashError {
+        switch error {
+        case .symlinkDetected:
+            return .symbolicLinkNotAllowed
+        case .emptyPath, .nullByteDetected, .absolutePathNotAllowed, .escapesWorkspaceRoot:
+            return .outsideWorkspace
+        }
+    }
+
+    private static func validatedTrashDirectory(
+        for root: URL,
+        fileManager: FileManager
+    ) throws -> URL {
+        let trashDir = trashDirectoryURL(for: root)
+        switch LeafspanPathSecurity.validateContainedURL(
+            trashDir,
+            in: root,
+            allowSymlinks: false,
+            fileManager: fileManager
+        ) {
+        case .success(let validated):
+            return validated
+        case .failure(let error):
+            throw mapPathSecurityError(error)
+        }
+    }
+
+    private static func validatedEntryDirectory(
+        id: String,
+        in trashDir: URL,
+        fileManager: FileManager
+    ) throws -> URL {
+        guard isSafeSinglePathComponent(id) else {
+            throw LeafspanAttachmentTrashError.invalidTrashRecord
+        }
+        let entryDir = trashDir.appendingPathComponent(id, isDirectory: true)
+        switch LeafspanPathSecurity.validateContainedURL(
+            entryDir,
+            in: trashDir,
+            allowSymlinks: false,
+            fileManager: fileManager
+        ) {
+        case .success(let validated) where validated.path != trashDir.path:
+            return validated
+        case .failure(.symlinkDetected):
+            throw LeafspanAttachmentTrashError.symbolicLinkNotAllowed
+        default:
+            throw LeafspanAttachmentTrashError.invalidTrashRecord
+        }
     }
 
     static func sha256Hex(of data: Data) -> String {
@@ -274,23 +440,39 @@ public enum LeafspanAttachmentImporter: Sendable {
     ) -> LeafspanStoredAttachmentResult? {
         let root = workspaceRoot.standardizedFileURL.resolvingSymlinksInPath()
         let note = noteURL.standardizedFileURL
-        let resolvedNote = note.resolvingSymlinksInPath()
-        let rootPrefix = root.path.hasSuffix("/") ? root.path : root.path + "/"
-
         let ext = fileExtension.lowercased()
-        guard resolvedNote.path.hasPrefix(rootPrefix),
-              ["md", "markdown"].contains(note.pathExtension.lowercased()),
+        guard case .success(let resolvedNote) = LeafspanPathSecurity.validateContainedURL(
+                  note,
+                  in: root,
+                  allowSymlinks: false,
+                  fileManager: fileManager
+              ),
+              ["md", "markdown"].contains(resolvedNote.pathExtension.lowercased()),
               allowedExtensions.contains(ext),
               !data.isEmpty,
               stem.range(of: #"^[A-Za-z0-9_-]+$"#, options: .regularExpression) != nil else {
             return nil
         }
 
-        let folder = note.deletingLastPathComponent().appendingPathComponent("attachments", isDirectory: true)
+        let folder = resolvedNote.deletingLastPathComponent().appendingPathComponent("attachments", isDirectory: true)
+        guard case .success = LeafspanPathSecurity.validateContainedURL(
+            folder,
+            in: root,
+            allowSymlinks: false,
+            fileManager: fileManager
+        ) else {
+            return nil
+        }
         do {
             try fileManager.createDirectory(at: folder, withIntermediateDirectories: true)
-            let resolvedFolder = folder.standardizedFileURL.resolvingSymlinksInPath()
-            guard resolvedFolder.path.hasPrefix(rootPrefix) else { return nil }
+            guard case .success(let resolvedFolder) = LeafspanPathSecurity.validateContainedURL(
+                folder,
+                in: root,
+                allowSymlinks: false,
+                fileManager: fileManager
+            ) else {
+                return nil
+            }
 
             if deduplicateSameScopeContent {
                 if let existing = findIdenticalAttachment(
@@ -310,7 +492,7 @@ public enum LeafspanAttachmentImporter: Sendable {
             for index in 1...10_000 {
                 let suffix = index == 1 ? "" : "-\(index)"
                 let filename = stem + suffix + "." + ext
-                let destination = folder.appendingPathComponent(filename)
+                let destination = resolvedFolder.appendingPathComponent(filename)
                 let descriptor = destination.path.withCString {
                     Darwin.open($0, O_WRONLY | O_CREAT | O_EXCL, mode_t(0o644))
                 }

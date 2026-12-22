@@ -437,6 +437,103 @@ final class DataLifecycleTests: XCTestCase {
         XCTAssertEqual(different.relativePath, "attachments/image-2.png")
     }
 
+    func testAttachmentTrashRejectsTraversalIDsManifestEscapesAndSymlinkTargets() throws {
+        let fm = FileManager.default
+        let base = fm.temporaryDirectory.appendingPathComponent("Leafspan-AttachTrashSec-\(UUID().uuidString)", isDirectory: true)
+        let root = base.appendingPathComponent("vault", isDirectory: true)
+        let outside = base.appendingPathComponent("outside", isDirectory: true)
+        let notesDir = root.appendingPathComponent("Notes", isDirectory: true)
+        let attDir = root.appendingPathComponent("attachments", isDirectory: true)
+        try fm.createDirectory(at: notesDir, withIntermediateDirectories: true)
+        try fm.createDirectory(at: attDir, withIntermediateDirectories: true)
+        try fm.createDirectory(at: outside, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: base) }
+
+        let protectedNote = notesDir.appendingPathComponent("Keep.md")
+        try "# Keep".write(to: protectedNote, atomically: true, encoding: .utf8)
+
+        let payload = Data([0x89, 0x50, 0x4E, 0x47, 0x10, 0x20])
+        let orphanURL = attDir.appendingPathComponent("pic.png")
+        try payload.write(to: orphanURL)
+        let orphan = try XCTUnwrap(LeafspanAttachmentAuditor.audit(workspaceRoot: root).orphanedAttachments.first)
+        let trashed = try LeafspanAttachmentTrashManager.moveToTrash(orphaned: orphan, workspaceRoot: root)
+
+        // 1. Empty, dot, and traversal trash IDs must never delete trash root or workspace folders.
+        for badID in ["", ".", "..", "../../Notes", "sub/entry"] {
+            XCTAssertThrowsError(try LeafspanAttachmentTrashManager.permanentlyDelete(badID, workspaceRoot: root)) { error in
+                XCTAssertEqual(error as? LeafspanAttachmentTrashError, .invalidTrashRecord)
+            }
+            XCTAssertThrowsError(try LeafspanAttachmentTrashManager.restore(badID, workspaceRoot: root)) { error in
+                XCTAssertEqual(error as? LeafspanAttachmentTrashError, .invalidTrashRecord)
+            }
+        }
+        XCTAssertTrue(fm.fileExists(atPath: protectedNote.path))
+        XCTAssertEqual(LeafspanAttachmentTrashManager.listTrashed(workspaceRoot: root).count, 1)
+
+        // 2. If attachments/ is replaced with a symlink escaping workspace, restore must refuse before moving.
+        try fm.removeItem(at: attDir)
+        try fm.createSymbolicLink(at: attDir, withDestinationURL: outside)
+        XCTAssertThrowsError(try LeafspanAttachmentTrashManager.restore(trashed.id, workspaceRoot: root)) { error in
+            XCTAssertEqual(error as? LeafspanAttachmentTrashError, .outsideWorkspace)
+        }
+        XCTAssertFalse(fm.fileExists(atPath: outside.appendingPathComponent("pic.png").path))
+        XCTAssertEqual(LeafspanAttachmentTrashManager.listTrashed(workspaceRoot: root).count, 1)
+
+        // 3. Replace symlink with real directory and test dangling symlink collision disambiguation.
+        try fm.removeItem(at: attDir)
+        try fm.createDirectory(at: attDir, withIntermediateDirectories: true)
+        try fm.createSymbolicLink(
+            at: attDir.appendingPathComponent("pic.png"),
+            withDestinationURL: outside.appendingPathComponent("missing.png")
+        )
+        let restored = try LeafspanAttachmentTrashManager.restore(trashed.id, workspaceRoot: root)
+        XCTAssertTrue(restored.disambiguated)
+        XCTAssertEqual(restored.restoredRelativePath, "attachments/pic-restored-1.png")
+        XCTAssertEqual(try Data(contentsOf: restored.restoredURL), payload)
+
+        // 4. Malformed manifest with traversal fileName must be ignored by listTrashed and rejected by restore.
+        let badID = UUID().uuidString
+        let badEntryDir = LeafspanAttachmentTrashManager.trashDirectoryURL(for: root).appendingPathComponent(badID, isDirectory: true)
+        try fm.createDirectory(at: badEntryDir, withIntermediateDirectories: true)
+        let secret = outside.appendingPathComponent("secret.png")
+        try payload.write(to: secret)
+        let badManifest = """
+        {
+          "byteSize": 6,
+          "fileName": "../../../../outside/secret.png",
+          "id": "\(badID)",
+          "originalRelativePath": "attachments/hijack.png",
+          "sha256": "deadbeef",
+          "trashedAt": "2026-12-22T00:00:00Z"
+        }
+        """
+        try badManifest.write(to: badEntryDir.appendingPathComponent("manifest.json"), atomically: true, encoding: .utf8)
+        XCTAssertTrue(LeafspanAttachmentTrashManager.listTrashed(workspaceRoot: root).isEmpty)
+        XCTAssertThrowsError(try LeafspanAttachmentTrashManager.restore(badID, workspaceRoot: root)) { error in
+            XCTAssertEqual(error as? LeafspanAttachmentTrashError, .invalidTrashRecord)
+        }
+        try LeafspanAttachmentTrashManager.permanentlyDelete(badID, workspaceRoot: root)
+        XCTAssertFalse(fm.fileExists(atPath: badEntryDir.path))
+    }
+
+    func testAttachmentImporterRejectsSymlinkedAttachmentsDirectory() throws {
+        let fm = FileManager.default
+        let base = fm.temporaryDirectory.appendingPathComponent("Leafspan-AttachImportSec-\(UUID().uuidString)", isDirectory: true)
+        let root = base.appendingPathComponent("vault", isDirectory: true)
+        let outside = base.appendingPathComponent("outside", isDirectory: true)
+        try fm.createDirectory(at: root, withIntermediateDirectories: true)
+        try fm.createDirectory(at: outside, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: base) }
+
+        let noteURL = root.appendingPathComponent("Note.md")
+        try "# Note\n".write(to: noteURL, atomically: true, encoding: .utf8)
+        try fm.createSymbolicLink(at: root.appendingPathComponent("attachments"), withDestinationURL: outside)
+
+        let png = Data([0x89, 0x50, 0x4E, 0x47, 0xAA, 0xBB])
+        XCTAssertNil(LeafspanAttachmentImporter.storeAttachment(png, for: noteURL, in: root, stem: "img", fileExtension: "png"))
+        XCTAssertFalse(fm.fileExists(atPath: outside.appendingPathComponent("img.png").path))
+    }
+
     func testFileIdentityResolvesAndTracksRenamedFileInsideWorkspaceAndRejectsOutside() throws {
         let fm = FileManager.default
         let root = fm.temporaryDirectory.appendingPathComponent("Leafspan-Identity-\(UUID().uuidString)", isDirectory: true)
