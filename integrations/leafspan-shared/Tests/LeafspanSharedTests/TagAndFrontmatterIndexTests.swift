@@ -294,4 +294,105 @@ final class TagAndFrontmatterIndexTests: XCTestCase {
         XCTAssertTrue(fromRoot.paths(matchingTag: "polluted-draft").isEmpty)
         XCTAssertTrue(fromRoot.paths(matchingTag: "escaped-secret").isEmpty)
     }
+
+    func testBuildDecodesUTF16BOMAndCROnlyAndRejectsCorruptBinaryAndIgnoredDocs() throws {
+        let fm = FileManager.default
+        let base = fm.temporaryDirectory.appendingPathComponent("LeafspanTagEncoding-\(UUID().uuidString)", isDirectory: true)
+        let realRoot = base.appendingPathComponent("RealVault", isDirectory: true)
+        let nestedDir = realRoot.appendingPathComponent("Workspace", isDirectory: true)
+        let linkParent = base.appendingPathComponent("LinkParent", isDirectory: true)
+        let ignoredFolder = nestedDir.appendingPathComponent("Archive", isDirectory: true)
+        try fm.createDirectory(at: nestedDir, withIntermediateDirectories: true)
+        try fm.createDirectory(at: ignoredFolder, withIntermediateDirectories: true)
+        try fm.createSymbolicLink(at: linkParent, withDestinationURL: realRoot)
+        defer { try? fm.removeItem(at: base) }
+
+        let subRootViaAncestorSymlink = linkParent.appendingPathComponent("Workspace", isDirectory: true)
+        try "Archive/\n*.draft.md\n".write(
+            to: nestedDir.appendingPathComponent(".leafspanignore"),
+            atomically: true,
+            encoding: .utf8
+        )
+
+        let utf16LEURL = nestedDir.appendingPathComponent("Utf16LE.md")
+        let utf16LEData = LeafspanTextEncodingPolicy.encode(
+            "---\ntags: [encoding/utf16le]\n---\nBody #le-inline",
+            preservingLineEnding: .crlf,
+            encoding: .utf16LittleEndian
+        )
+        try utf16LEData.write(to: utf16LEURL)
+
+        let utf16BEURL = nestedDir.appendingPathComponent("Utf16BE.md")
+        let utf16BEData = LeafspanTextEncodingPolicy.encode(
+            "---\ntags: [encoding/utf16be]\n---\nBody #be-inline",
+            preservingLineEnding: .cr,
+            encoding: .utf16BigEndian
+        )
+        try utf16BEData.write(to: utf16BEURL)
+
+        let utf8BOMCRURL = nestedDir.appendingPathComponent("Utf8BOM.md")
+        let utf8BOMData = LeafspanTextEncodingPolicy.encode(
+            "---\ntags: [encoding/utf8bom]\n---\nBody #bom-cr",
+            preservingLineEnding: .cr,
+            encoding: .utf8BOM
+        )
+        try utf8BOMData.write(to: utf8BOMCRURL)
+
+        // Corrupt odd-length UTF-16LE, binary NUL payload, evicted iCloud placeholder, and ignored notes.
+        let corruptURL = nestedDir.appendingPathComponent("Corrupt.md")
+        try Data([0xFF, 0xFE, 0x23, 0x00, 0x62, 0x00, 0x61]).write(to: corruptURL)
+
+        let binaryURL = nestedDir.appendingPathComponent("Binary.md")
+        try Data([0x23, 0x62, 0x69, 0x6E, 0x00, 0x23, 0x6E, 0x6F]).write(to: binaryURL)
+
+        let evictedPlaceholderURL = nestedDir.appendingPathComponent(".Evicted.md.icloud")
+        try Data("placeholder".utf8).write(to: evictedPlaceholderURL)
+        let evictedLogicalURL = nestedDir.appendingPathComponent("Evicted.md")
+
+        let ignoredArchivedURL = ignoredFolder.appendingPathComponent("Old.md")
+        try "#ignored-archive".write(to: ignoredArchivedURL, atomically: true, encoding: .utf8)
+        let ignoredDraftURL = nestedDir.appendingPathComponent("Scratch.draft.md")
+        try "#ignored-draft".write(to: ignoredDraftURL, atomically: true, encoding: .utf8)
+
+        let fromRoot = LeafspanTagIndex.build(root: subRootViaAncestorSymlink)
+        XCTAssertEqual(fromRoot.documentsByPath.count, 3)
+        XCTAssertEqual(
+            Set(fromRoot.tags.map(\.id)),
+            Set(["encoding", "encoding/utf16le", "le-inline", "encoding/utf16be", "be-inline", "encoding/utf8bom", "bom-cr"])
+        )
+        XCTAssertTrue(fromRoot.paths(matchingTag: "ignored-archive").isEmpty)
+        XCTAssertTrue(fromRoot.paths(matchingTag: "ignored-draft").isEmpty)
+
+        let manualDocs = [
+            LeafspanDocument(url: subRootViaAncestorSymlink.appendingPathComponent("Utf16LE.md"), kind: .markdown),
+            LeafspanDocument(url: subRootViaAncestorSymlink.appendingPathComponent("Utf16BE.md"), kind: .markdown),
+            LeafspanDocument(url: subRootViaAncestorSymlink.appendingPathComponent("Utf8BOM.md"), kind: .markdown),
+            LeafspanDocument(url: subRootViaAncestorSymlink.appendingPathComponent("Corrupt.md"), kind: .markdown),
+            LeafspanDocument(url: subRootViaAncestorSymlink.appendingPathComponent("Binary.md"), kind: .markdown),
+            LeafspanDocument(url: evictedLogicalURL, kind: .markdown),
+            LeafspanDocument(url: subRootViaAncestorSymlink.appendingPathComponent("Archive"), kind: .folder, children: [
+                LeafspanDocument(url: subRootViaAncestorSymlink.appendingPathComponent("Archive/Old.md"), kind: .markdown)
+            ]),
+            LeafspanDocument(url: subRootViaAncestorSymlink.appendingPathComponent("Scratch.draft.md"), kind: .markdown)
+        ]
+        let fromDocs = LeafspanTagIndex.build(from: manualDocs, root: subRootViaAncestorSymlink)
+        XCTAssertEqual(fromDocs.documentsByPath.count, 3)
+        XCTAssertEqual(
+            Set(fromDocs.tags.map(\.id)),
+            Set(["encoding", "encoding/utf16le", "le-inline", "encoding/utf16be", "be-inline", "encoding/utf8bom", "bom-cr"])
+        )
+        XCTAssertTrue(fromDocs.paths(matchingTag: "ignored-archive").isEmpty)
+        XCTAssertTrue(fromDocs.paths(matchingTag: "ignored-draft").isEmpty)
+    }
+
+    func testIsolatesWikiLinksAndEscapedBackticksFromInlineTags() {
+        let markdown = """
+        Jump to [[#Introduction]] or ![[#Overview]] or [[Project #draft|Alias]] and [[Note \\#not-tag]].
+        Escaped backticks \\`foo\\` #real-after-escaped and escaped tag \\#escaped-tag.
+        Mixed [[Valid]]#adjacent-not-tag and [[Ref]] #real-after-wikilink.
+        """
+
+        let meta = LeafspanTagAndFrontmatterParser.parse(markdown: markdown)
+        XCTAssertEqual(meta.inlineTags, ["real-after-escaped", "real-after-wikilink"])
+    }
 }

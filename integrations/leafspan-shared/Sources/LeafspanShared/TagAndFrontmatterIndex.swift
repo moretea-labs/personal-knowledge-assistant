@@ -479,70 +479,45 @@ public enum LeafspanTagAndFrontmatterParser {
         return tags
     }
 
-    /// Removes inline code spans (`...`), Markdown link destinations `](...)`, and autolinks `<http...>`.
+    /// Removes inline code spans (`...`), WikiLinks (`[[...]]`), Markdown link destinations `](...)`, and autolinks `<http...>`.
     private static func stripInlineCodeAndLinkTargets(from line: String) -> String {
         let chars = Array(line)
         var out: [Character] = []
         out.reserveCapacity(chars.count)
         var i = 0
         while i < chars.count {
-            // Inline code span.
-            if chars[i] == "`" {
-                var tickCount = 0
-                while i + tickCount < chars.count && chars[i + tickCount] == "`" {
-                    tickCount += 1
-                }
-                var search = i + tickCount
-                var closedAt: Int?
-                while search < chars.count {
-                    if chars[search] == "`" {
-                        var endTicks = 0
-                        while search + endTicks < chars.count && chars[search + endTicks] == "`" {
-                            endTicks += 1
-                        }
-                        if endTicks == tickCount {
-                            closedAt = search + endTicks
-                            break
-                        }
-                        search += endTicks
-                    } else {
-                        search += 1
-                    }
-                }
-                if let end = closedAt {
-                    out.append(" ")
-                    i = end
-                    continue
-                }
+            if chars[i] == "\\", i + 1 < chars.count {
+                out.append(chars[i])
+                out.append(chars[i + 1])
+                i += 2
+                continue
             }
 
-            // Markdown link target `](...)`.
-            if chars[i] == "]" && i + 1 < chars.count && chars[i + 1] == "(" {
-                var depth = 1
-                var j = i + 2
-                while j < chars.count && depth > 0 {
-                    if chars[j] == "\\", j + 1 < chars.count {
-                        j += 2
-                        continue
-                    }
-                    if chars[j] == "(" { depth += 1 }
-                    else if chars[j] == ")" { depth -= 1 }
-                    j += 1
-                }
-                if depth == 0 {
-                    out.append("]")
-                    out.append(" ")
-                    i = j
-                    continue
-                }
+            if chars[i] == "`", let end = skipInlineCodeSpan(in: chars, from: i) {
+                out.append("`")
+                i = end
+                continue
             }
 
-            // Autolink `<https://...>` or `<http://...>`.
+            if chars[i] == "[", i + 1 < chars.count, chars[i + 1] == "[",
+               let end = skipWikiLink(in: chars, from: i) {
+                out.append("]")
+                i = end
+                continue
+            }
+
+            if chars[i] == "]" && i + 1 < chars.count && chars[i + 1] == "(",
+               let end = skipMarkdownLinkTarget(in: chars, from: i) {
+                out.append("]")
+                i = end
+                continue
+            }
+
             if chars[i] == "<",
                hasCaseInsensitiveASCIIPrefix(chars, at: i + 1, prefix: "http://")
                 || hasCaseInsensitiveASCIIPrefix(chars, at: i + 1, prefix: "https://"),
                let closeOffset = chars[(i + 1)...].firstIndex(of: ">") {
-                out.append(" ")
+                out.append(">")
                 i = closeOffset + 1
                 continue
             }
@@ -551,6 +526,62 @@ public enum LeafspanTagAndFrontmatterParser {
             i += 1
         }
         return String(out)
+    }
+
+    private static func skipInlineCodeSpan(in chars: [Character], from start: Int) -> Int? {
+        var tickCount = 0
+        while start + tickCount < chars.count && chars[start + tickCount] == "`" {
+            tickCount += 1
+        }
+        var search = start + tickCount
+        while search < chars.count {
+            if chars[search] == "`" {
+                var endTicks = 0
+                while search + endTicks < chars.count && chars[search + endTicks] == "`" {
+                    endTicks += 1
+                }
+                if endTicks == tickCount {
+                    return search + endTicks
+                }
+                search += endTicks
+            } else {
+                search += 1
+            }
+        }
+        return nil
+    }
+
+    private static func skipWikiLink(in chars: [Character], from start: Int) -> Int? {
+        var j = start + 2
+        while j < chars.count {
+            if chars[j] == "\\", j + 1 < chars.count {
+                j += 2
+                continue
+            }
+            if chars[j] == "[" && j + 1 < chars.count && chars[j + 1] == "[" {
+                return nil
+            }
+            if chars[j] == "]" && j + 1 < chars.count && chars[j + 1] == "]" {
+                return j + 2
+            }
+            j += 1
+        }
+        return nil
+    }
+
+    private static func skipMarkdownLinkTarget(in chars: [Character], from start: Int) -> Int? {
+        var depth = 1
+        var j = start + 2
+        while j < chars.count && depth > 0 {
+            if chars[j] == "\\", j + 1 < chars.count {
+                j += 2
+                continue
+            }
+            if chars[j] == "(" { depth += 1 }
+            else if chars[j] == ")" { depth -= 1 }
+            j += 1
+        }
+        return depth == 0 ? j : nil
     }
 
     private static func hasCaseInsensitiveASCIIPrefix(

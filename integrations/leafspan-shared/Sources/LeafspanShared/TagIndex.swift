@@ -19,15 +19,22 @@ public struct LeafspanTagIndex: Equatable, Sendable {
         self.frontmatterKeys = frontmatterKeys
     }
 
-    /// Builds a derived index from local Markdown files inside `root`, honoring symlink containment and dataless checks.
+    /// Builds a derived index from local Markdown files inside `root`, honoring ignore rules,
+    /// symlink containment, evicted cloud placeholder guards, and strict UTF-8/UTF-16 decoding.
     public static func build(
         from documents: [LeafspanDocument],
         root: URL,
         maxFiles: Int = 2000,
         maxBytesPerFile: Int = 512 * 1024
     ) -> LeafspanTagIndex {
-        let rootPath = root.standardizedFileURL.path
-        let canonicalRootPath = root.resolvingSymlinksInPath().standardizedFileURL.path
+        let standardizedRoot = root.standardizedFileURL
+        let canonicalRoot = standardizedRoot.resolvingSymlinksInPath().standardizedFileURL
+        let rootPath = standardizedRoot.path
+        let canonicalRootPath = canonicalRoot.path
+        let rootPrefix = normalizedFolderPrefix(rootPath)
+        let canonicalPrefix = normalizedFolderPrefix(canonicalRootPath)
+        let fm = FileManager.default
+        let ignoreRules = LeafspanIgnoreRules.load(fromWorkspaceRoot: canonicalRoot, fileManager: fm)
 
         var contentsByPath: [String: String] = [:]
         var inspected = 0
@@ -35,29 +42,33 @@ public struct LeafspanTagIndex: Equatable, Sendable {
         func walk(_ list: [LeafspanDocument]) {
             for doc in list {
                 guard inspected < maxFiles else { return }
+                let standardized = doc.url.standardizedFileURL
+                let relPath = relativePath(
+                    for: standardized,
+                    rootPrefix: rootPrefix,
+                    canonicalPrefix: canonicalPrefix
+                )
                 if doc.kind == .folder {
+                    if let relPath, ignoreRules.isIgnored(relativePath: relPath, isDirectory: true) {
+                        continue
+                    }
                     walk(doc.children)
                     continue
                 }
                 guard doc.kind == .markdown else { continue }
-                let standardized = doc.url.standardizedFileURL
-                guard let stamp = LeafspanSearchFileAccess.fileStampIfContained(
+                if let relPath, ignoreRules.isIgnored(relativePath: relPath, isDirectory: false) {
+                    continue
+                }
+                guard let text = readContainedMarkdownIfIndexable(
                     standardized,
-                    inRootPath: rootPath,
-                    canonicalRootPath: canonicalRootPath
+                    rootPath: rootPath,
+                    canonicalRootPath: canonicalRootPath,
+                    maxBytesPerFile: maxBytesPerFile,
+                    fileManager: fm
                 ) else {
                     continue
                 }
-                guard stamp.size > 0,
-                      stamp.size <= Int64(maxBytesPerFile),
-                      !LeafspanSearchFileAccess.isDataless(standardized) else {
-                    continue
-                }
                 inspected += 1
-                guard let data = try? Data(contentsOf: standardized, options: [.mappedIfSafe]),
-                      let text = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .utf16) else {
-                    continue
-                }
                 contentsByPath[standardized.path] = text
             }
         }
@@ -68,8 +79,8 @@ public struct LeafspanTagIndex: Equatable, Sendable {
 
     /// Builds a derived index by enumerating local Markdown files directly under `root`.
     /// Skips hidden files/folders, `.leafspanignore` rules, and package bundles
-    /// (`.leafnote`, `.mindnode`, `.app`, `.git`) while enforcing symlink containment
-    /// and dataless-file safety.
+    /// (`.leafnote`, `.mindnode`, `.app`, `.git`) while enforcing symlink containment,
+    /// evicted placeholder safety, and strict UTF-8/UTF-16 decoding.
     public static func build(
         root: URL,
         maxFiles: Int = 2000,
@@ -84,7 +95,8 @@ public struct LeafspanTagIndex: Equatable, Sendable {
         let ignoreRules = LeafspanIgnoreRules.load(fromWorkspaceRoot: canonicalRoot, fileManager: fm)
         let rootIsSymlink = (try? standardizedRoot.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) == true
         let enumRoot = rootIsSymlink ? canonicalRoot : standardizedRoot
-        let enumPrefix = enumRoot.path == "/" ? "/" : (enumRoot.path.hasSuffix("/") ? enumRoot.path : enumRoot.path + "/")
+        let enumPrefix = normalizedFolderPrefix(enumRoot.path)
+        let canonicalPrefix = normalizedFolderPrefix(canonicalRootPath)
 
         guard let enumerator = fm.enumerator(
             at: enumRoot,
@@ -106,9 +118,11 @@ public struct LeafspanTagIndex: Equatable, Sendable {
                 continue
             }
             let standardized = url.standardizedFileURL
-            let relPath = standardized.path.hasPrefix(enumPrefix)
-                ? String(standardized.path.dropFirst(enumPrefix.count))
-                : standardized.lastPathComponent
+            let relPath = relativePath(
+                for: standardized,
+                rootPrefix: enumPrefix,
+                canonicalPrefix: canonicalPrefix
+            ) ?? standardized.lastPathComponent
             if ignoreRules.isIgnored(relativePath: relPath, isDirectory: isDir) {
                 if isDir { enumerator.skipDescendants() }
                 continue
@@ -121,27 +135,63 @@ public struct LeafspanTagIndex: Equatable, Sendable {
                 continue
             }
             guard ext == "md" || ext == "markdown" else { continue }
-            guard let stamp = LeafspanSearchFileAccess.fileStampIfContained(
+            guard let text = readContainedMarkdownIfIndexable(
                 standardized,
-                inRootPath: rootPath,
-                canonicalRootPath: canonicalRootPath
+                rootPath: rootPath,
+                canonicalRootPath: canonicalRootPath,
+                maxBytesPerFile: maxBytesPerFile,
+                fileManager: fm
             ) else {
                 continue
             }
-            guard stamp.size > 0,
-                  stamp.size <= Int64(maxBytesPerFile),
-                  !LeafspanSearchFileAccess.isDataless(standardized) else {
-                continue
-            }
             inspected += 1
-            guard let data = try? Data(contentsOf: standardized, options: [.mappedIfSafe]),
-                  let text = String(data: data, encoding: .utf8) ?? String(data: data, encoding: .utf16) else {
-                continue
-            }
             contentsByPath[standardized.path] = text
         }
 
         return build(fromContentsByPath: contentsByPath)
+    }
+
+    private static func normalizedFolderPrefix(_ path: String) -> String {
+        if path == "/" { return "/" }
+        return path.hasSuffix("/") ? path : path + "/"
+    }
+
+    private static func relativePath(
+        for standardizedURL: URL,
+        rootPrefix: String,
+        canonicalPrefix: String
+    ) -> String? {
+        let path = standardizedURL.path
+        if path.hasPrefix(rootPrefix) {
+            return String(path.dropFirst(rootPrefix.count))
+        }
+        if canonicalPrefix != rootPrefix, path.hasPrefix(canonicalPrefix) {
+            return String(path.dropFirst(canonicalPrefix.count))
+        }
+        return nil
+    }
+
+    private static func readContainedMarkdownIfIndexable(
+        _ standardizedURL: URL,
+        rootPath: String,
+        canonicalRootPath: String,
+        maxBytesPerFile: Int,
+        fileManager: FileManager
+    ) -> String? {
+        guard let stamp = LeafspanSearchFileAccess.fileStampIfContained(
+            standardizedURL,
+            inRootPath: rootPath,
+            canonicalRootPath: canonicalRootPath
+        ) else {
+            return nil
+        }
+        guard stamp.size > 0,
+              stamp.size <= Int64(maxBytesPerFile),
+              !LeafspanSearchFileAccess.isDataless(standardizedURL),
+              !LeafspanCloudFileInspector.hasEvictedPlaceholder(at: standardizedURL, fileManager: fileManager) else {
+            return nil
+        }
+        return LeafspanSearchFileAccess.readLocalMarkdown(standardizedURL, maxBytes: maxBytesPerFile)?.text
     }
 
     /// Pure in-memory builder from `[path: markdownContent]`.
