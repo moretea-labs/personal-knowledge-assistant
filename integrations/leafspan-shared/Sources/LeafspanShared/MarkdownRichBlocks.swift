@@ -133,7 +133,7 @@ enum LeafspanMarkdownCursorContext {
 
         var cursor = 0
         if let frontmatterEnd = frontmatterEndUTF16(in: ns) {
-            if caretUTF16Offset <= frontmatterEnd {
+            if currentLineStartUTF16 < frontmatterEnd {
                 return true
             }
             cursor = frontmatterEnd
@@ -156,6 +156,44 @@ enum LeafspanMarkdownCursorContext {
         }
 
         return activeFence != nil
+    }
+
+    /// Returns the UTF-16 start offset of every line up to `endOffset` that lies
+    /// inside YAML frontmatter or a CommonMark fenced code block (including fence delimiters).
+    static func protectedLineStartsUTF16(
+        in ns: NSString,
+        upToUTF16 endOffset: Int
+    ) -> Set<Int> {
+        let clampedEnd = min(max(0, endOffset), ns.length)
+        guard clampedEnd > 0 else { return [] }
+
+        var protectedStarts: Set<Int> = []
+        let frontmatterEnd = frontmatterEndUTF16(in: ns) ?? 0
+        var cursor = 0
+        var activeFence: LeafspanPreviewCodeFence?
+
+        while cursor < clampedEnd && cursor < ns.length {
+            let lineRange = ns.lineRange(for: NSRange(location: cursor, length: 0))
+            if lineRange.location < frontmatterEnd {
+                protectedStarts.insert(lineRange.location)
+            } else {
+                let line = strippedTrailingNewlines(ns.substring(with: lineRange))
+                if let current = activeFence {
+                    protectedStarts.insert(lineRange.location)
+                    if current.isClosed(by: line) {
+                        activeFence = nil
+                    }
+                } else if let opening = LeafspanPreviewCodeFence.parse(line) {
+                    protectedStarts.insert(lineRange.location)
+                    activeFence = opening
+                }
+            }
+            let next = NSMaxRange(lineRange)
+            if next <= cursor { break }
+            cursor = next
+        }
+
+        return protectedStarts
     }
 
     private static func frontmatterEndUTF16(in ns: NSString) -> Int? {

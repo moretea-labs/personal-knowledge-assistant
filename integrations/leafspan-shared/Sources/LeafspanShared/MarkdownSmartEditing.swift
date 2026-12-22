@@ -14,19 +14,31 @@ public enum MarkdownSmartEditing {
         let lineContent = strippingTrailingLineEnding(rawLine)
         let contentEnd = lineRange.location + (lineContent as NSString).length
         let offsetInLine = location - lineRange.location
+        let linePrefix = ns.substring(with: NSRange(location: lineRange.location, length: offsetInLine))
 
-        guard let marker = parseContinuableLine(lineContent) else { return nil }
+        guard !LeafspanMarkdownCursorContext.isCaretInFrontmatterOrCodeFence(
+            in: ns,
+            caretUTF16Offset: location,
+            currentLineStartUTF16: lineRange.location,
+            currentLinePrefix: linePrefix
+        ) else {
+            return nil
+        }
+
+        let (_, cleanLine, bomUTF16Length) = splittingLeadingBOM(from: lineContent, lineLocation: lineRange.location)
+        guard let marker = parseContinuableLine(cleanLine) else { return nil }
         // Only intervene when caret is at or past the end of the marker prefix.
-        guard offsetInLine >= marker.prefixUTF16Length else { return nil }
+        guard offsetInLine >= bomUTF16Length + marker.prefixUTF16Length else { return nil }
 
         // Pressing Return on an empty list/quote item exits the list cleanly.
-        let bodyAfterPrefix = (lineContent as NSString).substring(from: marker.prefixUTF16Length)
+        let bodyAfterPrefix = (cleanLine as NSString).substring(from: marker.prefixUTF16Length)
         if bodyAfterPrefix.trimmingCharacters(in: .whitespaces).isEmpty && location == contentEnd {
-            let replaceRange = NSRange(location: lineRange.location, length: (lineContent as NSString).length)
+            let replaceStart = lineRange.location + bomUTF16Length
+            let replaceRange = NSRange(location: replaceStart, length: (cleanLine as NSString).length)
             let updated = ns.replacingCharacters(in: replaceRange, with: "")
             return MarkdownEditResult(
                 text: updated,
-                selection: NSRange(location: lineRange.location, length: 0)
+                selection: NSRange(location: replaceStart, length: 0)
             )
         }
 
@@ -70,11 +82,24 @@ public enum MarkdownSmartEditing {
         let contentEnd = lineRange.location + (lineContent as NSString).length
         guard location == contentEnd else { return nil }
 
-        guard let marker = parseContinuableLine(lineContent) else { return nil }
-        let bodyAfterPrefix = (lineContent as NSString).substring(from: marker.prefixUTF16Length)
+        let linePrefix = lineContent
+        guard !LeafspanMarkdownCursorContext.isCaretInFrontmatterOrCodeFence(
+            in: ns,
+            caretUTF16Offset: location,
+            currentLineStartUTF16: lineRange.location,
+            currentLinePrefix: linePrefix
+        ) else {
+            return nil
+        }
+
+        let (_, cleanLine, bomUTF16Length) = splittingLeadingBOM(from: lineContent, lineLocation: lineRange.location)
+        guard let marker = parseContinuableLine(cleanLine) else { return nil }
+        let bodyAfterPrefix = (cleanLine as NSString).substring(from: marker.prefixUTF16Length)
         guard bodyAfterPrefix.trimmingCharacters(in: .whitespaces).isEmpty else { return nil }
 
-        let indent = leadingWhitespace(of: lineContent)
+        let indent = leadingWhitespace(of: cleanLine)
+        let replaceStart = lineRange.location + bomUTF16Length
+        let replaceRange = NSRange(location: replaceStart, length: (cleanLine as NSString).length)
         if !indent.isEmpty {
             let reducedIndent: String
             if indent.hasSuffix("\t") {
@@ -84,21 +109,19 @@ public enum MarkdownSmartEditing {
             } else {
                 reducedIndent = String(indent.dropLast())
             }
-            let rest = String(lineContent.dropFirst(indent.count))
+            let rest = String(cleanLine.dropFirst(indent.count))
             let newLine = reducedIndent + rest
-            let replaceRange = NSRange(location: lineRange.location, length: (lineContent as NSString).length)
             let updated = ns.replacingCharacters(in: replaceRange, with: newLine)
             return MarkdownEditResult(
                 text: updated,
-                selection: NSRange(location: lineRange.location + (newLine as NSString).length, length: 0)
+                selection: NSRange(location: replaceStart + (newLine as NSString).length, length: 0)
             )
         }
 
-        let replaceRange = NSRange(location: lineRange.location, length: (lineContent as NSString).length)
         let updated = ns.replacingCharacters(in: replaceRange, with: "")
         return MarkdownEditResult(
             text: updated,
-            selection: NSRange(location: lineRange.location, length: 0)
+            selection: NSRange(location: replaceStart, length: 0)
         )
     }
 
@@ -116,22 +139,28 @@ public enum MarkdownSmartEditing {
         let safeRange = NSRange(location: safeLoc, length: safeLen)
         let blockRange = ns.lineRange(for: safeRange)
         let block = ns.substring(with: blockRange)
+        let protectedStarts = LeafspanMarkdownCursorContext.protectedLineStartsUTF16(
+            in: ns,
+            upToUTF16: NSMaxRange(blockRange)
+        )
 
-        var lines: [String] = []
-        var endings: [String] = []
+        var lines: [(location: Int, bom: String, content: String, ending: String, isProtected: Bool)] = []
         var cursor = 0
         let blockNS = block as NSString
         while cursor < blockNS.length {
             let lr = blockNS.lineRange(for: NSRange(location: cursor, length: 0))
             let raw = blockNS.substring(with: lr)
             let ending = detectedLineEnding(in: raw) ?? ""
-            lines.append(strippingTrailingLineEnding(raw))
-            endings.append(ending)
+            let globalLocation = blockRange.location + lr.location
+            let isProtected = protectedStarts.contains(globalLocation)
+            let lineContent = strippingTrailingLineEnding(raw)
+            let (bom, cleanLine, _) = splittingLeadingBOM(from: lineContent, lineLocation: globalLocation)
+            lines.append((globalLocation, bom, cleanLine, ending, isProtected))
             cursor = NSMaxRange(lr)
         }
         if lines.isEmpty { return nil }
 
-        let hasAnyListLine = lines.contains { parseListIndentCandidate($0) }
+        let hasAnyListLine = lines.contains { !$0.isProtected && parseListIndentCandidate($0.content) }
         guard hasAnyListLine else { return nil }
 
         var changed = false
@@ -140,30 +169,31 @@ public enum MarkdownSmartEditing {
         var rebuilt = ""
 
         for idx in lines.indices {
-            let line = lines[idx]
-            let ending = endings[idx]
+            let entry = lines[idx]
             let newLine: String
-            if outdent {
-                if line.hasPrefix("\t") {
-                    newLine = String(line.dropFirst())
+            if entry.isProtected {
+                newLine = entry.content
+            } else if outdent {
+                if entry.content.hasPrefix("\t") {
+                    newLine = String(entry.content.dropFirst())
                     changed = true
-                } else if line.hasPrefix(indentUnit) {
-                    newLine = String(line.dropFirst(indentUnit.count))
+                } else if entry.content.hasPrefix(indentUnit) {
+                    newLine = String(entry.content.dropFirst(indentUnit.count))
                     changed = true
-                } else if line.hasPrefix(" ") {
-                    newLine = String(line.dropFirst())
+                } else if entry.content.hasPrefix(" ") {
+                    newLine = String(entry.content.dropFirst())
                     changed = true
                 } else {
-                    newLine = line
+                    newLine = entry.content
                 }
             } else {
-                newLine = indentUnit + line
+                newLine = indentUnit + entry.content
                 changed = true
             }
-            let delta = (newLine as NSString).length - (line as NSString).length
+            let delta = (newLine as NSString).length - (entry.content as NSString).length
             if idx == 0 { firstDelta = delta }
             totalDelta += delta
-            rebuilt += newLine + ending
+            rebuilt += entry.bom + newLine + entry.ending
         }
 
         guard changed else { return nil }
@@ -190,6 +220,10 @@ public enum MarkdownSmartEditing {
         let blockRange = ns.lineRange(for: safeRange)
         let block = ns.substring(with: blockRange)
         let blockNS = block as NSString
+        let protectedStarts = LeafspanMarkdownCursorContext.protectedLineStartsUTF16(
+            in: ns,
+            upToUTF16: NSMaxRange(blockRange)
+        )
 
         var cursor = 0
         var rebuilt = ""
@@ -200,12 +234,17 @@ public enum MarkdownSmartEditing {
             let raw = blockNS.substring(with: lr)
             let ending = detectedLineEnding(in: raw) ?? ""
             let line = strippingTrailingLineEnding(raw)
-            if let toggled = togglingTaskMarker(in: line) {
-                rebuilt += toggled + ending
-                changed = true
-            } else {
-                rebuilt += line + ending
+            let globalLocation = blockRange.location + lr.location
+            if !protectedStarts.contains(globalLocation) {
+                let (bom, cleanLine, _) = splittingLeadingBOM(from: line, lineLocation: globalLocation)
+                if let toggled = togglingTaskMarker(in: cleanLine) {
+                    rebuilt += bom + toggled + ending
+                    changed = true
+                    cursor = NSMaxRange(lr)
+                    continue
+                }
             }
+            rebuilt += line + ending
             cursor = NSMaxRange(lr)
         }
 
@@ -227,8 +266,20 @@ public enum MarkdownSmartEditing {
             let selected = ns.substring(with: safeRange)
             let trimmedURL = value.trimmingCharacters(in: .whitespacesAndNewlines)
             if isWrappableWebURL(trimmedURL), isWrappableLinkLabel(selected) {
-                let replacement = "[\(selected)](\(trimmedURL))"
-                return MarkdownEditing.insert(replacement, into: text, selection: safeRange)
+                let lineRange = ns.lineRange(for: NSRange(location: safeRange.location, length: 0))
+                let linePrefix = ns.substring(
+                    with: NSRange(location: lineRange.location, length: safeRange.location - lineRange.location)
+                )
+                let isProtected = LeafspanMarkdownCursorContext.isCaretInFrontmatterOrCodeFence(
+                    in: ns,
+                    caretUTF16Offset: safeRange.location,
+                    currentLineStartUTF16: lineRange.location,
+                    currentLinePrefix: linePrefix
+                ) || LeafspanMarkdownCursorContext.isInsideInlineCodeSpan(in: linePrefix)
+                if !isProtected {
+                    let replacement = "[\(selected)](\(trimmedURL))"
+                    return MarkdownEditing.insert(replacement, into: text, selection: safeRange)
+                }
             }
         }
         return MarkdownEditing.insert(value, into: text, selection: safeRange)
@@ -453,12 +504,23 @@ public enum MarkdownSmartEditing {
         return result
     }
 
+    private static func splittingLeadingBOM(
+        from line: String,
+        lineLocation: Int
+    ) -> (bom: String, content: String, bomUTF16Length: Int) {
+        if lineLocation == 0, line.hasPrefix("\u{FEFF}") {
+            return ("\u{FEFF}", String(line.dropFirst()), 1)
+        }
+        return ("", line, 0)
+    }
+
     private static func detectedLineEnding(in string: String) -> String? {
         if string.hasSuffix("\r\n") { return "\r\n" }
         if string.hasSuffix("\n") { return "\n" }
         if string.hasSuffix("\r") { return "\r" }
         if string.contains("\r\n") { return "\r\n" }
         if string.contains("\n") { return "\n" }
+        if string.contains("\r") { return "\r" }
         return nil
     }
 

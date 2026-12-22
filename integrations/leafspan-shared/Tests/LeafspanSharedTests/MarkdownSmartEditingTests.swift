@@ -225,4 +225,154 @@ struct MarkdownSmartEditingTests {
         #expect(sections[1].heading == "Next")
         #expect(sections.map(\.markdown).joined(separator: "\n") == source)
     }
+
+    @Test("Suppresses smart continuation, backspace, indentation, and task toggles inside YAML frontmatter and fenced code blocks")
+    func isolatesFrontmatterAndFencedCodeBlocks() {
+        let doc = """
+        ---
+        tags:
+          - journal
+        notes:
+          - [ ] literal frontmatter task
+        ---
+        - [ ] First body task
+        ```yaml
+        items:
+          - flag
+        - [ ] code task
+        1. step one
+        2. step two
+        > quoted in code
+        ```
+        ~~~markdown
+        - [ ] tilde code task
+        ~~~
+        - [ ] Second body task
+        """
+        let ns = doc as NSString
+
+        let fmListEnd = NSMaxRange(ns.range(of: "- journal"))
+        #expect(MarkdownSmartEditing.continueLineOnReturn(in: doc, selection: NSRange(location: fmListEnd, length: 0)) == nil)
+        #expect(MarkdownSmartEditing.indentListLines(in: doc, selection: NSRange(location: fmListEnd, length: 0), outdent: false) == nil)
+
+        let fmTaskLoc = ns.range(of: "- [ ] literal frontmatter task").location
+        #expect(MarkdownSmartEditing.toggleTaskCompletion(in: doc, selection: NSRange(location: fmTaskLoc, length: 0)) == nil)
+
+        let codeListEnd = NSMaxRange(ns.range(of: "- flag"))
+        #expect(MarkdownSmartEditing.continueLineOnReturn(in: doc, selection: NSRange(location: codeListEnd, length: 0)) == nil)
+        #expect(MarkdownSmartEditing.indentListLines(in: doc, selection: NSRange(location: codeListEnd, length: 0), outdent: false) == nil)
+
+        let codeOrderedEnd = NSMaxRange(ns.range(of: "1. step one"))
+        #expect(MarkdownSmartEditing.continueLineOnReturn(in: doc, selection: NSRange(location: codeOrderedEnd, length: 0)) == nil)
+
+        let codeQuoteEnd = NSMaxRange(ns.range(of: "> quoted in code"))
+        #expect(MarkdownSmartEditing.continueLineOnReturn(in: doc, selection: NSRange(location: codeQuoteEnd, length: 0)) == nil)
+
+        let codeTaskRange = ns.range(of: "- [ ] code task")
+        #expect(MarkdownSmartEditing.toggleTaskCompletion(in: doc, selection: codeTaskRange) == nil)
+
+        let tildeTaskRange = ns.range(of: "- [ ] tilde code task")
+        #expect(MarkdownSmartEditing.toggleTaskCompletion(in: doc, selection: tildeTaskRange) == nil)
+
+        // Caret at column 0 of the very first line after closing `---\n` must still toggle.
+        let firstBodyStart = ns.range(of: "- [ ] First body task").location
+        let firstBodyToggled = MarkdownSmartEditing.toggleTaskCompletion(
+            in: doc,
+            selection: NSRange(location: firstBodyStart, length: 0)
+        )
+        #expect(firstBodyToggled?.text.contains("- [x] First body task") == true)
+
+        // Multi-line selection spanning frontmatter, code fences, and body tasks toggles only body tasks.
+        let allToggled = MarkdownSmartEditing.toggleTaskCompletion(
+            in: doc,
+            selection: NSRange(location: 0, length: ns.length)
+        )
+        #expect(allToggled != nil)
+        let toggledText = allToggled?.text ?? ""
+        #expect(toggledText.contains("  - [ ] literal frontmatter task"))
+        #expect(toggledText.contains("- [ ] code task"))
+        #expect(toggledText.contains("- [ ] tilde code task"))
+        #expect(toggledText.contains("- [x] First body task"))
+        #expect(toggledText.contains("- [x] Second body task"))
+
+        // Empty list prefix inside code fence must not be wiped by smart backspace.
+        let emptyInFence = "```bash\n- \n```"
+        let emptyFenceEnd = NSMaxRange((emptyInFence as NSString).range(of: "- "))
+        #expect(MarkdownSmartEditing.handleBackspaceAtEmptyPrefix(in: emptyInFence, selection: NSRange(location: emptyFenceEnd, length: 0)) == nil)
+    }
+
+    @Test("Smart paste does not wrap selections inside frontmatter, fenced code, or inline code spans")
+    func smartPasteIsolatesCodeAndFrontmatter() {
+        let doc = "---\ntitle: Leafspan\n---\nUse `Leafspan` or Leafspan today\n```swift\nlet Leafspan = 1\n```"
+        let ns = doc as NSString
+
+        let fmRange = ns.range(of: "Leafspan", options: [], range: NSRange(location: 0, length: 22))
+        let fmPaste = MarkdownSmartEditing.smartPaste("https://leafspan.app", into: doc, selection: fmRange)
+        #expect(fmPaste.text.contains("title: https://leafspan.app"))
+
+        let inlineRange = ns.range(of: "`Leafspan`")
+        let insideInline = NSRange(location: inlineRange.location + 1, length: 8)
+        let inlinePaste = MarkdownSmartEditing.smartPaste("https://leafspan.app", into: doc, selection: insideInline)
+        #expect(inlinePaste.text.contains("Use `https://leafspan.app`"))
+
+        let proseRange = ns.range(of: "or Leafspan today")
+        let proseWord = NSRange(location: proseRange.location + 3, length: 8)
+        let prosePaste = MarkdownSmartEditing.smartPaste("https://leafspan.app", into: doc, selection: proseWord)
+        #expect(prosePaste.text.contains("or [Leafspan](https://leafspan.app) today"))
+
+        let fenceRange = ns.range(of: "let Leafspan = 1")
+        let fenceWord = NSRange(location: fenceRange.location + 4, length: 8)
+        let fencePaste = MarkdownSmartEditing.smartPaste("https://leafspan.app", into: doc, selection: fenceWord)
+        #expect(fencePaste.text.contains("let https://leafspan.app = 1"))
+    }
+
+    @Test("Preserves UTF-8 BOM on line 0 across Return continuation, Backspace, Tab indent, task toggle, and CR line endings")
+    func handlesLeadingBOMAndCREndings() {
+        let bomOrdered = "\u{FEFF}1. First\r2. Second"
+        let contOrdered = MarkdownSmartEditing.continueLineOnReturn(
+            in: bomOrdered,
+            selection: NSRange(location: "\u{FEFF}1. First".utf16.count, length: 0)
+        )
+        #expect(contOrdered?.text == "\u{FEFF}1. First\r2. \r3. Second")
+
+        let bomEmptyExit = MarkdownSmartEditing.continueLineOnReturn(
+            in: "\u{FEFF}- [ ] ",
+            selection: NSRange(location: 7, length: 0)
+        )
+        #expect(bomEmptyExit?.text == "\u{FEFF}")
+        #expect(bomEmptyExit?.selection == NSRange(location: 1, length: 0))
+
+        let bomBackspace = MarkdownSmartEditing.handleBackspaceAtEmptyPrefix(
+            in: "\u{FEFF}- ",
+            selection: NSRange(location: 3, length: 0)
+        )
+        #expect(bomBackspace?.text == "\u{FEFF}")
+        #expect(bomBackspace?.selection == NSRange(location: 1, length: 0))
+
+        let bomNestedBackspace = MarkdownSmartEditing.handleBackspaceAtEmptyPrefix(
+            in: "\u{FEFF}  - ",
+            selection: NSRange(location: 5, length: 0)
+        )
+        #expect(bomNestedBackspace?.text == "\u{FEFF}- ")
+        #expect(bomNestedBackspace?.selection == NSRange(location: 3, length: 0))
+
+        let bomTask = MarkdownSmartEditing.toggleTaskCompletion(
+            in: "\u{FEFF}- [ ] Task",
+            selection: NSRange(location: 1, length: 0)
+        )
+        #expect(bomTask?.text == "\u{FEFF}- [x] Task")
+
+        let bomIndent = MarkdownSmartEditing.indentListLines(
+            in: "\u{FEFF}- Item",
+            selection: NSRange(location: 3, length: 0),
+            outdent: false
+        )
+        #expect(bomIndent?.text == "\u{FEFF}  - Item")
+        let bomOutdent = MarkdownSmartEditing.indentListLines(
+            in: "\u{FEFF}  - Item",
+            selection: NSRange(location: 5, length: 0),
+            outdent: true
+        )
+        #expect(bomOutdent?.text == "\u{FEFF}- Item")
+    }
 }
