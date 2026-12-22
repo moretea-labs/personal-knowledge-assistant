@@ -43,4 +43,33 @@ final class PDFSearchNavigatorTests: XCTestCase {
         XCTAssertEqual(hits[0].title, "Leafspan-Sample")
         XCTAssertEqual(LeafspanPDFSearchNavigator.extractPageNumber(fromSnippet: hits[0].snippet ?? ""), 1)
     }
+
+    func testPageMatchNormalizesIDAndSearchWorkspaceRespectsBoundsAndExclusions() throws {
+        let clamped = LeafspanPDFPageMatch(page: 0, snippet: "sample", matchCount: 0)
+        XCTAssertEqual(clamped.page, 1)
+        XCTAssertEqual(clamped.id, "p-1")
+        XCTAssertEqual(clamped.matchCount, 1)
+
+        XCTAssertEqual(LeafspanPDFSearchNavigator.extractPageNumber(fromSnippet: "  [page   12]\r\n"), 12)
+        XCTAssertEqual(LeafspanPDFSearchNavigator.extractPageNumber(fromSnippet: "file.pdf#PAGE=5"), 5)
+        XCTAssertEqual(LeafspanPDFSearchNavigator.extractPageNumber(fromSnippet: "p.4"), 4)
+        XCTAssertNil(LeafspanPDFSearchNavigator.extractPageNumber(fromSnippet: "   \n\t  "))
+
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("leafspan-pdf-bounds-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let pdfData = try LeafspanStarterGuideKit.generateSamplePDFData(isChinese: false)
+        let pdfURL = root.appendingPathComponent("Bounded-Sample.pdf")
+        try pdfData.write(to: pdfURL)
+
+        XCTAssertNil(LeafspanPDFSearchNavigator.findFirstMatchingPage(for: "local-first", in: pdfURL, maxFileSizeBytes: 0))
+        XCTAssertNil(LeafspanPDFSearchNavigator.findFirstMatchingPage(for: "local-first", in: pdfURL, maxPages: 0))
+
+        let entry = LeafspanSearchEntry(item: LeafspanSearchDocument(url: pdfURL, name: "Bounded-Sample", isMarkdown: false), insertionOrder: 0)
+        XCTAssertTrue(LeafspanPDFSearchNavigator.searchWorkspacePDFs(entries: [entry], root: root, query: "local-first", maxFileSizeBytes: 0).isEmpty)
+        XCTAssertTrue(LeafspanPDFSearchNavigator.searchWorkspacePDFs(entries: [entry], root: root, query: "local-first", maxPagesPerPDF: 0).isEmpty)
+        XCTAssertTrue(LeafspanPDFSearchNavigator.searchWorkspacePDFs(entries: [entry], root: root, query: "local-first", excludingURIs: [pdfURL.standardizedFileURL.path]).isEmpty)
+    }
 }
