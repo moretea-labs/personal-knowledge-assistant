@@ -116,7 +116,7 @@ internal enum LeafspanMindMapImportSupport {
     }
 
     static func splitLinesNormalized(_ text: String) -> [String] {
-        LeafspanLineEnding.normalizeToLF(text).components(separatedBy: "\n")
+        LeafspanPreviewCodeFence.splitLinesNormalized(text)
     }
 
     static func flattenOneLine(_ text: String) -> String {

@@ -39,10 +39,7 @@ public struct LeafspanPreviewCodeFence: Sendable {
 
     public static func splitLinesNormalized(_ text: String) -> [String] {
         if text.utf8.contains(0x0D) {
-            let normalized = text
-                .replacingOccurrences(of: "\r\n", with: "\n")
-                .replacingOccurrences(of: "\r", with: "\n")
-            return splitLFStrippingCR(normalized)
+            return splitLFStrippingCR(LeafspanLineEnding.normalizeToLF(text))
         }
         return splitLFStrippingCR(text)
     }
