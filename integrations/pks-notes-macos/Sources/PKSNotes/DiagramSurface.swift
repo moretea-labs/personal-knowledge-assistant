@@ -272,10 +272,9 @@ struct LeafspanDiagramExpandedView: View {
                             source: source,
                             theme: theme,
                             interactionMode: .interactive,
-                            viewportHeight: max(320, proxy.size.height - 40),
+                            viewportHeight: max(320, proxy.size.height),
                             controller: rendererController
                         )
-                        .padding(20)
                     }
                 }
                 .frame(width: proxy.size.width, height: proxy.size.height)

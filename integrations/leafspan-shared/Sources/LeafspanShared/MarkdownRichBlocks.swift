@@ -37,6 +37,16 @@ public struct LeafspanPreviewCodeFence: Sendable {
         }
     }
 
+    public static func splitLinesNormalized(_ text: String) -> [String] {
+        if text.utf8.contains(0x0D) {
+            let normalized = text
+                .replacingOccurrences(of: "\r\n", with: "\n")
+                .replacingOccurrences(of: "\r", with: "\n")
+            return splitLFStrippingCR(normalized)
+        }
+        return splitLFStrippingCR(text)
+    }
+
     public static func parse(_ line: String) -> LeafspanPreviewCodeFence? {
         var leadingSpaces = 0
         var idx = line.startIndex
@@ -233,12 +243,18 @@ enum LeafspanMarkdownCursorContext {
 
 public enum LeafspanMarkdownRichBlockParser {
     public static func segments(in markdown: String) -> [LeafspanMarkdownRenderSegment] {
-        let lines = LeafspanPreviewCodeFence.splitLFStrippingCR(markdown)
+        let lines = LeafspanPreviewCodeFence.splitLinesNormalized(markdown)
 
         var segments: [LeafspanMarkdownRenderSegment] = []
         var markdownBuffer: [String] = []
         var nextID = 0
         var index = 0
+
+        let bodyStartIndex = frontmatterBodyStartIndex(in: lines)
+        if bodyStartIndex > 0 {
+            markdownBuffer.append(contentsOf: lines[0..<bodyStartIndex])
+            index = bodyStartIndex
+        }
 
         func flushMarkdown() {
             guard !markdownBuffer.isEmpty else { return }
@@ -276,6 +292,20 @@ public enum LeafspanMarkdownRichBlockParser {
 
         flushMarkdown()
         return segments
+    }
+
+    private static func frontmatterBodyStartIndex(in lines: [String]) -> Int {
+        guard let first = lines.first else { return 0 }
+        let strippedFirst = first.hasPrefix("\u{FEFF}") ? String(first.dropFirst()) : first
+        guard strippedFirst.trimmingCharacters(in: .whitespaces) == "---" else { return 0 }
+        let limit = min(lines.count, 202)
+        for idx in 1..<limit {
+            let trimmed = lines[idx].trimmingCharacters(in: .whitespaces)
+            if trimmed == "---" || trimmed == "..." {
+                return idx + 1
+            }
+        }
+        return 0
     }
 
     private static func findClosingFenceIndex(

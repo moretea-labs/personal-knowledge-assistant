@@ -57,6 +57,19 @@ final class MarkdownRichBlockTests: XCTestCase {
             palette: palette
         )
         XCTAssertTrue(html.contains(displayStyle))
+        XCTAssertTrue(html.contains("width: max-content;"))
+        XCTAssertTrue(html.contains("justify-content: safe center;"))
+        XCTAssertTrue(html.contains("flex: 0 0 auto;"))
+
+        let interactiveHTML = LeafspanRichRenderHTML.document(
+            kind: .mermaid,
+            source: "sequenceDiagram\nA->>B: ping",
+            palette: palette,
+            interactionMode: .interactive
+        )
+        XCTAssertTrue(interactiveHTML.contains("width: max-content;"))
+        XCTAssertTrue(interactiveHTML.contains("justify-content: safe center;"))
+        XCTAssertTrue(interactiveHTML.contains("max-width: none;"))
 
         let svg = """
         <svg viewBox="0 0 240 120">

@@ -410,6 +410,21 @@ struct LiveMarkdownEngineTests {
         #expect(!html.contains("primaryColor: 'rgba("))
         #expect(html.contains("htmlLabels: true"))
         #expect(html.contains("orphan.remove()"))
+        #expect(html.contains("width: max-content;"))
+        #expect(html.contains("justify-content: safe center;"))
+        #expect(html.contains("flex: 0 0 auto;"))
+        #expect(html.contains("getBBox()"))
+
+        let interactiveHTML = LeafspanRichRenderHTML.document(
+            kind: .mermaid,
+            source: "sequenceDiagram\n  A->>B: ping",
+            palette: .light,
+            interactionMode: .interactive
+        )
+        #expect(interactiveHTML.contains("width: max-content;"))
+        #expect(interactiveHTML.contains("justify-content: safe center;"))
+        #expect(interactiveHTML.contains("max-width: none;"))
+        #expect(interactiveHTML.contains("useMaxWidth: false"))
     }
 
     @Test("GFM callout headers and footnote references/definitions parse cleanly")

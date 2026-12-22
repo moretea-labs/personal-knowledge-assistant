@@ -273,12 +273,15 @@ public enum LeafspanRichRenderHTML {
             box-sizing: border-box;
             padding: \(rootPadding);
             background: \(palette.canvasHex);
+            width: max-content;
+            min-width: 100%;
             display: flex;
             justify-content: center;
+            justify-content: safe center;
             align-items: flex-start;
-            min-width: 100%;
           }
           #root svg {
+            flex: 0 0 auto;
             max-width: \(svgMaxWidth);
             height: auto;
             overflow: visible;
@@ -363,6 +366,25 @@ public enum LeafspanRichRenderHTML {
               }
               const rendered = root.querySelector('svg');
               if (rendered) {
+                try {
+                  const bbox = rendered.getBBox();
+                  const vb = (rendered.getAttribute('viewBox') || '').trim().split(/[\\s,]+/).map(Number);
+                  if (bbox && bbox.width > 0 && bbox.height > 0 && vb.length === 4 && vb.every(Number.isFinite)) {
+                    const pad = 8;
+                    const minX = Math.min(vb[0], bbox.x - pad);
+                    const minY = Math.min(vb[1], bbox.y - pad);
+                    const maxX = Math.max(vb[0] + vb[2], bbox.x + bbox.width + pad);
+                    const maxY = Math.max(vb[1] + vb[3], bbox.y + bbox.height + pad);
+                    if (minX < vb[0] || minY < vb[1] || maxX > vb[0] + vb[2] || maxY > vb[1] + vb[3]) {
+                      const nextW = Math.ceil(maxX - minX);
+                      const nextH = Math.ceil(maxY - minY);
+                      rendered.setAttribute('viewBox', `${minX} ${minY} ${nextW} ${nextH}`);
+                      if (rendered.style.maxWidth === 'none' || !rendered.getAttribute('width')) {
+                        rendered.style.width = `${nextW}px`;
+                      }
+                    }
+                  }
+                } catch (_) {}
                 rendered.setAttribute('role', 'img');
                 rendered.setAttribute('aria-label', 'Mermaid diagram');
               }

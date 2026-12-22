@@ -204,6 +204,65 @@ final class MarkdownMathPreprocessorTests: XCTestCase {
         XCTAssertTrue(out.contains("```leafspan-math\na^2 + b^2 = c^2\n```"))
     }
 
+    func testRichBlockParserIsolatesBOMFrontmatterAndNormalizesCRLineEndings() {
+        let md = [
+            "\u{FEFF}---",
+            "title: Rich Block Note",
+            "preview: |",
+            "  ```mermaid",
+            "  flowchart LR",
+            "    Fake --> Ignored",
+            "  ```",
+            "...",
+            "",
+            "```mermaid",
+            "flowchart TD",
+            "  Real --> Rendered",
+            "```",
+        ].joined(separator: "\r")
+
+        let segments = LeafspanMarkdownRichBlockParser.segments(in: md)
+        XCTAssertEqual(segments.count, 2)
+        guard case .markdown(_, let leading) = segments[0] else {
+            return XCTFail("Expected leading markdown segment with isolated frontmatter")
+        }
+        XCTAssertTrue(leading.hasPrefix("\u{FEFF}---\ntitle: Rich Block Note\n"))
+        XCTAssertTrue(leading.contains("Fake --> Ignored"))
+        XCTAssertTrue(leading.contains("\n...\n"))
+
+        guard case .rich(let block) = segments[1] else {
+            return XCTFail("Expected body mermaid rich block")
+        }
+        XCTAssertEqual(block.kind, .mermaid)
+        XCTAssertEqual(block.source, "flowchart TD\n  Real --> Rendered")
+
+        let crlfWithDashClose = [
+            "---",
+            "snippet: ```",
+            "---",
+            "```mermaid",
+            "flowchart LR",
+            "  A --> B",
+            "```",
+        ].joined(separator: "\r\n")
+        let dashSegments = LeafspanMarkdownRichBlockParser.segments(in: crlfWithDashClose)
+        let dashRich = dashSegments.compactMap { seg -> LeafspanMarkdownRichBlock? in
+            if case .rich(let b) = seg { return b }
+            return nil
+        }
+        XCTAssertEqual(dashRich.count, 1)
+        XCTAssertEqual(dashRich[0].source, "flowchart LR\n  A --> B")
+
+        // Frontmatter exceeding 202 lines must NOT be isolated.
+        let oversizedWithFence = ["---", "```"] + (0..<202).map { "key\($0): value" } + ["---", "```mermaid", "flowchart LR", "  X --> Y", "```"]
+        let oversizedSegments = LeafspanMarkdownRichBlockParser.segments(in: oversizedWithFence.joined(separator: "\n"))
+        let oversizedRich = oversizedSegments.compactMap { seg -> LeafspanMarkdownRichBlock? in
+            if case .rich(let b) = seg { return b }
+            return nil
+        }
+        XCTAssertTrue(oversizedRich.isEmpty)
+    }
+
     func testPreservesCurrencyRangesPairsAndEscapedBackslashes() {
         let line = "Ranges $100-$200, $100–$200, $50/$100, $50,$100, ($100) ($x$), ($5 each)$y$, and \\\\$z^2$ vs \\$w^2$ and $2x$."
         let out = LeafspanMarkdownMathPreprocessor.transformInlineMath(in: line)
