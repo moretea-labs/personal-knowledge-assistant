@@ -48,10 +48,18 @@ public struct LeafspanWikiLinkCandidate: Identifiable, Equatable, Hashable, Send
 
     public static func relativePath(for url: URL, root: URL?) -> String {
         let stdPath = url.standardizedFileURL.path
-        if let rootPath = root?.standardizedFileURL.path {
+        if let root {
+            let rootPath = root.standardizedFileURL.path
             let prefix = rootPath.hasSuffix("/") ? rootPath : rootPath + "/"
             if stdPath.hasPrefix(prefix) {
                 return String(stdPath.dropFirst(prefix.count))
+            }
+
+            let canonicalPath = url.resolvingSymlinksInPath().standardizedFileURL.path
+            let canonicalRoot = root.resolvingSymlinksInPath().standardizedFileURL.path
+            let canonicalPrefix = canonicalRoot.hasSuffix("/") ? canonicalRoot : canonicalRoot + "/"
+            if canonicalPath.hasPrefix(canonicalPrefix) {
+                return String(canonicalPath.dropFirst(canonicalPrefix.count))
             }
         }
         return url.lastPathComponent
@@ -79,9 +87,11 @@ public struct LeafspanWikiLinkQuery: Equatable, Sendable {
 
 public enum LeafspanWikiLinkParser {
     /// Detects an active `[[query` immediately preceding `caretUTF16Offset`
-    /// on the current line (before any `]]` or newline). If `]]` immediately
-    /// follows the caret, `replaceRangeUTF16` includes those closing brackets
-    /// so replacing with `[[Target]]` never leaves duplicate `]]]]`.
+    /// on the current line (before any `]]`, `|`, or newline), ignoring YAML
+    /// frontmatter, CommonMark fenced code blocks, inline code spans, and
+    /// backslash-escaped `\[[` delimiters. If `]]` immediately follows the
+    /// caret, `replaceRangeUTF16` includes those closing brackets so replacing
+    /// with `[[Target]]` never leaves duplicate `]]]]`.
     public static func activeQuery(
         in text: String,
         caretUTF16Offset: Int
@@ -94,16 +104,28 @@ public enum LeafspanWikiLinkParser {
         guard prefixLength >= 2 else { return nil }
 
         let linePrefix = ns.substring(with: NSRange(location: lineRange.location, length: prefixLength))
-        guard let openRange = linePrefix.range(of: "[[", options: .backwards) else {
+        guard linePrefix.contains("[[") else { return nil }
+
+        guard let openStart = activeOpenBracketStart(in: linePrefix) else {
             return nil
         }
 
-        let afterOpen = String(linePrefix[openRange.upperBound...])
-        if afterOpen.contains("]]") || afterOpen.contains("\n") || afterOpen.contains("|") {
+        if isCaretInFrontmatterOrCodeFence(
+            in: ns,
+            caretUTF16Offset: caretUTF16Offset,
+            currentLineStartUTF16: lineRange.location,
+            currentLinePrefix: linePrefix
+        ) {
             return nil
         }
 
-        let openUTF16Len = (String(linePrefix[..<openRange.lowerBound]) as NSString).length
+        let afterOpenStart = linePrefix.index(openStart, offsetBy: 2)
+        let afterOpen = String(linePrefix[afterOpenStart...])
+        if afterOpen.contains("]]") || afterOpen.contains("\n") || afterOpen.contains("\r") || afterOpen.contains("|") {
+            return nil
+        }
+
+        let openUTF16Len = (String(linePrefix[..<openStart]) as NSString).length
         let startUTF16 = lineRange.location + openUTF16Len
         var endUTF16 = caretUTF16Offset
 
@@ -116,6 +138,152 @@ public enum LeafspanWikiLinkParser {
             query: afterOpen.trimmingCharacters(in: .whitespaces),
             replaceRangeUTF16: NSRange(location: startUTF16, length: endUTF16 - startUTF16)
         )
+    }
+
+    private static func activeOpenBracketStart(in linePrefix: String) -> String.Index? {
+        var activeCodeTicks: Int?
+        var openStart: String.Index?
+        var index = linePrefix.startIndex
+
+        while index < linePrefix.endIndex {
+            let ch = linePrefix[index]
+            if let ticks = activeCodeTicks {
+                if ch == "`" {
+                    let (runEnd, runCount) = backtickRun(in: linePrefix, from: index)
+                    if runCount == ticks {
+                        activeCodeTicks = nil
+                    }
+                    index = runEnd
+                    continue
+                }
+                index = linePrefix.index(after: index)
+                continue
+            }
+
+            if ch == "\\" {
+                let next = linePrefix.index(after: index)
+                if next < linePrefix.endIndex {
+                    let escaped = linePrefix[next]
+                    // Escaped `[` or `` ` `` or `\` cannot open a wikilink or code span.
+                    // Keep `\]` visible for `]]` closure checks when already inside `[[`.
+                    if escaped == "[" || escaped == "`" || escaped == "\\" {
+                        index = linePrefix.index(after: next)
+                        continue
+                    }
+                }
+            }
+
+            if ch == "`" {
+                let (runEnd, runCount) = backtickRun(in: linePrefix, from: index)
+                activeCodeTicks = runCount
+                openStart = nil
+                index = runEnd
+                continue
+            }
+
+            if ch == "[" {
+                let next = linePrefix.index(after: index)
+                if next < linePrefix.endIndex, linePrefix[next] == "[" {
+                    openStart = index
+                    index = linePrefix.index(after: next)
+                    continue
+                }
+            } else if ch == "]" {
+                let next = linePrefix.index(after: index)
+                if next < linePrefix.endIndex, linePrefix[next] == "]" {
+                    openStart = nil
+                    index = linePrefix.index(after: next)
+                    continue
+                }
+            } else if ch == "|" || ch == "\n" || ch == "\r" {
+                openStart = nil
+            }
+
+            index = linePrefix.index(after: index)
+        }
+
+        return activeCodeTicks == nil ? openStart : nil
+    }
+
+    private static func backtickRun(in text: String, from start: String.Index) -> (end: String.Index, count: Int) {
+        var cursor = start
+        var count = 0
+        while cursor < text.endIndex, text[cursor] == "`" {
+            count += 1
+            cursor = text.index(after: cursor)
+        }
+        return (cursor, count)
+    }
+
+    private static func isCaretInFrontmatterOrCodeFence(
+        in ns: NSString,
+        caretUTF16Offset: Int,
+        currentLineStartUTF16: Int,
+        currentLinePrefix: String
+    ) -> Bool {
+        if LeafspanPreviewCodeFence.parse(currentLinePrefix) != nil {
+            return true
+        }
+
+        var cursor = 0
+        if let frontmatterEnd = frontmatterEndUTF16(in: ns) {
+            if caretUTF16Offset <= frontmatterEnd {
+                return true
+            }
+            cursor = frontmatterEnd
+        }
+
+        var activeFence: LeafspanPreviewCodeFence?
+        while cursor < currentLineStartUTF16 {
+            let lineRange = ns.lineRange(for: NSRange(location: cursor, length: 0))
+            let line = strippedTrailingNewlines(ns.substring(with: lineRange))
+            if let current = activeFence {
+                if current.isClosed(by: line) {
+                    activeFence = nil
+                }
+            } else if let opening = LeafspanPreviewCodeFence.parse(line) {
+                activeFence = opening
+            }
+            let next = NSMaxRange(lineRange)
+            if next <= cursor { break }
+            cursor = next
+        }
+
+        return activeFence != nil
+    }
+
+    private static func frontmatterEndUTF16(in ns: NSString) -> Int? {
+        guard ns.length >= 3 else { return nil }
+        let firstRange = ns.lineRange(for: NSRange(location: 0, length: 0))
+        var firstLine = strippedTrailingNewlines(ns.substring(with: firstRange))
+        if firstLine.hasPrefix("\u{FEFF}") {
+            firstLine.removeFirst()
+        }
+        guard firstLine.trimmingCharacters(in: .whitespaces) == "---" else { return nil }
+
+        var cursor = NSMaxRange(firstRange)
+        var lineCount = 1
+        while cursor < ns.length, lineCount < 202 {
+            let lineRange = ns.lineRange(for: NSRange(location: cursor, length: 0))
+            let trimmed = strippedTrailingNewlines(ns.substring(with: lineRange))
+                .trimmingCharacters(in: .whitespaces)
+            if trimmed == "---" || trimmed == "..." {
+                return NSMaxRange(lineRange)
+            }
+            let next = NSMaxRange(lineRange)
+            if next <= cursor { break }
+            cursor = next
+            lineCount += 1
+        }
+        return nil
+    }
+
+    private static func strippedTrailingNewlines(_ line: String) -> String {
+        var result = line
+        while let last = result.last, last == "\n" || last == "\r" || last == "\r\n" {
+            result.removeLast()
+        }
+        return result
     }
 }
 
@@ -162,10 +330,12 @@ public enum LeafspanWikiLinkMatcher {
             scored
                 .sorted { lhs, rhs in
                     if lhs.1 != rhs.1 { return lhs.1 > rhs.1 }
-                    return lhs.0.title.localizedStandardCompare(rhs.0.title) == .orderedAscending
+                    let titleOrder = lhs.0.title.localizedStandardCompare(rhs.0.title)
+                    if titleOrder != .orderedSame { return titleOrder == .orderedAscending }
+                    return lhs.0.relativePath.localizedStandardCompare(rhs.0.relativePath) == .orderedAscending
                 }
                 .map(\.0)
-                .prefix(limit)
+                .prefix(max(0, limit))
         )
     }
 }
