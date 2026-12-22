@@ -742,4 +742,144 @@ final class CoreDomainTests: XCTestCase {
         let binResult = LeafspanWorkspaceSearch.search(entries: entries, root: root, query: "UTF_SHARED_TOKEN")
         XCTAssertTrue(binResult.hits.isEmpty)
     }
+
+    func testBacklinkAndOutlinkScannersDecodeUTF16AndBOMAndGuardSymlinksAndPlaceholders() async throws {
+        let fm = FileManager.default
+        let base = fm.temporaryDirectory.appendingPathComponent("LeafspanLinkScannerHardening-\(UUID().uuidString)", isDirectory: true)
+        let realRoot = base.appendingPathComponent("RealVault", isDirectory: true)
+        let linkRoot = base.appendingPathComponent("VaultLink", isDirectory: true)
+        let sub = realRoot.appendingPathComponent("Docs", isDirectory: true)
+        let outside = base.appendingPathComponent("Outside", isDirectory: true)
+        try fm.createDirectory(at: sub, withIntermediateDirectories: true)
+        try fm.createDirectory(at: outside, withIntermediateDirectories: true)
+        try fm.createSymbolicLink(at: linkRoot, withDestinationURL: realRoot)
+        defer { try? fm.removeItem(at: base) }
+
+        let targetReal = sub.appendingPathComponent("Target.md")
+        let targetViaLink = linkRoot.appendingPathComponent("Docs/Target.md")
+        try LeafspanTextEncodingPolicy.encode(
+            "# Target\nSelf link [self](./Target.md) and [[Target]] should never match self.",
+            encoding: .utf8
+        ).write(to: targetReal)
+
+        let utf16LERef = realRoot.appendingPathComponent("RefLE.md")
+        let utf16BERef = realRoot.appendingPathComponent("RefBE.md")
+        let utf8BOMRef = sub.appendingPathComponent("RefBOM.md")
+        let binaryRef = realRoot.appendingPathComponent("Binary.md")
+
+        try LeafspanTextEncodingPolicy.encode(
+            "See [target](Docs/Target.md) and https://example.com/le",
+            preservingLineEnding: .crlf,
+            encoding: .utf16LittleEndian
+        ).write(to: utf16LERef)
+        try LeafspanTextEncodingPolicy.encode(
+            "Wiki [[Target]]",
+            preservingLineEnding: .cr,
+            encoding: .utf16BigEndian
+        ).write(to: utf16BERef)
+        try LeafspanTextEncodingPolicy.encode(
+            "Relative [same](./Target.md) and [up](../RefLE.md)",
+            encoding: .utf8BOM
+        ).write(to: utf8BOMRef)
+        try (Data([0x41, 0x00, 0x42]) + Data("[[Target]]".utf8)).write(to: binaryRef)
+
+        let outsideSecret = outside.appendingPathComponent("Secret.md")
+        try Data("Links to [[Target]]".utf8).write(to: outsideSecret)
+        let symlinkFile = realRoot.appendingPathComponent("Escape.md")
+        try fm.createSymbolicLink(at: symlinkFile, withDestinationURL: outsideSecret)
+
+        let linkedDir = realRoot.appendingPathComponent("LinkedSub", isDirectory: true)
+        try fm.createSymbolicLink(at: linkedDir, withDestinationURL: outside)
+        let insideLinkedDir = linkedDir.appendingPathComponent("Secret.md")
+
+        let evictedPlaceholder = realRoot.appendingPathComponent(".Evicted.md.icloud")
+        try Data("bplist00".utf8).write(to: evictedPlaceholder)
+        let evictedVirtualDoc = realRoot.appendingPathComponent("Evicted.md")
+
+        let scannedTree = try LeafspanWorkspaceScanner.scan(root: linkRoot)
+        func flatten(_ docs: [LeafspanDocument]) -> [LeafspanDocument] {
+            docs.flatMap { $0.kind == .folder ? flatten($0.children) : [$0] }
+        }
+        let candidates = flatten(scannedTree) + [
+            LeafspanDocument(url: symlinkFile, kind: .markdown),
+            LeafspanDocument(url: insideLinkedDir, kind: .markdown),
+            LeafspanDocument(url: evictedVirtualDoc, kind: .markdown),
+        ]
+
+        // BacklinkScanner: target via symlinked root aligns with canonical scanned candidates,
+        // decodes UTF-16LE/BE & UTF-8 BOM, excludes self, and skips binary/symlinks/placeholders.
+        let backlinks = await LeafspanBacklinkScanner.scan(
+            target: LeafspanDocument(url: targetViaLink, kind: .markdown),
+            candidates: candidates,
+            workspaceRoot: linkRoot
+        )
+        XCTAssertEqual(Set(backlinks.map(\.url.lastPathComponent)), ["RefLE.md", "RefBE.md", "RefBOM.md"])
+
+        // Custom readContent is never invoked for symlinks, outside-contained paths, or .icloud placeholders.
+        final class VisitedPaths: @unchecked Sendable {
+            private let lock = NSLock()
+            var paths: [String] = []
+            func append(_ path: String) {
+                lock.lock()
+                paths.append(path)
+                lock.unlock()
+            }
+        }
+        let visited = VisitedPaths()
+        _ = await LeafspanBacklinkScanner.scan(
+            target: LeafspanDocument(url: targetViaLink, kind: .markdown),
+            candidates: [
+                LeafspanDocument(url: symlinkFile, kind: .markdown),
+                LeafspanDocument(url: insideLinkedDir, kind: .markdown),
+                LeafspanDocument(url: evictedVirtualDoc, kind: .markdown),
+            ],
+            workspaceRoot: linkRoot,
+            readContent: { url in
+                visited.append(url.path)
+                return "[[Target]]"
+            }
+        )
+        XCTAssertTrue(visited.paths.isEmpty)
+
+        // OutlinkScanner: decodes UTF-16LE/BOM sources, aligns symlinked root paths, and skips symlinks/placeholders.
+        let outlinksLE = await LeafspanOutlinkScanner.scan(
+            source: LeafspanDocument(url: linkRoot.appendingPathComponent("RefLE.md"), kind: .markdown),
+            candidates: candidates,
+            workspaceRoot: linkRoot
+        )
+        XCTAssertEqual(outlinksLE.documents.map(\.url.lastPathComponent), ["Target.md"])
+        XCTAssertEqual(outlinksLE.webLinks.map(\.url.absoluteString), ["https://example.com/le"])
+
+        let outlinksBOM = await LeafspanOutlinkScanner.scan(
+            source: LeafspanDocument(url: linkRoot.appendingPathComponent("Docs/RefBOM.md"), kind: .markdown),
+            candidates: candidates,
+            workspaceRoot: linkRoot
+        )
+        XCTAssertEqual(Set(outlinksBOM.documents.map(\.url.lastPathComponent)), ["Target.md", "RefLE.md"])
+
+        let selfOutlinks = await LeafspanOutlinkScanner.scan(
+            source: LeafspanDocument(url: targetViaLink, kind: .markdown),
+            candidates: candidates,
+            workspaceRoot: linkRoot
+        )
+        XCTAssertTrue(selfOutlinks.documents.isEmpty)
+
+        let symlinkOutlinks = await LeafspanOutlinkScanner.scan(
+            source: LeafspanDocument(url: symlinkFile, kind: .markdown),
+            candidates: candidates,
+            workspaceRoot: linkRoot
+        )
+        XCTAssertTrue(symlinkOutlinks.isEmpty)
+
+        let evictedOutlinks = await LeafspanOutlinkScanner.scan(
+            source: LeafspanDocument(url: evictedVirtualDoc, kind: .markdown),
+            candidates: candidates,
+            workspaceRoot: linkRoot,
+            readContent: { _ in
+                XCTFail("Custom reader must not run for evicted placeholder")
+                return "[[Target]]"
+            }
+        )
+        XCTAssertTrue(evictedOutlinks.isEmpty)
+    }
 }

@@ -480,14 +480,14 @@ public enum LeafspanBacklinkScanner: Sendable {
         target: LeafspanDocument,
         sourceURL: URL?
     ) -> Bool {
-        let targetStdURL = target.url.standardizedFileURL
-        let targetStdPath = targetStdURL.path
-        let targetFilenameLower = targetStdURL.lastPathComponent.lowercased()
-        let targetStemLower = targetStdURL.deletingPathExtension().lastPathComponent.lowercased()
-        let targetExtLower = targetStdURL.pathExtension.lowercased()
-        let targetWithoutExtLower = targetStdURL.deletingPathExtension().path.lowercased()
+        let targetCanonicalURL = target.url.standardizedFileURL.resolvingSymlinksInPath()
+        let targetStdPath = targetCanonicalURL.path
+        let targetFilenameLower = targetCanonicalURL.lastPathComponent.lowercased()
+        let targetStemLower = targetCanonicalURL.deletingPathExtension().lastPathComponent.lowercased()
+        let targetExtLower = targetCanonicalURL.pathExtension.lowercased()
+        let targetWithoutExtLower = targetCanonicalURL.deletingPathExtension().path.lowercased()
         let targetStdPathLower = targetStdPath.lowercased()
-        let sourceDir = sourceURL?.deletingLastPathComponent()
+        let sourceDir = sourceURL?.standardizedFileURL.resolvingSymlinksInPath().deletingLastPathComponent()
 
         let tokens = LeafspanMarkdownLinkExtractor.tokens(in: markdownContent)
         for token in tokens {
@@ -532,7 +532,9 @@ public enum LeafspanBacklinkScanner: Sendable {
         let isExplicitRelative = lower.hasPrefix("./") || lower.hasPrefix("../")
 
         if let sourceDir {
-            let resolved = URL(fileURLWithPath: cleanedPath, relativeTo: sourceDir).standardizedFileURL
+            let resolved = URL(fileURLWithPath: cleanedPath, relativeTo: sourceDir)
+                .standardizedFileURL
+                .resolvingSymlinksInPath()
             let resolvedLower = resolved.path.lowercased()
             if resolvedLower == targetStdPathLower {
                 return true
@@ -569,14 +571,18 @@ public enum LeafspanBacklinkScanner: Sendable {
     public static func scan(
         target: LeafspanDocument,
         candidates: [LeafspanDocument],
+        workspaceRoot: URL? = nil,
         maxCandidates: Int = 400,
         maxFileBytes: Int = 262_144,
-        readContent: @escaping @Sendable (URL) -> String? = { try? String(contentsOf: $0, encoding: .utf8) }
+        readContent: (@Sendable (URL) -> String?)? = nil
     ) async -> [LeafspanDocument] {
-        let targetPath = target.url.standardizedFileURL.path
+        let targetPath = target.url.standardizedFileURL.resolvingSymlinksInPath().path
         let filtered = Array(
             candidates
-                .filter { $0.kind == .markdown && $0.url.standardizedFileURL.path != targetPath }
+                .filter {
+                    $0.kind == .markdown
+                        && $0.url.standardizedFileURL.resolvingSymlinksInPath().path != targetPath
+                }
                 .prefix(maxCandidates)
         )
 
@@ -584,10 +590,12 @@ public enum LeafspanBacklinkScanner: Sendable {
             var matches: [LeafspanDocument] = []
             for doc in filtered {
                 guard !Task.isCancelled else { break }
-                guard let attrs = try? FileManager.default.attributesOfItem(atPath: doc.url.path),
-                      let size = attrs[.size] as? Int,
-                      size <= maxFileBytes,
-                      let content = readContent(doc.url) else {
+                guard let content = LeafspanSearchFileAccess.readWorkspaceMarkdown(
+                    at: doc.url,
+                    workspaceRoot: workspaceRoot,
+                    maxFileBytes: maxFileBytes,
+                    customReader: readContent
+                ) else {
                     continue
                 }
                 if Self.matches(markdownContent: content, target: target, sourceURL: doc.url) {
@@ -648,10 +656,10 @@ public enum LeafspanOutlinkScanner: Sendable {
             var stems: [String: LeafspanDocument] = [:]
 
             for doc in candidates {
-                let stdPath = doc.url.standardizedFileURL.path
-                guard stdPath != sourcePath else { continue }
+                let canonicalPath = doc.url.standardizedFileURL.resolvingSymlinksInPath().path
+                guard canonicalPath != sourcePath else { continue }
                 ordered.append(doc)
-                let pathKey = stdPath.lowercased()
+                let pathKey = canonicalPath.lowercased()
                 if paths[pathKey] == nil {
                     paths[pathKey] = doc
                 }
@@ -691,7 +699,9 @@ public enum LeafspanOutlinkScanner: Sendable {
             }
 
             // 1. Relative to source document directory
-            let relativeToSource = URL(fileURLWithPath: trimmed, relativeTo: sourceDir).standardizedFileURL
+            let relativeToSource = URL(fileURLWithPath: trimmed, relativeTo: sourceDir)
+                .standardizedFileURL
+                .resolvingSymlinksInPath()
             if let hit = matchBaseOrWithExtensions(relativeToSource) {
                 return hit
             }
@@ -699,7 +709,9 @@ public enum LeafspanOutlinkScanner: Sendable {
             // 2. Relative to workspace root
             if let workspaceRoot {
                 let relRoot = trimmed.hasPrefix("/") ? String(trimmed.dropFirst()) : trimmed
-                let relativeToRoot = URL(fileURLWithPath: relRoot, relativeTo: workspaceRoot).standardizedFileURL
+                let relativeToRoot = URL(fileURLWithPath: relRoot, relativeTo: workspaceRoot)
+                    .standardizedFileURL
+                    .resolvingSymlinksInPath()
                 if let hit = matchBaseOrWithExtensions(relativeToRoot) {
                     return hit
                 }
@@ -743,8 +755,8 @@ public enum LeafspanOutlinkScanner: Sendable {
         var seenWebURLs: Set<String> = []
 
         mutating func recordDoc(_ doc: LeafspanDocument) {
-            let std = doc.url.standardizedFileURL.path
-            guard std != sourcePath, seenDocPaths.insert(std).inserted else { return }
+            let canonical = doc.url.standardizedFileURL.resolvingSymlinksInPath().path
+            guard canonical != sourcePath, seenDocPaths.insert(canonical).inserted else { return }
             matchedDocs.append(doc)
         }
 
@@ -767,20 +779,22 @@ public enum LeafspanOutlinkScanner: Sendable {
         candidates: [LeafspanDocument],
         workspaceRoot: URL? = nil
     ) -> LeafspanOutlinkScanResult {
-        let sourcePath = source.url.standardizedFileURL.path
-        let sourceDir = source.url.deletingLastPathComponent()
+        let sourceCanonical = source.url.standardizedFileURL.resolvingSymlinksInPath()
+        let sourcePath = sourceCanonical.path
+        let sourceDir = sourceCanonical.deletingLastPathComponent()
+        let canonicalRoot = workspaceRoot?.standardizedFileURL.resolvingSymlinksInPath()
         let index = CandidateIndex(candidates: candidates, excludingSourcePath: sourcePath)
         var accumulator = OutlinkAccumulator(sourcePath: sourcePath)
 
         for token in LeafspanMarkdownLinkExtractor.tokens(in: markdownContent) {
             switch token {
             case .wikiLink(let target):
-                if let doc = index.resolveLocalTarget(target, sourceDir: sourceDir, workspaceRoot: workspaceRoot) {
+                if let doc = index.resolveLocalTarget(target, sourceDir: sourceDir, workspaceRoot: canonicalRoot) {
                     accumulator.recordDoc(doc)
                 }
             case .markdownLink(let label, let destination):
                 _ = label
-                if let doc = index.resolveLocalTarget(destination, sourceDir: sourceDir, workspaceRoot: workspaceRoot) {
+                if let doc = index.resolveLocalTarget(destination, sourceDir: sourceDir, workspaceRoot: canonicalRoot) {
                     accumulator.recordDoc(doc)
                 }
             case .webURL(let rawURL, let label):
@@ -796,16 +810,18 @@ public enum LeafspanOutlinkScanner: Sendable {
         candidates: [LeafspanDocument],
         workspaceRoot: URL? = nil,
         maxFileBytes: Int = 524_288,
-        readContent: @escaping @Sendable (URL) -> String? = { try? String(contentsOf: $0, encoding: .utf8) }
+        readContent: (@Sendable (URL) -> String?)? = nil
     ) async -> LeafspanOutlinkScanResult {
         guard source.kind == .markdown else {
             return LeafspanOutlinkScanResult()
         }
         return await Task.detached(priority: .utility) {
-            guard let attrs = try? FileManager.default.attributesOfItem(atPath: source.url.path),
-                  let size = attrs[.size] as? Int,
-                  size <= maxFileBytes,
-                  let content = readContent(source.url) else {
+            guard let content = LeafspanSearchFileAccess.readWorkspaceMarkdown(
+                at: source.url,
+                workspaceRoot: workspaceRoot,
+                maxFileBytes: maxFileBytes,
+                customReader: readContent
+            ) else {
                 return LeafspanOutlinkScanResult()
             }
             return Self.extract(

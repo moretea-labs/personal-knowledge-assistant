@@ -86,4 +86,37 @@ enum LeafspanSearchFileAccess {
         }
         return (decoded.textNormalizedLF, data.count)
     }
+
+    static func readWorkspaceMarkdown(
+        at url: URL,
+        workspaceRoot: URL?,
+        maxFileBytes: Int,
+        customReader: (@Sendable (URL) -> String?)?
+    ) -> String? {
+        guard maxFileBytes > 0 else { return nil }
+        let targetURL = url.standardizedFileURL
+        if let workspaceRoot {
+            guard case .success = LeafspanPathSecurity.validateContainedURL(
+                targetURL,
+                in: workspaceRoot,
+                allowSymlinks: false
+            ) else {
+                return nil
+            }
+        }
+
+        var info = Darwin.stat()
+        guard targetURL.path.withCString({ Darwin.lstat($0, &info) }) == 0,
+              (info.st_mode & mode_t(S_IFMT)) == mode_t(S_IFREG),
+              (info.st_flags & UInt32(SF_DATALESS)) == 0,
+              info.st_size <= Int64(maxFileBytes),
+              !LeafspanCloudFileInspector.hasEvictedPlaceholder(at: targetURL) else {
+            return nil
+        }
+
+        if let customReader {
+            return customReader(url)
+        }
+        return readLocalMarkdown(targetURL, maxBytes: maxFileBytes)?.text
+    }
 }
