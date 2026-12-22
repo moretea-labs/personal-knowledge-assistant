@@ -937,6 +937,111 @@ final class DataLifecycleTests: XCTestCase {
         XCTAssertFalse(fm.fileExists(atPath: wsTmpDir.appendingPathComponent("partial.tmp").path))
     }
 
+    func testMaintenanceDiagnosticsHardensSpacePathRedactionAndSymlinkSafety() throws {
+        let fm = FileManager.default
+        let base = fm.temporaryDirectory.appendingPathComponent("Leafspan-MaintHardening-\(UUID().uuidString)", isDirectory: true)
+        defer { try? fm.removeItem(at: base) }
+
+        let ws = base.appendingPathComponent("Workspace", isDirectory: true)
+        let wsAlias = base.appendingPathComponent("WorkspaceAlias", isDirectory: true)
+        let externalVault = base.appendingPathComponent("ExternalVault", isDirectory: true)
+        let cacheDir = base.appendingPathComponent("Caches/Leafspan", isDirectory: true)
+        let symlinkCacheDir = base.appendingPathComponent("Caches/SymlinkCache", isDirectory: true)
+        let wsDotLeafspan = ws.appendingPathComponent(".leafspan", isDirectory: true)
+        let wsTmpDir = wsDotLeafspan.appendingPathComponent("tmp", isDirectory: true)
+        let dbDir = base.appendingPathComponent("PKS", isDirectory: true)
+        try fm.createDirectory(at: ws, withIntermediateDirectories: true)
+        try fm.createDirectory(at: externalVault, withIntermediateDirectories: true)
+        try fm.createDirectory(at: cacheDir, withIntermediateDirectories: true)
+        try fm.createDirectory(at: wsTmpDir, withIntermediateDirectories: true)
+        try fm.createDirectory(at: dbDir, withIntermediateDirectories: true)
+
+        try fm.createSymbolicLink(at: wsAlias, withDestinationURL: ws)
+        try fm.createSymbolicLink(at: symlinkCacheDir, withDestinationURL: externalVault)
+
+        let externalSecret = externalVault.appendingPathComponent("DoNotDelete.md")
+        try Data(repeating: 0x55, count: 5000).write(to: externalSecret)
+        try fm.createSymbolicLink(at: cacheDir.appendingPathComponent("external-link"), withDestinationURL: externalVault)
+
+        // Canonical files (including user .bak) must stay protected; only .tmp/.part/.partial & .leafspan/tmp are reclaimable.
+        let noteURL = ws.appendingPathComponent("MainNote.md")
+        let userBakURL = ws.appendingPathComponent("manual-backup.bak")
+        try Data(repeating: 0x41, count: 1000).write(to: noteURL)
+        try Data(repeating: 0x42, count: 250).write(to: userBakURL)
+        try Data(repeating: 0x43, count: 300).write(to: wsTmpDir.appendingPathComponent("staged.bak"))
+        try Data(repeating: 0x44, count: 200).write(to: cacheDir.appendingPathComponent("thumb.png"))
+        try fm.createSymbolicLink(at: ws.appendingPathComponent("linked.tmp"), withDestinationURL: externalSecret)
+
+        let dbURL = dbDir.appendingPathComponent("knowledge.db")
+        try Data(repeating: 0x45, count: 600).write(to: dbURL)
+        let corruptDir = dbDir.appendingPathComponent("knowledge.db.corrupt-dir", isDirectory: true)
+        try fm.createDirectory(at: corruptDir, withIntermediateDirectories: true)
+        try Data(repeating: 0x46, count: 150).write(to: corruptDir.appendingPathComponent("shard.bin"))
+
+        // Passing both ws and wsAlias must deduplicate to 1 root, and symlink targets must not inflate sizes.
+        let before = LeafspanStorageInventoryScanner.scan(
+            workspaceRoots: [ws, wsAlias],
+            indexDatabaseURL: dbURL,
+            cacheDirectories: [cacheDir, symlinkCacheDir]
+        )
+        XCTAssertEqual(before.canonicalDocumentCount, 2)
+        XCTAssertEqual(before.canonicalDocumentsBytes, 1250)
+        XCTAssertEqual(before.cacheBytes, 200)
+        XCTAssertEqual(before.tempFilesBytes, 450)
+        XCTAssertEqual(before.reclaimableBytes, 650)
+
+        // Cleanup must reclaim exactly the 650B of safe cache/temp artifacts and leave externalVault untouched.
+        let reclaimed = LeafspanTempAndCacheCleaner.clearRebuildableCaches(
+            cacheDirectories: [cacheDir, symlinkCacheDir],
+            workspaceRoots: [ws, wsAlias],
+            indexDatabaseURL: dbURL
+        )
+        XCTAssertEqual(reclaimed, 650)
+        XCTAssertTrue(fm.fileExists(atPath: externalSecret.path))
+        XCTAssertTrue(fm.fileExists(atPath: noteURL.path))
+        XCTAssertTrue(fm.fileExists(atPath: userBakURL.path))
+        XCTAssertFalse(fm.fileExists(atPath: corruptDir.path))
+
+        let after = LeafspanStorageInventoryScanner.scan(
+            workspaceRoots: [ws],
+            indexDatabaseURL: dbURL,
+            cacheDirectories: [cacheDir, symlinkCacheDir]
+        )
+        XCTAssertEqual(after.reclaimableBytes, 0)
+        XCTAssertEqual(after.canonicalDocumentsBytes, 1250)
+
+        // Also guard symlinked .leafspan/tmp inside workspace.
+        try fm.removeItem(at: wsTmpDir)
+        try fm.createSymbolicLink(at: wsTmpDir, withDestinationURL: externalVault)
+        let reclaimedWithSymlinkTmp = LeafspanTempAndCacheCleaner.clearRebuildableCaches(
+            cacheDirectories: [],
+            workspaceRoots: [ws]
+        )
+        XCTAssertEqual(reclaimedWithSymlinkTmp, 0)
+        XCTAssertTrue(fm.fileExists(atPath: externalSecret.path))
+
+        // Privacy redaction: paths with spaces, curly quotes, home-relative paths, and trailing prose.
+        let icloudErr = LeafspanPrivacySafeDiagnostics.sanitizeText(
+            "Failed opening /Users/alice/Library/Mobile Documents/com~apple~CloudDocs/My Vault/Secret Note.md because permission denied"
+        )
+        XCTAssertEqual(icloudErr, "Failed opening <redacted-path> because permission denied")
+
+        let curlyQuoted = LeafspanPrivacySafeDiagnostics.sanitizeText(
+            "The file “/Volumes/Work Drive/Private Notes/Budget 2026.md” couldn’t be opened."
+        )
+        XCTAssertEqual(curlyQuoted, "The file “<redacted-path>” couldn’t be opened.")
+
+        let homeAndMulti = LeafspanPrivacySafeDiagnostics.sanitizeText(
+            "Missing ~/Documents/My Vault/Note.md and /tmp/a and /tmp/b"
+        )
+        XCTAssertEqual(homeAndMulti, "Missing <redacted-path> and <redacted-path> and <redacted-path>")
+
+        let fileURLMsg = LeafspanPrivacySafeDiagnostics.sanitizeText(
+            "Could not read file:///Users/alice/My Vault/Secret Note.md (error 2)"
+        )
+        XCTAssertEqual(fileURLMsg, "Could not read <redacted-path> (error 2)")
+    }
+
     func testDL13BookmarkStaleRefreshAndRevokedHandling() {
         let workspace = URL(fileURLWithPath: "/tmp/leafspan-bookmark-ws", isDirectory: true)
         let fakeBookmark = Data([0x01, 0x02, 0x03])

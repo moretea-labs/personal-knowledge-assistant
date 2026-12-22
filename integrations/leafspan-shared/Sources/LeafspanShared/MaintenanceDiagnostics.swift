@@ -174,6 +174,17 @@ public struct LeafspanLocalDiagnosticsReport: Codable, Sendable, Equatable {
 }
 
 public enum LeafspanPrivacySafeDiagnostics {
+    private static let rootPrefixes = [
+        "/Users/", "/var/", "/private/", "/tmp/", "/Volumes/",
+        "/Library/", "/Applications/", "/System/", "/containers/"
+    ]
+
+    private static let proseStopWords: Set<String> = [
+        "and", "or", "because", "could", "couldn't", "couldn’t", "cannot", "can't", "can’t",
+        "failed", "error", "is", "was", "were", "in", "at", "to", "from", "for", "with",
+        "of", "on", "by", "as", "due", "while", "when", "since", "that", "which"
+    ]
+
     public static func sanitizeError(_ error: Error) -> String {
         let nsError = error as NSError
         let sanitized = sanitizeText(nsError.localizedDescription)
@@ -186,26 +197,160 @@ public enum LeafspanPrivacySafeDiagnostics {
     public static func sanitizeText(_ raw: String) -> String {
         var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return "" }
-        // Redact file:// URLs and Unix-style absolute paths so private directory/note names are not leaked.
-        let patterns = [
-            "file://[^\\s\"'\\)\\]]+",
-            "/(?:Users|var|private|tmp|Volumes|Library|Applications)/[^\\s\"'\\)\\]]+"
-        ]
-        for pattern in patterns {
-            if let regex = try? NSRegularExpression(pattern: pattern, options: []) {
-                let range = NSRange(text.startIndex..<text.endIndex, in: text)
-                text = regex.stringByReplacingMatches(in: text, options: [], range: range, withTemplate: "<redacted-path>")
-            }
-        }
+        text = redactQuotedPaths(in: text)
+        text = redactUnquotedPaths(in: text)
         if text.count > 180 {
             text = String(text.prefix(180)) + "…"
         }
         return text
     }
+
+    private static func redactQuotedPaths(in input: String) -> String {
+        let prefixGroup = "(?i:file://)|~/|/(?:Users|var|private|tmp|Volumes|Library|Applications|System|containers)/"
+        let quotePairs: [(String, String)] = [
+            ("\"(?:\(prefixGroup))[^\"\\n]+\"", "\"<redacted-path>\""),
+            ("'(?:\(prefixGroup))[^'\\n]+'", "'<redacted-path>'"),
+            ("“(?:\(prefixGroup))[^”\\n]+”", "“<redacted-path>”")
+        ]
+        var text = input
+        for (pattern, replacement) in quotePairs {
+            if let regex = try? NSRegularExpression(pattern: pattern, options: []) {
+                let range = NSRange(text.startIndex..<text.endIndex, in: text)
+                text = regex.stringByReplacingMatches(in: text, options: [], range: range, withTemplate: replacement)
+            }
+        }
+        return text
+    }
+
+    private static func redactUnquotedPaths(in input: String) -> String {
+        let chars = Array(input)
+        var out = ""
+        out.reserveCapacity(chars.count)
+        var i = 0
+        while i < chars.count {
+            if let prefixLen = pathPrefixLength(in: chars, at: i) {
+                let end = scanUnquotedPathEnd(chars: chars, start: i, prefixLength: prefixLen)
+                out.append("<redacted-path>")
+                i = end
+                continue
+            }
+            out.append(chars[i])
+            i += 1
+        }
+        return out
+    }
+
+    private static func pathPrefixLength(in chars: [Character], at index: Int) -> Int? {
+        if hasCaseInsensitivePrefix("file://", in: chars, at: index) {
+            return 7
+        }
+        if index + 1 < chars.count, chars[index] == "~", chars[index + 1] == "/",
+           isPathBoundaryBefore(chars: chars, index: index) {
+            return 2
+        }
+        guard chars[index] == "/", isPathBoundaryBefore(chars: chars, index: index) else {
+            return nil
+        }
+        for prefix in rootPrefixes where hasExactPrefix(prefix, in: chars, at: index) {
+            return prefix.count
+        }
+        return nil
+    }
+
+    private static func isPathBoundaryBefore(chars: [Character], index: Int) -> Bool {
+        guard index > 0 else { return true }
+        let prev = chars[index - 1]
+        return !(prev.isLetter || prev.isNumber || prev == "_" || prev == "-")
+    }
+
+    private static func scanUnquotedPathEnd(chars: [Character], start: Int, prefixLength: Int) -> Int {
+        var end = start + prefixLength
+        while end < chars.count && !isHardPathTerminator(chars: chars, at: end) && !chars[end].isWhitespace {
+            end += 1
+        }
+        while let extended = nextSpacePathSegmentEnd(chars: chars, from: end) {
+            end = extended
+        }
+        return end
+    }
+
+    private static func nextSpacePathSegmentEnd(chars: [Character], from cursor: Int) -> Int? {
+        var pos = cursor
+        var wordsExamined = 0
+        var lastConfirmedEnd: Int?
+
+        while pos < chars.count && wordsExamined < 6 {
+            guard chars[pos] == " " else { break }
+            var wordStart = pos + 1
+            while wordStart < chars.count && chars[wordStart] == " " {
+                wordStart += 1
+            }
+            guard wordStart < chars.count,
+                  !isHardPathTerminator(chars: chars, at: wordStart),
+                  pathPrefixLength(in: chars, at: wordStart) == nil else {
+                break
+            }
+
+            var wordEnd = wordStart
+            while wordEnd < chars.count && !isHardPathTerminator(chars: chars, at: wordEnd) && !chars[wordEnd].isWhitespace {
+                wordEnd += 1
+            }
+            guard wordEnd > wordStart else { break }
+            let word = String(chars[wordStart..<wordEnd])
+            if proseStopWords.contains(word.lowercased()) {
+                break
+            }
+            wordsExamined += 1
+            if word.contains("/") || hasFileExtensionSuffix(word) {
+                lastConfirmedEnd = wordEnd
+                return lastConfirmedEnd
+            }
+            pos = wordEnd
+        }
+        return lastConfirmedEnd
+    }
+
+    private static func isHardPathTerminator(chars: [Character], at index: Int) -> Bool {
+        let ch = chars[index]
+        if ch == "\"" || ch == "'" || ch == "”" || ch == ")" || ch == "]" || ch == "," || ch == ";" || ch == "\n" || ch == "\r" {
+            return true
+        }
+        if ch == ":" {
+            return index + 1 >= chars.count || chars[index + 1].isWhitespace
+        }
+        return false
+    }
+
+    private static func hasFileExtensionSuffix(_ token: String) -> Bool {
+        guard let dotIndex = token.lastIndex(of: "."), dotIndex > token.startIndex else { return false }
+        let ext = token[token.index(after: dotIndex)...]
+        guard !ext.isEmpty, ext.count <= 8 else { return false }
+        let scalars = ext.unicodeScalars
+        return scalars.allSatisfy { CharacterSet.alphanumerics.contains($0) }
+            && scalars.contains { CharacterSet.letters.contains($0) }
+    }
+
+    private static func hasCaseInsensitivePrefix(_ prefix: String, in chars: [Character], at index: Int) -> Bool {
+        let pChars = Array(prefix.lowercased())
+        guard index + pChars.count <= chars.count else { return false }
+        for offset in pChars.indices where String(chars[index + offset]).lowercased() != String(pChars[offset]) {
+            return false
+        }
+        return true
+    }
+
+    private static func hasExactPrefix(_ prefix: String, in chars: [Character], at index: Int) -> Bool {
+        let pChars = Array(prefix)
+        guard index + pChars.count <= chars.count else { return false }
+        for offset in pChars.indices where chars[index + offset] != pChars[offset] {
+            return false
+        }
+        return true
+    }
 }
 
 public enum LeafspanStorageInventoryScanner {
-    private static let tempExtensions: Set<String> = ["tmp", "part", "partial", "bak"]
+    private static let tempExtensions: Set<String> = ["tmp", "part", "partial"]
 
     public static func scan(
         workspaceRoots: [URL],
@@ -223,70 +368,26 @@ public enum LeafspanStorageInventoryScanner {
 
         var seenRoots: Set<String> = []
         for root in workspaceRoots {
-            let standardized = root.standardizedFileURL
-            guard seenRoots.insert(standardized.path).inserted else { continue }
-            var isDir: ObjCBool = false
-            guard fileManager.fileExists(atPath: standardized.path, isDirectory: &isDir), isDir.boolValue else {
-                continue
-            }
-
-            if let enumerator = fileManager.enumerator(
-                at: standardized,
-                includingPropertiesForKeys: [.isRegularFileKey, .isDirectoryKey, .fileSizeKey],
-                options: []
-            ) {
-                for case let url as URL in enumerator {
-                    let name = url.lastPathComponent
-                    if name == ".git" {
-                        enumerator.skipDescendants()
-                        continue
-                    }
-                    guard let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]),
-                          values.isRegularFile == true else {
-                        continue
-                    }
-                    let size = UInt64(max(0, values.fileSize ?? 0))
-                    let relPath = url.standardizedFileURL.path.replacingOccurrences(of: standardized.path, with: "")
-                    if relPath.contains("/.leafspan/attachment-trash/")
-                        || name == "offline-pending.json" && relPath.contains("/.leafspan/") {
-                        historyBytes = historyBytes.addingReportingOverflow(size).partialValue
-                    } else if relPath.contains("/.leafspan/tmp/")
-                        || tempExtensions.contains(url.pathExtension.lowercased())
-                        || name.hasPrefix(".leafspan-tmp-") {
-                        tempBytes = tempBytes.addingReportingOverflow(size).partialValue
-                    } else if relPath.contains("/.leafspan/") {
-                        // Other internal metadata
-                        historyBytes = historyBytes.addingReportingOverflow(size).partialValue
-                    } else {
-                        canonicalBytes = canonicalBytes.addingReportingOverflow(size).partialValue
-                        canonicalCount += 1
-                    }
-                }
-            }
+            let canonicalRoot = LeafspanWorkspaceIdentity.canonicalRoot(root)
+            guard seenRoots.insert(canonicalRoot.path).inserted else { continue }
+            scanWorkspaceRoot(
+                canonicalRoot,
+                canonicalBytes: &canonicalBytes,
+                canonicalCount: &canonicalCount,
+                historyBytes: &historyBytes,
+                tempBytes: &tempBytes,
+                fileManager: fileManager
+            )
         }
 
         var indexBytes: UInt64 = 0
-        if let dbURL = indexDatabaseURL?.standardizedFileURL {
-            let sidecars = [dbURL.path, dbURL.path + "-wal", dbURL.path + "-shm"]
-            for path in sidecars {
-                if let attrs = try? fileManager.attributesOfItem(atPath: path),
-                   let size = attrs[.size] as? NSNumber {
-                    indexBytes = indexBytes.addingReportingOverflow(size.uint64Value).partialValue
-                }
-            }
-            let dbDir = dbURL.deletingLastPathComponent()
-            let dbName = dbURL.lastPathComponent
-            if let items = try? fileManager.contentsOfDirectory(at: dbDir, includingPropertiesForKeys: [.fileSizeKey]) {
-                for item in items {
-                    let itemName = item.lastPathComponent
-                    if itemName.hasPrefix(dbName + ".corrupt-")
-                        || itemName.hasPrefix(dbName + ".shadow-")
-                        || itemName.hasPrefix(dbName + ".prev-") {
-                        let size = UInt64(max(0, (try? item.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0))
-                        tempBytes = tempBytes.addingReportingOverflow(size).partialValue
-                    }
-                }
-            }
+        if let dbURL = indexDatabaseURL {
+            scanIndexArtifacts(
+                dbURL: dbURL,
+                indexBytes: &indexBytes,
+                tempBytes: &tempBytes,
+                fileManager: fileManager
+            )
         }
 
         let cacheBytes = directoryBytes(for: cacheDirectories, fileManager: fileManager)
@@ -308,34 +409,127 @@ public enum LeafspanStorageInventoryScanner {
         )
     }
 
+    private static func scanWorkspaceRoot(
+        _ canonicalRoot: URL,
+        canonicalBytes: inout UInt64,
+        canonicalCount: inout Int,
+        historyBytes: inout UInt64,
+        tempBytes: inout UInt64,
+        fileManager: FileManager
+    ) {
+        var isDir: ObjCBool = false
+        guard fileManager.fileExists(atPath: canonicalRoot.path, isDirectory: &isDir), isDir.boolValue else {
+            return
+        }
+        guard let enumerator = fileManager.enumerator(
+            at: canonicalRoot,
+            includingPropertiesForKeys: [.isRegularFileKey, .isDirectoryKey, .isSymbolicLinkKey, .fileSizeKey],
+            options: []
+        ) else {
+            return
+        }
+
+        for case let url as URL in enumerator {
+            if isSymbolicLink(url, fileManager: fileManager) {
+                continue
+            }
+            guard let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .isDirectoryKey, .isSymbolicLinkKey, .fileSizeKey]),
+                  values.isSymbolicLink != true else {
+                continue
+            }
+            let name = url.lastPathComponent
+            if name == ".git" && values.isDirectory == true {
+                enumerator.skipDescendants()
+                continue
+            }
+            guard values.isRegularFile == true else {
+                continue
+            }
+            let size = UInt64(max(0, values.fileSize ?? 0))
+            let relPath = relativeWorkspacePath(of: url, under: canonicalRoot)
+            if hasInternalSegment(".leafspan/attachment-trash/", in: relPath)
+                || (name == "offline-pending.json" && hasInternalSegment(".leafspan/", in: relPath)) {
+                historyBytes = historyBytes.addingReportingOverflow(size).partialValue
+            } else if hasInternalSegment(".leafspan/tmp/", in: relPath) {
+                tempBytes = tempBytes.addingReportingOverflow(size).partialValue
+            } else if hasInternalSegment(".leafspan/", in: relPath) {
+                historyBytes = historyBytes.addingReportingOverflow(size).partialValue
+            } else if tempExtensions.contains(url.pathExtension.lowercased()) || name.hasPrefix(".leafspan-tmp-") {
+                tempBytes = tempBytes.addingReportingOverflow(size).partialValue
+            } else {
+                canonicalBytes = canonicalBytes.addingReportingOverflow(size).partialValue
+                canonicalCount += 1
+            }
+        }
+    }
+
+    private static func scanIndexArtifacts(
+        dbURL rawDBURL: URL,
+        indexBytes: inout UInt64,
+        tempBytes: inout UInt64,
+        fileManager: FileManager
+    ) {
+        let dbURL = rawDBURL.standardizedFileURL
+        for path in [dbURL.path, dbURL.path + "-wal", dbURL.path + "-shm"] {
+            let sidecarURL = URL(fileURLWithPath: path)
+            guard !isSymbolicLink(sidecarURL, fileManager: fileManager),
+                  let attrs = try? fileManager.attributesOfItem(atPath: path),
+                  let size = attrs[.size] as? NSNumber else {
+                continue
+            }
+            indexBytes = indexBytes.addingReportingOverflow(size.uint64Value).partialValue
+        }
+        let dbDir = dbURL.deletingLastPathComponent()
+        guard !isSymbolicLink(dbDir, fileManager: fileManager),
+              let items = try? fileManager.contentsOfDirectory(at: dbDir, includingPropertiesForKeys: [.fileSizeKey]) else {
+            return
+        }
+        let dbName = dbURL.lastPathComponent
+        for item in items {
+            let itemName = item.lastPathComponent
+            guard itemName.hasPrefix(dbName + ".corrupt-")
+                || itemName.hasPrefix(dbName + ".shadow-")
+                || itemName.hasPrefix(dbName + ".prev-") else {
+                continue
+            }
+            let size = LeafspanTempAndCacheCleaner.directoryOrFileBytes(item, fileManager: fileManager)
+            tempBytes = tempBytes.addingReportingOverflow(size).partialValue
+        }
+    }
+
+    private static func relativeWorkspacePath(of url: URL, under canonicalRoot: URL) -> String {
+        let prefix = canonicalRoot.path.hasSuffix("/") ? canonicalRoot.path : canonicalRoot.path + "/"
+        let path = url.standardizedFileURL.path
+        if path.hasPrefix(prefix) {
+            return String(path.dropFirst(prefix.count))
+        }
+        return LeafspanWorkspaceIdentity.relativePath(of: url, under: canonicalRoot) ?? path
+    }
+
+    private static func hasInternalSegment(_ segment: String, in relPath: String) -> Bool {
+        relPath.hasPrefix(segment) || relPath.contains("/" + segment)
+    }
+
     private static func directoryBytes(for directories: [URL], fileManager: FileManager) -> UInt64 {
         var total: UInt64 = 0
         var seen: Set<String> = []
         for dir in directories {
             let standardized = dir.standardizedFileURL
-            guard seen.insert(standardized.path).inserted else { continue }
-            var isDir: ObjCBool = false
-            guard fileManager.fileExists(atPath: standardized.path, isDirectory: &isDir) else { continue }
-            if !isDir.boolValue {
-                let size = UInt64(max(0, (try? standardized.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0))
-                total = total.addingReportingOverflow(size).partialValue
-                continue
-            }
-            if let enumerator = fileManager.enumerator(
-                at: standardized,
-                includingPropertiesForKeys: [.isRegularFileKey, .fileSizeKey]
-            ) {
-                for case let url as URL in enumerator {
-                    guard let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]),
-                          values.isRegularFile == true else {
-                        continue
-                    }
-                    let size = UInt64(max(0, values.fileSize ?? 0))
-                    total = total.addingReportingOverflow(size).partialValue
-                }
-            }
+            guard !isSymbolicLink(standardized, fileManager: fileManager) else { continue }
+            let canonical = LeafspanWorkspaceIdentity.canonicalRoot(standardized)
+            guard seen.insert(canonical.path).inserted else { continue }
+            total = total.addingReportingOverflow(
+                LeafspanTempAndCacheCleaner.directoryOrFileBytes(canonical, fileManager: fileManager)
+            ).partialValue
         }
         return total
+    }
+
+    fileprivate static func isSymbolicLink(_ url: URL, fileManager: FileManager) -> Bool {
+        guard let attrs = try? fileManager.attributesOfItem(atPath: url.path) else {
+            return false
+        }
+        return (attrs[.type] as? FileAttributeType) == .typeSymbolicLink
     }
 }
 
@@ -353,26 +547,56 @@ public enum LeafspanTempAndCacheCleaner {
         fileManager: FileManager = .default
     ) -> UInt64 {
         var reclaimed: UInt64 = 0
-        for dir in cacheDirectories + tempDirectories {
+        reclaimed = reclaimed.addingReportingOverflow(
+            clearCacheAndTempDirectories(cacheDirectories + tempDirectories, fileManager: fileManager)
+        ).partialValue
+        reclaimed = reclaimed.addingReportingOverflow(
+            clearWorkspaceTempFiles(in: workspaceRoots, fileManager: fileManager)
+        ).partialValue
+        if let dbURL = indexDatabaseURL {
+            reclaimed = reclaimed.addingReportingOverflow(
+                clearDatabaseTempArtifacts(for: dbURL, fileManager: fileManager)
+            ).partialValue
+        }
+        return reclaimed
+    }
+
+    private static func clearCacheAndTempDirectories(_ directories: [URL], fileManager: FileManager) -> UInt64 {
+        var reclaimed: UInt64 = 0
+        var seen: Set<String> = []
+        for dir in directories {
             let standardized = dir.standardizedFileURL
-            guard fileManager.fileExists(atPath: standardized.path) else { continue }
-            if let items = try? fileManager.contentsOfDirectory(
-                at: standardized,
-                includingPropertiesForKeys: [.isRegularFileKey, .fileSizeKey]
-            ) {
-                for item in items {
-                    reclaimed = reclaimed.addingReportingOverflow(
-                        removeItemAndMeasure(item, fileManager: fileManager)
-                    ).partialValue
-                }
+            guard !LeafspanStorageInventoryScanner.isSymbolicLink(standardized, fileManager: fileManager) else { continue }
+            let canonical = LeafspanWorkspaceIdentity.canonicalRoot(standardized)
+            guard seen.insert(canonical.path).inserted,
+                  fileManager.fileExists(atPath: canonical.path),
+                  let items = try? fileManager.contentsOfDirectory(
+                    at: canonical,
+                    includingPropertiesForKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]
+                  ) else {
+                continue
+            }
+            for item in items {
+                reclaimed = reclaimed.addingReportingOverflow(
+                    removeItemAndMeasure(item, fileManager: fileManager)
+                ).partialValue
             }
         }
+        return reclaimed
+    }
 
+    private static func clearWorkspaceTempFiles(in workspaceRoots: [URL], fileManager: FileManager) -> UInt64 {
+        var reclaimed: UInt64 = 0
+        var seenRoots: Set<String> = []
         for root in workspaceRoots {
-            let tmpDir = root.standardizedFileURL
-                .appendingPathComponent(".leafspan", isDirectory: true)
-                .appendingPathComponent("tmp", isDirectory: true)
-            if fileManager.fileExists(atPath: tmpDir.path),
+            let canonicalRoot = LeafspanWorkspaceIdentity.canonicalRoot(root)
+            guard seenRoots.insert(canonicalRoot.path).inserted else { continue }
+
+            let dotLeafspan = canonicalRoot.appendingPathComponent(".leafspan", isDirectory: true)
+            let tmpDir = dotLeafspan.appendingPathComponent("tmp", isDirectory: true)
+            if !LeafspanStorageInventoryScanner.isSymbolicLink(dotLeafspan, fileManager: fileManager),
+               !LeafspanStorageInventoryScanner.isSymbolicLink(tmpDir, fileManager: fileManager),
+               fileManager.fileExists(atPath: tmpDir.path),
                let items = try? fileManager.contentsOfDirectory(at: tmpDir, includingPropertiesForKeys: [.fileSizeKey]) {
                 for item in items {
                     reclaimed = reclaimed.addingReportingOverflow(
@@ -382,17 +606,23 @@ public enum LeafspanTempAndCacheCleaner {
             }
 
             if let enumerator = fileManager.enumerator(
-                at: root.standardizedFileURL,
-                includingPropertiesForKeys: [.isRegularFileKey, .fileSizeKey]
+                at: canonicalRoot,
+                includingPropertiesForKeys: [.isRegularFileKey, .isDirectoryKey, .isSymbolicLinkKey, .fileSizeKey]
             ) {
                 for case let url as URL in enumerator {
+                    if LeafspanStorageInventoryScanner.isSymbolicLink(url, fileManager: fileManager) {
+                        continue
+                    }
+                    guard let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .isDirectoryKey, .isSymbolicLinkKey, .fileSizeKey]),
+                          values.isSymbolicLink != true else {
+                        continue
+                    }
                     let name = url.lastPathComponent
-                    if name == ".git" || name == ".leafspan" {
+                    if (name == ".git" || name == ".leafspan") && values.isDirectory == true {
                         enumerator.skipDescendants()
                         continue
                     }
-                    guard let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]),
-                          values.isRegularFile == true else {
+                    guard values.isRegularFile == true else {
                         continue
                     }
                     if tempExtensions.contains(url.pathExtension.lowercased()) || name.hasPrefix(".leafspan-tmp-") {
@@ -403,24 +633,28 @@ public enum LeafspanTempAndCacheCleaner {
                 }
             }
         }
+        return reclaimed
+    }
 
-        if let dbURL = indexDatabaseURL?.standardizedFileURL {
-            let dbDir = dbURL.deletingLastPathComponent()
-            let dbName = dbURL.lastPathComponent
-            if let items = try? fileManager.contentsOfDirectory(at: dbDir, includingPropertiesForKeys: [.fileSizeKey]) {
-                for item in items {
-                    let itemName = item.lastPathComponent
-                    if itemName.hasPrefix(dbName + ".corrupt-")
-                        || itemName.hasPrefix(dbName + ".shadow-")
-                        || itemName.hasPrefix(dbName + ".prev-") {
-                        reclaimed = reclaimed.addingReportingOverflow(
-                            removeItemAndMeasure(item, fileManager: fileManager)
-                        ).partialValue
-                    }
-                }
+    private static func clearDatabaseTempArtifacts(for rawDBURL: URL, fileManager: FileManager) -> UInt64 {
+        let dbURL = rawDBURL.standardizedFileURL
+        let dbDir = dbURL.deletingLastPathComponent()
+        guard !LeafspanStorageInventoryScanner.isSymbolicLink(dbDir, fileManager: fileManager),
+              let items = try? fileManager.contentsOfDirectory(at: dbDir, includingPropertiesForKeys: [.fileSizeKey]) else {
+            return 0
+        }
+        let dbName = dbURL.lastPathComponent
+        var reclaimed: UInt64 = 0
+        for item in items {
+            let itemName = item.lastPathComponent
+            if itemName.hasPrefix(dbName + ".corrupt-")
+                || itemName.hasPrefix(dbName + ".shadow-")
+                || itemName.hasPrefix(dbName + ".prev-") {
+                reclaimed = reclaimed.addingReportingOverflow(
+                    removeItemAndMeasure(item, fileManager: fileManager)
+                ).partialValue
             }
         }
-
         return reclaimed
     }
 
@@ -434,16 +668,26 @@ public enum LeafspanTempAndCacheCleaner {
         }
     }
 
-    private static func directoryOrFileBytes(_ url: URL, fileManager: FileManager) -> UInt64 {
+    fileprivate static func directoryOrFileBytes(_ url: URL, fileManager: FileManager) -> UInt64 {
+        guard !LeafspanStorageInventoryScanner.isSymbolicLink(url, fileManager: fileManager) else {
+            return 0
+        }
         var isDir: ObjCBool = false
         guard fileManager.fileExists(atPath: url.path, isDirectory: &isDir) else { return 0 }
         if !isDir.boolValue {
             return UInt64(max(0, (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0))
         }
         var total: UInt64 = 0
-        if let enumerator = fileManager.enumerator(at: url, includingPropertiesForKeys: [.isRegularFileKey, .fileSizeKey]) {
+        if let enumerator = fileManager.enumerator(
+            at: url,
+            includingPropertiesForKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]
+        ) {
             for case let child as URL in enumerator {
-                guard let values = try? child.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]),
+                if LeafspanStorageInventoryScanner.isSymbolicLink(child, fileManager: fileManager) {
+                    continue
+                }
+                guard let values = try? child.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]),
+                      values.isSymbolicLink != true,
                       values.isRegularFile == true else { continue }
                 total = total.addingReportingOverflow(UInt64(max(0, values.fileSize ?? 0))).partialValue
             }
