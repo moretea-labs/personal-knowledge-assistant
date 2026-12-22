@@ -1,4 +1,5 @@
 import Foundation
+import os
 
 struct RegisteredVault: Codable, Equatable, Identifiable {
     let path: String
@@ -19,9 +20,24 @@ struct VaultRegistry {
         self.defaults = defaults
     }
 
+    private static let logger = Logger(
+        subsystem: Bundle.main.bundleIdentifier ?? "com.moretea.pks.notes",
+        category: "VaultRegistry"
+    )
+
     func all() -> [RegisteredVault] {
-        guard let data = defaults.data(forKey: Self.storageKey),
-              let entries = try? JSONDecoder().decode([RegisteredVault].self, from: data) else {
+        guard let data = defaults.data(forKey: Self.storageKey) else {
+            return []
+        }
+        let entries: [RegisteredVault]
+        do {
+            entries = try JSONDecoder().decode([RegisteredVault].self, from: data)
+        } catch {
+            let backupKey = "\(Self.storageKey).corruptBackup"
+            if defaults.data(forKey: backupKey) == nil {
+                defaults.set(data, forKey: backupKey)
+            }
+            Self.logger.error("Failed to decode registered vaults (\(data.count) bytes): \(error.localizedDescription, privacy: .public)")
             return []
         }
 

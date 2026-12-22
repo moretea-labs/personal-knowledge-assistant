@@ -1,5 +1,8 @@
 import CryptoKit
 import Foundation
+#if canImport(os)
+import os
+#endif
 
 public enum LeafspanWorkspaceIsolationError: LocalizedError, Equatable, Sendable {
     case outsideWorkspace(path: String, workspaceRoot: String)
@@ -423,12 +426,24 @@ public struct LeafspanOfflineWriteJournal: Sendable {
     }
 
     public func pendingEntries(fileManager: FileManager = .default) -> [LeafspanOfflineWriteEntry] {
-        guard fileManager.fileExists(atPath: journalURL.path),
-              let data = try? Data(contentsOf: journalURL),
-              let decoded = try? JSONDecoder().decode([LeafspanOfflineWriteEntry].self, from: data) else {
+        guard fileManager.fileExists(atPath: journalURL.path) else {
             return []
         }
-        return decoded.filter { $0.workspaceID == workspaceID }
+        do {
+            let data = try Data(contentsOf: journalURL)
+            let decoded = try JSONDecoder().decode([LeafspanOfflineWriteEntry].self, from: data)
+            return decoded.filter { $0.workspaceID == workspaceID }
+        } catch {
+            let backupURL = journalURL.deletingPathExtension().appendingPathExtension("corrupt.bak")
+            if !fileManager.fileExists(atPath: backupURL.path) {
+                try? fileManager.copyItem(at: journalURL, to: backupURL)
+            }
+            #if canImport(os)
+            Logger(subsystem: "com.moretea.leafspan.shared", category: "OfflineWriteJournal")
+                .error("Failed to decode offline write journal: \(error.localizedDescription, privacy: .public)")
+            #endif
+            return []
+        }
     }
 
     public func enqueue(
