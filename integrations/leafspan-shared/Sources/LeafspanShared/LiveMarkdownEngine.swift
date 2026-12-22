@@ -241,7 +241,7 @@ public enum LeafspanLiveMarkdownEngine {
             if case .image(let altRange, let path, let leading, let trailing) = span {
                 let altText = altRange.length > 0 ? ns.substring(with: altRange) : ""
                 let fullImageRange = NSRange(location: leading.location, length: NSMaxRange(trailing) - leading.location)
-                let (basePath, fragment) = splitPathAndFragment(path)
+                let (basePath, fragment) = LiveMarkdownInlineParser.splitPathAndFragment(path)
                 if basePath.lowercased().hasSuffix(".leafnote") {
                     let pageIndex = LeafspanMarkdownLeafnoteEmbeds.pageIndex(fromFragment: fragment)
                     state.richBlocks.append(LeafspanLiveRichBlock(
@@ -704,22 +704,13 @@ public enum LeafspanLiveMarkdownEngine {
                 if keyRange.length > 0, urlRange.location != NSNotFound, urlRange.length > 0 {
                     let key = lineNS.substring(with: keyRange).trimmingCharacters(in: .whitespaces).lowercased()
                     let url = lineNS.substring(with: urlRange).trimmingCharacters(in: .whitespaces)
-                    if !key.isEmpty, !url.isEmpty, definitions[key] == nil {
+                    if !key.isEmpty, !key.hasPrefix("^"), !url.isEmpty, definitions[key] == nil {
                         definitions[key] = url
                     }
                 }
             }
         }
         return definitions
-    }
-
-    private static func splitPathAndFragment(_ rawPath: String) -> (String, String?) {
-        guard let hashIdx = rawPath.firstIndex(of: "#") else {
-            return (rawPath, nil)
-        }
-        let base = String(rawPath[..<hashIdx])
-        let fragment = String(rawPath[rawPath.index(after: hashIdx)...])
-        return (base, fragment.isEmpty ? nil : fragment)
     }
 
     private static func strippingLineEnding(_ line: String) -> String {

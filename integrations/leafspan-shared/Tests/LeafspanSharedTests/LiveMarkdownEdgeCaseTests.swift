@@ -133,4 +133,64 @@ struct LiveMarkdownEdgeCaseTests {
         #expect(zhLinks[0].0 == "链接")
         #expect(zhLinks[0].1 == "https://example.com/路径_(1)")
     }
+
+    @Test("Handles # and nested brackets in .leafnote embeds, ignores ![[...]] wikilink hijacks, and isolates footnote/escape precedence")
+    func handlesLeafnoteEmbedEdgeCasesFootnotesAndEscapedDelimiters() {
+        let md = """
+        ![[C# Notes.leafnote#page-2|C# [Flow]]]
+        Prefix ![[unclosed ![[Recovered.leafnote]]
+        \\![[Literal.leafnote]] and ![[diagram.png]] and ![[photo.jpg|Caption]]
+        [See [^1]](https://example.com) and real[^2] and [\\^3] and [^4\\]
+        Escaped [[Note\\]], \\[[Note]], [r][r\\], [r\\], <https://example.com\\>
+
+        [^2]: Footnote explanation text
+        [r]: https://example.com/ref
+        """
+        let doc = LeafspanLiveMarkdownEngine.parse(md)
+        let ns = md as NSString
+
+        #expect(doc.richBlocks.count == 2)
+        if case .leafnoteEmbed(let path, let pageIndex, let caption) = doc.richBlocks[0].kind {
+            #expect(path == "C# Notes.leafnote")
+            #expect(pageIndex == 1)
+            #expect(caption == "C# [Flow]")
+        } else {
+            Issue.record("Expected C# Notes.leafnote embed rich block")
+        }
+        if case .leafnoteEmbed(let path, let pageIndex, let caption) = doc.richBlocks[1].kind {
+            #expect(path == "Recovered.leafnote")
+            #expect(pageIndex == 0)
+            #expect(caption == "Recovered.leafnote")
+        } else {
+            Issue.record("Expected Recovered.leafnote embed rich block")
+        }
+
+        let line2WikiLinks = doc.lines[2].inlineSpans.compactMap { span -> String? in
+            guard case .wikiLink(_, let target, _, _) = span else { return nil }
+            return target
+        }
+        #expect(line2WikiLinks.isEmpty)
+
+        let line3Links = doc.lines[3].inlineSpans.compactMap { span -> (String, String)? in
+            guard case .link(let label, let url, _, _) = span else { return nil }
+            return (ns.substring(with: label), url)
+        }
+        #expect(line3Links.count == 1)
+        #expect(line3Links[0].0 == "See [^1]")
+        #expect(line3Links[0].1 == "https://example.com")
+
+        let line3Footnotes = doc.lines[3].inlineSpans.compactMap { span -> String? in
+            guard case .footnoteReference(let label, _, _) = span else { return nil }
+            return ns.substring(with: label)
+        }
+        #expect(line3Footnotes == ["2"])
+
+        let line4LinksAndWikis = doc.lines[4].inlineSpans.filter { span in
+            switch span {
+            case .link, .wikiLink: return true
+            default: return false
+            }
+        }
+        #expect(line4LinksAndWikis.isEmpty)
+    }
 }

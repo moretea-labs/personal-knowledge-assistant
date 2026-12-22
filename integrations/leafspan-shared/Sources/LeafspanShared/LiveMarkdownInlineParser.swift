@@ -5,7 +5,6 @@ import Foundation
 /// wiki-links, inline math, backslash escapes, and nested emphasis spans.
 enum LiveMarkdownInlineParser {
     private static let inlineMathRegex = try? NSRegularExpression(pattern: #"(?<!\$)\$(?!\$)(?=\S)((?:\\.|[^$\\\n])+?)(?<=\S)\$(?!\$)(?!\d)"#)
-    private static let leafnoteEmbedRegex = try? NSRegularExpression(pattern: #"!\[\[([^\]\n|#]+?\.leafnote)(?:#([^\]\n|]+))?(?:\|([^\]\n]+))?\]\]"#, options: [.caseInsensitive])
     private static let markdownReferenceLinkRegex = try? NSRegularExpression(pattern: #"(?<!!)\[([^\]\n]+)\]\[([^\]\n]*)\]"#)
     private static let markdownShortcutRefLinkRegex = try? NSRegularExpression(pattern: #"(?<!!)\[([^\]\n]+)\](?![(\[])"#)
     private static let autolinkRegex = try? NSRegularExpression(pattern: #"<((?:https?://|mailto:)[^>\s\n]+)>"#, options: [.caseInsensitive])
@@ -78,14 +77,14 @@ enum LiveMarkdownInlineParser {
             codeRanges = occupied
         }
         if mask.contains(.bang) && mask.contains(.bracket) {
-            collectLeafnoteEmbeds(in: content, ns: ns, searchRange: searchRange, lineOrigin: lineOrigin, escaped: escaped, occupied: &occupied, protectedRanges: &protectedRanges, into: &embedAndImageSpans)
+            collectLeafnoteEmbeds(in: ns, searchRange: searchRange, lineOrigin: lineOrigin, codeRanges: codeRanges, escaped: escaped, occupied: &occupied, protectedRanges: &protectedRanges, into: &embedAndImageSpans)
             collectMarkdownLinksOrImages(in: ns, searchRange: searchRange, lineOrigin: lineOrigin, isImage: true, codeRanges: codeRanges, escaped: escaped, occupied: &occupied, protectedRanges: &protectedRanges, into: &embedAndImageSpans)
-        }
-        if mask.contains(.bracket) {
-            collectFootnoteReferences(in: content, ns: ns, searchRange: searchRange, lineOrigin: lineOrigin, escaped: escaped, occupied: &occupied, protectedRanges: &protectedRanges, into: &linkSpans)
         }
         if mask.contains(.bracket) || mask.contains(.lessThan) {
             collectInlineLinks(in: content, ns: ns, searchRange: searchRange, lineOrigin: lineOrigin, referenceDefinitions: referenceDefinitions, mask: mask, codeRanges: codeRanges, escaped: escaped, occupied: &occupied, protectedRanges: &protectedRanges, into: &linkSpans)
+        }
+        if mask.contains(.bracket) {
+            collectFootnoteReferences(in: content, ns: ns, searchRange: searchRange, lineOrigin: lineOrigin, escaped: escaped, occupied: &occupied, protectedRanges: &protectedRanges, into: &linkSpans)
         }
         if mask.contains(.dollar) {
             collectInlineMath(in: content, ns: ns, searchRange: searchRange, lineOrigin: lineOrigin, escaped: escaped, occupied: &occupied, protectedRanges: protectedRanges, into: &mathSpans)
@@ -156,41 +155,135 @@ enum LiveMarkdownInlineParser {
     }
 
     private static func collectLeafnoteEmbeds(
-        in content: String,
-        ns: NSString,
+        in ns: NSString,
         searchRange: NSRange,
         lineOrigin: Int,
+        codeRanges: IndexSet,
         escaped: IndexSet,
         occupied: inout IndexSet,
         protectedRanges: inout [NSRange],
         into spans: inout [LeafspanLiveMarkdownInlineSpan]
     ) {
-        guard let embedRegex = Self.leafnoteEmbedRegex else { return }
-        for m in embedRegex.matches(in: content, range: searchRange) {
-            let full = m.range
-            let pathRange = m.range(at: 1)
-            let fragmentRange = m.range(at: 2)
-            let captionRange = m.range(at: 3)
-            guard !escaped.contains(full.location),
-                  canClaim(full, length: ns.length, occupied: occupied),
-                  !intersectsProtectedRange(full, protected: protectedRanges),
-                  pathRange.length > 0 else { continue }
-            claim(full, in: &occupied)
-            protectedRanges.append(full)
-            let rawPath = ns.substring(with: pathRange).trimmingCharacters(in: .whitespaces)
-            let fragment = (fragmentRange.location != NSNotFound && fragmentRange.length > 0)
-                ? ns.substring(with: fragmentRange).trimmingCharacters(in: .whitespaces)
-                : nil
-            let fullPath = fragment.map { "\(rawPath)#\($0)" } ?? rawPath
-            let visibleRange = (captionRange.location != NSNotFound && captionRange.length > 0) ? captionRange : pathRange
-            let trailStart = NSMaxRange(visibleRange)
+        let end = NSMaxRange(searchRange)
+        var idx = searchRange.location
+        while idx + 2 < end {
+            guard ns.character(at: idx) == 33,
+                  ns.character(at: idx + 1) == 91,
+                  ns.character(at: idx + 2) == 91,
+                  !escaped.contains(idx),
+                  !escaped.contains(idx + 1),
+                  !escaped.contains(idx + 2),
+                  !occupied.contains(idx) else {
+                idx += 1
+                continue
+            }
+            guard let parsed = scanLeafnoteEmbed(in: ns, from: idx, end: end, codeRanges: codeRanges, escaped: escaped),
+                  canClaim(parsed.full, length: ns.length, occupied: occupied),
+                  !intersectsProtectedRange(parsed.full, protected: protectedRanges) else {
+                idx += 1
+                continue
+            }
+            claim(parsed.full, in: &occupied)
+            protectedRanges.append(parsed.full)
+            let trailStart = NSMaxRange(parsed.visibleRange)
             spans.append(.image(
-                altRange: shift(visibleRange, by: lineOrigin),
-                path: fullPath,
-                leadingSyntax: shift(NSRange(location: full.location, length: visibleRange.location - full.location), by: lineOrigin),
-                trailingSyntax: shift(NSRange(location: trailStart, length: NSMaxRange(full) - trailStart), by: lineOrigin)
+                altRange: shift(parsed.visibleRange, by: lineOrigin),
+                path: parsed.fullPath,
+                leadingSyntax: shift(NSRange(location: parsed.full.location, length: parsed.visibleRange.location - parsed.full.location), by: lineOrigin),
+                trailingSyntax: shift(NSRange(location: trailStart, length: NSMaxRange(parsed.full) - trailStart), by: lineOrigin)
             ))
+            idx = NSMaxRange(parsed.full)
         }
+    }
+
+    private static func scanLeafnoteEmbed(
+        in ns: NSString,
+        from start: Int,
+        end: Int,
+        codeRanges: IndexSet,
+        escaped: IndexSet
+    ) -> (full: NSRange, visibleRange: NSRange, fullPath: String)? {
+        var cursor = start + 3
+        var innerBracketDepth = 0
+        var pipeIndex: Int?
+        var closeIndex: Int?
+
+        while cursor < end {
+            if codeRanges.contains(cursor) || escaped.contains(cursor) {
+                cursor += 1
+                continue
+            }
+            let ch = ns.character(at: cursor)
+            if ch == 92 {
+                cursor += 1
+                continue
+            }
+            if ch == 91 {
+                if cursor + 1 < end && ns.character(at: cursor + 1) == 91 {
+                    return nil
+                }
+                innerBracketDepth += 1
+            } else if ch == 93 {
+                if innerBracketDepth > 0 {
+                    innerBracketDepth -= 1
+                } else if cursor + 1 < end && ns.character(at: cursor + 1) == 93 && !escaped.contains(cursor + 1) {
+                    closeIndex = cursor
+                    break
+                }
+            } else if ch == 124 && innerBracketDepth == 0 && pipeIndex == nil {
+                pipeIndex = cursor
+            }
+            cursor += 1
+        }
+
+        guard let closeIndex else { return nil }
+        let targetEnd = pipeIndex ?? closeIndex
+        let targetRange = trimmedHorizontalRange(in: ns, from: start + 3, to: targetEnd)
+        guard targetRange.length > 0 else { return nil }
+        let (pathRange, fragmentRange) = splitLeafnotePathAndFragment(in: ns, range: targetRange)
+        guard pathRange.length > 0 else { return nil }
+        let rawPath = ns.substring(with: pathRange)
+        guard rawPath.lowercased().hasSuffix(".leafnote") else { return nil }
+        let fragment = fragmentRange.flatMap { $0.length > 0 ? ns.substring(with: $0) : nil }
+        let fullPath = fragment.map { "\(rawPath)#\($0)" } ?? rawPath
+        let captionRange = pipeIndex.map { trimmedHorizontalRange(in: ns, from: $0 + 1, to: closeIndex) }
+        let visibleRange = (captionRange?.length ?? 0) > 0 ? captionRange! : pathRange
+        return (NSRange(location: start, length: (closeIndex + 2) - start), visibleRange, fullPath)
+    }
+
+    private static func trimmedHorizontalRange(in ns: NSString, from start: Int, to end: Int) -> NSRange {
+        var lo = start
+        var hi = end
+        while lo < hi && (ns.character(at: lo) == 32 || ns.character(at: lo) == 9) { lo += 1 }
+        while hi > lo && (ns.character(at: hi - 1) == 32 || ns.character(at: hi - 1) == 9) { hi -= 1 }
+        return NSRange(location: lo, length: hi - lo)
+    }
+
+    static func splitPathAndFragment(_ rawPath: String) -> (String, String?) {
+        guard !rawPath.lowercased().hasSuffix(".leafnote"),
+              let hashIdx = rawPath.lastIndex(of: "#") else {
+            return (rawPath, nil)
+        }
+        let base = String(rawPath[..<hashIdx])
+        let fragment = String(rawPath[rawPath.index(after: hashIdx)...])
+        return (base, fragment.isEmpty ? nil : fragment)
+    }
+
+    private static func splitLeafnotePathAndFragment(in ns: NSString, range: NSRange) -> (NSRange, NSRange?) {
+        let raw = ns.substring(with: range)
+        if raw.lowercased().hasSuffix(".leafnote") {
+            return (range, nil)
+        }
+        var cursor = NSMaxRange(range)
+        while cursor > range.location {
+            cursor -= 1
+            if ns.character(at: cursor) == 35 {
+                let pathRange = trimmedHorizontalRange(in: ns, from: range.location, to: cursor)
+                let fragmentRange = trimmedHorizontalRange(in: ns, from: cursor + 1, to: NSMaxRange(range))
+                return (pathRange, fragmentRange.length > 0 ? fragmentRange : nil)
+            }
+        }
+        return (range, nil)
     }
 
     private static func collectMarkdownLinksOrImages(
@@ -447,6 +540,9 @@ enum LiveMarkdownInlineParser {
             let lead = NSRange(location: full.location, length: 1)
             let trail = NSRange(location: NSMaxRange(label), length: NSMaxRange(full) - NSMaxRange(label))
             guard !escaped.contains(full.location),
+                  !escaped.contains(NSMaxRange(label)),
+                  !escaped.contains(refRange.location - 1),
+                  !escaped.contains(NSMaxRange(full) - 1),
                   canClaim(lead, length: ns.length, occupied: occupied),
                   canClaim(trail, length: ns.length, occupied: occupied),
                   !intersectsProtectedRange(full, protected: protectedRanges),
@@ -475,6 +571,7 @@ enum LiveMarkdownInlineParser {
             let lead = NSRange(location: full.location, length: 1)
             let trail = NSRange(location: NSMaxRange(label), length: 1)
             guard !escaped.contains(full.location),
+                  !escaped.contains(NSMaxRange(label)),
                   canClaim(lead, length: ns.length, occupied: occupied),
                   canClaim(trail, length: ns.length, occupied: occupied),
                   !intersectsProtectedRange(full, protected: protectedRanges),
@@ -500,6 +597,7 @@ enum LiveMarkdownInlineParser {
         for m in autolinkRegex.matches(in: content, range: searchRange) {
             let full = m.range, urlRange = m.range(at: 1)
             guard !escaped.contains(full.location),
+                  !escaped.contains(NSMaxRange(full) - 1),
                   canClaim(full, length: ns.length, occupied: occupied),
                   !intersectsProtectedRange(full, protected: protectedRanges),
                   urlRange.length > 0 else { continue }
@@ -521,7 +619,14 @@ enum LiveMarkdownInlineParser {
         guard let wikiRegex = Self.wikiLinkRegex else { return }
         for m in wikiRegex.matches(in: content, range: searchRange) {
             let full = m.range, targetRange = m.range(at: 1), aliasRange = m.range(at: 2)
-            guard !escaped.contains(full.location),
+            let isPrecededByBang = full.location > 0 && ns.character(at: full.location - 1) == 33
+            let hasEscapedPipe = aliasRange.location != NSNotFound && escaped.contains(NSMaxRange(targetRange))
+            guard !isPrecededByBang,
+                  !escaped.contains(full.location),
+                  !escaped.contains(full.location + 1),
+                  !escaped.contains(NSMaxRange(full) - 2),
+                  !escaped.contains(NSMaxRange(full) - 1),
+                  !hasEscapedPipe,
                   canClaim(full, length: ns.length, occupied: occupied),
                   !intersectsProtectedRange(full, protected: protectedRanges),
                   targetRange.length > 0 else { continue }
@@ -552,6 +657,8 @@ enum LiveMarkdownInlineParser {
             let full = m.range
             let label = m.range(at: 1)
             guard !escaped.contains(full.location),
+                  !escaped.contains(full.location + 1),
+                  !escaped.contains(NSMaxRange(full) - 1),
                   canClaim(full, length: ns.length, occupied: occupied),
                   !intersectsProtectedRange(full, protected: protectedRanges),
                   label.length > 0 else { continue }
