@@ -94,4 +94,62 @@ final class PDFAnnotationInteropTests: XCTestCase {
         XCTAssertEqual(bridged?.type, "Highlight")
         _ = pageBounds
     }
+
+    func testLoadSidecarRecordsPreventsCrossFolderLeakageAndSupportsMovedOrLegacyKeys() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("leafspan-pdf-sidecar-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+
+        let courseA = root.appendingPathComponent("CourseA", isDirectory: true)
+        let courseB = root.appendingPathComponent("CourseB", isDirectory: true)
+        let legacyDir = root.appendingPathComponent("Legacy", isDirectory: true)
+        try fm.createDirectory(at: courseA, withIntermediateDirectories: true)
+        try fm.createDirectory(at: courseB, withIntermediateDirectories: true)
+        try fm.createDirectory(at: legacyDir, withIntermediateDirectories: true)
+
+        let pdfA = courseA.appendingPathComponent("syllabus.pdf")
+        let pdfB = courseB.appendingPathComponent("syllabus.pdf")
+        let movedTarget = courseB.appendingPathComponent("moved.pdf")
+        let legacyPDF = legacyDir.appendingPathComponent("flat-legacy.pdf")
+        try Data("%PDF-1.4\n".utf8).write(to: pdfA)
+        try Data("%PDF-1.4\n".utf8).write(to: pdfB)
+        try Data("%PDF-1.4\n".utf8).write(to: movedTarget)
+        try Data("%PDF-1.4\n".utf8).write(to: legacyPDF)
+
+        let sidecarDir = root.appendingPathComponent(".leafspan", isDirectory: true)
+        try fm.createDirectory(at: sidecarDir, withIntermediateDirectories: true)
+        let sidecarURL = sidecarDir.appendingPathComponent("pdf-annotations.json")
+
+        let recordA = LeafspanPDFStudyRecord(pdfKey: "CourseA/syllabus.pdf", page: 1, quote: "Course A only")
+        let recordMoved = LeafspanPDFStudyRecord(pdfKey: "Archive/moved.pdf", page: 3, quote: "Moved PDF highlight")
+        let recordLegacy = LeafspanPDFStudyRecord(pdfKey: "flat-legacy.pdf", page: 2, quote: "Legacy flat highlight")
+
+        let payload: [String: Any] = [
+            "version": 1,
+            "annotations": [
+                "CourseA/syllabus.pdf": [try JSONSerialization.jsonObject(with: JSONEncoder().encode(recordA))],
+                "Archive/moved.pdf": [try JSONSerialization.jsonObject(with: JSONEncoder().encode(recordMoved))],
+                "flat-legacy.pdf": [try JSONSerialization.jsonObject(with: JSONEncoder().encode(recordLegacy))]
+            ]
+        ]
+        let data = try JSONSerialization.data(withJSONObject: payload, options: [.prettyPrinted])
+        try data.write(to: sidecarURL)
+
+        // Exact key loads CourseA/syllabus.pdf records.
+        let loadedA = LeafspanPDFAnnotationInterop.loadSidecarRecords(for: pdfA, in: root)
+        XCTAssertEqual(loadedA.map(\.quote), ["Course A only"])
+
+        // CourseB/syllabus.pdf exists separately on disk; it must NOT inherit CourseA/syllabus.pdf's records.
+        let loadedB = LeafspanPDFAnnotationInterop.loadSidecarRecords(for: pdfB, in: root)
+        XCTAssertTrue(loadedB.isEmpty)
+
+        // Unique moved key whose original path (Archive/moved.pdf) no longer exists falls back cleanly.
+        let loadedMoved = LeafspanPDFAnnotationInterop.loadSidecarRecords(for: movedTarget, in: root)
+        XCTAssertEqual(loadedMoved.map(\.quote), ["Moved PDF highlight"])
+
+        // Unique legacy flat basename key falls back cleanly.
+        let loadedLegacy = LeafspanPDFAnnotationInterop.loadSidecarRecords(for: legacyPDF, in: root)
+        XCTAssertEqual(loadedLegacy.map(\.quote), ["Legacy flat highlight"])
+    }
 }

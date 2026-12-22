@@ -204,7 +204,8 @@ final class PDFAnnotationStore: ObservableObject {
                     note: $0.note,
                     color: $0.color,
                     anchor: $0.anchor,
-                    createdAt: $0.createdAt
+                    createdAt: $0.createdAt,
+                    kind: $0.kind
                 )
             }
             moved.append((newKey, rewritten))

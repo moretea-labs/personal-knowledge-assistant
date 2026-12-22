@@ -145,6 +145,53 @@ final class PDFAnnotationAndCitationTests: XCTestCase {
         XCTAssertTrue(store.annotations(for: newPDF, in: root).isEmpty)
     }
 
+    @MainActor
+    func testPDFAnnotationStoreReplacePathPreservesMarkupKind() async throws {
+        let root = try makeTempWorkspace()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let folder = root.appendingPathComponent("Papers", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let originalPDF = folder.appendingPathComponent("Draft.pdf")
+        let renamedPDF = folder.appendingPathComponent("Final.pdf")
+        try Data("%PDF-1.4\n".utf8).write(to: originalPDF)
+
+        let sidecarDir = root.appendingPathComponent(".leafspan", isDirectory: true)
+        try FileManager.default.createDirectory(at: sidecarDir, withIntermediateDirectories: true)
+        let underlineID = UUID()
+        let sidecarJSON = """
+        {
+          "version": 1,
+          "annotations": {
+            "Papers/Draft.pdf": [
+              {
+                "id": "\(underlineID.uuidString)",
+                "pdfKey": "Papers/Draft.pdf",
+                "page": 4,
+                "quote": "Underline preserved",
+                "note": "",
+                "color": "green",
+                "createdAt": 0,
+                "kind": "underline"
+              }
+            ]
+          }
+        }
+        """
+        try Data(sidecarJSON.utf8).write(to: sidecarDir.appendingPathComponent("pdf-annotations.json"))
+
+        let store = PDFAnnotationStore()
+        store.load(for: root)
+        for _ in 0..<40 where store.annotations(for: originalPDF, in: root).isEmpty {
+            try await Task.sleep(for: .milliseconds(25))
+        }
+
+        store.replacePath(originalPDF, with: renamedPDF, in: root)
+        let rebased = store.annotations(for: renamedPDF, in: root)
+        XCTAssertEqual(rebased.first?.id, underlineID)
+        XCTAssertEqual(rebased.first?.kind, .underline)
+    }
+
     func testExtractCitedRegionsFindsBothInlineAndReferenceAnchoredPassages() throws {
         let root = try makeTempWorkspace()
         defer { try? FileManager.default.removeItem(at: root) }

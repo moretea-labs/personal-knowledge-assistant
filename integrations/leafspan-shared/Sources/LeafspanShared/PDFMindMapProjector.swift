@@ -315,7 +315,11 @@ public enum LeafspanPDFMindMapProjector {
         let quoteText = truncate(sanitizeSingleLine(record.quote), limit: maxQuoteLength)
         let noteText = sanitizeSingleLine(record.note)
         let fragment: String
-        if let rawFragment = record.anchorFragment, !rawFragment.isEmpty {
+        if let rawFragment = record.anchorFragment?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !rawFragment.isEmpty,
+           !rawFragment.contains("#"),
+           !rawFragment.contains(where: \.isWhitespace),
+           LeafspanPDFSourceAnchor.parse(fragment: rawFragment) != nil {
             fragment = rawFragment
         } else {
             fragment = "page=\(record.page)"
@@ -379,20 +383,23 @@ public enum LeafspanPDFMindMapProjector {
     }
 
     private static func encodeMarkdownLinkTarget(_ path: String) -> String {
-        path
-            .replacingOccurrences(of: "%", with: "%25")
-            .replacingOccurrences(of: " ", with: "%20")
-            .replacingOccurrences(of: "(", with: "%28")
-            .replacingOccurrences(of: ")", with: "%29")
+        var allowed = CharacterSet.urlPathAllowed
+        allowed.remove(charactersIn: "#?()%")
+        return path.addingPercentEncoding(withAllowedCharacters: allowed) ?? path
     }
 
     private static func yamlScalar(_ value: String) -> String {
         let trimmed = sanitizeSingleLine(value)
-        if trimmed.contains(":") || trimmed.contains("#") || trimmed.contains("\"") || trimmed.contains(" ") {
-            let escaped = trimmed.replacingOccurrences(of: "\"", with: "\\\"")
-            return "\"\(escaped)\""
-        }
-        return trimmed
+        let specialCharacters = CharacterSet(charactersIn: ":,[]{}#\"'\\&*!|>%@` \t")
+        let needsQuoting = trimmed.isEmpty
+            || trimmed.hasPrefix("-")
+            || trimmed.hasPrefix("?")
+            || trimmed.rangeOfCharacter(from: specialCharacters) != nil
+        guard needsQuoting else { return trimmed }
+        let escaped = trimmed
+            .replacingOccurrences(of: "\\", with: "\\\\")
+            .replacingOccurrences(of: "\"", with: "\\\"")
+        return "\"\(escaped)\""
     }
 
     private static func escapeInlineText(_ text: String) -> String {

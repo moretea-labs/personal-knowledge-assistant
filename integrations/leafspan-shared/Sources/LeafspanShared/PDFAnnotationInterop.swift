@@ -172,8 +172,10 @@ public enum LeafspanPDFAnnotationInterop {
     ) -> [LeafspanPDFStudyRecord] {
         guard let workspaceRoot else { return [] }
         let fileURL = sidecarURL(for: workspaceRoot)
-        guard FileManager.default.fileExists(atPath: fileURL.path),
-              let data = try? Data(contentsOf: fileURL),
+        let existsOnDisk = FileManager.default.fileExists(atPath: fileURL.path)
+            || LeafspanCloudFileInspector.isDataless(fileURL)
+        guard existsOnDisk,
+              let data = try? LeafspanCoordinatedFileIO.coordinatedRead(from: fileURL),
               let envelope = try? JSONDecoder().decode(SidecarEnvelope.self, from: data) else {
             return []
         }
@@ -181,11 +183,39 @@ public enum LeafspanPDFAnnotationInterop {
         if let direct = envelope.annotations[key] {
             return direct
         }
+        return resolveFallbackSidecarRecords(
+            for: pdfURL,
+            in: workspaceRoot,
+            annotations: envelope.annotations
+        )
+    }
+
+    private static func resolveFallbackSidecarRecords(
+        for pdfURL: URL,
+        in workspaceRoot: URL,
+        annotations: [String: [LeafspanPDFStudyRecord]]
+    ) -> [LeafspanPDFStudyRecord] {
         let fallbackName = pdfURL.lastPathComponent
-        if let matched = envelope.annotations.first(where: { $0.key.hasSuffix("/" + fallbackName) || $0.key == fallbackName }) {
+        guard !fallbackName.isEmpty else { return [] }
+        let matches = annotations.filter {
+            $0.key == fallbackName || $0.key.hasSuffix("/" + fallbackName)
+        }
+        guard matches.count == 1, let matched = matches.first else {
+            return []
+        }
+        if matched.key == fallbackName {
             return matched.value
         }
-        return []
+        // Only migrate a unique relative key when the original file no longer exists
+        // on disk (moved PDF), preventing cross-folder leakage between two same-named PDFs.
+        guard !matched.key.hasPrefix("/") else { return [] }
+        let canonicalRoot = workspaceRoot.standardizedFileURL.resolvingSymlinksInPath()
+        let previousURL = canonicalRoot.appendingPathComponent(matched.key)
+        guard !FileManager.default.fileExists(atPath: previousURL.path),
+              !LeafspanCloudFileInspector.isDataless(previousURL) else {
+            return []
+        }
+        return matched.value
     }
 
     /// Bridges macOS sidecar annotations onto an in-memory `PDFDocument` (used by iPadOS on load)

@@ -133,4 +133,67 @@ final class PDFMindMapProjectorTests: XCTestCase {
         XCTAssertTrue(projected.markdown.contains("- Introduction ([p. 1](Research%20Paper.pdf#page=1))"))
         XCTAssertTrue(projected.markdown.contains("- Conclusion ([p. 2](Research%20Paper.pdf#page=2))"))
     }
+
+    func testEncodesHashQueryBracketsPercentAndQuotesSpecialYAMLScalars() {
+        let outline = [
+            LeafspanPDFOutlineItem(title: "Section 1", page: 2)
+        ]
+        let anchor = LeafspanPDFSourceAnchor(
+            page: 4,
+            normalizedRects: [CGRect(x: 0.1, y: 0.2, width: 0.5, height: 0.05)],
+            fingerprint: "0123456789abcdef"
+        )
+        let annotations = [
+            LeafspanPDFStudyRecord(
+                pdfKey: "Lecture #1 (Part 2)?.pdf",
+                page: 4,
+                quote: "Important quote",
+                anchorFragment: anchor?.fragment
+            )
+        ]
+        let options = LeafspanPDFMindMapProjectionOptions(
+            tags: ["pdf-mindmap", "study/v1:alpha", "-draft", "a,b", #"quote\path"tag"#]
+        )
+
+        let result = LeafspanPDFMindMapProjector.project(
+            title: "Lecture #1",
+            pdfLinkPath: #"Lecture #1 (100%) [v2]?.pdf"#,
+            outline: outline,
+            annotations: annotations,
+            options: options
+        )
+
+        let expectedEncoded = "Lecture%20%231%20%28100%25%29%20%5Bv2%5D%3F.pdf"
+        XCTAssertTrue(result.markdown.contains("- Section 1 ([p. 2](\(expectedEncoded)#page=2))"))
+        XCTAssertTrue(result.markdown.contains("  - Important quote ([p. 4](\(expectedEncoded)#\(anchor!.fragment)))"))
+        XCTAssertTrue(result.markdown.contains(#"tags: [pdf-mindmap, "study/v1:alpha", "-draft", "a,b", "quote\\path\"tag"]"#))
+
+        let targetURL = URL(string: "\(expectedEncoded)#page=2")
+        XCTAssertNotNil(targetURL)
+        XCTAssertEqual(targetURL.flatMap { LeafspanPDFPageReference.page(from: $0) }, 2)
+
+        let parsed = LeafspanTagAndFrontmatterParser.parse(markdown: result.markdown)
+        XCTAssertEqual(parsed.frontmatter?.firstValue(forKey: "source"), #"Lecture #1 (100%) [v2]?.pdf"#)
+        XCTAssertEqual(parsed.frontmatter?.values(forKey: "tags"), ["pdf-mindmap", "study/v1:alpha", "-draft", "a,b", #"quote\path"tag"#])
+        XCTAssertTrue(parsed.frontmatterTags.contains("pdf-mindmap"))
+    }
+
+    func testSanitizesMalformedAnchorFragmentToCleanPageFallback() {
+        let malformed = LeafspanPDFStudyRecord(
+            pdfKey: "Notes.pdf",
+            page: 7,
+            quote: "Broken anchor fallback",
+            anchorFragment: "page=7&bad#fragment with spaces"
+        )
+
+        let result = LeafspanPDFMindMapProjector.project(
+            title: "Notes",
+            pdfLinkPath: "Notes.pdf",
+            outline: [],
+            annotations: [malformed]
+        )
+
+        XCTAssertTrue(result.markdown.contains("  - Broken anchor fallback ([p. 7](Notes.pdf#page=7))"))
+        XCTAssertFalse(result.markdown.contains("bad#fragment"))
+    }
 }
