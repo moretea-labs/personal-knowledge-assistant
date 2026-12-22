@@ -242,7 +242,8 @@ public enum LeafspanMarkdownHTMLExporter {
     // MARK: - Frontmatter & Reference Definitions
 
     private static func extractFrontmatter(from text: String) -> ([String: String], String) {
-        let lines = text.components(separatedBy: "\n")
+        let strippedBOM = text.hasPrefix("\u{FEFF}") ? String(text.dropFirst()) : text
+        let lines = strippedBOM.components(separatedBy: "\n")
         guard lines.first?.trimmingCharacters(in: .whitespaces) == "---" else {
             return ([:], text)
         }
@@ -344,7 +345,10 @@ public enum LeafspanMarkdownHTMLExporter {
                    let keyRange = Range(match.range(at: 1), in: line),
                    let urlRange = Range(match.range(at: 2), in: line) {
                     let key = String(line[keyRange]).lowercased()
-                    let url = String(line[urlRange])
+                    var url = String(line[urlRange])
+                    if url.hasPrefix("<"), url.hasSuffix(">"), url.count >= 2 {
+                        url = String(url.dropFirst().dropLast())
+                    }
                     refs[key] = url
                     continue
                 }
@@ -382,7 +386,7 @@ public enum LeafspanMarkdownHTMLExporter {
 
             if let fence = LeafspanPreviewCodeFence.parse(trimmed) {
                 out.append(consumeFencedBlock(lines: lines, index: &i, openingFence: fence, hasMath: &hasMath, hasMermaid: &hasMermaid))
-            } else if trimmed.hasPrefix("$$") {
+            } else if canConsumeDisplayMathBlock(lines: lines, at: i, trimmed: trimmed) {
                 hasMath = true
                 out.append(consumeDisplayMathBlock(lines: lines, index: &i, trimmed: trimmed))
             } else if let heading = parseHeading(trimmed) {
@@ -442,11 +446,44 @@ public enum LeafspanMarkdownHTMLExporter {
         return "<pre><code\(cls)>\(escapeHTML(code))</code></pre>"
     }
 
+    private static func canConsumeDisplayMathBlock(
+        lines: [String],
+        at index: Int,
+        trimmed: String
+    ) -> Bool {
+        guard trimmed.hasPrefix("$$") else { return false }
+        if trimmed == "$$$$" { return true }
+        if trimmed.count > 4 && trimmed.hasSuffix("$$") {
+            let inner = String(trimmed.dropFirst(2).dropLast(2))
+            return !inner.contains("$$")
+        }
+        var fence: LeafspanPreviewCodeFence?
+        for scan in (index + 1)..<lines.count {
+            let scanTrimmed = lines[scan].trimmingCharacters(in: .whitespaces)
+            if let parsed = LeafspanPreviewCodeFence.parse(scanTrimmed) {
+                if let active = fence {
+                    if active.isClosed(by: scanTrimmed) { fence = nil }
+                } else {
+                    fence = parsed
+                }
+                continue
+            }
+            if fence == nil && scanTrimmed.hasSuffix("$$") {
+                return true
+            }
+        }
+        return false
+    }
+
     private static func consumeDisplayMathBlock(
         lines: [String],
         index i: inout Int,
         trimmed: String
     ) -> String {
+        if trimmed == "$$$$" {
+            i += 1
+            return "<div class=\"leafspan-math-block\" data-math=\"\"></div>"
+        }
         if trimmed.count > 4 && trimmed.hasSuffix("$$") {
             let expr = String(trimmed.dropFirst(2).dropLast(2)).trimmingCharacters(in: .whitespaces)
             i += 1
@@ -598,7 +635,7 @@ public enum LeafspanMarkdownHTMLExporter {
         var paraLines: [String] = []
         while i < lines.count {
             let cur = lines[i].trimmingCharacters(in: .whitespaces)
-            if cur.isEmpty || LeafspanPreviewCodeFence.parse(cur) != nil || cur.hasPrefix("$$")
+            if cur.isEmpty || LeafspanPreviewCodeFence.parse(cur) != nil || canConsumeDisplayMathBlock(lines: lines, at: i, trimmed: cur)
                 || cur.hasPrefix(">") || parseHeading(cur) != nil
                 || isHorizontalRule(cur)
                 || (cur.contains("|") && i + 1 < lines.count && isTableSeparator(lines[i + 1]))
@@ -629,7 +666,7 @@ public enum LeafspanMarkdownHTMLExporter {
             return "\u{0000}PH\(idx)\u{0000}"
         }
 
-        var working = raw
+        var working = raw.replacingOccurrences(of: "\u{0000}", with: "")
 
         // 1. Inline code spans (supports single and multi-backtick runs)
         working = stashInlineCodeSpans(in: working, stash: stash)
@@ -645,10 +682,8 @@ public enum LeafspanMarkdownHTMLExporter {
             return stash("<span class=\"leafspan-math-inline\" data-math=\"\(escapeAttribute(expr))\">\(escapeHTML(expr))</span>")
         }
 
-        // 3. Images ![alt](src)
-        working = replaceRegex(working, pattern: #"!\[([^\]]*)\]\(([^)\s]+)(?:\s+\"[^\"]*\")?\)"#) { groups in
-            let alt = groups[1]
-            let rawTarget = groups[2]
+        // 3. Images ![alt](src) (supports balanced parentheses and <...> destinations)
+        working = LeafspanMarkdownHTMLInlineLinks.replaceInlineLinks(in: working, imagesOnly: true) { alt, rawTarget in
             guard isSafeExportURL(rawTarget, allowDataImage: true) else {
                 return stash(escapeHTML(alt))
             }
@@ -669,26 +704,26 @@ public enum LeafspanMarkdownHTMLExporter {
             guard let target = references[key] else {
                 return groups[0]
             }
+            let formattedLabel = applyInlineEmphasis(escapeHTML(label))
             guard isSafeExportURL(target, allowDataImage: false) else {
-                return stash(escapeHTML(label))
+                return stash(formattedLabel)
             }
             if target.lowercased().contains(".pdf") {
-                return stash("<span class=\"pdf-cite\" title=\"\(escapeAttribute(target))\">↗ \(escapeHTML(label))</span>")
+                return stash("<span class=\"pdf-cite\" title=\"\(escapeAttribute(target))\">↗ \(formattedLabel)</span>")
             }
-            return stash("<a href=\"\(escapeAttribute(target))\">\(escapeHTML(label))</a>")
+            return stash("<a href=\"\(escapeAttribute(target))\">\(formattedLabel)</a>")
         }
 
-        // 6. Inline links [label](url)
-        working = replaceRegex(working, pattern: #"\[([^\]]+)\]\(([^)\s]+)(?:\s+\"[^\"]*\")?\)"#) { groups in
-            let label = groups[1]
-            let url = groups[2]
+        // 6. Inline links [label](url) (supports balanced parentheses and <...> destinations)
+        working = LeafspanMarkdownHTMLInlineLinks.replaceInlineLinks(in: working, imagesOnly: false) { label, url in
+            let formattedLabel = applyInlineEmphasis(escapeHTML(label))
             guard isSafeExportURL(url, allowDataImage: false) else {
-                return stash(escapeHTML(label))
+                return stash(formattedLabel)
             }
             if url.lowercased().contains(".pdf#page=") {
-                return stash("<span class=\"pdf-cite\" title=\"\(escapeAttribute(url))\">↗ \(escapeHTML(label))</span>")
+                return stash("<span class=\"pdf-cite\" title=\"\(escapeAttribute(url))\">↗ \(formattedLabel)</span>")
             }
-            return stash("<a href=\"\(escapeAttribute(url))\">\(escapeHTML(label))</a>")
+            return stash("<a href=\"\(escapeAttribute(url))\">\(formattedLabel)</a>")
         }
 
         // 7. Wikilinks [[Target]] or [[Target|Alias]]
@@ -698,19 +733,22 @@ public enum LeafspanMarkdownHTMLExporter {
         }
 
         // Escape remaining raw HTML
-        working = escapeHTML(working)
+        working = applyInlineEmphasis(escapeHTML(working))
 
-        // 8. Bold, Italic, Strikethrough
+        // Restore stashed HTML tokens in reverse order so nested placeholders (e.g. linked images/code) expand cleanly.
+        for idx in placeholders.indices.reversed() {
+            working = working.replacingOccurrences(of: "\u{0000}PH\(idx)\u{0000}", with: placeholders[idx])
+        }
+        return (working, hasMath)
+    }
+
+    private static func applyInlineEmphasis(_ escapedText: String) -> String {
+        var working = escapedText
         working = replaceRegex(working, pattern: #"\*\*(?=\S)(.+?)(?<=\S)\*\*(?!\*)"#) { "<strong>\($0[1])</strong>" }
         working = replaceRegex(working, pattern: #"(?<![_\p{L}\p{N}])__(?=\S)(.+?)(?<=\S)__(?![_\p{L}\p{N}])"#) { "<strong>\($0[1])</strong>" }
         working = replaceRegex(working, pattern: #"(?<!\*)\*(?!\*)(?=\S)([^\*\n]+?)(?<=\S)\*"#) { "<em>\($0[1])</em>" }
         working = replaceRegex(working, pattern: #"~~(?=\S)([^~\n]+?)(?<=\S)~~"#) { "<del>\($0[1])</del>" }
-
-        // Restore stashed HTML tokens
-        for (idx, html) in placeholders.enumerated() {
-            working = working.replacingOccurrences(of: "\u{0000}PH\(idx)\u{0000}", with: html)
-        }
-        return (working, hasMath)
+        return working
     }
 
     // MARK: - Rich Assets & Scripts
@@ -789,8 +827,12 @@ public enum LeafspanMarkdownHTMLExporter {
               for (let idx = 0; idx < nodes.length; idx++) {
                 const el = nodes[idx];
                 const src = el.getAttribute('data-source') || el.textContent || '';
-                const { svg } = await mermaid.render('leafspan-m-' + idx, src);
-                el.innerHTML = svg;
+                try {
+                  const { svg } = await mermaid.render('leafspan-m-' + idx, src);
+                  el.innerHTML = svg;
+                } catch (diagramErr) {
+                  console.error(diagramErr);
+                }
               }
             }
           } catch (e) {
@@ -880,11 +922,11 @@ public enum LeafspanMarkdownHTMLExporter {
               cleaned.rangeOfCharacter(from: .controlCharacters) == nil else { return false }
         let lower = cleaned.lowercased()
         if allowDataImage && (
-            lower.hasPrefix("data:image/png")
-            || lower.hasPrefix("data:image/jpeg")
-            || lower.hasPrefix("data:image/jpg")
-            || lower.hasPrefix("data:image/gif")
-            || lower.hasPrefix("data:image/webp")
+            lower.hasPrefix("data:image/png;") || lower.hasPrefix("data:image/png,")
+            || lower.hasPrefix("data:image/jpeg;") || lower.hasPrefix("data:image/jpeg,")
+            || lower.hasPrefix("data:image/jpg;") || lower.hasPrefix("data:image/jpg,")
+            || lower.hasPrefix("data:image/gif;") || lower.hasPrefix("data:image/gif,")
+            || lower.hasPrefix("data:image/webp;") || lower.hasPrefix("data:image/webp,")
         ) {
             return true
         }
@@ -969,12 +1011,18 @@ public enum LeafspanMarkdownHTMLExporter {
     }
 
     private static func resolveResourceURL(_ raw: String, baseURL: URL?) -> String {
-        if raw.hasPrefix("http://") || raw.hasPrefix("https://") || raw.hasPrefix("data:") || raw.hasPrefix("file://") {
+        let lower = raw.lowercased()
+        if lower.hasPrefix("http://") || lower.hasPrefix("https://")
+            || lower.hasPrefix("data:") || lower.hasPrefix("file://")
+            || raw.hasPrefix("#") {
             return raw
         }
         guard let baseURL else { return raw }
-        let resolved = baseURL.deletingLastPathComponent().appendingPathComponent(raw).standardizedFileURL
-        return resolved.absoluteString
+        let baseDir = baseURL.deletingLastPathComponent()
+        if let relativeURL = URL(string: raw, relativeTo: baseDir) {
+            return relativeURL.absoluteURL.standardizedFileURL.absoluteString
+        }
+        return baseDir.appendingPathComponent(raw).standardizedFileURL.absoluteString
     }
 
     private static func replaceRegex(
@@ -1021,5 +1069,125 @@ public enum LeafspanMarkdownHTMLExporter {
         escapeHTML(text)
             .replacingOccurrences(of: "\"", with: "&quot;")
             .replacingOccurrences(of: "'", with: "&#39;")
+    }
+}
+
+private enum LeafspanMarkdownHTMLInlineLinks {
+    static func replaceInlineLinks(
+        in input: String,
+        imagesOnly: Bool,
+        transform: (String, String) -> String
+    ) -> String {
+        let chars = Array(input)
+        let n = chars.count
+        var out = ""
+        out.reserveCapacity(n)
+        var i = 0
+        while i < n {
+            let isImage = i + 1 < n && chars[i] == "!" && chars[i + 1] == "["
+            let startsMatch = imagesOnly ? isImage : (chars[i] == "[" && !(i > 0 && chars[i - 1] == "!"))
+            if startsMatch,
+               let parsed = parseInlineLink(chars, from: i, isImage: imagesOnly),
+               !parsed.label.isEmpty || imagesOnly {
+                out += transform(parsed.label, parsed.destination)
+                i = parsed.nextIndex
+                continue
+            }
+            out.append(chars[i])
+            i += 1
+        }
+        return out
+    }
+
+    private static func parseInlineLink(
+        _ chars: [Character],
+        from start: Int,
+        isImage: Bool
+    ) -> (label: String, destination: String, nextIndex: Int)? {
+        let labelStart = start + (isImage ? 2 : 1)
+        guard let labelEnd = findClosingBracket(chars, from: labelStart),
+              labelEnd + 1 < chars.count,
+              chars[labelEnd + 1] == "(" else {
+            return nil
+        }
+        let label = String(chars[labelStart..<labelEnd])
+        let cursor = skipSpaces(chars, from: labelEnd + 2)
+        guard let (dest, afterDest) = scanDestination(chars, from: cursor),
+              !dest.isEmpty else {
+            return nil
+        }
+        let titleStart = skipSpaces(chars, from: afterDest)
+        guard let closeIdx = skipOptionalTitle(chars, from: titleStart),
+              closeIdx < chars.count,
+              chars[closeIdx] == ")" else {
+            return nil
+        }
+        return (label, dest, closeIdx + 1)
+    }
+
+    private static func findClosingBracket(_ chars: [Character], from start: Int) -> Int? {
+        var j = start
+        var depth = 0
+        while j < chars.count {
+            let ch = chars[j]
+            if ch == "\n" { return nil }
+            if ch == "\\" && j + 1 < chars.count {
+                j += 2
+                continue
+            }
+            if ch == "[" { depth += 1 }
+            else if ch == "]" {
+                if depth == 0 { return j }
+                depth -= 1
+            }
+            j += 1
+        }
+        return nil
+    }
+
+    private static func scanDestination(_ chars: [Character], from start: Int) -> (String, Int)? {
+        let n = chars.count
+        guard start < n else { return nil }
+        if chars[start] == "<" {
+            var c = start + 1
+            while c < n && chars[c] != ">" && chars[c] != "\n" {
+                c += (chars[c] == "\\" && c + 1 < n) ? 2 : 1
+            }
+            guard c < n, chars[c] == ">" else { return nil }
+            return (String(chars[(start + 1)..<c]), c + 1)
+        }
+        var c = start
+        var parenDepth = 0
+        while c < n {
+            let ch = chars[c]
+            if ch == "\n" || ch.isWhitespace { break }
+            if ch == "(" { parenDepth += 1 }
+            else if ch == ")" {
+                if parenDepth == 0 { break }
+                parenDepth -= 1
+            }
+            c += 1
+        }
+        guard c <= n, !(c < n && chars[c] == "\n") else { return nil }
+        return (String(chars[start..<c]), c)
+    }
+
+    private static func skipOptionalTitle(_ chars: [Character], from start: Int) -> Int? {
+        let n = chars.count
+        guard start < n else { return nil }
+        guard chars[start] == "\"" || chars[start] == "'" else { return start }
+        let quote = chars[start]
+        var c = start + 1
+        while c < n && chars[c] != quote && chars[c] != "\n" {
+            c += (chars[c] == "\\" && c + 1 < n) ? 2 : 1
+        }
+        guard c < n, chars[c] == quote else { return nil }
+        return skipSpaces(chars, from: c + 1)
+    }
+
+    private static func skipSpaces(_ chars: [Character], from start: Int) -> Int {
+        var c = start
+        while c < chars.count && chars[c] == " " { c += 1 }
+        return c
     }
 }

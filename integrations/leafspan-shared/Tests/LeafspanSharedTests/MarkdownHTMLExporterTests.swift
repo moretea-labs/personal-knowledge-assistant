@@ -144,4 +144,69 @@ final class MarkdownHTMLExporterTests: XCTestCase {
         XCTAssertTrue(html.contains("<p>Paragraph before table.</p>\n<table>"))
         XCTAssertTrue(html.contains("<td>a | b</td><td>bitwise or</td>"))
     }
+
+    func testNestedInlinePlaceholdersBalancedParensAndRelativeImageResolution() {
+        let noteURL = URL(fileURLWithPath: "/tmp/LeafspanVault/Notes/Study.md")
+        let md = """
+        Linked image: [![Diagram](assets/Screen%20Shot.png "Shot")](https://leafspan.app/guide)
+        Code link: [`renderHTML`](https://en.wikipedia.org/wiki/Markdown_(software))
+        Bold link: [**Read More**][angle-ref]
+        Case-insensitive remote: ![Remote](HTTPS://example.com/banner.png)
+        Angle destination: [Guide](<assets/My Note (1).md>)
+        Bogus data scheme: ![bad](data:image/png+xml,<svg></svg>)
+
+        [angle-ref]: <https://example.com/docs_(v2)>
+        """
+
+        let html = LeafspanMarkdownHTMLExporter.renderHTML(
+            markdown: md,
+            options: LeafspanMarkdownExportOptions(
+                title: "Links & Images",
+                documentBaseURL: noteURL,
+                inlineRichAssets: false
+            )
+        )
+
+        XCTAssertFalse(html.contains("\u{0000}"))
+        XCTAssertFalse(html.contains("PH0"))
+        XCTAssertTrue(html.contains("<a href=\"https://leafspan.app/guide\"><img src=\"file:///tmp/LeafspanVault/Notes/assets/Screen%20Shot.png\" alt=\"Diagram\"></a>"))
+        XCTAssertFalse(html.contains("%2520"))
+        XCTAssertTrue(html.contains("<a href=\"https://en.wikipedia.org/wiki/Markdown_(software)\"><code>renderHTML</code></a>"))
+        XCTAssertTrue(html.contains("<a href=\"https://example.com/docs_(v2)\"><strong>Read More</strong></a>"))
+        XCTAssertTrue(html.contains("<img src=\"HTTPS://example.com/banner.png\" alt=\"Remote\">"))
+        XCTAssertTrue(html.contains("<a href=\"assets/My%20Note%20(1).md\">Guide</a>") || html.contains("<a href=\"assets/My Note (1).md\">Guide</a>"))
+        XCTAssertFalse(html.contains("data:image/png+xml"))
+    }
+
+    func testUTF8BOMFrontmatterDisplayMathBoundsAndMermaidIsolation() {
+        let md = "\u{FEFF}---\n" + """
+        title: BOM Note
+        tags: [export, math]
+        ---
+
+        $$$$
+
+        ```mermaid
+        invalid -->
+        ```
+
+        ```mermaid
+        flowchart TD
+          A --> B
+        ```
+
+        Trailing unclosed $$ should stay prose
+        After prose stays visible.
+        """
+
+        let html = LeafspanMarkdownHTMLExporter.renderHTML(
+            markdown: md,
+            options: LeafspanMarkdownExportOptions(title: "BOM & Math", inlineRichAssets: false)
+        )
+
+        XCTAssertTrue(html.contains("<span>tags: export, math</span>"))
+        XCTAssertFalse(html.contains("<p>title: BOM Note"))
+        XCTAssertTrue(html.contains("<p>Trailing unclosed $$ should stay prose After prose stays visible.</p>"))
+        XCTAssertTrue(html.contains("try {\n          const { svg } = await mermaid.render") || html.contains("catch (diagramErr)"))
+    }
 }
