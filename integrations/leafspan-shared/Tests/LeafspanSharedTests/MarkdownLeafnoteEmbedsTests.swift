@@ -42,6 +42,64 @@ final class MarkdownLeafnoteEmbedsTests: XCTestCase {
         XCTAssertEqual(LeafspanMarkdownLeafnoteEmbeds.pageIndex(fromFragment: "page-3"), 2)
         XCTAssertEqual(LeafspanMarkdownLeafnoteEmbeds.pageIndex(fromFragment: "page=2"), 1)
         XCTAssertEqual(LeafspanMarkdownLeafnoteEmbeds.pageIndex(fromFragment: "p4"), 3)
+        XCTAssertEqual(LeafspanMarkdownLeafnoteEmbeds.pageIndex(fromFragment: "p-2"), 1)
+        XCTAssertEqual(LeafspanMarkdownLeafnoteEmbeds.pageIndex(fromFragment: "p.5"), 4)
+        XCTAssertEqual(LeafspanMarkdownLeafnoteEmbeds.pageIndex(fromFragment: "3"), 2)
+        XCTAssertEqual(LeafspanMarkdownLeafnoteEmbeds.pageIndex(fromFragment: "page=2&zoom=1.5"), 1)
+        XCTAssertEqual(LeafspanMarkdownLeafnoteEmbeds.pageIndex(fromFragment: "page-0"), 0)
+        XCTAssertEqual(LeafspanMarkdownLeafnoteEmbeds.pageIndex(fromFragment: "-2"), 0)
         XCTAssertEqual(LeafspanMarkdownLeafnoteEmbeds.pageIndex(fromFragment: "invalid"), 0)
+    }
+
+    func testPreservesCRLFAndIsolatesFrontmatter() {
+        let input = "\u{FEFF}---\r\ntitle: Study\r\ncover: ![[Cover.leafnote]]\r\n---\r\nLine 1\r\n![[Flow.leafnote]]\r\nLine 2"
+        let output = LeafspanMarkdownLeafnoteEmbeds.rewriteEmbeds(in: input)
+
+        XCTAssertEqual(
+            output,
+            "\u{FEFF}---\ntitle: Study\ncover: ![[Cover.leafnote]]\n---\nLine 1\n![Flow](Flow.leafnote)\nLine 2"
+        )
+        XCTAssertFalse(output.contains("\n\n"))
+    }
+
+    func testEnforcesCommonMarkCodeFencesAndEscapedDelimiters() {
+        let input = """
+        ```info`tag` ![[ShouldRewrite.leafnote]]
+        ![[AlsoRewritten.leafnote]]
+
+        ```markdown
+        ```notclosing
+        ![[InsideFence.leafnote]]
+        ```
+
+            ```
+        ![[AfterIndentedPseudoFence.leafnote]]
+
+        Escaped embed: \\![[Literal.leafnote]]
+        Escaped tick: \\`![[RewrittenAfterTick.leafnote]]`
+        Unclosed multi-tick `` ![[RewrittenAfterUnclosedTicks.leafnote]]
+        """
+
+        let output = LeafspanMarkdownLeafnoteEmbeds.rewriteEmbeds(in: input)
+        XCTAssertTrue(output.contains("![ShouldRewrite](ShouldRewrite.leafnote)"))
+        XCTAssertTrue(output.contains("![AlsoRewritten](AlsoRewritten.leafnote)"))
+        XCTAssertTrue(output.contains("![[InsideFence.leafnote]]"))
+        XCTAssertTrue(output.contains("![AfterIndentedPseudoFence](AfterIndentedPseudoFence.leafnote)"))
+        XCTAssertTrue(output.contains("\\![[Literal.leafnote]]"))
+        XCTAssertTrue(output.contains("\\`![RewrittenAfterTick](RewrittenAfterTick.leafnote)`"))
+        XCTAssertTrue(output.contains("![RewrittenAfterUnclosedTicks](RewrittenAfterUnclosedTicks.leafnote)"))
+    }
+
+    func testEncodesParenthesesAndHashInPathsAndRecoversFromUnclosedPrefix() {
+        let input = """
+        ![[Flow (v2).leafnote]]
+        ![[C# Notes.leafnote#page-2|C# [Flow]]]
+        Prefix ![[unclosed ![[Recovered.leafnote]]
+        """
+
+        let output = LeafspanMarkdownLeafnoteEmbeds.rewriteEmbeds(in: input)
+        XCTAssertTrue(output.contains("![Flow (v2)](Flow%20%28v2%29.leafnote)"))
+        XCTAssertTrue(output.contains("![C# \\[Flow\\]](C%23%20Notes.leafnote#page-2)"))
+        XCTAssertTrue(output.contains("Prefix ![[unclosed ![Recovered](Recovered.leafnote)"))
     }
 }

@@ -1,52 +1,86 @@
 import Foundation
 
 /// Rewrites Obsidian-style `![[Diagram.leafnote]]` embeds into standard Markdown image syntax
-/// for MarkdownUI preview rendering, while ignoring fenced code blocks and inline code spans.
+/// for MarkdownUI preview rendering, while ignoring YAML frontmatter, CommonMark fenced code
+/// blocks, inline code spans, and backslash-escaped delimiters.
 public enum LeafspanMarkdownLeafnoteEmbeds {
-    /// Parses a `#page-N`, `#page=N`, `#pN`, or `#N` fragment into a 0-based page index.
+    private static let pathAllowedCharacters: CharacterSet = {
+        var allowed = CharacterSet.urlPathAllowed
+        // Keep delimiters such as parentheses, brackets, `#`, `?`, and `%` percent-encoded
+        // so Markdown image destination parsing `(url)` never terminates early.
+        allowed.remove(charactersIn: "#?[]|%()")
+        return allowed
+    }()
+
+    /// Parses a `#page-N`, `#page=N`, `#pN`, `#p-N`, `#p.N`, or `#N` fragment into a 0-based page index.
     public static func pageIndex(fromFragment fragment: String?) -> Int {
         guard let fragment else { return 0 }
-        let cleaned = fragment
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-            .lowercased()
-            .replacingOccurrences(of: "page-", with: "")
-            .replacingOccurrences(of: "page=", with: "")
-            .replacingOccurrences(of: "p.", with: "")
-            .replacingOccurrences(of: "p", with: "")
-        guard let oneBased = Int(cleaned), oneBased >= 1 else { return 0 }
+        let trimmed = fragment.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !trimmed.isEmpty else { return 0 }
+
+        let parts = trimmed.split(separator: "&").map { String($0).trimmingCharacters(in: .whitespaces) }
+        for part in parts {
+            if let index = parsePageToken(part, allowBareDigits: parts.count == 1) {
+                return index
+            }
+        }
+        return 0
+    }
+
+    private static func parsePageToken(_ token: String, allowBareDigits: Bool) -> Int? {
+        let prefixes = ["page=", "page-", "p.", "p-", "p"]
+        for prefix in prefixes where token.hasPrefix(prefix) {
+            let digits = String(token.dropFirst(prefix.count))
+            return zeroBasedPageIndex(fromDigits: digits)
+        }
+        if allowBareDigits {
+            return zeroBasedPageIndex(fromDigits: token)
+        }
+        return nil
+    }
+
+    private static func zeroBasedPageIndex(fromDigits digits: String) -> Int? {
+        guard !digits.isEmpty,
+              digits.unicodeScalars.allSatisfy({ $0.value >= 0x30 && $0.value <= 0x39 }),
+              let oneBased = Int(digits),
+              oneBased >= 1 else {
+            return nil
+        }
         return oneBased - 1
     }
 
-    /// Rewrites `![[...leafnote...]]` embeds to `![Caption](encodedPath#fragment)` outside code blocks/spans.
+    /// Rewrites `![[...leafnote...]]` embeds to `![Caption](encodedPath#fragment)` outside
+    /// YAML frontmatter, CommonMark code fences, inline code spans, and escaped delimiters.
     public static func rewriteEmbeds(in markdown: String) -> String {
         guard markdown.contains("![["), markdown.localizedCaseInsensitiveContains(".leafnote") else {
             return markdown
         }
 
+        let lines = splitLinesNormalized(markdown)
         var outputLines: [String] = []
-        let lines = markdown.components(separatedBy: .newlines)
         outputLines.reserveCapacity(lines.count)
 
-        var activeFenceChar: Character?
-        var activeFenceLength = 0
+        let bodyStartIndex = frontmatterBodyStartIndex(in: lines)
+        if bodyStartIndex > 0 {
+            outputLines.append(contentsOf: lines[0..<bodyStartIndex])
+        }
 
-        for line in lines {
-            let trimmed = line.trimmingCharacters(in: .whitespaces)
-            if let fence = detectCodeFence(in: trimmed) {
-                if let current = activeFenceChar {
-                    if fence.char == current && fence.length >= activeFenceLength {
-                        activeFenceChar = nil
-                        activeFenceLength = 0
+        var activeFence: LeafspanPreviewCodeFence?
+        for index in bodyStartIndex..<lines.count {
+            let line = lines[index]
+            if let fence = LeafspanPreviewCodeFence.parse(line) {
+                if let current = activeFence {
+                    if current.isClosed(by: line) {
+                        activeFence = nil
                     }
                 } else {
-                    activeFenceChar = fence.char
-                    activeFenceLength = fence.length
+                    activeFence = fence
                 }
                 outputLines.append(line)
                 continue
             }
 
-            if activeFenceChar != nil || !line.contains("![[") {
+            if activeFence != nil || !line.contains("![[") {
                 outputLines.append(line)
                 continue
             }
@@ -57,6 +91,30 @@ public enum LeafspanMarkdownLeafnoteEmbeds {
         return outputLines.joined(separator: "\n")
     }
 
+    private static func splitLinesNormalized(_ text: String) -> [String] {
+        if text.utf8.contains(0x0D) {
+            let normalized = text
+                .replacingOccurrences(of: "\r\n", with: "\n")
+                .replacingOccurrences(of: "\r", with: "\n")
+            return LeafspanPreviewCodeFence.splitLFStrippingCR(normalized)
+        }
+        return LeafspanPreviewCodeFence.splitLFStrippingCR(text)
+    }
+
+    private static func frontmatterBodyStartIndex(in lines: [String]) -> Int {
+        guard let first = lines.first else { return 0 }
+        let strippedFirst = first.hasPrefix("\u{FEFF}") ? String(first.dropFirst()) : first
+        guard strippedFirst.trimmingCharacters(in: .whitespaces) == "---" else { return 0 }
+        let limit = min(lines.count, 202)
+        for idx in 1..<limit {
+            let trimmed = lines[idx].trimmingCharacters(in: .whitespaces)
+            if trimmed == "---" || trimmed == "..." {
+                return idx + 1
+            }
+        }
+        return 0
+    }
+
     private static func rewriteLine(_ line: String) -> String {
         let chars = Array(line)
         var out = ""
@@ -64,6 +122,14 @@ public enum LeafspanMarkdownLeafnoteEmbeds {
         var i = 0
 
         while i < chars.count {
+            // Preserve backslash-escaped delimiters (`\![[...]]`, `` \` ``, `\\`).
+            if chars[i] == "\\", i + 1 < chars.count {
+                out.append(chars[i])
+                out.append(chars[i + 1])
+                i += 2
+                continue
+            }
+
             // Preserve inline code spans verbatim.
             if chars[i] == "`" {
                 var tickCount = 0
@@ -92,16 +158,40 @@ public enum LeafspanMarkdownLeafnoteEmbeds {
                     i = end
                     continue
                 }
+                out.append(contentsOf: chars[i..<(i + tickCount)])
+                i += tickCount
+                continue
             }
 
             // Detect `![[...]]`.
             if i + 2 < chars.count && chars[i] == "!" && chars[i + 1] == "[" && chars[i + 2] == "[" {
                 var closeIdx: Int?
                 var j = i + 3
-                while j + 1 < chars.count {
-                    if chars[j] == "]" && chars[j + 1] == "]" {
-                        closeIdx = j
+                var innerBracketDepth = 0
+                while j < chars.count {
+                    if chars[j] == "\\", j + 1 < chars.count {
+                        j += 2
+                        continue
+                    }
+                    if j + 1 < chars.count && chars[j] == "[" && chars[j + 1] == "[" {
+                        // A nested `[[` or `![[` means the outer `![[` was unclosed.
                         break
+                    }
+                    if chars[j] == "[" {
+                        innerBracketDepth += 1
+                        j += 1
+                        continue
+                    }
+                    if chars[j] == "]" {
+                        if innerBracketDepth > 0 {
+                            innerBracketDepth -= 1
+                            j += 1
+                            continue
+                        }
+                        if j + 1 < chars.count && chars[j + 1] == "]" {
+                            closeIdx = j
+                            break
+                        }
                     }
                     j += 1
                 }
@@ -139,7 +229,10 @@ public enum LeafspanMarkdownLeafnoteEmbeds {
 
         let targetPath: String
         let fragment: String?
-        if let hashIdx = targetAndAnchor.firstIndex(of: "#") {
+        if targetAndAnchor.lowercased().hasSuffix(".leafnote") {
+            targetPath = targetAndAnchor
+            fragment = nil
+        } else if let hashIdx = targetAndAnchor.lastIndex(of: "#") {
             targetPath = String(targetAndAnchor[..<hashIdx]).trimmingCharacters(in: .whitespacesAndNewlines)
             let rawFrag = String(targetAndAnchor[targetAndAnchor.index(after: hashIdx)...]).trimmingCharacters(in: .whitespacesAndNewlines)
             fragment = rawFrag.isEmpty ? nil : rawFrag
@@ -150,7 +243,8 @@ public enum LeafspanMarkdownLeafnoteEmbeds {
 
         guard targetPath.lowercased().hasSuffix(".leafnote") else { return nil }
 
-        let fallbackCaption = URL(fileURLWithPath: targetPath).deletingPathExtension().lastPathComponent
+        let rawFallback = URL(fileURLWithPath: targetPath).deletingPathExtension().lastPathComponent
+        let fallbackCaption = rawFallback.isEmpty ? URL(fileURLWithPath: targetPath).lastPathComponent : rawFallback
         let caption = (explicitCaption ?? fallbackCaption)
             .replacingOccurrences(of: "[", with: "\\[")
             .replacingOccurrences(of: "]", with: "\\]")
@@ -158,7 +252,7 @@ public enum LeafspanMarkdownLeafnoteEmbeds {
         let encodedPath = targetPath
             .split(separator: "/", omittingEmptySubsequences: false)
             .map { segment -> String in
-                String(segment).addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? String(segment)
+                String(segment).addingPercentEncoding(withAllowedCharacters: pathAllowedCharacters) ?? String(segment)
             }
             .joined(separator: "/")
 
@@ -171,15 +265,5 @@ public enum LeafspanMarkdownLeafnoteEmbeds {
         }
 
         return "![\(caption)](\(destination))"
-    }
-
-    private static func detectCodeFence(in trimmedLine: String) -> (char: Character, length: Int)? {
-        guard let first = trimmedLine.first, first == "`" || first == "~" else { return nil }
-        var count = 0
-        for ch in trimmedLine {
-            if ch == first { count += 1 } else { break }
-        }
-        guard count >= 3 else { return nil }
-        return (first, count)
     }
 }
