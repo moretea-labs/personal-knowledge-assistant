@@ -185,6 +185,25 @@ final class DataLifecycleTests: XCTestCase {
         }
     }
 
+    @MainActor
+    func testProPurchaseStatusMessagesHaveBilingualParity() {
+        XCTAssertEqual(LeafspanProPurchaseStatusMessage.allCases.count, 13)
+        for status in LeafspanProPurchaseStatusMessage.allCases {
+            let en = status.localized(chinese: false)
+            let zh = status.localized(chinese: true)
+            XCTAssertEqual(en, status.rawValue)
+            XCTAssertFalse(en.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            XCTAssertFalse(zh.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            XCTAssertNotEqual(en, zh)
+        }
+
+        let purchases = LeafspanProPurchases(isLocalQA: true)
+        XCTAssertNil(purchases.statusMessage)
+        XCTAssertNil(purchases.message)
+        XCTAssertNil(purchases.localizedMessage(chinese: false))
+        XCTAssertNil(purchases.localizedMessage(chinese: true))
+    }
+
     func testCostLRUEvictsByByteBudgetBeforeCountLimit() {
         let lru = LeafspanCostLRU<String, String>(maxCostBytes: 1000, maxCount: 100)
         lru.insert("payload-a", forKey: "a", costBytes: 400)

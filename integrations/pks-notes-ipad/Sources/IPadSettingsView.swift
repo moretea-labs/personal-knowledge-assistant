@@ -9,6 +9,7 @@ struct IPadSettingsView: View {
     @EnvironmentObject private var platform: IPadPlatformServices
     @EnvironmentObject private var purchases: LeafspanProPurchases
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.locale) private var locale
 
     @AppStorage("leafspan.ipad.pdfDarkComfort") private var pdfDarkComfort = false
     @AppStorage("leafspan.ipad.pdfDarkFollowsAppearance") private var pdfDarkFollowsAppearance = false
@@ -27,6 +28,10 @@ struct IPadSettingsView: View {
 
     private var isProActive: Bool {
         purchases.unlocked || purchases.isLocalQA
+    }
+
+    private var chinese: Bool {
+        locale.identifier.lowercased().hasPrefix("zh")
     }
 
     private static var themeImportTypes: [UTType] {
@@ -63,11 +68,13 @@ struct IPadSettingsView: View {
                     Text(statusBanner)
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(appearance.theme.ink)
+                        .multilineTextAlignment(.center)
                         .padding(.horizontal, 14)
                         .padding(.vertical, 8)
                         .background(Capsule(style: .continuous).fill(appearance.theme.surface))
                         .overlay(Capsule(style: .continuous).strokeBorder(appearance.theme.hairline, lineWidth: 0.75))
                         .shadow(color: .black.opacity(0.12), radius: 8, y: 3)
+                        .padding(.horizontal, 16)
                         .padding(.bottom, 16)
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
@@ -365,15 +372,18 @@ struct IPadSettingsView: View {
                 .accessibilityIdentifier("leafspan.settings.upgradePro")
             }
 
-            Button {
-                Task {
-                    await purchases.restore()
-                    showStatus(String(localized: "Checked purchases"))
+            if !purchases.isLocalQA {
+                Button {
+                    Task {
+                        await purchases.restore()
+                        showStatus(purchases.localizedMessage(chinese: chinese) ?? String(localized: "Checked purchases"))
+                    }
+                } label: {
+                    Label(String(localized: "Restore Purchases"), systemImage: "arrow.clockwise")
                 }
-            } label: {
-                Label(String(localized: "Restore Purchases"), systemImage: "arrow.clockwise")
+                .disabled(purchases.busy)
+                .accessibilityIdentifier("leafspan.settings.restorePurchases")
             }
-            .accessibilityIdentifier("leafspan.settings.restorePurchases")
         }
     }
 

@@ -265,7 +265,7 @@ struct IPadProPaywallView: View {
                 .accessibilityIdentifier("leafspan.ipad.pro.restore")
             }
 
-            if let message = purchases.message {
+            if let message = purchases.localizedMessage(chinese: chinese) {
                 Text(message)
                     .font(.caption)
                     .foregroundStyle(appearance.theme.secondaryInk)
@@ -324,7 +324,7 @@ struct IPadFeatureGuideView: View {
                                             .padding(.vertical, 2)
                                             .background(appearance.theme.accent.opacity(0.14), in: Capsule())
                                     }
-                                    if card.isPro && !purchases.unlocked {
+                                    if card.isPro && !purchases.unlocked && !purchases.isLocalQA {
                                         LeafspanProBadge(compact: true)
                                     }
                                 }

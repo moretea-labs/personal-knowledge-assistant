@@ -261,12 +261,68 @@ public enum LeafspanProAccess {
     ]
 }
 
+public enum LeafspanProPurchaseStatusMessage: String, CaseIterable, Equatable, Sendable {
+    case transactionUnverified = "A transaction could not be verified."
+    case productUnavailable = "Pro is not available in this App Store storefront yet."
+    case productLoadFailed = "Unable to load Pro from the App Store. Please try again later."
+    case proUnlocked = "Pro is unlocked."
+    case purchaseProcessing = "Purchase is being processed."
+    case verificationFailed = "Purchase verification failed. Pro remains locked."
+    case purchasePending = "Purchase pending approval. Pro will unlock after verification."
+    case purchaseCancelled = "Purchase cancelled."
+    case unexpectedPurchaseResult = "Unexpected App Store purchase result."
+    case purchaseFailed = "Purchase failed. Your notes were not changed."
+    case purchaseRestored = "Pro purchase restored."
+    case noPurchaseFound = "No Pro purchase found for this Apple Account."
+    case restoreFailed = "Could not restore purchases. Try again when online."
+
+    public func localized(chinese: Bool) -> String {
+        guard chinese else { return rawValue }
+        switch self {
+        case .transactionUnverified:
+            return "交易无法验证。"
+        case .productUnavailable:
+            return "当前 App Store 商店暂未提供 Pro。"
+        case .productLoadFailed:
+            return "无法从 App Store 加载 Pro，请稍后重试。"
+        case .proUnlocked:
+            return "Pro 已解锁。"
+        case .purchaseProcessing:
+            return "购买正在处理中。"
+        case .verificationFailed:
+            return "购买验证失败，Pro 仍保持锁定。"
+        case .purchasePending:
+            return "购买正在等待批准，验证通过后将解锁 Pro。"
+        case .purchaseCancelled:
+            return "已取消购买。"
+        case .unexpectedPurchaseResult:
+            return "App Store 返回了未知的购买结果。"
+        case .purchaseFailed:
+            return "购买失败；你的笔记没有任何改动。"
+        case .purchaseRestored:
+            return "已恢复 Pro 购买。"
+        case .noPurchaseFound:
+            return "此 Apple 账户未找到 Pro 购买记录。"
+        case .restoreFailed:
+            return "无法恢复购买，请联网后重试。"
+        }
+    }
+}
+
 @MainActor
 public final class LeafspanProPurchases: ObservableObject {
     @Published public private(set) var product: Product?
     @Published public private(set) var unlocked = false
     @Published public private(set) var busy = false
-    @Published public private(set) var message: String?
+    @Published public private(set) var statusMessage: LeafspanProPurchaseStatusMessage?
+
+    public var message: String? {
+        statusMessage?.rawValue
+    }
+
+    public func localizedMessage(chinese: Bool) -> String? {
+        statusMessage?.localized(chinese: chinese)
+    }
 
     public let isLocalQA: Bool
     private var updates: Task<Void, Never>?
@@ -296,7 +352,7 @@ public final class LeafspanProPurchases: ObservableObject {
                     await self.refreshEntitlement()
                     await transaction.finish()
                 } else {
-                    self.message = "A transaction could not be verified."
+                    self.statusMessage = .transactionUnverified
                 }
             }
         }
@@ -310,13 +366,9 @@ public final class LeafspanProPurchases: ObservableObject {
             product = try await Product.products(for: [LeafspanProAccess.productID]).first {
                 $0.id == LeafspanProAccess.productID && $0.type == .nonConsumable
             }
-            if product == nil {
-                message = "Pro is not available in this App Store storefront yet."
-            } else {
-                message = nil
-            }
+            statusMessage = product == nil ? .productUnavailable : nil
         } catch {
-            message = "Unable to load Pro from the App Store. Please try again later."
+            statusMessage = .productLoadFailed
         }
     }
 
@@ -353,7 +405,7 @@ public final class LeafspanProPurchases: ObservableObject {
         guard !isLocalQA, !busy else { return }
         busy = true
         defer { busy = false }
-        message = nil
+        statusMessage = nil
         if product == nil { await loadProduct() }
         guard let product else { return }
         do {
@@ -361,18 +413,18 @@ public final class LeafspanProPurchases: ObservableObject {
             case .success(.verified(let transaction)):
                 await refreshEntitlement()
                 await transaction.finish()
-                message = unlocked ? "Pro is unlocked." : "Purchase is being processed."
+                statusMessage = unlocked ? .proUnlocked : .purchaseProcessing
             case .success(.unverified):
-                message = "Purchase verification failed. Pro remains locked."
+                statusMessage = .verificationFailed
             case .pending:
-                message = "Purchase pending approval. Pro will unlock after verification."
+                statusMessage = .purchasePending
             case .userCancelled:
-                message = "Purchase cancelled."
+                statusMessage = .purchaseCancelled
             @unknown default:
-                message = "Unexpected App Store purchase result."
+                statusMessage = .unexpectedPurchaseResult
             }
         } catch {
-            message = "Purchase failed. Your notes were not changed."
+            statusMessage = .purchaseFailed
         }
     }
 
@@ -380,13 +432,13 @@ public final class LeafspanProPurchases: ObservableObject {
         guard !isLocalQA, !busy else { return }
         busy = true
         defer { busy = false }
-        message = nil
+        statusMessage = nil
         do {
             try await AppStore.sync()
             await refreshEntitlement()
-            message = unlocked ? "Pro purchase restored." : "No Pro purchase found for this Apple Account."
+            statusMessage = unlocked ? .purchaseRestored : .noPurchaseFound
         } catch {
-            message = "Could not restore purchases. Try again when online."
+            statusMessage = .restoreFailed
         }
     }
 }
