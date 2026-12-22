@@ -99,6 +99,21 @@ struct MarkdownSmartEditingTests {
         )
         #expect(checked?.text == "- [x] Buy milk")
 
+        let tabMarker = "-\t[ ] Tabbed marker\n- [x]\tTabbed body"
+        let doc = LeafspanLiveMarkdownEngine.parse(tabMarker)
+        if case .taskItem(_, let firstBox) = doc.lines[0].kind {
+            let toggledFirst = LeafspanLiveMarkdownEngine.togglingCheckbox(in: tabMarker, atUTF16Index: firstBox.location)
+            #expect(toggledFirst?.text == "-\t[x] Tabbed marker\n- [x]\tTabbed body")
+        } else {
+            Issue.record("Expected tab-separated task item on line 0")
+        }
+        if case .taskItem(_, let secondBox) = doc.lines[1].kind {
+            let toggledSecond = LeafspanLiveMarkdownEngine.togglingCheckbox(in: tabMarker, atUTF16Index: secondBox.location)
+            #expect(toggledSecond?.text == "-\t[ ] Tabbed marker\n- [ ]\tTabbed body")
+        } else {
+            Issue.record("Expected tab-separated task item on line 1")
+        }
+
         let unchecked = MarkdownSmartEditing.toggleTaskCompletion(
             in: "- [x] Buy milk",
             selection: NSRange(location: 6, length: 0)

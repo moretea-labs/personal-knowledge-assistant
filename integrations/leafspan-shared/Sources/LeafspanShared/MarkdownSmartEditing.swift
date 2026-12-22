@@ -419,21 +419,24 @@ public enum MarkdownSmartEditing {
     private static func togglingTaskMarker(in line: String) -> String? {
         let indent = leadingWhitespace(of: line)
         let rest = String(line.dropFirst(indent.count))
-        guard let marker = rest.first, marker == "-" || marker == "*" || marker == "+" else {
+        guard let marker = rest.first, marker == "-" || marker == "*" || marker == "+",
+              let markerSep = rest.dropFirst().first, markerSep == " " || markerSep == "\t" else {
             return nil
         }
-        let afterMarker = rest.dropFirst()
-        if afterMarker == " [ ]" {
-            return "\(indent)\(marker) [x]"
+        let afterSep = rest.dropFirst(2)
+        if afterSep == "[ ]" {
+            return "\(indent)\(marker)\(markerSep)[x]"
         }
-        if afterMarker == " [x]" || afterMarker == " [X]" {
-            return "\(indent)\(marker) [ ]"
+        if afterSep == "[x]" || afterSep == "[X]" {
+            return "\(indent)\(marker)\(markerSep)[ ]"
         }
-        if afterMarker.hasPrefix(" [ ] ") {
-            return "\(indent)\(marker) [x] " + afterMarker.dropFirst(5)
+        if afterSep.hasPrefix("[ ] ") || afterSep.hasPrefix("[ ]\t") {
+            let bodySep = afterSep.dropFirst(3).first!
+            return "\(indent)\(marker)\(markerSep)[x]\(bodySep)" + afterSep.dropFirst(4)
         }
-        if afterMarker.hasPrefix(" [x] ") || afterMarker.hasPrefix(" [X] ") {
-            return "\(indent)\(marker) [ ] " + afterMarker.dropFirst(5)
+        if afterSep.hasPrefix("[x] ") || afterSep.hasPrefix("[X] ") || afterSep.hasPrefix("[x]\t") || afterSep.hasPrefix("[X]\t") {
+            let bodySep = afterSep.dropFirst(3).first!
+            return "\(indent)\(marker)\(markerSep)[ ]\(bodySep)" + afterSep.dropFirst(4)
         }
         return nil
     }

@@ -4,10 +4,8 @@ import Foundation
 /// Handles inline code (single & multi-backtick), embeds/images, inline/reference/autolinks,
 /// wiki-links, inline math, backslash escapes, and nested emphasis spans.
 enum LiveMarkdownInlineParser {
-    private static let inlineMathRegex = try? NSRegularExpression(pattern: #"(?<!\\)(?<!\$)\$(?!\$)(?=\S)([^$\n]+?)(?<=\S)(?<!\\)\$(?!\$)(?!\d)"#)
+    private static let inlineMathRegex = try? NSRegularExpression(pattern: #"(?<!\$)\$(?!\$)(?=\S)((?:\\.|[^$\\\n])+?)(?<=\S)\$(?!\$)(?!\d)"#)
     private static let leafnoteEmbedRegex = try? NSRegularExpression(pattern: #"!\[\[([^\]\n|#]+?\.leafnote)(?:#([^\]\n|]+))?(?:\|([^\]\n]+))?\]\]"#, options: [.caseInsensitive])
-    private static let markdownImageRegex = try? NSRegularExpression(pattern: #"!\[([^\]\n]*)\]\(([^)\n]+)\)"#)
-    private static let markdownLinkRegex = try? NSRegularExpression(pattern: #"(?<!!)\[([^\]\n]+)\]\(([^)\n]+)\)"#)
     private static let markdownReferenceLinkRegex = try? NSRegularExpression(pattern: #"(?<!!)\[([^\]\n]+)\]\[([^\]\n]*)\]"#)
     private static let markdownShortcutRefLinkRegex = try? NSRegularExpression(pattern: #"(?<!!)\[([^\]\n]+)\](?![(\[])"#)
     private static let autolinkRegex = try? NSRegularExpression(pattern: #"<((?:https?://|mailto:)[^>\s\n]+)>"#, options: [.caseInsensitive])
@@ -68,26 +66,34 @@ enum LiveMarkdownInlineParser {
         let searchRange = NSRange(location: prefixLength, length: ns.length - prefixLength)
         let escaped = mask.contains(.backslash) ? escapedUTF16Indices(in: ns, startOffset: prefixLength) : IndexSet()
         var occupied = IndexSet()
-        var codeAndEmbedSpans: [LeafspanLiveMarkdownInlineSpan] = []
+        var codeRanges = IndexSet()
+        var protectedRanges: [NSRange] = []
+        var codeSpans: [LeafspanLiveMarkdownInlineSpan] = []
+        var embedAndImageSpans: [LeafspanLiveMarkdownInlineSpan] = []
         var linkSpans: [LeafspanLiveMarkdownInlineSpan] = []
         var mathSpans: [LeafspanLiveMarkdownInlineSpan] = []
         var emphasisSpans: [LeafspanLiveMarkdownInlineSpan] = []
-        if mask.contains(.backtick) || mask.contains(.bang) {
-            collectInlineCodeAndEmbeds(in: content, ns: ns, searchRange: searchRange, lineOrigin: lineOrigin, mask: mask, escaped: escaped, occupied: &occupied, into: &codeAndEmbedSpans)
+        if mask.contains(.backtick) {
+            collectInlineCodeSpans(in: ns, searchRange: searchRange, lineOrigin: lineOrigin, escaped: escaped, occupied: &occupied, into: &codeSpans)
+            codeRanges = occupied
+        }
+        if mask.contains(.bang) && mask.contains(.bracket) {
+            collectLeafnoteEmbeds(in: content, ns: ns, searchRange: searchRange, lineOrigin: lineOrigin, escaped: escaped, occupied: &occupied, protectedRanges: &protectedRanges, into: &embedAndImageSpans)
+            collectMarkdownLinksOrImages(in: ns, searchRange: searchRange, lineOrigin: lineOrigin, isImage: true, codeRanges: codeRanges, escaped: escaped, occupied: &occupied, protectedRanges: &protectedRanges, into: &embedAndImageSpans)
         }
         if mask.contains(.bracket) {
-            collectFootnoteReferences(in: content, ns: ns, searchRange: searchRange, lineOrigin: lineOrigin, escaped: escaped, occupied: &occupied, into: &linkSpans)
+            collectFootnoteReferences(in: content, ns: ns, searchRange: searchRange, lineOrigin: lineOrigin, escaped: escaped, occupied: &occupied, protectedRanges: &protectedRanges, into: &linkSpans)
         }
         if mask.contains(.bracket) || mask.contains(.lessThan) {
-            collectInlineLinks(in: content, ns: ns, searchRange: searchRange, lineOrigin: lineOrigin, referenceDefinitions: referenceDefinitions, mask: mask, escaped: escaped, occupied: &occupied, into: &linkSpans)
+            collectInlineLinks(in: content, ns: ns, searchRange: searchRange, lineOrigin: lineOrigin, referenceDefinitions: referenceDefinitions, mask: mask, codeRanges: codeRanges, escaped: escaped, occupied: &occupied, protectedRanges: &protectedRanges, into: &linkSpans)
         }
         if mask.contains(.dollar) {
-            collectInlineMath(in: content, ns: ns, searchRange: searchRange, lineOrigin: lineOrigin, escaped: escaped, occupied: &occupied, into: &mathSpans)
+            collectInlineMath(in: content, ns: ns, searchRange: searchRange, lineOrigin: lineOrigin, escaped: escaped, occupied: &occupied, protectedRanges: protectedRanges, into: &mathSpans)
         }
         if !mask.intersection([.star, .underscore, .tilde, .equals]).isEmpty {
-            collectInlineEmphasis(in: content, searchRange: searchRange, lineOrigin: lineOrigin, length: ns.length, mask: mask, escaped: escaped, occupied: &occupied, into: &emphasisSpans)
+            collectInlineEmphasis(in: content, searchRange: searchRange, lineOrigin: lineOrigin, length: ns.length, mask: mask, escaped: escaped, occupied: &occupied, protectedRanges: protectedRanges, into: &emphasisSpans)
         }
-        return emphasisSpans + linkSpans + mathSpans + codeAndEmbedSpans
+        return emphasisSpans + linkSpans + embedAndImageSpans + mathSpans + codeSpans
     }
 
     private static func escapedUTF16Indices(in ns: NSString, startOffset: Int) -> IndexSet {
@@ -102,25 +108,6 @@ enum LiveMarkdownInlineParser {
             }
         }
         return escaped
-    }
-
-    private static func collectInlineCodeAndEmbeds(
-        in content: String,
-        ns: NSString,
-        searchRange: NSRange,
-        lineOrigin: Int,
-        mask: TriggerMask,
-        escaped: IndexSet,
-        occupied: inout IndexSet,
-        into spans: inout [LeafspanLiveMarkdownInlineSpan]
-    ) {
-        if mask.contains(.backtick) {
-            collectInlineCodeSpans(in: ns, searchRange: searchRange, lineOrigin: lineOrigin, escaped: escaped, occupied: &occupied, into: &spans)
-        }
-        if mask.contains(.bang) && mask.contains(.bracket) {
-            collectLeafnoteEmbeds(in: content, ns: ns, searchRange: searchRange, lineOrigin: lineOrigin, escaped: escaped, occupied: &occupied, into: &spans)
-            collectMarkdownImages(in: content, ns: ns, searchRange: searchRange, lineOrigin: lineOrigin, escaped: escaped, occupied: &occupied, into: &spans)
-        }
     }
 
     private static func collectInlineCodeSpans(
@@ -175,6 +162,7 @@ enum LiveMarkdownInlineParser {
         lineOrigin: Int,
         escaped: IndexSet,
         occupied: inout IndexSet,
+        protectedRanges: inout [NSRange],
         into spans: inout [LeafspanLiveMarkdownInlineSpan]
     ) {
         guard let embedRegex = Self.leafnoteEmbedRegex else { return }
@@ -185,8 +173,10 @@ enum LiveMarkdownInlineParser {
             let captionRange = m.range(at: 3)
             guard !escaped.contains(full.location),
                   canClaim(full, length: ns.length, occupied: occupied),
+                  !intersectsProtectedRange(full, protected: protectedRanges),
                   pathRange.length > 0 else { continue }
             claim(full, in: &occupied)
+            protectedRanges.append(full)
             let rawPath = ns.substring(with: pathRange).trimmingCharacters(in: .whitespaces)
             let fragment = (fragmentRange.location != NSNotFound && fragmentRange.length > 0)
                 ? ns.substring(with: fragmentRange).trimmingCharacters(in: .whitespaces)
@@ -203,32 +193,220 @@ enum LiveMarkdownInlineParser {
         }
     }
 
-    private static func collectMarkdownImages(
-        in content: String,
-        ns: NSString,
+    private static func collectMarkdownLinksOrImages(
+        in ns: NSString,
         searchRange: NSRange,
         lineOrigin: Int,
+        isImage: Bool,
+        codeRanges: IndexSet,
         escaped: IndexSet,
         occupied: inout IndexSet,
+        protectedRanges: inout [NSRange],
         into spans: inout [LeafspanLiveMarkdownInlineSpan]
     ) {
-        guard let imageRegex = Self.markdownImageRegex else { return }
-        for m in imageRegex.matches(in: content, range: searchRange) {
-            let full = m.range
-            let alt = m.range(at: 1)
-            let pathRange = m.range(at: 2)
-            guard !escaped.contains(full.location),
-                  canClaim(full, length: ns.length, occupied: occupied),
-                  pathRange.length > 0 else { continue }
-            claim(full, in: &occupied)
-            let trailStart = NSMaxRange(alt)
-            spans.append(.image(
-                altRange: shift(alt, by: lineOrigin),
-                path: ns.substring(with: pathRange).trimmingCharacters(in: .whitespaces),
-                leadingSyntax: shift(NSRange(location: full.location, length: alt.location - full.location), by: lineOrigin),
-                trailingSyntax: shift(NSRange(location: trailStart, length: NSMaxRange(full) - trailStart), by: lineOrigin)
-            ))
+        let end = NSMaxRange(searchRange)
+        var idx = searchRange.location
+        while idx < end {
+            guard let labelStart = openerLabelStart(
+                in: ns, at: idx, minLoc: searchRange.location, end: end,
+                isImage: isImage, escaped: escaped, occupied: occupied
+            ),
+            let closeBracket = findClosingBracket(
+                in: ns, from: labelStart, end: end, codeRanges: codeRanges, escaped: escaped
+            ),
+            (isImage || closeBracket > labelStart),
+            closeBracket + 1 < end,
+            ns.character(at: closeBracket + 1) == 40,
+            !occupied.contains(closeBracket + 1),
+            let destination = parseLinkDestination(in: ns, from: closeBracket + 2, end: end, escaped: escaped) else {
+                idx += 1
+                continue
+            }
+
+            let full = NSRange(location: idx, length: (destination.closeParen + 1) - idx)
+            let labelRange = NSRange(location: labelStart, length: closeBracket - labelStart)
+            let leadRange = NSRange(location: idx, length: labelStart - idx)
+            let trailRange = NSRange(location: closeBracket, length: (destination.closeParen + 1) - closeBracket)
+            guard canClaim(leadRange, length: ns.length, occupied: occupied),
+                  canClaim(trailRange, length: ns.length, occupied: occupied),
+                  !intersectsProtectedRange(full, protected: protectedRanges) else {
+                idx += 1
+                continue
+            }
+            claim(leadRange, in: &occupied)
+            claim(trailRange, in: &occupied)
+            protectedRanges.append(full)
+            if isImage {
+                spans.append(.image(
+                    altRange: shift(labelRange, by: lineOrigin),
+                    path: destination.url,
+                    leadingSyntax: shift(leadRange, by: lineOrigin),
+                    trailingSyntax: shift(trailRange, by: lineOrigin)
+                ))
+            } else {
+                spans.append(.link(
+                    labelRange: shift(labelRange, by: lineOrigin),
+                    urlString: destination.url,
+                    leadingSyntax: shift(leadRange, by: lineOrigin),
+                    trailingSyntax: shift(trailRange, by: lineOrigin)
+                ))
+            }
+            idx = destination.closeParen + 1
         }
+    }
+
+    private static func openerLabelStart(
+        in ns: NSString,
+        at idx: Int,
+        minLoc: Int,
+        end: Int,
+        isImage: Bool,
+        escaped: IndexSet,
+        occupied: IndexSet
+    ) -> Int? {
+        if isImage {
+            guard ns.character(at: idx) == 33, !escaped.contains(idx), !occupied.contains(idx),
+                  idx + 1 < end, ns.character(at: idx + 1) == 91, !occupied.contains(idx + 1) else {
+                return nil
+            }
+            return idx + 2
+        }
+        guard ns.character(at: idx) == 91, !escaped.contains(idx), !occupied.contains(idx) else {
+            return nil
+        }
+        if idx > minLoc && ns.character(at: idx - 1) == 33 && !escaped.contains(idx - 1) {
+            return nil
+        }
+        if idx + 1 < end && ns.character(at: idx + 1) == 91 {
+            return nil
+        }
+        return idx + 1
+    }
+
+    private static func findClosingBracket(
+        in ns: NSString,
+        from start: Int,
+        end: Int,
+        codeRanges: IndexSet,
+        escaped: IndexSet
+    ) -> Int? {
+        var cursor = start
+        var depth = 1
+        while cursor < end {
+            if codeRanges.contains(cursor) {
+                cursor += 1
+                continue
+            }
+            if escaped.contains(cursor) {
+                cursor += 1
+                continue
+            }
+            let ch = ns.character(at: cursor)
+            if ch == 91 {
+                depth += 1
+            } else if ch == 93 {
+                depth -= 1
+                if depth == 0 { return cursor }
+            }
+            cursor += 1
+        }
+        return nil
+    }
+
+    private static func parseLinkDestination(
+        in ns: NSString,
+        from start: Int,
+        end: Int,
+        escaped: IndexSet
+    ) -> (url: String, closeParen: Int)? {
+        var cursor = skipHorizontalSpace(in: ns, from: start, end: end)
+        guard cursor < end else { return nil }
+
+        let url: String
+        if ns.character(at: cursor) == 60 { // `<...>`
+            cursor += 1
+            let destStart = cursor
+            var foundClose = false
+            while cursor < end {
+                if escaped.contains(cursor) { cursor += 1; continue }
+                let ch = ns.character(at: cursor)
+                if ch == 62 { foundClose = true; break }
+                if ch == 60 || ch == 10 || ch == 13 { return nil }
+                cursor += 1
+            }
+            guard foundClose else { return nil }
+            url = ns.substring(with: NSRange(location: destStart, length: cursor - destStart))
+            cursor += 1
+        } else {
+            let destStart = cursor
+            var parenDepth = 0
+            while cursor < end {
+                if escaped.contains(cursor) { cursor += 1; continue }
+                let ch = ns.character(at: cursor)
+                if ch == 92 { cursor += 1; continue }
+                if ch == 40 {
+                    parenDepth += 1
+                } else if ch == 41 {
+                    if parenDepth == 0 { break }
+                    parenDepth -= 1
+                } else if ch == 32 || ch == 9 || ch == 10 || ch == 13 {
+                    break
+                }
+                cursor += 1
+            }
+            guard parenDepth == 0, cursor > destStart else { return nil }
+            url = ns.substring(with: NSRange(location: destStart, length: cursor - destStart))
+        }
+
+        guard !url.isEmpty else { return nil }
+        let afterDest = skipHorizontalSpace(in: ns, from: cursor, end: end)
+        guard afterDest < end else { return nil }
+        if ns.character(at: afterDest) == 41 {
+            return (url, afterDest)
+        }
+        guard afterDest > cursor,
+              let afterTitle = skipOptionalLinkTitle(in: ns, from: afterDest, end: end, escaped: escaped) else {
+            return nil
+        }
+        let closePos = skipHorizontalSpace(in: ns, from: afterTitle, end: end)
+        guard closePos < end, ns.character(at: closePos) == 41 else { return nil }
+        return (url, closePos)
+    }
+
+    private static func skipHorizontalSpace(in ns: NSString, from start: Int, end: Int) -> Int {
+        var cursor = start
+        while cursor < end {
+            let ch = ns.character(at: cursor)
+            if ch == 32 || ch == 9 { cursor += 1 } else { break }
+        }
+        return cursor
+    }
+
+    private static func skipOptionalLinkTitle(
+        in ns: NSString,
+        from start: Int,
+        end: Int,
+        escaped: IndexSet
+    ) -> Int? {
+        guard start < end else { return nil }
+        let opener = ns.character(at: start)
+        let closer: unichar
+        switch opener {
+        case 34: closer = 34 // "..."
+        case 39: closer = 39 // '...'
+        case 40: closer = 41 // (...)
+        default: return nil
+        }
+        var cursor = start + 1
+        while cursor < end {
+            if escaped.contains(cursor) { cursor += 1; continue }
+            let ch = ns.character(at: cursor)
+            if ch == 10 || ch == 13 { return nil }
+            if ch == closer { return cursor + 1 }
+            if opener == 40 && ch == 40 { return nil }
+            cursor += 1
+        }
+        return nil
     }
 
     private static func collectInlineLinks(
@@ -238,91 +416,95 @@ enum LiveMarkdownInlineParser {
         lineOrigin: Int,
         referenceDefinitions: [String: String],
         mask: TriggerMask,
+        codeRanges: IndexSet,
         escaped: IndexSet,
         occupied: inout IndexSet,
+        protectedRanges: inout [NSRange],
         into spans: inout [LeafspanLiveMarkdownInlineSpan]
     ) {
         if mask.contains(.bracket) {
-            collectMarkdownLinks(in: content, ns: ns, searchRange: searchRange, lineOrigin: lineOrigin, escaped: escaped, occupied: &occupied, into: &spans)
+            collectMarkdownLinksOrImages(in: ns, searchRange: searchRange, lineOrigin: lineOrigin, isImage: false, codeRanges: codeRanges, escaped: escaped, occupied: &occupied, protectedRanges: &protectedRanges, into: &spans)
             if !referenceDefinitions.isEmpty {
-                collectReferenceLinks(in: content, ns: ns, searchRange: searchRange, lineOrigin: lineOrigin, referenceDefinitions: referenceDefinitions, escaped: escaped, occupied: &occupied, into: &spans)
-                collectShortcutReferenceLinks(in: content, ns: ns, searchRange: searchRange, lineOrigin: lineOrigin, referenceDefinitions: referenceDefinitions, escaped: escaped, occupied: &occupied, into: &spans)
+                collectReferenceLinks(in: content, ns: ns, searchRange: searchRange, lineOrigin: lineOrigin, referenceDefinitions: referenceDefinitions, escaped: escaped, occupied: &occupied, protectedRanges: &protectedRanges, into: &spans)
+                collectShortcutReferenceLinks(in: content, ns: ns, searchRange: searchRange, lineOrigin: lineOrigin, referenceDefinitions: referenceDefinitions, escaped: escaped, occupied: &occupied, protectedRanges: &protectedRanges, into: &spans)
             }
         }
         if mask.contains(.lessThan) {
-            collectAutolinks(in: content, ns: ns, searchRange: searchRange, lineOrigin: lineOrigin, escaped: escaped, occupied: &occupied, into: &spans)
+            collectAutolinks(in: content, ns: ns, searchRange: searchRange, lineOrigin: lineOrigin, escaped: escaped, occupied: &occupied, protectedRanges: &protectedRanges, into: &spans)
         }
         if mask.contains(.bracket) {
-            collectWikiLinks(in: content, ns: ns, searchRange: searchRange, lineOrigin: lineOrigin, escaped: escaped, occupied: &occupied, into: &spans)
-        }
-    }
-
-    private static func collectMarkdownLinks(
-        in content: String, ns: NSString, searchRange: NSRange, lineOrigin: Int,
-        escaped: IndexSet, occupied: inout IndexSet, into spans: inout [LeafspanLiveMarkdownInlineSpan]
-    ) {
-        guard let linkRegex = Self.markdownLinkRegex else { return }
-        for m in linkRegex.matches(in: content, range: searchRange) {
-            let full = m.range, label = m.range(at: 1), urlRange = m.range(at: 2)
-            guard !escaped.contains(full.location), canClaim(full, length: ns.length, occupied: occupied), label.length > 0, urlRange.length > 0 else { continue }
-            claim(full, in: &occupied)
-            spans.append(.link(
-                labelRange: shift(label, by: lineOrigin),
-                urlString: ns.substring(with: urlRange),
-                leadingSyntax: shift(NSRange(location: full.location, length: 1), by: lineOrigin),
-                trailingSyntax: shift(NSRange(location: NSMaxRange(label), length: NSMaxRange(full) - NSMaxRange(label)), by: lineOrigin)
-            ))
+            collectWikiLinks(in: content, ns: ns, searchRange: searchRange, lineOrigin: lineOrigin, escaped: escaped, occupied: &occupied, protectedRanges: &protectedRanges, into: &spans)
         }
     }
 
     private static func collectReferenceLinks(
         in content: String, ns: NSString, searchRange: NSRange, lineOrigin: Int,
-        referenceDefinitions: [String: String], escaped: IndexSet, occupied: inout IndexSet, into spans: inout [LeafspanLiveMarkdownInlineSpan]
+        referenceDefinitions: [String: String], escaped: IndexSet, occupied: inout IndexSet, protectedRanges: inout [NSRange], into spans: inout [LeafspanLiveMarkdownInlineSpan]
     ) {
         guard let refLinkRegex = Self.markdownReferenceLinkRegex else { return }
         for m in refLinkRegex.matches(in: content, range: searchRange) {
             let full = m.range, label = m.range(at: 1), refRange = m.range(at: 2)
-            guard !escaped.contains(full.location), canClaim(full, length: ns.length, occupied: occupied), label.length > 0 else { continue }
+            let lead = NSRange(location: full.location, length: 1)
+            let trail = NSRange(location: NSMaxRange(label), length: NSMaxRange(full) - NSMaxRange(label))
+            guard !escaped.contains(full.location),
+                  canClaim(lead, length: ns.length, occupied: occupied),
+                  canClaim(trail, length: ns.length, occupied: occupied),
+                  !intersectsProtectedRange(full, protected: protectedRanges),
+                  label.length > 0 else { continue }
             let rawKey = refRange.length > 0 ? ns.substring(with: refRange) : ns.substring(with: label)
             guard let resolvedURL = referenceDefinitions[rawKey.trimmingCharacters(in: .whitespaces).lowercased()] else { continue }
-            claim(full, in: &occupied)
+            claim(lead, in: &occupied)
+            claim(trail, in: &occupied)
+            protectedRanges.append(full)
             spans.append(.link(
                 labelRange: shift(label, by: lineOrigin),
                 urlString: resolvedURL,
-                leadingSyntax: shift(NSRange(location: full.location, length: 1), by: lineOrigin),
-                trailingSyntax: shift(NSRange(location: NSMaxRange(label), length: NSMaxRange(full) - NSMaxRange(label)), by: lineOrigin)
+                leadingSyntax: shift(lead, by: lineOrigin),
+                trailingSyntax: shift(trail, by: lineOrigin)
             ))
         }
     }
 
     private static func collectShortcutReferenceLinks(
         in content: String, ns: NSString, searchRange: NSRange, lineOrigin: Int,
-        referenceDefinitions: [String: String], escaped: IndexSet, occupied: inout IndexSet, into spans: inout [LeafspanLiveMarkdownInlineSpan]
+        referenceDefinitions: [String: String], escaped: IndexSet, occupied: inout IndexSet, protectedRanges: inout [NSRange], into spans: inout [LeafspanLiveMarkdownInlineSpan]
     ) {
         guard let shortcutRegex = Self.markdownShortcutRefLinkRegex else { return }
         for m in shortcutRegex.matches(in: content, range: searchRange) {
             let full = m.range, label = m.range(at: 1)
-            guard !escaped.contains(full.location), canClaim(full, length: ns.length, occupied: occupied), label.length > 0 else { continue }
+            let lead = NSRange(location: full.location, length: 1)
+            let trail = NSRange(location: NSMaxRange(label), length: 1)
+            guard !escaped.contains(full.location),
+                  canClaim(lead, length: ns.length, occupied: occupied),
+                  canClaim(trail, length: ns.length, occupied: occupied),
+                  !intersectsProtectedRange(full, protected: protectedRanges),
+                  label.length > 0 else { continue }
             guard let resolvedURL = referenceDefinitions[ns.substring(with: label).trimmingCharacters(in: .whitespaces).lowercased()] else { continue }
-            claim(full, in: &occupied)
+            claim(lead, in: &occupied)
+            claim(trail, in: &occupied)
+            protectedRanges.append(full)
             spans.append(.link(
                 labelRange: shift(label, by: lineOrigin),
                 urlString: resolvedURL,
-                leadingSyntax: shift(NSRange(location: full.location, length: 1), by: lineOrigin),
-                trailingSyntax: shift(NSRange(location: NSMaxRange(label), length: 1), by: lineOrigin)
+                leadingSyntax: shift(lead, by: lineOrigin),
+                trailingSyntax: shift(trail, by: lineOrigin)
             ))
         }
     }
 
     private static func collectAutolinks(
         in content: String, ns: NSString, searchRange: NSRange, lineOrigin: Int,
-        escaped: IndexSet, occupied: inout IndexSet, into spans: inout [LeafspanLiveMarkdownInlineSpan]
+        escaped: IndexSet, occupied: inout IndexSet, protectedRanges: inout [NSRange], into spans: inout [LeafspanLiveMarkdownInlineSpan]
     ) {
         guard let autolinkRegex = Self.autolinkRegex else { return }
         for m in autolinkRegex.matches(in: content, range: searchRange) {
             let full = m.range, urlRange = m.range(at: 1)
-            guard !escaped.contains(full.location), canClaim(full, length: ns.length, occupied: occupied), urlRange.length > 0 else { continue }
+            guard !escaped.contains(full.location),
+                  canClaim(full, length: ns.length, occupied: occupied),
+                  !intersectsProtectedRange(full, protected: protectedRanges),
+                  urlRange.length > 0 else { continue }
             claim(full, in: &occupied)
+            protectedRanges.append(full)
             spans.append(.link(
                 labelRange: shift(urlRange, by: lineOrigin),
                 urlString: ns.substring(with: urlRange),
@@ -334,13 +516,17 @@ enum LiveMarkdownInlineParser {
 
     private static func collectWikiLinks(
         in content: String, ns: NSString, searchRange: NSRange, lineOrigin: Int,
-        escaped: IndexSet, occupied: inout IndexSet, into spans: inout [LeafspanLiveMarkdownInlineSpan]
+        escaped: IndexSet, occupied: inout IndexSet, protectedRanges: inout [NSRange], into spans: inout [LeafspanLiveMarkdownInlineSpan]
     ) {
         guard let wikiRegex = Self.wikiLinkRegex else { return }
         for m in wikiRegex.matches(in: content, range: searchRange) {
             let full = m.range, targetRange = m.range(at: 1), aliasRange = m.range(at: 2)
-            guard !escaped.contains(full.location), canClaim(full, length: ns.length, occupied: occupied), targetRange.length > 0 else { continue }
+            guard !escaped.contains(full.location),
+                  canClaim(full, length: ns.length, occupied: occupied),
+                  !intersectsProtectedRange(full, protected: protectedRanges),
+                  targetRange.length > 0 else { continue }
             claim(full, in: &occupied)
+            protectedRanges.append(full)
             let visibleRange = aliasRange.location != NSNotFound && aliasRange.length > 0 ? aliasRange : targetRange
             spans.append(.wikiLink(
                 labelRange: shift(visibleRange, by: lineOrigin),
@@ -358,6 +544,7 @@ enum LiveMarkdownInlineParser {
         lineOrigin: Int,
         escaped: IndexSet,
         occupied: inout IndexSet,
+        protectedRanges: inout [NSRange],
         into spans: inout [LeafspanLiveMarkdownInlineSpan]
     ) {
         guard let fnRegex = Self.footnoteRefRegex else { return }
@@ -366,8 +553,10 @@ enum LiveMarkdownInlineParser {
             let label = m.range(at: 1)
             guard !escaped.contains(full.location),
                   canClaim(full, length: ns.length, occupied: occupied),
+                  !intersectsProtectedRange(full, protected: protectedRanges),
                   label.length > 0 else { continue }
             claim(full, in: &occupied)
+            protectedRanges.append(full)
             spans.append(.footnoteReference(
                 labelRange: shift(label, by: lineOrigin),
                 leadingSyntax: shift(NSRange(location: full.location, length: 2), by: lineOrigin),
@@ -383,6 +572,7 @@ enum LiveMarkdownInlineParser {
         lineOrigin: Int,
         escaped: IndexSet,
         occupied: inout IndexSet,
+        protectedRanges: [NSRange],
         into spans: inout [LeafspanLiveMarkdownInlineSpan]
     ) {
         guard let mathRegex = Self.inlineMathRegex else { return }
@@ -390,7 +580,9 @@ enum LiveMarkdownInlineParser {
             let full = m.range
             let inner = m.range(at: 1)
             guard !escaped.contains(full.location),
+                  !escaped.contains(NSMaxRange(full) - 1),
                   canClaim(full, length: ns.length, occupied: occupied),
+                  !straddlesProtectedRange(full, protected: protectedRanges),
                   inner.length > 0 else { continue }
             claim(full, in: &occupied)
             spans.append(.inlineMath(
@@ -409,6 +601,7 @@ enum LiveMarkdownInlineParser {
         mask: TriggerMask,
         escaped: IndexSet,
         occupied: inout IndexSet,
+        protectedRanges: [NSRange],
         into spans: inout [LeafspanLiveMarkdownInlineSpan]
     ) {
         let rules: [(Bool, NSRegularExpression?, Int, (NSRange, NSRange, NSRange) -> LeafspanLiveMarkdownInlineSpan)] = [
@@ -431,6 +624,7 @@ enum LiveMarkdownInlineParser {
                 let rawTrail = NSRange(location: NSMaxRange(full) - markerLen, length: markerLen)
                 guard !escaped.contains(rawLead.location),
                       !escaped.contains(rawTrail.location),
+                      !straddlesProtectedRange(full, protected: protectedRanges),
                       canClaim(rawLead, length: length, occupied: occupied),
                       canClaim(rawTrail, length: length, occupied: occupied) else { continue }
                 claim(rawLead, in: &occupied)
@@ -440,6 +634,22 @@ enum LiveMarkdownInlineParser {
                 spans.append(builder(shift(inner, by: lineOrigin), lead, trail))
             }
         }
+    }
+
+    private static func intersectsProtectedRange(_ range: NSRange, protected: [NSRange]) -> Bool {
+        protected.contains { NSIntersectionRange(range, $0).length > 0 }
+    }
+
+    private static func straddlesProtectedRange(_ range: NSRange, protected: [NSRange]) -> Bool {
+        for item in protected {
+            if NSIntersectionRange(range, item).length > 0 {
+                let union = NSUnionRange(range, item)
+                if union != item && union != range {
+                    return true
+                }
+            }
+        }
+        return false
     }
 
     private static func canClaim(_ range: NSRange, length: Int, occupied: IndexSet) -> Bool {

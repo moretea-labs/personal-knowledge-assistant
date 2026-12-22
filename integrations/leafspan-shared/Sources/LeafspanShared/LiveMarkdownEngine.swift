@@ -13,7 +13,10 @@ public enum LeafspanLiveMarkdownEngine {
         let ns = source as NSString
         guard ns.length >= 3 else { return nil }
         let firstLineRange = ns.lineRange(for: NSRange(location: 0, length: 0))
-        let firstLine = strippingLineEnding(ns.substring(with: firstLineRange))
+        var firstLine = strippingLineEnding(ns.substring(with: firstLineRange))
+        if firstLine.hasPrefix("\u{FEFF}") {
+            firstLine.removeFirst()
+        }
         guard firstLine.trimmingCharacters(in: .whitespaces) == "---" else { return nil }
 
         var cursor = NSMaxRange(firstLineRange)
@@ -752,7 +755,8 @@ public enum LeafspanLiveMarkdownEngine {
                             let nextTrimmed = nextLine.trimmingCharacters(in: .whitespaces)
                             if nextTrimmed.isEmpty { break }
                             if nextLine.hasPrefix(" ") || nextLine.hasPrefix("\t") || nextTrimmed.hasPrefix("- ") {
-                                let item = nextTrimmed.hasPrefix("- ") ? String(nextTrimmed.dropFirst(2)) : nextTrimmed
+                                let item = (nextTrimmed.hasPrefix("- ") ? String(nextTrimmed.dropFirst(2)) : nextTrimmed)
+                                    .trimmingCharacters(in: .whitespaces)
                                 collected.append(item.trimmingCharacters(in: CharacterSet(charactersIn: "\"'")))
                                 next += 1
                             } else {

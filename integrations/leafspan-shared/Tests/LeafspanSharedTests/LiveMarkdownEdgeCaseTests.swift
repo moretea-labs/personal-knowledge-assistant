@@ -1,0 +1,136 @@
+import Foundation
+import Testing
+@testable import LeafspanShared
+
+@Suite("Live Markdown Engine Edge Cases")
+struct LiveMarkdownEdgeCaseTests {
+    @Test("Extracts UTF-8 BOM frontmatter and trims indented YAML list quotes")
+    func extractsBOMFrontmatterAndTrimmedYAMLListTags() {
+        let md = "\u{FEFF}---\r\ntitle: Study\r\ntags:\r\n  -   \"swift\"\r\n  -   '笔记'\r\n---\r\n# Heading\r\n"
+        let fm = LeafspanLiveMarkdownEngine.extractFrontmatter(in: md)
+        #expect(fm != nil)
+        #expect(fm?.range.location == 0)
+        #expect(fm?.tags == ["swift", "笔记"])
+        #expect(fm?.propertyCount == 4)
+
+        let doc = LeafspanLiveMarkdownEngine.parse(md)
+        #expect(doc.frontmatter != nil)
+        #expect(doc.lines[0].kind == .frontmatter)
+        #expect(doc.lines.last(where: { $0.kind == .heading(level: 1) }) != nil)
+        #expect(!doc.lines.contains { $0.kind == .horizontalRule })
+    }
+
+    @Test("Parses balanced parentheses, angle brackets, escapes, and optional titles in links and images")
+    func parsesBalancedParensTitlesAndAngleBracketsInLinksAndImages() {
+        let md = """
+        See [Swift](https://en.wikipedia.org/wiki/Swift_(programming_language)) and [Doc](<folder/my file (1).md> "Title") and [Esc](https://example.com/f\\(x\\)).
+        ![Arch](assets/arch_(v2).png 'Diagram')
+        """
+        let doc = LeafspanLiveMarkdownEngine.parse(md)
+        let ns = md as NSString
+
+        let links = doc.lines[0].inlineSpans.compactMap { span -> (String, String, String)? in
+            guard case .link(let label, let url, _, let trail) = span else { return nil }
+            return (ns.substring(with: label), url, ns.substring(with: trail))
+        }
+        #expect(links.count == 3)
+        #expect(links[0].0 == "Swift")
+        #expect(links[0].1 == "https://en.wikipedia.org/wiki/Swift_(programming_language)")
+        #expect(links[0].2 == "](https://en.wikipedia.org/wiki/Swift_(programming_language))")
+        #expect(links[1].0 == "Doc")
+        #expect(links[1].1 == "folder/my file (1).md")
+        #expect(links[1].2 == "](<folder/my file (1).md> \"Title\")")
+        #expect(links[2].0 == "Esc")
+        #expect(links[2].1 == "https://example.com/f\\(x\\)")
+
+        let images = doc.lines[1].inlineSpans.compactMap { span -> (String, String, String)? in
+            guard case .image(let alt, let path, _, let trail) = span else { return nil }
+            return (ns.substring(with: alt), path, ns.substring(with: trail))
+        }
+        #expect(images.count == 1)
+        #expect(images[0].0 == "Arch")
+        #expect(images[0].1 == "assets/arch_(v2).png")
+        #expect(images[0].2 == "](assets/arch_(v2).png 'Diagram')")
+
+        if case .image(let alt, let path) = doc.richBlocks.first?.kind {
+            #expect(alt == "Arch")
+            #expect(path == "assets/arch_(v2).png")
+        } else {
+            Issue.record("Expected image rich block with preserved balanced-paren path")
+        }
+    }
+
+    @Test("Supports inline code inside link/image labels while ignoring links inside code spans")
+    func supportsInlineCodeInLinkAndImageLabelsWithoutMatchingInsideCodeSpans() {
+        let md = """
+        Read [Use `Array` here](https://example.com/Array_(type)) and [Ref `code`][r], not `[fake](url)`.
+        ![See `diagram`](img.png)
+
+        [r]: https://example.com/ref
+        """
+        let doc = LeafspanLiveMarkdownEngine.parse(md)
+        let ns = md as NSString
+
+        let line0Links = doc.lines[0].inlineSpans.compactMap { span -> (String, String)? in
+            guard case .link(let label, let url, _, _) = span else { return nil }
+            return (ns.substring(with: label), url)
+        }
+        #expect(line0Links.count == 2)
+        #expect(line0Links[0].0 == "Use `Array` here")
+        #expect(line0Links[0].1 == "https://example.com/Array_(type)")
+        #expect(line0Links[1].0 == "Ref `code`")
+        #expect(line0Links[1].1 == "https://example.com/ref")
+
+        let line0Code = doc.lines[0].inlineSpans.compactMap { span -> String? in
+            guard case .inlineCode(let content, _, _) = span else { return nil }
+            return ns.substring(with: content)
+        }
+        #expect(line0Code == ["Array", "code", "[fake](url)"])
+
+        let line1Spans = doc.lines[1].inlineSpans
+        let imageIndex = line1Spans.firstIndex { if case .image = $0 { return true }; return false }
+        let codeIndex = line1Spans.firstIndex { if case .inlineCode = $0 { return true }; return false }
+        #expect(imageIndex != nil)
+        #expect(codeIndex != nil)
+        if let imageIndex, let codeIndex {
+            #expect(imageIndex < codeIndex)
+        }
+    }
+
+    @Test("Rejects emphasis straddling link boundaries and handles escaped math backslashes")
+    func rejectsStraddlingEmphasisAndHandlesEscapedMath() {
+        let md = """
+        **bold [link](https://example.com)** and [**inner** link](https://example.com) and *bad [link*](https://example.com)
+        Math $a\\\\$ and $a\\$b$ vs \\$5 and $10 and 中文[链接](https://example.com/路径_(1)) 😀
+        """
+        let doc = LeafspanLiveMarkdownEngine.parse(md)
+        let ns = md as NSString
+
+        let bolds = doc.lines[0].inlineSpans.compactMap { span -> String? in
+            guard case .bold(let content, _, _) = span else { return nil }
+            return ns.substring(with: content)
+        }
+        #expect(bolds.contains("bold [link](https://example.com)"))
+        #expect(bolds.contains("inner"))
+
+        let italics = doc.lines[0].inlineSpans.compactMap { span -> String? in
+            guard case .italic(let content, _, _) = span else { return nil }
+            return ns.substring(with: content)
+        }
+        #expect(!italics.contains("bad [link"))
+
+        let math = doc.lines[1].inlineSpans.compactMap { span -> String? in
+            guard case .inlineMath(let content, _, _) = span else { return nil }
+            return ns.substring(with: content)
+        }
+        #expect(math == ["a\\\\", "a\\$b"])
+
+        let zhLinks = doc.lines[1].inlineSpans.compactMap { span -> (String, String)? in
+            guard case .link(let label, let url, _, _) = span else { return nil }
+            return (ns.substring(with: label), url)
+        }
+        #expect(zhLinks.count == 1)
+        #expect(zhLinks[0].0 == "链接")
+        #expect(zhLinks[0].1 == "https://example.com/路径_(1)")
+    }
+}
