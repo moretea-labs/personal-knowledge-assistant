@@ -459,10 +459,8 @@ enum GlobalSearchRanker {
         // Spotlight results arrive with the same query-scoped rank used by its
         // top-N projection. Reuse it instead of repeating transliteration and
         // fuzzy path/name matching during the final provider merge.
-        let needsDocumentRanking = unique.contains {
-            $0.kind != .application && $0.searchRanking?.query != term
-        }
-        let queryTransliteration = needsDocumentRanking
+        let needsRanking = unique.contains { $0.searchRanking?.query != term }
+        let queryTransliteration = needsRanking
             ? WorkspaceSearch.queryTransliterationKey(term) : nil
         let ranked = unique.map { item in
             let cached = item.searchRanking
