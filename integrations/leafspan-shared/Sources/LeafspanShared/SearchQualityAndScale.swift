@@ -368,7 +368,13 @@ public enum LeafspanChineseTokenizer {
 
     /// Segments mixed Chinese/Latin query text into word-level tokens using `NLTokenizer`,
     /// supplemented by bounded Han bigrams for compound/OOV phrases.
-    public static func tokenize(_ text: String, includeBigramsForCompoundHan: Bool = true, maxTokens: Int = 32) -> [String] {
+    public static func tokenize(
+        _ text: String,
+        includeBigramsForCompoundHan: Bool = true,
+        includeStopWords: Bool = false,
+        includeSingleCharacterNonHan: Bool = false,
+        maxTokens: Int = 32
+    ) -> [String] {
         let normalized = text.precomposedStringWithCompatibilityMapping
             .lowercased()
             .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -378,8 +384,10 @@ public enum LeafspanChineseTokenizer {
         var seen: Set<String> = []
         func appendToken(_ raw: String) {
             let token = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !token.isEmpty, !stopWords.contains(token), !seen.contains(token) else { return }
-            if !containsHan(token) && token.count < 2 { return }
+            guard !token.isEmpty,
+                  includeStopWords || !stopWords.contains(token),
+                  !seen.contains(token) else { return }
+            if !includeSingleCharacterNonHan && !containsHan(token) && token.count < 2 { return }
             seen.insert(token)
             tokens.append(token)
         }

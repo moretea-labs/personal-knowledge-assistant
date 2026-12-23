@@ -1875,6 +1875,59 @@ final class DataLifecycleTests: XCTestCase {
         )
         XCTAssertEqual(result.hits.count, 1)
         XCTAssertEqual(result.hits.first?.uri, noteURL.path)
+
+        let studyNoteURL = root.appendingPathComponent("学习笔记.md")
+        let studyPlanURL = root.appendingPathComponent("学习计划.md")
+        let chapter1URL = root.appendingPathComponent("第1章.md")
+        let chapter2URL = root.appendingPathComponent("第2章.md")
+        let planAURL = root.appendingPathComponent("方案A.md")
+        let planBURL = root.appendingPathComponent("方案B.md")
+        let cppURL = root.appendingPathComponent("CppGuide.md")
+        let pythonURL = root.appendingPathComponent("PythonGuide.md")
+        try "今天整理了学习笔记。".write(to: studyNoteURL, atomically: true, encoding: .utf8)
+        try "今天制定了学习计划。".write(to: studyPlanURL, atomically: true, encoding: .utf8)
+        try "第 1 章 导论".write(to: chapter1URL, atomically: true, encoding: .utf8)
+        try "第 2 章 进阶".write(to: chapter2URL, atomically: true, encoding: .utf8)
+        try "架构方案 A 细节".write(to: planAURL, atomically: true, encoding: .utf8)
+        try "架构方案 B 细节".write(to: planBURL, atomically: true, encoding: .utf8)
+        try "C++ 教程：内存模型".write(to: cppURL, atomically: true, encoding: .utf8)
+        try "Python 教程：装饰器".write(to: pythonURL, atomically: true, encoding: .utf8)
+
+        let mixedEntries = LeafspanSearchEntry.entries(from: [
+            LeafspanDocument(url: studyNoteURL, kind: .markdown),
+            LeafspanDocument(url: studyPlanURL, kind: .markdown),
+            LeafspanDocument(url: chapter1URL, kind: .markdown),
+            LeafspanDocument(url: chapter2URL, kind: .markdown),
+            LeafspanDocument(url: planAURL, kind: .markdown),
+            LeafspanDocument(url: planBURL, kind: .markdown),
+            LeafspanDocument(url: cppURL, kind: .markdown),
+            LeafspanDocument(url: pythonURL, kind: .markdown),
+        ])
+
+        XCTAssertEqual(
+            LeafspanWorkspaceSearch.search(entries: mixedEntries, root: root, query: "学习笔记").hits.map(\.uri),
+            [studyNoteURL.path]
+        )
+        XCTAssertEqual(
+            LeafspanWorkspaceSearch.search(entries: mixedEntries, root: root, query: "学习 笔记").hits.map(\.uri),
+            [studyNoteURL.path]
+        )
+        XCTAssertEqual(
+            LeafspanWorkspaceSearch.search(entries: mixedEntries, root: root, query: "第 1 章").hits.map(\.uri),
+            [chapter1URL.path]
+        )
+        XCTAssertEqual(
+            LeafspanWorkspaceSearch.search(entries: mixedEntries, root: root, query: "第1章").hits.map(\.uri),
+            [chapter1URL.path]
+        )
+        XCTAssertEqual(
+            LeafspanWorkspaceSearch.search(entries: mixedEntries, root: root, query: "方案 A").hits.map(\.uri),
+            [planAURL.path]
+        )
+        XCTAssertEqual(
+            LeafspanWorkspaceSearch.search(entries: mixedEntries, root: root, query: "C++ 教程").hits.map(\.uri),
+            [cppURL.path]
+        )
     }
 
     func testDL14IncrementalBacklinks() throws {

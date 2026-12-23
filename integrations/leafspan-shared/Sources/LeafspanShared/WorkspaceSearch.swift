@@ -279,13 +279,28 @@ public enum LeafspanWorkspaceSearch {
 
     private static func prepareQuery(_ query: String, root: URL) -> PreparedSearchQuery? {
         let rawTerms = query.split(whereSeparator: \.isWhitespace).map(String.init)
-        let terms: [String] = {
-            if LeafspanChineseTokenizer.containsHan(query) {
-                let segmented = LeafspanChineseTokenizer.tokenize(query, includeBigramsForCompoundHan: false)
-                if !segmented.isEmpty { return segmented }
+        var terms: [String] = []
+        var seenFoldedTerms: Set<String> = []
+        for rawTerm in rawTerms {
+            let expanded: [String]
+            if LeafspanChineseTokenizer.containsHan(rawTerm) {
+                let segmented = LeafspanChineseTokenizer.tokenize(
+                    rawTerm,
+                    includeBigramsForCompoundHan: false,
+                    includeStopWords: true,
+                    includeSingleCharacterNonHan: true
+                )
+                expanded = segmented.isEmpty ? [rawTerm] : segmented
+            } else {
+                expanded = [rawTerm]
             }
-            return rawTerms
-        }()
+            for term in expanded {
+                let folded = fold(term)
+                if seenFoldedTerms.insert(folded).inserted {
+                    terms.append(term)
+                }
+            }
+        }
         guard !terms.isEmpty else { return nil }
         let rootPath = root.standardizedFileURL.path
         let canonicalRootPath = root.standardizedFileURL.resolvingSymlinksInPath().path
