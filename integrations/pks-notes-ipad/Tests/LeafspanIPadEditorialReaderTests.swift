@@ -1,4 +1,5 @@
 import LeafspanShared
+import PDFKit
 import XCTest
 @testable import Leafspan
 
@@ -406,5 +407,103 @@ final class LeafspanIPadEditorialReaderTests: XCTestCase {
         try Data("# Existing".utf8).write(to: firstAvailable)
         let secondAvailable = IPadExternalMindMapImportLoader.availableMarkdownDestination(nextTo: opmlURL)
         XCTAssertEqual(secondAvailable.lastPathComponent, "Roadmap Imported 2.md")
+    }
+
+    func testDocumentInfoRejectsSymlinksEvictedPlaceholdersAndEmptyPDFs() async throws {
+        let fm = FileManager.default
+        let tempRoot = fm.temporaryDirectory.appendingPathComponent("LeafspanDocInfoGuard-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: tempRoot, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: tempRoot) }
+
+        // 1. UTF-16LE Markdown note returns word & reading time metrics
+        let utf16Note = tempRoot.appendingPathComponent("Study.md")
+        let utf16Data = try XCTUnwrap("Hello Leafspan world\n笔记记录".data(using: .utf16LittleEndian))
+        var bomAndBody = Data([0xFF, 0xFE])
+        bomAndBody.append(utf16Data)
+        try bomAndBody.write(to: utf16Note)
+        let mdMeta = await IPadDocumentInfoMetadataLoader.loadMetadata(for: utf16Note, kind: .markdown)
+        XCTAssertNotEqual(mdMeta.size, "—")
+        XCTAssertEqual(mdMeta.metrics.map(\.0), [
+            String(localized: "Words"),
+            String(localized: "Reading Time"),
+        ])
+        XCTAssertEqual(mdMeta.metrics.first?.1, "7")
+
+        // 2. Valid 2-page PDF returns Pages: 2; corrupt/empty PDF omits Pages metric
+        let pdfURL = tempRoot.appendingPathComponent("Paper.pdf")
+        let renderer = UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 200, height: 200))
+        let pdfBytes = renderer.pdfData { ctx in
+            ctx.beginPage()
+            ctx.beginPage()
+        }
+        try pdfBytes.write(to: pdfURL)
+        let pdfMeta = await IPadDocumentInfoMetadataLoader.loadMetadata(for: pdfURL, kind: .pdf)
+        XCTAssertEqual(pdfMeta.metrics.map(\.0), [String(localized: "Pages")])
+        XCTAssertEqual(pdfMeta.metrics.map(\.1), ["2"])
+
+        let corruptPDF = tempRoot.appendingPathComponent("Empty.pdf")
+        try Data("not a pdf".utf8).write(to: corruptPDF)
+        let corruptMeta = await IPadDocumentInfoMetadataLoader.loadMetadata(for: corruptPDF, kind: .pdf)
+        XCTAssertTrue(corruptMeta.metrics.isEmpty)
+
+        // 3. Symlinked Markdown, PDF, and .leafnote packages are rejected
+        let linkedMD = tempRoot.appendingPathComponent("Linked.md")
+        try fm.createSymbolicLink(at: linkedMD, withDestinationURL: utf16Note)
+        let linkedMDMeta = await IPadDocumentInfoMetadataLoader.loadMetadata(for: linkedMD, kind: .markdown)
+        XCTAssertEqual(linkedMDMeta.size, "—")
+        XCTAssertEqual(linkedMDMeta.modified, "—")
+        XCTAssertTrue(linkedMDMeta.metrics.isEmpty)
+
+        let linkedPDF = tempRoot.appendingPathComponent("Linked.pdf")
+        try fm.createSymbolicLink(at: linkedPDF, withDestinationURL: pdfURL)
+        let linkedPDFMeta = await IPadDocumentInfoMetadataLoader.loadMetadata(for: linkedPDF, kind: .pdf)
+        XCTAssertEqual(linkedPDFMeta.size, "—")
+        XCTAssertEqual(linkedPDFMeta.modified, "—")
+        XCTAssertTrue(linkedPDFMeta.metrics.isEmpty)
+
+        // 4. Evicted .icloud placeholders return "—" size and empty metrics without downloading
+        let evictedMD = tempRoot.appendingPathComponent("Evicted.md")
+        try Data("stub".utf8).write(to: tempRoot.appendingPathComponent(".Evicted.md.icloud"))
+        let evictedMDMeta = await IPadDocumentInfoMetadataLoader.loadMetadata(for: evictedMD, kind: .markdown)
+        XCTAssertEqual(evictedMDMeta.size, "—")
+        XCTAssertTrue(evictedMDMeta.metrics.isEmpty)
+
+        let evictedPDF = tempRoot.appendingPathComponent("Evicted.pdf")
+        try Data("stub".utf8).write(to: tempRoot.appendingPathComponent(".Evicted.pdf.icloud"))
+        let evictedPDFMeta = await IPadDocumentInfoMetadataLoader.loadMetadata(for: evictedPDF, kind: .pdf)
+        XCTAssertEqual(evictedPDFMeta.size, "—")
+        XCTAssertTrue(evictedPDFMeta.metrics.isEmpty)
+
+        // 5. .leafnote bundle skips symlinked internal files in byte size and rejects symlinked legacy document.json
+        let externalBlob = tempRoot.appendingPathComponent("External1MB.bin")
+        try Data(repeating: 0x41, count: 120_000).write(to: externalBlob)
+
+        let legacyPayload = LeafspanInkDocumentDescriptor(
+            canvasMode: .paged,
+            paperPreset: .a4,
+            orientation: .portrait,
+            pages: [LeafspanInkPageDescriptor(id: LeafspanInkPageID(rawValue: "p1"), coordinateSpace: .init(canvasSize: LeafspanInkPaperPreset.a4.canvasSize()))],
+            layers: [],
+            nodes: []
+        )
+        let outsideDescriptor = tempRoot.appendingPathComponent("outside.json")
+        try JSONEncoder().encode(legacyPayload).write(to: outsideDescriptor)
+
+        let bundleURL = tempRoot.appendingPathComponent("Guarded.leafnote", isDirectory: true)
+        try fm.createDirectory(at: bundleURL, withIntermediateDirectories: true)
+        try Data("ink".utf8).write(to: bundleURL.appendingPathComponent("small.bin"))
+        try fm.createSymbolicLink(at: bundleURL.appendingPathComponent("linked-blob.bin"), withDestinationURL: externalBlob)
+        try fm.createSymbolicLink(at: bundleURL.appendingPathComponent("document.json"), withDestinationURL: outsideDescriptor)
+
+        let bundleMeta = await IPadDocumentInfoMetadataLoader.loadMetadata(for: bundleURL, kind: .handwritten)
+        XCTAssertTrue(bundleMeta.metrics.isEmpty, "Symlinked legacy document.json must not load")
+        XCTAssertFalse(bundleMeta.size.contains("120"), "Bundle size must exclude symlinked external files (got \(bundleMeta.size))")
+
+        let linkedBundle = tempRoot.appendingPathComponent("LinkedBundle.leafnote")
+        try fm.createSymbolicLink(at: linkedBundle, withDestinationURL: bundleURL)
+        let linkedBundleMeta = await IPadDocumentInfoMetadataLoader.loadMetadata(for: linkedBundle, kind: .handwritten)
+        XCTAssertEqual(linkedBundleMeta.size, "—")
+        XCTAssertEqual(linkedBundleMeta.modified, "—")
+        XCTAssertTrue(linkedBundleMeta.metrics.isEmpty)
     }
 }

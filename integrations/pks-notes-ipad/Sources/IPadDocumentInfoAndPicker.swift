@@ -446,29 +446,47 @@ enum IPadDocumentInfoMetadataLoader {
         kind targetKind: LeafspanDocumentKind
     ) async -> (size: String, modified: String, metrics: [(String, String)]) {
         await Task.detached(priority: .utility) { () -> (String, String, [(String, String)]) in
-            let fm = FileManager.default
-            let attrs = try? fm.attributesOfItem(atPath: targetURL.path)
-            var totalBytes: Int64 = (attrs?[.size] as? Int64) ?? 0
-            if targetKind == .handwritten {
-                let bundleSum = leafspanBundleByteSize(at: targetURL)
-                if bundleSum > 0 { totalBytes = bundleSum }
+            let target = targetURL.standardizedFileURL
+            guard !isSymbolicLink(target) else {
+                return ("—", "—", [])
             }
-            let size = ByteCountFormatter.string(fromByteCount: totalBytes, countStyle: .file)
+
+            let fm = FileManager.default
+            let attrs = try? fm.attributesOfItem(atPath: target.path)
             let modified = (attrs?[.modificationDate] as? Date)
                 .map { $0.formatted(date: .abbreviated, time: .shortened) } ?? "—"
+
+            guard !isEvictedOrDataless(target) else {
+                return ("—", modified, [])
+            }
+
+            var totalBytes: Int64? = attrs?[.size] as? Int64
+            if targetKind == .handwritten {
+                let bundleSum = leafspanBundleByteSize(at: target)
+                if bundleSum > 0 { totalBytes = bundleSum }
+            }
+            let size = totalBytes.map {
+                ByteCountFormatter.string(fromByteCount: $0, countStyle: .file)
+            } ?? "—"
 
             let metrics: [(String, String)]
             switch targetKind {
             case .markdown:
-                metrics = markdownMetrics(at: targetURL)
+                guard isRegularNonSymlinkFile(target) else {
+                    metrics = []
+                    break
+                }
+                metrics = markdownMetrics(at: target)
             case .handwritten:
-                if let desc = await loadInkDescriptor(at: targetURL) {
+                if let desc = await loadInkDescriptor(at: target) {
                     metrics = inkMetrics(from: desc)
                 } else {
                     metrics = []
                 }
             case .pdf:
-                if let pdf = PDFDocument(url: targetURL) {
+                if isRegularNonSymlinkFile(target),
+                   let pdf = PDFDocument(url: target),
+                   pdf.pageCount > 0 {
                     metrics = [(String(localized: "Pages"), "\(pdf.pageCount)")]
                 } else {
                     metrics = []
@@ -480,8 +498,28 @@ enum IPadDocumentInfoMetadataLoader {
         }.value
     }
 
+    private static func isSymbolicLink(_ url: URL) -> Bool {
+        (try? url.standardizedFileURL.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) == true
+    }
+
+    private static func isRegularNonSymlinkFile(_ url: URL) -> Bool {
+        guard let values = try? url.standardizedFileURL.resourceValues(
+            forKeys: [.isRegularFileKey, .isSymbolicLinkKey]
+        ) else {
+            return false
+        }
+        return values.isRegularFile == true && values.isSymbolicLink != true
+    }
+
+    private static func isEvictedOrDataless(_ url: URL) -> Bool {
+        LeafspanCloudFileInspector.hasEvictedPlaceholder(at: url)
+            || LeafspanCloudFileInspector.isDataless(url)
+    }
+
     private static func markdownMetrics(at targetURL: URL) -> [(String, String)] {
-        guard let loaded = try? IPadCoordinatedFileReader.loadMarkdown(from: targetURL) else {
+        guard isRegularNonSymlinkFile(targetURL),
+              !isEvictedOrDataless(targetURL),
+              let loaded = try? IPadCoordinatedFileReader.loadMarkdown(from: targetURL) else {
             return []
         }
         let text = loaded.draft
@@ -501,14 +539,30 @@ enum IPadDocumentInfoMetadataLoader {
     }
 
     static func loadInkDescriptor(at packageURL: URL) async -> LeafspanInkDocumentDescriptor? {
-        if let descriptor = try? await LeafspanInkPackageStore(rootURL: packageURL).loadDocument() {
-            return descriptor
+        let package = packageURL.standardizedFileURL
+        guard !isSymbolicLink(package),
+              !isEvictedOrDataless(package) else {
+            return nil
         }
-        let legacyURL = packageURL.appendingPathComponent("document.json", isDirectory: false)
+        do {
+            if let descriptor = try await LeafspanInkPackageStore(rootURL: package).loadDocument() {
+                return descriptor
+            }
+        } catch LeafspanInkPackageStore.Failure.cloudPlaceholderEvicted {
+            return nil
+        } catch {
+            // Fall through only for legacy non-manifest packages.
+        }
+        let legacyURL = package.appendingPathComponent("document.json", isDirectory: false)
         guard FileManager.default.fileExists(atPath: legacyURL.path),
-              !LeafspanCloudFileInspector.hasEvictedPlaceholder(at: legacyURL),
-              !LeafspanCloudFileInspector.isDataless(legacyURL),
-              let data = try? LeafspanCoordinatedFileIO.coordinatedRead(from: legacyURL),
+              case .success(let validatedLegacy) = LeafspanPathSecurity.validateContainedURL(
+                legacyURL,
+                in: package,
+                allowSymlinks: false
+              ),
+              isRegularNonSymlinkFile(validatedLegacy),
+              !isEvictedOrDataless(validatedLegacy),
+              let data = try? LeafspanCoordinatedFileIO.coordinatedRead(from: validatedLegacy),
               let descriptor = try? JSONDecoder().decode(LeafspanInkDocumentDescriptor.self, from: data) else {
             return nil
         }
@@ -536,16 +590,32 @@ enum IPadDocumentInfoMetadataLoader {
 }
 
 private func leafspanBundleByteSize(at url: URL) -> Int64 {
-    guard let enumerator = FileManager.default.enumerator(
-        at: url,
-        includingPropertiesForKeys: [.fileSizeKey],
-        options: [.skipsHiddenFiles]
-    ) else { return 0 }
+    let package = url.standardizedFileURL
+    guard (try? package.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) != true,
+          let enumerator = FileManager.default.enumerator(
+            at: package,
+            includingPropertiesForKeys: [.fileSizeKey, .isRegularFileKey, .isSymbolicLinkKey],
+            options: [.skipsHiddenFiles]
+          ) else {
+        return 0
+    }
     var sum: Int64 = 0
     for case let fileURL as URL in enumerator {
-        if let size = (try? fileURL.resourceValues(forKeys: [.fileSizeKey]))?.fileSize {
-            sum += Int64(size)
+        guard let values = try? fileURL.resourceValues(
+            forKeys: [.fileSizeKey, .isRegularFileKey, .isSymbolicLinkKey]
+        ) else {
+            continue
         }
+        if values.isSymbolicLink == true {
+            enumerator.skipDescendants()
+            continue
+        }
+        guard values.isRegularFile == true,
+              !LeafspanCloudFileInspector.isDataless(fileURL),
+              let size = values.fileSize else {
+            continue
+        }
+        sum += Int64(size)
     }
     return sum
 }
