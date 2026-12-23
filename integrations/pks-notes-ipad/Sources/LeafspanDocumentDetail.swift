@@ -45,7 +45,12 @@ struct LeafspanDocumentDetail: View {
                 case .mindMap:
                     ExternalMindMapImportView(url: document.url)
                 case .handwritten:
-                    IPadHandwrittenNoteView(url: document.url, isActive: isActive, onActivate: onActivate)
+                    IPadHandwrittenNoteView(
+                        url: document.url,
+                        initialPage: initialPDFPage,
+                        isActive: isActive,
+                        onActivate: onActivate
+                    )
                 case .folder, .other:
                     ContentUnavailableView(
                         String(localized: "Select a Document"),

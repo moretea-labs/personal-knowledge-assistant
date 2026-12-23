@@ -33,6 +33,7 @@ private enum IPadPaperTemplate: String, CaseIterable, Identifiable {
 
 struct IPadHandwrittenNoteView: View {
     let url: URL
+    var initialPage: Int? = nil
     var isActive: Bool = true
     var onActivate: (() -> Void)? = nil
 
@@ -397,6 +398,7 @@ struct IPadHandwrittenNoteView: View {
             fingerDrawsPreference = newValue
         }
         .onChange(of: currentPageIndex) { _, newIndex in handleCurrentPageIndexChange(newIndex) }
+        .onChange(of: initialPage) { _, newPage in syncExternalInitialPage(newPage) }
         .onDisappear {
             saveTask?.cancel()
             pageLoadTask?.cancel()
@@ -2072,35 +2074,29 @@ struct IPadHandwrittenNoteView: View {
                     packageIntegrityReport = nil
                 }
             } else {
-                let pageID = LeafspanInkPageID(rawValue: "page-1")
-                let initialLayer = LeafspanInkLayerDescriptor(
-                    id: LeafspanInkLayerID(rawValue: "layer-page-1"),
-                    pageID: pageID
-                )
-                let initial = LeafspanInkDocumentDescriptor(
-                    pages: [
-                        LeafspanInkPageDescriptor(
-                            id: pageID,
-                            coordinateSpace: LeafspanInkCoordinateSpace(
-                                canvasSize: LeafspanInkCanvasSize(width: 1024, height: 1366)
-                            )
-                        )
-                    ],
-                    layers: [initialLayer]
-                )
-                try await packageStore.saveDocument(initial)
-                try await packageStore.savePayload(Data(), for: initialLayer)
-                descriptor = initial
+                let seed = IPadHandwrittenPageNavigationPolicy.makeDefaultDocumentDescriptor()
+                try await packageStore.saveDocument(seed.descriptor)
+                try await packageStore.savePayload(Data(), for: seed.initialLayer)
+                descriptor = seed.descriptor
                 packageIntegrityReport = nil
             }
-            let savedPage = workspace.document(at: url).flatMap { foundation.session(for: $0).viewport.page } ?? 1
-            let pageCount = max(1, descriptor?.pages.count ?? 1)
-            let restoredIndex = min(max(0, savedPage - 1), pageCount - 1)
-            currentPageIndex = restoredIndex
-            await loadPagePayload(at: restoredIndex)
+            currentPageIndex = IPadHandwrittenPageNavigationPolicy.initialPageIndex(explicitPage: initialPage, sessionPage: workspace.document(at: url).flatMap { foundation.session(for: $0).viewport.page }, pageCount: descriptor?.pages.count ?? 1)
+            await loadPagePayload(at: currentPageIndex)
         } catch {
             loadErrorMessage = error.localizedDescription
             statusMessage = error.localizedDescription
+        }
+    }
+
+    private func syncExternalInitialPage(_ newPage: Int?) {
+        let sessionPage = workspace.document(at: url).flatMap { foundation.session(for: $0).viewport.page }
+        if let target = IPadHandwrittenPageNavigationPolicy.externalPageIndex(
+            requestedPage: newPage,
+            currentIndex: currentPageIndex,
+            pageCount: descriptor?.pages.count ?? 0,
+            latestSessionPage: sessionPage
+        ) {
+            currentPageIndex = target
         }
     }
 

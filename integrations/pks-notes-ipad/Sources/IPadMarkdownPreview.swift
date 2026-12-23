@@ -646,8 +646,8 @@ struct MarkdownFilePreview: View {
                     document.updateDraft(updated)
                 }
             },
-            onOpenLeafnote: { IPadMarkdownLinkResolver.openLeafnote($0, workspace: workspace, foundation: foundation) },
-            onSplitLeafnote: { IPadMarkdownLinkResolver.splitLeafnote($0, foundation: foundation) },
+            onOpenLeafnote: { IPadMarkdownLinkResolver.openLeafnote($0, pageIndex: $1, workspace: workspace, foundation: foundation) },
+            onSplitLeafnote: { IPadMarkdownLinkResolver.splitLeafnote($0, pageIndex: $1, foundation: foundation) },
             onConvertMermaidToCanvas: { mermaidSource in
                 convertMermaidToInteractiveCanvas(mermaidSource)
             },

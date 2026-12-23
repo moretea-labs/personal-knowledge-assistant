@@ -327,8 +327,9 @@ enum IPadMarkdownLinkResolver {
         return workspace.document(at: rootResolved)
     }
 
-    static func leafnotePageNumber(from link: URL) -> Int? {
-        guard let fragment = link.fragment?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+    /// Parses a 0-based `.leafnote` page index from an embed anchor or link fragment (`#page-3` -> `2`).
+    static func leafnotePageIndex(fromAnchor rawAnchor: String?) -> Int? {
+        guard let fragment = rawAnchor?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
               !fragment.isEmpty else {
             return nil
         }
@@ -341,7 +342,59 @@ enum IPadMarkdownLinkResolver {
             return nil
         }
         guard let page = Int(digits), page > 0 else { return nil }
-        return page
+        return page - 1
+    }
+
+    static func leafnotePageNumber(from link: URL) -> Int? {
+        leafnotePageIndex(fromAnchor: link.fragment).map { $0 + 1 }
+    }
+}
+
+/// Resolves initial and external page-jump navigation for `IPadHandwrittenNoteView`.
+enum IPadHandwrittenPageNavigationPolicy {
+    static func initialPageIndex(
+        explicitPage: Int?,
+        sessionPage: Int?,
+        pageCount: Int
+    ) -> Int {
+        let oneBased = max(1, explicitPage ?? sessionPage ?? 1)
+        let safeCount = max(1, pageCount)
+        return min(max(0, oneBased - 1), safeCount - 1)
+    }
+
+    static func externalPageIndex(
+        requestedPage: Int?,
+        currentIndex: Int,
+        pageCount: Int,
+        latestSessionPage: Int?
+    ) -> Int? {
+        guard let requestedPage, requestedPage > 0, pageCount > 0 else { return nil }
+        // Ignore stale intermediate initialPage deliveries if the session has already moved on.
+        if let latestSessionPage, latestSessionPage != requestedPage {
+            return nil
+        }
+        let clamped = min(max(0, requestedPage - 1), pageCount - 1)
+        return clamped == currentIndex ? nil : clamped
+    }
+
+    static func makeDefaultDocumentDescriptor() -> (descriptor: LeafspanInkDocumentDescriptor, initialLayer: LeafspanInkLayerDescriptor) {
+        let pageID = LeafspanInkPageID(rawValue: "page-1")
+        let initialLayer = LeafspanInkLayerDescriptor(
+            id: LeafspanInkLayerID(rawValue: "layer-page-1"),
+            pageID: pageID
+        )
+        let descriptor = LeafspanInkDocumentDescriptor(
+            pages: [
+                LeafspanInkPageDescriptor(
+                    id: pageID,
+                    coordinateSpace: LeafspanInkCoordinateSpace(
+                        canvasSize: LeafspanInkCanvasSize(width: 1024, height: 1366)
+                    )
+                )
+            ],
+            layers: [initialLayer]
+        )
+        return (descriptor, initialLayer)
     }
 }
 

@@ -7,8 +7,8 @@ struct IPadEditorialMarkdownReader: View {
     var sourceURL: URL? = nil
     var scrollToHeadingID: Binding<Int?>? = nil
     var onToggleTaskOccurrence: ((Int) -> Void)? = nil
-    var onOpenLeafnote: ((LeafspanDocument) -> Void)? = nil
-    var onSplitLeafnote: ((LeafspanDocument) -> Void)? = nil
+    var onOpenLeafnote: ((LeafspanDocument, Int?) -> Void)? = nil
+    var onSplitLeafnote: ((LeafspanDocument, Int?) -> Void)? = nil
     var onConvertMermaidToCanvas: ((String) -> Void)? = nil
     let onExpand: (IPadExpandedRichBlock) -> Void
 
@@ -362,13 +362,14 @@ struct IPadEditorialMarkdownReader: View {
             IPadMarkdownTableCard(headers: headers, rows: rows)
 
         case .leafnoteEmbed(let target, let caption, let pageAnchor):
+            let pageIndex = IPadMarkdownLinkResolver.leafnotePageIndex(fromAnchor: pageAnchor)
             IPadInlineLeafnoteCard(
                 target: target,
                 caption: caption,
                 pageAnchor: pageAnchor,
                 sourceURL: sourceURL,
-                onOpen: onOpenLeafnote,
-                onSplit: onSplitLeafnote
+                onOpen: onOpenLeafnote.map { handler in { handler($0, pageIndex) } },
+                onSplit: onSplitLeafnote.map { handler in { handler($0, pageIndex) } }
             )
 
         case .thematicBreak:

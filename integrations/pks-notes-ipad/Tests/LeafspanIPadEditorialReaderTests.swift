@@ -553,4 +553,83 @@ final class LeafspanIPadEditorialReaderTests: XCTestCase {
         XCTAssertEqual(workspace.selectedDocument?.id, sketchDoc.id)
         XCTAssertEqual(foundation.session(for: sketchDoc).viewport.page, 3)
     }
+
+    func testEditorialReaderLeafnoteAnchorAndAlreadyMountedHandwrittenPageSync() throws {
+        // 1. Anchor parsing across valid, uppercase, non-page, and empty inputs.
+        XCTAssertEqual(IPadMarkdownLinkResolver.leafnotePageIndex(fromAnchor: "page-3"), 2)
+        XCTAssertEqual(IPadMarkdownLinkResolver.leafnotePageIndex(fromAnchor: " PAGE=4 "), 3)
+        XCTAssertNil(IPadMarkdownLinkResolver.leafnotePageIndex(fromAnchor: "diagram"))
+        XCTAssertNil(IPadMarkdownLinkResolver.leafnotePageIndex(fromAnchor: "page-0"))
+        XCTAssertNil(IPadMarkdownLinkResolver.leafnotePageIndex(fromAnchor: nil))
+
+        let url = try XCTUnwrap(URL(string: "leafspan-wikilink://Sketch%20A#page-5"))
+        XCTAssertEqual(IPadMarkdownLinkResolver.leafnotePageNumber(from: url), 5)
+
+        // 2. Editorial Reader block parser preserves pageAnchor and resolves the 0-based page index.
+        let markdown = "# Reader Note\n\n![[Diagram.leafnote#page-3|Flow]]\n\n![[Diagram.leafnote#overview]]\n"
+        let prepared = IPadEditorialMarkdownReader.PreparedContent.build(from: markdown)
+        let anchors: [String?] = prepared.items.compactMap { item in
+            guard case .block(let block) = item,
+                  case .leafnoteEmbed(_, _, let pageAnchor) = block.kind else {
+                return nil
+            }
+            return pageAnchor
+        }
+        XCTAssertEqual(anchors.count, 2)
+        XCTAssertEqual(IPadMarkdownLinkResolver.leafnotePageIndex(fromAnchor: anchors[0]), 2)
+        XCTAssertNil(IPadMarkdownLinkResolver.leafnotePageIndex(fromAnchor: anchors[1]))
+
+        // 3. Initial restoration prioritizes explicit page, falls back to session, and clamps bounds.
+        XCTAssertEqual(
+            IPadHandwrittenPageNavigationPolicy.initialPageIndex(explicitPage: 3, sessionPage: 1, pageCount: 4),
+            2
+        )
+        XCTAssertEqual(
+            IPadHandwrittenPageNavigationPolicy.initialPageIndex(explicitPage: nil, sessionPage: 99, pageCount: 3),
+            2
+        )
+        XCTAssertEqual(
+            IPadHandwrittenPageNavigationPolicy.initialPageIndex(explicitPage: nil, sessionPage: nil, pageCount: 2),
+            0
+        )
+
+        // 4. Mounted .leafnote jumps when external link/embed updates session page, rejects stale intermediate deliveries.
+        XCTAssertEqual(
+            IPadHandwrittenPageNavigationPolicy.externalPageIndex(
+                requestedPage: 3,
+                currentIndex: 0,
+                pageCount: 4,
+                latestSessionPage: 3
+            ),
+            2
+        )
+        XCTAssertNil(
+            IPadHandwrittenPageNavigationPolicy.externalPageIndex(
+                requestedPage: 2,
+                currentIndex: 2,
+                pageCount: 4,
+                latestSessionPage: 3
+            ),
+            "Stale intermediate initialPage must not snap user backward during rapid local page turns"
+        )
+        XCTAssertNil(
+            IPadHandwrittenPageNavigationPolicy.externalPageIndex(
+                requestedPage: 2,
+                currentIndex: 1,
+                pageCount: 4,
+                latestSessionPage: 2
+            ),
+            "Already on the requested page should be a no-op"
+        )
+        XCTAssertEqual(
+            IPadHandwrittenPageNavigationPolicy.externalPageIndex(
+                requestedPage: 10,
+                currentIndex: 0,
+                pageCount: 3,
+                latestSessionPage: 10
+            ),
+            2,
+            "Out-of-range page anchors must clamp to the final available page"
+        )
+    }
 }
