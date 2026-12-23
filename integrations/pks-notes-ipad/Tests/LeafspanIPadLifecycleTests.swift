@@ -982,4 +982,104 @@ final class LeafspanIPadLifecycleTests: XCTestCase {
         XCTAssertNil(coordinator.selectedDocument)
         XCTAssertEqual(coordinator.document(at: mergedURL)?.url.standardizedFileURL, mergedURL.standardizedFileURL)
     }
+
+    func testPDFStudyNoteCompanionSyncAndRelocationLifecycle() async throws {
+        let pdfURL = tempWorkspace.appendingPathComponent("Paper.pdf")
+        try Data("%PDF-1.4\n".utf8).write(to: pdfURL)
+
+        let studyNoteURL = try IPadPDFDocumentHelpers.createStudyNote(for: pdfURL)
+        let otherNoteURL = tempWorkspace.appendingPathComponent("Other.md")
+        try "# Other".write(to: otherNoteURL, atomically: true, encoding: .utf8)
+
+        let prefKey = IPadPDFDocumentHelpers.studyNotePreferenceKey(for: pdfURL)
+        UserDefaults.standard.removeObject(forKey: prefKey)
+        defer { UserDefaults.standard.removeObject(forKey: prefKey) }
+
+        // Adjacent "<Title> - Notes.md" is discovered even when no preference key is stored yet.
+        let discovered = IPadPDFDocumentHelpers.resolveStudyNoteURL(for: pdfURL, storedStudyNotePath: nil)
+        XCTAssertEqual(discovered?.standardizedFileURL, studyNoteURL.standardizedFileURL)
+
+        let coordinator = IPadWorkspaceCoordinator()
+        let foundation = IPadWorkspaceFoundationState()
+        coordinator.onDocumentLocationChanged = { [weak foundation] oldURL, newURL in
+            foundation?.migrateDocumentLocation(from: oldURL, to: newURL)
+        }
+        coordinator.openWorkspaceForUITest(tempWorkspace)
+        await waitUntilScanned(coordinator)
+        foundation.bindWorkspace(root: tempWorkspace, documents: coordinator.documents)
+
+        let pdfDoc = try XCTUnwrap(coordinator.document(at: pdfURL))
+        let studyDoc = try XCTUnwrap(coordinator.document(at: studyNoteURL))
+        let otherDoc = try XCTUnwrap(coordinator.document(at: otherNoteURL))
+
+        coordinator.selectedDocument = pdfDoc
+        foundation.activatePrimary(pdfDoc)
+        foundation.activateCompanion(studyDoc)
+        UserDefaults.standard.set(studyDoc.url.standardizedFileURL.path, forKey: prefKey)
+
+        // 1. Active Study Mode with matching companion remains open.
+        let activeSync = IPadPDFDocumentHelpers.reconcileStudyNoteState(
+            pdfURL: pdfURL,
+            currentStudyNoteURL: studyDoc.url,
+            showsStudyNote: true,
+            companionDocumentID: foundation.interaction.companionDocumentID,
+            storedStudyNotePath: UserDefaults.standard.string(forKey: prefKey)
+        )
+        XCTAssertTrue(activeSync.shouldShowStudyNote)
+        XCTAssertEqual(activeSync.studyNoteURL?.standardizedFileURL, studyDoc.url.standardizedFileURL)
+
+        // 2. Renaming the study note migrates preference + companion ID so Study Mode stays bound.
+        coordinator.renameDocument(studyDoc, to: "Paper Seminar Notes")
+        let renamedURL = tempWorkspace.appendingPathComponent("Paper Seminar Notes.md")
+        defer {
+            let renamedPref = IPadPDFDocumentHelpers.studyNotePreferenceKey(for: pdfURL)
+            UserDefaults.standard.removeObject(forKey: renamedPref)
+        }
+        let renamedSync = IPadPDFDocumentHelpers.reconcileStudyNoteState(
+            pdfURL: pdfURL,
+            currentStudyNoteURL: studyDoc.url,
+            showsStudyNote: true,
+            companionDocumentID: foundation.interaction.companionDocumentID,
+            storedStudyNotePath: UserDefaults.standard.string(forKey: prefKey)
+        )
+        XCTAssertTrue(renamedSync.shouldShowStudyNote)
+        XCTAssertEqual(renamedSync.studyNoteURL?.standardizedFileURL, renamedURL.standardizedFileURL)
+
+        // 3. Switching companion to another document exits PDF Study Mode instead of nesting a 3-pane split.
+        foundation.activateCompanion(otherDoc)
+        let switchedSync = IPadPDFDocumentHelpers.reconcileStudyNoteState(
+            pdfURL: pdfURL,
+            currentStudyNoteURL: renamedURL,
+            showsStudyNote: true,
+            companionDocumentID: foundation.interaction.companionDocumentID,
+            storedStudyNotePath: UserDefaults.standard.string(forKey: prefKey)
+        )
+        XCTAssertFalse(switchedSync.shouldShowStudyNote)
+        XCTAssertEqual(switchedSync.studyNoteURL?.standardizedFileURL, renamedURL.standardizedFileURL)
+
+        // 4. Closing companion via menu/tab clears Study Mode while preserving remembered study note URL.
+        foundation.activateCompanion(nil)
+        let closedSync = IPadPDFDocumentHelpers.reconcileStudyNoteState(
+            pdfURL: pdfURL,
+            currentStudyNoteURL: renamedURL,
+            showsStudyNote: true,
+            companionDocumentID: foundation.interaction.companionDocumentID,
+            storedStudyNotePath: UserDefaults.standard.string(forKey: prefKey)
+        )
+        XCTAssertFalse(closedSync.shouldShowStudyNote)
+        XCTAssertEqual(closedSync.studyNoteURL?.standardizedFileURL, renamedURL.standardizedFileURL)
+
+        // 5. Deleting the study note clears stale studyNoteURL instead of keeping a dead file reference.
+        let renamedDoc = try XCTUnwrap(coordinator.document(at: renamedURL))
+        XCTAssertTrue(coordinator.deleteDocument(renamedDoc))
+        let deletedSync = IPadPDFDocumentHelpers.reconcileStudyNoteState(
+            pdfURL: pdfURL,
+            currentStudyNoteURL: renamedURL,
+            showsStudyNote: true,
+            companionDocumentID: foundation.interaction.companionDocumentID,
+            storedStudyNotePath: UserDefaults.standard.string(forKey: prefKey)
+        )
+        XCTAssertFalse(deletedSync.shouldShowStudyNote)
+        XCTAssertNil(deletedSync.studyNoteURL)
+    }
 }

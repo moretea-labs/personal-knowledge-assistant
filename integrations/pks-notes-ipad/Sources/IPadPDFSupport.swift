@@ -567,20 +567,74 @@ extension IPadPDFDocumentHelpers {
         let highlights: [IPadPDFHighlightItem]
     }
 
+    struct StudyNoteSyncResult: Equatable {
+        let studyNoteURL: URL?
+        let shouldShowStudyNote: Bool
+    }
+
+    static func studyNotePreferenceKey(for pdfURL: URL) -> String {
+        LeafspanWorkspacePreferenceCleanup.studyNotePrefix + pdfURL.standardizedFileURL.path
+    }
+
+    static func resolveStudyNoteURL(
+        for pdfURL: URL,
+        storedStudyNotePath: String?
+    ) -> URL? {
+        if let storedStudyNotePath,
+           !storedStudyNotePath.isEmpty,
+           FileManager.default.fileExists(atPath: storedStudyNotePath) {
+            return URL(fileURLWithPath: storedStudyNotePath)
+        }
+        let adjacentSameStem = pdfURL.deletingPathExtension().appendingPathExtension("md")
+        if FileManager.default.fileExists(atPath: adjacentSameStem.path) {
+            return adjacentSameStem
+        }
+        let adjacentNotes = pdfURL.deletingLastPathComponent()
+            .appendingPathComponent(pdfURL.deletingPathExtension().lastPathComponent + " - Notes.md")
+        if FileManager.default.fileExists(atPath: adjacentNotes.path) {
+            return adjacentNotes
+        }
+        return nil
+    }
+
+    static func reconcileStudyNoteState(
+        pdfURL: URL,
+        currentStudyNoteURL: URL?,
+        showsStudyNote: Bool,
+        companionDocumentID: String?,
+        storedStudyNotePath: String?
+    ) -> StudyNoteSyncResult {
+        let resolvedStudyNote: URL?
+        if let storedStudyNotePath,
+           !storedStudyNotePath.isEmpty,
+           FileManager.default.fileExists(atPath: storedStudyNotePath) {
+            resolvedStudyNote = URL(fileURLWithPath: storedStudyNotePath)
+        } else if let currentStudyNoteURL,
+                  FileManager.default.fileExists(atPath: currentStudyNoteURL.path) {
+            resolvedStudyNote = currentStudyNoteURL
+        } else {
+            resolvedStudyNote = resolveStudyNoteURL(for: pdfURL, storedStudyNotePath: nil)
+        }
+
+        guard showsStudyNote else {
+            return StudyNoteSyncResult(studyNoteURL: resolvedStudyNote, shouldShowStudyNote: false)
+        }
+        guard let resolvedStudyNote else {
+            return StudyNoteSyncResult(studyNoteURL: nil, shouldShowStudyNote: false)
+        }
+        guard let companionDocumentID,
+              companionDocumentID == resolvedStudyNote.standardizedFileURL.path else {
+            return StudyNoteSyncResult(studyNoteURL: resolvedStudyNote, shouldShowStudyNote: false)
+        }
+        return StudyNoteSyncResult(studyNoteURL: resolvedStudyNote, shouldShowStudyNote: true)
+    }
+
     static func loadDocumentAndMetadata(
         url targetURL: URL,
         workspaceRoot: URL?,
         storedStudyNotePath: String?
     ) -> LoadedDocumentResult {
-        let adjacent = targetURL.deletingPathExtension().appendingPathExtension("md")
-        let resolvedNote: URL?
-        if let storedStudyNotePath, FileManager.default.fileExists(atPath: storedStudyNotePath) {
-            resolvedNote = URL(fileURLWithPath: storedStudyNotePath)
-        } else if FileManager.default.fileExists(atPath: adjacent.path) {
-            resolvedNote = adjacent
-        } else {
-            resolvedNote = nil
-        }
+        let resolvedNote = resolveStudyNoteURL(for: targetURL, storedStudyNotePath: storedStudyNotePath)
         let pdf = IPadPDFDocumentMemoryCache.shared.load(url: targetURL)
         guard let pdf, pdf.pageCount > 0 else {
             return LoadedDocumentResult(document: nil, studyNoteURL: resolvedNote, outlines: [], highlights: [])

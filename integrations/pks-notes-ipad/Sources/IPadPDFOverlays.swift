@@ -369,3 +369,140 @@ struct IPadPDFStatusToast: View {
         .shadow(color: Color.black.opacity(0.08), radius: 8, y: 3)
     }
 }
+
+struct IPadPDFStudyNoteSplitView<PDFSurface: View>: View {
+    @Binding var studyPane: IPadCompanionPane
+    let studyNoteURL: URL
+    @Binding var pendingPageReference: String?
+    let isActive: Bool
+    let onOpenStudyNoteLink: (URL) -> Bool
+    @ViewBuilder let pdfSurface: () -> PDFSurface
+
+    var body: some View {
+        IPadCompanionHost(
+            activePane: $studyPane,
+            primaryTitle: String(localized: "PDF"),
+            companionTitle: String(localized: "Notes")
+        ) {
+            pdfSurface()
+        } companion: {
+            if studyNoteURL.pathExtension.lowercased() == "leafnote" {
+                IPadHandwrittenNoteView(
+                    url: studyNoteURL,
+                    isActive: isActive && studyPane == .companion
+                )
+                .id(studyNoteURL)
+            } else {
+                MarkdownFilePreview(
+                    url: studyNoteURL,
+                    presentation: .studyNote,
+                    insertionRequest: $pendingPageReference,
+                    onOpenLink: onOpenStudyNoteLink,
+                    isActive: isActive && studyPane == .companion,
+                    onActivate: {
+                        studyPane = .companion
+                    }
+                )
+                .id(studyNoteURL)
+            }
+        }
+    }
+}
+
+struct IPadPDFLoadFailureView: View {
+    let onRefresh: () -> Void
+
+    var body: some View {
+        ContentUnavailableView {
+            Label(
+                String(localized: "Unable to Open Document"),
+                systemImage: "exclamationmark.triangle"
+            )
+        } description: {
+            EmptyView()
+        } actions: {
+            Button(String(localized: "Refresh"), action: onRefresh)
+                .buttonStyle(.borderedProminent)
+                .accessibilityIdentifier("leafspan.pdf.error.refresh")
+        }
+    }
+}
+
+struct IPadPDFModeOverlayBar: View {
+    let document: PDFDocument
+    @ObservedObject var annotations: IPadPDFAnnotationSession
+    @Binding var isPDFInkMode: Bool
+    @Binding var pdfInkTool: IPadPDFInkTool
+    @Binding var pdfInkColorIndex: Int
+    @Binding var pdfInkWidthTier: Int
+    @Binding var pdfInkPencilOnly: Bool
+    let effectivePDFInkPencilOnly: Bool
+    let isPDFPaneActive: Bool
+    let currentPage: Int
+    let theme: IPadActiveTheme
+    let formatCitation: (String?, Int) -> String
+    let onSave: (PDFDocument) -> Void
+    let onEditNote: (IPadPDFNoteDraft, String) -> Void
+    let onQuoteToNote: (String, Int) -> Void
+    let onCopyExcerpt: (String) -> Void
+
+    var body: some View {
+        if isPDFInkMode {
+            IPadPDFInkToolbar(
+                tool: $pdfInkTool,
+                colorIndex: $pdfInkColorIndex,
+                widthTier: $pdfInkWidthTier,
+                pencilOnly: Binding(
+                    get: { effectivePDFInkPencilOnly },
+                    set: { pdfInkPencilOnly = (UIDevice.current.userInterfaceIdiom == .phone) ? false : $0 }
+                ),
+                isPDFPaneActive: isPDFPaneActive,
+                canUndo: annotations.canUndo,
+                canRedo: annotations.canRedo,
+                theme: theme,
+                onTogglePencilOnly: {
+                    pdfInkPencilOnly.toggle()
+                    annotations.showStatus(
+                        pdfInkPencilOnly
+                            ? String(localized: "Apple Pencil only · Finger scrolls")
+                            : String(localized: "Finger drawing enabled")
+                    )
+                },
+                onUndo: { annotations.undo(in: document, onSave: onSave) },
+                onRedo: { annotations.redo(in: document, onSave: onSave) },
+                onClearPageInk: { annotations.clearInk(onPage: currentPage, in: document, onSave: onSave) },
+                onDone: { withAnimation(.spring(response: 0.24, dampingFraction: 0.85)) { isPDFInkMode = false } }
+            )
+            .transition(.move(edge: .bottom).combined(with: .opacity))
+        } else if let active = annotations.selectedAnnotation {
+            let isNote = active.annotation.type == "Text"
+            let pageNumber = max(1, document.index(for: active.page) + 1)
+            IPadPDFSelectedAnnotationBar(
+                active: active,
+                pageNumber: pageNumber,
+                citationText: formatCitation(active.excerpt, pageNumber),
+                theme: theme,
+                onChangeColor: { annotations.changeColor(for: active, to: $0, in: document, onSave: onSave) },
+                onChangeWidth: { annotations.changeWidth(for: active, to: $0, in: document, onSave: onSave) },
+                onEditNote: {
+                    onEditNote(
+                        IPadPDFNoteDraft(
+                            page: active.page,
+                            existingAnnotation: active.annotation,
+                            excerpt: isNote ? nil : (active.excerpt.isEmpty ? nil : active.excerpt)
+                        ),
+                        active.annotation.contents ?? ""
+                    )
+                },
+                onQuoteToNote: { onQuoteToNote(active.excerpt, pageNumber) },
+                onCopyExcerpt: {
+                    onCopyExcerpt(active.excerpt)
+                    annotations.showStatus(String(localized: "Copied highlight"))
+                },
+                onRemove: { annotations.removeAnnotation(page: active.page, annotation: active.annotation, in: document, onSave: onSave) },
+                onDismiss: { withAnimation(.easeInOut(duration: 0.15)) { annotations.selectedAnnotation = nil } }
+            )
+            .transition(.move(edge: .bottom).combined(with: .opacity))
+        }
+    }
+}

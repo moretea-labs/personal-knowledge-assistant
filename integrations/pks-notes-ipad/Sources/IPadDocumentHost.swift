@@ -173,6 +173,11 @@ struct IPadDocumentHost: View {
             isPDFStudyNoteActive = false
             isCompactChromeVisible = false
         }
+        .onChange(of: foundation.interaction.companionDocumentID) { _, newID in
+            if newID == nil && isPDFStudyNoteActive {
+                isPDFStudyNoteActive = false
+            }
+        }
 
         .sheet(isPresented: $isChoosingCompanion) {
             IPadCompanionDocumentPicker(
@@ -420,6 +425,7 @@ struct IPadDocumentHost: View {
                                 }
                                 Button(role: .destructive) {
                                     withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
+                                        isPDFStudyNoteActive = false
                                         foundation.activateCompanion(nil)
                                     }
                                 } label: {
