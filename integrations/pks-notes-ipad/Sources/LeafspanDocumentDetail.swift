@@ -38,6 +38,7 @@ struct LeafspanDocumentDetail: View {
                         onCompactHUDVisibilityChange: onCompactHUDVisibilityChange,
                         isActive: isActive
                     )
+                    .id(document.url.standardizedFileURL)
                 case .image:
                     LocalImagePreview(url: document.url, isActive: isActive)
                 case .mindMap:

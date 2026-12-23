@@ -19,6 +19,7 @@ struct PDFFilePreview: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.scenePhase) private var scenePhase
     @State private var document: PDFDocument?
+    @State private var loadedDocumentURL: URL?
     @State private var studyNoteURL: URL?
     @State private var showsStudyNote = false
     @State private var studyPane: IPadCompanionPane = .primary
@@ -28,21 +29,16 @@ struct PDFFilePreview: View {
     @State private var currentPage = 1
     @State private var isCompactHUDVisible = false
     @State private var pagePersistTask: Task<Void, Never>?
-    @State private var pdfSearchTask: Task<Void, Never>?
     @State private var loadFailed = false
     @State private var pdfReloadToken = 0
     @State private var copiedReference = false
     @State private var pdfOutlineItems: [IPadPDFOutlineItem] = []
     @StateObject private var annotations = IPadPDFAnnotationSession()
+    @StateObject private var searchSession = IPadPDFSearchSession()
     @State private var showsPDFHighlights = false
     @State private var showsPDFSearch = false
-    @State private var pdfSearchQuery = ""
-    @State private var pdfSearchHits: [IPadPDFSearchHit] = []
     @State private var focusedSelection: PDFSelection?
     @State private var highlightRequest: IPadPDFHighlightRequest?
-    @State private var pdfSaveTask: Task<Void, Never>?
-    @State private var hasPendingPDFSave = false
-    @State private var pdfSaveErrorMessage: String?
     @State private var isPDFInkMode = false
     @State private var isRegionExcerptMode = false
     @State private var pdfInkTool: IPadPDFInkTool = .pen
@@ -67,6 +63,7 @@ struct PDFFilePreview: View {
         self.onStudyModeChange = onStudyModeChange; self.onCompactHUDVisibilityChange = onCompactHUDVisibilityChange; self.isActive = isActive
         let cached = IPadPDFDocumentMemoryCache.shared.cachedDocument(for: url)
         _document = State(initialValue: cached)
+        _loadedDocumentURL = State(initialValue: cached != nil ? url.standardizedFileURL : nil)
         if let initialPage, let cached, cached.pageCount > 0 {
             _currentPage = State(initialValue: min(max(1, initialPage), cached.pageCount))
         } else {
@@ -76,9 +73,19 @@ struct PDFFilePreview: View {
     @Environment(\.colorScheme) private var colorScheme
     @AppStorage("leafspan.ipad.pdfDarkComfort") private var pdfDarkComfort = false
     @AppStorage("leafspan.ipad.pdfDarkFollowsAppearance") private var pdfDarkFollowsAppearance = false
+    @State private var darkComfortSessionOverride: Bool?
+
+    private var darkComfortPolicyState: LeafspanPDFDarkComfortPolicy.State {
+        LeafspanPDFDarkComfortPolicy.State(
+            manualEnabled: pdfDarkComfort,
+            autoFollowsDarkAppearance: pdfDarkFollowsAppearance,
+            isDarkAppearance: colorScheme == .dark,
+            sessionOverride: darkComfortSessionOverride
+        )
+    }
 
     private var effectivePDFDarkComfort: Bool {
-        pdfDarkComfort || (pdfDarkFollowsAppearance && colorScheme == .dark)
+        darkComfortPolicyState.isEffectiveDarkComfort
     }
 
     private var effectivePDFInkPencilOnly: Bool {
@@ -117,16 +124,25 @@ struct PDFFilePreview: View {
             }
         }
         .task(id: "\(url.standardizedFileURL.path)#\(pdfReloadToken)") {
-            let hadCachedDocument = (document != nil)
+            let targetURL = url.standardizedFileURL
+            if let previousURL = loadedDocumentURL,
+               previousURL.standardizedFileURL.path != targetURL.path {
+                flushPendingPagePersistIfNeeded()
+                annotations.flushPendingSave(document, to: previousURL)
+                document = nil
+                loadedDocumentURL = nil
+                currentPage = max(1, initialPage ?? 1)
+            }
+            let hadCachedDocument = (document != nil && loadedDocumentURL?.standardizedFileURL.path == targetURL.path)
             if !hadCachedDocument {
                 document = nil
+                loadedDocumentURL = nil
                 currentPage = max(1, initialPage ?? 1)
             }
             loadFailed = false
             showsStudyNote = false
             studyPane = .primary
             pendingPageReference = nil
-            let targetURL = url
             let prefKey = studyNotePreferenceKey
             let storedPath = UserDefaults.standard.string(forKey: prefKey)
             let loadedResult = await Task.detached(priority: .userInitiated) {
@@ -140,15 +156,17 @@ struct PDFFilePreview: View {
             studyNoteURL = loadedResult.studyNoteURL
             if let loaded = loadedResult.document, loaded.pageCount > 0 {
                 document = loaded
+                loadedDocumentURL = targetURL
                 pdfOutlineItems = loadedResult.outlines
                 annotations.reset(highlights: loadedResult.highlights)
-                pdfSearchQuery = ""
-                pdfSearchHits = []
+                searchSession.reset()
                 focusedSelection = nil
                 if let initialPage {
                     currentPage = min(max(1, initialPage), loaded.pageCount)
                 }
             } else {
+                document = nil
+                loadedDocumentURL = nil
                 pdfOutlineItems = []
                 annotations.reset(highlights: [])
                 loadFailed = true
@@ -182,18 +200,27 @@ struct PDFFilePreview: View {
             onCompactHUDVisibilityChange?(visible)
         }
         .onDisappear {
-            pdfSearchTask?.cancel()
+            searchSession.cancel()
             annotations.cancelTasks()
             flushPendingPagePersistIfNeeded()
-            flushPendingPDFSaveIfNeeded()
+            annotations.flushPendingSave(document, to: loadedDocumentURL ?? url)
             onStudyModeChange?(false)
             onCompactHUDVisibilityChange?(false)
         }
         .onChange(of: scenePhase) { _, phase in
             if phase == .background || phase == .inactive {
                 flushPendingPagePersistIfNeeded()
-                flushPendingPDFSaveIfNeeded()
+                annotations.flushPendingSave(document, to: loadedDocumentURL ?? url)
             }
+        }
+        .onChange(of: colorScheme) { _, _ in
+            darkComfortSessionOverride = nil
+        }
+        .onChange(of: pdfDarkComfort) { _, _ in
+            darkComfortSessionOverride = nil
+        }
+        .onChange(of: pdfDarkFollowsAppearance) { _, _ in
+            darkComfortSessionOverride = nil
         }
         .modifier(
             IPadPDFModalsModifier(
@@ -208,7 +235,7 @@ struct PDFFilePreview: View {
                         annotations.saveNoteDraft(draft, text: editingPDFNoteText, in: doc, onSave: savePDFAnnotations)
                     }
                 },
-                pdfSaveErrorMessage: $pdfSaveErrorMessage,
+                pdfSaveErrorMessage: $annotations.saveErrorMessage,
                 studyNoteError: $studyNoteError
             )
         )
@@ -326,7 +353,7 @@ struct PDFFilePreview: View {
                         highlightsCount: annotations.highlights.count,
                         isPDFInkMode: isPDFInkMode,
                         isRegionExcerptMode: isRegionExcerptMode,
-                        pdfDarkComfort: pdfDarkComfort,
+                        pdfDarkComfort: effectivePDFDarkComfort,
                         hasStudyNote: studyNoteURL != nil,
                         showsStudyNote: showsStudyNote,
                         isCompact: horizontalSizeClass == .compact,
@@ -387,7 +414,9 @@ struct PDFFilePreview: View {
                         onInsertTaskExcerpt: insertTaskExcerptToStudyNote,
                         onToggleDarkComfort: {
                             withAnimation(.easeInOut(duration: 0.18)) {
-                                pdfDarkComfort.toggle()
+                                let next = LeafspanPDFDarkComfortPolicy.toggled(darkComfortPolicyState)
+                                pdfDarkComfort = next.manualEnabled
+                                darkComfortSessionOverride = next.sessionOverride
                             }
                         },
                         onToggleStudyNote: {
@@ -517,21 +546,10 @@ struct PDFFilePreview: View {
 
     private func insertDictationSummary(_ formattedSummary: String) {
         let summary = pageReference.map { "\(formattedSummary)\n\($0)" } ?? formattedSummary
-        if studyNoteURL != nil && !isMarkdownStudyNote {
-            platform.copyText(summary)
-            annotations.showStatus(String(localized: "Copied dictation summary with page link"))
-            return
-        }
-        Task {
-            guard await ensureStudyNoteAsync() != nil else {
-                platform.copyText(summary)
-                annotations.showStatus(String(localized: "Copied dictation summary with page link"))
-                return
-            }
-            setStudyNoteVisible(true)
-            studyPane = .companion
-            enqueueStudyNoteInsertion(summary)
-        }
+        insertOrCopyToStudyNote(
+            summary,
+            copiedStatus: String(localized: "Copied dictation summary with page link")
+        )
     }
 
     private func handleCapturedRegionExcerpt(image: UIImage, pageNumber: Int) {
@@ -558,21 +576,44 @@ struct PDFFilePreview: View {
     private func insertTaskExcerptToStudyNote() {
         guard let workspaceRoot,
               let entry = LeafspanPDFStudyHelper.formatTaskExcerptMarkdown(excerptText: annotations.selectedAnnotation?.excerpt, pdfURL: url, page: currentPage, root: workspaceRoot) else { return }
-        if studyNoteURL != nil && !isMarkdownStudyNote {
-            platform.copyText(entry)
-            annotations.showStatus(String(localized: "Copied task with page backlink"))
-            return
-        }
-        Task {
-            guard await ensureStudyNoteAsync() != nil else {
-                platform.copyText(entry)
-                annotations.showStatus(String(localized: "Copied task with page backlink"))
-                return
+        insertOrCopyToStudyNote(
+            entry,
+            existingStatus: String(localized: "Added as task with page backlink"),
+            createdStatus: String(localized: "Added as task with page backlink"),
+            copiedStatus: String(localized: "Copied task with page backlink")
+        )
+    }
+
+    private func insertOrCopyToStudyNote(
+        _ content: String,
+        existingStatus: String? = nil,
+        createdStatus: String? = nil,
+        copiedStatus: String
+    ) {
+        switch IPadPDFStudyNoteTarget.resolve(currentURL: studyNoteURL) {
+        case .handwritten:
+            platform.copyText(content)
+            annotations.showStatus(copiedStatus)
+        case .markdown:
+            if !showsStudyNote {
+                withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) { setStudyNoteVisible(true) }
             }
-            setStudyNoteVisible(true)
             studyPane = .companion
-            enqueueStudyNoteInsertion(entry)
-            annotations.showStatus(String(localized: "Added as task with page backlink"))
+            enqueueStudyNoteInsertion(content)
+            if let existingStatus { annotations.showStatus(existingStatus) }
+        case .needsCreate:
+            studyNoteURL = nil
+            Task {
+                guard await ensureStudyNoteAsync() != nil else {
+                    platform.copyText(content)
+                    annotations.showStatus(copiedStatus)
+                    return
+                }
+                setStudyNoteVisible(true)
+                studyPane = .companion
+                enqueueStudyNoteInsertion(content)
+                if let createdStatus { annotations.showStatus(createdStatus) }
+            }
         }
     }
 
@@ -662,13 +703,12 @@ struct PDFFilePreview: View {
 
     private func pdfSearchPopover(for doc: PDFDocument) -> some View {
         IPadPDFSearchSheet(
-            query: $pdfSearchQuery,
-            hits: pdfSearchHits,
+            query: $searchSession.query,
+            hits: searchSession.hits,
             theme: appearance.theme,
-            onSearch: { runPDFSearch(in: doc, query: $0) },
+            onSearch: { searchSession.runSearch(in: doc, query: $0) },
             onClear: {
-                pdfSearchQuery = ""
-                pdfSearchHits = []
+                searchSession.reset()
                 focusedSelection = nil
             },
             onSelectHit: { hit in
@@ -677,29 +717,6 @@ struct PDFFilePreview: View {
                 showsPDFSearch = false
             }
         )
-    }
-
-    private func runPDFSearch(in doc: PDFDocument, query: String) {
-        pdfSearchTask?.cancel()
-        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard trimmed.count >= 1 else {
-            pdfSearchHits = []
-            return
-        }
-        pdfSearchTask = Task {
-            try? await Task.sleep(for: .milliseconds(120))
-            guard !Task.isCancelled else { return }
-            let worker = Task.detached(priority: .userInitiated) { () -> [IPadPDFSearchHit] in
-                IPadPDFDocumentHelpers.search(in: doc, query: trimmed)
-            }
-            let hits = await withTaskCancellationHandler {
-                await worker.value
-            } onCancel: {
-                worker.cancel()
-            }
-            guard !Task.isCancelled else { return }
-            pdfSearchHits = hits
-        }
     }
 
     private func pdfHighlightsPopover(for doc: PDFDocument) -> some View {
@@ -766,19 +783,12 @@ struct PDFFilePreview: View {
 
     private func sendPDFQuoteToNote(excerpt: String, pageNumber: Int) {
         let block = IPadPDFDocumentHelpers.formatQuoteBlock(excerpt: excerpt, pdfURL: url, pageNumber: pageNumber, workspaceRoot: workspaceRoot)
-        if isMarkdownStudyNote {
-            if !showsStudyNote { withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) { setStudyNoteVisible(true) } }
-            studyPane = .companion
-            enqueueStudyNoteInsertion(block)
-            annotations.showStatus(String(localized: "Inserted quote into Study Note"))
-        } else if studyNoteURL == nil {
-            Task {
-                if await ensureStudyNoteAsync() != nil {
-                    enqueueStudyNoteInsertion(block)
-                    annotations.showStatus(String(localized: "Created Study Note & inserted quote"))
-                } else { platform.copyText(block); annotations.showStatus(String(localized: "Copied quote with page link")) }
-            }
-        } else { platform.copyText(block); annotations.showStatus(String(localized: "Copied quote with page link")) }
+        insertOrCopyToStudyNote(
+            block,
+            existingStatus: String(localized: "Inserted quote into Study Note"),
+            createdStatus: String(localized: "Created Study Note & inserted quote"),
+            copiedStatus: String(localized: "Copied quote with page link")
+        )
     }
 
     private func beginNewStickyNoteAnnotation(in doc: PDFDocument) {
@@ -809,23 +819,7 @@ struct PDFFilePreview: View {
         onPageChange?(currentPage)
     }
 
-    private func flushPendingPDFSaveIfNeeded() {
-        guard hasPendingPDFSave, let doc = document else { return }
-        pdfSaveTask?.cancel(); hasPendingPDFSave = false; let targetURL = url
-        Task.detached(priority: .utility) {
-            if await IPadPDFDocumentHelpers.persistPDFDocument(doc, to: targetURL) { IPadPDFDocumentMemoryCache.shared.invalidate(url: targetURL) }
-            else { await MainActor.run { self.hasPendingPDFSave = true; self.pdfSaveErrorMessage = String(localized: "Could not write PDF annotations to disk.") } }
-        }
-    }
-
     private func savePDFAnnotations(_ doc: PDFDocument) {
-        pdfSaveTask?.cancel(); hasPendingPDFSave = true; let targetURL = url
-        pdfSaveTask = Task {
-            try? await Task.sleep(for: .milliseconds(300)); guard !Task.isCancelled else { return }; hasPendingPDFSave = false
-            if await IPadPDFDocumentHelpers.persistPDFDocument(doc, to: targetURL) {
-                IPadPDFDocumentMemoryCache.shared.invalidate(url: targetURL)
-                AppReviewPromptPolicy.shared.recordPositiveMilestone()
-            } else { hasPendingPDFSave = true; pdfSaveErrorMessage = String(localized: "Could not write PDF annotations to disk.") }
-        }
+        annotations.scheduleSave(doc, to: loadedDocumentURL ?? url)
     }
 }

@@ -42,6 +42,9 @@ actor IPadPDFWriteCoordinator {
         if replaced && coordinationError == nil {
             return true
         }
+        guard fm.fileExists(atPath: targetURL.path) else {
+            return false
+        }
         if (try? fm.replaceItemAt(targetURL, withItemAt: tempURL)) != nil {
             return true
         }
@@ -124,6 +127,34 @@ final class IPadPDFDocumentMemoryCache: @unchecked Sendable {
         let keys = keysByPath.removeValue(forKey: path) ?? []
         lock.unlock()
         for key in keys {
+            cache.removeObject(forKey: key)
+        }
+    }
+
+    func invalidateSubtree(url: URL) {
+        let stdURL = url.standardizedFileURL
+        let stdPath = stdURL.path
+        let canonicalPath = stdURL.resolvingSymlinksInPath().standardizedFileURL.path
+        let candidates = Set([stdPath, canonicalPath])
+        let prefixes = candidates.map { $0 == "/" ? "/" : ($0.hasSuffix("/") ? $0 : $0 + "/") }
+
+        lock.lock()
+        for candidate in candidates {
+            generationByPath[candidate, default: 0] &+= 1
+        }
+        let matchingPaths = Set(keysByPath.keys).union(generationByPath.keys).filter { path in
+            candidates.contains(path) || prefixes.contains(where: { path.hasPrefix($0) })
+        }
+        var keysToRemove: [NSString] = []
+        for path in matchingPaths {
+            generationByPath[path, default: 0] &+= 1
+            if let keys = keysByPath.removeValue(forKey: path) {
+                keysToRemove.append(contentsOf: keys)
+            }
+        }
+        lock.unlock()
+
+        for key in keysToRemove {
             cache.removeObject(forKey: key)
         }
     }

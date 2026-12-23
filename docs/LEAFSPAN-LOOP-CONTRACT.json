@@ -278,16 +278,22 @@
         {
           "file": "integrations/pks-notes-ipad/Sources/IPadPDFSupport.swift",
           "must_contain": [
-            "generationByPath"
+            "generationByPath",
+            "IPadPDFDocumentMemoryCache.shared.invalidate(url: targetURL)"
+          ],
+          "must_not_contain": []
+        },
+        {
+          "file": "integrations/pks-notes-ipad/Sources/IPadPDFAnnotationSession.swift",
+          "must_contain": [
+            "withTaskCancellationHandler"
           ],
           "must_not_contain": []
         },
         {
           "file": "integrations/pks-notes-ipad/Sources/IPadPDFPreview.swift",
           "must_contain": [
-            "IPadPDFDocumentMemoryCache.shared.invalidate(url: targetURL)",
-            "flushPendingPagePersistIfNeeded()",
-            "withTaskCancellationHandler"
+            "flushPendingPagePersistIfNeeded()"
           ],
           "must_not_contain": []
         }

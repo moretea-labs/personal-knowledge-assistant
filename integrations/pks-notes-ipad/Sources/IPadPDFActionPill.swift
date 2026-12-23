@@ -158,6 +158,7 @@ struct IPadPDFActionPill<SearchPopover: View, OutlinePopover: View, HighlightsPo
             } label: {
                 Label(String(localized: "PDF Dark Comfort"), systemImage: pdfDarkComfort ? "moon.stars.fill" : "moon.stars")
             }
+            .accessibilityIdentifier("leafspan.pdf.darkComfort")
             Divider()
             if hasStudyNote {
                 Button {
@@ -448,6 +449,8 @@ struct IPadPDFActionPill<SearchPopover: View, OutlinePopover: View, HighlightsPo
         }
         .buttonStyle(.plain)
         .accessibilityLabel(String(localized: "PDF Dark Comfort"))
+        .accessibilityAddTraits(pdfDarkComfort ? .isSelected : [])
+        .accessibilityIdentifier("leafspan.pdf.darkComfort")
     }
 
     private var studyNoteMenu: some View {
