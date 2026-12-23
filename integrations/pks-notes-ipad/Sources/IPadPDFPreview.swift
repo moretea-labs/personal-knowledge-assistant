@@ -635,41 +635,46 @@ struct PDFFilePreview: View {
             return existing
         }
         studyNoteURL = nil
-        do {
-            let note = try await IPadPDFDocumentHelpers.createStudyNoteAsync(for: url)
-            workspace.registerCreatedDocument(at: note, kind: .markdown, selectImmediately: false)
-            chooseStudyNote(note)
-            studyNoteError = nil
-            return note
-        } catch { studyNoteError = error.localizedDescription; return nil }
+        return await openStudyNote(kind: .markdown) {
+            try await IPadPDFDocumentHelpers.createStudyNoteAsync(for: url)
+        }
     }
 
-    private func createStudyNote() { Task { _ = await ensureStudyNoteAsync() } }
+    @discardableResult
+    private func openStudyNote(
+        kind: LeafspanDocumentKind,
+        _ create: () async throws -> URL
+    ) async -> URL? {
+        do {
+            let noteURL = try await create()
+            if workspace.document(at: noteURL) == nil {
+                workspace.registerCreatedDocument(at: noteURL, kind: kind, selectImmediately: false)
+            }
+            chooseStudyNote(noteURL)
+            studyNoteError = nil
+            return noteURL
+        } catch {
+            studyNoteError = error.localizedDescription
+            return nil
+        }
+    }
+
+    private func createStudyNote() {
+        Task { _ = await openStudyNote(kind: .markdown) { try await IPadPDFDocumentHelpers.createStudyNoteAsync(for: url) } }
+    }
 
     private func createMindMapFromPDF() {
         guard let document else { return }
-        let pdfURL = url; let root = workspaceRoot
+        let pdfURL = url, root = workspaceRoot
         Task {
-            do {
-                let candidate = try await IPadPDFDocumentHelpers.createMindMapFromPDFAsync(document: document, pdfURL: pdfURL, workspaceRoot: root)
-                workspace.registerCreatedDocument(at: candidate, kind: .markdown, selectImmediately: false)
-                chooseStudyNote(candidate)
-                studyNoteError = nil
-            } catch { studyNoteError = error.localizedDescription }
+            _ = await openStudyNote(kind: .markdown) {
+                try await IPadPDFDocumentHelpers.createMindMapFromPDFAsync(document: document, pdfURL: pdfURL, workspaceRoot: root)
+            }
         }
     }
 
     private func createHandwrittenStudyNote() {
-        Task {
-            do {
-                let noteURL = try await IPadPDFDocumentHelpers.createHandwrittenStudyNote(for: url)
-                workspace.registerCreatedDocument(at: noteURL, kind: .handwritten, selectImmediately: false)
-                chooseStudyNote(noteURL)
-                studyNoteError = nil
-            } catch {
-                studyNoteError = error.localizedDescription
-            }
-        }
+        Task { _ = await openStudyNote(kind: .handwritten) { try await IPadPDFDocumentHelpers.createHandwrittenStudyNote(for: url) } }
     }
 
     private func goToPreviousPage() {

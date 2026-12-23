@@ -479,6 +479,10 @@ enum IPadPDFDocumentHelpers {
         let directory = pdfURL.deletingLastPathComponent()
         let title = pdfURL.deletingPathExtension().lastPathComponent
         let note = directory.appendingPathComponent(title + " - Notes.md")
+        let isSymlink = (try? note.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) == true
+        guard !isSymlink else {
+            throw LeafspanPathSecurityError.symlinkDetected(note.path)
+        }
         if !FileManager.default.fileExists(atPath: note.path) {
             let markdown = "# " + title + "\n\n"
             try LeafspanCoordinatedFileIO.coordinatedWrite(Data(markdown.utf8), to: note)
@@ -490,6 +494,41 @@ enum IPadPDFDocumentHelpers {
         try await Task.detached(priority: .userInitiated) {
             try createStudyNote(for: pdfURL)
         }.value
+    }
+
+    enum ExplicitStudyNoteOutcome: Equatable {
+        case openAndSelect(url: URL, kind: LeafspanDocumentKind, shouldRegisterDocument: Bool)
+        case keepExisting(url: URL)
+    }
+
+    /// Resolves the target study note URL and presentation intent for explicit
+    /// "New Study Note" / "Box Excerpt" actions without silently no-oping when a
+    /// note (or handwritten `.leafnote`) already exists on disk.
+    static func resolveExplicitMarkdownStudyNote(
+        for pdfURL: URL,
+        alreadyRegistered: (URL) -> Bool
+    ) throws -> ExplicitStudyNoteOutcome {
+        let noteURL = try createStudyNote(for: pdfURL)
+        return .openAndSelect(
+            url: noteURL,
+            kind: .markdown,
+            shouldRegisterDocument: !alreadyRegistered(noteURL)
+        )
+    }
+
+    static func resolveEnsureStudyNote(
+        for pdfURL: URL,
+        currentStudyNoteURL: URL?,
+        fileExists: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) },
+        alreadyRegistered: (URL) -> Bool
+    ) throws -> ExplicitStudyNoteOutcome {
+        if let currentStudyNoteURL, fileExists(currentStudyNoteURL.path) {
+            return .keepExisting(url: currentStudyNoteURL)
+        }
+        return try resolveExplicitMarkdownStudyNote(
+            for: pdfURL,
+            alreadyRegistered: alreadyRegistered
+        )
     }
 
     static func createMindMapFromPDF(
