@@ -1,4 +1,5 @@
 import Carbon.HIToolbox
+import LeafspanShared
 import XCTest
 @testable import PKSNotes
 
@@ -1042,6 +1043,19 @@ final class GlobalSearchPaletteInputTests: XCTestCase {
         XCTAssertEqual(GlobalSearchPreviewText.decodeUTF8Prefix(truncated), "第一行笔记正")
         XCTAssertEqual(GlobalSearchPreviewText.decodeUTF8Prefix(full), "第一行笔记正文")
         XCTAssertEqual(GlobalSearchPreviewText.decodeUTF8Prefix(Data()), "")
+    }
+
+    func testPreviewDecodingSupportsUTF16AndUTF8BOMAndRejectsBinaryNUL() {
+        let bomData = LeafspanTextEncodingPolicy.encode("标题\r\n正文", preservingLineEnding: .crlf, encoding: .utf8BOM)
+        XCTAssertEqual(GlobalSearchPreviewText.decodeUTF8Prefix(bomData), "标题\n正文")
+
+        let leData = LeafspanTextEncodingPolicy.encode("第一行\r\n第二行🌱", preservingLineEnding: .crlf, encoding: .utf16LittleEndian)
+        XCTAssertEqual(GlobalSearchPreviewText.decodeUTF8Prefix(Data(leData.dropLast(1))), "第一行\n第二行")
+
+        let beData = LeafspanTextEncodingPolicy.encode("Hello 世界", preservingLineEnding: .lf, encoding: .utf16BigEndian)
+        XCTAssertEqual(GlobalSearchPreviewText.decodeUTF8Prefix(Data(beData.dropLast(1))), "Hello 世")
+
+        XCTAssertEqual(GlobalSearchPreviewText.decodeUTF8Prefix(Data([0x41, 0x00, 0x42])), "")
     }
 
     @MainActor

@@ -2225,6 +2225,33 @@ final class DataLifecycleTests: XCTestCase {
         XCTAssertEqual(utf16Decoded.originalLineEnding, .crlf)
         XCTAssertEqual(utf16Decoded.textNormalizedLF, "中文 🌱\nline2")
 
+        // Prefix decoding survives truncated UTF-8 CJK, UTF-8 BOM, odd UTF-16LE/BE, and split surrogate pairs
+        let utf8Prefix = try LeafspanTextEncodingPolicy.decodePrefix(Data("第一行笔记正文".utf8).dropLast(1)).get()
+        XCTAssertEqual(utf8Prefix.textNormalizedLF, "第一行笔记正")
+
+        let bomPrefixData = LeafspanTextEncodingPolicy.encode("标题\r\n正文", preservingLineEnding: .crlf, encoding: .utf8BOM).dropLast(2)
+        let bomPrefix = try LeafspanTextEncodingPolicy.decodePrefix(Data(bomPrefixData)).get()
+        XCTAssertEqual(bomPrefix.encoding, .utf8BOM)
+        XCTAssertEqual(bomPrefix.textNormalizedLF, "标题\n正")
+
+        let leWithEmoji = LeafspanTextEncodingPolicy.encode("笔记🌱", preservingLineEnding: .crlf, encoding: .utf16LittleEndian)
+        // Cut 1 byte (splits low surrogate) and 3 bytes (cuts into high surrogate)
+        XCTAssertEqual(try LeafspanTextEncodingPolicy.decodePrefix(Data(leWithEmoji.dropLast(1))).get().textNormalizedLF, "笔记")
+        XCTAssertEqual(try LeafspanTextEncodingPolicy.decodePrefix(Data(leWithEmoji.dropLast(3))).get().textNormalizedLF, "笔记")
+
+        let beText = LeafspanTextEncodingPolicy.encode("Hello 世界\r\nLine2", preservingLineEnding: .crlf, encoding: .utf16BigEndian)
+        XCTAssertEqual(try LeafspanTextEncodingPolicy.decodePrefix(Data(beText.dropLast(1))).get().textNormalizedLF, "Hello 世界\nLine")
+
+        // Binary / UTF-32 NUL data is still rejected by decodePrefix
+        XCTAssertEqual(
+            LeafspanTextEncodingPolicy.decodePrefix(Data([0xFF, 0xFE, 0x00, 0x00, 0x41, 0x00, 0x00, 0x00])),
+            .failure(.binaryDataDetected)
+        )
+        XCTAssertEqual(
+            LeafspanTextEncodingPolicy.decodePrefix(Data([0x41, 0x00, 0x42])),
+            .failure(.binaryDataDetected)
+        )
+
         let fm = FileManager.default
         let tempBase = fm.temporaryDirectory.appendingPathComponent("leafspan-dl13-ignore-\(UUID().uuidString)", isDirectory: true)
         let workspace = tempBase.appendingPathComponent("workspace", isDirectory: true)

@@ -1343,20 +1343,17 @@ enum GlobalSearchHighlight {
 }
 
 enum GlobalSearchPreviewText {
-    /// Decodes a byte prefix read from a UTF-8 file. A fixed-size read can end in
-    /// the middle of a multi-byte character (CJK is 3 bytes), which makes strict
-    /// decoding fail; drop up to 3 trailing bytes before falling back to lenient decoding.
+    /// Decodes a leading byte slice read from a note file (UTF-8, UTF-8 BOM,
+    /// UTF-16LE, or UTF-16BE), trimming split trailing characters/surrogates.
     static func decodeUTF8Prefix(_ data: Data) -> String {
-        guard !data.isEmpty else { return "" }
-        let minimumEnd = max(0, data.count - 3)
-        var end = data.count
-        while end > minimumEnd {
-            if let text = String(data: data.prefix(end), encoding: .utf8) {
-                return text
-            }
-            end -= 1
+        switch LeafspanTextEncodingPolicy.decodePrefix(data) {
+        case .success(let decoded):
+            return decoded.textNormalizedLF
+        case .failure(.binaryDataDetected):
+            return ""
+        case .failure(.unsupportedEncoding):
+            return LeafspanLineEnding.normalizeToLF(String(decoding: data, as: UTF8.self))
         }
-        return String(decoding: data, as: UTF8.self)
     }
 }
 
@@ -1882,13 +1879,12 @@ private struct GlobalSearchPalette: View {
         let targetURL = item.url
         let targetID = item.id
         let head = await Task.detached(priority: .utility) { () -> String? in
-            guard let handle = try? FileHandle(forReadingFrom: targetURL) else { return nil }
+            guard !WorkspaceFiles.isDataless(targetURL),
+                  let handle = try? FileHandle(forReadingFrom: targetURL) else { return nil }
             defer { try? handle.close() }
             guard let data = try? handle.read(upToCount: 1400), !data.isEmpty else { return nil }
             let text = GlobalSearchPreviewText.decodeUTF8Prefix(data)
-            let cleaned = text
-                .replacingOccurrences(of: "\r\n", with: "\n")
-                .trimmingCharacters(in: .whitespacesAndNewlines)
+            let cleaned = text.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !cleaned.isEmpty else { return nil }
             return String(cleaned.prefix(480))
         }.value
