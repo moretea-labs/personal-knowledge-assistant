@@ -256,7 +256,7 @@ struct MarkdownFilePreview: View {
             }
         }
         .toolbar {
-            if presentation == .document && horizontalSizeClass != .compact {
+            if presentation == .document && horizontalSizeClass != .compact && isActive {
                 ToolbarItem(placement: .principal) {
                     modeSegmentedPill(compact: horizontalSizeClass == .compact)
                 }

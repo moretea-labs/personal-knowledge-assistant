@@ -282,6 +282,9 @@ final class LeafspanIPadUITests: XCTestCase {
         let backButton = app.buttons["leafspan.host.backToLibrary"]
 
         XCTAssertTrue(shapesMenu.waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["leafspan.host.documentSwitcher"].exists, "Document switcher should remain visible in handwritten workspace")
+        XCTAssertTrue(app.buttons["leafspan.ink.mode.book"].waitForExistence(timeout: 4), "Handwritten Read mode pill must not be hidden by Document Switcher")
+        XCTAssertTrue(app.buttons["leafspan.ink.mode.pencil.tip"].exists, "Handwritten Edit mode pill must remain visible")
         XCTAssertTrue(undoButton.exists)
         XCTAssertTrue(redoButton.exists)
         XCTAssertTrue(pagesButton.exists)
@@ -947,6 +950,7 @@ final class LeafspanIPadUITests: XCTestCase {
 
         let readModePill = app.buttons["leafspan.markdown.mode.read"]
         let editModePill = app.buttons["leafspan.markdown.mode.edit"]
+        XCTAssertTrue(app.buttons["leafspan.host.documentSwitcher"].waitForExistence(timeout: 4), "Document switcher should remain visible alongside mode pill")
         XCTAssertTrue(editModePill.waitForExistence(timeout: 6), "Live Preview toolbar pill should show Edit")
         XCTAssertFalse(readModePill.exists, "Live Preview toolbar pill should not show Read")
 

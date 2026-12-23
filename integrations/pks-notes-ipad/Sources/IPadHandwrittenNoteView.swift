@@ -375,7 +375,7 @@ struct IPadHandwrittenNoteView: View {
             ) { packageReloadToken &+= 1 }
         }
         .toolbar {
-            if horizontalSizeClass != .compact {
+            if horizontalSizeClass != .compact && isActive {
                 ToolbarItem(placement: .principal) {
                     handwrittenModePill
                 }

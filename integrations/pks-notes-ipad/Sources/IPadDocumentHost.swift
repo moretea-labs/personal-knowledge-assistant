@@ -311,68 +311,13 @@ struct IPadDocumentHost: View {
             }
 
             if let document {
-                ToolbarItem(placement: .principal) {
-                    Button {
-                        showsDocumentSwitcher.toggle()
-                    } label: {
-                        HStack(spacing: 6) {
-                            Image(systemName: document.kind.iPadSymbolName)
-                                .font(.system(size: 12.5, weight: .semibold))
-                                .foregroundStyle(document.kind.iPadTint(theme: appearance.theme))
-                            Text(document.name)
-                                .font(.subheadline.weight(.semibold))
-                                .foregroundStyle(appearance.theme.ink)
-                                .lineLimit(1)
-                                .frame(maxWidth: horizontalSizeClass == .compact ? 130 : 260)
-                            Image(systemName: "chevron.down")
-                                .font(.system(size: 10, weight: .bold))
-                                .foregroundStyle(appearance.theme.mutedInk)
-                        }
-                        .padding(.horizontal, horizontalSizeClass == .compact ? 8 : 12)
-                        .padding(.vertical, 6)
-                        .background(
-                            Capsule(style: .continuous)
-                                .fill(appearance.theme.surface.opacity(0.92))
-                        )
-                        .overlay(
-                            Capsule(style: .continuous)
-                                .strokeBorder(appearance.theme.hairline, lineWidth: 0.75)
-                        )
+                if horizontalSizeClass == .compact {
+                    ToolbarItem(placement: .principal) {
+                        documentSwitcherButton(for: document)
                     }
-                    .buttonStyle(.plain)
-                    .simultaneousGesture(
-                        DragGesture(minimumDistance: 28)
-                            .onEnded { value in
-                                guard abs(value.translation.width) > abs(value.translation.height) * 1.4 else { return }
-                                switchAdjacentOpenTab(step: value.translation.width < 0 ? 1 : -1)
-                            }
-                    )
-                    .popover(
-                        isPresented: Binding(
-                            get: { horizontalSizeClass != .compact && showsDocumentSwitcher },
-                            set: { showsDocumentSwitcher = $0 }
-                        ),
-                        arrowEdge: .top
-                    ) {
-                        documentSwitcherPopover(current: document)
-                    }
-                    .sheet(
-                        isPresented: Binding(
-                            get: { horizontalSizeClass == .compact && showsDocumentSwitcher },
-                            set: { showsDocumentSwitcher = $0 }
-                        )
-                    ) {
-                        NavigationStack {
-                            documentSwitcherPopover(current: document)
-                                .navigationTitle(String(localized: "Documents"))
-                                .navigationBarTitleDisplayMode(.inline)
-                                .toolbar {
-                                    ToolbarItem(placement: .topBarTrailing) {
-                                        Button(String(localized: "Done")) { showsDocumentSwitcher = false }
-                                    }
-                                }
-                        }
-                        .presentationDetents([.medium, .large])
+                } else {
+                    ToolbarItem(placement: .topBarLeading) {
+                        documentSwitcherButton(for: document)
                     }
                 }
             }
@@ -482,6 +427,77 @@ struct IPadDocumentHost: View {
         }
     }
 
+
+    private func documentSwitcherButton(for document: LeafspanDocument) -> some View {
+        Button {
+            showsDocumentSwitcher.toggle()
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: document.kind.iPadSymbolName)
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(document.kind.iPadTint(theme: appearance.theme))
+                Text(compactDocumentTitle(document.name, maxChars: horizontalSizeClass == .compact ? 18 : 24))
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(appearance.theme.ink)
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(appearance.theme.mutedInk)
+            }
+            .padding(.horizontal, horizontalSizeClass == .compact ? 8 : 12)
+            .padding(.vertical, 6)
+            .background(
+                Capsule(style: .continuous)
+                    .fill(appearance.theme.surface.opacity(0.92))
+            )
+            .overlay(
+                Capsule(style: .continuous)
+                    .strokeBorder(appearance.theme.hairline, lineWidth: 0.75)
+            )
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("leafspan.host.documentSwitcher")
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 28)
+                .onEnded { value in
+                    guard abs(value.translation.width) > abs(value.translation.height) * 1.4 else { return }
+                    switchAdjacentOpenTab(step: value.translation.width < 0 ? 1 : -1)
+                }
+        )
+        .popover(
+            isPresented: Binding(
+                get: { horizontalSizeClass != .compact && showsDocumentSwitcher },
+                set: { showsDocumentSwitcher = $0 }
+            ),
+            arrowEdge: .top
+        ) {
+            documentSwitcherPopover(current: document)
+        }
+        .sheet(
+            isPresented: Binding(
+                get: { horizontalSizeClass == .compact && showsDocumentSwitcher },
+                set: { showsDocumentSwitcher = $0 }
+            )
+        ) {
+            NavigationStack {
+                documentSwitcherPopover(current: document)
+                    .navigationTitle(String(localized: "Documents"))
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .topBarTrailing) {
+                            Button(String(localized: "Done")) { showsDocumentSwitcher = false }
+                        }
+                    }
+            }
+            .presentationDetents([.medium, .large])
+        }
+    }
+
+    private func compactDocumentTitle(_ name: String, maxChars: Int) -> String {
+        guard maxChars > 1, name.count > maxChars else { return name }
+        return String(name.prefix(maxChars - 1)) + "…"
+    }
 
     private func documentSwitcherPopover(current: LeafspanDocument) -> some View {
         let openList = workspace.openTabs
