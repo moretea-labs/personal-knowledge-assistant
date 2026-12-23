@@ -798,25 +798,16 @@ final class IPadWorkspaceCoordinator: ObservableObject {
 
     @discardableResult
     func quickCapture(
-        text: String,
-        title: String = "",
-        tags: [String] = [],
-        inDirectory customDir: URL? = nil,
-        openAfterSave: Bool = false,
-        source: String? = nil
+        text: String, title: String = "", tags: [String] = [],
+        inDirectory customDir: URL? = nil, openAfterSave: Bool = false, source: String? = nil
     ) -> LeafspanDocument? {
         let trimmedBody = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmedBody.isEmpty,
-              let targetRoot = customDir ?? creationDirectory() else { return nil }
+        guard !trimmedBody.isEmpty, let targetRoot = customDir ?? creationDirectory() else { return nil }
 
         do {
             let result = try IPadShortNoteService.createQuickCaptureDocument(
-                body: trimmedBody,
-                title: title,
-                tags: tags,
-                targetDirectory: targetRoot,
-                workspaceRoot: root,
-                source: source
+                body: trimmedBody, title: title, tags: tags,
+                targetDirectory: targetRoot, workspaceRoot: root, source: source
             )
             let created = LeafspanDocument(url: result.url, kind: .markdown, modifiedAt: Date())
             applyLocalInsert(created, selectOnDeepRefresh: openAfterSave)
@@ -880,30 +871,38 @@ final class IPadWorkspaceCoordinator: ObservableObject {
 
     private func commitRelocation(of document: LeafspanDocument, to destination: URL) throws {
         try FileManager.default.moveItem(at: document.url, to: destination)
+        _ = applyRelocationState(of: document, to: destination)
+    }
+
+    @discardableResult
+    private func applyRelocationState(of document: LeafspanDocument, to destination: URL, selectImmediately: Bool = false) -> LeafspanDocument {
         let wasSelected = selectedDocument?.id == document.id
         let selectedDescendant = LeafspanWorkspacePathUtilities.isDescendant(selectedDocument?.url, ofFolder: document.url)
         reconcileDocumentLocationChange(from: document.url, to: destination)
-        let rebasedChildren = LeafspanWorkspacePathUtilities.rebasedSubtree(
-            document.children,
-            oldRoot: document.url,
-            newRoot: destination
-        )
-        let relocated = LeafspanDocument(
-            url: destination,
-            kind: document.kind,
-            children: rebasedChildren,
-            modifiedAt: Date()
-        )
+        let rebasedChildren = LeafspanWorkspacePathUtilities.rebasedSubtree(document.children, oldRoot: document.url, newRoot: destination)
+        let relocated = LeafspanDocument(url: destination, kind: document.kind, children: rebasedChildren, modifiedAt: Date())
         applyLocalReplace(old: document, with: relocated)
-        if wasSelected {
+        if wasSelected || selectImmediately {
             selectedDocument = relocated
         } else if selectedDescendant, let currentSel = selectedDocument,
-                  let migrated = LeafspanWorkspacePathUtilities.rebasedURL(
-                    for: currentSel.url,
-                    oldRoot: document.url,
-                    newRoot: destination
-                  ) {
+                  let migrated = LeafspanWorkspacePathUtilities.rebasedURL(for: currentSel.url, oldRoot: document.url, newRoot: destination) {
             selectedDocument = self.document(at: migrated) ?? LeafspanDocument(url: migrated, kind: currentSel.kind)
+        }
+        return relocated
+    }
+
+    @discardableResult
+    func promoteShortNote(_ document: LeafspanDocument, selectImmediately: Bool = true) async -> LeafspanDocument? {
+        guard let currentRoot = root else { return nil }
+        do {
+            let newURL = try await IPadShortNoteService.promoteToLongNoteAsync(at: document.url, workspaceRoot: currentRoot)
+            guard root == currentRoot else { return nil }
+            let promoted = applyRelocationState(of: document, to: newURL, selectImmediately: selectImmediately)
+            AppReviewPromptPolicy.shared.recordPositiveMilestone()
+            return promoted
+        } catch {
+            errorMessage = error.localizedDescription
+            return nil
         }
     }
 

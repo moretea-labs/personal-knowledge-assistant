@@ -889,4 +889,97 @@ final class LeafspanIPadLifecycleTests: XCTestCase {
         XCTAssertNil(rehydrated.interaction.companionDocumentID)
         XCTAssertEqual(rehydrated.interaction.layout, .browse)
     }
+
+    func testShortNotePromotionMigratesTabsFavoritesCompanionAndGuardsInvalidTargets() async throws {
+        let primaryURL = tempWorkspace.appendingPathComponent("Primary.md")
+        try "# Primary".write(to: primaryURL, atomically: true, encoding: .utf8)
+
+        let coordinator = IPadWorkspaceCoordinator()
+        let foundation = IPadWorkspaceFoundationState()
+        coordinator.onDocumentLocationChanged = { [weak foundation] oldURL, newURL in
+            foundation?.migrateDocumentLocation(from: oldURL, to: newURL)
+        }
+        coordinator.openWorkspaceForUITest(tempWorkspace)
+        await waitUntilScanned(coordinator)
+        foundation.bindWorkspace(root: tempWorkspace, documents: coordinator.documents)
+
+        let primaryDoc = try XCTUnwrap(coordinator.document(at: primaryURL))
+        let shortDoc = try XCTUnwrap(
+            coordinator.quickCapture(
+                text: "Quick insight to promote",
+                title: "Promoted Insight",
+                tags: ["focus"],
+                openAfterSave: true
+            )
+        )
+        coordinator.toggleFavorite(shortDoc)
+        XCTAssertTrue(coordinator.isFavorite(shortDoc))
+
+        // Open Primary as active primary and the Short Note as split-view companion with custom session state.
+        coordinator.selectedDocument = primaryDoc
+        foundation.activatePrimary(primaryDoc)
+        foundation.activateCompanion(shortDoc)
+        foundation.updateSession(document: shortDoc) { $0.presentationMode = .edit }
+        XCTAssertTrue(coordinator.openTabs.contains(where: { $0.id == shortDoc.id }))
+        XCTAssertEqual(foundation.interaction.companionDocumentID, shortDoc.id)
+
+        // Promote from Library Short Notes feed (selectImmediately: false so caller animates opening).
+        coordinator.selectedDocument = nil
+        let promotedResult = await coordinator.promoteShortNote(shortDoc, selectImmediately: false)
+        let promoted = try XCTUnwrap(promotedResult)
+        XCTAssertEqual(promoted.url.deletingLastPathComponent().standardizedFileURL, tempWorkspace.standardizedFileURL)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: shortDoc.url.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: promoted.url.path))
+
+        // Open tabs, favorites, recents, workspace lookup, and foundation split/session all migrate in-place.
+        XCTAssertNil(coordinator.document(at: shortDoc.url))
+        XCTAssertEqual(coordinator.document(at: promoted.url)?.id, promoted.id)
+        XCTAssertFalse(coordinator.openTabs.contains(where: { $0.id == shortDoc.id }))
+        XCTAssertEqual(coordinator.openTabs.filter { $0.id == promoted.id }.count, 1)
+        XCTAssertTrue(coordinator.isFavorite(promoted))
+        XCTAssertFalse(coordinator.isFavorite(shortDoc))
+        XCTAssertTrue(coordinator.recentPaths.contains(promoted.id))
+        XCTAssertFalse(coordinator.recentPaths.contains(shortDoc.id))
+        XCTAssertEqual(foundation.interaction.companionDocumentID, promoted.id)
+        XCTAssertEqual(foundation.session(for: promoted).presentationMode, .edit)
+
+        // Wait briefly for refreshShortNotes() and ensure the promoted note is no longer listed as a short note.
+        for _ in 0..<40 {
+            if !coordinator.shortNoteDocuments.contains(where: { $0.id == shortDoc.id }) { break }
+            try? await Task.sleep(for: .milliseconds(25))
+        }
+        XCTAssertFalse(coordinator.shortNoteDocuments.contains(where: { $0.id == shortDoc.id }))
+        XCTAssertFalse(coordinator.shortNotes.contains(where: { $0.relativePath.hasSuffix(shortDoc.url.lastPathComponent) }))
+
+        // Selecting the promoted doc afterwards must not duplicate its migrated tab.
+        coordinator.selectedDocument = promoted
+        XCTAssertEqual(coordinator.openTabs.filter { $0.id == promoted.id }.count, 1)
+
+        // Promoting an evicted/missing short note must fail safely without corrupting state.
+        let evictedURL = tempWorkspace
+            .appendingPathComponent(LeafspanShortNoteParser.folderName, isDirectory: true)
+            .appendingPathComponent("evicted-note.md")
+        let placeholder = LeafspanCloudFileInspector.hiddenICloudPlaceholderURL(for: evictedURL)
+        try Data("placeholder".utf8).write(to: placeholder, options: .atomic)
+        let evictedDoc = LeafspanDocument(url: evictedURL, kind: .markdown)
+        let failedPromotion = await coordinator.promoteShortNote(evictedDoc, selectImmediately: false)
+        XCTAssertNil(failedPromotion)
+        XCTAssertNotNil(coordinator.errorMessage)
+        XCTAssertTrue(coordinator.isFavorite(promoted))
+
+        // Merging multiple short notes and registering the output immediately makes it resolvable
+        // in workspace lookups without overwriting selection.
+        let s1 = try XCTUnwrap(coordinator.quickCapture(text: "First fragment", openAfterSave: false))
+        let s2 = try XCTUnwrap(coordinator.quickCapture(text: "Second fragment", openAfterSave: false))
+        let mergedURL = try LeafspanShortNoteStore.mergeToLongNote(
+            urls: [s1.url, s2.url],
+            title: "Merged Insight",
+            workspaceRoot: tempWorkspace,
+            removeOriginals: false
+        )
+        coordinator.selectedDocument = nil
+        coordinator.registerCreatedDocument(at: mergedURL, kind: .markdown, selectImmediately: false)
+        XCTAssertNil(coordinator.selectedDocument)
+        XCTAssertEqual(coordinator.document(at: mergedURL)?.url.standardizedFileURL, mergedURL.standardizedFileURL)
+    }
 }

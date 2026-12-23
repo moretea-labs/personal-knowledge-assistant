@@ -273,20 +273,13 @@ struct IPadShortNotesFeedView: View {
         }
 
         Button {
-            guard let root = workspace.root else { return }
-            let url = doc.url
             Task {
-                do {
-                    let newURL = try await Task.detached(priority: .userInitiated) {
-                        try IPadShortNoteService.promoteToLongNote(at: url, workspaceRoot: root)
-                    }.value
-                    let promotedDoc = LeafspanDocument(url: newURL, kind: .markdown, modifiedAt: Date())
-                    workspace.refresh(selecting: newURL)
-                    onShowToast(String(localized: "Promoted to Long Note"))
-                    onOpenDocument(promotedDoc)
-                } catch {
-                    workspace.errorMessage = error.localizedDescription
+                guard let promotedDoc = await workspace.promoteShortNote(doc, selectImmediately: false) else {
+                    return
                 }
+                mergeSelection.remove(doc.url.standardizedFileURL)
+                onShowToast(String(localized: "Promoted to Long Note"))
+                onOpenDocument(promotedDoc)
             }
         } label: {
             Label(String(localized: "Promote to Long Note"), systemImage: "arrow.up.doc")
@@ -305,6 +298,7 @@ struct IPadShortNotesFeedView: View {
 
         Button(role: .destructive) {
             if workspace.deleteDocument(doc) {
+                mergeSelection.remove(doc.url.standardizedFileURL)
                 onShowToast(String(localized: "Deleted Short Note"))
             }
         } label: {
@@ -341,9 +335,9 @@ struct IPadShortNotesFeedView: View {
                 let mergedDoc = LeafspanDocument(url: mergedURL, kind: .markdown, modifiedAt: Date())
                 isSelectingForMerge = false
                 mergeSelection.removeAll()
-                workspace.refresh(selecting: mergedURL)
+                workspace.registerCreatedDocument(at: mergedURL, kind: .markdown, selectImmediately: false)
                 onShowToast(String(localized: "Merged into Long Note"))
-                onOpenDocument(mergedDoc)
+                onOpenDocument(workspace.document(at: mergedURL) ?? mergedDoc)
             } catch {
                 workspace.errorMessage = error.localizedDescription
             }

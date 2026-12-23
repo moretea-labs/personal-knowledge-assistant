@@ -172,6 +172,12 @@ enum IPadShortNoteService {
         return nextPinned
     }
 
+    static func promoteToLongNoteAsync(at url: URL, workspaceRoot: URL) async throws -> URL {
+        try await Task.detached(priority: .userInitiated) {
+            try promoteToLongNote(at: url, workspaceRoot: workspaceRoot)
+        }.value
+    }
+
     static func promoteToLongNote(at url: URL, workspaceRoot: URL) throws -> URL {
         let validatedURL = try LeafspanPathSecurity.validateContainedURL(
             url,
