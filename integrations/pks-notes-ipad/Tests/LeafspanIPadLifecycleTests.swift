@@ -1181,4 +1181,76 @@ final class LeafspanIPadLifecycleTests: XCTestCase {
             .dropMissing
         )
     }
+
+    func testShelfThumbnailCachePruneStaleEntriesEvictsDeletedItemsAcrossSymlinkedRoots() async throws {
+        let cache = IPadShelfThumbnailCache.shared
+        cache.clearMemoryCaches()
+
+        let otherWorkspace = FileManager.default.temporaryDirectory
+            .appendingPathComponent("LeafspanOtherThumbRoot-\(UUID().uuidString)", isDirectory: true)
+        let symlinkRoot = FileManager.default.temporaryDirectory
+            .appendingPathComponent("LeafspanSymlinkThumbRoot-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: otherWorkspace, withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(at: symlinkRoot, withDestinationURL: tempWorkspace)
+        defer {
+            try? FileManager.default.removeItem(at: otherWorkspace)
+            try? FileManager.default.removeItem(at: symlinkRoot)
+            cache.clearMemoryCaches()
+        }
+
+        let renderer = UIGraphicsImageRenderer(size: CGSize(width: 40, height: 40))
+        let pngData = renderer.pngData { ctx in
+            UIColor.systemTeal.setFill()
+            ctx.fill(CGRect(x: 0, y: 0, width: 40, height: 40))
+        }
+
+        let keptImageURL = tempWorkspace.appendingPathComponent("Kept.png")
+        let staleImageURL = tempWorkspace.appendingPathComponent("Deleted.png")
+        let keptNoteURL = tempWorkspace.appendingPathComponent("KeptNote.md")
+        let staleNoteURL = tempWorkspace.appendingPathComponent("DeletedNote.md")
+        let otherImageURL = otherWorkspace.appendingPathComponent("Other.png")
+
+        try pngData.write(to: keptImageURL)
+        try pngData.write(to: staleImageURL)
+        try pngData.write(to: otherImageURL)
+        try "# Kept Note\nBody preview line.".write(to: keptNoteURL, atomically: true, encoding: .utf8)
+        try "# Deleted Note\nStale preview line.".write(to: staleNoteURL, atomically: true, encoding: .utf8)
+
+        let keptImageDoc = LeafspanDocument(url: keptImageURL, kind: .image)
+        let staleImageDoc = LeafspanDocument(url: staleImageURL, kind: .image)
+        let keptNoteDoc = LeafspanDocument(url: keptNoteURL, kind: .markdown)
+        let staleNoteDoc = LeafspanDocument(url: staleNoteURL, kind: .markdown)
+        let otherImageDoc = LeafspanDocument(url: otherImageURL, kind: .image)
+
+        let loadedKeptImg = await cache.loadThumbnail(for: keptImageDoc)
+        let loadedStaleImg = await cache.loadThumbnail(for: staleImageDoc)
+        let loadedOtherImg = await cache.loadThumbnail(for: otherImageDoc)
+        let loadedKeptExcerpt = await cache.loadMarkdownExcerpt(for: keptNoteDoc)
+        let loadedStaleExcerpt = await cache.loadMarkdownExcerpt(for: staleNoteDoc)
+
+        XCTAssertNotNil(loadedKeptImg)
+        XCTAssertNotNil(loadedStaleImg)
+        XCTAssertNotNil(loadedOtherImg)
+        XCTAssertNotNil(loadedKeptExcerpt)
+        XCTAssertNotNil(loadedStaleExcerpt)
+
+        // Delete stale files and prune via symlinked root using canonical valid paths.
+        try FileManager.default.removeItem(at: staleImageURL)
+        try FileManager.default.removeItem(at: staleNoteURL)
+        let validPaths: Set<String> = [
+            keptImageURL.resolvingSymlinksInPath().standardizedFileURL.path,
+            keptNoteURL.resolvingSymlinksInPath().standardizedFileURL.path
+        ]
+        let prunedCount = cache.pruneStaleEntries(
+            underRoot: symlinkRoot.path,
+            keepingPaths: validPaths
+        )
+
+        XCTAssertEqual(prunedCount, 2)
+        XCTAssertNil(cache.cachedImage(for: staleImageURL))
+        XCTAssertNil(cache.cachedExcerpt(for: staleNoteURL))
+        XCTAssertNotNil(cache.cachedImage(for: keptImageURL))
+        XCTAssertNotNil(cache.cachedExcerpt(for: keptNoteURL))
+        XCTAssertNotNil(cache.cachedImage(for: otherImageURL))
+    }
 }

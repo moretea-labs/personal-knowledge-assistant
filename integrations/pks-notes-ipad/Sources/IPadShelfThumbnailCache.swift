@@ -207,13 +207,32 @@ final class IPadShelfThumbnailCache: @unchecked Sendable {
         }
     }
 
-    func pruneStaleEntries(underRoot rootPath: String, keepingPaths validPaths: Set<String>) {
-        let stdRoot = URL(fileURLWithPath: rootPath).standardizedFileURL.path
-        let prefix = stdRoot.hasSuffix("{slash}") ? stdRoot : stdRoot + "{slash}"
+    @discardableResult
+    func pruneStaleEntries(underRoot rootPath: String, keepingPaths validPaths: Set<String>) -> Int {
+        let rootURL = URL(fileURLWithPath: rootPath).standardizedFileURL
+        let standardizedRoot = rootURL.path
+        let canonicalRoot = rootURL.resolvingSymlinksInPath().standardizedFileURL.path
+        let prefixes = Set([standardizedRoot, canonicalRoot]).map {
+            $0 == "/" ? "/" : ($0.hasSuffix("/") ? $0 : $0 + "/")
+        }
+        var expandedValidPaths = validPaths
+        expandedValidPaths.reserveCapacity(validPaths.count * 2)
+        for path in validPaths {
+            let url = URL(fileURLWithPath: path).standardizedFileURL
+            expandedValidPaths.insert(url.path)
+            expandedValidPaths.insert(url.resolvingSymlinksInPath().standardizedFileURL.path)
+        }
+
+        func isStaleUnderRoot(_ path: String) -> Bool {
+            guard prefixes.contains(where: { path.hasPrefix($0) }) else { return false }
+            if expandedValidPaths.contains(path) { return false }
+            let resolved = URL(fileURLWithPath: path).resolvingSymlinksInPath().standardizedFileURL.path
+            return !expandedValidPaths.contains(resolved)
+        }
 
         stateLock.lock()
-        let staleImages = cachedImagePaths.filter { $0.hasPrefix(prefix) && !validPaths.contains($0) }
-        let staleExcerpts = cachedExcerptPaths.filter { $0.hasPrefix(prefix) && !validPaths.contains($0) }
+        let staleImages = cachedImagePaths.filter(isStaleUnderRoot)
+        let staleExcerpts = cachedExcerptPaths.filter(isStaleUnderRoot)
         for path in staleImages {
             cachedImagePaths.remove(path)
             imageCache.removeObject(forKey: path as NSString)
@@ -239,6 +258,7 @@ final class IPadShelfThumbnailCache: @unchecked Sendable {
                 }
             }
         }
+        return staleImages.count + staleExcerpts.count
     }
 
     func loadThumbnail(for document: LeafspanDocument) async -> UIImage? {
