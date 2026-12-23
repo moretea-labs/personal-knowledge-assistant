@@ -550,7 +550,7 @@ final class LeafspanIPadShortNotesTests: XCTestCase {
 
         let prepared = IPadEditorialMarkdownReader.PreparedContent.build(from: markdown)
         XCTAssertEqual(prepared.frontmatter?.tags, ["idea", "reading"])
-        XCTAssertEqual(prepared.stats.wordOrCharCount, 9) // "# Short Note Heading - [ ] Body task zero Body prose." -> 9 whitespace-separated tokens, excluding YAML
+        XCTAssertEqual(prepared.stats.wordOrCharCount, 12) // "# Short Note Heading - [ ] Body task zero Body prose." -> 12 whitespace-separated tokens, excluding YAML
         XCTAssertFalse(prepared.items.contains { item in
             if case .block(let block) = item, case .thematicBreak = block.kind { return true }
             return false
@@ -626,6 +626,8 @@ final class LeafspanIPadShortNotesTests: XCTestCase {
         // Replacing adjacent emoji sharing a high surrogate must not split surrogate pairs.
         textView.replaceTextPreservingUndo("Note 😂")
         XCTAssertEqual(textView.text, "Note 😂")
+        // Let the run loop close the first undo group (UIKit groups undo by event).
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
         textView.replaceTextPreservingUndo("Note 😂 updated")
         XCTAssertEqual(textView.text, "Note 😂 updated")
 
