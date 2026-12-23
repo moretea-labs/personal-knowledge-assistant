@@ -102,11 +102,19 @@ struct PDFCitedRegion: Identifiable, Equatable, Sendable {
 /// enabling centralized review and one-click export to Markdown notes.
 @MainActor
 final class PDFAnnotationStore: ObservableObject {
+    private enum PendingPathMutation: Sendable {
+        case remove(item: URL, root: URL)
+        case replace(old: URL, new: URL, root: URL)
+    }
+
     @Published private(set) var annotationsByPDF: [String: [PDFStudyAnnotation]] = [:]
     @Published private(set) var embeddedByPDF: [String: [PDFStudyAnnotation]] = [:]
     private var loadedRootPath: String?
     private var loadTask: Task<Void, Never>?
     private var saveTask: Task<Void, Never>?
+    private var deletedIDsDuringLoad: Set<UUID> = []
+    private var pendingPathMutationsDuringLoad: [PendingPathMutation] = []
+    private var hasInFlightMutationDuringLoad = false
 
     private struct StorageEnvelope: Codable {
         let version: Int
@@ -124,7 +132,7 @@ final class PDFAnnotationStore: ObservableObject {
         return canonicalPDF.path
     }
 
-    private static func storeURL(for root: URL) -> URL {
+    nonisolated private static func storeURL(for root: URL) -> URL {
         root.standardizedFileURL
             .appendingPathComponent(".leafspan", isDirectory: true)
             .appendingPathComponent("pdf-annotations.json", isDirectory: false)
@@ -138,25 +146,19 @@ final class PDFAnnotationStore: ObservableObject {
         loadTask = nil
         saveTask?.cancel()
         saveTask = nil
+        deletedIDsDuringLoad.removeAll()
+        pendingPathMutationsDuringLoad.removeAll()
+        hasInFlightMutationDuringLoad = false
 
         if !annotationsByPDF.isEmpty {
             annotationsByPDF = [:]
         }
 
         guard let root else { return }
-        let fileURL = Self.storeURL(for: root)
+        let rootURL = root.standardizedFileURL
         loadTask = Task { @MainActor [weak self] in
             let worker = Task.detached(priority: .userInitiated) { () -> [String: [PDFStudyAnnotation]] in
-                guard FileManager.default.fileExists(atPath: fileURL.path) else {
-                    return [:]
-                }
-                do {
-                    let data = try Data(contentsOf: fileURL)
-                    let envelope = try JSONDecoder().decode(StorageEnvelope.self, from: data)
-                    return envelope.annotations
-                } catch {
-                    return [:]
-                }
+                Self.readAnnotationsFromDisk(in: rootURL)
             }
             let decoded = await withTaskCancellationHandler {
                 await worker.value
@@ -165,8 +167,24 @@ final class PDFAnnotationStore: ObservableObject {
             }
             guard let self, !Task.isCancelled, self.loadedRootPath == nextPath else { return }
             self.loadTask = nil
-            if !decoded.isEmpty || !self.annotationsByPDF.isEmpty {
-                self.annotationsByPDF = decoded
+            let deletedIDs = self.deletedIDsDuringLoad
+            let pathMutations = self.pendingPathMutationsDuringLoad
+            let hadMutations = self.hasInFlightMutationDuringLoad
+            self.deletedIDsDuringLoad.removeAll()
+            self.pendingPathMutationsDuringLoad.removeAll()
+            self.hasInFlightMutationDuringLoad = false
+
+            let merged = Self.mergeLoadedAnnotations(
+                decoded,
+                withCurrent: self.annotationsByPDF,
+                deletedIDs: deletedIDs,
+                pathMutations: pathMutations
+            )
+            if merged != self.annotationsByPDF {
+                self.annotationsByPDF = merged
+            }
+            if hadMutations && merged != decoded {
+                self.scheduleSave(for: rootURL)
             }
         }
     }
@@ -174,60 +192,27 @@ final class PDFAnnotationStore: ObservableObject {
     func removePath(_ item: URL, in root: URL?) {
         guard let root else { return }
         let rootURL = root.standardizedFileURL
-        guard let relative = NoteNavigationStore.relativePath(item, in: rootURL) else { return }
-        let prefix = relative + "/"
-        let oldCount = annotationsByPDF.count
-        annotationsByPDF = annotationsByPDF.filter { key, _ in
-            key != relative && !key.hasPrefix(prefix)
+        if loadTask != nil {
+            pendingPathMutationsDuringLoad.append(.remove(item: item, root: rootURL))
+            hasInFlightMutationDuringLoad = true
         }
-        if annotationsByPDF.count != oldCount {
+        let changed = Self.applyRemovePath(item, in: rootURL, to: &annotationsByPDF)
+        if changed {
             scheduleSave(for: rootURL)
         }
     }
 
     func replacePath(_ old: URL, with new: URL, in root: URL?) {
         guard let root else { return }
-        let mutation = WorkspacePathMutation(oldURL: old, newURL: new)
         let rootURL = root.standardizedFileURL
-
-        var moved: [(String, [PDFStudyAnnotation])] = []
-        for (key, annotations) in annotationsByPDF {
-            let absolute = rootURL.appendingPathComponent(key).standardizedFileURL
-            guard let rebased = mutation.rebased(absolute),
-                  let newKey = NoteNavigationStore.relativePath(rebased, in: rootURL) else { continue }
-            let rewritten = annotations.map {
-                PDFStudyAnnotation(
-                    id: $0.id,
-                    pdfKey: newKey,
-                    page: $0.page,
-                    quote: $0.quote,
-                    note: $0.note,
-                    color: $0.color,
-                    anchor: $0.anchor,
-                    createdAt: $0.createdAt,
-                    kind: $0.kind
-                )
-            }
-            moved.append((newKey, rewritten))
+        if loadTask != nil {
+            pendingPathMutationsDuringLoad.append(.replace(old: old, new: new, root: rootURL))
+            hasInFlightMutationDuringLoad = true
         }
-        guard !moved.isEmpty else { return }
-
-        let oldRelative = NoteNavigationStore.relativePath(old, in: rootURL)
-        let newRelative = NoteNavigationStore.relativePath(new, in: rootURL)
-        if let oldRelative {
-            annotationsByPDF = annotationsByPDF.filter { key, _ in
-                key != oldRelative && !key.hasPrefix(oldRelative + "/")
-            }
+        let changed = Self.applyReplacePath(old, with: new, in: rootURL, to: &annotationsByPDF)
+        if changed {
+            scheduleSave(for: rootURL)
         }
-        if let newRelative {
-            annotationsByPDF = annotationsByPDF.filter { key, _ in
-                key != newRelative && !key.hasPrefix(newRelative + "/")
-            }
-        }
-        for (key, annotations) in moved {
-            annotationsByPDF[key] = annotations
-        }
-        scheduleSave(for: rootURL)
     }
 
     func annotations(for pdf: URL, in root: URL?) -> [PDFStudyAnnotation] {
@@ -321,6 +306,9 @@ final class PDFAnnotationStore: ObservableObject {
         var list = annotationsByPDF[key] ?? []
         list.append(entry)
         annotationsByPDF[key] = list
+        if loadTask != nil {
+            hasInFlightMutationDuringLoad = true
+        }
         scheduleSave(for: root)
         AppReviewPromptPolicy.shared.recordPositiveMilestone()
         return entry
@@ -332,6 +320,9 @@ final class PDFAnnotationStore: ObservableObject {
               let idx = list.firstIndex(where: { $0.id == id }) else { return }
         list[idx].note = note.trimmingCharacters(in: .whitespacesAndNewlines)
         annotationsByPDF[key] = list
+        if loadTask != nil {
+            hasInFlightMutationDuringLoad = true
+        }
         scheduleSave(for: root)
     }
 
@@ -341,11 +332,18 @@ final class PDFAnnotationStore: ObservableObject {
               let idx = list.firstIndex(where: { $0.id == id }) else { return }
         list[idx].color = color
         annotationsByPDF[key] = list
+        if loadTask != nil {
+            hasInFlightMutationDuringLoad = true
+        }
         scheduleSave(for: root)
     }
 
     func delete(id: UUID, for pdf: URL, in root: URL?) {
         let key = Self.pdfKey(for: pdf, in: root)
+        if loadTask != nil {
+            deletedIDsDuringLoad.insert(id)
+            hasInFlightMutationDuringLoad = true
+        }
         guard var list = annotationsByPDF[key] else { return }
         list.removeAll { $0.id == id }
         if list.isEmpty {
@@ -402,22 +400,169 @@ final class PDFAnnotationStore: ObservableObject {
 
     private func scheduleSave(for root: URL?) {
         guard let root else { return }
+        let rootURL = root.standardizedFileURL
         let snapshot = annotationsByPDF
-        let fileURL = Self.storeURL(for: root)
+        let fileURL = Self.storeURL(for: rootURL)
         saveTask?.cancel()
         saveTask = Task.detached(priority: .utility) {
             do {
                 let dir = fileURL.deletingLastPathComponent()
-                try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+                guard case .success(let validatedDir) = LeafspanPathSecurity.validateContainedURL(
+                    dir,
+                    in: rootURL,
+                    allowSymlinks: false
+                ) else {
+                    return
+                }
+                try FileManager.default.createDirectory(at: validatedDir, withIntermediateDirectories: true)
+                guard case .success(let validatedFile) = LeafspanPathSecurity.validateContainedURL(
+                    fileURL,
+                    in: rootURL,
+                    allowSymlinks: false
+                ) else {
+                    return
+                }
                 let envelope = StorageEnvelope(version: 1, annotations: snapshot)
                 let encoder = JSONEncoder()
                 encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
                 let data = try encoder.encode(envelope)
-                try data.write(to: fileURL, options: .atomic)
+                try LeafspanCoordinatedFileIO.coordinatedWrite(data, to: validatedFile)
             } catch {
                 // Non-fatal: annotations remain in memory for the current session.
             }
         }
+    }
+
+    nonisolated private static func readAnnotationsFromDisk(in root: URL) -> [String: [PDFStudyAnnotation]] {
+        let fileURL = storeURL(for: root)
+        guard case .success(let validatedURL) = LeafspanPathSecurity.validateContainedURL(
+            fileURL,
+            in: root,
+            allowSymlinks: false
+        ) else {
+            return [:]
+        }
+        guard !LeafspanCloudFileInspector.hasEvictedPlaceholder(at: validatedURL),
+              !WorkspaceFiles.isDataless(validatedURL),
+              FileManager.default.fileExists(atPath: validatedURL.path) else {
+            return [:]
+        }
+        var info = Darwin.stat()
+        guard validatedURL.path.withCString({ Darwin.lstat($0, &info) }) == 0,
+              (info.st_mode & mode_t(S_IFMT)) == mode_t(S_IFREG) else {
+            return [:]
+        }
+        guard let data = try? LeafspanCoordinatedFileIO.coordinatedRead(from: validatedURL),
+              case .success(let decoded) = LeafspanTextEncodingPolicy.decode(data),
+              let utf8Data = decoded.textNormalizedLF.data(using: .utf8),
+              let envelope = try? JSONDecoder().decode(StorageEnvelope.self, from: utf8Data) else {
+            return [:]
+        }
+        return envelope.annotations
+    }
+
+    nonisolated private static func applyRemovePath(
+        _ item: URL,
+        in rootURL: URL,
+        to map: inout [String: [PDFStudyAnnotation]]
+    ) -> Bool {
+        guard let relative = NoteNavigationStore.relativePath(item, in: rootURL) else { return false }
+        let prefix = relative + "/"
+        let oldCount = map.count
+        map = map.filter { key, _ in
+            key != relative && !key.hasPrefix(prefix)
+        }
+        return map.count != oldCount
+    }
+
+    nonisolated private static func applyReplacePath(
+        _ old: URL,
+        with new: URL,
+        in rootURL: URL,
+        to map: inout [String: [PDFStudyAnnotation]]
+    ) -> Bool {
+        let mutation = WorkspacePathMutation(oldURL: old, newURL: new)
+        var moved: [(String, [PDFStudyAnnotation])] = []
+        for (key, annotations) in map {
+            let absolute = rootURL.appendingPathComponent(key).standardizedFileURL
+            guard let rebased = mutation.rebased(absolute),
+                  let newKey = NoteNavigationStore.relativePath(rebased, in: rootURL) else { continue }
+            let rewritten = annotations.map {
+                PDFStudyAnnotation(
+                    id: $0.id,
+                    pdfKey: newKey,
+                    page: $0.page,
+                    quote: $0.quote,
+                    note: $0.note,
+                    color: $0.color,
+                    anchor: $0.anchor,
+                    createdAt: $0.createdAt,
+                    kind: $0.kind
+                )
+            }
+            moved.append((newKey, rewritten))
+        }
+        guard !moved.isEmpty else { return false }
+
+        let oldRelative = NoteNavigationStore.relativePath(old, in: rootURL)
+        let newRelative = NoteNavigationStore.relativePath(new, in: rootURL)
+        if let oldRelative {
+            map = map.filter { key, _ in
+                key != oldRelative && !key.hasPrefix(oldRelative + "/")
+            }
+        }
+        if let newRelative {
+            map = map.filter { key, _ in
+                key != newRelative && !key.hasPrefix(newRelative + "/")
+            }
+        }
+        for (key, annotations) in moved {
+            map[key] = annotations
+        }
+        return true
+    }
+
+    nonisolated private static func mergeLoadedAnnotations(
+        _ decoded: [String: [PDFStudyAnnotation]],
+        withCurrent current: [String: [PDFStudyAnnotation]],
+        deletedIDs: Set<UUID>,
+        pathMutations: [PendingPathMutation]
+    ) -> [String: [PDFStudyAnnotation]] {
+        var merged = decoded
+        for mutation in pathMutations {
+            switch mutation {
+            case .remove(let item, let rootURL):
+                _ = applyRemovePath(item, in: rootURL, to: &merged)
+            case .replace(let old, let new, let rootURL):
+                _ = applyReplacePath(old, with: new, in: rootURL, to: &merged)
+            }
+        }
+        if !deletedIDs.isEmpty {
+            for (key, items) in merged {
+                let remaining = items.filter { !deletedIDs.contains($0.id) }
+                if remaining.isEmpty {
+                    merged.removeValue(forKey: key)
+                } else if remaining.count != items.count {
+                    merged[key] = remaining
+                }
+            }
+        }
+        for (key, localItems) in current {
+            var items = merged[key] ?? []
+            for local in localItems {
+                if let idx = items.firstIndex(where: { $0.id == local.id }) {
+                    items[idx] = local
+                } else {
+                    items.append(local)
+                }
+            }
+            if items.isEmpty {
+                merged.removeValue(forKey: key)
+            } else {
+                merged[key] = items
+            }
+        }
+        return merged
     }
 }
 

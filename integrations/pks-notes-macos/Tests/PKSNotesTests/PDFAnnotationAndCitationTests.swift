@@ -291,4 +291,160 @@ final class PDFAnnotationAndCitationTests: XCTestCase {
         let sidecarURL = root.appendingPathComponent(".leafspan/pdf-annotations.json")
         XCTAssertFalse(FileManager.default.fileExists(atPath: sidecarURL.path))
     }
+
+    @MainActor
+    func testPDFAnnotationStorePreservesInFlightAddEditAndPathMutationDuringAsyncLoad() async throws {
+        let root = try makeTempWorkspace()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let oldFolder = root.appendingPathComponent("Old", isDirectory: true)
+        let newFolder = root.appendingPathComponent("New", isDirectory: true)
+        try FileManager.default.createDirectory(at: oldFolder, withIntermediateDirectories: true)
+        let paperA = root.appendingPathComponent("PaperA.pdf")
+        let oldPaper = oldFolder.appendingPathComponent("PaperC.pdf")
+        let newPaper = newFolder.appendingPathComponent("PaperC.pdf")
+        let paperB = root.appendingPathComponent("PaperB.pdf")
+        try Data("%PDF-1.4\n".utf8).write(to: paperA)
+        try Data("%PDF-1.4\n".utf8).write(to: oldPaper)
+        try Data("%PDF-1.4\n".utf8).write(to: paperB)
+
+        let existingID = UUID()
+        let movedID = UUID()
+        let sidecarDir = root.appendingPathComponent(".leafspan", isDirectory: true)
+        try FileManager.default.createDirectory(at: sidecarDir, withIntermediateDirectories: true)
+        let sidecarJSON = """
+        {
+          "version": 1,
+          "annotations": {
+            "PaperA.pdf": [
+              {
+                "id": "\(existingID.uuidString)",
+                "pdfKey": "PaperA.pdf",
+                "page": 1,
+                "quote": "Existing A",
+                "note": "From disk",
+                "color": "yellow",
+                "createdAt": 0
+              }
+            ],
+            "Old/PaperC.pdf": [
+              {
+                "id": "\(movedID.uuidString)",
+                "pdfKey": "Old/PaperC.pdf",
+                "page": 3,
+                "quote": "Existing C",
+                "note": "",
+                "color": "blue",
+                "createdAt": 0
+              }
+            ]
+          }
+        }
+        """
+        let sidecarURL = sidecarDir.appendingPathComponent("pdf-annotations.json")
+        try Data(sidecarJSON.utf8).write(to: sidecarURL)
+
+        let store = PDFAnnotationStore()
+        store.load(for: root)
+        let addedB = store.add(pdf: paperB, in: root, page: 2, quote: "In-flight B", note: "Added before load", anchor: nil)
+        store.replacePath(oldFolder, with: newFolder, in: root)
+
+        for _ in 0..<80 where store.annotations(for: paperA, in: root).isEmpty {
+            try await Task.sleep(for: .milliseconds(25))
+        }
+
+        XCTAssertEqual(store.annotations(for: paperA, in: root).map(\.id), [existingID])
+        XCTAssertEqual(store.annotations(for: paperB, in: root).map(\.id), [addedB.id])
+        XCTAssertTrue(store.annotations(for: oldPaper, in: root).isEmpty)
+        let rebased = store.annotations(for: newPaper, in: root)
+        XCTAssertEqual(rebased.map(\.id), [movedID])
+        XCTAssertEqual(rebased.first?.pdfKey, "New/PaperC.pdf")
+
+        // Verify merged state is persisted cleanly to disk.
+        try await Task.sleep(for: .milliseconds(150))
+        let reloaded = PDFAnnotationStore()
+        reloaded.load(for: root)
+        for _ in 0..<80 where reloaded.annotations(for: paperB, in: root).isEmpty {
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        XCTAssertEqual(reloaded.annotations(for: paperA, in: root).map(\.id), [existingID])
+        XCTAssertEqual(reloaded.annotations(for: paperB, in: root).map(\.id), [addedB.id])
+        XCTAssertEqual(reloaded.annotations(for: newPaper, in: root).map(\.id), [movedID])
+    }
+
+    @MainActor
+    func testPDFAnnotationStoreDecodesUTF8BOMAndUTF16SidecarsAndRejectsSymlinkAndEvictedPlaceholders() async throws {
+        let root = try makeTempWorkspace()
+        let outside = try makeTempWorkspace()
+        defer {
+            try? FileManager.default.removeItem(at: root)
+            try? FileManager.default.removeItem(at: outside)
+        }
+
+        let pdfURL = root.appendingPathComponent("Paper.pdf")
+        try Data("%PDF-1.4\n".utf8).write(to: pdfURL)
+
+        let sidecarDir = root.appendingPathComponent(".leafspan", isDirectory: true)
+        try FileManager.default.createDirectory(at: sidecarDir, withIntermediateDirectories: true)
+        let sidecarURL = sidecarDir.appendingPathComponent("pdf-annotations.json")
+
+        let bomID = UUID()
+        let jsonString = """
+        {
+          "version": 1,
+          "annotations": {
+            "Paper.pdf": [
+              {
+                "id": "\(bomID.uuidString)",
+                "pdfKey": "Paper.pdf",
+                "page": 5,
+                "quote": "UTF-16 注释",
+                "note": "Saved with BOM",
+                "color": "green",
+                "createdAt": 0
+              }
+            ]
+          }
+        }
+        """
+        let utf16Data = LeafspanTextEncodingPolicy.encode(
+            jsonString,
+            preservingLineEnding: .crlf,
+            encoding: .utf16LittleEndian
+        )
+        try utf16Data.write(to: sidecarURL)
+
+        let utf16Store = PDFAnnotationStore()
+        utf16Store.load(for: root)
+        for _ in 0..<80 where utf16Store.annotations(for: pdfURL, in: root).isEmpty {
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        XCTAssertEqual(utf16Store.annotations(for: pdfURL, in: root).map(\.id), [bomID])
+        XCTAssertEqual(utf16Store.annotations(for: pdfURL, in: root).first?.quote, "UTF-16 注释")
+
+        // Evicted .icloud placeholder must not be read.
+        try FileManager.default.removeItem(at: sidecarURL)
+        let placeholderURL = sidecarDir.appendingPathComponent(".pdf-annotations.json.icloud")
+        try Data("placeholder".utf8).write(to: placeholderURL)
+        let evictedStore = PDFAnnotationStore()
+        evictedStore.load(for: root)
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertTrue(evictedStore.annotations(for: pdfURL, in: root).isEmpty)
+        try FileManager.default.removeItem(at: placeholderURL)
+
+        // Symlinked sidecar escaping workspace must be rejected on both read and write.
+        let outsideFile = outside.appendingPathComponent("external.json")
+        try Data(jsonString.utf8).write(to: outsideFile)
+        try FileManager.default.createSymbolicLink(at: sidecarURL, withDestinationURL: outsideFile)
+
+        let symlinkStore = PDFAnnotationStore()
+        symlinkStore.load(for: root)
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertTrue(symlinkStore.annotations(for: pdfURL, in: root).isEmpty)
+
+        _ = symlinkStore.add(pdf: pdfURL, in: root, page: 1, quote: "Should not overwrite outside target", anchor: nil)
+        try await Task.sleep(for: .milliseconds(150))
+        let outsideContents = try String(contentsOf: outsideFile, encoding: .utf8)
+        XCTAssertFalse(outsideContents.contains("Should not overwrite outside target"))
+    }
 }

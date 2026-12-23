@@ -183,7 +183,9 @@ public enum LeafspanPDFAnnotationInterop {
             || LeafspanCloudFileInspector.isDataless(validatedURL)
         guard existsOnDisk,
               let data = try? LeafspanCoordinatedFileIO.coordinatedRead(from: validatedURL),
-              let envelope = try? JSONDecoder().decode(SidecarEnvelope.self, from: data) else {
+              case .success(let decoded) = LeafspanTextEncodingPolicy.decode(data),
+              let utf8Data = decoded.textNormalizedLF.data(using: .utf8),
+              let envelope = try? JSONDecoder().decode(SidecarEnvelope.self, from: utf8Data) else {
             return []
         }
         let key = pdfKey(for: pdfURL, in: workspaceRoot)

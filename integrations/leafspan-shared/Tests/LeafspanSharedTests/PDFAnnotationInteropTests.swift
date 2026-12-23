@@ -244,4 +244,40 @@ final class PDFAnnotationInteropTests: XCTestCase {
             0
         )
     }
+
+    func testLoadSidecarRecordsDecodesUTF8BOMAndUTF16LESidecars() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("leafspan-pdf-encoding-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+
+        let pdfURL = root.appendingPathComponent("Study.pdf")
+        try Data("%PDF-1.4\n".utf8).write(to: pdfURL)
+
+        let sidecarDir = root.appendingPathComponent(".leafspan", isDirectory: true)
+        try fm.createDirectory(at: sidecarDir, withIntermediateDirectories: true)
+        let sidecarURL = sidecarDir.appendingPathComponent("pdf-annotations.json")
+
+        let record = LeafspanPDFStudyRecord(pdfKey: "Study.pdf", page: 2, quote: "UTF-16 摘要", note: "BOM note")
+        let payload: [String: Any] = [
+            "version": 1,
+            "annotations": [
+                "Study.pdf": [try JSONSerialization.jsonObject(with: JSONEncoder().encode(record))]
+            ]
+        ]
+        let jsonData = try JSONSerialization.data(withJSONObject: payload, options: [.prettyPrinted])
+        let jsonString = try XCTUnwrap(String(data: jsonData, encoding: .utf8))
+
+        let bomData = Data([0xEF, 0xBB, 0xBF]) + Data(jsonString.utf8)
+        try bomData.write(to: sidecarURL)
+        XCTAssertEqual(LeafspanPDFAnnotationInterop.loadSidecarRecords(for: pdfURL, in: root).map(\.quote), ["UTF-16 摘要"])
+
+        let utf16LEData = LeafspanTextEncodingPolicy.encode(
+            jsonString,
+            preservingLineEnding: .crlf,
+            encoding: .utf16LittleEndian
+        )
+        try utf16LEData.write(to: sidecarURL)
+        XCTAssertEqual(LeafspanPDFAnnotationInterop.loadSidecarRecords(for: pdfURL, in: root).map(\.note), ["BOM note"])
+    }
 }
