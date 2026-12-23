@@ -96,6 +96,9 @@ final class IPadWorkspaceFoundationState: ObservableObject {
     }
 
     func activateCompanion(_ document: LeafspanDocument?) {
+        if let document, document.id == interaction.primaryDocumentID {
+            return
+        }
         if interaction.companionDocumentID != document?.id {
             interaction.closeInspector()
         }

@@ -685,4 +685,26 @@ final class InkAndHandwrittenTests: XCTestCase {
             XCTAssertEqual(error, .invalidIdentifier)
         }
     }
+
+    func testLinkedOCRMarkdownFormatsEmbedPageAnchorAndTrimsText() {
+        let rendered = LeafspanInkDocumentDescriptor.linkedOCRMarkdown(
+            noteTitleBase: "线性代数笔记",
+            leafnoteFilename: "线性代数笔记.leafnote",
+            pageIndex: 2,
+            recognizedText: "  特征值与特征向量  \n"
+        )
+        XCTAssertEqual(
+            rendered,
+            "# 线性代数笔记\n\n![[线性代数笔记.leafnote#page-3]]\n\n特征值与特征向量\n"
+        )
+        XCTAssertEqual(
+            LeafspanInkDocumentDescriptor.linkedOCRMarkdown(
+                noteTitleBase: "Sketch",
+                leafnoteFilename: "Sketch.leafnote",
+                pageIndex: -5,
+                recognizedText: "First page"
+            ),
+            "# Sketch\n\n![[Sketch.leafnote#page-1]]\n\nFirst page\n"
+        )
+    }
 }

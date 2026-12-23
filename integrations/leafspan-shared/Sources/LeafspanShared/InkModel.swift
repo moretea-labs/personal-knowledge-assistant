@@ -511,3 +511,17 @@ public extension LeafspanInputPolicy {
         trackpadSelects: true
     )
 }
+
+public extension LeafspanInkDocumentDescriptor {
+    /// Builds canonical Markdown linking a `.leafnote` page with OCR text.
+    static func linkedOCRMarkdown(
+        noteTitleBase: String,
+        leafnoteFilename: String,
+        pageIndex: Int,
+        recognizedText: String
+    ) -> String {
+        let cleaned = recognizedText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let pageRef = "#page-\(max(1, pageIndex + 1))"
+        return "# \(noteTitleBase)\n\n![[\(leafnoteFilename)\(pageRef)]]\n\n\(cleaned)\n"
+    }
+}

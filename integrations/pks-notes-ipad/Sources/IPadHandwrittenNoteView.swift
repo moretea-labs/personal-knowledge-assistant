@@ -2321,22 +2321,21 @@ struct IPadHandwrittenNoteView: View {
         let cleaned = recognizedTextDraft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleaned.isEmpty else { return }
         let baseName = url.deletingPathExtension().lastPathComponent
-        let noteTitle = baseName + " Notes"
-        let folder = url.deletingLastPathComponent()
-        guard let created = workspace.createNewNote(title: noteTitle, inDirectory: folder) else {
+        let markdown = LeafspanInkDocumentDescriptor.linkedOCRMarkdown(
+            noteTitleBase: baseName, leafnoteFilename: url.lastPathComponent,
+            pageIndex: currentPageIndex, recognizedText: cleaned
+        )
+        let isPrimary = workspace.selectedDocument?.url.standardizedFileURL == url.standardizedFileURL
+        guard let created = workspace.createNewNote(
+            title: baseName + " Notes", inDirectory: url.deletingLastPathComponent(),
+            initialContent: markdown, selectImmediately: !isPrimary
+        ) else {
             showTransientStatus(String(localized: "Failed to create linked Markdown note"))
             return
         }
-        let pageRef = "#page-\(currentPageIndex + 1)"
-        let markdown = "# \(baseName)\n\n![[\(url.lastPathComponent)\(pageRef)]]\n\n\(cleaned)\n"
-        do {
-            _ = try LeafspanSafeFileWriter.writeTextAtomically(markdown, to: created.url, expectedModifiedAt: nil)
-            IPadShelfThumbnailCache.shared.invalidate(url: created.url)
-            foundation.activateCompanion(created)
-            showTransientStatus(String(localized: "Created linked Markdown note"))
-        } catch {
-            showTransientStatus(error.localizedDescription)
-        }
+        IPadShelfThumbnailCache.shared.invalidate(url: created.url)
+        if isPrimary { foundation.activateCompanion(created) }
+        showTransientStatus(String(localized: "Created linked Markdown note"))
     }
 
     private func showTransientStatus(_ message: String) {

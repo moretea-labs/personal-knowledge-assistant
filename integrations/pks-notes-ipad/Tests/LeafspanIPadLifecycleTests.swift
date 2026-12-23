@@ -743,4 +743,73 @@ final class LeafspanIPadLifecycleTests: XCTestCase {
             XCTAssertEqual(error as? LeafspanFrontmatterTagError, .evictedPlaceholder)
         }
     }
+
+    func testOCRLinkedNoteCreationKeepsPrimaryHandwrittenNoteAndGuardsSelfCompanion() async throws {
+        let nestedDir = tempWorkspace
+            .appendingPathComponent("Courses", isDirectory: true)
+            .appendingPathComponent("Math", isDirectory: true)
+        try FileManager.default.createDirectory(at: nestedDir, withIntermediateDirectories: true)
+
+        let coordinator = IPadWorkspaceCoordinator()
+        let foundation = IPadWorkspaceFoundationState()
+        coordinator.openWorkspaceForUITest(tempWorkspace)
+        await waitUntilScanned(coordinator)
+
+        guard let handwritten = await coordinator.createNewHandwrittenNote(
+            title: "Calculus Lecture",
+            inDirectory: nestedDir,
+            selectImmediately: true
+        ) else {
+            return XCTFail("Expected handwritten note creation")
+        }
+        foundation.bindWorkspace(root: tempWorkspace, documents: coordinator.documents)
+        foundation.activatePrimary(handwritten)
+        XCTAssertEqual(coordinator.selectedDocument?.id, handwritten.id)
+
+        // Defensive guard: activating the primary document as its own companion must be ignored.
+        foundation.activateCompanion(handwritten)
+        XCTAssertFalse(foundation.isSplit)
+        XCTAssertNil(foundation.interaction.companionDocumentID)
+
+        // Creating a linked OCR Markdown note with selectImmediately: false keeps the handwritten
+        // note selected even in a deeply nested directory and opens the new note in companion split.
+        let ocrMarkdown = LeafspanInkDocumentDescriptor.linkedOCRMarkdown(
+            noteTitleBase: "Calculus Lecture",
+            leafnoteFilename: handwritten.url.lastPathComponent,
+            pageIndex: 1,
+            recognizedText: "  Integral theorem notes  \n"
+        )
+        XCTAssertEqual(
+            ocrMarkdown,
+            "# Calculus Lecture\n\n![[Calculus Lecture.leafnote#page-2]]\n\nIntegral theorem notes\n"
+        )
+        XCTAssertEqual(
+            LeafspanInkDocumentDescriptor.linkedOCRMarkdown(
+                noteTitleBase: "Calculus Lecture",
+                leafnoteFilename: handwritten.url.lastPathComponent,
+                pageIndex: -1,
+                recognizedText: "Page one"
+            ),
+            "# Calculus Lecture\n\n![[Calculus Lecture.leafnote#page-1]]\n\nPage one\n"
+        )
+
+        guard let linkedNote = coordinator.createNewNote(
+            title: "Calculus Lecture Notes",
+            inDirectory: nestedDir,
+            initialContent: ocrMarkdown,
+            selectImmediately: false
+        ) else {
+            return XCTFail("Expected linked OCR Markdown note creation")
+        }
+
+        // Wait briefly for any deep-refresh triggered by nested folder insertion.
+        try? await Task.sleep(for: .milliseconds(250))
+        XCTAssertEqual(coordinator.selectedDocument?.url.standardizedFileURL, handwritten.url.standardizedFileURL)
+        XCTAssertEqual(try String(contentsOf: linkedNote.url, encoding: .utf8), ocrMarkdown)
+
+        foundation.activateCompanion(linkedNote)
+        XCTAssertTrue(foundation.isSplit)
+        XCTAssertEqual(foundation.interaction.primaryDocumentID, handwritten.id)
+        XCTAssertEqual(foundation.interaction.companionDocumentID, linkedNote.id)
+    }
 }

@@ -490,7 +490,7 @@ final class IPadWorkspaceCoordinator: ObservableObject {
         }
     }
 
-    private func applyLocalInsert(_ doc: LeafspanDocument) {
+    private func applyLocalInsert(_ doc: LeafspanDocument, selectOnDeepRefresh: Bool = true) {
         guard let root else {
             refresh()
             return
@@ -507,7 +507,7 @@ final class IPadWorkspaceCoordinator: ObservableObject {
             let folder = LeafspanDocument(url: parentURL, kind: .folder, children: [doc], modifiedAt: Date())
             updated = Self.insertingSorted(folder, into: documents)
         } else {
-            refresh(selecting: doc.url)
+            refresh(selecting: selectOnDeepRefresh ? doc.url : nil)
             return
         }
         applySummary(Self.summarize(updated))
@@ -771,23 +771,23 @@ final class IPadWorkspaceCoordinator: ObservableObject {
     }
 
     @discardableResult
-    func createNewNote(title: String = "", inDirectory customDir: URL? = nil) -> LeafspanDocument? {
+    func createNewNote(
+        title: String = "", inDirectory customDir: URL? = nil,
+        initialContent: String? = nil, selectImmediately: Bool = true
+    ) -> LeafspanDocument? {
         guard let root = customDir ?? creationDirectory() else { return nil }
         let safeBase = LeafspanWorkspacePathUtilities.sanitizedPathComponent(
-            title,
-            fallback: String(localized: "Untitled Note")
+            title, fallback: String(localized: "Untitled Note")
         )
         let candidate = LeafspanWorkspacePathUtilities.uniqueDestinationURL(
-            directory: root,
-            baseName: safeBase,
-            pathExtension: "md"
+            directory: root, baseName: safeBase, pathExtension: "md"
         )
-        let heading = "# \(safeBase)\n\n"
+        let content = initialContent ?? "# \(safeBase)\n\n"
         do {
-            try heading.write(to: candidate, atomically: true, encoding: .utf8)
+            try LeafspanCoordinatedFileIO.coordinatedWrite(Data(content.utf8), to: candidate)
             let created = LeafspanDocument(url: candidate, kind: .markdown, modifiedAt: Date())
-            applyLocalInsert(created)
-            selectedDocument = created
+            applyLocalInsert(created, selectOnDeepRefresh: selectImmediately)
+            if selectImmediately { selectedDocument = created }
             AppReviewPromptPolicy.shared.recordPositiveMilestone()
             return created
         } catch {
@@ -819,7 +819,7 @@ final class IPadWorkspaceCoordinator: ObservableObject {
                 source: source
             )
             let created = LeafspanDocument(url: result.url, kind: .markdown, modifiedAt: Date())
-            applyLocalInsert(created)
+            applyLocalInsert(created, selectOnDeepRefresh: openAfterSave)
             if result.isShortNote { refreshShortNotes() }
             if openAfterSave { selectedDocument = created }
             AppReviewPromptPolicy.shared.recordPositiveMilestone()
@@ -929,7 +929,7 @@ final class IPadWorkspaceCoordinator: ObservableObject {
 
     func registerCreatedDocument(at url: URL, kind: LeafspanDocumentKind, selectImmediately: Bool = true) {
         let created = LeafspanDocument(url: url, kind: kind, modifiedAt: Date())
-        applyLocalInsert(created)
+        applyLocalInsert(created, selectOnDeepRefresh: selectImmediately)
         if selectImmediately {
             selectedDocument = created
         }
@@ -1227,7 +1227,7 @@ final class IPadWorkspaceCoordinator: ObservableObject {
             try await packageStore.saveDocument(descriptor)
             try await packageStore.savePayload(Data(), for: initialLayer)
             let created = LeafspanDocument(url: candidate, kind: .handwritten, modifiedAt: Date())
-            applyLocalInsert(created)
+            applyLocalInsert(created, selectOnDeepRefresh: selectImmediately)
             if selectImmediately {
                 selectedDocument = created
             }
