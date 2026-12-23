@@ -28,6 +28,17 @@ enum IPadCompanionLayoutPolicy {
         }
         return activePane == .companion || isCurrentlyPresented
     }
+
+    static func resolvedActivePane(
+        useSideBySide: Bool,
+        isDrawerPresented: Bool,
+        currentPane: IPadCompanionPane
+    ) -> IPadCompanionPane {
+        guard !useSideBySide else {
+            return currentPane
+        }
+        return isDrawerPresented ? .companion : .primary
+    }
 }
 
 struct IPadCompanionHost<Primary: View, Companion: View>: View {
@@ -126,6 +137,14 @@ struct IPadCompanionHost<Primary: View, Companion: View>: View {
                             if showsCompanionDrawer != nextPresented {
                                 showsCompanionDrawer = nextPresented
                             }
+                            let nextPane = IPadCompanionLayoutPolicy.resolvedActivePane(
+                                useSideBySide: false,
+                                isDrawerPresented: nextPresented,
+                                currentPane: activePane
+                            )
+                            if activePane != nextPane {
+                                activePane = nextPane
+                            }
                         }
                         .onChange(of: activePane) { _, newPane in
                             if newPane == .companion && !showsCompanionDrawer {
@@ -161,6 +180,7 @@ struct IPadCompanionHost<Primary: View, Companion: View>: View {
         HStack {
             Spacer(minLength: 0)
             Button {
+                activePane = .companion
                 showsCompanionDrawer = true
             } label: {
                 Label(companionTitle, systemImage: "rectangle.bottomhalf.inset.filled")

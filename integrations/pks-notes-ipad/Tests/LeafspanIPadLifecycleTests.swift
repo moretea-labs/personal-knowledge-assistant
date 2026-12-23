@@ -2018,6 +2018,41 @@ final class LeafspanIPadLifecycleTests: XCTestCase {
         )
     }
 
+    func testCompanionHostActivePaneMatchesDrawerPresentationInCompactAndPreservesSideBySide() {
+        XCTAssertEqual(
+            IPadCompanionLayoutPolicy.resolvedActivePane(
+                useSideBySide: false,
+                isDrawerPresented: true,
+                currentPane: .primary
+            ),
+            .companion
+        )
+        XCTAssertEqual(
+            IPadCompanionLayoutPolicy.resolvedActivePane(
+                useSideBySide: false,
+                isDrawerPresented: false,
+                currentPane: .companion
+            ),
+            .primary
+        )
+        XCTAssertEqual(
+            IPadCompanionLayoutPolicy.resolvedActivePane(
+                useSideBySide: true,
+                isDrawerPresented: false,
+                currentPane: .companion
+            ),
+            .companion
+        )
+        XCTAssertEqual(
+            IPadCompanionLayoutPolicy.resolvedActivePane(
+                useSideBySide: true,
+                isDrawerPresented: true,
+                currentPane: .primary
+            ),
+            .primary
+        )
+    }
+
     func testPDFStudyNotePaneFocusPolicySwitchesBetweenPrimaryAndCompanion() {
         XCTAssertTrue(
             IPadPDFDocumentHelpers.isPDFPaneActive(
