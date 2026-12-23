@@ -1764,8 +1764,8 @@ final class PKSNotesTests: XCTestCase {
 
         let firstContent = "# Direct writing\n\nFirst paragraph"
         model.draft = firstContent
-        for _ in 0..<120 {
-            if (try? store.load(firstID)) == firstContent { break }
+        for _ in 0..<150 {
+            if (try? store.load(firstID)) == firstContent && !model.isDirty && !model.autoSavePending { break }
             try await Task.sleep(for: .milliseconds(20))
         }
         XCTAssertEqual(try store.load(firstID), firstContent)
@@ -1782,8 +1782,8 @@ final class PKSNotesTests: XCTestCase {
 
         let secondContent = "# Nested draft\n\nChild content"
         model.draft = secondContent
-        for _ in 0..<120 {
-            if (try? store.load(secondID)) == secondContent { break }
+        for _ in 0..<150 {
+            if (try? store.load(secondID)) == secondContent && !model.isDirty && !model.autoSavePending { break }
             try await Task.sleep(for: .milliseconds(20))
         }
         XCTAssertTrue(model.confirmLeavingNote())
@@ -1830,8 +1830,8 @@ final class PKSNotesTests: XCTestCase {
         XCTAssertTrue(model.beginAnonymousDraft(in: child, initialContent: mapTemplate))
         XCTAssertTrue(model.autoSavePending, "A non-empty template must enter the autosave pipeline immediately.")
         let mapID = try XCTUnwrap(model.anonymousDraftID)
-        for _ in 0..<120 {
-            if (try? store.load(mapID)) == mapTemplate { break }
+        for _ in 0..<150 {
+            if (try? store.load(mapID)) == mapTemplate && !model.isDirty && !model.autoSavePending { break }
             try await Task.sleep(for: .milliseconds(20))
         }
         XCTAssertEqual(try store.load(mapID), mapTemplate)
@@ -1947,8 +1947,8 @@ final class PKSNotesTests: XCTestCase {
         XCTAssertTrue(model.beginAnonymousDraft())
         let id = try XCTUnwrap(model.anonymousDraftID)
         model.draft = "# Keep or discard"
-        for _ in 0..<120 {
-            if (try? store.load(id)) == model.draft { break }
+        for _ in 0..<150 {
+            if (try? store.load(id)) == model.draft && !model.isDirty && !model.autoSavePending { break }
             try await Task.sleep(for: .milliseconds(20))
         }
 
@@ -2009,8 +2009,8 @@ final class PKSNotesTests: XCTestCase {
         let id = try XCTUnwrap(first.anonymousDraftID)
         let content = "# Recovered after restart\n\nDraft body"
         first.draft = content
-        for _ in 0..<120 {
-            if (try? store.load(id)) == content { break }
+        for _ in 0..<150 {
+            if (try? store.load(id)) == content && !first.isDirty && !first.autoSavePending { break }
             try await Task.sleep(for: .milliseconds(20))
         }
         XCTAssertEqual(try store.load(id), content)

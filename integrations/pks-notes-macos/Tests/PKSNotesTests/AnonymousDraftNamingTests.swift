@@ -41,7 +41,7 @@ final class AnonymousDraftNamingTests: XCTestCase {
 
         let initial = "# Markdown heading\n\nDraft body"
         model.draft = initial
-        try await waitUntil { (try? store.load(id)) == initial }
+        try await waitUntil { (try? store.load(id)) == initial && !model.isDirty && !model.autoSavePending }
         XCTAssertEqual(model.displayTitle, "Untitled", "The active untitled name must not follow the first Markdown heading.")
 
         XCTAssertTrue(model.renameAnonymousDraft(id, to: "Independent draft name"))
@@ -50,7 +50,7 @@ final class AnonymousDraftNamingTests: XCTestCase {
 
         let edited = "# Updated Markdown heading\n\nUpdated body"
         model.draft = edited
-        try await waitUntil { (try? store.load(id)) == edited }
+        try await waitUntil { (try? store.load(id)) == edited && !model.isDirty && !model.autoSavePending }
         XCTAssertEqual(model.displayTitle, "Independent draft name",
                        "The explicit draft name must not follow later H1 edits.")
 
@@ -132,7 +132,7 @@ final class AnonymousDraftNamingTests: XCTestCase {
 
         let autosavedBody = "# Crash Recovery\n\nUnsaved work must survive abrupt termination."
         crashedModel.draft = autosavedBody
-        try await waitUntil { (try? store.load(id)) == autosavedBody }
+        try await waitUntil { (try? store.load(id)) == autosavedBody && !crashedModel.isDirty && !crashedModel.autoSavePending }
 
         // Simulate abrupt crash: do NOT call confirmLeavingNote(); open a brand-new model on the same store.
         let recoveredModel = NotesModel(anonymousDraftStore: store)
@@ -146,6 +146,33 @@ final class AnonymousDraftNamingTests: XCTestCase {
         try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: draftDirectory.path)
         XCTAssertThrowsError(try store.save("# Unwritable Update", id: id))
         XCTAssertEqual(try store.load(id), autosavedBody)
+    }
+
+    func testStaleGenerationSaveCannotResurrectRemovedDraftWhileReTypingStillSaves() throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("Leafspan-Draft-Generation-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let store = AnonymousDraftStore(directory: directory)
+        let id = UUID()
+        let initialGen = store.currentGeneration(for: id)
+        XCTAssertTrue(try store.save("# Initial draft\n\nBody", id: id, expectedGeneration: initialGen))
+        XCTAssertEqual(try store.load(id), "# Initial draft\n\nBody")
+
+        // Simulate promoting or discarding the draft while an older autosave captured `initialGen`.
+        try store.remove(id)
+        XCTAssertFalse(
+            try store.save("# Stale in-flight snapshot", id: id, expectedGeneration: initialGen),
+            "A stale autosave write captured before remove(id) must not resurrect the deleted draft."
+        )
+        XCTAssertThrowsError(try store.load(id))
+        XCTAssertTrue(store.summaries().isEmpty)
+
+        // Clearing a draft and typing again in the same draft ID uses the new generation and succeeds.
+        let nextGen = store.currentGeneration(for: id)
+        XCTAssertNotEqual(nextGen, initialGen)
+        XCTAssertTrue(try store.save("# Fresh typing after clear", id: id, expectedGeneration: nextGen))
+        XCTAssertEqual(try store.load(id), "# Fresh typing after clear")
     }
 
     private func waitUntil(

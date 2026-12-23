@@ -12,7 +12,19 @@ struct AnonymousDraftStore {
         let displayName: String
     }
 
+    private final class GenerationState: @unchecked Sendable {
+        let lock = NSLock()
+        var generations: [UUID: UInt64] = [:]
+
+        func currentGeneration(for id: UUID) -> UInt64 {
+            lock.lock()
+            defer { lock.unlock() }
+            return generations[id, default: 0]
+        }
+    }
+
     private let directory: URL
+    private let state = GenerationState()
 
     init(directory: URL? = nil) {
         if let directory {
@@ -26,19 +38,42 @@ struct AnonymousDraftStore {
         }
     }
 
-    func save(_ markdown: String, id: UUID) throws {
-        guard Self.hasContent(markdown) else { try remove(id); return }
+    func currentGeneration(for id: UUID) -> UInt64 {
+        state.currentGeneration(for: id)
+    }
+
+    @discardableResult
+    func save(_ markdown: String, id: UUID, expectedGeneration: UInt64? = nil) throws -> Bool {
+        state.lock.lock()
+        defer { state.lock.unlock() }
+        if let expectedGeneration, state.generations[id, default: 0] != expectedGeneration {
+            return false
+        }
+        guard Self.hasContent(markdown) else {
+            try removeLocked(id)
+            return true
+        }
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let file = url(for: id)
         try Data(markdown.utf8).write(to: file, options: .atomic)
         try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
+        return true
     }
 
     func load(_ id: UUID) throws -> String {
-        try String(contentsOf: url(for: id), encoding: .utf8)
+        state.lock.lock()
+        defer { state.lock.unlock() }
+        return try String(contentsOf: url(for: id), encoding: .utf8)
     }
 
     func remove(_ id: UUID) throws {
+        state.lock.lock()
+        defer { state.lock.unlock() }
+        try removeLocked(id)
+    }
+
+    private func removeLocked(_ id: UUID) throws {
+        state.generations[id, default: 0] &+= 1
         for file in [url(for: id), metadataURL(for: id)] {
             guard FileManager.default.fileExists(atPath: file.path) else { continue }
             try FileManager.default.removeItem(at: file)
@@ -46,6 +81,12 @@ struct AnonymousDraftStore {
     }
 
     func displayNameOverride(for id: UUID) -> String? {
+        state.lock.lock()
+        defer { state.lock.unlock() }
+        return displayNameOverrideLocked(for: id)
+    }
+
+    private func displayNameOverrideLocked(for id: UUID) -> String? {
         guard let data = try? Data(contentsOf: metadataURL(for: id)),
               let metadata = try? JSONDecoder().decode(Metadata.self, from: data) else { return nil }
         let name = metadata.displayName.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -57,6 +98,8 @@ struct AnonymousDraftStore {
         guard let name = Self.normalizedDisplayName(enteredName) else {
             throw CocoaError(.fileWriteInvalidFileName)
         }
+        state.lock.lock()
+        defer { state.lock.unlock() }
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let data = try JSONEncoder().encode(Metadata(displayName: name))
         let file = metadataURL(for: id)
@@ -66,6 +109,8 @@ struct AnonymousDraftStore {
     }
 
     func summaries() -> [AnonymousDraftSummary] {
+        state.lock.lock()
+        defer { state.lock.unlock() }
         guard let urls = try? FileManager.default.contentsOfDirectory(
             at: directory, includingPropertiesForKeys: [.contentModificationDateKey], options: [.skipsHiddenFiles]
         ) else { return [] }
@@ -78,7 +123,7 @@ struct AnonymousDraftStore {
                 ?? .distantPast
             return AnonymousDraftSummary(
                 id: id,
-                title: displayNameOverride(for: id) ?? Self.title(from: content),
+                title: displayNameOverrideLocked(for: id) ?? Self.title(from: content),
                 modifiedAt: modifiedAt
             )
         }.sorted { $0.modifiedAt > $1.modifiedAt }

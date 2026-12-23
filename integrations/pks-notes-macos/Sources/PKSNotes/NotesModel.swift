@@ -1872,25 +1872,28 @@ final class NotesModel: ObservableObject {
         guard !loadingNote, anonymousDraftID == id else { return }
         let snapshot = draft
         let store = anonymousDraftStore
+        let expectedGeneration = store.currentGeneration(for: id)
         let hasContent = AnonymousDraftStore.hasContent(snapshot)
-        let writeError: String? = await Task.detached(priority: .utility) {
+        let outcome: (wrote: Bool, error: String?) = await Task.detached(priority: .utility) {
+            if Task.isCancelled { return (false, nil) }
             do {
                 if hasContent {
-                    try store.save(snapshot, id: id)
+                    let saved = try store.save(snapshot, id: id, expectedGeneration: expectedGeneration)
+                    return (saved, nil)
                 } else {
                     try store.remove(id)
+                    return (true, nil)
                 }
-                return nil
             } catch {
-                return error.localizedDescription
+                return (false, error.localizedDescription)
             }
         }.value
 
         guard anonymousDraftID == id else { return }
-        if let writeError {
+        if let writeError = outcome.error {
             if autoSavePending { autoSavePending = false }
             message = AppLanguage.current.text("Save failed") + ": " + writeError
-        } else {
+        } else if outcome.wrote {
             baseline = snapshot
             if draftRevision == expectedRevision, autoSavePending {
                 autoSavePending = false
