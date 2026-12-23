@@ -248,4 +248,34 @@ final class PDFSearchNavigatorTests: XCTestCase {
             ).isEmpty
         )
     }
+
+    func testSingleIdeographQuerySearchesWorkspacePDFsWhileSingleLatinOrPunctuationIsGated() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("leafspan-pdf-cjk-single-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let pdfData = try LeafspanStarterGuideKit.generateSamplePDFData(isChinese: true)
+        let pdfURL = root.appendingPathComponent("Chinese-Sample.pdf")
+        try pdfData.write(to: pdfURL)
+
+        let entry = LeafspanSearchEntry(
+            item: LeafspanSearchDocument(url: pdfURL, name: "Chinese-Sample", isMarkdown: false),
+            insertionOrder: 0
+        )
+
+        // Single Han ideograph appearing only on page 2 ("碎" in "从碎片划线到结构化知识沉淀") must match page 2.
+        let ideographHits = LeafspanPDFSearchNavigator.searchWorkspacePDFs(
+            entries: [entry],
+            root: root,
+            query: "  碎\n "
+        )
+        XCTAssertEqual(ideographHits.count, 1)
+        XCTAssertEqual(ideographHits[0].title, "Chinese-Sample")
+        XCTAssertEqual(LeafspanPDFSearchNavigator.extractPageNumber(fromSnippet: ideographHits[0].snippet ?? ""), 2)
+
+        // Single ASCII letter or single punctuation character must remain gated to avoid noisy full-PDF scans.
+        XCTAssertTrue(LeafspanPDFSearchNavigator.searchWorkspacePDFs(entries: [entry], root: root, query: "P").isEmpty)
+        XCTAssertTrue(LeafspanPDFSearchNavigator.searchWorkspacePDFs(entries: [entry], root: root, query: "，").isEmpty)
+    }
 }

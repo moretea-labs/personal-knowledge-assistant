@@ -175,7 +175,9 @@ public enum LeafspanPDFSearchNavigator {
         maxHits: Int = 16
     ) -> [LeafspanSearchHit] {
         let cleaned = collapseWhitespace(query)
-        guard cleaned.count >= 2, maxFiles > 0, maxFileSizeBytes > 0, maxPagesPerPDF > 0, maxHits > 0 else { return [] }
+        guard isSearchableWorkspaceQuery(cleaned), maxFiles > 0, maxFileSizeBytes > 0, maxPagesPerPDF > 0, maxHits > 0 else {
+            return []
+        }
 
         var normalizedExcluded: Set<String> = []
         for raw in excludingURIs {
@@ -249,6 +251,14 @@ public enum LeafspanPDFSearchNavigator {
         return hits
     }
     #endif
+
+    private static func isSearchableWorkspaceQuery(_ cleaned: String) -> Bool {
+        guard !cleaned.isEmpty else { return false }
+        if cleaned.count >= 2 { return true }
+        return cleaned.unicodeScalars.contains { scalar in
+            scalar.properties.isIdeographic || (0xAC00...0xD7AF).contains(scalar.value)
+        }
+    }
 
     private static func tokenizedTerms(from query: String) -> [String] {
         query
