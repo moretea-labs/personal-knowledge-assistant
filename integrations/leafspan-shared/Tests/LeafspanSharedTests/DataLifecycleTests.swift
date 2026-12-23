@@ -589,6 +589,32 @@ final class DataLifecycleTests: XCTestCase {
         XCTAssertEqual(governor.currentBudget().cacheScaleFactor, 1.0)
     }
 
+    private actor AsyncGate {
+        private var signalled = false
+        private var waiters: [CheckedContinuation<Void, Never>] = []
+
+        func signal() {
+            guard !signalled else { return }
+            signalled = true
+            let pending = waiters
+            waiters.removeAll()
+            for waiter in pending {
+                waiter.resume()
+            }
+        }
+
+        func wait() async {
+            if signalled { return }
+            await withCheckedContinuation { continuation in
+                if signalled {
+                    continuation.resume()
+                } else {
+                    waiters.append(continuation)
+                }
+            }
+        }
+    }
+
     func testInFlightCoalescerDeduplicatesConcurrentWork() async {
         let coalescer = LeafspanInFlightCoalescer<String, Int>()
         final class Counter: @unchecked Sendable {
@@ -602,18 +628,27 @@ final class DataLifecycleTests: XCTestCase {
             }
         }
         let counter = Counter()
+        let firstEntered = AsyncGate()
+        let allowFinish = AsyncGate()
 
         let results = await withTaskGroup(of: Int.self) { group in
             for _ in 0..<5 {
                 group.addTask {
                     await coalescer.run(key: "shared-doc-rev-1") {
-                        try? await Task.sleep(nanoseconds: 40_000_000)
+                        await firstEntered.signal()
+                        await allowFinish.wait()
                         return counter.increment()
                     }
                 }
             }
+            group.addTask {
+                await firstEntered.wait()
+                try? await Task.sleep(for: .milliseconds(50))
+                await allowFinish.signal()
+                return -1
+            }
             var collected: [Int] = []
-            for await val in group {
+            for await val in group where val != -1 {
                 collected.append(val)
             }
             return collected
@@ -676,37 +711,53 @@ final class DataLifecycleTests: XCTestCase {
             }
         }
         let state = State()
+        let firstEntered = AsyncGate()
+        let allowFirstFinish = AsyncGate()
+        let secondEntered = AsyncGate()
+        let allowSecondFinish = AsyncGate()
 
         let firstTask = Task {
             await coalescer.run(key: "doc-key") {
                 _ = state.nextRun()
-                // Ignore cancellation briefly so it finishes AFTER replacement starts.
-                try? await Task.sleep(nanoseconds: 120_000_000)
+                await firstEntered.signal()
+                // Wait until replacement run is active, ignoring cancellation briefly.
+                await allowFirstFinish.wait()
                 state.markFirstFinished()
                 return 1
             }
         }
 
-        try? await Task.sleep(nanoseconds: 25_000_000)
+        await firstEntered.wait()
         coalescer.cancel(key: "doc-key")
 
         let secondTask = Task {
             await coalescer.run(key: "doc-key") {
                 _ = state.nextRun()
-                try? await Task.sleep(nanoseconds: 220_000_000)
+                await secondEntered.signal()
+                await allowSecondFinish.wait()
                 return 2
             }
         }
 
+        await secondEntered.wait()
+        await allowFirstFinish.signal()
+
         // Wait until the first cancelled task has exited and tried to clean up.
-        _ = await firstTask.value
+        let firstResult = await firstTask.value
+        XCTAssertEqual(firstResult, 1)
         XCTAssertTrue(state.firstFinished)
 
         // Third caller arriving while secondTask is still running must coalesce onto secondTask, not start a 3rd run.
-        let thirdResult = await coalescer.run(key: "doc-key") {
-            _ = state.nextRun()
-            return 3
+        let thirdTask = Task(priority: .high) {
+            await coalescer.run(key: "doc-key") {
+                _ = state.nextRun()
+                return 3
+            }
         }
+        try? await Task.sleep(for: .milliseconds(50))
+        await allowSecondFinish.signal()
+
+        let thirdResult = await thirdTask.value
         let secondResult = await secondTask.value
         XCTAssertEqual(secondResult, 2)
         XCTAssertEqual(thirdResult, 2)
