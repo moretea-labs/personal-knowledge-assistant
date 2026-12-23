@@ -648,6 +648,112 @@ final class LeafspanIPadShortNotesTests: XCTestCase {
         try? await Task.sleep(for: .milliseconds(30))
         XCTAssertFalse(bridge.canUndo)
         XCTAssertFalse(bridge.canRedo)
+        XCTAssertFalse(bridge.hasAttachedTextView)
+        XCTAssertFalse(bridge.isSegmentedMode)
+    }
+
+    func testSegmentedLivePreviewUndoRouterPrefersDocumentHistoryOverEarlierProseAndPreservesBridge() async {
+        // Simulate segmented Live Preview: user types prose in a segment UITextView,
+        // then saves an edit in Visual Table Editor / Rich Block Source.
+        let segmentTextView = LiveMarkdownUITextView.makeConfigured()
+        let bridge = IPadMarkdownEditorUndoBridge()
+        segmentTextView.text = "Intro"
+        segmentTextView.undoManager?.removeAllActions()
+        segmentTextView.replaceTextPreservingUndo("Intro prose")
+        bridge.attach(to: segmentTextView, isSegmented: true)
+        XCTAssertTrue(bridge.hasAttachedTextView)
+        XCTAssertTrue(bridge.isSegmentedMode)
+        XCTAssertTrue(bridge.canUndo)
+
+        // External sync with registerUndo: false must update text without polluting undoManager.
+        _ = segmentTextView.applyExternalTextPreservingUndo(
+            "Intro prose\n",
+            selection: NSRange(location: 0, length: 0),
+            registerUndo: false
+        )
+        XCTAssertEqual(segmentTextView.text, "Intro prose\n")
+
+        var history = IPadMarkdownUndoHistory()
+        let beforeTable = "Intro prose\n\n| A | B |\n|---|---|\n| 1 | 2 |"
+        let afterTable = "Intro prose\n\n| A | B |\n|---|---|\n| 1 | 99 |"
+        history.push(before: beforeTable, after: afterTable, prefersDocumentUndo: true)
+
+        // First undo reverts the table edit rather than undoing earlier prose in the segment UITextView.
+        var bridgeUndoCalls = 0
+        let firstUndo = IPadMarkdownUndoRouter.performUndo(
+            currentText: afterTable,
+            history: &history,
+            undoEditorBridge: {
+                bridgeUndoCalls += 1
+                return bridge.undo()
+            },
+            allowsSystemUndoManager: false,
+            systemCanUndo: false
+        )
+        XCTAssertEqual(firstUndo, .applyDocumentDraft(beforeTable))
+        XCTAssertEqual(bridgeUndoCalls, 0)
+        XCTAssertTrue(history.canRedo(for: beforeTable))
+
+        // Redo restores the table edit first without calling bridge.redo().
+        var bridgeRedoCalls = 0
+        let redoTable = IPadMarkdownUndoRouter.performRedo(
+            currentText: beforeTable,
+            history: &history,
+            redoEditorBridge: {
+                bridgeRedoCalls += 1
+                return bridge.redo()
+            },
+            allowsSystemUndoManager: false,
+            systemCanRedo: false
+        )
+        XCTAssertEqual(redoTable, .applyDocumentDraft(afterTable))
+        XCTAssertEqual(bridgeRedoCalls, 0)
+
+        // Undo table again, then second undo falls through to the segment UITextView's prose edit.
+        _ = IPadMarkdownUndoRouter.performUndo(
+            currentText: afterTable,
+            history: &history,
+            undoEditorBridge: { bridge.undo() },
+            allowsSystemUndoManager: false,
+            systemCanUndo: false
+        )
+        let secondUndo = IPadMarkdownUndoRouter.performUndo(
+            currentText: beforeTable,
+            history: &history,
+            undoEditorBridge: {
+                bridgeUndoCalls += 1
+                return bridge.undo()
+            },
+            allowsSystemUndoManager: false,
+            systemCanUndo: false
+        )
+        XCTAssertEqual(secondUndo, .handledByEditorBridge)
+        XCTAssertEqual(bridgeUndoCalls, 1)
+        // Undo reverted " prose" while leaving the non-undo-registered "\n" sync intact,
+        // and no extra external undo entry remains on the segment UITextView.
+        XCTAssertEqual(segmentTextView.text, "Intro\n")
+        XCTAssertFalse(bridge.canUndo)
+    }
+
+    func testUndoRouterRoutesClassicSystemUndoAndRedoDistinctly() {
+        var history = IPadMarkdownUndoHistory()
+        let undoResult = IPadMarkdownUndoRouter.performUndo(
+            currentText: "Draft",
+            history: &history,
+            undoEditorBridge: { false },
+            allowsSystemUndoManager: true,
+            systemCanUndo: true
+        )
+        XCTAssertEqual(undoResult, .triggerSystemUndo)
+
+        let redoResult = IPadMarkdownUndoRouter.performRedo(
+            currentText: "Draft",
+            history: &history,
+            redoEditorBridge: { false },
+            allowsSystemUndoManager: true,
+            systemCanRedo: true
+        )
+        XCTAssertEqual(redoResult, .triggerSystemRedo)
     }
 
     func testTogglePinSerializedWaitsForPendingMarkdownSaveAndInvalidatesMemoryCache() async throws {

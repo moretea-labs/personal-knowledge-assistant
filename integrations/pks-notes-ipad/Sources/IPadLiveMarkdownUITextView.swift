@@ -34,8 +34,14 @@ final class LiveMarkdownUITextView: UITextView {
         }
     }
 
-    func applyExternalTextPreservingUndo(_ newText: String, selection: NSRange) -> NSRange {
-        replaceTextPreservingUndo(newText)
+    func applyExternalTextPreservingUndo(_ newText: String, selection: NSRange, registerUndo: Bool = true) -> NSRange {
+        if !registerUndo, let um = undoManager {
+            um.disableUndoRegistration()
+            defer { um.enableUndoRegistration() }
+            replaceTextPreservingUndo(newText)
+        } else {
+            replaceTextPreservingUndo(newText)
+        }
         let maxLen = ((text ?? "") as NSString).length
         let clampedLoc = min(max(0, selection.location), maxLen)
         let clampedLen = min(max(0, selection.length), maxLen - clampedLoc)

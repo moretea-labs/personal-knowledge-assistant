@@ -176,7 +176,7 @@ struct IPadLiveMarkdownUITextViewRepresentable: UIViewRepresentable {
                         chosen = NSRange(location: localLoc, length: min(max(0, globalRange.length), maxLen - localLoc))
                     }
                 }
-                finalRange = textView.applyExternalTextPreservingUndo(text, selection: chosen)
+                finalRange = textView.applyExternalTextPreservingUndo(text, selection: chosen, registerUndo: isScrollEnabled)
             }
             context.coordinator.isProgrammaticUpdate = false
             context.coordinator.restyle(textView)
@@ -196,9 +196,9 @@ struct IPadLiveMarkdownUITextViewRepresentable: UIViewRepresentable {
             context.coordinator.restyleIfThemeChanged(textView)
         }
         if isScrollEnabled {
-            undoBridge?.scheduleAttach(to: textView)
+            undoBridge?.scheduleAttach(to: textView, isSegmented: false)
         } else {
-            undoBridge?.scheduleRefresh(for: textView)
+            undoBridge?.scheduleRefresh(for: textView, isSegmented: true)
         }
         applyRequestedFocusIfNeeded(to: textView, coordinator: context.coordinator, deferResponder: false)
     }
@@ -273,7 +273,7 @@ struct IPadLiveMarkdownUITextViewRepresentable: UIViewRepresentable {
             if parent.text != updated {
                 parent.text = updated
             }
-            parent.undoBridge?.attach(to: tv)
+            parent.undoBridge?.attach(to: tv, isSegmented: !parent.isScrollEnabled)
             restyle(tv)
         }
 
@@ -386,7 +386,7 @@ struct IPadLiveMarkdownUITextViewRepresentable: UIViewRepresentable {
 
         func textViewDidBeginEditing(_ textView: UITextView) {
             guard let tv = textView as? LiveMarkdownUITextView else { return }
-            parent.undoBridge?.attach(to: tv)
+            parent.undoBridge?.attach(to: tv, isSegmented: !parent.isScrollEnabled)
             restyle(tv, focusedOverride: true)
         }
 

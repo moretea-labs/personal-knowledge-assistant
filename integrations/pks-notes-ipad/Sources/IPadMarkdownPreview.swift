@@ -444,6 +444,9 @@ struct MarkdownFilePreview: View {
             headings: headings,
             scrollToHeadingID: $scrollToHeadingID,
             undoBridge: editorUndoBridge,
+            onCommitProgrammaticEdit: { before, after in
+                commitProgrammaticDraftEdit(before: before, after: after)
+            },
             onOpenLeafnote: { IPadMarkdownLinkResolver.openLeafnote($0, pageIndex: $1, workspace: workspace, foundation: foundation) },
             onSplitLeafnote: { IPadMarkdownLinkResolver.splitLeafnote($0, pageIndex: $1, foundation: foundation) }
         )
@@ -525,8 +528,8 @@ struct MarkdownFilePreview: View {
             theme: appearance.theme,
             canUndo: editorUndoBridge.canUndo || markdownUndoHistory.canUndo(for: document.draft) || (!isUsingLivePreviewEditor && undoManager?.canUndo == true),
             canRedo: editorUndoBridge.canRedo || markdownUndoHistory.canRedo(for: document.draft) || (!isUsingLivePreviewEditor && undoManager?.canRedo == true),
-            onUndo: { performMarkdownUndo() },
-            onRedo: { performMarkdownRedo() },
+            onUndo: { IPadMarkdownUndoRouter.executeUndo(document: &document, history: &markdownUndoHistory, editorBridge: editorUndoBridge, allowsSystemUndoManager: !isUsingLivePreviewEditor, undoManager: undoManager) },
+            onRedo: { IPadMarkdownUndoRouter.executeRedo(document: &document, history: &markdownUndoHistory, editorBridge: editorUndoBridge, allowsSystemUndoManager: !isUsingLivePreviewEditor, undoManager: undoManager) },
             onInsertSnippet: { appendMarkdownSnippet($0) },
             onInsertSketch: { insertLinkedSketch(template: $0) },
             onShowAssetPicker: { showsAssetPicker = true },
@@ -534,24 +537,11 @@ struct MarkdownFilePreview: View {
         )
     }
 
-    private func performMarkdownUndo() {
-        if editorUndoBridge.undo() {
-            markdownUndoHistory.invalidateIfDiverged(current: document.draft)
-        } else if let prev = markdownUndoHistory.popUndo(current: document.draft) {
-            document.updateDraft(prev)
-        } else if !isUsingLivePreviewEditor {
-            undoManager?.undo()
-        }
-    }
-
-    private func performMarkdownRedo() {
-        if editorUndoBridge.redo() {
-            markdownUndoHistory.invalidateIfDiverged(current: document.draft)
-        } else if let next = markdownUndoHistory.popRedo(current: document.draft) {
-            document.updateDraft(next)
-        } else if !isUsingLivePreviewEditor {
-            undoManager?.redo()
-        }
+    private func commitProgrammaticDraftEdit(before: String, after: String) {
+        guard before != after else { return }
+        onActivate?()
+        markdownUndoHistory.push(before: before, after: after, prefersDocumentUndo: true)
+        document.updateDraft(after)
     }
 
     private func appendMarkdownSnippet(_ snippet: String) {
@@ -563,7 +553,8 @@ struct MarkdownFilePreview: View {
         onActivate?()
         let current = document.draft
         guard let result = transform(current, editorSelectionBox) else { return }
-        markdownUndoHistory.push(before: current, after: result.updated)
+        let prefersDocumentUndo = !isUsingLivePreviewEditor || editorUndoBridge.isSegmentedMode || !editorUndoBridge.hasAttachedTextView
+        markdownUndoHistory.push(before: current, after: result.updated, prefersDocumentUndo: prefersDocumentUndo)
         document.updateDraft(result.updated)
         editorSelectionBox = result.nextSelectionBox
     }
@@ -642,8 +633,9 @@ struct MarkdownFilePreview: View {
             sourceURL: url,
             scrollToHeadingID: $scrollToHeadingID,
             onToggleTaskOccurrence: { index in
-                if let updated = IPadMarkdownBlockParser.toggleTaskOccurrence(index, in: document.draft) {
-                    document.updateDraft(updated)
+                let before = document.draft
+                if let updated = IPadMarkdownBlockParser.toggleTaskOccurrence(index, in: before) {
+                    commitProgrammaticDraftEdit(before: before, after: updated)
                 }
             },
             onOpenLeafnote: { IPadMarkdownLinkResolver.openLeafnote($0, pageIndex: $1, workspace: workspace, foundation: foundation) },
@@ -790,7 +782,9 @@ struct MarkdownFilePreview: View {
               let reference = insertionRequest.wrappedValue,
               !reference.isEmpty else { return }
 
-        document.updateDraft(IPadMarkdownSnippetHelper.appendingBlock(reference, to: document.draft))
+        let before = document.draft
+        let updated = IPadMarkdownSnippetHelper.appendingBlock(reference, to: before)
+        commitProgrammaticDraftEdit(before: before, after: updated)
         insertionRequest.wrappedValue = nil
         setMode(.edit)
     }

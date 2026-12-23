@@ -17,6 +17,7 @@ struct IPadLiveMarkdownEditor: View {
     var headings: [LeafspanMarkdownHeading] = []
     var scrollToHeadingID: Binding<Int?>? = nil
     var undoBridge: IPadMarkdownEditorUndoBridge? = nil
+    var onCommitProgrammaticEdit: ((_ before: String, _ after: String) -> Void)? = nil
     var onOpenLeafnote: ((LeafspanDocument, Int) -> Void)? = nil
     var onSplitLeafnote: ((LeafspanDocument, Int) -> Void)? = nil
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
@@ -168,6 +169,14 @@ struct IPadLiveMarkdownEditor: View {
         if result.shouldScheduleStructureRefresh { structureRefreshToken &+= 1 }
     }
 
+    private func commitExternalTextEdit(before: String, after: String) {
+        if let onCommitProgrammaticEdit {
+            onCommitProgrammaticEdit(before, after)
+        } else {
+            text = after
+        }
+    }
+
     var body: some View {
         let displayState = Self.resolveSegmentedDisplayState(
             for: text,
@@ -236,7 +245,7 @@ struct IPadLiveMarkdownEditor: View {
                                         editingBlockIDs = nextEditingIDs
                                         lastSplicedTextHash = updatedText.hashValue
                                         lastSplicedTextLength = (updatedText as NSString).length
-                                        text = updatedText
+                                        commitExternalTextEdit(before: currentText, after: updatedText)
                                     },
                                     onEditTable: { editingTable = $0 },
                                     onOpenLeafnote: onOpenLeafnote,
@@ -248,11 +257,12 @@ struct IPadLiveMarkdownEditor: View {
                             }
                         if case .rich = activeSegments.last {
                             Button {
-                                let updated = text + "\n\n"
+                                let current = text
+                                let updated = current + "\n\n"
                                 structureRefreshToken = 0
                                 lastSplicedTextHash = updated.hashValue
                                 lastSplicedTextLength = (updated as NSString).length
-                                text = updated
+                                commitExternalTextEdit(before: current, after: updated)
                                 refreshDocumentStructure(source: updated)
                                 requestedFocusRange = NSRange(location: (updated as NSString).length, length: 0)
                             } label: {
@@ -322,7 +332,7 @@ struct IPadLiveMarkdownEditor: View {
                         editingBlockIDs = nextEditingIDs
                         lastSplicedTextHash = updatedText.hashValue
                         lastSplicedTextLength = (updatedText as NSString).length
-                        text = updatedText
+                        commitExternalTextEdit(before: currentText, after: updatedText)
                         editingTable = nil
                     },
                     onCancel: { editingTable = nil }
