@@ -34,6 +34,7 @@ private enum IPadPaperTemplate: String, CaseIterable, Identifiable {
 struct IPadHandwrittenNoteView: View {
     let url: URL
     var isActive: Bool = true
+    var onActivate: (() -> Void)? = nil
 
     @EnvironmentObject private var appearance: IPadAppearanceStore
     @EnvironmentObject private var purchases: LeafspanProPurchases
@@ -1478,6 +1479,7 @@ struct IPadHandwrittenNoteView: View {
         defaultTitle: String,
         atCanvasPoint customPoint: CGPoint? = nil
     ) {
+        onActivate?()
         guard var current = descriptor else { return }
         pushDiagramUndoSnapshot(from: current)
         let existingCount = activePageNodes.count
@@ -1512,6 +1514,7 @@ struct IPadHandwrittenNoteView: View {
     }
 
     private func handleNodeTap(_ id: String) {
+        onActivate?()
         if let sourceID = connectingFromNodeID, sourceID != id {
             guard var current = descriptor else { return }
             var draft = current
@@ -1764,6 +1767,7 @@ struct IPadHandwrittenNoteView: View {
             inkColor: appearance.theme.ink,
             secondaryInkColor: appearance.theme.secondaryInk,
             onSelectRead: {
+                onActivate?()
                 withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
                     isReadOnly = true
                     isShapeSelectMode = false
@@ -1776,6 +1780,7 @@ struct IPadHandwrittenNoteView: View {
                 }
             },
             onSelectEdit: {
+                onActivate?()
                 withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) { isReadOnly = false }
             }
         )
@@ -1928,6 +1933,7 @@ struct IPadHandwrittenNoteView: View {
     private func toolButton(_ kind: LeafspanInkToolKind, symbol: String, label: String) -> some View {
         let selected = !isShapeSelectMode && inkState.tool.kind == kind
         return Button {
+            onActivate?()
             isShapeSelectMode = false
             selectedNodeID = nil
             connectingFromNodeID = nil
@@ -2039,6 +2045,7 @@ struct IPadHandwrittenNoteView: View {
                     programmaticInkResetTask = nil
                 }
             } else {
+                onActivate?()
                 editUndoOrder.append(.ink)
                 if editUndoOrder.count > 80 {
                     editUndoOrder.removeFirst(editUndoOrder.count - 80)

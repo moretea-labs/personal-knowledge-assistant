@@ -1927,4 +1927,75 @@ final class LeafspanIPadLifecycleTests: XCTestCase {
             )
         )
     }
+
+    func testPDFStudyNotePaneFocusPolicySwitchesBetweenPrimaryAndCompanion() {
+        XCTAssertTrue(
+            IPadPDFDocumentHelpers.isPDFPaneActive(
+                hostActive: true,
+                showsStudyNote: false,
+                studyPane: .companion
+            )
+        )
+        XCTAssertFalse(
+            IPadPDFDocumentHelpers.isPDFPaneActive(
+                hostActive: true,
+                showsStudyNote: true,
+                studyPane: .companion
+            )
+        )
+        XCTAssertTrue(
+            IPadPDFDocumentHelpers.isCompanionPaneActive(
+                hostActive: true,
+                showsStudyNote: true,
+                studyPane: .companion
+            )
+        )
+        XCTAssertFalse(
+            IPadPDFDocumentHelpers.isCompanionPaneActive(
+                hostActive: false,
+                showsStudyNote: true,
+                studyPane: .companion
+            )
+        )
+
+        let afterPrimaryTap = IPadPDFDocumentHelpers.paneForPrimaryInteraction(
+            current: .companion,
+            showsStudyNote: true
+        )
+        XCTAssertEqual(afterPrimaryTap, .primary)
+        XCTAssertTrue(
+            IPadPDFDocumentHelpers.isPDFPaneActive(
+                hostActive: true,
+                showsStudyNote: true,
+                studyPane: afterPrimaryTap
+            )
+        )
+        XCTAssertFalse(
+            IPadPDFDocumentHelpers.isCompanionPaneActive(
+                hostActive: true,
+                showsStudyNote: true,
+                studyPane: afterPrimaryTap
+            )
+        )
+
+        let afterCompanionTap = IPadPDFDocumentHelpers.paneForCompanionInteraction(
+            current: afterPrimaryTap,
+            showsStudyNote: true
+        )
+        XCTAssertEqual(afterCompanionTap, .companion)
+        XCTAssertFalse(
+            IPadPDFDocumentHelpers.isPDFPaneActive(
+                hostActive: true,
+                showsStudyNote: true,
+                studyPane: afterCompanionTap
+            )
+        )
+        XCTAssertTrue(
+            IPadPDFDocumentHelpers.isCompanionPaneActive(
+                hostActive: true,
+                showsStudyNote: true,
+                studyPane: afterCompanionTap
+            )
+        )
+    }
 }

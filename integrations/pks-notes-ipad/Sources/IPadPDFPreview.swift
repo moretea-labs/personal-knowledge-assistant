@@ -11,6 +11,7 @@ struct PDFFilePreview: View {
     var onStudyModeChange: ((Bool) -> Void)? = nil
     var onCompactHUDVisibilityChange: ((Bool) -> Void)? = nil
     var isActive: Bool = true
+    var onActivate: (() -> Void)? = nil
 
     @EnvironmentObject private var platform: IPadPlatformServices
     @EnvironmentObject private var workspace: IPadWorkspaceCoordinator
@@ -57,10 +58,12 @@ struct PDFFilePreview: View {
         onPageChange: ((Int) -> Void)? = nil,
         onStudyModeChange: ((Bool) -> Void)? = nil,
         onCompactHUDVisibilityChange: ((Bool) -> Void)? = nil,
-        isActive: Bool = true
+        isActive: Bool = true,
+        onActivate: (() -> Void)? = nil
     ) {
         self.url = url; self.workspaceRoot = workspaceRoot; self.initialPage = initialPage; self.onPageChange = onPageChange
         self.onStudyModeChange = onStudyModeChange; self.onCompactHUDVisibilityChange = onCompactHUDVisibilityChange; self.isActive = isActive
+        self.onActivate = onActivate
         let cached = IPadPDFDocumentMemoryCache.shared.cachedDocument(for: url)
         _document = State(initialValue: cached)
         _loadedDocumentURL = State(initialValue: cached != nil ? url.standardizedFileURL : nil)
@@ -105,7 +108,13 @@ struct PDFFilePreview: View {
     }
 
     private var isPDFPaneActive: Bool {
-        isActive && (!showsStudyNote || studyPane == .primary)
+        IPadPDFDocumentHelpers.isPDFPaneActive(hostActive: isActive, showsStudyNote: showsStudyNote, studyPane: studyPane)
+    }
+
+    private func activatePDFPane() {
+        onActivate?()
+        let next = IPadPDFDocumentHelpers.paneForPrimaryInteraction(current: studyPane, showsStudyNote: showsStudyNote)
+        if studyPane != next { studyPane = next }
     }
 
     var body: some View {
@@ -199,6 +208,12 @@ struct PDFFilePreview: View {
         .onChange(of: isCompactHUDVisible) { _, visible in
             onCompactHUDVisibilityChange?(visible)
         }
+        .onChange(of: showsPDFSearch) { _, isPresented in
+            if isPresented { activatePDFPane() }
+        }
+        .onChange(of: showsPDFHighlights) { _, isPresented in
+            if isPresented { activatePDFPane() }
+        }
         .onDisappear {
             searchSession.cancel()
             annotations.cancelTasks()
@@ -259,11 +274,13 @@ struct PDFFilePreview: View {
                     pencilOnly: effectivePDFInkPencilOnly,
                     isRegionExcerptMode: isRegionExcerptMode,
                     onSelectAnnotation: { tapped in
+                        activatePDFPane()
                         withAnimation(.easeInOut(duration: 0.16)) {
                             annotations.selectedAnnotation = tapped
                         }
                     },
                     onDidAnnotate: { entry, feedback in
+                        activatePDFPane()
                         if let entry {
                             annotations.pushUndo(entry)
                             annotations.highlights = IPadPDFHighlightItem.extract(from: document)
@@ -282,6 +299,7 @@ struct PDFFilePreview: View {
                     .background(appearance.theme.canvas)
                     .simultaneousGesture(
                         TapGesture().onEnded {
+                            activatePDFPane()
                             if horizontalSizeClass == .compact && !isPDFInkMode && !isRegionExcerptMode {
                                 withAnimation(.easeInOut(duration: 0.18)) {
                                     isCompactHUDVisible.toggle()
@@ -291,16 +309,6 @@ struct PDFFilePreview: View {
                     )
 
                 VStack(spacing: 10) {
-                    if let status = annotations.statusMessage {
-                        IPadPDFStatusToast(
-                            message: status,
-                            canUndo: annotations.canUndo,
-                            theme: appearance.theme,
-                            onUndo: { annotations.undo(in: document, onSave: savePDFAnnotations) }
-                        )
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
-                    }
-
                     IPadPDFModeOverlayBar(
                         document: document,
                         annotations: annotations,
@@ -372,7 +380,7 @@ struct PDFFilePreview: View {
                             let preset = preferredMarkupPreset
                             highlightRequest = .add(color: preset.color, subtype: preset.subtype)
                         },
-                        onAddStickyNote: { beginNewStickyNoteAnnotation(in: document) },
+                        onAddStickyNote: { activatePDFPane(); beginNewStickyNoteAnnotation(in: document) },
                         onUndo: { annotations.undo(in: document, onSave: savePDFAnnotations) },
                         onRedo: { annotations.redo(in: document, onSave: savePDFAnnotations) },
                         onClearSelection: {
@@ -380,6 +388,7 @@ struct PDFFilePreview: View {
                             annotations.selectedAnnotation = nil
                         },
                         onShowHighlights: {
+                            activatePDFPane()
                             annotations.highlights = IPadPDFHighlightItem.extract(from: document)
                             showsPDFHighlights = true
                         },
@@ -430,6 +439,7 @@ struct PDFFilePreview: View {
                         onCreateMindMapFromPDF: createMindMapFromPDF,
                         onInsertPageReference: insertCurrentPageReference,
                         onDictateSummary: insertDictationSummary,
+                        onPrimaryInteraction: activatePDFPane,
                         searchPopover: { pdfSearchPopover(for: document) },
                         outlinePopover: { pdfOutlinePopover },
                         highlightsPopover: { pdfHighlightsPopover(for: document) }
@@ -468,6 +478,8 @@ struct PDFFilePreview: View {
     }
 
     private func setStudyNoteVisible(_ visible: Bool) {
+        showsStudyNote = visible
+        onStudyModeChange?(visible)
         if visible, let studyNoteURL {
             let companion = workspace.document(at: studyNoteURL)
                 ?? LeafspanDocument(
@@ -480,7 +492,6 @@ struct PDFFilePreview: View {
                   foundation.interaction.companionDocumentID == studyNoteURL.standardizedFileURL.path {
             foundation.activateCompanion(nil)
         }
-        showsStudyNote = visible
         if !visible {
             studyPane = .primary
         }

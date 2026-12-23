@@ -603,6 +603,36 @@ extension IPadPDFDocumentHelpers {
         let shouldShowStudyNote: Bool
     }
 
+    static func isPDFPaneActive(
+        hostActive: Bool,
+        showsStudyNote: Bool,
+        studyPane: IPadCompanionPane
+    ) -> Bool {
+        hostActive && (!showsStudyNote || studyPane == .primary)
+    }
+
+    static func isCompanionPaneActive(
+        hostActive: Bool,
+        showsStudyNote: Bool,
+        studyPane: IPadCompanionPane
+    ) -> Bool {
+        hostActive && showsStudyNote && studyPane == .companion
+    }
+
+    static func paneForPrimaryInteraction(
+        current: IPadCompanionPane,
+        showsStudyNote: Bool
+    ) -> IPadCompanionPane {
+        showsStudyNote ? .primary : current
+    }
+
+    static func paneForCompanionInteraction(
+        current: IPadCompanionPane,
+        showsStudyNote: Bool
+    ) -> IPadCompanionPane {
+        showsStudyNote ? .companion : current
+    }
+
     static func studyNotePreferenceKey(for pdfURL: URL) -> String {
         LeafspanWorkspacePreferenceCleanup.studyNotePrefix + pdfURL.standardizedFileURL.path
     }

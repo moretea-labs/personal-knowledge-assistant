@@ -389,6 +389,7 @@ struct MarkdownFilePreview: View {
     }
 
     private func toggleLiveVoiceRecording() {
+        onActivate?()
         if liveVoiceEngine.isListeningOrPaused || liveVoiceStartTask != nil {
             liveVoiceStartTask?.cancel()
             liveVoiceStartTask = nil
@@ -557,6 +558,7 @@ struct MarkdownFilePreview: View {
     }
 
     private func applyMarkdownTransform(_ transform: (String, Any?) -> IPadMarkdownSnippetHelper.EditOutput?) {
+        onActivate?()
         let current = document.draft
         guard let result = transform(current, editorSelectionBox) else { return }
         markdownUndoHistory.push(before: current, after: result.updated)

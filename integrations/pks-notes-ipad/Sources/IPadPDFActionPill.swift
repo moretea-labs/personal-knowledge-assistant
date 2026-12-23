@@ -48,6 +48,7 @@ struct IPadPDFActionPill<SearchPopover: View, OutlinePopover: View, HighlightsPo
     let onCreateMindMapFromPDF: () -> Void
     let onInsertPageReference: () -> Void
     let onDictateSummary: (String) -> Void
+    var onPrimaryInteraction: (() -> Void)? = nil
     @ViewBuilder let searchPopover: () -> SearchPopover
     @ViewBuilder let outlinePopover: () -> OutlinePopover
     @ViewBuilder let highlightsPopover: () -> HighlightsPopover
@@ -228,6 +229,7 @@ struct IPadPDFActionPill<SearchPopover: View, OutlinePopover: View, HighlightsPo
     @ViewBuilder
     private var pageNavigationControls: some View {
         Button {
+            onPrimaryInteraction?()
             onPreviousPage()
         } label: {
             Image(systemName: "chevron.left")
@@ -245,6 +247,7 @@ struct IPadPDFActionPill<SearchPopover: View, OutlinePopover: View, HighlightsPo
             .padding(.horizontal, 6)
 
         Button {
+            onPrimaryInteraction?()
             onNextPage()
         } label: {
             Image(systemName: "chevron.right")
@@ -278,6 +281,7 @@ struct IPadPDFActionPill<SearchPopover: View, OutlinePopover: View, HighlightsPo
 
     private var searchButton: some View {
         Button {
+            onPrimaryInteraction?()
             showsPDFSearch.toggle()
         } label: {
             Image(systemName: "magnifyingglass")
@@ -296,6 +300,7 @@ struct IPadPDFActionPill<SearchPopover: View, OutlinePopover: View, HighlightsPo
 
     private var outlineButton: some View {
         Button {
+            onPrimaryInteraction?()
             onToggleOutline()
         } label: {
             Image(systemName: "list.bullet.indent")
@@ -400,6 +405,7 @@ struct IPadPDFActionPill<SearchPopover: View, OutlinePopover: View, HighlightsPo
                 .foregroundStyle(hasSelectedAnnotation ? theme.accent : theme.ink)
                 .frame(width: 38, height: 38)
         } primaryAction: {
+            onPrimaryInteraction?()
             onPrimaryHighlight()
         }
         .accessibilityLabel(String(localized: "Highlight"))
@@ -411,6 +417,7 @@ struct IPadPDFActionPill<SearchPopover: View, OutlinePopover: View, HighlightsPo
 
     private var regionExcerptButton: some View {
         Button {
+            onPrimaryInteraction?()
             onToggleRegionExcerpt()
         } label: {
             Image(systemName: isRegionExcerptMode ? "crop.rotate" : "crop")
@@ -419,13 +426,14 @@ struct IPadPDFActionPill<SearchPopover: View, OutlinePopover: View, HighlightsPo
                 .frame(width: 38, height: 38)
         }
         .buttonStyle(.plain)
-        .keyboardShortcut("e", modifiers: [.command, .shift])
+        .conditionalKeyboardShortcut(isPDFPaneActive, "e", modifiers: [.command, .shift])
         .accessibilityLabel(String(localized: "Box Excerpt"))
         .accessibilityIdentifier("leafspan.pdf.regionExcerpt")
     }
 
     private var inkModeButton: some View {
         Button {
+            onPrimaryInteraction?()
             onToggleInkMode()
         } label: {
             Image(systemName: isPDFInkMode ? "pencil.tip.crop.circle.fill" : "pencil.tip.crop.circle")
@@ -440,6 +448,7 @@ struct IPadPDFActionPill<SearchPopover: View, OutlinePopover: View, HighlightsPo
 
     private var darkComfortButton: some View {
         Button {
+            onPrimaryInteraction?()
             onToggleDarkComfort()
         } label: {
             Image(systemName: pdfDarkComfort ? "moon.stars.fill" : "moon.stars")

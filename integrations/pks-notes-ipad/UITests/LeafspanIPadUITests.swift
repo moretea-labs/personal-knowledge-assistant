@@ -1122,4 +1122,57 @@ final class LeafspanIPadUITests: XCTestCase {
         backButton.tap()
         XCTAssertTrue(libraryItem(app, filename: "Sample Paper.pdf").waitForExistence(timeout: 8))
     }
+
+    @MainActor
+    func testPDFStudyNoteSideBySideFocusAndSearchLoop() throws {
+        let app = launchApp()
+        let pdfCard = libraryItem(app, filename: "Sample Paper.pdf")
+        XCTAssertTrue(pdfCard.waitForExistence(timeout: 10))
+        pdfCard.tap()
+
+        let pdfStudyNote = app.buttons["leafspan.pdf.studyNote"]
+        guard pdfStudyNote.waitForExistence(timeout: 5) else {
+            // Compact layout uses the More menu instead of the regular Study Note pill.
+            return
+        }
+
+        pdfStudyNote.tap()
+        let welcomeOption = app.buttons.matching(
+            NSPredicate(format: "label CONTAINS[cd] %@", "Welcome Note")
+        ).firstMatch
+        XCTAssertTrue(welcomeOption.waitForExistence(timeout: 5))
+        welcomeOption.tap()
+
+        let studyNoteTitle = app.staticTexts["Welcome Note"]
+        XCTAssertTrue(studyNoteTitle.waitForExistence(timeout: 6))
+
+        let nextPage = app.buttons.matching(
+            NSPredicate(format: "label == %@ OR label == %@", "Next Page", "下一页")
+        ).firstMatch
+        XCTAssertTrue(nextPage.waitForExistence(timeout: 5))
+        nextPage.tap()
+
+        let pdfSearch = app.buttons["leafspan.pdf.search"]
+        XCTAssertTrue(pdfSearch.waitForExistence(timeout: 5))
+        pdfSearch.tap()
+
+        let searchField = app.textFields["leafspan.pdf.search.field"]
+        XCTAssertTrue(searchField.waitForExistence(timeout: 5))
+
+        // Dismiss the search popover by tapping the PDF area, then verify both panes remain active/clean.
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.25)).tap()
+        XCTAssertTrue(app.staticTexts["2 / 2"].waitForExistence(timeout: 5))
+
+        if let shotDir = ProcessInfo.processInfo.environment["LEAFSPAN_UI_SHOT_DIR"], !shotDir.isEmpty {
+            let dirURL = URL(fileURLWithPath: shotDir, isDirectory: true)
+            try FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
+            try XCUIScreen.main.screenshot().pngRepresentation
+                .write(to: dirURL.appendingPathComponent("ipad_pdf_study_note_split.png"), options: .atomic)
+        }
+
+        let backButton = app.buttons["leafspan.host.backToLibrary"]
+        XCTAssertTrue(backButton.waitForExistence(timeout: 5))
+        backButton.tap()
+        XCTAssertTrue(libraryItem(app, filename: "Sample Paper.pdf").waitForExistence(timeout: 8))
+    }
 }

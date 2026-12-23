@@ -36,7 +36,8 @@ struct LeafspanDocumentDetail: View {
                         onPageChange: onPDFPageChange,
                         onStudyModeChange: onStudyModeChange,
                         onCompactHUDVisibilityChange: onCompactHUDVisibilityChange,
-                        isActive: isActive
+                        isActive: isActive,
+                        onActivate: onActivate
                     )
                     .id(document.url.standardizedFileURL)
                 case .image:
@@ -44,7 +45,7 @@ struct LeafspanDocumentDetail: View {
                 case .mindMap:
                     ExternalMindMapImportView(url: document.url)
                 case .handwritten:
-                    IPadHandwrittenNoteView(url: document.url, isActive: isActive)
+                    IPadHandwrittenNoteView(url: document.url, isActive: isActive, onActivate: onActivate)
                 case .folder, .other:
                     ContentUnavailableView(
                         String(localized: "Select a Document"),
