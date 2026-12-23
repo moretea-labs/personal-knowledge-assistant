@@ -607,6 +607,50 @@ final class LeafspanIPadLifecycleTests: XCTestCase {
         )
     }
 
+    func testHandwrittenCanvasIsolatesUndoManagerAndClearsOnPageSwitch() {
+        let canvasA = LeafspanPKCanvasView()
+        let canvasB = LeafspanPKCanvasView()
+        let externalWindowUndo = UndoManager()
+
+        guard let undoA = canvasA.undoManager, let undoB = canvasB.undoManager else {
+            return XCTFail("Expected dedicated UndoManager on LeafspanPKCanvasView")
+        }
+        XCTAssertFalse(undoA === undoB)
+        XCTAssertFalse(undoA === externalWindowUndo)
+
+        // Register an unrelated action on an external UndoManager (e.g., Mind Map / Markdown pane)
+        var externalValue = 0
+        externalWindowUndo.registerUndo(withTarget: canvasB) { _ in
+            externalValue = 99
+        }
+        XCTAssertTrue(externalWindowUndo.canUndo)
+
+        // Simulate ink stroke undo registration on Page 1 of canvasA
+        let host = IPadInkHostState()
+        host.bindUndoManager(undoA)
+        var pageOneStrokePresent = true
+        undoA.registerUndo(withTarget: canvasA) { _ in
+            pageOneStrokePresent = false
+        }
+        let dummyStrokePayload = Data([0x01, 0x02, 0x03])
+        host.acceptCanvasChange(dummyStrokePayload, undoManager: undoA)
+
+        XCTAssertTrue(host.canUndo)
+        XCTAssertFalse(host.canRedo)
+
+        // Switching to Page 2 calls replaceDrawingPayload(_:) — must clear ink undo/redo
+        // immediately so Page 1's undo stack cannot replay onto Page 2, while leaving
+        // externalWindowUndo untouched.
+        host.replaceDrawingPayload(Data())
+        XCTAssertFalse(host.canUndo)
+        XCTAssertFalse(host.canRedo)
+        XCTAssertFalse(undoA.canUndo)
+        XCTAssertFalse(undoA.canRedo)
+        XCTAssertTrue(pageOneStrokePresent)
+        XCTAssertTrue(externalWindowUndo.canUndo)
+        XCTAssertEqual(externalValue, 0)
+    }
+
     func testWorkspaceSwitchClearsStaleStateAndSanitizesMindMapAndStarterGuide() async throws {
         let workspaceA = tempWorkspace.appendingPathComponent("WorkspaceA", isDirectory: true)
         let workspaceB = tempWorkspace.appendingPathComponent("WorkspaceB", isDirectory: true)

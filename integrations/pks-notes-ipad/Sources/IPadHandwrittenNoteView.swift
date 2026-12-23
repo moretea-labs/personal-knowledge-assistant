@@ -2554,16 +2554,13 @@ struct IPadHandwrittenNoteView: View {
                     diagram: DiagramSnapshot(nodes: current.nodes, connectors: current.connectors)
                 )
             )
-            if pageClearUndoStack.count > 20 {
-                pageClearUndoStack.removeFirst(pageClearUndoStack.count - 20)
-            }
+            if pageClearUndoStack.count > 20 { pageClearUndoStack.removeFirst(pageClearUndoStack.count - 20) }
             pageClearRedoStack.removeAll()
             diagramRedoStack.removeAll()
             editRedoOrder.removeAll()
+            editUndoOrder.removeAll { $0 == .ink }
             editUndoOrder.append(.pageClear)
-            if editUndoOrder.count > 80 {
-                editUndoOrder.removeFirst(editUndoOrder.count - 80)
-            }
+            if editUndoOrder.count > 80 { editUndoOrder.removeFirst(editUndoOrder.count - 80) }
         }
 
         inkState.replaceDrawingPayload(Data())

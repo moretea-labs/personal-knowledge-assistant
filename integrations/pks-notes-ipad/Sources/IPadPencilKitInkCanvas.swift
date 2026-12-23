@@ -30,6 +30,14 @@ final class IPadCanvasViewportState: ObservableObject {
     }
 }
 
+final class LeafspanPKCanvasView: PKCanvasView {
+    private let dedicatedUndoManager = UndoManager()
+
+    override var undoManager: UndoManager? {
+        dedicatedUndoManager
+    }
+}
+
 @MainActor
 final class IPadInkHostState: ObservableObject {
     @Published var tool: LeafspanInkToolState {
@@ -74,8 +82,10 @@ final class IPadInkHostState: ObservableObject {
     }
 
     func replaceDrawingPayload(_ payload: Data) {
+        undoManager?.removeAllActions()
         drawingPayload = payload
         externalLoadRevision &+= 1
+        refreshUndoAvailability()
     }
 
     func undo() {
@@ -140,7 +150,7 @@ final class IPadInkHostState: ObservableObject {
         panTargetRevision &+= 1
     }
 
-    fileprivate func acceptCanvasChange(
+    func acceptCanvasChange(
         _ payload: Data,
         undoManager: UndoManager?
     ) {
@@ -150,7 +160,7 @@ final class IPadInkHostState: ObservableObject {
         onDrawingChange?(payload)
     }
 
-    fileprivate func bindUndoManager(_ undoManager: UndoManager?) {
+    func bindUndoManager(_ undoManager: UndoManager?) {
         self.undoManager = undoManager
         let nextCanUndo = undoManager?.canUndo ?? false
         let nextCanRedo = undoManager?.canRedo ?? false
@@ -188,7 +198,7 @@ struct IPadPencilKitInkCanvas: UIViewRepresentable {
     }
 
     func makeUIView(context: Context) -> PKCanvasView {
-        let canvas = PKCanvasView()
+        let canvas = LeafspanPKCanvasView()
         canvas.delegate = context.coordinator
         canvas.backgroundColor = .clear
         canvas.isOpaque = false
@@ -215,6 +225,7 @@ struct IPadPencilKitInkCanvas: UIViewRepresentable {
         if context.coordinator.appliedExternalRevision != host.externalLoadRevision {
             context.coordinator.isApplyingExternalDrawing = true
             canvas.drawing = (try? PKDrawing(data: host.drawingPayload)) ?? PKDrawing()
+            canvas.undoManager?.removeAllActions()
             context.coordinator.appliedExternalRevision = host.externalLoadRevision
             context.coordinator.isApplyingExternalDrawing = false
             host.bindUndoManager(canvas.undoManager)
