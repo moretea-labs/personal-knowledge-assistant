@@ -26,8 +26,9 @@ final class WorkspaceDocumentPersistenceCoordinator {
         let savedFileStamp: () -> WorkspaceFileStamp?
         let setSavedFileStamp: (WorkspaceFileStamp?) -> Void
         let savedLineEnding: () -> LeafspanLineEnding
+        let savedTextEncoding: () -> LeafspanTextEncodingKind
         let cloudConflictChecker: @Sendable (URL) -> Bool
-        let cacheNote: (URL, String, WorkspaceFileStamp, LeafspanLineEnding) -> Void
+        let cacheNote: (URL, String, WorkspaceFileStamp, LeafspanTextEncodingKind, LeafspanLineEnding) -> Void
         let setMessage: (String?) -> Void
         let saveAs: () -> Bool
         let autoSaveAnonymousDraft: (UUID, UInt64) async -> Void
@@ -55,6 +56,7 @@ final class WorkspaceDocumentPersistenceCoordinator {
         snapshot: String,
         expectedBaseline: String,
         expectedStamp: WorkspaceFileStamp?,
+        textEncoding: LeafspanTextEncodingKind = .utf8,
         lineEnding: LeafspanLineEnding,
         cloudConflictChecker: @Sendable (URL) -> Bool
     ) -> CanonicalMarkdownWriteOutcome {
@@ -70,13 +72,18 @@ final class WorkspaceDocumentPersistenceCoordinator {
                 // File Provider hydration/metadata updates may change ctime without
                 // changing Markdown. Verify the single authoritative file content
                 // before classifying the stamp drift as an external edit.
-                guard let diskContent = try? String(contentsOf: note, encoding: .utf8),
-                      WorkspaceFiles.editorText(diskContent) == expectedBaseline else {
+                guard let diskData = try? Data(contentsOf: note),
+                      case .success(let decoded) = LeafspanTextEncodingPolicy.decode(diskData),
+                      decoded.textNormalizedLF == LeafspanLineEnding.normalizeToLF(expectedBaseline) else {
                     return .conflict
                 }
             }
-            let diskText = LeafspanLineEnding.apply(lineEnding, to: snapshot)
-            try LeafspanCoordinatedFileIO.coordinatedWrite(Data(diskText.utf8), to: note)
+            let payload = LeafspanTextEncodingPolicy.encode(
+                snapshot,
+                preservingLineEnding: lineEnding,
+                encoding: textEncoding
+            )
+            try LeafspanCoordinatedFileIO.coordinatedWrite(payload, to: note)
             guard let updatedStamp = WorkspaceFiles.fileStamp(note) else {
                 throw CocoaError(.fileReadUnknown)
             }
@@ -136,6 +143,7 @@ final class WorkspaceDocumentPersistenceCoordinator {
         let snapshot = host.draft()
         let expectedBaseline = host.baseline()
         let expectedStamp = host.savedFileStamp()
+        let textEncoding = host.savedTextEncoding()
         let lineEnding = host.savedLineEnding()
         let checkCloudConflicts = host.cloudConflictChecker
         let outcome = await Task.detached(priority: .utility) {
@@ -145,6 +153,7 @@ final class WorkspaceDocumentPersistenceCoordinator {
                 snapshot: snapshot,
                 expectedBaseline: expectedBaseline,
                 expectedStamp: expectedStamp,
+                textEncoding: textEncoding,
                 lineEnding: lineEnding,
                 cloudConflictChecker: checkCloudConflicts
             )
@@ -155,6 +164,7 @@ final class WorkspaceDocumentPersistenceCoordinator {
             outcome,
             note: note,
             snapshot: snapshot,
+            textEncoding: textEncoding,
             lineEnding: lineEnding,
             expectedRevision: expectedRevision,
             host: host
@@ -216,6 +226,7 @@ final class WorkspaceDocumentPersistenceCoordinator {
         defer { if host.autoSavePending() { host.setAutoSavePending(false) } }
 
         let snapshot = host.draft()
+        let textEncoding = host.savedTextEncoding()
         let lineEnding = host.savedLineEnding()
         let outcome = Self.performCanonicalMarkdownWrite(
             note: note,
@@ -223,6 +234,7 @@ final class WorkspaceDocumentPersistenceCoordinator {
             snapshot: snapshot,
             expectedBaseline: host.baseline(),
             expectedStamp: host.savedFileStamp(),
+            textEncoding: textEncoding,
             lineEnding: lineEnding,
             cloudConflictChecker: host.cloudConflictChecker
         )
@@ -230,6 +242,7 @@ final class WorkspaceDocumentPersistenceCoordinator {
             outcome,
             note: note,
             snapshot: snapshot,
+            textEncoding: textEncoding,
             lineEnding: lineEnding,
             expectedRevision: nil,
             host: host
@@ -270,6 +283,7 @@ final class WorkspaceDocumentPersistenceCoordinator {
         _ outcome: CanonicalMarkdownWriteOutcome,
         note: URL,
         snapshot: String,
+        textEncoding: LeafspanTextEncodingKind,
         lineEnding: LeafspanLineEnding,
         expectedRevision: UInt64?,
         host: Host
@@ -278,7 +292,7 @@ final class WorkspaceDocumentPersistenceCoordinator {
         case .saved(let updatedStamp):
             host.setBaseline(snapshot)
             host.setSavedFileStamp(updatedStamp)
-            host.cacheNote(note, snapshot, updatedStamp, lineEnding)
+            host.cacheNote(note, snapshot, updatedStamp, textEncoding, lineEnding)
             if let expectedRevision {
                 if host.draftRevision() == expectedRevision, host.autoSavePending() {
                     host.setAutoSavePending(false)
