@@ -1293,4 +1293,74 @@ final class LeafspanIPadUITests: XCTestCase {
         backButton.tap()
         XCTAssertTrue(libraryItem(app, filename: "Sample Paper.pdf").waitForExistence(timeout: 8))
     }
+
+    @MainActor
+    func testCompactDocumentSwitcherQuickOpenAndDocumentInfoJourney() throws {
+        let app = launchApp()
+
+        let welcomeItem = libraryItem(app, filename: "Welcome Note.md")
+        XCTAssertTrue(welcomeItem.waitForExistence(timeout: 10), "Seeded Welcome Note should appear in Library")
+        welcomeItem.tap()
+
+        let switcherButton = app.buttons["leafspan.host.documentSwitcher"]
+        XCTAssertTrue(switcherButton.waitForExistence(timeout: 8))
+        switcherButton.tap()
+
+        let switcherDone = app.buttons["leafspan.documentSwitcher.done"]
+        let quickOpenButton = app.buttons["leafspan.documentSwitcher.quickOpen"]
+        let docInfoButton = app.buttons["leafspan.documentSwitcher.documentInfo"]
+        XCTAssertTrue(switcherDone.waitForExistence(timeout: 5), "Compact Document Switcher sheet should appear")
+        XCTAssertTrue(quickOpenButton.waitForExistence(timeout: 5))
+        XCTAssertTrue(docInfoButton.waitForExistence(timeout: 5))
+
+        if let shotDir = ProcessInfo.processInfo.environment["LEAFSPAN_UI_SHOT_DIR"], !shotDir.isEmpty {
+            let dirURL = URL(fileURLWithPath: shotDir, isDirectory: true)
+            try FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
+            try XCUIScreen.main.screenshot().pngRepresentation
+                .write(to: dirURL.appendingPathComponent("compact_document_switcher_sheet.png"), options: .atomic)
+        }
+
+        // 1. Document Switcher -> Quick Open must present Quick Open sheet cleanly after dismissing
+        quickOpenButton.tap()
+        let quickOpenSearch = app.textFields["leafspan.quickOpen.searchField"]
+        XCTAssertTrue(quickOpenSearch.waitForExistence(timeout: 8), "Quick Open sheet must present after Document Switcher dismisses")
+
+        if let shotDir = ProcessInfo.processInfo.environment["LEAFSPAN_UI_SHOT_DIR"], !shotDir.isEmpty {
+            let dirURL = URL(fileURLWithPath: shotDir, isDirectory: true)
+            try XCUIScreen.main.screenshot().pngRepresentation
+                .write(to: dirURL.appendingPathComponent("compact_switcher_followup_quickopen.png"), options: .atomic)
+        }
+
+        let quickOpenClose = app.buttons["leafspan.quickOpen.close"]
+        XCTAssertTrue(quickOpenClose.waitForExistence(timeout: 5))
+        quickOpenClose.tap()
+
+        // 2. Document Switcher -> Document Info must present Inspector sheet cleanly after dismissing
+        XCTAssertTrue(switcherButton.waitForExistence(timeout: 8))
+        switcherButton.tap()
+        XCTAssertTrue(docInfoButton.waitForExistence(timeout: 5))
+        docInfoButton.tap()
+
+        let docInfoDone = app.buttons["leafspan.docInfo.done"]
+        XCTAssertTrue(docInfoDone.waitForExistence(timeout: 8), "Document Info sheet must present after Document Switcher dismisses")
+
+        if let shotDir = ProcessInfo.processInfo.environment["LEAFSPAN_UI_SHOT_DIR"], !shotDir.isEmpty {
+            let dirURL = URL(fileURLWithPath: shotDir, isDirectory: true)
+            try XCUIScreen.main.screenshot().pngRepresentation
+                .write(to: dirURL.appendingPathComponent("compact_switcher_followup_docinfo.png"), options: .atomic)
+        }
+
+        docInfoDone.tap()
+
+        // 3. Reopen and dismiss via Done without triggering stale follow-ups, then return to Library
+        XCTAssertTrue(switcherButton.waitForExistence(timeout: 6))
+        switcherButton.tap()
+        XCTAssertTrue(switcherDone.waitForExistence(timeout: 5))
+        switcherDone.tap()
+
+        let backButton = app.buttons["leafspan.host.backToLibrary"]
+        XCTAssertTrue(backButton.waitForExistence(timeout: 6))
+        backButton.tap()
+        XCTAssertTrue(libraryItem(app, filename: "Welcome Note.md").waitForExistence(timeout: 8))
+    }
 }

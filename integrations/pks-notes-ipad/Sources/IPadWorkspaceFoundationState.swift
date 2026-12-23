@@ -553,3 +553,55 @@ enum IPadDocumentHostChromePolicy {
         isSplit ? isCompactChromeVisible : false
     }
 }
+
+enum IPadDocumentSwitcherFollowUp: Equatable {
+    case quickOpen
+    case documentInfo
+    case setCompanion(LeafspanDocument)
+}
+
+enum IPadDocumentSwitcherFollowUpPolicy {
+    struct RequestPlan: Equatable {
+        let shouldDismissSwitcher: Bool
+        let pendingFollowUp: IPadDocumentSwitcherFollowUp?
+        let immediateFollowUp: IPadDocumentSwitcherFollowUp?
+        let shouldSchedulePopoverFollowUp: Bool
+    }
+
+    static func planRequest(
+        _ followUp: IPadDocumentSwitcherFollowUp,
+        isCompact: Bool
+    ) -> RequestPlan {
+        if isCompact {
+            return RequestPlan(
+                shouldDismissSwitcher: true,
+                pendingFollowUp: followUp,
+                immediateFollowUp: nil,
+                shouldSchedulePopoverFollowUp: false
+            )
+        }
+        switch followUp {
+        case .setCompanion:
+            return RequestPlan(
+                shouldDismissSwitcher: true,
+                pendingFollowUp: nil,
+                immediateFollowUp: followUp,
+                shouldSchedulePopoverFollowUp: false
+            )
+        case .quickOpen, .documentInfo:
+            return RequestPlan(
+                shouldDismissSwitcher: true,
+                pendingFollowUp: followUp,
+                immediateFollowUp: nil,
+                shouldSchedulePopoverFollowUp: true
+            )
+        }
+    }
+
+    static func consumePending(
+        _ pending: inout IPadDocumentSwitcherFollowUp?
+    ) -> IPadDocumentSwitcherFollowUp? {
+        defer { pending = nil }
+        return pending
+    }
+}

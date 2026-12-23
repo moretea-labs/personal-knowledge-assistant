@@ -23,6 +23,8 @@ struct IPadDocumentHost: View {
     @State private var activeCompanionPane: IPadCompanionPane = .primary
     @State private var isPDFStudyNoteActive = false
     @State private var isCompactChromeVisible = false
+    @State private var pendingSwitcherFollowUp: IPadDocumentSwitcherFollowUp?
+    @State private var popoverFollowUpTask: Task<Void, Never>?
 
     private var companionDocument: LeafspanDocument? {
         guard let companionID = foundation.interaction.companionDocumentID,
@@ -194,6 +196,18 @@ struct IPadDocumentHost: View {
             if isCompactChromeVisible != nextChrome {
                 isCompactChromeVisible = nextChrome
             }
+        }
+        .onChange(of: showsDocumentSwitcher) { _, isPresented in
+            if isPresented {
+                popoverFollowUpTask?.cancel()
+                popoverFollowUpTask = nil
+                pendingSwitcherFollowUp = nil
+            }
+        }
+        .onDisappear {
+            popoverFollowUpTask?.cancel()
+            popoverFollowUpTask = nil
+            pendingSwitcherFollowUp = nil
         }
 
         .sheet(isPresented: $isChoosingCompanion) {
@@ -495,7 +509,10 @@ struct IPadDocumentHost: View {
             isPresented: Binding(
                 get: { horizontalSizeClass == .compact && showsDocumentSwitcher },
                 set: { showsDocumentSwitcher = $0 }
-            )
+            ),
+            onDismiss: {
+                executePendingSwitcherFollowUp()
+            }
         ) {
             NavigationStack {
                 documentSwitcherPopover(current: document)
@@ -503,7 +520,11 @@ struct IPadDocumentHost: View {
                     .navigationBarTitleDisplayMode(.inline)
                     .toolbar {
                         ToolbarItem(placement: .topBarTrailing) {
-                            Button(String(localized: "Done")) { showsDocumentSwitcher = false }
+                            Button(String(localized: "Done")) {
+                                pendingSwitcherFollowUp = nil
+                                showsDocumentSwitcher = false
+                            }
+                            .accessibilityIdentifier("leafspan.documentSwitcher.done")
                         }
                     }
             }
@@ -517,142 +538,22 @@ struct IPadDocumentHost: View {
     }
 
     private func documentSwitcherPopover(current: LeafspanDocument) -> some View {
-        let openList = workspace.openTabs
-        let openIDs = Set(openList.map(\.id))
-        let recentOnly = workspace.recentDocuments.filter { !openIDs.contains($0.id) }.prefix(8)
-        let canSetCompanion = true
-
-        return VStack(alignment: .leading, spacing: 0) {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
-                    if !openList.isEmpty {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(String(localized: "Open Documents"))
-                                .font(.caption2.weight(.semibold))
-                                .textCase(.uppercase)
-                                .tracking(0.5)
-                                .foregroundStyle(appearance.theme.mutedInk)
-                                .padding(.horizontal, 10)
-                            ForEach(openList) { doc in
-                                switcherRow(doc: doc, current: current, canSetCompanion: canSetCompanion)
-                            }
-                        }
-                    }
-
-                    if !recentOnly.isEmpty {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(String(localized: "Recent Documents"))
-                                .font(.caption2.weight(.semibold))
-                                .textCase(.uppercase)
-                                .tracking(0.5)
-                                .foregroundStyle(appearance.theme.mutedInk)
-                                .padding(.horizontal, 10)
-                            ForEach(Array(recentOnly)) { doc in
-                                switcherRow(doc: doc, current: current, canSetCompanion: canSetCompanion)
-                            }
-                        }
-                    }
-                }
-                .padding(12)
-            }
-
-            Rectangle().fill(appearance.theme.hairline).frame(height: 0.5)
-
-            HStack(spacing: 10) {
-                Button {
-                    showsDocumentSwitcher = false
-                    platform.requestQuickOpen()
-                } label: {
-                    Label(String(localized: "Quick Open"), systemImage: "magnifyingglass")
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(appearance.theme.ink)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 7)
-                        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(appearance.theme.surface))
-                }
-                .buttonStyle(.plain)
-
-                Spacer(minLength: 0)
-
-                Button {
-                    showsDocumentSwitcher = false
-                    foundation.setInspector(.properties)
-                } label: {
-                    Label(String(localized: "Document Info"), systemImage: "info.circle")
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(appearance.theme.secondaryInk)
-                }
-                .buttonStyle(.plain)
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 10)
-        }
-        .adaptivePopoverFrame(width: 320, height: 390)
-        .background(appearance.theme.canvas)
-    }
-
-    private func switcherRow(doc: LeafspanDocument, current: LeafspanDocument, canSetCompanion: Bool) -> some View {
-        let isPrimary = doc.id == current.id
-        let isCompanion = foundation.interaction.companionDocumentID == doc.id && foundation.isSplit
-        return HStack(spacing: 8) {
-            Button {
+        IPadDocumentSwitcherPopoverView(
+            current: current,
+            onSelectPrimary: { doc in
+                pendingSwitcherFollowUp = nil
                 showsDocumentSwitcher = false
-                if !isPrimary {
+                if doc.id != current.id {
                     workspace.selectedDocument = doc
                 }
-            } label: {
-                HStack(spacing: 9) {
-                    Image(systemName: doc.kind.iPadSymbolName)
-                        .font(.system(size: 13.5, weight: .medium))
-                        .foregroundStyle(doc.kind.iPadTint(theme: appearance.theme))
-                        .frame(width: 20)
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(doc.name)
-                            .font(.subheadline.weight(isPrimary ? .semibold : .regular))
-                            .foregroundStyle(appearance.theme.ink)
-                            .lineLimit(1)
-                        Text(doc.url.deletingLastPathComponent().lastPathComponent)
-                            .font(.caption2)
-                            .foregroundStyle(appearance.theme.mutedInk)
-                            .lineLimit(1)
-                    }
-                    Spacer(minLength: 4)
-                    if isPrimary {
-                        Image(systemName: "checkmark")
-                            .font(.caption.weight(.bold))
-                            .foregroundStyle(appearance.theme.accent)
-                    }
-                }
-                .contentShape(Rectangle())
+            },
+            onFollowUp: { followUp in
+                requestSwitcherFollowUp(followUp)
             }
-            .buttonStyle(.plain)
-
-            if canSetCompanion && !isPrimary {
-                Button {
-                    showsDocumentSwitcher = false
-                    isPDFStudyNoteActive = false
-                    foundation.activateCompanion(doc)
-                    activeCompanionPane = .companion
-                } label: {
-                    Image(systemName: "rectangle.split.2x1")
-                        .font(.system(size: 12.5, weight: .medium))
-                        .foregroundStyle(isCompanion ? appearance.theme.accent : appearance.theme.secondaryInk)
-                        .frame(width: 28, height: 28)
-                        .background(
-                            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                .fill(isCompanion ? appearance.theme.selectionFill : appearance.theme.surface)
-                        )
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(String(localized: "Set as Companion"))
-            }
-        }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 7)
-        .background(
-            RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .fill(isPrimary ? appearance.theme.selectionFill : Color.clear)
         )
+        .environmentObject(workspace)
+        .environmentObject(foundation)
+        .environmentObject(appearance)
     }
 
     private var openTabsStrip: some View {
@@ -778,6 +679,48 @@ struct IPadDocumentHost: View {
             }
         } label: {
             Label(String(localized: "Close All Tabs"), systemImage: "xmark.square")
+        }
+    }
+
+    private func requestSwitcherFollowUp(_ followUp: IPadDocumentSwitcherFollowUp) {
+        popoverFollowUpTask?.cancel()
+        popoverFollowUpTask = nil
+        let plan = IPadDocumentSwitcherFollowUpPolicy.planRequest(
+            followUp,
+            isCompact: horizontalSizeClass == .compact
+        )
+        pendingSwitcherFollowUp = plan.pendingFollowUp
+        if plan.shouldDismissSwitcher {
+            showsDocumentSwitcher = false
+        }
+        if let immediate = plan.immediateFollowUp {
+            performSwitcherFollowUp(immediate)
+        } else if plan.shouldSchedulePopoverFollowUp {
+            popoverFollowUpTask = Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(250))
+                guard !Task.isCancelled, !showsDocumentSwitcher else { return }
+                executePendingSwitcherFollowUp()
+            }
+        }
+    }
+
+    private func executePendingSwitcherFollowUp() {
+        guard let followUp = IPadDocumentSwitcherFollowUpPolicy.consumePending(&pendingSwitcherFollowUp) else {
+            return
+        }
+        performSwitcherFollowUp(followUp)
+    }
+
+    private func performSwitcherFollowUp(_ followUp: IPadDocumentSwitcherFollowUp) {
+        switch followUp {
+        case .quickOpen:
+            platform.requestQuickOpen()
+        case .documentInfo:
+            foundation.setInspector(.properties)
+        case .setCompanion(let doc):
+            isPDFStudyNoteActive = false
+            foundation.activateCompanion(doc)
+            activeCompanionPane = .companion
         }
     }
 

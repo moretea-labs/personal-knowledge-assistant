@@ -2211,4 +2211,47 @@ final class LeafspanIPadLifecycleTests: XCTestCase {
             )
         )
     }
+
+    func testDocumentSwitcherFollowUpPolicyDefersCompactSheetsAndConsumesOnce() {
+        let companionDoc = LeafspanDocument(
+            url: URL(fileURLWithPath: "/tmp/Companion.md"),
+            kind: .markdown,
+            modifiedAt: Date()
+        )
+
+        let compactQuickOpen = IPadDocumentSwitcherFollowUpPolicy.planRequest(.quickOpen, isCompact: true)
+        XCTAssertTrue(compactQuickOpen.shouldDismissSwitcher)
+        XCTAssertEqual(compactQuickOpen.pendingFollowUp, .quickOpen)
+        XCTAssertNil(compactQuickOpen.immediateFollowUp)
+        XCTAssertFalse(compactQuickOpen.shouldSchedulePopoverFollowUp)
+
+        let compactInfo = IPadDocumentSwitcherFollowUpPolicy.planRequest(.documentInfo, isCompact: true)
+        XCTAssertTrue(compactInfo.shouldDismissSwitcher)
+        XCTAssertEqual(compactInfo.pendingFollowUp, .documentInfo)
+        XCTAssertNil(compactInfo.immediateFollowUp)
+        XCTAssertFalse(compactInfo.shouldSchedulePopoverFollowUp)
+
+        let compactSplit = IPadDocumentSwitcherFollowUpPolicy.planRequest(.setCompanion(companionDoc), isCompact: true)
+        XCTAssertTrue(compactSplit.shouldDismissSwitcher)
+        XCTAssertEqual(compactSplit.pendingFollowUp, .setCompanion(companionDoc))
+        XCTAssertNil(compactSplit.immediateFollowUp)
+        XCTAssertFalse(compactSplit.shouldSchedulePopoverFollowUp)
+
+        let regularSplit = IPadDocumentSwitcherFollowUpPolicy.planRequest(.setCompanion(companionDoc), isCompact: false)
+        XCTAssertTrue(regularSplit.shouldDismissSwitcher)
+        XCTAssertNil(regularSplit.pendingFollowUp)
+        XCTAssertEqual(regularSplit.immediateFollowUp, .setCompanion(companionDoc))
+        XCTAssertFalse(regularSplit.shouldSchedulePopoverFollowUp)
+
+        let regularQuickOpen = IPadDocumentSwitcherFollowUpPolicy.planRequest(.quickOpen, isCompact: false)
+        XCTAssertTrue(regularQuickOpen.shouldDismissSwitcher)
+        XCTAssertEqual(regularQuickOpen.pendingFollowUp, .quickOpen)
+        XCTAssertNil(regularQuickOpen.immediateFollowUp)
+        XCTAssertTrue(regularQuickOpen.shouldSchedulePopoverFollowUp)
+
+        var pending = compactInfo.pendingFollowUp
+        XCTAssertEqual(IPadDocumentSwitcherFollowUpPolicy.consumePending(&pending), .documentInfo)
+        XCTAssertNil(pending)
+        XCTAssertNil(IPadDocumentSwitcherFollowUpPolicy.consumePending(&pending))
+    }
 }
