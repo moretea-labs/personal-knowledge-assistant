@@ -72,8 +72,6 @@ struct IPadHandwrittenNoteView: View {
     /// `replaceDrawingPayload` succeeded for that page and cleared while a page is
     /// loading, so ink is never saved to a layer looked up by a (possibly stale) index.
     @State private var loadedLayer: LeafspanInkLayerDescriptor?
-    /// Tail of the serial store-write queue; every package write waits for the previous one.
-    @State private var storeWriteTask: Task<Void, Never>?
     /// Bumped by `loadPackage` so a debounced save can tell the document was reloaded.
     @State private var packageGeneration = 0
     @State private var loadErrorMessage: String?
@@ -1745,21 +1743,14 @@ struct IPadHandwrittenNoteView: View {
         }
     }
 
-    /// Runs package writes one after another, in the order they were requested, so an
-    /// older descriptor snapshot can never land on disk after a newer one.
+    /// Runs package writes one after another per canonical bundle path across view
+    /// instances so an older snapshot can never land on disk after a newer one.
     private func enqueueStoreWrite(
         invalidating targetURL: URL,
         _ write: @escaping @MainActor () async throws -> Void
     ) {
-        let previous = storeWriteTask
-        storeWriteTask = Task { @MainActor in
-            _ = await previous?.value
-            do {
-                try await write()
-                IPadShelfThumbnailCache.shared.invalidate(url: targetURL)
-            } catch {
-                showTransientStatus(error.localizedDescription)
-            }
+        IPadInkPackageSaveCoordinator.shared.enqueueWrite(for: targetURL, write: write) { error in
+            showTransientStatus(error.localizedDescription)
         }
     }
 
@@ -2061,6 +2052,8 @@ struct IPadHandwrittenNoteView: View {
 
         let packageStore = store
         do {
+            await IPadInkPackageSaveCoordinator.shared.waitForPendingWrites(at: url)
+            guard !Task.isCancelled else { return }
             if let existing = try await packageStore.loadDocument(), !existing.pages.isEmpty {
                 descriptor = existing
                 if let report = try? await packageStore.verifyPackageIntegrity(),
@@ -2116,9 +2109,9 @@ struct IPadHandwrittenNoteView: View {
             inkState.replaceDrawingPayload(Data())
             return
         }
-        // Let queued writes (e.g. the ink of the page just left, or a duplicated
-        // page's copy) land before reading the payload back.
-        _ = await storeWriteTask?.value
+        // Let queued writes (e.g. the ink of the page just left, a duplicated
+        // page's copy, or a just-closed view's flush) land before reading back.
+        await IPadInkPackageSaveCoordinator.shared.waitForPendingWrites(at: url)
         let payload = (try? await store.loadPayload(for: layer)) ?? Data()
         guard !Task.isCancelled,
               layerForPage(at: currentPageIndex)?.pageID == layer.pageID else { return }

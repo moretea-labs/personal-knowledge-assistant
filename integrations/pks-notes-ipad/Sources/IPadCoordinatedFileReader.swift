@@ -322,6 +322,62 @@ final class IPadMarkdownSaveCoordinator {
     }
 }
 
+/// Serializes `.leafnote` package writes per canonical bundle path across view
+/// instances so closing, swapping panes, or quickly reopening a handwritten
+/// note never races an in-flight payload or descriptor save.
+@MainActor
+final class IPadInkPackageSaveCoordinator {
+    static let shared = IPadInkPackageSaveCoordinator()
+
+    private struct Entry {
+        let id: UUID
+        let task: Task<Void, Never>
+    }
+
+    private var inFlightByPath: [String: Entry] = [:]
+
+    private static func key(for url: URL) -> String {
+        url.standardizedFileURL.resolvingSymlinksInPath().path
+    }
+
+    @discardableResult
+    func enqueueWrite(
+        for url: URL,
+        write: @escaping @MainActor () async throws -> Void,
+        onError: (@MainActor (Error) -> Void)? = nil
+    ) -> Task<Void, Never> {
+        let targetURL = url.standardizedFileURL
+        let pathKey = Self.key(for: targetURL)
+        let previous = inFlightByPath[pathKey]?.task
+        let entryID = UUID()
+        let task = Task { @MainActor [weak self] in
+            if let previous {
+                await previous.value
+            }
+            defer {
+                if self?.inFlightByPath[pathKey]?.id == entryID {
+                    self?.inFlightByPath.removeValue(forKey: pathKey)
+                }
+            }
+            do {
+                try await write()
+                IPadShelfThumbnailCache.shared.invalidate(url: targetURL)
+            } catch {
+                onError?(error)
+            }
+        }
+        inFlightByPath[pathKey] = Entry(id: entryID, task: task)
+        return task
+    }
+
+    func waitForPendingWrites(at url: URL) async {
+        let pathKey = Self.key(for: url)
+        while let current = inFlightByPath[pathKey] {
+            await current.task.value
+        }
+    }
+}
+
 
 /// Compact cloud/File Provider status indicator for iPadOS/iOS documents.
 /// Uses `LeafspanCloudFileInspector` and live `LeafspanDocumentFilePresenter`

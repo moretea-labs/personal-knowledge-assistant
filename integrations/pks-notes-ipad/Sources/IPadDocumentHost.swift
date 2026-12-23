@@ -77,6 +77,7 @@ struct IPadDocumentHost: View {
                         isActive: foundation.interaction.focusedPane == .primary,
                         onActivate: { foundation.focusPane(.primary) }
                     )
+                    .id(document.id)
                     .contentShape(Rectangle())
                     .simultaneousGesture(TapGesture().onEnded {
                         foundation.focusPane(.primary)

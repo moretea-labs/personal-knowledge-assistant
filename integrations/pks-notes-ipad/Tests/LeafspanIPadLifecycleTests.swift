@@ -1395,4 +1395,40 @@ final class LeafspanIPadLifecycleTests: XCTestCase {
         XCTAssertEqual(try String(contentsOf: noteURL, encoding: .utf8), "# External Update\n\nFrom another device")
         XCTAssertEqual(try String(contentsOf: conflictURL, encoding: .utf8), "# Local Unsaved Edit")
     }
+
+    func testInkPackageSaveCoordinatorSerializesWritesAndBlocksReopenReads() async throws {
+        let bundleURL = tempWorkspace.appendingPathComponent("SwapRace.leafnote", isDirectory: true)
+        let store = LeafspanInkPackageStore(rootURL: bundleURL)
+        let pageID = LeafspanInkPageID(rawValue: "page-1")
+        let layer = LeafspanInkLayerDescriptor(id: LeafspanInkLayerID(rawValue: "layer-page-1"), pageID: pageID)
+        let doc = LeafspanInkDocumentDescriptor(
+            pages: [
+                LeafspanInkPageDescriptor(
+                    id: pageID,
+                    coordinateSpace: LeafspanInkCoordinateSpace(
+                        canvasSize: LeafspanInkCanvasSize(width: 1024, height: 1366)
+                    )
+                )
+            ],
+            layers: [layer]
+        )
+        try await store.saveDocument(doc)
+        try await store.savePayload(Data("stroke-v1".utf8), for: layer)
+
+        // Simulate outgoing view `onDisappear` flushing stroke-v2 slowly while a
+        // freshly mounted view (reopen or Swap Panes) waits before reading back.
+        IPadInkPackageSaveCoordinator.shared.enqueueWrite(for: bundleURL) {
+            try await Task.sleep(for: .milliseconds(60))
+            try await store.savePayload(Data("stroke-v2".utf8), for: layer)
+            try await store.saveDocument(doc)
+        }
+        IPadInkPackageSaveCoordinator.shared.enqueueWrite(for: bundleURL) {
+            try await store.savePayload(Data("stroke-v3".utf8), for: layer)
+        }
+
+        await IPadInkPackageSaveCoordinator.shared.waitForPendingWrites(at: bundleURL)
+        let loadedData = try await store.loadPayload(for: layer)
+        let reloaded = try XCTUnwrap(loadedData)
+        XCTAssertEqual(String(data: reloaded, encoding: .utf8), "stroke-v3")
+    }
 }
