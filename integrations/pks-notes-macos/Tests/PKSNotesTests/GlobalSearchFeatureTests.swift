@@ -1071,6 +1071,37 @@ final class GlobalSearchPaletteShortcutTests: XCTestCase {
         XCTAssertEqual(pinyinMerged.map(\.title), ["WeixinHelper", "微信", "archive.md"])
     }
 
+    func testApplicationOnlyBatchesPrecomputePinyinRankingConsistently() {
+        let weChat = GlobalSearchItem.application(
+            URL(fileURLWithPath: "/Applications/WeChat.app"), title: "微信"
+        )
+        let helper = GlobalSearchItem.application(
+            URL(fileURLWithPath: "/Applications/WeixinHelper.app"), title: "WeixinHelper"
+        )
+        let unrelated = GlobalSearchItem.application(
+            URL(fileURLWithPath: "/Applications/Calendar.app"), title: "Calendar"
+        )
+
+        let merged = GlobalSearchRanker.merge(
+            apps: [unrelated, weChat, helper], documents: [], spotlight: [], query: "weixin"
+        )
+        XCTAssertEqual(merged.map(\.title), ["WeixinHelper", "微信", "Calendar"])
+        XCTAssertEqual(merged.map { $0.searchRanking?.mergeWeight }, [2, 9, 13])
+
+        let spotlightRanked = GlobalSpotlightLookup.rank(
+            [unrelated, weChat, helper], for: "weixin", limit: 3
+        )
+        XCTAssertEqual(spotlightRanked.map(\.title), ["微信", "Calendar", "WeixinHelper"])
+        XCTAssertEqual(spotlightRanked.map { $0.searchRanking?.mergeWeight }, [9, 13, 2])
+        XCTAssertTrue(spotlightRanked.allSatisfy { $0.searchRanking?.query == "weixin" })
+
+        let reMerged = GlobalSearchRanker.merge(
+            apps: spotlightRanked, documents: [], spotlight: [], query: "weixin"
+        )
+        XCTAssertEqual(reMerged.map(\.title), ["WeixinHelper", "微信", "Calendar"])
+        XCTAssertEqual(reMerged.map { $0.searchRanking?.mergeWeight }, [2, 9, 13])
+    }
+
     func testPathMatchRankIgnoresUsersAndHomePrefix() {
         let url = URL(fileURLWithPath: "/Users/greyson/Documents/Quarterly/Note.md")
         XCTAssertEqual(GlobalSearchRanker.pathMatchRank(url: url, for: "users"), 3)
