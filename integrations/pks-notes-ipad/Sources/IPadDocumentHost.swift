@@ -286,9 +286,7 @@ struct IPadDocumentHost: View {
                 if horizontalSizeClass != .compact && foundation.isSplit && !(document?.kind == .pdf && isPDFStudyNoteActive) {
                     if let currentDoc = document, let compDoc = companionDocument {
                         Button {
-                            isPDFStudyNoteActive = false
-                            workspace.selectedDocument = compDoc
-                            foundation.activateCompanion(currentDoc)
+                            swapPrimaryAndCompanion(current: currentDoc, companion: compDoc)
                         } label: {
                             Image(systemName: "arrow.left.arrow.right")
                                 .font(.system(size: 13.5, weight: .semibold))
@@ -415,9 +413,7 @@ struct IPadDocumentHost: View {
                                    !(document.kind == .pdf && isPDFStudyNoteActive),
                                    let compDoc = companionDocument {
                                     Button {
-                                        isPDFStudyNoteActive = false
-                                        workspace.selectedDocument = compDoc
-                                        foundation.activateCompanion(document)
+                                        swapPrimaryAndCompanion(current: document, companion: compDoc)
                                     } label: {
                                         Label(String(localized: "Swap Panes"), systemImage: "arrow.left.arrow.right")
                                     }
@@ -719,7 +715,7 @@ struct IPadDocumentHost: View {
             Button {
                 let others = workspace.openTabs.filter { $0.id != tab.id }
                 withAnimation(.spring(response: 0.22, dampingFraction: 0.86)) {
-                    if let compID = foundation.interaction.companionDocumentID, compID != tab.id {
+                    if foundation.interaction.companionDocumentID != nil {
                         foundation.activateCompanion(nil)
                     }
                     workspace.selectedDocument = tab
@@ -743,6 +739,21 @@ struct IPadDocumentHost: View {
         } label: {
             Label(String(localized: "Close All Tabs"), systemImage: "xmark.square")
         }
+    }
+
+    private func swapPrimaryAndCompanion(
+        current: LeafspanDocument,
+        companion: LeafspanDocument
+    ) {
+        isPDFStudyNoteActive = false
+        if foundation.interaction.primaryDocumentID == current.id
+            && foundation.interaction.companionDocumentID == companion.id {
+            foundation.swapPrimaryAndCompanion()
+        } else {
+            foundation.activatePrimary(companion)
+            foundation.activateCompanion(current)
+        }
+        workspace.selectedDocument = companion
     }
 
     private func switchAdjacentOpenTab(step: Int) {

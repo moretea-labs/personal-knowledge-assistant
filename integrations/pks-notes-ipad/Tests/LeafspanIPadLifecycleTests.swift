@@ -812,4 +812,81 @@ final class LeafspanIPadLifecycleTests: XCTestCase {
         XCTAssertEqual(foundation.interaction.primaryDocumentID, handwritten.id)
         XCTAssertEqual(foundation.interaction.companionDocumentID, linkedNote.id)
     }
+
+    func testFoundationSplitSwapAndPrimaryCompanionConflictInvariants() async throws {
+        let docAURL = tempWorkspace.appendingPathComponent("Alpha.md")
+        let docBURL = tempWorkspace.appendingPathComponent("Beta.md")
+        let docCURL = tempWorkspace.appendingPathComponent("Gamma.md")
+        try "# Alpha".write(to: docAURL, atomically: true, encoding: .utf8)
+        try "# Beta".write(to: docBURL, atomically: true, encoding: .utf8)
+        try "# Gamma".write(to: docCURL, atomically: true, encoding: .utf8)
+
+        let docA = LeafspanDocument(url: docAURL, kind: .markdown)
+        let docB = LeafspanDocument(url: docBURL, kind: .markdown)
+        let docC = LeafspanDocument(url: docCURL, kind: .markdown)
+
+        let foundation = IPadWorkspaceFoundationState()
+        foundation.bindWorkspace(root: tempWorkspace, documents: [docA, docB, docC])
+        foundation.activatePrimary(docA)
+        foundation.activateCompanion(docB)
+        XCTAssertTrue(foundation.isSplit)
+        XCTAssertEqual(foundation.interaction.primaryDocumentID, docA.id)
+        XCTAssertEqual(foundation.interaction.companionDocumentID, docB.id)
+
+        // Swapping panes preserves split and atomically flips primary <-> companion.
+        foundation.swapPrimaryAndCompanion()
+        XCTAssertTrue(foundation.isSplit)
+        XCTAssertEqual(foundation.interaction.primaryDocumentID, docB.id)
+        XCTAssertEqual(foundation.interaction.companionDocumentID, docA.id)
+        XCTAssertEqual(foundation.interaction.focusedPane, .primary)
+
+        // Swapping back restores A as primary and B as companion.
+        foundation.swapPrimaryAndCompanion()
+        XCTAssertTrue(foundation.isSplit)
+        XCTAssertEqual(foundation.interaction.primaryDocumentID, docA.id)
+        XCTAssertEqual(foundation.interaction.companionDocumentID, docB.id)
+
+        // Selecting the active companion document as primary clears the companion split
+        // so switching to a third document later does not resurrect the old companion.
+        foundation.activatePrimary(docB)
+        XCTAssertFalse(foundation.isSplit)
+        XCTAssertEqual(foundation.interaction.primaryDocumentID, docB.id)
+        XCTAssertNil(foundation.interaction.companionDocumentID)
+        XCTAssertEqual(foundation.interaction.layout, .browse)
+
+        foundation.activatePrimary(docC)
+        XCTAssertFalse(foundation.isSplit)
+        XCTAssertNil(foundation.interaction.companionDocumentID)
+
+        // Clearing primary (e.g. closing last tab / returning to Library) clears companion too.
+        foundation.activateCompanion(docB)
+        XCTAssertTrue(foundation.isSplit)
+        foundation.activatePrimary(nil)
+        XCTAssertFalse(foundation.isSplit)
+        XCTAssertNil(foundation.interaction.primaryDocumentID)
+        XCTAssertNil(foundation.interaction.companionDocumentID)
+
+        // Deleting the primary file while split is active clears the orphaned companion.
+        foundation.activatePrimary(docA)
+        foundation.activateCompanion(docB)
+        XCTAssertTrue(foundation.isSplit)
+        foundation.migrateDocumentLocation(from: docAURL, to: nil)
+        XCTAssertFalse(foundation.isSplit)
+        XCTAssertNil(foundation.interaction.primaryDocumentID)
+        XCTAssertNil(foundation.interaction.companionDocumentID)
+
+        // Wait past the 250ms debounce so persistence writes, then verify restore drops
+        // any orphan companion when primary disappears on disk before reopen.
+        foundation.activatePrimary(docA)
+        foundation.activateCompanion(docB)
+        try? await Task.sleep(for: .milliseconds(350))
+
+        let rehydrated = IPadWorkspaceFoundationState()
+        let restoredPrimary = rehydrated.bindWorkspace(root: tempWorkspace, documents: [docB, docC])
+        XCTAssertNil(restoredPrimary)
+        XCTAssertFalse(rehydrated.isSplit)
+        XCTAssertNil(rehydrated.interaction.primaryDocumentID)
+        XCTAssertNil(rehydrated.interaction.companionDocumentID)
+        XCTAssertEqual(rehydrated.interaction.layout, .browse)
+    }
 }

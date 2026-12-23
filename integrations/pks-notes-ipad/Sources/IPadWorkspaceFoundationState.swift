@@ -79,8 +79,11 @@ final class IPadWorkspaceFoundationState: ObservableObject {
 
     func activatePrimary(_ document: LeafspanDocument?) {
         let targetID = document?.id
+        let conflictsWithCompanion = interaction.companionDocumentID != nil
+            && (targetID == nil || targetID == interaction.companionDocumentID)
         if interaction.primaryDocumentID == targetID,
            interaction.focusedPane == .primary,
+           !conflictsWithCompanion,
            (targetID == nil || sessions[targetID!] != nil) {
             return
         }
@@ -88,10 +91,26 @@ final class IPadWorkspaceFoundationState: ObservableObject {
             interaction.closeInspector()
         }
         interaction.primaryDocumentID = targetID
+        if conflictsWithCompanion {
+            clearCompanionSplitState()
+        }
         interaction.focusedPane = .primary
         if let document {
             ensureSession(for: document)
         }
+        schedulePersistWorkspaceContext()
+    }
+
+    func swapPrimaryAndCompanion() {
+        guard let currentPrimary = interaction.primaryDocumentID,
+              let currentCompanion = interaction.companionDocumentID,
+              currentPrimary != currentCompanion else { return }
+        interaction.closeInspector()
+        interaction.primaryDocumentID = currentCompanion
+        interaction.companionDocumentID = currentPrimary
+        interaction.layout = .split
+        interaction.focusedPane = .primary
+        interaction.navigation = .hidden
         schedulePersistWorkspaceContext()
     }
 
@@ -232,14 +251,25 @@ final class IPadWorkspaceFoundationState: ObservableObject {
         }
         if let companionID = interaction.companionDocumentID {
             let nextCompanion = mappedID(companionID)
-            interaction.companionDocumentID = nextCompanion
-            if nextCompanion == nil && interaction.layout == .split {
+            let validCompanion = (interaction.primaryDocumentID != nil
+                && nextCompanion != interaction.primaryDocumentID) ? nextCompanion : nil
+            interaction.companionDocumentID = validCompanion
+            if validCompanion == nil && interaction.layout == .split {
                 interaction.layout = .browse
                 interaction.navigation = .shown
                 interaction.focusedPane = .primary
             }
         }
         schedulePersistWorkspaceContext()
+    }
+
+    private func clearCompanionSplitState() {
+        interaction.companionDocumentID = nil
+        if interaction.layout == .split {
+            interaction.layout = .browse
+            interaction.navigation = .shown
+        }
+        interaction.focusedPane = .primary
     }
 
     private func ensureSession(for document: LeafspanDocument) {
@@ -281,7 +311,8 @@ final class IPadWorkspaceFoundationState: ObservableObject {
         }
 
         let primary = persisted.primaryLocator.flatMap(document(locator:))
-        let companion = persisted.companionLocator.flatMap(document(locator:))
+        let rawCompanion = persisted.companionLocator.flatMap(document(locator:))
+        let companion = (primary != nil && rawCompanion?.id != primary?.id) ? rawCompanion : nil
 
         interaction.primaryDocumentID = primary?.id
         interaction.companionDocumentID = companion?.id
@@ -314,13 +345,10 @@ final class IPadWorkspaceFoundationState: ObservableObject {
             interaction.primaryDocumentID = nil
         }
         if let companionID = interaction.companionDocumentID,
-           !availableIDs.contains(companionID) {
-            interaction.companionDocumentID = nil
-            if interaction.layout == .split {
-                interaction.layout = .browse
-                interaction.navigation = .shown
-                interaction.focusedPane = .primary
-            }
+           !availableIDs.contains(companionID)
+            || interaction.primaryDocumentID == nil
+            || companionID == interaction.primaryDocumentID {
+            clearCompanionSplitState()
         }
 
         if previous != sessions {

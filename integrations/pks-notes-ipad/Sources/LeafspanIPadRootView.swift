@@ -775,6 +775,9 @@ private struct IPadKeyboardShortcutBridge: ViewModifier {
             .onChange(of: platform.closeActiveTabTrigger) { _, _ in
                 if let current = workspace.selectedDocument {
                     withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
+                        if foundation.interaction.companionDocumentID == current.id {
+                            foundation.activateCompanion(nil)
+                        }
                         workspace.closeTab(current)
                     }
                 }
