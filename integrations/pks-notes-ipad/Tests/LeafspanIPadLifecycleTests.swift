@@ -365,8 +365,59 @@ final class LeafspanIPadLifecycleTests: XCTestCase {
         let launchScreen = try XCTUnwrap(info["UILaunchScreen"] as? [String: Any])
         XCTAssertEqual(launchScreen["UIColorName"] as? String, "LaunchBackground")
 
-        let privacyURL = bundle.url(forResource: "PrivacyInfo", withExtension: "xcprivacy")
-        XCTAssertNotNil(privacyURL, "PrivacyInfo.xcprivacy must be bundled in Leafspan.app")
+        let privacyURL = try XCTUnwrap(
+            bundle.url(forResource: "PrivacyInfo", withExtension: "xcprivacy"),
+            "PrivacyInfo.xcprivacy must be bundled in Leafspan.app"
+        )
+        try assertValidPrivacyManifest(at: privacyURL, label: "Leafspan.app")
+
+        if let plugInsURL = bundle.builtInPlugInsURL {
+            let widgetURL = plugInsURL.appendingPathComponent("LeafspanWidget.appex")
+            if FileManager.default.fileExists(atPath: widgetURL.path) {
+                let widgetPrivacyURL = widgetURL.appendingPathComponent("PrivacyInfo.xcprivacy")
+                XCTAssertTrue(
+                    FileManager.default.fileExists(atPath: widgetPrivacyURL.path),
+                    "PrivacyInfo.xcprivacy must be bundled in LeafspanWidget.appex"
+                )
+                try assertValidPrivacyManifest(at: widgetPrivacyURL, label: "LeafspanWidget.appex")
+            }
+        }
+    }
+
+    private func assertValidPrivacyManifest(at url: URL, label: String) throws {
+        let data = try Data(contentsOf: url)
+        let plist = try XCTUnwrap(
+            try PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
+            "\(label) PrivacyInfo.xcprivacy must be a dictionary"
+        )
+        XCTAssertEqual(plist["NSPrivacyTracking"] as? Bool, false, "\(label) must not enable tracking")
+        let collected = try XCTUnwrap(plist["NSPrivacyCollectedDataTypes"] as? [[String: Any]])
+        XCTAssertTrue(collected.isEmpty, "\(label) must not declare collected data types")
+
+        let apiTypes = try XCTUnwrap(plist["NSPrivacyAccessedAPITypes"] as? [[String: Any]])
+        var reasonsByCategory: [String: Set<String>] = [:]
+        for entry in apiTypes {
+            if let category = entry["NSPrivacyAccessedAPIType"] as? String,
+               let reasons = entry["NSPrivacyAccessedAPITypeReasons"] as? [String] {
+                reasonsByCategory[category, default: []].formUnion(reasons)
+            }
+        }
+
+        let expected: [String: [String]] = [
+            "NSPrivacyAccessedAPICategoryUserDefaults": ["CA92.1"],
+            "NSPrivacyAccessedAPICategoryFileTimestamp": ["C617.1", "3B52.1"],
+            "NSPrivacyAccessedAPICategorySystemBootTime": ["35F9.1"],
+            "NSPrivacyAccessedAPICategoryDiskSpace": ["E174.1"]
+        ]
+        for (category, requiredReasons) in expected {
+            let actualReasons = reasonsByCategory[category] ?? []
+            for reason in requiredReasons {
+                XCTAssertTrue(
+                    actualReasons.contains(reason),
+                    "\(label) PrivacyInfo.xcprivacy missing \(category) reason \(reason)"
+                )
+            }
+        }
     }
 
     func testLiveMarkdownStylerFocusAwareCollapseAndExpandedKeywords() throws {
