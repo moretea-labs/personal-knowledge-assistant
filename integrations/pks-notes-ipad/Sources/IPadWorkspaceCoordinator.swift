@@ -762,6 +762,7 @@ final class IPadWorkspaceCoordinator: ObservableObject {
             pathExtension: nil
         )
         do {
+            IPadWorkspaceSaveLifecycle.clearDeletionFences(at: candidate)
             try FileManager.default.createDirectory(at: candidate, withIntermediateDirectories: true)
             let created = LeafspanDocument(url: candidate, kind: .folder, modifiedAt: Date())
             applyLocalInsert(created)
@@ -786,6 +787,7 @@ final class IPadWorkspaceCoordinator: ObservableObject {
         )
         let content = initialContent ?? "# \(safeBase)\n\n"
         do {
+            IPadWorkspaceSaveLifecycle.clearDeletionFences(at: candidate)
             try LeafspanCoordinatedFileIO.coordinatedWrite(Data(content.utf8), to: candidate)
             let created = LeafspanDocument(url: candidate, kind: .markdown, modifiedAt: Date())
             applyLocalInsert(created, selectOnDeepRefresh: selectImmediately)
@@ -807,6 +809,7 @@ final class IPadWorkspaceCoordinator: ObservableObject {
         guard !trimmedBody.isEmpty, let targetRoot = customDir ?? creationDirectory() else { return nil }
 
         do {
+            IPadWorkspaceSaveLifecycle.clearDeletionFences(at: targetRoot)
             let result = try IPadShortNoteService.createQuickCaptureDocument(
                 body: trimmedBody, title: title, tags: tags,
                 targetDirectory: targetRoot, workspaceRoot: root, source: source
@@ -845,6 +848,7 @@ final class IPadWorkspaceCoordinator: ObservableObject {
             copySuffix: "Copy"
         )
         do {
+            IPadWorkspaceSaveLifecycle.clearDeletionFences(at: destination)
             try FileManager.default.copyItem(at: document.url, to: destination)
             let duplicated = LeafspanDocument(url: destination, kind: document.kind, modifiedAt: Date())
             applyLocalInsert(duplicated)
@@ -872,7 +876,7 @@ final class IPadWorkspaceCoordinator: ObservableObject {
     }
 
     private func commitRelocation(of document: LeafspanDocument, to destination: URL) throws {
-        try FileManager.default.moveItem(at: document.url, to: destination)
+        try IPadWorkspaceSaveLifecycle.performRelocation(from: document.url, to: destination)
         _ = applyRelocationState(of: document, to: destination)
     }
 
@@ -897,6 +901,7 @@ final class IPadWorkspaceCoordinator: ObservableObject {
     func promoteShortNote(_ document: LeafspanDocument, selectImmediately: Bool = true) async -> LeafspanDocument? {
         guard let currentRoot = root else { return nil }
         do {
+            await IPadWorkspaceSaveLifecycle.waitForPendingSaves(at: document.url)
             let newURL = try await IPadShortNoteService.promoteToLongNoteAsync(at: document.url, workspaceRoot: currentRoot)
             guard root == currentRoot else { return nil }
             let promoted = applyRelocationState(of: document, to: newURL, selectImmediately: selectImmediately)
@@ -913,7 +918,7 @@ final class IPadWorkspaceCoordinator: ObservableObject {
         do {
             let wasSelected = selectedDocument?.id == document.id
             let selectedDescendant = LeafspanWorkspacePathUtilities.isDescendant(selectedDocument?.url, ofFolder: document.url)
-            try FileManager.default.removeItem(at: document.url)
+            try IPadWorkspaceSaveLifecycle.performDeletion(at: document.url)
             reconcileDocumentLocationChange(from: document.url, to: nil)
             if wasSelected || selectedDescendant {
                 selectedDocument = nil
@@ -926,9 +931,8 @@ final class IPadWorkspaceCoordinator: ObservableObject {
         }
     }
 
-
-
     func registerCreatedDocument(at url: URL, kind: LeafspanDocumentKind, selectImmediately: Bool = true) {
+        IPadWorkspaceSaveLifecycle.clearDeletionFences(at: url)
         let created = LeafspanDocument(url: url, kind: kind, modifiedAt: Date())
         applyLocalInsert(created, selectOnDeepRefresh: selectImmediately)
         if selectImmediately {
@@ -942,11 +946,10 @@ final class IPadWorkspaceCoordinator: ObservableObject {
         let newStd = newURL?.standardizedFileURL
         let newPath = newStd?.path
 
-        IPadShelfThumbnailCache.shared.invalidate(url: oldStd)
-        LeafspanWorkspaceSearchCache.shared.invalidate(path: oldPath)
+        IPadWorkspaceSaveLifecycle.invalidateAllCachesSubtree(at: oldStd)
         if let newStd {
-            IPadShelfThumbnailCache.shared.invalidate(url: newStd)
-            LeafspanWorkspaceSearchCache.shared.invalidate(path: newStd.path)
+            IPadWorkspaceSaveLifecycle.clearDeletionFences(at: newStd)
+            IPadWorkspaceSaveLifecycle.invalidateAllCachesSubtree(at: newStd)
         }
 
         // 1. Update openTabs (including descendants of renamed/moved/deleted folders)
@@ -996,30 +999,7 @@ final class IPadWorkspaceCoordinator: ObservableObject {
         }
 
         // 4. Migrate or prune PDF study-note preferences (both when PDF moves and when note moves)
-        let studyPrefix = "leafspan.ipad.study-note."
-        let defaults = UserDefaults.standard
-        for (key, rawVal) in defaults.dictionaryRepresentation() where key.hasPrefix(studyPrefix) {
-            let pdfPath = String(key.dropFirst(studyPrefix.count))
-            let notePath = rawVal as? String
-
-            let nextPDFPath = LeafspanWorkspacePathUtilities.rebasedPath(pdfPath, oldRootPath: oldPath, newRootPath: newPath)
-            let nextNotePath = notePath.flatMap {
-                LeafspanWorkspacePathUtilities.rebasedPath($0, oldRootPath: oldPath, newRootPath: newPath)
-            }
-
-            if nextPDFPath != pdfPath {
-                defaults.removeObject(forKey: key)
-                if let nextPDFPath, let nextNotePath {
-                    defaults.set(nextNotePath, forKey: studyPrefix + nextPDFPath)
-                }
-            } else if nextNotePath != notePath {
-                if let nextNotePath {
-                    defaults.set(nextNotePath, forKey: key)
-                } else {
-                    defaults.removeObject(forKey: key)
-                }
-            }
-        }
+        IPadWorkspaceSaveLifecycle.migrateStudyNotePreferences(fromPath: oldPath, toPath: newPath)
 
         // 5. Notify foundation state (sessions, primary/companion bindings)
         onDocumentLocationChanged?(oldStd, newStd)
@@ -1129,7 +1109,8 @@ final class IPadWorkspaceCoordinator: ObservableObject {
         let displayTitle = (trimmed.isEmpty || trimmed == "." || trimmed == "..") ? safeBase : trimmed
         let content = "# \(displayTitle)\n\n- \(String(localized: "Topic 1"))\n- \(String(localized: "Topic 2"))\n"
         do {
-            try content.write(to: candidate, atomically: true, encoding: .utf8)
+            IPadWorkspaceSaveLifecycle.clearDeletionFences(at: candidate)
+            try LeafspanCoordinatedFileIO.coordinatedWrite(Data(content.utf8), to: candidate)
             let created = LeafspanDocument(url: candidate, kind: .markdown, modifiedAt: Date())
             applyLocalInsert(created)
             selectedDocument = created
@@ -1164,6 +1145,7 @@ final class IPadWorkspaceCoordinator: ObservableObject {
         }
 
         do {
+            IPadWorkspaceSaveLifecycle.clearDeletionFences(at: destination)
             try FileManager.default.copyItem(at: sourceURL, to: destination)
             let imported = LeafspanDocument(url: destination, kind: kind, modifiedAt: Date())
             applyLocalInsert(imported)
@@ -1224,6 +1206,7 @@ final class IPadWorkspaceCoordinator: ObservableObject {
             connectors: starter.connectors
         )
         do {
+            IPadWorkspaceSaveLifecycle.clearDeletionFences(at: candidate)
             let packageStore = LeafspanInkPackageStore(rootURL: candidate)
             try await packageStore.saveDocument(descriptor)
             try await packageStore.savePayload(Data(), for: initialLayer)
@@ -1251,6 +1234,7 @@ final class IPadWorkspaceCoordinator: ObservableObject {
             ? title!.trimmingCharacters(in: .whitespacesAndNewlines)
             : template.name
         do {
+            IPadWorkspaceSaveLifecycle.clearDeletionFences(at: dir)
             let createdURL = try LeafspanTemplateKit.createNote(
                 from: template,
                 in: dir,
@@ -1283,6 +1267,7 @@ final class IPadWorkspaceCoordinator: ObservableObject {
         guard let dir = customDir ?? creationDirectory() else { return nil }
         let language = LeafspanStarterGuideKit.Language.fromPreferredLanguages()
         do {
+            IPadWorkspaceSaveLifecycle.clearDeletionFences(at: dir)
             let result = try await LeafspanStarterGuideKit.createStarterGuide(
                 in: dir,
                 language: language

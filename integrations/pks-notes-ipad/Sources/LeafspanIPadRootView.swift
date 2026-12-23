@@ -51,6 +51,15 @@ struct LeafspanIPadRootView: View {
             case .rename: String(localized: "Save")
             }
         }
+
+        func canConfirm(_ raw: String) -> Bool {
+            switch self {
+            case .rename(let doc):
+                return IPadRootPromptValidation.canConfirmRename(raw, document: doc)
+            case .newNote, .newFolder, .newMindMap:
+                return true
+            }
+        }
     }
 
     @State private var activeTextPrompt: RootTextPrompt?
@@ -422,6 +431,7 @@ struct LeafspanIPadRootView: View {
                 placeholder: prompt.fieldPlaceholder,
                 confirmTitle: prompt.confirmTitle,
                 initialValue: textPromptInput,
+                validateInput: { prompt.canConfirm($0) },
                 onConfirm: { value in
                     textPromptInput = ""
                     activeTextPrompt = nil
@@ -452,7 +462,7 @@ struct LeafspanIPadRootView: View {
                 }
             )
             .environmentObject(appearance)
-            .presentationDetents([.medium])
+            .presentationDetents([.medium, .large])
         }
         .sheet(isPresented: $isCreatingHandwritten) {
             IPadNewHandwrittenSheet(
@@ -480,7 +490,7 @@ struct LeafspanIPadRootView: View {
                 }
             )
             .environmentObject(appearance)
-            .presentationDetents([.medium])
+            .presentationDetents([.medium, .large])
         }
         .confirmationDialog(
             String(localized: "Delete Document?"),
@@ -536,27 +546,45 @@ struct LeafspanIPadRootView: View {
     }
 }
 
+enum IPadRootPromptValidation {
+    static func canConfirmRename(_ raw: String, document: LeafspanDocument) -> Bool {
+        LeafspanWorkspacePathUtilities.sanitizedRenameFilename(
+            raw,
+            originalFilename: document.url.lastPathComponent,
+            isFolder: document.kind == .folder
+        ) != nil
+    }
+}
+
 private struct IPadTextPromptSheet: View {
     let title: String
     let placeholder: String
     let confirmTitle: String
+    let validateInput: (String) -> Bool
     let onConfirm: (String) -> Void
     let onCancel: () -> Void
 
     @EnvironmentObject private var appearance: IPadAppearanceStore
     @State private var text: String
+    @FocusState private var isFieldFocused: Bool
+
+    private var canSubmit: Bool {
+        validateInput(text)
+    }
 
     init(
         title: String,
         placeholder: String,
         confirmTitle: String,
         initialValue: String,
+        validateInput: @escaping (String) -> Bool = { _ in true },
         onConfirm: @escaping (String) -> Void,
         onCancel: @escaping () -> Void
     ) {
         self.title = title
         self.placeholder = placeholder
         self.confirmTitle = confirmTitle
+        self.validateInput = validateInput
         self.onConfirm = onConfirm
         self.onCancel = onCancel
         _text = State(initialValue: initialValue)
@@ -567,15 +595,23 @@ private struct IPadTextPromptSheet: View {
             Form {
                 Section {
                     TextField(placeholder, text: $text)
+                        .focused($isFieldFocused)
                         .accessibilityIdentifier("leafspan.prompt.textField")
                         .submitLabel(.done)
-                        .onSubmit { onConfirm(text) }
+                        .onSubmit {
+                            if canSubmit {
+                                onConfirm(text)
+                            }
+                        }
                 }
             }
             .scrollContentBackground(.hidden)
             .background(appearance.theme.canvas)
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
+            .onAppear {
+                isFieldFocused = true
+            }
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button(String(localized: "Cancel")) { onCancel() }
@@ -583,6 +619,7 @@ private struct IPadTextPromptSheet: View {
                 ToolbarItem(placement: .confirmationAction) {
                     Button(confirmTitle) { onConfirm(text) }
                         .fontWeight(.semibold)
+                        .disabled(!canSubmit)
                         .accessibilityIdentifier("leafspan.prompt.confirm")
                 }
             }
@@ -687,6 +724,7 @@ private struct IPadNewHandwrittenSheet: View {
 
     @EnvironmentObject private var appearance: IPadAppearanceStore
     @State private var title: String
+    @FocusState private var isTitleFocused: Bool
     @State private var canvasMode: LeafspanInkCanvasMode = .paged
     @State private var paperPreset: LeafspanInkPaperPreset = .a4
     @State private var orientation: LeafspanInkPageOrientation = .portrait
@@ -708,6 +746,7 @@ private struct IPadNewHandwrittenSheet: View {
             Form {
                 Section {
                     TextField(String(localized: "Handwritten Note Title"), text: $title)
+                        .focused($isTitleFocused)
                         .accessibilityIdentifier("leafspan.prompt.textField")
                         .submitLabel(.done)
                         .onSubmit {
@@ -731,7 +770,7 @@ private struct IPadNewHandwrittenSheet: View {
                             Text(tpl.localizedTitle).tag(tpl)
                         }
                     }
-                    .pickerStyle(.segmented)
+                    .pickerStyle(.menu)
                 }
 
                 if canvasMode == .paged {
@@ -754,6 +793,9 @@ private struct IPadNewHandwrittenSheet: View {
             }
             .navigationTitle(String(localized: "New Handwritten Note"))
             .navigationBarTitleDisplayMode(.inline)
+            .onAppear {
+                isTitleFocused = true
+            }
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button(String(localized: "Cancel"), action: onCancel)

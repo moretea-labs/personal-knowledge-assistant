@@ -1737,8 +1737,7 @@ struct IPadHandwrittenNoteView: View {
     }
 
     private func persistDescriptor(_ updated: LeafspanInkDocumentDescriptor) {
-        let targetStore = store
-        enqueueStoreWrite(invalidating: url) {
+        enqueueStoreWrite(invalidating: url) { targetStore in
             try await targetStore.saveDocument(updated)
         }
     }
@@ -1747,9 +1746,11 @@ struct IPadHandwrittenNoteView: View {
     /// instances so an older snapshot can never land on disk after a newer one.
     private func enqueueStoreWrite(
         invalidating targetURL: URL,
-        _ write: @escaping @MainActor () async throws -> Void
+        _ write: @escaping @MainActor (LeafspanInkPackageStore) async throws -> Void
     ) {
-        IPadInkPackageSaveCoordinator.shared.enqueueWrite(for: targetURL, write: write) { error in
+        IPadInkPackageSaveCoordinator.shared.enqueueWrite(for: targetURL) { resolvedURL in
+            try await write(LeafspanInkPackageStore(rootURL: resolvedURL))
+        } onError: { error in
             showTransientStatus(error.localizedDescription)
         }
     }
@@ -2174,7 +2175,6 @@ struct IPadHandwrittenNoteView: View {
         guard let layer = loadedLayer,
               let scheduledDoc = descriptor else { return }
         let generation = packageGeneration
-        let packageStore = store
         let targetURL = url
         saveTask = Task {
             try? await Task.sleep(for: .milliseconds(450))
@@ -2183,7 +2183,7 @@ struct IPadHandwrittenNoteView: View {
             // so shape/paper edits made in the meantime are not rolled back on disk.
             // If the package was reloaded meanwhile, fall back to the scheduled snapshot.
             let doc = (generation == packageGeneration ? descriptor : nil) ?? scheduledDoc
-            enqueueStoreWrite(invalidating: targetURL) {
+            enqueueStoreWrite(invalidating: targetURL) { packageStore in
                 try await packageStore.savePayload(payload, for: layer)
                 try await packageStore.saveDocument(doc)
             }
@@ -2222,8 +2222,7 @@ struct IPadHandwrittenNoteView: View {
         guard let layer = loadedLayer,
               let doc = descriptor else { return }
         let payload = inkState.drawingPayload
-        let packageStore = store
-        enqueueStoreWrite(invalidating: url) {
+        enqueueStoreWrite(invalidating: url) { packageStore in
             try await packageStore.savePayload(payload, for: layer)
             try await packageStore.saveDocument(doc)
         }
@@ -2589,11 +2588,10 @@ struct IPadHandwrittenNoteView: View {
         let sourceLayer = result.sourceLayer
         let newLayer = result.newLayer
         let snapshot = current
-        let packageStore = store
         descriptor = current
         showsPagesPopover = false
 
-        enqueueStoreWrite(invalidating: url) {
+        enqueueStoreWrite(invalidating: url) { packageStore in
             if let previousLayer {
                 try await packageStore.savePayload(previousPayload, for: previousLayer)
             }
@@ -2633,9 +2631,8 @@ struct IPadHandwrittenNoteView: View {
         connectingFromNodeID = nil
         resetEditHistory()
 
-        let packageStore = store
         let snapshot = current
-        enqueueStoreWrite(invalidating: url) {
+        enqueueStoreWrite(invalidating: url) { packageStore in
             if let flushLayer {
                 try await packageStore.savePayload(flushPayload, for: flushLayer)
             }
