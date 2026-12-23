@@ -147,6 +147,7 @@ struct IPadCompanionHost<Primary: View, Companion: View>: View {
                             }
                         }
                         .onChange(of: activePane) { _, newPane in
+                            guard !useSideBySide else { return }
                             if newPane == .companion && !showsCompanionDrawer {
                                 showsCompanionDrawer = true
                             } else if newPane == .primary && showsCompanionDrawer {
@@ -154,10 +155,13 @@ struct IPadCompanionHost<Primary: View, Companion: View>: View {
                             }
                         }
                         .onChange(of: showsCompanionDrawer) { _, isPresented in
-                            if isPresented && activePane != .companion {
-                                activePane = .companion
-                            } else if !isPresented && activePane == .companion {
-                                activePane = .primary
+                            let nextPane = IPadCompanionLayoutPolicy.resolvedActivePane(
+                                useSideBySide: useSideBySide,
+                                isDrawerPresented: isPresented,
+                                currentPane: activePane
+                            )
+                            if activePane != nextPane {
+                                activePane = nextPane
                             }
                         }
                 }
