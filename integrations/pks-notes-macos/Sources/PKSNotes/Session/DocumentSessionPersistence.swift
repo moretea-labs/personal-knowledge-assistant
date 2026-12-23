@@ -19,6 +19,33 @@ enum DocumentSessionPersistence {
     }
 
     @MainActor
+    static func openSession(
+        at targetURL: URL,
+        readingMode: ReadingMode
+    ) async -> Result<DocumentSession, Error> {
+        let normalizedURL = targetURL.standardizedFileURL
+        let loaded: Result<LeafspanDecodedText, Error> = await Task.detached(priority: .userInitiated) {
+            do {
+                try await WorkspaceFiles.hydrateUbiquitousItemIfNeeded(normalizedURL, timeout: .seconds(30))
+                let result = try await WorkspaceFiles.readDecodedForOpening(normalizedURL)
+                return .success(result.decoded)
+            } catch {
+                return .failure(error)
+            }
+        }.value
+
+        return loaded.map { decoded in
+            DocumentSession(
+                fileURL: normalizedURL,
+                draft: decoded.textNormalizedLF,
+                textEncoding: decoded.encoding,
+                lineEnding: decoded.originalLineEnding,
+                readingMode: readingMode
+            )
+        }
+    }
+
+    @MainActor
     static func flush(_ session: DocumentSession) async -> FlushResult {
         while session.isDirty {
             guard let fileURL = session.fileURL else { return .unavailable }
@@ -31,9 +58,15 @@ enum DocumentSessionPersistence {
             }
 
             let snapshot = session.draft
+            let textEncoding = session.textEncoding
             let lineEnding = session.lineEnding
             let revision = session.revision
-            if let error = await writeSnapshot(snapshot, lineEnding: lineEnding, to: url) {
+            if let error = await writeSnapshot(
+                snapshot,
+                textEncoding: textEncoding,
+                lineEnding: lineEnding,
+                to: url
+            ) {
                 return .failed(error)
             }
 
@@ -50,13 +83,18 @@ enum DocumentSessionPersistence {
 
     static func writeSnapshot(
         _ snapshot: String,
+        textEncoding: LeafspanTextEncodingKind = .utf8,
         lineEnding: LeafspanLineEnding = .lf,
         to url: URL
     ) async -> String? {
-        let diskText = LeafspanLineEnding.apply(lineEnding, to: snapshot)
+        let payload = LeafspanTextEncodingPolicy.encode(
+            snapshot,
+            preservingLineEnding: lineEnding,
+            encoding: textEncoding
+        )
         return await Task.detached(priority: .utility) {
             do {
-                try LeafspanCoordinatedFileIO.coordinatedWrite(Data(diskText.utf8), to: url)
+                try LeafspanCoordinatedFileIO.coordinatedWrite(payload, to: url)
                 return nil
             } catch {
                 return error.localizedDescription

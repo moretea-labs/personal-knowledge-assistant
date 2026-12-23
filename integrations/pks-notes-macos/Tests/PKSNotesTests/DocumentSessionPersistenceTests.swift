@@ -1,4 +1,5 @@
 import XCTest
+import LeafspanShared
 @testable import PKSNotes
 
 final class DocumentSessionPersistenceTests: XCTestCase {
@@ -112,5 +113,94 @@ final class DocumentSessionPersistenceTests: XCTestCase {
         XCTAssertFalse(session.isDirty)
         XCTAssertEqual(session.fileURL?.standardizedFileURL, newURL.standardizedFileURL)
         XCTAssertEqual(try String(contentsOf: newURL, encoding: .utf8), "# Updated")
+    }
+
+    @MainActor
+    func testOpenSessionAndFlushPreserveUTF16AndUTF8BOMWithCRLF() async throws {
+        let base = FileManager.default.temporaryDirectory
+            .appendingPathComponent("Leafspan-Session-Encodings-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: base) }
+
+        let encodings: [(name: String, kind: LeafspanTextEncodingKind, ending: LeafspanLineEnding)] = [
+            ("UTF8BOM.md", .utf8BOM, .crlf),
+            ("UTF16LE.md", .utf16LittleEndian, .crlf),
+            ("UTF16BE.md", .utf16BigEndian, .cr)
+        ]
+
+        for entry in encodings {
+            let fileURL = base.appendingPathComponent(entry.name)
+            let initial = "# Title\nBody line\n"
+            let initialData = LeafspanTextEncodingPolicy.encode(
+                initial,
+                preservingLineEnding: entry.ending,
+                encoding: entry.kind
+            )
+            try initialData.write(to: fileURL)
+
+            let opened = await DocumentSessionPersistence.openSession(at: fileURL, readingMode: .edit)
+            let session = try opened.get()
+            XCTAssertEqual(session.textEncoding, entry.kind, "Expected \(entry.kind) for \(entry.name)")
+            XCTAssertEqual(session.lineEnding, entry.ending, "Expected \(entry.ending) for \(entry.name)")
+            XCTAssertEqual(session.draft, initial, "Expected BOM stripped and line endings normalized to LF for \(entry.name)")
+            XCTAssertFalse(session.isDirty)
+
+            let updated = "# Title\nEdited 中文 line\n"
+            session.updateDraft(updated)
+            let flushResult = await DocumentSessionPersistence.flush(session)
+            XCTAssertEqual(flushResult, .saved)
+            XCTAssertFalse(session.isDirty)
+
+            let diskData = try Data(contentsOf: fileURL)
+            let expectedData = LeafspanTextEncodingPolicy.encode(
+                updated,
+                preservingLineEnding: entry.ending,
+                encoding: entry.kind
+            )
+            XCTAssertEqual(diskData, expectedData, "Expected lossless round-trip bytes for \(entry.name)")
+        }
+    }
+
+    @MainActor
+    func testOpenSessionRejectsBinaryDataAndResetPreservesEncoding() async throws {
+        let base = FileManager.default.temporaryDirectory
+            .appendingPathComponent("Leafspan-Session-Edge-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: base) }
+
+        let binaryURL = base.appendingPathComponent("Binary.md")
+        try Data([0x89, 0x50, 0x4E, 0x47, 0x00, 0x0D, 0x0A]).write(to: binaryURL)
+        let failed = await DocumentSessionPersistence.openSession(at: binaryURL, readingMode: .read)
+        if case .success = failed {
+            XCTFail("Expected binary file to fail decoding")
+        }
+
+        let targetURL = base.appendingPathComponent("ResetEncoding.md")
+        let initialData = LeafspanTextEncodingPolicy.encode(
+            "# Initial\n",
+            preservingLineEnding: .crlf,
+            encoding: .utf16LittleEndian
+        )
+        try initialData.write(to: targetURL)
+
+        let session = DocumentSession(fileURL: nil, draft: "")
+        session.reset(
+            to: targetURL,
+            content: "# Initial\n",
+            textEncoding: .utf16LittleEndian,
+            lineEnding: .crlf
+        )
+        session.updateDraft("# Initial\nReset edit\n")
+
+        let result = await DocumentSessionPersistence.flush(session)
+        XCTAssertEqual(result, .saved)
+        XCTAssertEqual(
+            try Data(contentsOf: targetURL),
+            LeafspanTextEncodingPolicy.encode(
+                "# Initial\nReset edit\n",
+                preservingLineEnding: .crlf,
+                encoding: .utf16LittleEndian
+            )
+        )
     }
 }

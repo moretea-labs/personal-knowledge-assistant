@@ -7398,32 +7398,18 @@ struct NotesWindow: View {
                 }
             }
             guard secondarySession === existingSession else { return }
-            let loaded: Result<(content: String, lineEnding: LeafspanLineEnding), Error> = await Task.detached(priority: .userInitiated) {
-                do {
-                    try await WorkspaceFiles.hydrateUbiquitousItemIfNeeded(targetURL, timeout: .seconds(30))
-                    let raw = try String(contentsOf: targetURL, encoding: .utf8)
-                    return .success((
-                        WorkspaceFiles.editorText(raw),
-                        LeafspanLineEnding.detect(in: raw)
-                    ))
-                } catch {
-                    return .failure(error)
-                }
-            }.value
-            switch loaded {
-            case .success(let opened):
+            switch await DocumentSessionPersistence.openSession(
+                at: targetURL,
+                readingMode: isLivePreviewEngine ? .edit : .read
+            ) {
+            case .success(let session):
+                guard secondarySession === existingSession else { return }
                 if let primary = currentPrimaryURL, primary.standardizedFileURL == targetURL {
                     return
                 }
                 if mode == .split {
                     switchReadingMode(to: .read)
                 }
-                let session = DocumentSession(
-                    fileURL: targetURL,
-                    draft: opened.content,
-                    lineEnding: opened.lineEnding,
-                    readingMode: isLivePreviewEngine ? .edit : .read
-                )
                 secondaryPane = .markdown(session)
                 activePane = .secondary
                 if model.selected != nil {
@@ -7488,6 +7474,7 @@ struct NotesWindow: View {
             let swappedSecondary = DocumentSession(
                 fileURL: oldPrimaryURL,
                 draft: model.draft,
+                textEncoding: model.savedTextEncoding,
                 lineEnding: model.savedLineEnding,
                 readingMode: mode == .edit ? .edit : .read
             )
