@@ -862,3 +862,105 @@ extension IPadPDFDocumentHelpers {
         }.value
     }
 }
+
+enum IPadPDFHighlightsPresentationKind: Equatable {
+    case sheet
+    case popover
+}
+
+enum IPadPDFHighlightsFollowUpPolicy {
+    struct PendingNoteEdit {
+        let draft: IPadPDFNoteDraft
+        let text: String
+    }
+
+    struct NoteEditPlan {
+        let shouldDismissHighlights: Bool
+        let pendingNoteEdit: PendingNoteEdit?
+        let shouldSchedulePopoverFollowUp: Bool
+    }
+
+    static func presentationKind(isCompact: Bool) -> IPadPDFHighlightsPresentationKind {
+        isCompact ? .sheet : .popover
+    }
+
+    static func planNoteEdit(
+        _ edit: PendingNoteEdit,
+        isCompact: Bool
+    ) -> NoteEditPlan {
+        NoteEditPlan(
+            shouldDismissHighlights: true,
+            pendingNoteEdit: edit,
+            shouldSchedulePopoverFollowUp: !isCompact
+        )
+    }
+
+    static func consumePendingNoteEdit(_ pending: inout PendingNoteEdit?) -> PendingNoteEdit? {
+        defer { pending = nil }
+        return pending
+    }
+}
+
+@MainActor
+final class IPadPDFHighlightsFollowUpController: ObservableObject {
+    private var pendingNoteEdit: IPadPDFHighlightsFollowUpPolicy.PendingNoteEdit?
+    private var pendingPresenter: ((IPadPDFNoteDraft, String) -> Void)?
+    private var popoverFollowUpTask: Task<Void, Never>?
+
+    var hasPendingNoteEdit: Bool {
+        pendingNoteEdit != nil
+    }
+
+    func requestNoteEdit(
+        for item: IPadPDFHighlightItem,
+        isCompact: Bool,
+        dismissHighlights: () -> Void,
+        presentNoteEditor: @escaping (IPadPDFNoteDraft, String) -> Void
+    ) {
+        cancelPending()
+        let edit = IPadPDFHighlightsFollowUpPolicy.PendingNoteEdit(
+            draft: IPadPDFNoteDraft(
+                page: item.page,
+                existingAnnotation: item.annotation,
+                excerpt: item.excerpt
+            ),
+            text: item.annotation.contents ?? ""
+        )
+        let plan = IPadPDFHighlightsFollowUpPolicy.planNoteEdit(edit, isCompact: isCompact)
+        pendingNoteEdit = plan.pendingNoteEdit
+        pendingPresenter = presentNoteEditor
+        if plan.shouldDismissHighlights {
+            dismissHighlights()
+        }
+        if plan.shouldSchedulePopoverFollowUp {
+            popoverFollowUpTask = Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .milliseconds(250))
+                guard !Task.isCancelled else { return }
+                self?.flushPending()
+            }
+        }
+    }
+
+    func handleHighlightsDismissed() {
+        flushPending()
+    }
+
+    func cancelPending() {
+        popoverFollowUpTask?.cancel()
+        popoverFollowUpTask = nil
+        pendingNoteEdit = nil
+        pendingPresenter = nil
+    }
+
+    private func flushPending() {
+        popoverFollowUpTask?.cancel()
+        popoverFollowUpTask = nil
+        guard let pending = IPadPDFHighlightsFollowUpPolicy.consumePendingNoteEdit(&pendingNoteEdit) else {
+            pendingPresenter = nil
+            return
+        }
+        let presenter = pendingPresenter
+        pendingPresenter = nil
+        presenter?(pending.draft, pending.text)
+    }
+}

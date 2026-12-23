@@ -1,4 +1,5 @@
 import LeafspanShared
+import PDFKit
 import XCTest
 @testable import Leafspan
 
@@ -92,5 +93,85 @@ final class LeafspanIPadPDFStudyNoteTests: XCTestCase {
 
         XCTAssertThrowsError(try IPadPDFDocumentHelpers.createStudyNote(for: pdfURL))
         XCTAssertEqual(try String(contentsOf: outsideTarget, encoding: .utf8), "secret")
+    }
+
+    func testPDFHighlightsPresentationKindSeparatesCompactSheetAndRegularPopover() {
+        XCTAssertEqual(IPadPDFHighlightsFollowUpPolicy.presentationKind(isCompact: true), .sheet)
+        XCTAssertEqual(IPadPDFHighlightsFollowUpPolicy.presentationKind(isCompact: false), .popover)
+    }
+
+    func testCompactHighlightsEditNoteDefersNoteEditorUntilSheetDismissal() {
+        let page = PDFPage()
+        let annotation = PDFAnnotation(bounds: CGRect(x: 10, y: 10, width: 80, height: 14), forType: .highlight, withProperties: nil)
+        annotation.contents = "Review theorem 2"
+        let item = IPadPDFHighlightItem(
+            id: "hl-1",
+            pageNumber: 1,
+            excerpt: "Key theorem statement",
+            noteContents: "Review theorem 2",
+            typeSymbolName: "highlighter",
+            color: .yellow,
+            page: page,
+            annotation: annotation
+        )
+
+        let controller = IPadPDFHighlightsFollowUpController()
+        var highlightsDismissed = false
+        var presentedDrafts: [(IPadPDFNoteDraft, String)] = []
+
+        controller.requestNoteEdit(
+            for: item,
+            isCompact: true,
+            dismissHighlights: { highlightsDismissed = true },
+            presentNoteEditor: { draft, text in
+                presentedDrafts.append((draft, text))
+            }
+        )
+
+        XCTAssertTrue(highlightsDismissed)
+        XCTAssertTrue(controller.hasPendingNoteEdit)
+        XCTAssertTrue(presentedDrafts.isEmpty, "Compact note editor must wait for Highlights sheet dismissal")
+
+        controller.handleHighlightsDismissed()
+        XCTAssertFalse(controller.hasPendingNoteEdit)
+        XCTAssertEqual(presentedDrafts.count, 1)
+        XCTAssertEqual(presentedDrafts.first?.1, "Review theorem 2")
+        XCTAssertTrue(presentedDrafts.first?.0.existingAnnotation === annotation)
+
+        // Subsequent dismissal without another edit request is a safe no-op.
+        controller.handleHighlightsDismissed()
+        XCTAssertEqual(presentedDrafts.count, 1)
+    }
+
+    func testRegularHighlightsEditNoteSchedulesFollowUpAndCancelPreventsStalePresentation() async throws {
+        let page = PDFPage()
+        let annotation = PDFAnnotation(bounds: CGRect(x: 10, y: 10, width: 80, height: 14), forType: .highlight, withProperties: nil)
+        annotation.contents = "Initial note"
+        let item = IPadPDFHighlightItem(
+            id: "hl-2",
+            pageNumber: 2,
+            excerpt: "Excerpt",
+            noteContents: "Initial note",
+            typeSymbolName: "highlighter",
+            color: .green,
+            page: page,
+            annotation: annotation
+        )
+
+        let controller = IPadPDFHighlightsFollowUpController()
+        var presentedCount = 0
+
+        controller.requestNoteEdit(
+            for: item,
+            isCompact: false,
+            dismissHighlights: {},
+            presentNoteEditor: { _, _ in presentedCount += 1 }
+        )
+        XCTAssertTrue(controller.hasPendingNoteEdit)
+        controller.cancelPending()
+        XCTAssertFalse(controller.hasPendingNoteEdit)
+
+        try await Task.sleep(for: .milliseconds(320))
+        XCTAssertEqual(presentedCount, 0, "Cancelled regular follow-up must not present stale note editor")
     }
 }

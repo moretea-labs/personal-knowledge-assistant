@@ -3,6 +3,9 @@ import PDFKit
 import SwiftUI
 
 struct IPadPDFOutlineSheet: View {
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.dismiss) private var dismiss
+
     let items: [IPadPDFOutlineItem]
     let theme: IPadActiveTheme
     let onSelectPage: (Int) -> Void
@@ -40,6 +43,14 @@ struct IPadPDFOutlineSheet: View {
             .background(theme.canvas)
             .navigationTitle(String(localized: "Outline"))
             .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                if horizontalSizeClass == .compact {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button(String(localized: "Done")) { dismiss() }
+                            .accessibilityIdentifier("leafspan.pdf.outline.done")
+                    }
+                }
+            }
         }
         .adaptivePopoverFrame(width: 320, height: 420)
         .presentationDetents([.medium, .large])
@@ -47,6 +58,9 @@ struct IPadPDFOutlineSheet: View {
 }
 
 struct IPadPDFSearchSheet: View {
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.dismiss) private var dismiss
+
     @Binding var query: String
     let hits: [IPadPDFSearchHit]
     let theme: IPadActiveTheme
@@ -89,6 +103,14 @@ struct IPadPDFSearchSheet: View {
             .background(theme.canvas)
             .navigationTitle(String(localized: "Search PDF"))
             .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                if horizontalSizeClass == .compact {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button(String(localized: "Done")) { dismiss() }
+                            .accessibilityIdentifier("leafspan.pdf.search.done")
+                    }
+                }
+            }
             .onChange(of: query) { _, newValue in
                 onSearch(newValue)
             }
@@ -143,6 +165,9 @@ struct IPadPDFSearchSheet: View {
 }
 
 struct IPadPDFHighlightsSheet: View {
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.dismiss) private var dismiss
+
     let highlights: [IPadPDFHighlightItem]
     let theme: IPadActiveTheme
     let formatCitation: (String?, Int) -> String
@@ -180,6 +205,12 @@ struct IPadPDFHighlightsSheet: View {
             .navigationTitle(String(localized: "Highlights"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                if horizontalSizeClass == .compact {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button(String(localized: "Done")) { dismiss() }
+                            .accessibilityIdentifier("leafspan.pdf.highlights.done")
+                    }
+                }
                 if !highlights.isEmpty {
                     ToolbarItem(placement: .topBarTrailing) {
                         Button(String(localized: "Copy All"), action: onCopyAll)

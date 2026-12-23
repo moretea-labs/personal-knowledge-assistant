@@ -36,6 +36,7 @@ struct PDFFilePreview: View {
     @State private var pdfOutlineItems: [IPadPDFOutlineItem] = []
     @StateObject private var annotations = IPadPDFAnnotationSession()
     @StateObject private var searchSession = IPadPDFSearchSession()
+    @StateObject private var highlightsFollowUp = IPadPDFHighlightsFollowUpController()
     @State private var showsPDFHighlights = false
     @State private var showsPDFSearch = false
     @State private var focusedSelection: PDFSelection?
@@ -212,11 +213,15 @@ struct PDFFilePreview: View {
             if isPresented { activatePDFPane() }
         }
         .onChange(of: showsPDFHighlights) { _, isPresented in
-            if isPresented { activatePDFPane() }
+            if isPresented {
+                activatePDFPane()
+                highlightsFollowUp.cancelPending()
+            }
         }
         .onDisappear {
             searchSession.cancel()
             annotations.cancelTasks()
+            highlightsFollowUp.cancelPending()
             flushPendingPagePersistIfNeeded()
             annotations.flushPendingSave(document, to: loadedDocumentURL ?? url)
             onStudyModeChange?(false)
@@ -440,6 +445,7 @@ struct PDFFilePreview: View {
                         onInsertPageReference: insertCurrentPageReference,
                         onDictateSummary: insertDictationSummary,
                         onPrimaryInteraction: activatePDFPane,
+                        onHighlightsDismiss: { highlightsFollowUp.handleHighlightsDismissed() },
                         searchPopover: { pdfSearchPopover(for: document) },
                         outlinePopover: { pdfOutlinePopover },
                         highlightsPopover: { pdfHighlightsPopover(for: document) }
@@ -741,24 +747,24 @@ struct PDFFilePreview: View {
             theme: appearance.theme,
             formatCitation: { formattedPDFCitation(excerpt: $0, pageNumber: $1) },
             onSelectHighlight: { item in
+                highlightsFollowUp.cancelPending()
                 currentPage = item.pageNumber
-                annotations.selectedAnnotation = IPadSelectedPDFAnnotation(
-                    page: item.page,
-                    annotation: item.annotation,
-                    excerpt: item.excerpt
-                )
+                annotations.selectedAnnotation = IPadSelectedPDFAnnotation(page: item.page, annotation: item.annotation, excerpt: item.excerpt)
                 showsPDFHighlights = false
             },
             onEditNote: { item in
-                editingPDFNoteText = item.annotation.contents ?? ""
-                editingPDFNoteTarget = IPadPDFNoteDraft(
-                    page: item.page,
-                    existingAnnotation: item.annotation,
-                    excerpt: item.excerpt
+                highlightsFollowUp.requestNoteEdit(
+                    for: item,
+                    isCompact: horizontalSizeClass == .compact,
+                    dismissHighlights: { showsPDFHighlights = false },
+                    presentNoteEditor: { draft, text in
+                        editingPDFNoteText = text
+                        editingPDFNoteTarget = draft
+                    }
                 )
-                showsPDFHighlights = false
             },
             onQuoteToNote: { item in
+                highlightsFollowUp.cancelPending()
                 sendPDFQuoteToNote(excerpt: item.excerpt, pageNumber: item.pageNumber)
                 showsPDFHighlights = false
             },
@@ -766,6 +772,7 @@ struct PDFFilePreview: View {
                 annotations.removeAnnotation(page: item.page, annotation: item.annotation, in: doc, onSave: savePDFAnnotations)
             },
             onCopyAll: {
+                highlightsFollowUp.cancelPending()
                 copyAllHighlightsAsMarkdown()
                 showsPDFHighlights = false
             }

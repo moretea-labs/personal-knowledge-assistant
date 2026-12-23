@@ -49,6 +49,7 @@ struct IPadPDFActionPill<SearchPopover: View, OutlinePopover: View, HighlightsPo
     let onInsertPageReference: () -> Void
     let onDictateSummary: (String) -> Void
     var onPrimaryInteraction: (() -> Void)? = nil
+    var onHighlightsDismiss: (() -> Void)? = nil
     @ViewBuilder let searchPopover: () -> SearchPopover
     @ViewBuilder let outlinePopover: () -> OutlinePopover
     @ViewBuilder let highlightsPopover: () -> HighlightsPopover
@@ -74,7 +75,7 @@ struct IPadPDFActionPill<SearchPopover: View, OutlinePopover: View, HighlightsPo
                 .sheet(isPresented: isOutlinePresented) {
                     outlinePopover()
                 }
-                .sheet(isPresented: $showsPDFHighlights) {
+                .sheet(isPresented: $showsPDFHighlights, onDismiss: onHighlightsDismiss) {
                     highlightsPopover()
                 }
             } else {
@@ -410,7 +411,15 @@ struct IPadPDFActionPill<SearchPopover: View, OutlinePopover: View, HighlightsPo
         }
         .accessibilityLabel(String(localized: "Highlight"))
         .accessibilityIdentifier("leafspan.pdf.highlight")
-        .popover(isPresented: $showsPDFHighlights) {
+        .popover(
+            isPresented: Binding(
+                get: {
+                    IPadPDFHighlightsFollowUpPolicy.presentationKind(isCompact: isCompact) == .popover
+                        && showsPDFHighlights
+                },
+                set: { showsPDFHighlights = $0 }
+            )
+        ) {
             highlightsPopover()
         }
     }

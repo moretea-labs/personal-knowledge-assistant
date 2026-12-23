@@ -1410,4 +1410,91 @@ final class LeafspanIPadUITests: XCTestCase {
         backButton.tap()
         XCTAssertTrue(libraryItem(app, filename: "Sample Paper.pdf").waitForExistence(timeout: 8))
     }
+
+    @MainActor
+    func testPDFCompactHighlightsAndNoteEditorJourney() throws {
+        // Seed a highlight with note on Sample Paper.pdf so Highlights has an editable row.
+        let pdfURL = vaultURL.appendingPathComponent("Sample Paper.pdf")
+        let pdfDoc = try XCTUnwrap(PDFDocument(url: pdfURL))
+        let page = try XCTUnwrap(pdfDoc.page(at: 0))
+        let highlight = PDFAnnotation(
+            bounds: CGRect(x: 64, y: 660, width: 220, height: 24),
+            forType: .highlight,
+            withProperties: nil
+        )
+        highlight.color = UIColor.systemYellow.withAlphaComponent(0.45)
+        highlight.contents = "Initial highlight note"
+        page.addAnnotation(highlight)
+        XCTAssertTrue(pdfDoc.write(to: pdfURL))
+
+        let app = launchApp()
+        let pdfCard = libraryItem(app, filename: "Sample Paper.pdf")
+        XCTAssertTrue(pdfCard.waitForExistence(timeout: 10))
+        pdfCard.tap()
+
+        let pdfSearch = app.buttons["leafspan.pdf.search"]
+        if !pdfSearch.waitForExistence(timeout: 2) {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45)).tap()
+        }
+        XCTAssertTrue(pdfSearch.waitForExistence(timeout: 8))
+
+        // Open Highlights from the compact More menu (avoiding double sheet+popover presentation).
+        let moreMenu = app.buttons["leafspan.pdf.more"]
+        let highlightButton = app.buttons["leafspan.pdf.highlight"]
+        if moreMenu.waitForExistence(timeout: 2) {
+            moreMenu.tap()
+            let highlightsMenuItem = app.buttons.matching(
+                NSPredicate(format: "label CONTAINS[cd] %@ OR label CONTAINS[cd] %@", "Highlights", "高亮")
+            ).firstMatch
+            XCTAssertTrue(highlightsMenuItem.waitForExistence(timeout: 5))
+            highlightsMenuItem.tap()
+        } else {
+            highlightButton.press(forDuration: 0.6)
+            let highlightsMenuItem = app.buttons.matching(
+                NSPredicate(format: "label CONTAINS[cd] %@ OR label CONTAINS[cd] %@", "Highlights", "高亮")
+            ).firstMatch
+            XCTAssertTrue(highlightsMenuItem.waitForExistence(timeout: 5))
+            highlightsMenuItem.tap()
+        }
+
+        let editNoteButton = app.buttons["leafspan.pdf.highlights.editNote"].firstMatch
+        XCTAssertTrue(editNoteButton.waitForExistence(timeout: 8), "Highlights sheet should present cleanly and show Edit Note")
+
+        if let shotDir = ProcessInfo.processInfo.environment["LEAFSPAN_UI_SHOT_DIR"], !shotDir.isEmpty {
+            let dirURL = URL(fileURLWithPath: shotDir, isDirectory: true)
+            try FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
+            try XCUIScreen.main.screenshot().pngRepresentation
+                .write(to: dirURL.appendingPathComponent("compact_pdf_highlights_sheet.png"), options: .atomic)
+        }
+
+        // Tapping Edit Note must dismiss Highlights and then present the Note Editor sheet cleanly.
+        editNoteButton.tap()
+
+        let noteEditorText = app.textViews["leafspan.pdf.noteEditor.text"]
+        XCTAssertTrue(noteEditorText.waitForExistence(timeout: 8), "PDF Note Editor sheet must present after Highlights dismisses")
+
+        if let shotDir = ProcessInfo.processInfo.environment["LEAFSPAN_UI_SHOT_DIR"], !shotDir.isEmpty {
+            let dirURL = URL(fileURLWithPath: shotDir, isDirectory: true)
+            try XCUIScreen.main.screenshot().pngRepresentation
+                .write(to: dirURL.appendingPathComponent("compact_pdf_note_editor_sheet.png"), options: .atomic)
+        }
+
+        let saveButton = app.buttons["leafspan.pdf.noteEditor.save"]
+        XCTAssertTrue(saveButton.waitForExistence(timeout: 5))
+        saveButton.tap()
+
+        // Verify returning cleanly to the PDF and back to Library.
+        if !pdfSearch.waitForExistence(timeout: 3) {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45)).tap()
+        }
+        XCTAssertTrue(pdfSearch.waitForExistence(timeout: 6))
+
+        let backButton = app.buttons["leafspan.host.backToLibrary"]
+        if !backButton.waitForExistence(timeout: 2) {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45)).tap()
+        }
+        XCTAssertTrue(backButton.waitForExistence(timeout: 6))
+        backButton.tap()
+        XCTAssertTrue(libraryItem(app, filename: "Sample Paper.pdf").waitForExistence(timeout: 8))
+    }
 }
