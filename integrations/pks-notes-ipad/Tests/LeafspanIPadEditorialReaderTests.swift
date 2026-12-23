@@ -162,4 +162,96 @@ final class LeafspanIPadEditorialReaderTests: XCTestCase {
             .split
         )
     }
+
+    func testDocumentInfoLoadsHandwrittenManifestAndLegacyPackagesAndResolvesSymlinkPaths() async throws {
+        let tempRoot = FileManager.default.temporaryDirectory
+            .appendingPathComponent("leafspan-docinfo-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempRoot, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempRoot) }
+
+        let page1 = LeafspanInkPageID(rawValue: "page-1")
+        let page2 = LeafspanInkPageID(rawValue: "page-2")
+        let pagedURL = tempRoot.appendingPathComponent("Paged.leafnote", isDirectory: true)
+        let pagedDescriptor = LeafspanInkDocumentDescriptor(
+            canvasMode: .paged,
+            paperPreset: .a4,
+            orientation: .portrait,
+            pages: [
+                LeafspanInkPageDescriptor(id: page1, coordinateSpace: .init(canvasSize: LeafspanInkPaperPreset.a4.canvasSize())),
+                LeafspanInkPageDescriptor(id: page2, coordinateSpace: .init(canvasSize: LeafspanInkPaperPreset.a4.canvasSize())),
+            ],
+            layers: [
+                LeafspanInkLayerDescriptor(id: LeafspanInkLayerID(rawValue: "layer-1"), pageID: page1),
+            ],
+            nodes: [
+                LeafspanCanvasNode(pageID: page1, title: "Concept", x: 100, y: 120),
+                LeafspanCanvasNode(pageID: page2, title: "Summary", x: 200, y: 160),
+            ],
+            recognizedTextByPage: [page1.rawValue: "Handwritten note OCR"]
+        )
+        let store = LeafspanInkPackageStore(rootURL: pagedURL)
+        try await store.saveDocument(pagedDescriptor)
+        try await store.savePayload(Data("ink".utf8), for: pagedDescriptor.layers[0])
+
+        let pagedMeta = await IPadDocumentInfoMetadataLoader.loadMetadata(for: pagedURL, kind: .handwritten)
+        XCTAssertEqual(pagedMeta.metrics.map(\.0), [
+            String(localized: "Pages"),
+            String(localized: "Shapes"),
+            String(localized: "Handwriting OCR"),
+        ])
+        XCTAssertEqual(pagedMeta.metrics.map(\.1), [
+            "2",
+            "2",
+            String(localized: "Indexed"),
+        ])
+
+        let infiniteURL = tempRoot.appendingPathComponent("Board.leafnote", isDirectory: true)
+        let infiniteDescriptor = LeafspanInkDocumentDescriptor(
+            canvasMode: .infinite,
+            paperPreset: .infinite,
+            orientation: .landscape,
+            pages: [
+                LeafspanInkPageDescriptor(id: page1, coordinateSpace: .init(canvasSize: LeafspanInkPaperPreset.infinite.canvasSize())),
+            ],
+            layers: [
+                LeafspanInkLayerDescriptor(id: LeafspanInkLayerID(rawValue: "layer-1"), pageID: page1),
+            ],
+            nodes: [
+                LeafspanCanvasNode(pageID: page1, title: "Node", x: 50, y: 50),
+            ],
+            recognizedTextByPage: [page1.rawValue: "   "]
+        )
+        try await LeafspanInkPackageStore(rootURL: infiniteURL).saveDocument(infiniteDescriptor)
+
+        let infiniteMeta = await IPadDocumentInfoMetadataLoader.loadMetadata(for: infiniteURL, kind: .handwritten)
+        XCTAssertEqual(infiniteMeta.metrics.map(\.0), [
+            String(localized: "Canvas"),
+            String(localized: "Shapes"),
+        ])
+        XCTAssertEqual(infiniteMeta.metrics.map(\.1), [
+            String(localized: "Infinite Canvas"),
+            "1",
+        ])
+
+        let legacyURL = tempRoot.appendingPathComponent("Legacy.leafnote", isDirectory: true)
+        try FileManager.default.createDirectory(at: legacyURL, withIntermediateDirectories: true)
+        let legacyData = try JSONEncoder().encode(pagedDescriptor)
+        try legacyData.write(to: legacyURL.appendingPathComponent("document.json"), options: .atomic)
+
+        let legacyMeta = await IPadDocumentInfoMetadataLoader.loadMetadata(for: legacyURL, kind: .handwritten)
+        XCTAssertEqual(legacyMeta.metrics.map(\.0), [
+            String(localized: "Pages"),
+            String(localized: "Shapes"),
+            String(localized: "Handwriting OCR"),
+        ])
+
+        let folderURL = tempRoot.appendingPathComponent("Subfolder", isDirectory: true)
+        try FileManager.default.createDirectory(at: folderURL, withIntermediateDirectories: true)
+        let nestedURL = folderURL.appendingPathComponent("Paged.leafnote", isDirectory: true)
+        let canonicalRoot = tempRoot.resolvingSymlinksInPath()
+        XCTAssertEqual(
+            IPadDocumentInfoMetadataLoader.relativePath(of: nestedURL, in: canonicalRoot),
+            "Subfolder/Paged.leafnote"
+        )
+    }
 }

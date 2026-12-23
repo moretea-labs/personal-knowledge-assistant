@@ -982,4 +982,68 @@ final class LeafspanIPadUITests: XCTestCase {
         XCTAssertTrue(editModePill.waitForExistence(timeout: 6))
         XCTAssertFalse(readModePill.exists, "Subsequent notes must still open in Live Preview after Split View")
     }
+
+    @MainActor
+    func testHandwrittenManifestDocumentInfoDisplaysPagesShapesAndOCR() throws {
+        let notePkg = vaultURL.appendingPathComponent("Manifest Sketch.leafnote", isDirectory: true)
+        try FileManager.default.createDirectory(at: notePkg, withIntermediateDirectories: true)
+        let manifestJSON = """
+        {
+          "schemaVersion": 1,
+          "canvasMode": "paged",
+          "paperPreset": "a4",
+          "orientation": "portrait",
+          "pages": [
+            { "id": "page-1", "coordinateSpace": { "canvasSize": { "width": 840, "height": 1188 } } },
+            { "id": "page-2", "coordinateSpace": { "canvasSize": { "width": 840, "height": 1188 } } }
+          ],
+          "layers": [
+            { "id": "layer-page-1", "pageID": "page-1", "payloadFormat": "pencilKitDrawingV1", "revision": 1 }
+          ],
+          "nodes": [
+            { "id": "n1", "pageID": "page-1", "shape": "rounded", "title": "Idea", "x": 120, "y": 140, "width": 160, "height": 64 }
+          ],
+          "connectors": [],
+          "recognizedTextByPage": { "page-1": "Handwritten outline note" }
+        }
+        """
+        try Data(manifestJSON.utf8).write(to: notePkg.appendingPathComponent("manifest.json"), options: .atomic)
+
+        let app = launchApp()
+        let sketchCard = libraryItem(app, filename: "Manifest Sketch.leafnote")
+        XCTAssertTrue(sketchCard.waitForExistence(timeout: 10), "Seeded .leafnote with manifest.json should appear in Library")
+        sketchCard.tap()
+
+        let backButton = app.buttons["leafspan.host.backToLibrary"]
+        XCTAssertTrue(backButton.waitForExistence(timeout: 8), "Opening .leafnote should enter Document Studio")
+
+        let docMenu = app.buttons["Document"]
+        XCTAssertTrue(docMenu.waitForExistence(timeout: 5))
+        docMenu.tap()
+
+        let docInfoButton = app.buttons["Document Info"]
+        XCTAssertTrue(docInfoButton.waitForExistence(timeout: 5))
+        docInfoButton.tap()
+
+        XCTAssertTrue(app.staticTexts["Pages"].waitForExistence(timeout: 6), "Document Info should show Pages for manifest.json .leafnote")
+        XCTAssertTrue(app.staticTexts["2"].waitForExistence(timeout: 4), "Document Info should show 2 pages")
+        XCTAssertTrue(app.staticTexts["Shapes"].waitForExistence(timeout: 4), "Document Info should show Shapes")
+        XCTAssertTrue(app.staticTexts["1"].waitForExistence(timeout: 4), "Document Info should show 1 shape")
+        XCTAssertTrue(app.staticTexts["Handwriting OCR"].waitForExistence(timeout: 4), "Document Info should show Handwriting OCR")
+        XCTAssertTrue(app.staticTexts["Indexed"].waitForExistence(timeout: 4), "Document Info should show Indexed OCR status")
+
+        if let shotDir = ProcessInfo.processInfo.environment["LEAFSPAN_UI_SHOT_DIR"], !shotDir.isEmpty {
+            let dirURL = URL(fileURLWithPath: shotDir, isDirectory: true)
+            try FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
+            try XCUIScreen.main.screenshot().pngRepresentation
+                .write(to: dirURL.appendingPathComponent("handwritten_doc_info.png"), options: .atomic)
+        }
+
+        let doneButton = app.buttons["Done"]
+        XCTAssertTrue(doneButton.waitForExistence(timeout: 4))
+        doneButton.tap()
+
+        XCTAssertTrue(backButton.waitForExistence(timeout: 5))
+        backButton.tap()
+    }
 }

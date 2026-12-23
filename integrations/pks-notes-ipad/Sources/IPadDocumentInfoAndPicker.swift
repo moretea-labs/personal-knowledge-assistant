@@ -23,13 +23,7 @@ struct IPadDocumentInfoView: View {
     @State private var extraMetrics: [(label: String, value: String)] = []
 
     private var relativePath: String {
-        guard let workspaceRoot else { return document.url.lastPathComponent }
-        let rootPath = workspaceRoot.standardizedFileURL.path
-        let docPath = document.url.standardizedFileURL.path
-        if docPath.hasPrefix(rootPath + "/") {
-            return String(docPath.dropFirst(rootPath.count + 1))
-        }
-        return document.url.lastPathComponent
+        IPadDocumentInfoMetadataLoader.relativePath(of: document.url, in: workspaceRoot)
     }
 
     var body: some View {
@@ -276,61 +270,10 @@ struct IPadDocumentInfoView: View {
             isLoadingBacklinks = true
             let targetURL = document.url
             let targetKind = document.kind
-            let meta = await Task.detached(priority: .utility) { () -> (String, String, [(String, String)]) in
-                let fm = FileManager.default
-                let attrs = try? fm.attributesOfItem(atPath: targetURL.path)
-                var totalBytes: Int64 = (attrs?[.size] as? Int64) ?? 0
-                if targetKind == .handwritten {
-                    let bundleSum = leafspanBundleByteSize(at: targetURL)
-                    if bundleSum > 0 { totalBytes = bundleSum }
-                }
-                let size = ByteCountFormatter.string(fromByteCount: totalBytes, countStyle: .file)
-                let modified = (attrs?[.modificationDate] as? Date)
-                    .map { $0.formatted(date: .abbreviated, time: .shortened) } ?? "—"
-
-                var metrics: [(String, String)] = []
-                switch targetKind {
-                case .markdown:
-                    if let loaded = try? IPadCoordinatedFileReader.loadMarkdown(from: targetURL) {
-                        let text = loaded.draft
-                        let cjkCount = text.unicodeScalars.filter {
-                            (0x4E00...0x9FFF).contains($0.value) || (0x3400...0x4DBF).contains($0.value)
-                        }.count
-                        let latinWords = text
-                            .components(separatedBy: CharacterSet.alphanumerics.inverted)
-                            .filter { !$0.isEmpty && $0.unicodeScalars.allSatisfy { $0.value < 0x3000 } }
-                            .count
-                        let totalUnits = cjkCount + latinWords
-                        let minutes = max(1, Int(ceil(Double(totalUnits) / 260.0)))
-                        metrics.append((String(localized: "Words"), "\(totalUnits)"))
-                        metrics.append((String(localized: "Reading Time"), String(format: String(localized: "~%d min"), minutes)))
-                    }
-                case .handwritten:
-                    let descURL = targetURL.appendingPathComponent("document.json", isDirectory: false)
-                    if let data = try? Data(contentsOf: descURL),
-                       let desc = try? JSONDecoder().decode(LeafspanInkDocumentDescriptor.self, from: data) {
-                        if desc.canvasMode == .infinite {
-                            metrics.append((String(localized: "Canvas"), String(localized: "Infinite Canvas")))
-                        } else {
-                            metrics.append((String(localized: "Pages"), "\(desc.pages.count)"))
-                        }
-                        if !desc.nodes.isEmpty {
-                            metrics.append((String(localized: "Shapes"), "\(desc.nodes.count)"))
-                        }
-                        let hasOCR = desc.recognizedTextByPage.values.contains { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-                        if hasOCR {
-                            metrics.append((String(localized: "Handwriting OCR"), String(localized: "Indexed")))
-                        }
-                    }
-                case .pdf:
-                    if let pdf = PDFDocument(url: targetURL) {
-                        metrics.append((String(localized: "Pages"), "\(pdf.pageCount)"))
-                    }
-                default:
-                    break
-                }
-                return (size, modified, metrics)
-            }.value
+            let meta = await IPadDocumentInfoMetadataLoader.loadMetadata(
+                for: targetURL,
+                kind: targetKind
+            )
             sizeText = meta.0
             modifiedText = meta.1
             extraMetrics = meta.2
@@ -477,6 +420,120 @@ struct IPadCompanionDocumentPicker: View {
     }
 }
 
+
+enum IPadDocumentInfoMetadataLoader {
+    static func relativePath(of documentURL: URL, in workspaceRoot: URL?) -> String {
+        guard let workspaceRoot else { return documentURL.lastPathComponent }
+        let stdRoot = workspaceRoot.standardizedFileURL.path
+        let stdDoc = documentURL.standardizedFileURL.path
+        if let stripped = stripRootPrefix(stdRoot, from: stdDoc) {
+            return stripped
+        }
+        let canonicalRoot = workspaceRoot.standardizedFileURL.resolvingSymlinksInPath().standardizedFileURL.path
+        let canonicalDoc = documentURL.standardizedFileURL.resolvingSymlinksInPath().standardizedFileURL.path
+        return stripRootPrefix(canonicalRoot, from: canonicalDoc) ?? documentURL.lastPathComponent
+    }
+
+    private static func stripRootPrefix(_ rootPath: String, from docPath: String) -> String? {
+        let prefix = rootPath == "/" ? "/" : (rootPath.hasSuffix("/") ? rootPath : rootPath + "/")
+        guard docPath.hasPrefix(prefix) else { return nil }
+        let rel = String(docPath.dropFirst(prefix.count))
+        return rel.isEmpty ? nil : rel
+    }
+
+    static func loadMetadata(
+        for targetURL: URL,
+        kind targetKind: LeafspanDocumentKind
+    ) async -> (size: String, modified: String, metrics: [(String, String)]) {
+        await Task.detached(priority: .utility) { () -> (String, String, [(String, String)]) in
+            let fm = FileManager.default
+            let attrs = try? fm.attributesOfItem(atPath: targetURL.path)
+            var totalBytes: Int64 = (attrs?[.size] as? Int64) ?? 0
+            if targetKind == .handwritten {
+                let bundleSum = leafspanBundleByteSize(at: targetURL)
+                if bundleSum > 0 { totalBytes = bundleSum }
+            }
+            let size = ByteCountFormatter.string(fromByteCount: totalBytes, countStyle: .file)
+            let modified = (attrs?[.modificationDate] as? Date)
+                .map { $0.formatted(date: .abbreviated, time: .shortened) } ?? "—"
+
+            let metrics: [(String, String)]
+            switch targetKind {
+            case .markdown:
+                metrics = markdownMetrics(at: targetURL)
+            case .handwritten:
+                if let desc = await loadInkDescriptor(at: targetURL) {
+                    metrics = inkMetrics(from: desc)
+                } else {
+                    metrics = []
+                }
+            case .pdf:
+                if let pdf = PDFDocument(url: targetURL) {
+                    metrics = [(String(localized: "Pages"), "\(pdf.pageCount)")]
+                } else {
+                    metrics = []
+                }
+            default:
+                metrics = []
+            }
+            return (size, modified, metrics)
+        }.value
+    }
+
+    private static func markdownMetrics(at targetURL: URL) -> [(String, String)] {
+        guard let loaded = try? IPadCoordinatedFileReader.loadMarkdown(from: targetURL) else {
+            return []
+        }
+        let text = loaded.draft
+        let cjkCount = text.unicodeScalars.filter {
+            (0x4E00...0x9FFF).contains($0.value) || (0x3400...0x4DBF).contains($0.value)
+        }.count
+        let latinWords = text
+            .components(separatedBy: CharacterSet.alphanumerics.inverted)
+            .filter { !$0.isEmpty && $0.unicodeScalars.allSatisfy { $0.value < 0x3000 } }
+            .count
+        let totalUnits = cjkCount + latinWords
+        let minutes = max(1, Int(ceil(Double(totalUnits) / 260.0)))
+        return [
+            (String(localized: "Words"), "\(totalUnits)"),
+            (String(localized: "Reading Time"), String(format: String(localized: "~%d min"), minutes))
+        ]
+    }
+
+    static func loadInkDescriptor(at packageURL: URL) async -> LeafspanInkDocumentDescriptor? {
+        if let descriptor = try? await LeafspanInkPackageStore(rootURL: packageURL).loadDocument() {
+            return descriptor
+        }
+        let legacyURL = packageURL.appendingPathComponent("document.json", isDirectory: false)
+        guard FileManager.default.fileExists(atPath: legacyURL.path),
+              !LeafspanCloudFileInspector.hasEvictedPlaceholder(at: legacyURL),
+              !LeafspanCloudFileInspector.isDataless(legacyURL),
+              let data = try? LeafspanCoordinatedFileIO.coordinatedRead(from: legacyURL),
+              let descriptor = try? JSONDecoder().decode(LeafspanInkDocumentDescriptor.self, from: data) else {
+            return nil
+        }
+        return descriptor
+    }
+
+    static func inkMetrics(from desc: LeafspanInkDocumentDescriptor) -> [(String, String)] {
+        var metrics: [(String, String)] = []
+        if desc.canvasMode == .infinite {
+            metrics.append((String(localized: "Canvas"), String(localized: "Infinite Canvas")))
+        } else {
+            metrics.append((String(localized: "Pages"), "\(desc.pages.count)"))
+        }
+        if !desc.nodes.isEmpty {
+            metrics.append((String(localized: "Shapes"), "\(desc.nodes.count)"))
+        }
+        let hasOCR = desc.recognizedTextByPage.values.contains {
+            !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
+        if hasOCR {
+            metrics.append((String(localized: "Handwriting OCR"), String(localized: "Indexed")))
+        }
+        return metrics
+    }
+}
 
 private func leafspanBundleByteSize(at url: URL) -> Int64 {
     guard let enumerator = FileManager.default.enumerator(
