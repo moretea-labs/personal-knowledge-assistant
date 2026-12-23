@@ -1,6 +1,51 @@
 import LeafspanShared
 import SwiftUI
 
+enum IPadMarkdownSplitTransition {
+    static func resolvedMode(
+        requested newMode: IPadMarkdownMode,
+        isLivePreviewEngine: Bool
+    ) -> IPadMarkdownMode {
+        if isLivePreviewEngine && newMode == .read {
+            return .edit
+        }
+        return newMode
+    }
+
+    static func toggledSplitMode(
+        currentMode: IPadMarkdownMode,
+        isLivePreviewEngine: Bool
+    ) -> IPadMarkdownMode {
+        if currentMode == .split {
+            return isLivePreviewEngine ? .edit : .read
+        }
+        return .split
+    }
+
+    static func usesLivePreviewEditor(
+        mode: IPadMarkdownMode,
+        isLivePreviewEngine: Bool
+    ) -> Bool {
+        isLivePreviewEngine && mode != .split
+    }
+
+    static func resolvedModeAfterOutlineSelection(
+        currentMode: IPadMarkdownMode,
+        isLivePreviewEngine: Bool
+    ) -> IPadMarkdownMode {
+        if currentMode == .split {
+            return .split
+        }
+        if !isLivePreviewEngine && currentMode != .read {
+            return .read
+        }
+        if isLivePreviewEngine && currentMode == .mindMap {
+            return .edit
+        }
+        return currentMode
+    }
+}
+
 struct IPadAdaptiveMarkdownTextEditor: View {
     @AppStorage(LeafspanMarkdownEditorEngineMode.userDefaultsKey)
     private var editorEngineModeRaw = LeafspanMarkdownEditorEngineMode.livePreview.rawValue
@@ -10,6 +55,7 @@ struct IPadAdaptiveMarkdownTextEditor: View {
     let appearance: IPadAppearanceStore
     let onOpenTags: () -> Void
     let onOpenLink: ((URL) -> Bool)?
+    var forceClassicSource: Bool = false
     var workspaceRoot: URL? = nil
     var currentNoteURL: URL? = nil
     var wikiLinkCandidates: [LeafspanWikiLinkCandidate] = []
@@ -18,7 +64,7 @@ struct IPadAdaptiveMarkdownTextEditor: View {
     var undoBridge: IPadMarkdownEditorUndoBridge? = nil
 
     private var isLive: Bool {
-        LeafspanMarkdownEditorEngineMode.restored(from: editorEngineModeRaw) == .livePreview
+        !forceClassicSource && LeafspanMarkdownEditorEngineMode.restored(from: editorEngineModeRaw) == .livePreview
     }
 
     var body: some View {

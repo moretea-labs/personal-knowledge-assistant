@@ -111,4 +111,55 @@ final class LeafspanIPadEditorialReaderTests: XCTestCase {
         XCTAssertEqual(decoded.target, "Project Plan")
         XCTAssertEqual(decoded.fragment, "Milestones")
     }
+
+    func testSplitViewTransitionsPreserveLivePreviewPreferenceAndClassicParity() {
+        XCTAssertEqual(
+            IPadMarkdownSplitTransition.toggledSplitMode(currentMode: .edit, isLivePreviewEngine: true),
+            .split
+        )
+        XCTAssertEqual(
+            IPadMarkdownSplitTransition.resolvedMode(requested: .split, isLivePreviewEngine: true),
+            .split
+        )
+        XCTAssertFalse(
+            IPadMarkdownSplitTransition.usesLivePreviewEditor(mode: .split, isLivePreviewEngine: true)
+        )
+        XCTAssertTrue(
+            IPadMarkdownSplitTransition.usesLivePreviewEditor(mode: .edit, isLivePreviewEngine: true)
+        )
+        XCTAssertEqual(
+            IPadMarkdownSplitTransition.toggledSplitMode(currentMode: .split, isLivePreviewEngine: true),
+            .edit
+        )
+        XCTAssertEqual(
+            IPadMarkdownSplitTransition.resolvedMode(requested: .read, isLivePreviewEngine: true),
+            .edit
+        )
+        XCTAssertEqual(
+            IPadMarkdownSplitTransition.resolvedModeAfterOutlineSelection(currentMode: .split, isLivePreviewEngine: true),
+            .split
+        )
+
+        // Classic Source parity
+        XCTAssertEqual(
+            IPadMarkdownSplitTransition.toggledSplitMode(currentMode: .read, isLivePreviewEngine: false),
+            .split
+        )
+        XCTAssertEqual(
+            IPadMarkdownSplitTransition.toggledSplitMode(currentMode: .split, isLivePreviewEngine: false),
+            .read
+        )
+        XCTAssertEqual(
+            IPadMarkdownSplitTransition.resolvedMode(requested: .read, isLivePreviewEngine: false),
+            .read
+        )
+        XCTAssertEqual(
+            IPadMarkdownSplitTransition.resolvedModeAfterOutlineSelection(currentMode: .edit, isLivePreviewEngine: false),
+            .read
+        )
+        XCTAssertEqual(
+            IPadMarkdownSplitTransition.resolvedModeAfterOutlineSelection(currentMode: .split, isLivePreviewEngine: false),
+            .split
+        )
+    }
 }

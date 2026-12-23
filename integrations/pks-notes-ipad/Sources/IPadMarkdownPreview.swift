@@ -48,12 +48,18 @@ struct MarkdownFilePreview: View {
     @State private var mermaidConversionError: String?
     @State private var editorSelectionBox: Any?
     @State private var isCitationDropTargeted = false
-    @State private var returnToLivePreviewOnSplitExit = false
     @AppStorage(LeafspanMarkdownEditorEngineMode.userDefaultsKey)
     private var editorEngineModeRaw = LeafspanMarkdownEditorEngineMode.livePreview.rawValue
 
     private var isLivePreviewEngine: Bool {
         LeafspanMarkdownEditorEngineMode.restored(from: editorEngineModeRaw) == .livePreview
+    }
+
+    private var isUsingLivePreviewEditor: Bool {
+        IPadMarkdownSplitTransition.usesLivePreviewEditor(
+            mode: mode,
+            isLivePreviewEngine: isLivePreviewEngine
+        )
     }
 
     init(
@@ -327,7 +333,6 @@ struct MarkdownFilePreview: View {
         }
         .onChange(of: editorEngineModeRaw) { _, _ in
             guard isLivePreviewEngine else { return }
-            returnToLivePreviewOnSplitExit = false
             if mode != .mindMap && mode != .edit { setMode(.edit) }
         }
         .modifier(
@@ -431,6 +436,7 @@ struct MarkdownFilePreview: View {
                 if onOpenLink?(link) == true { return true }
                 return openInternalNoteLink(link)
             },
+            forceClassicSource: mode == .split,
             workspaceRoot: workspace.root,
             currentNoteURL: url,
             wikiLinkCandidates: workspace.wikiLinkCandidates,
@@ -514,8 +520,8 @@ struct MarkdownFilePreview: View {
     private var editorQuickInsertBar: some View {
         IPadMarkdownQuickInsertBar(
             theme: appearance.theme,
-            canUndo: editorUndoBridge.canUndo || markdownUndoHistory.canUndo(for: document.draft) || (!isLivePreviewEngine && undoManager?.canUndo == true),
-            canRedo: editorUndoBridge.canRedo || markdownUndoHistory.canRedo(for: document.draft) || (!isLivePreviewEngine && undoManager?.canRedo == true),
+            canUndo: editorUndoBridge.canUndo || markdownUndoHistory.canUndo(for: document.draft) || (!isUsingLivePreviewEditor && undoManager?.canUndo == true),
+            canRedo: editorUndoBridge.canRedo || markdownUndoHistory.canRedo(for: document.draft) || (!isUsingLivePreviewEditor && undoManager?.canRedo == true),
             onUndo: { performMarkdownUndo() },
             onRedo: { performMarkdownRedo() },
             onInsertSnippet: { appendMarkdownSnippet($0) },
@@ -530,7 +536,7 @@ struct MarkdownFilePreview: View {
             markdownUndoHistory.invalidateIfDiverged(current: document.draft)
         } else if let prev = markdownUndoHistory.popUndo(current: document.draft) {
             document.updateDraft(prev)
-        } else if !isLivePreviewEngine {
+        } else if !isUsingLivePreviewEditor {
             undoManager?.undo()
         }
     }
@@ -540,7 +546,7 @@ struct MarkdownFilePreview: View {
             markdownUndoHistory.invalidateIfDiverged(current: document.draft)
         } else if let next = markdownUndoHistory.popRedo(current: document.draft) {
             document.updateDraft(next)
-        } else if !isLivePreviewEngine {
+        } else if !isUsingLivePreviewEditor {
             undoManager?.redo()
         }
     }
@@ -614,10 +620,12 @@ struct MarkdownFilePreview: View {
             theme: appearance.theme,
             onSelectHeading: { idx in
                 foundation.closeInspector()
-                if !isLivePreviewEngine && mode != .read {
-                    setMode(.read)
-                } else if isLivePreviewEngine && mode == .mindMap {
-                    setMode(.edit)
+                let targetMode = IPadMarkdownSplitTransition.resolvedModeAfterOutlineSelection(
+                    currentMode: mode,
+                    isLivePreviewEngine: isLivePreviewEngine
+                )
+                if targetMode != mode {
+                    setMode(targetMode)
                 }
                 scrollToHeadingID = idx
             }
@@ -722,8 +730,10 @@ struct MarkdownFilePreview: View {
 
     private func setMode(_ newMode: IPadMarkdownMode) {
         guard !loadFailed else { return }
-        if newMode != .split { returnToLivePreviewOnSplitExit = false }
-        let resolved: IPadMarkdownMode = (isLivePreviewEngine && newMode != .mindMap) ? .edit : newMode
+        let resolved = IPadMarkdownSplitTransition.resolvedMode(
+            requested: newMode,
+            isLivePreviewEngine: isLivePreviewEngine
+        )
         if resolved != .edit && resolved != .split { dismissKeyboard() }
         onActivate?()
         expandedRichBlock = nil
@@ -733,7 +743,7 @@ struct MarkdownFilePreview: View {
 
     private func toggleEditingMode() {
         guard !isLivePreviewEngine else {
-            if mode == .mindMap { setMode(.edit) }
+            if mode == .mindMap || mode == .split { setMode(.edit) }
             return
         }
         setMode(mode == .edit ? .read : .edit)
@@ -741,18 +751,12 @@ struct MarkdownFilePreview: View {
 
     private func toggleSplitMode() {
         guard !loadFailed else { return }
-        if isLivePreviewEngine {
-            returnToLivePreviewOnSplitExit = true
-            editorEngineModeRaw = LeafspanMarkdownEditorEngineMode.classicSource.rawValue
-            setMode(.split)
-        } else if mode == .split && returnToLivePreviewOnSplitExit {
-            returnToLivePreviewOnSplitExit = false
-            editorEngineModeRaw = LeafspanMarkdownEditorEngineMode.livePreview.rawValue
-            setMode(.edit)
-        } else {
-            returnToLivePreviewOnSplitExit = false
-            setMode(mode == .split ? .read : .split)
-        }
+        setMode(
+            IPadMarkdownSplitTransition.toggledSplitMode(
+                currentMode: mode,
+                isLivePreviewEngine: isLivePreviewEngine
+            )
+        )
     }
 
     private func toggleMindMapMode() {

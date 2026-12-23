@@ -931,4 +931,55 @@ final class LeafspanIPadUITests: XCTestCase {
         XCTAssertTrue(decoded.contains("中文标签"), "Existing CJK tag must be preserved")
         XCTAssertTrue(decoded.contains("added-tag"), "Newly added tag must be saved")
     }
+
+    @MainActor
+    func testLivePreviewSplitViewPreservesEnginePreferenceAcrossExitAndNavigation() throws {
+        try "# Secondary Note\n\nSecond note body."
+            .write(to: vaultURL.appendingPathComponent("Secondary Note.md"), atomically: true, encoding: .utf8)
+
+        let app = launchApp()
+        let welcomeCard = libraryItem(app, filename: "Welcome Note.md")
+        XCTAssertTrue(welcomeCard.waitForExistence(timeout: 10), "Seeded Welcome Note should appear in Library")
+        welcomeCard.tap()
+
+        let backButton = app.buttons["leafspan.host.backToLibrary"]
+        XCTAssertTrue(backButton.waitForExistence(timeout: 8), "Opening Welcome Note should enter Document Studio")
+
+        let readModePill = app.buttons["leafspan.markdown.mode.read"]
+        let editModePill = app.buttons["leafspan.markdown.mode.edit"]
+        XCTAssertTrue(editModePill.waitForExistence(timeout: 6), "Live Preview toolbar pill should show Edit")
+        XCTAssertFalse(readModePill.exists, "Live Preview toolbar pill should not show Read")
+
+        let docMenu = app.buttons["Document"]
+        XCTAssertTrue(docMenu.waitForExistence(timeout: 5))
+        docMenu.tap()
+
+        let splitButton = app.buttons["Split View"]
+        XCTAssertTrue(splitButton.waitForExistence(timeout: 5), "Document menu should offer Split View")
+        splitButton.tap()
+
+        let splitReaderHeading = app.staticTexts["Welcome Note"]
+        XCTAssertTrue(splitReaderHeading.waitForExistence(timeout: 6), "Split View should display rendered Markdown reader")
+        XCTAssertFalse(readModePill.exists, "Entering Split View must not corrupt global preference to Classic Source")
+
+        if let shotDir = ProcessInfo.processInfo.environment["LEAFSPAN_UI_SHOT_DIR"], !shotDir.isEmpty {
+            let dirURL = URL(fileURLWithPath: shotDir, isDirectory: true)
+            try FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
+            try XCUIScreen.main.screenshot().pngRepresentation
+                .write(to: dirURL.appendingPathComponent("live_preview_split_view.png"), options: .atomic)
+        }
+
+        // Exit Split View via the top mode pill (the old bug left Live Preview permanently stuck in Classic Source).
+        editModePill.tap()
+        XCTAssertFalse(readModePill.exists, "Exiting Split View via Edit pill must keep Live Preview active")
+
+        // Navigate back to Library and open a second note to verify global preference remained Live Preview.
+        backButton.tap()
+        let secondaryCard = libraryItem(app, filename: "Secondary Note.md")
+        XCTAssertTrue(secondaryCard.waitForExistence(timeout: 8))
+        secondaryCard.tap()
+
+        XCTAssertTrue(editModePill.waitForExistence(timeout: 6))
+        XCTAssertFalse(readModePill.exists, "Subsequent notes must still open in Live Preview after Split View")
+    }
 }
