@@ -167,6 +167,21 @@ enum WorkspaceFiles {
         return (content, stamp)
     }
 
+    /// Synchronously reads and decodes a regular Markdown file (UTF-8, UTF-8 BOM,
+    /// UTF-16LE, or UTF-16BE) into LF-normalized text, rejecting non-regular files,
+    /// dataless placeholders, and binary/unsupported encodings.
+    static func readDecodedMarkdownSync(at url: URL) -> LeafspanDecodedText? {
+        var info = Darwin.stat()
+        guard url.path.withCString({ Darwin.lstat($0, &info) }) == 0,
+              (info.st_mode & mode_t(S_IFMT)) == mode_t(S_IFREG),
+              (info.st_flags & UInt32(SF_DATALESS)) == 0,
+              let data = try? Data(contentsOf: url),
+              case .success(let decoded) = LeafspanTextEncodingPolicy.decode(data) else {
+            return nil
+        }
+        return decoded
+    }
+
     /// Reads and decodes UTF-8, UTF-8 BOM, UTF-16LE, or UTF-16BE Markdown
     /// while preserving encoding and line-ending metadata for lossless round-trips.
     static func readDecodedForOpening(_ url: URL) async throws -> (decoded: LeafspanDecodedText, stamp: WorkspaceFileStamp) {
@@ -598,11 +613,9 @@ enum WorkspaceFiles {
               ["md", "markdown"].contains(file.pathExtension.lowercased())
         else { return nil }
 
-        var info = Darwin.stat()
-        guard file.path.withCString({ Darwin.lstat($0, &info) }) == 0,
-              (info.st_mode & mode_t(S_IFMT)) == mode_t(S_IFREG),
-              let source = try? String(contentsOf: file, encoding: .utf8)
-        else { return nil }
+        guard let source = readDecodedMarkdownSync(at: file)?.textNormalizedLF else {
+            return nil
+        }
         return MarkdownOutline.linkableHeadings(in: source)
     }
 

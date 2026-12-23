@@ -284,7 +284,7 @@ final class WorkspaceBacklinkParseCache: @unchecked Sendable {
         }
         lock.unlock()
 
-        guard let content = try? String(contentsOf: url, encoding: .utf8) else { return nil }
+        guard let content = WorkspaceFiles.readDecodedMarkdownSync(at: url)?.textNormalizedLF else { return nil }
         let occurrences = MindMapOutline.linkOccurrences(in: content, includeContext: true)
 
         // If another editor changed the file while it was being read, use this
@@ -457,7 +457,7 @@ enum WorkspaceBacklinks {
             return .loaded(stamp: cached.stamp, occurrences: cached.occurrences)
         }
         guard let stamp = WorkspaceFiles.fileStamp(source),
-              let content = try? String(contentsOf: source, encoding: .utf8) else {
+              let content = WorkspaceFiles.readDecodedMarkdownSync(at: source)?.textNormalizedLF else {
             return .skippedUnavailable
         }
         let parsed = MindMapOutline.linkOccurrences(in: content, includeContext: true)
