@@ -822,6 +822,16 @@ final class GlobalSearchFeatureTests: XCTestCase {
         XCTAssertTrue(GlobalSearchRanker.shouldFindRelated("腹膜透析治疗"))
     }
 
+    func testRelatedSuggestionsSupportMixedCJKAndLatinDigitQueries() {
+        XCTAssertTrue(GlobalSearchRanker.shouldFindRelated("Swift并发"))
+        XCTAssertTrue(GlobalSearchRanker.shouldFindRelated("OAuth2认证"))
+        XCTAssertTrue(GlobalSearchRanker.shouldFindRelated("SwiftUI动画"))
+        XCTAssertTrue(GlobalSearchRanker.shouldFindRelated("2026年Q4复盘"))
+        XCTAssertFalse(GlobalSearchRanker.shouldFindRelated("我的PDF文件"))
+        XCTAssertFalse(GlobalSearchRanker.shouldFindRelated("帮我找Swift文件"))
+        XCTAssertFalse(GlobalSearchRanker.shouldFindRelated("我的Swift"))
+    }
+
     func testRelatedSuggestionsRankAfterDirectMatches() {
         XCTAssertFalse(GlobalSearchRanker.shouldFindRelated("kafka"))
         XCTAssertFalse(GlobalSearchRanker.shouldFindRelated("my file"))

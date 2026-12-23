@@ -302,9 +302,24 @@ enum GlobalSearchRanker {
     // matching content signals; never infer relatedness from names alone.
     static func shouldFindRelated(_ query: String) -> Bool {
         let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        let hanCount = text.unicodeScalars.filter {
-            (0x4E00...0x9FFF).contains($0.value)
-        }.count
+        let isHan: (UnicodeScalar) -> Bool = { scalar in
+            (0x4E00...0x9FFF).contains(scalar.value)
+                || (0x3400...0x4DBF).contains(scalar.value)
+                || (0xF900...0xFAFF).contains(scalar.value)
+        }
+        let ignored: Set<String> = [
+            "my", "the", "and", "about", "file", "files", "folder", "folders",
+            "document", "documents", "note", "notes", "markdown", "search",
+            "content", "pdf", "path", "paths", "location", "where", "find", "locate",
+            "please", "help", "all", "every", "from", "with", "this", "that", "your",
+            "for", "are", "was", "were", "into", "is", "to", "of", "in", "on", "at",
+            "by", "as", "or", "but", "how", "what", "when", "which", "who", "why",
+            "can", "could", "should", "would"
+        ]
+        let latinTerms = text.lowercased().split { ch in
+            ch.unicodeScalars.allSatisfy(isHan) || (!ch.isLetter && !ch.isNumber)
+        }.filter { $0.count >= 2 && !ignored.contains(String($0)) }
+        let hanCount = text.unicodeScalars.filter(isHan).count
         if hanCount > 0 {
             // Chinese generic search terms are not evidence of a substantive
             // topic. Remove them before counting the remaining phrase.
@@ -318,22 +333,14 @@ enum GlobalSearchRanker {
             let meaningful = ignoredPhrases.reduce(text) {
                 $0.replacingOccurrences(of: $1, with: "")
             }
-            return meaningful.unicodeScalars.filter {
-                (0x4E00...0x9FFF).contains($0.value)
-            }.count >= 4
+            let meaningfulHanCount = meaningful.unicodeScalars.filter(isHan).count
+            if meaningfulHanCount >= 4 { return true }
+            // Mixed CJK + Latin/digit queries (e.g. "Swift并发", "OAuth2认证")
+            // combine both scripts into substantive multi-term intent.
+            if !latinTerms.isEmpty && meaningfulHanCount >= 2 { return true }
+            return latinTerms.count >= 2
         }
-        let ignored: Set<String> = [
-            "my", "the", "and", "about", "file", "files", "folder", "folders",
-            "document", "documents", "note", "notes", "markdown", "search",
-            "content", "pdf", "path", "paths", "location", "where", "find", "locate",
-            "please", "help", "all", "every", "from", "with", "this", "that", "your",
-            "for", "are", "was", "were", "into", "is", "to", "of", "in", "on", "at",
-            "by", "as", "or", "but", "how", "what", "when", "which", "who", "why",
-            "can", "could", "should", "would"
-        ]
-        let meaningful = text.lowercased().split { !$0.isLetter && !$0.isNumber }
-            .filter { $0.count >= 2 && !ignored.contains(String($0)) }
-        return meaningful.count >= 2
+        return latinTerms.count >= 2
     }
 
     /// Rank directory components independently from filenames and body text.
