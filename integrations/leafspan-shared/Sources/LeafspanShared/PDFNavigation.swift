@@ -671,3 +671,52 @@ public enum LeafspanWikiLinkCodec {
             .flatMap(URL.init(string:))
     }
 }
+
+/// Pure state resolution and toggle rules for PDF Dark Comfort mode.
+public enum LeafspanPDFDarkComfortPolicy {
+    public struct State: Equatable, Sendable {
+        public var manualEnabled: Bool
+        public var autoFollowsDarkAppearance: Bool
+        public var isDarkAppearance: Bool
+        public var sessionOverride: Bool?
+
+        public init(
+            manualEnabled: Bool,
+            autoFollowsDarkAppearance: Bool,
+            isDarkAppearance: Bool,
+            sessionOverride: Bool? = nil
+        ) {
+            self.manualEnabled = manualEnabled
+            self.autoFollowsDarkAppearance = autoFollowsDarkAppearance
+            self.isDarkAppearance = isDarkAppearance
+            self.sessionOverride = sessionOverride
+        }
+
+        public var isAutoDarkActive: Bool {
+            autoFollowsDarkAppearance && isDarkAppearance
+        }
+
+        public var isEffectiveDarkComfort: Bool {
+            if let sessionOverride {
+                return sessionOverride
+            }
+            return manualEnabled || isAutoDarkActive
+        }
+    }
+
+    /// Toggles effective PDF Dark Comfort in the active reader session.
+    ///
+    /// When Auto-Dark is actively forcing dark mode (`isAutoDarkActive == true`),
+    /// toggling flips `sessionOverride` rather than mutating `manualEnabled` into a
+    /// persistent no-op; otherwise it toggles `manualEnabled` and clears any override.
+    public static func toggled(_ state: State) -> State {
+        var next = state
+        if state.isAutoDarkActive {
+            next.sessionOverride = !state.isEffectiveDarkComfort
+        } else {
+            next.manualEnabled = !state.isEffectiveDarkComfort
+            next.sessionOverride = nil
+        }
+        return next
+    }
+}

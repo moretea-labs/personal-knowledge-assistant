@@ -72,6 +72,24 @@ public final class LeafspanWorkspaceSearchCache: @unchecked Sendable {
         lock.unlock()
     }
 
+    public func invalidateSubtree(path: String) {
+        let stdURL = URL(fileURLWithPath: path).standardizedFileURL
+        let stdPath = stdURL.path
+        let canonicalPath = stdURL.resolvingSymlinksInPath().standardizedFileURL.path
+        let candidates = Set([stdPath, canonicalPath])
+        let prefixes = candidates.map { $0 == "/" ? "/" : ($0.hasSuffix("/") ? $0 : $0 + "/") }
+        lock.lock()
+        let matchingKeys = entries.keys.filter { key in
+            candidates.contains(key) || prefixes.contains(where: { key.hasPrefix($0) })
+        }
+        for key in matchingKeys {
+            if let removed = entries.removeValue(forKey: key) {
+                currentTotalBytes = max(0, currentTotalBytes - removed.bytes)
+            }
+        }
+        lock.unlock()
+    }
+
     @discardableResult
     public func prune(underRoot rootPath: String, keepingPaths validPaths: Set<String>) -> Int {
         let rootURL = URL(fileURLWithPath: rootPath).standardizedFileURL
