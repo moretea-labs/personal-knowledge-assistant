@@ -2123,4 +2123,92 @@ final class LeafspanIPadLifecycleTests: XCTestCase {
             )
         )
     }
+
+    func testCompactPDFChromeHidesOpenTabsStripToAvoidFloatingBackButtonOverlapAndSyncsSplitExit() {
+        let hiddenCompactPDF = IPadDocumentHostChromePolicy.shouldHideCompactPDFChrome(
+            isCompact: true,
+            documentKind: .pdf,
+            isCompactChromeVisible: false,
+            isPDFStudyNoteActive: false,
+            isSplit: false
+        )
+        XCTAssertTrue(hiddenCompactPDF)
+        XCTAssertFalse(
+            IPadDocumentHostChromePolicy.shouldShowOpenTabsStrip(
+                openTabCount: 2,
+                hidesCompactPDFChrome: hiddenCompactPDF
+            )
+        )
+
+        let revealedCompactPDF = IPadDocumentHostChromePolicy.shouldHideCompactPDFChrome(
+            isCompact: true,
+            documentKind: .pdf,
+            isCompactChromeVisible: true,
+            isPDFStudyNoteActive: false,
+            isSplit: false
+        )
+        XCTAssertFalse(revealedCompactPDF)
+        XCTAssertTrue(
+            IPadDocumentHostChromePolicy.shouldShowOpenTabsStrip(
+                openTabCount: 2,
+                hidesCompactPDFChrome: revealedCompactPDF
+            )
+        )
+        XCTAssertFalse(
+            IPadDocumentHostChromePolicy.shouldShowOpenTabsStrip(
+                openTabCount: 1,
+                hidesCompactPDFChrome: revealedCompactPDF
+            )
+        )
+
+        XCTAssertFalse(
+            IPadDocumentHostChromePolicy.shouldHideCompactPDFChrome(
+                isCompact: true,
+                documentKind: .pdf,
+                isCompactChromeVisible: false,
+                isPDFStudyNoteActive: true,
+                isSplit: false
+            )
+        )
+        XCTAssertFalse(
+            IPadDocumentHostChromePolicy.shouldHideCompactPDFChrome(
+                isCompact: true,
+                documentKind: .pdf,
+                isCompactChromeVisible: false,
+                isPDFStudyNoteActive: false,
+                isSplit: true
+            )
+        )
+        XCTAssertFalse(
+            IPadDocumentHostChromePolicy.shouldHideCompactPDFChrome(
+                isCompact: true,
+                documentKind: .markdown,
+                isCompactChromeVisible: false,
+                isPDFStudyNoteActive: false,
+                isSplit: false
+            )
+        )
+        XCTAssertFalse(
+            IPadDocumentHostChromePolicy.shouldHideCompactPDFChrome(
+                isCompact: false,
+                documentKind: .pdf,
+                isCompactChromeVisible: false,
+                isPDFStudyNoteActive: false,
+                isSplit: false
+            )
+        )
+
+        XCTAssertFalse(
+            IPadDocumentHostChromePolicy.resolvedCompactChromeVisibilityAfterSplitChange(
+                isCompactChromeVisible: true,
+                isSplit: false
+            )
+        )
+        XCTAssertTrue(
+            IPadDocumentHostChromePolicy.resolvedCompactChromeVisibilityAfterSplitChange(
+                isCompactChromeVisible: true,
+                isSplit: true
+            )
+        )
+    }
 }

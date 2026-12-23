@@ -523,3 +523,33 @@ private struct PersistedSession: Codable {
     let presentationMode: LeafspanDocumentPresentationMode
     let page: Int?
 }
+
+enum IPadDocumentHostChromePolicy {
+    static func shouldHideCompactPDFChrome(
+        isCompact: Bool,
+        documentKind: LeafspanDocumentKind?,
+        isCompactChromeVisible: Bool,
+        isPDFStudyNoteActive: Bool,
+        isSplit: Bool
+    ) -> Bool {
+        isCompact
+            && documentKind == .pdf
+            && !isCompactChromeVisible
+            && !isPDFStudyNoteActive
+            && !isSplit
+    }
+
+    static func shouldShowOpenTabsStrip(
+        openTabCount: Int,
+        hidesCompactPDFChrome: Bool
+    ) -> Bool {
+        openTabCount >= 2 && !hidesCompactPDFChrome
+    }
+
+    static func resolvedCompactChromeVisibilityAfterSplitChange(
+        isCompactChromeVisible: Bool,
+        isSplit: Bool
+    ) -> Bool {
+        isSplit ? isCompactChromeVisible : false
+    }
+}

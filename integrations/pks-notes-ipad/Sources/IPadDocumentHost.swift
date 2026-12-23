@@ -43,11 +43,13 @@ struct IPadDocumentHost: View {
     }
 
     private var hidesCompactPDFChrome: Bool {
-        horizontalSizeClass == .compact
-            && document?.kind == .pdf
-            && !isCompactChromeVisible
-            && !isPDFStudyNoteActive
-            && !foundation.isSplit
+        IPadDocumentHostChromePolicy.shouldHideCompactPDFChrome(
+            isCompact: horizontalSizeClass == .compact,
+            documentKind: document?.kind,
+            isCompactChromeVisible: isCompactChromeVisible,
+            isPDFStudyNoteActive: isPDFStudyNoteActive,
+            isSplit: foundation.isSplit
+        )
     }
 
     var body: some View {
@@ -131,7 +133,10 @@ struct IPadDocumentHost: View {
         }
         .background(appearance.theme.canvas)
         .safeAreaInset(edge: .top, spacing: 0) {
-            if workspace.openTabs.count >= 2 {
+            if IPadDocumentHostChromePolicy.shouldShowOpenTabsStrip(
+                openTabCount: workspace.openTabs.count,
+                hidesCompactPDFChrome: hidesCompactPDFChrome
+            ) {
                 openTabsStrip
             }
         }
@@ -149,10 +154,12 @@ struct IPadDocumentHost: View {
                         .frame(width: 34, height: 34)
                         .background(Circle().fill(appearance.theme.surface.opacity(0.85)))
                         .overlay(Circle().strokeBorder(appearance.theme.hairline, lineWidth: 0.75))
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .padding(.leading, 12)
-                .padding(.top, 8)
+                .padding(.leading, 7)
+                .padding(.top, 3)
                 .accessibilityLabel(String(localized: "Back to Library"))
                 .accessibilityIdentifier("leafspan.host.backToLibrary")
             }
@@ -177,6 +184,15 @@ struct IPadDocumentHost: View {
         .onChange(of: foundation.interaction.companionDocumentID) { _, newID in
             if newID == nil && isPDFStudyNoteActive {
                 isPDFStudyNoteActive = false
+            }
+        }
+        .onChange(of: foundation.isSplit) { _, isSplit in
+            let nextChrome = IPadDocumentHostChromePolicy.resolvedCompactChromeVisibilityAfterSplitChange(
+                isCompactChromeVisible: isCompactChromeVisible,
+                isSplit: isSplit
+            )
+            if isCompactChromeVisible != nextChrome {
+                isCompactChromeVisible = nextChrome
             }
         }
 

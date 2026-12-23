@@ -1229,4 +1229,68 @@ final class LeafspanIPadUITests: XCTestCase {
         backButton.tap()
         XCTAssertTrue(libraryItem(app, filename: "Sketch Host.md").waitForExistence(timeout: 8))
     }
+
+    @MainActor
+    func testCompactMultiTabPDFHidesTabStripInImmersiveChromeWithoutOverlappingBackButton() throws {
+        let app = launchApp()
+
+        // 1. Open Welcome Note first so openTabs will have >= 2 tabs when opening Sample Paper.pdf
+        let welcomeItem = libraryItem(app, filename: "Welcome Note.md")
+        XCTAssertTrue(welcomeItem.waitForExistence(timeout: 10), "Seeded Welcome Note should appear in Library")
+        welcomeItem.tap()
+
+        let backButton = app.buttons["leafspan.host.backToLibrary"]
+        XCTAssertTrue(backButton.waitForExistence(timeout: 8))
+        backButton.tap()
+
+        // 2. Open Sample Paper.pdf (now openTabs.count >= 2)
+        let pdfItem = libraryItem(app, filename: "Sample Paper.pdf")
+        XCTAssertTrue(pdfItem.waitForExistence(timeout: 8))
+        pdfItem.tap()
+
+        XCTAssertTrue(backButton.waitForExistence(timeout: 8))
+        XCTAssertTrue(backButton.isHittable, "Floating back button must be hittable in compact PDF immersive mode")
+        XCTAssertGreaterThanOrEqual(backButton.frame.width, 44.0, "Floating back button width must meet 44pt target")
+        XCTAssertGreaterThanOrEqual(backButton.frame.height, 44.0, "Floating back button height must meet 44pt target")
+
+        let tabClosePredicate = NSPredicate(format: "identifier BEGINSWITH %@", "leafspan.document.tab.close.")
+        let anyTabClose = app.buttons.matching(tabClosePredicate).firstMatch
+        XCTAssertFalse(
+            anyTabClose.exists && anyTabClose.isHittable,
+            "Open tabs strip must stay hidden during compact PDF immersive mode so it does not overlap the floating Back button"
+        )
+
+        if let shotDir = ProcessInfo.processInfo.environment["LEAFSPAN_UI_SHOT_DIR"], !shotDir.isEmpty {
+            let dirURL = URL(fileURLWithPath: shotDir, isDirectory: true)
+            try FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
+            try XCUIScreen.main.screenshot().pngRepresentation
+                .write(to: dirURL.appendingPathComponent("compact_multitab_pdf_immersive.png"), options: .atomic)
+        }
+
+        // 3. Tap PDF center to reveal HUD + nav bar + open tabs strip
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45)).tap()
+        let pdfSearch = app.buttons["leafspan.pdf.search"]
+        XCTAssertTrue(pdfSearch.waitForExistence(timeout: 6), "Tapping PDF should reveal compact PDF action pill")
+        XCTAssertTrue(anyTabClose.waitForExistence(timeout: 6), "Revealing compact PDF chrome should show open tabs strip")
+        XCTAssertTrue(backButton.waitForExistence(timeout: 6))
+        XCTAssertFalse(
+            backButton.frame.intersects(anyTabClose.frame),
+            "Revealed Back button (\(backButton.frame)) must not overlap open tab strip (\(anyTabClose.frame))"
+        )
+
+        if let shotDir = ProcessInfo.processInfo.environment["LEAFSPAN_UI_SHOT_DIR"], !shotDir.isEmpty {
+            let dirURL = URL(fileURLWithPath: shotDir, isDirectory: true)
+            try FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
+            try XCUIScreen.main.screenshot().pngRepresentation
+                .write(to: dirURL.appendingPathComponent("compact_multitab_pdf_hud_revealed.png"), options: .atomic)
+        }
+
+        // 4. Switch tab back to Welcome Note and return to Library
+        let welcomeTab = app.buttons["Welcome Note"]
+        XCTAssertTrue(welcomeTab.waitForExistence(timeout: 4))
+        welcomeTab.tap()
+        XCTAssertTrue(backButton.waitForExistence(timeout: 6))
+        backButton.tap()
+        XCTAssertTrue(libraryItem(app, filename: "Sample Paper.pdf").waitForExistence(timeout: 8))
+    }
 }
