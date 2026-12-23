@@ -555,4 +555,64 @@ final class LeafspanIPadLifecycleTests: XCTestCase {
             .anyInput
         )
     }
+
+    func testWorkspaceSwitchClearsStaleStateAndSanitizesMindMapAndStarterGuide() async throws {
+        let workspaceA = tempWorkspace.appendingPathComponent("WorkspaceA", isDirectory: true)
+        let workspaceB = tempWorkspace.appendingPathComponent("WorkspaceB", isDirectory: true)
+        let missingWorkspace = tempWorkspace.appendingPathComponent("MissingWorkspace", isDirectory: true)
+        try FileManager.default.createDirectory(at: workspaceA, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: workspaceB, withIntermediateDirectories: true)
+
+        let noteA = workspaceA.appendingPathComponent("Alpha.md")
+        try "# Alpha\n\n#alpha-tag".write(to: noteA, atomically: true, encoding: .utf8)
+
+        let coordinator = IPadWorkspaceCoordinator()
+        coordinator.openWorkspaceForUITest(workspaceA)
+        await waitUntilScanned(coordinator)
+        let docA = try XCTUnwrap(coordinator.document(at: noteA))
+        coordinator.selectedDocument = docA
+        coordinator.toggleFavorite(docA)
+        _ = coordinator.quickCapture(text: "Alpha short note", tags: ["inbox"])
+
+        // 1. Switching to an empty Workspace B must clear Workspace A's state immediately.
+        coordinator.openWorkspaceForUITest(workspaceB)
+        XCTAssertEqual(coordinator.root?.standardizedFileURL, workspaceB.standardizedFileURL)
+        XCTAssertTrue(coordinator.documents.isEmpty)
+        XCTAssertTrue(coordinator.flattenedOpenableDocuments.isEmpty)
+        XCTAssertTrue(coordinator.openTabs.isEmpty)
+        XCTAssertNil(coordinator.selectedDocument)
+        XCTAssertTrue(coordinator.favoriteDocuments.isEmpty)
+        XCTAssertTrue(coordinator.shortNotes.isEmpty)
+        XCTAssertEqual(coordinator.workspaceStats.notes, 0)
+
+        for _ in 0..<40 {
+            if !coordinator.isLoadingWorkspace { break }
+            try? await Task.sleep(for: .milliseconds(30))
+        }
+        XCTAssertTrue(coordinator.documents.isEmpty)
+
+        // 2. Mind map creation must sanitize traversal/dot titles and handle collisions.
+        let dotdotMap = try XCTUnwrap(coordinator.createNewMindMap(title: ".."))
+        XCTAssertFalse(dotdotMap.url.lastPathComponent.hasPrefix("."))
+        XCTAssertEqual(dotdotMap.url.deletingLastPathComponent().standardizedFileURL, workspaceB.standardizedFileURL)
+
+        let slashMap1 = try XCTUnwrap(coordinator.createNewMindMap(title: "Systems/Phase: 1"))
+        let slashMap2 = try XCTUnwrap(coordinator.createNewMindMap(title: "Systems/Phase: 1"))
+        XCTAssertNotEqual(slashMap1.url, slashMap2.url)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: slashMap1.url.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: slashMap2.url.path))
+
+        // 3. Starter guide creation must immediately return and select the Welcome note.
+        let welcomeDoc = await coordinator.createStarterGuide()
+        XCTAssertNotNil(welcomeDoc)
+        XCTAssertEqual(coordinator.selectedDocument?.id, welcomeDoc?.id)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: try XCTUnwrap(welcomeDoc).url.path))
+
+        // 4. Switching to a missing directory must clear prior workspace state when root becomes nil.
+        coordinator.openWorkspaceForUITest(missingWorkspace)
+        XCTAssertNil(coordinator.root)
+        XCTAssertTrue(coordinator.documents.isEmpty)
+        XCTAssertNil(coordinator.selectedDocument)
+        XCTAssertNotNil(coordinator.errorMessage)
+    }
 }

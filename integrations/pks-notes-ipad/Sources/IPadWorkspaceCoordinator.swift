@@ -301,11 +301,12 @@ final class IPadWorkspaceCoordinator: ObservableObject {
         }
     }
 
-    private func resetWorkspaceAfterScanFailure(_ error: Error) {
-        isLoadingWorkspace = false
+    private func clearWorkspaceDerivedState() {
         documents = []
         flattenedOpenableDocuments = []
         markdownDocuments = []
+        shortNoteDocuments = []
+        shortNotes = []
         handwrittenDocuments = []
         pdfDocuments = []
         mindMapDocuments = []
@@ -313,13 +314,26 @@ final class IPadWorkspaceCoordinator: ObservableObject {
         documentsByPath = [:]
         workspaceStats = WorkspaceStats(notes: 0, pdfs: 0, mindMaps: 0, images: 0)
         sectionCounts = SectionCounts(all: 0, markdown: 0, handwritten: 0, pdfs: 0, mindMaps: 0)
+        modificationDates = [:]
         recentDocuments = []
         favoriteDocuments = []
+        wikiLinkCandidates = []
         searchEntries = []
         tagIndex = .empty
         availableTemplates = []
+        unresolvedCloudConflicts = []
+        storageInventory = nil
+        openTabs = []
+        selectedDocument = nil
+        searchQuery = ""
+        isSearching = false
         searchResult = LeafspanWorkspaceSearch.Result()
         libraryRevision &+= 1
+    }
+
+    private func resetWorkspaceAfterScanFailure(_ error: Error) {
+        isLoadingWorkspace = false
+        clearWorkspaceDerivedState()
         errorMessage = error.localizedDescription
     }
 
@@ -825,32 +839,7 @@ final class IPadWorkspaceCoordinator: ObservableObject {
         let destination = document.url.deletingLastPathComponent().appendingPathComponent(targetName)
         guard destination.standardizedFileURL != document.url.standardizedFileURL else { return }
         do {
-            try FileManager.default.moveItem(at: document.url, to: destination)
-            let wasSelected = selectedDocument?.id == document.id
-            let selectedDescendant = LeafspanWorkspacePathUtilities.isDescendant(selectedDocument?.url, ofFolder: document.url)
-            reconcileDocumentLocationChange(from: document.url, to: destination)
-            let rebasedChildren = LeafspanWorkspacePathUtilities.rebasedSubtree(
-                document.children,
-                oldRoot: document.url,
-                newRoot: destination
-            )
-            let renamed = LeafspanDocument(
-                url: destination,
-                kind: document.kind,
-                children: rebasedChildren,
-                modifiedAt: Date()
-            )
-            applyLocalReplace(old: document, with: renamed)
-            if wasSelected {
-                selectedDocument = renamed
-            } else if selectedDescendant, let currentSel = selectedDocument,
-                      let migrated = LeafspanWorkspacePathUtilities.rebasedURL(
-                        for: currentSel.url,
-                        oldRoot: document.url,
-                        newRoot: destination
-                      ) {
-                selectedDocument = self.document(at: migrated) ?? LeafspanDocument(url: migrated, kind: currentSel.kind)
-            }
+            try commitRelocation(of: document, to: destination)
         } catch {
             errorMessage = error.localizedDescription
         }
@@ -881,36 +870,40 @@ final class IPadWorkspaceCoordinator: ObservableObject {
             return false
         }
         do {
-            try FileManager.default.moveItem(at: document.url, to: destination)
-            let wasSelected = selectedDocument?.id == document.id
-            let selectedDescendant = LeafspanWorkspacePathUtilities.isDescendant(selectedDocument?.url, ofFolder: document.url)
-            reconcileDocumentLocationChange(from: document.url, to: destination)
-            let rebasedChildren = LeafspanWorkspacePathUtilities.rebasedSubtree(
-                document.children,
-                oldRoot: document.url,
-                newRoot: destination
-            )
-            let moved = LeafspanDocument(
-                url: destination,
-                kind: document.kind,
-                children: rebasedChildren,
-                modifiedAt: Date()
-            )
-            applyLocalReplace(old: document, with: moved)
-            if wasSelected {
-                selectedDocument = moved
-            } else if selectedDescendant, let currentSel = selectedDocument,
-                      let migrated = LeafspanWorkspacePathUtilities.rebasedURL(
-                        for: currentSel.url,
-                        oldRoot: document.url,
-                        newRoot: destination
-                      ) {
-                selectedDocument = self.document(at: migrated) ?? LeafspanDocument(url: migrated, kind: currentSel.kind)
-            }
+            try commitRelocation(of: document, to: destination)
             return true
         } catch {
             errorMessage = error.localizedDescription
             return false
+        }
+    }
+
+    private func commitRelocation(of document: LeafspanDocument, to destination: URL) throws {
+        try FileManager.default.moveItem(at: document.url, to: destination)
+        let wasSelected = selectedDocument?.id == document.id
+        let selectedDescendant = LeafspanWorkspacePathUtilities.isDescendant(selectedDocument?.url, ofFolder: document.url)
+        reconcileDocumentLocationChange(from: document.url, to: destination)
+        let rebasedChildren = LeafspanWorkspacePathUtilities.rebasedSubtree(
+            document.children,
+            oldRoot: document.url,
+            newRoot: destination
+        )
+        let relocated = LeafspanDocument(
+            url: destination,
+            kind: document.kind,
+            children: rebasedChildren,
+            modifiedAt: Date()
+        )
+        applyLocalReplace(old: document, with: relocated)
+        if wasSelected {
+            selectedDocument = relocated
+        } else if selectedDescendant, let currentSel = selectedDocument,
+                  let migrated = LeafspanWorkspacePathUtilities.rebasedURL(
+                    for: currentSel.url,
+                    oldRoot: document.url,
+                    newRoot: destination
+                  ) {
+            selectedDocument = self.document(at: migrated) ?? LeafspanDocument(url: migrated, kind: currentSel.kind)
         }
     }
 
@@ -1124,18 +1117,16 @@ final class IPadWorkspaceCoordinator: ObservableObject {
     @discardableResult
     func createNewMindMap(title: String, inDirectory customDir: URL? = nil) -> LeafspanDocument? {
         guard let dir = customDir ?? creationDirectory() else { return nil }
-        let cleaned = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        let baseName = cleaned.isEmpty ? String(localized: "Untitled Mind Map") : cleaned
-        let safeBase = baseName
-            .replacingOccurrences(of: "/", with: "-")
-            .replacingOccurrences(of: ":", with: "-")
-        var candidate = dir.appendingPathComponent("\(safeBase).md")
-        var suffix = 2
-        while FileManager.default.fileExists(atPath: candidate.path) {
-            candidate = dir.appendingPathComponent("\(safeBase) \(suffix).md")
-            suffix += 1
-        }
-        let content = "# \(baseName)\n\n- \(String(localized: "Topic 1"))\n- \(String(localized: "Topic 2"))\n"
+        let fallback = String(localized: "Untitled Mind Map")
+        let safeBase = LeafspanWorkspacePathUtilities.sanitizedPathComponent(title, fallback: fallback)
+        let candidate = LeafspanWorkspacePathUtilities.uniqueDestinationURL(
+            directory: dir,
+            baseName: safeBase,
+            pathExtension: "md"
+        )
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let displayTitle = (trimmed.isEmpty || trimmed == "." || trimmed == "..") ? safeBase : trimmed
+        let content = "# \(displayTitle)\n\n- \(String(localized: "Topic 1"))\n- \(String(localized: "Topic 2"))\n"
         do {
             try content.write(to: candidate, atomically: true, encoding: .utf8)
             let created = LeafspanDocument(url: candidate, kind: .markdown, modifiedAt: Date())
@@ -1295,8 +1286,17 @@ final class IPadWorkspaceCoordinator: ObservableObject {
                 in: dir,
                 language: language
             )
+            let welcomeDoc = LeafspanDocument(url: result.welcomeNoteURL, kind: .markdown, modifiedAt: Date())
+            let folderDoc = LeafspanDocument(
+                url: result.folderURL,
+                kind: .folder,
+                children: [welcomeDoc],
+                modifiedAt: Date()
+            )
+            applyLocalInsert(folderDoc)
+            selectedDocument = welcomeDoc
             refresh(selecting: result.welcomeNoteURL)
-            return document(at: result.welcomeNoteURL)
+            return welcomeDoc
         } catch {
             errorMessage = error.localizedDescription
             return nil
@@ -1340,6 +1340,7 @@ final class IPadWorkspaceCoordinator: ObservableObject {
         scanTask?.cancel()
         indexTask?.cancel()
         searchTask?.cancel()
+        shortNoteTask?.cancel()
         guard let accessingURL else { return }
         access.endAccess(to: accessingURL)
         self.accessingURL = nil
@@ -1412,12 +1413,14 @@ final class IPadWorkspaceCoordinator: ObservableObject {
             reauthorizationRequiredPath = lastKnownPath
             errorMessage = String(localized: "Workspace permission expired or was revoked. Choose the folder again to reauthorize.")
             root = nil
+            clearWorkspaceDerivedState()
             isLoadingWorkspace = false
             return
         case .offlineOrEvicted(_, let detail):
             if didStart { access.endAccess(to: url) }
             errorMessage = detail
             root = nil
+            clearWorkspaceDerivedState()
             isLoadingWorkspace = false
             return
         case .missingDirectory(let lastKnownPath):
@@ -1426,6 +1429,7 @@ final class IPadWorkspaceCoordinator: ObservableObject {
             reauthorizationRequiredPath = lastKnownPath
             errorMessage = String(localized: "Workspace folder could not be found. Choose it again.")
             root = nil
+            clearWorkspaceDerivedState()
             isLoadingWorkspace = false
             return
         }
@@ -1433,10 +1437,7 @@ final class IPadWorkspaceCoordinator: ObservableObject {
         accessingURL = didStart ? url : nil
         root = url
         UserDefaults.standard.set(url.standardizedFileURL.path, forKey: "leafspan.ipad.workspace.lastPath")
-        openTabs = []
-        selectedDocument = nil
-        searchQuery = ""
-        searchResult = LeafspanWorkspaceSearch.Result()
+        clearWorkspaceDerivedState()
 
         if persistBookmark {
             Task.detached(priority: .utility) {
