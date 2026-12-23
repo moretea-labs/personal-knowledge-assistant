@@ -49,6 +49,17 @@ final class MarkdownLeafnoteEmbedsTests: XCTestCase {
         XCTAssertEqual(LeafspanMarkdownLeafnoteEmbeds.pageIndex(fromFragment: "page-0"), 0)
         XCTAssertEqual(LeafspanMarkdownLeafnoteEmbeds.pageIndex(fromFragment: "-2"), 0)
         XCTAssertEqual(LeafspanMarkdownLeafnoteEmbeds.pageIndex(fromFragment: "invalid"), 0)
+
+        XCTAssertNil(LeafspanMarkdownLeafnoteEmbeds.optionalPageIndex(fromFragment: nil))
+        XCTAssertNil(LeafspanMarkdownLeafnoteEmbeds.optionalPageIndex(fromFragment: ""))
+        XCTAssertNil(LeafspanMarkdownLeafnoteEmbeds.optionalPageIndex(fromFragment: "page-0"))
+        XCTAssertNil(LeafspanMarkdownLeafnoteEmbeds.optionalPageIndex(fromFragment: "-2"))
+        XCTAssertNil(LeafspanMarkdownLeafnoteEmbeds.optionalPageIndex(fromFragment: "invalid"))
+        XCTAssertEqual(LeafspanMarkdownLeafnoteEmbeds.optionalPageIndex(fromFragment: "p4"), 3)
+        XCTAssertEqual(LeafspanMarkdownLeafnoteEmbeds.optionalPageIndex(fromFragment: "p-2"), 1)
+        XCTAssertEqual(LeafspanMarkdownLeafnoteEmbeds.optionalPageIndex(fromFragment: "p.5"), 4)
+        XCTAssertEqual(LeafspanMarkdownLeafnoteEmbeds.optionalPageIndex(fromFragment: "3"), 2)
+        XCTAssertEqual(LeafspanMarkdownLeafnoteEmbeds.optionalPageIndex(fromFragment: "page=2&zoom=1.5"), 1)
     }
 
     func testPreservesCRLFAndIsolatesFrontmatter() {

@@ -327,22 +327,9 @@ enum IPadMarkdownLinkResolver {
         return workspace.document(at: rootResolved)
     }
 
-    /// Parses a 0-based `.leafnote` page index from an embed anchor or link fragment (`#page-3` -> `2`).
+    /// Parses a 0-based `.leafnote` page index from an embed anchor or link fragment (`#page-3`, `#p3`, `#p.3`, `#3`).
     static func leafnotePageIndex(fromAnchor rawAnchor: String?) -> Int? {
-        guard let fragment = rawAnchor?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
-              !fragment.isEmpty else {
-            return nil
-        }
-        let digits: Substring
-        if fragment.hasPrefix("page-") {
-            digits = fragment.dropFirst("page-".count)
-        } else if fragment.hasPrefix("page=") {
-            digits = fragment.dropFirst("page=".count)
-        } else {
-            return nil
-        }
-        guard let page = Int(digits), page > 0 else { return nil }
-        return page - 1
+        LeafspanMarkdownLeafnoteEmbeds.optionalPageIndex(fromFragment: rawAnchor)
     }
 
     static func leafnotePageNumber(from link: URL) -> Int? {

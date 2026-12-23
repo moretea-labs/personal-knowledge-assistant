@@ -555,18 +555,25 @@ final class LeafspanIPadEditorialReaderTests: XCTestCase {
     }
 
     func testEditorialReaderLeafnoteAnchorAndAlreadyMountedHandwrittenPageSync() throws {
-        // 1. Anchor parsing across valid, uppercase, non-page, and empty inputs.
+        // 1. Anchor parsing across valid, shorthand, multi-param, uppercase, non-page, and empty inputs.
         XCTAssertEqual(IPadMarkdownLinkResolver.leafnotePageIndex(fromAnchor: "page-3"), 2)
         XCTAssertEqual(IPadMarkdownLinkResolver.leafnotePageIndex(fromAnchor: " PAGE=4 "), 3)
+        XCTAssertEqual(IPadMarkdownLinkResolver.leafnotePageIndex(fromAnchor: "p3"), 2)
+        XCTAssertEqual(IPadMarkdownLinkResolver.leafnotePageIndex(fromAnchor: "p-2"), 1)
+        XCTAssertEqual(IPadMarkdownLinkResolver.leafnotePageIndex(fromAnchor: "p.5"), 4)
+        XCTAssertEqual(IPadMarkdownLinkResolver.leafnotePageIndex(fromAnchor: "3"), 2)
+        XCTAssertEqual(IPadMarkdownLinkResolver.leafnotePageIndex(fromAnchor: "page=2&zoom=1.5"), 1)
         XCTAssertNil(IPadMarkdownLinkResolver.leafnotePageIndex(fromAnchor: "diagram"))
         XCTAssertNil(IPadMarkdownLinkResolver.leafnotePageIndex(fromAnchor: "page-0"))
         XCTAssertNil(IPadMarkdownLinkResolver.leafnotePageIndex(fromAnchor: nil))
 
         let url = try XCTUnwrap(URL(string: "leafspan-wikilink://Sketch%20A#page-5"))
         XCTAssertEqual(IPadMarkdownLinkResolver.leafnotePageNumber(from: url), 5)
+        let shorthandURL = try XCTUnwrap(URL(string: "leafspan-wikilink://Sketch%20A#p3"))
+        XCTAssertEqual(IPadMarkdownLinkResolver.leafnotePageNumber(from: shorthandURL), 3)
 
         // 2. Editorial Reader block parser preserves pageAnchor and resolves the 0-based page index.
-        let markdown = "# Reader Note\n\n![[Diagram.leafnote#page-3|Flow]]\n\n![[Diagram.leafnote#overview]]\n"
+        let markdown = "# Reader Note\n\n![[Diagram.leafnote#page-3|Flow]]\n\n![[Diagram.leafnote#p.4]]\n\n![[Diagram.leafnote#overview]]\n"
         let prepared = IPadEditorialMarkdownReader.PreparedContent.build(from: markdown)
         let anchors: [String?] = prepared.items.compactMap { item in
             guard case .block(let block) = item,
@@ -575,9 +582,10 @@ final class LeafspanIPadEditorialReaderTests: XCTestCase {
             }
             return pageAnchor
         }
-        XCTAssertEqual(anchors.count, 2)
+        XCTAssertEqual(anchors.count, 3)
         XCTAssertEqual(IPadMarkdownLinkResolver.leafnotePageIndex(fromAnchor: anchors[0]), 2)
-        XCTAssertNil(IPadMarkdownLinkResolver.leafnotePageIndex(fromAnchor: anchors[1]))
+        XCTAssertEqual(IPadMarkdownLinkResolver.leafnotePageIndex(fromAnchor: anchors[1]), 3)
+        XCTAssertNil(IPadMarkdownLinkResolver.leafnotePageIndex(fromAnchor: anchors[2]))
 
         // 3. Initial restoration prioritizes explicit page, falls back to session, and clamps bounds.
         XCTAssertEqual(

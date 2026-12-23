@@ -20,11 +20,12 @@ public enum LeafspanMarkdownLeafnoteEmbeds {
         return allowed
     }()
 
-    /// Parses a `#page-N`, `#page=N`, `#pN`, `#p-N`, `#p.N`, or `#N` fragment into a 0-based page index.
-    public static func pageIndex(fromFragment fragment: String?) -> Int {
-        guard let fragment else { return 0 }
+    /// Parses a `#page-N`, `#page=N`, `#pN`, `#p-N`, `#p.N`, or `#N` fragment into a 0-based page index,
+    /// returning `nil` when the fragment is absent or not a valid 1-based page anchor.
+    public static func optionalPageIndex(fromFragment fragment: String?) -> Int? {
+        guard let fragment else { return nil }
         let trimmed = fragment.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard !trimmed.isEmpty else { return 0 }
+        guard !trimmed.isEmpty else { return nil }
 
         let parts = trimmed.split(separator: "&").map { String($0).trimmingCharacters(in: .whitespaces) }
         for part in parts {
@@ -32,7 +33,12 @@ public enum LeafspanMarkdownLeafnoteEmbeds {
                 return index
             }
         }
-        return 0
+        return nil
+    }
+
+    /// Parses a `#page-N`, `#page=N`, `#pN`, `#p-N`, `#p.N`, or `#N` fragment into a 0-based page index.
+    public static func pageIndex(fromFragment fragment: String?) -> Int {
+        optionalPageIndex(fromFragment: fragment) ?? 0
     }
 
     private static func parsePageToken(_ token: String, allowBareDigits: Bool) -> Int? {
