@@ -10,3 +10,5 @@ native/pks-core/target/
 # Locally built PKS native addon. Keep the generated Mach-O artifact out of Git.
 /dist/native/
 .tmp/
+__pycache__/
+*.pyc
