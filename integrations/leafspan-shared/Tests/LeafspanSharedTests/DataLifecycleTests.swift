@@ -511,6 +511,121 @@ final class DataLifecycleTests: XCTestCase {
         XCTAssertEqual(results, [1, 1, 1, 1, 1])
     }
 
+    func testCostLRUPreservesWarmEntriesOnOversizedInsertAndZeroBudgetTrim() {
+        let lru = LeafspanCostLRU<String, String>(maxCostBytes: 1000, maxCount: 10)
+        lru.insert("alpha", forKey: "a", costBytes: 400)
+        lru.insert("beta", forKey: "b", costBytes: 400)
+
+        // New oversized entry must not wipe out warm entries.
+        lru.insert("too-big", forKey: "huge", costBytes: 1500)
+        XCTAssertNil(lru.value(forKey: "huge"))
+        XCTAssertEqual(lru.value(forKey: "a"), "alpha")
+        XCTAssertEqual(lru.value(forKey: "b"), "beta")
+        XCTAssertEqual(lru.metrics().count, 2)
+        XCTAssertEqual(lru.metrics().currentCostBytes, 800)
+
+        // Updating an existing key with an oversized payload removes the stale value without wiping other keys.
+        lru.insert("oversized-a", forKey: "a", costBytes: 1500)
+        XCTAssertNil(lru.value(forKey: "a"))
+        XCTAssertEqual(lru.value(forKey: "b"), "beta")
+        XCTAssertEqual(lru.metrics().count, 1)
+        XCTAssertEqual(lru.metrics().currentCostBytes, 400)
+
+        // Zero-budget cache stays zero even after non-zero fraction trims.
+        let zeroCost = LeafspanCostLRU<String, String>(maxCostBytes: 0, maxCount: 10)
+        zeroCost.trim(toFraction: 0.5)
+        zeroCost.insert("x", forKey: "x", costBytes: 10)
+        XCTAssertEqual(zeroCost.metrics().maxCostBytes, 0)
+        XCTAssertEqual(zeroCost.metrics().count, 0)
+
+        let zeroCount = LeafspanCostLRU<String, String>(maxCostBytes: 1000, maxCount: 0)
+        zeroCount.trim(toFraction: 0.5)
+        zeroCount.insert("x", forKey: "x", costBytes: 10)
+        XCTAssertEqual(zeroCount.metrics().maxCount, 0)
+        XCTAssertEqual(zeroCount.metrics().count, 0)
+    }
+
+    func testInFlightCoalescerCancelledTaskDoesNotEvictReplacementRun() async {
+        let coalescer = LeafspanInFlightCoalescer<String, Int>()
+        final class State: @unchecked Sendable {
+            private let lock = NSLock()
+            var runs = 0
+            var firstFinished = false
+            func nextRun() -> Int {
+                lock.lock()
+                defer { lock.unlock() }
+                runs += 1
+                return runs
+            }
+            func markFirstFinished() {
+                lock.lock()
+                firstFinished = true
+                lock.unlock()
+            }
+        }
+        let state = State()
+
+        let firstTask = Task {
+            await coalescer.run(key: "doc-key") {
+                _ = state.nextRun()
+                // Ignore cancellation briefly so it finishes AFTER replacement starts.
+                try? await Task.sleep(nanoseconds: 120_000_000)
+                state.markFirstFinished()
+                return 1
+            }
+        }
+
+        try? await Task.sleep(nanoseconds: 25_000_000)
+        coalescer.cancel(key: "doc-key")
+
+        let secondTask = Task {
+            await coalescer.run(key: "doc-key") {
+                _ = state.nextRun()
+                try? await Task.sleep(nanoseconds: 220_000_000)
+                return 2
+            }
+        }
+
+        // Wait until the first cancelled task has exited and tried to clean up.
+        _ = await firstTask.value
+        XCTAssertTrue(state.firstFinished)
+
+        // Third caller arriving while secondTask is still running must coalesce onto secondTask, not start a 3rd run.
+        let thirdResult = await coalescer.run(key: "doc-key") {
+            _ = state.nextRun()
+            return 3
+        }
+        let secondResult = await secondTask.value
+        XCTAssertEqual(secondResult, 2)
+        XCTAssertEqual(thirdResult, 2)
+        XCTAssertEqual(state.runs, 2)
+    }
+
+    func testResourceGovernorCancelsNewViewportTasksWhenBackgroundJobsZero() {
+        let governor = LeafspanResourceGovernor()
+        governor.updateMemoryPressure(.critical)
+
+        final class Flag: @unchecked Sendable {
+            private let lock = NSLock()
+            var cancelled = false
+            func mark() {
+                lock.lock()
+                cancelled = true
+                lock.unlock()
+            }
+            func isCancelled() -> Bool {
+                lock.lock()
+                defer { lock.unlock() }
+                return cancelled
+            }
+        }
+        let flag = Flag()
+        _ = governor.registerTask(scope: .viewportWork) {
+            flag.mark()
+        }
+        XCTAssertTrue(flag.isCancelled())
+    }
+
     func testAttachmentReferenceGraphTracksRelativeCrossFolderEmbedsAndSidecars() throws {
         let fm = FileManager.default
         let root = fm.temporaryDirectory.appendingPathComponent("Leafspan-RefGraph-\(UUID().uuidString)", isDirectory: true)

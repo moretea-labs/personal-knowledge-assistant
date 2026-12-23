@@ -100,6 +100,15 @@ public final class LeafspanCostLRU<Key: Hashable & Sendable, Value: Sendable>: @
             return
         }
 
+        // Reject single entries larger than the active byte budget without evicting existing warm entries.
+        if cost > activeMaxCostBytes {
+            if let existing = map.removeValue(forKey: key) {
+                currentCostBytes -= existing.costBytes
+                unlink(existing)
+            }
+            return
+        }
+
         if let existing = map[key] {
             currentCostBytes -= existing.costBytes
             existing.value = value
@@ -149,8 +158,10 @@ public final class LeafspanCostLRU<Key: Hashable & Sendable, Value: Sendable>: @
             currentCostBytes = 0
             return
         }
-        activeMaxCostBytes = max(1, Int(Double(baseMaxCostBytes) * clamped))
-        activeMaxCount = baseMaxCount == Int.max ? Int.max : max(1, Int(Double(baseMaxCount) * clamped))
+        activeMaxCostBytes = baseMaxCostBytes == 0 ? 0 : max(1, Int(Double(baseMaxCostBytes) * clamped))
+        activeMaxCount = baseMaxCount == 0
+            ? 0
+            : (baseMaxCount == Int.max ? Int.max : max(1, Int(Double(baseMaxCount) * clamped)))
         evictIfNeeded(targetCostBytes: activeMaxCostBytes, targetCount: activeMaxCount)
     }
 
@@ -217,8 +228,13 @@ public final class LeafspanCostLRU<Key: Hashable & Sendable, Value: Sendable>: @
 /// snapshot builds, thumbnail renders, or hash computations) so only one worker
 /// runs per key at a time.
 public final class LeafspanInFlightCoalescer<Key: Hashable & Sendable, Value: Sendable>: @unchecked Sendable {
+    private struct Entry {
+        let token: UUID
+        let task: Task<Value, Never>
+    }
+
     private let lock = NSLock()
-    private var inFlight: [Key: Task<Value, Never>] = [:]
+    private var inFlight: [Key: Entry] = [:]
 
     public init() {}
 
@@ -229,40 +245,43 @@ public final class LeafspanInFlightCoalescer<Key: Hashable & Sendable, Value: Se
     ) async -> Value {
         let task: Task<Value, Never> = lock.withLock {
             if let existing = inFlight[key] {
-                return existing
+                return existing.task
             }
+            let token = UUID()
             let created = Task.detached(priority: priority) { [weak self] in
                 let result = await operation()
-                self?.remove(key: key)
+                self?.remove(key: key, token: token)
                 return result
             }
-            inFlight[key] = created
+            inFlight[key] = Entry(token: token, task: created)
             return created
         }
         return await task.value
     }
 
     public func cancel(key: Key) {
-        let task: Task<Value, Never>? = lock.withLock {
+        let entry: Entry? = lock.withLock {
             inFlight.removeValue(forKey: key)
         }
-        task?.cancel()
+        entry?.task.cancel()
     }
 
     public func cancelAll() {
-        let tasks: [Task<Value, Never>] = lock.withLock {
+        let entries: [Entry] = lock.withLock {
             let values = Array(inFlight.values)
             inFlight.removeAll()
             return values
         }
-        for task in tasks {
-            task.cancel()
+        for entry in entries {
+            entry.task.cancel()
         }
     }
 
-    private func remove(key: Key) {
+    private func remove(key: Key, token: UUID) {
         lock.lock()
-        inFlight.removeValue(forKey: key)
+        if inFlight[key]?.token == token {
+            inFlight.removeValue(forKey: key)
+        }
         lock.unlock()
     }
 }
@@ -509,7 +528,9 @@ public final class LeafspanResourceGovernor: @unchecked Sendable {
     ) -> UUID {
         let id = UUID()
         lock.lock()
-        let shouldCancelImmediately = !state.budgetProfile.allowsBackgroundPrewarm && scope == .backgroundPrewarm
+        let profile = state.budgetProfile
+        let shouldCancelImmediately = profile.maxConcurrentBackgroundJobs == 0
+            || (!profile.allowsBackgroundPrewarm && scope == .backgroundPrewarm)
         if !shouldCancelImmediately {
             tasks[id] = RegisteredTask(scope: scope, cancel: cancel)
         }
