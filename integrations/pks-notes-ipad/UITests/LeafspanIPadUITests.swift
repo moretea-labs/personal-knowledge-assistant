@@ -1050,4 +1050,76 @@ final class LeafspanIPadUITests: XCTestCase {
         XCTAssertTrue(backButton.waitForExistence(timeout: 5))
         backButton.tap()
     }
+
+    @MainActor
+    func testCompactPDFStudyNoteDrawerDoesNotOverlapActionPill() throws {
+        let app = launchApp()
+        let pdfCard = libraryItem(app, filename: "Sample Paper.pdf")
+        XCTAssertTrue(pdfCard.waitForExistence(timeout: 10))
+        pdfCard.tap()
+
+        let pdfSearch = app.buttons["leafspan.pdf.search"]
+        if !pdfSearch.waitForExistence(timeout: 2) {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45)).tap()
+        }
+        XCTAssertTrue(pdfSearch.waitForExistence(timeout: 8))
+
+        let pdfMore = app.buttons["leafspan.pdf.more"]
+        let pdfInk = app.buttons["leafspan.pdf.ink"]
+        let backButton = app.buttons["leafspan.host.backToLibrary"]
+
+        if pdfMore.exists && !pdfInk.exists {
+            pdfMore.tap()
+            let newStudyNote = app.buttons.matching(
+                NSPredicate(format: "label CONTAINS[cd] %@ OR label CONTAINS[cd] %@", "New Study Note", "新建研读笔记")
+            ).firstMatch
+            XCTAssertTrue(newStudyNote.waitForExistence(timeout: 4))
+            newStudyNote.tap()
+
+            let drawerDone = app.buttons["leafspan.companion.drawer.done"]
+            XCTAssertTrue(drawerDone.waitForExistence(timeout: 8), "Compact study note should present companion drawer")
+            if let shotDir = ProcessInfo.processInfo.environment["LEAFSPAN_UI_SHOT_DIR"], !shotDir.isEmpty {
+                let dirURL = URL(fileURLWithPath: shotDir, isDirectory: true)
+                try FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
+                try XCUIScreen.main.screenshot().pngRepresentation
+                    .write(to: dirURL.appendingPathComponent("compact_study_note_sheet.png"), options: .atomic)
+            }
+            drawerDone.tap()
+
+            if !pdfMore.waitForExistence(timeout: 2) {
+                app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45)).tap()
+            }
+            XCTAssertTrue(pdfMore.waitForExistence(timeout: 5))
+            let drawerButton = app.buttons["leafspan.companion.openDrawer"]
+            XCTAssertTrue(drawerButton.waitForExistence(timeout: 5))
+            XCTAssertTrue(pdfMore.isHittable, "PDF More button must remain hittable above companion drawer")
+            XCTAssertTrue(drawerButton.isHittable, "Companion drawer button must remain hittable")
+            XCTAssertFalse(
+                pdfMore.frame.intersects(drawerButton.frame),
+                "PDF action pill More button (\(pdfMore.frame)) must not overlap companion drawer (\(drawerButton.frame))"
+            )
+            XCTAssertFalse(
+                pdfSearch.frame.intersects(drawerButton.frame),
+                "PDF action pill Search button (\(pdfSearch.frame)) must not overlap companion drawer (\(drawerButton.frame))"
+            )
+
+            if let shotDir = ProcessInfo.processInfo.environment["LEAFSPAN_UI_SHOT_DIR"], !shotDir.isEmpty {
+                let dirURL = URL(fileURLWithPath: shotDir, isDirectory: true)
+                try FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
+                try XCUIScreen.main.screenshot().pngRepresentation
+                    .write(to: dirURL.appendingPathComponent("compact_pdf_with_drawer_pill.png"), options: .atomic)
+            }
+
+            drawerButton.tap()
+            XCTAssertTrue(drawerDone.waitForExistence(timeout: 5))
+            drawerDone.tap()
+        }
+
+        if !backButton.exists {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45)).tap()
+        }
+        XCTAssertTrue(backButton.waitForExistence(timeout: 5))
+        backButton.tap()
+        XCTAssertTrue(libraryItem(app, filename: "Sample Paper.pdf").waitForExistence(timeout: 8))
+    }
 }

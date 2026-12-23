@@ -1896,4 +1896,35 @@ final class LeafspanIPadLifecycleTests: XCTestCase {
         XCTAssertFalse(session.hasPendingSave)
         XCTAssertNil(session.saveErrorMessage)
     }
+
+    func testCompanionHostSideBySideBreakpointMatchesCompactPortraitAndLandscapeRules() {
+        XCTAssertFalse(
+            IPadCompanionLayoutPolicy.shouldUseSideBySide(
+                size: CGSize(width: 393, height: 852),
+                isCompact: true,
+                splitThreshold: 820
+            )
+        )
+        XCTAssertTrue(
+            IPadCompanionLayoutPolicy.shouldUseSideBySide(
+                size: CGSize(width: 852, height: 393),
+                isCompact: true,
+                splitThreshold: 820
+            )
+        )
+        XCTAssertFalse(
+            IPadCompanionLayoutPolicy.shouldUseSideBySide(
+                size: CGSize(width: 500, height: 1024),
+                isCompact: true,
+                splitThreshold: 820
+            )
+        )
+        XCTAssertTrue(
+            IPadCompanionLayoutPolicy.shouldUseSideBySide(
+                size: CGSize(width: 820, height: 1024),
+                isCompact: false,
+                splitThreshold: 820
+            )
+        )
+    }
 }

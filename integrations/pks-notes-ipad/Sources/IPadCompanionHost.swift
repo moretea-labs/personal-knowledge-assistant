@@ -6,6 +6,19 @@ enum IPadCompanionPane: Hashable {
     case companion
 }
 
+enum IPadCompanionLayoutPolicy {
+    static func shouldUseSideBySide(
+        size: CGSize,
+        isCompact: Bool,
+        splitThreshold: CGFloat
+    ) -> Bool {
+        let isLandscapeCompact = isCompact
+            && size.width > size.height
+            && size.width >= 560
+        return size.width >= splitThreshold || isLandscapeCompact
+    }
+}
+
 struct IPadCompanionHost<Primary: View, Companion: View>: View {
     @Binding var activePane: IPadCompanionPane
 
@@ -40,8 +53,11 @@ struct IPadCompanionHost<Primary: View, Companion: View>: View {
 
     var body: some View {
         GeometryReader { geometry in
-            let isLandscapeCompact = horizontalSizeClass == .compact && geometry.size.width > geometry.size.height && geometry.size.width >= 560
-            let useSideBySide = geometry.size.width >= splitThreshold || isLandscapeCompact
+            let useSideBySide = IPadCompanionLayoutPolicy.shouldUseSideBySide(
+                size: geometry.size,
+                isCompact: horizontalSizeClass == .compact,
+                splitThreshold: splitThreshold
+            )
 
             if useSideBySide {
                 let dividerHitWidth: CGFloat = 14
@@ -60,29 +76,12 @@ struct IPadCompanionHost<Primary: View, Companion: View>: View {
                         .frame(width: companionWidth, height: geometry.size.height)
                 }
             } else {
-                // Portrait / narrow compact: reading-first single pane, companion opens on demand as a bottom drawer.
+                // Portrait / narrow compact: reserve bottom safe area for the drawer button
+                // so primary document action pills never overlap it.
                 primary
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .overlay(alignment: .bottomTrailing) {
-                        Button {
-                            showsCompanionDrawer = true
-                        } label: {
-                            Label(companionTitle, systemImage: "rectangle.bottomhalf.inset.filled")
-                                .font(.caption.weight(.semibold))
-                                .lineLimit(1)
-                                .frame(maxWidth: 160)
-                                .foregroundStyle(appearance.theme.ink)
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 8)
-                                .background(Capsule(style: .continuous).fill(appearance.theme.surface.opacity(0.94)))
-                                .overlay(Capsule(style: .continuous).strokeBorder(appearance.theme.hairline, lineWidth: 0.75))
-                                .shadow(color: .black.opacity(0.12), radius: 8, y: 3)
-                        }
-                        .buttonStyle(.plain)
-                        .padding(.trailing, 16)
-                        .padding(.bottom, 16)
-                        .accessibilityLabel(String(localized: "Open Companion"))
-                        .accessibilityIdentifier("leafspan.companion.openDrawer")
+                    .safeAreaInset(edge: .bottom, spacing: 0) {
+                        compactCompanionDrawerBar
                     }
                     .sheet(isPresented: $showsCompanionDrawer) {
                         NavigationStack {
@@ -123,6 +122,34 @@ struct IPadCompanionHost<Primary: View, Companion: View>: View {
             }
         }
         .background(appearance.theme.canvas)
+    }
+
+    private var compactCompanionDrawerBar: some View {
+        HStack {
+            Spacer(minLength: 0)
+            Button {
+                showsCompanionDrawer = true
+            } label: {
+                Label(companionTitle, systemImage: "rectangle.bottomhalf.inset.filled")
+                    .font(.caption.weight(.semibold))
+                    .lineLimit(1)
+                    .frame(maxWidth: 180)
+                    .foregroundStyle(appearance.theme.ink)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .frame(minHeight: 36)
+                    .background(Capsule(style: .continuous).fill(appearance.theme.surface.opacity(0.96)))
+                    .overlay(Capsule(style: .continuous).strokeBorder(appearance.theme.hairline, lineWidth: 0.75))
+                    .shadow(color: .black.opacity(0.12), radius: 8, y: 3)
+                    .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(String(localized: "Open Companion"))
+            .accessibilityIdentifier("leafspan.companion.openDrawer")
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 4)
+        .padding(.bottom, 8)
     }
 
     private func resizableDivider(totalWidth: CGFloat) -> some View {
