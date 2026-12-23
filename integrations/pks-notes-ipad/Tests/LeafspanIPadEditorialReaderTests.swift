@@ -254,4 +254,110 @@ final class LeafspanIPadEditorialReaderTests: XCTestCase {
             "Subfolder/Paged.leafnote"
         )
     }
+
+    func testCoordinatedMarkdownLoadAndSavePreservesUTF8BOMUTF16AndCRLF() async throws {
+        let tempRoot = FileManager.default.temporaryDirectory
+            .appendingPathComponent("LeafspanIPadEncoding-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempRoot, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempRoot) }
+
+        // 1. UTF-8 BOM + CRLF round-trip through IPadMarkdownSaveCoordinator
+        let bomURL = tempRoot.appendingPathComponent("BomCRLF.md")
+        let bomInitial = LeafspanTextEncodingPolicy.encode(
+            "# Title\nFirst line\n",
+            preservingLineEnding: .crlf,
+            encoding: .utf8BOM
+        )
+        try bomInitial.write(to: bomURL)
+
+        var bomState = try IPadCoordinatedFileReader.loadMarkdown(from: bomURL)
+        XCTAssertEqual(bomState.textEncoding, .utf8BOM)
+        XCTAssertEqual(bomState.lineEnding, .crlf)
+        XCTAssertEqual(bomState.draft, "# Title\nFirst line\n")
+        XCTAssertFalse(bomState.isDirty)
+
+        bomState.updateDraft("# Title\nFirst line\nSecond line\n")
+        IPadMarkdownSaveCoordinator.shared.enqueueSave(bomState, for: bomURL)
+        await IPadMarkdownSaveCoordinator.shared.waitForPendingSaves(at: bomURL)
+
+        let bomSaved = try Data(contentsOf: bomURL)
+        XCTAssertTrue(bomSaved.starts(with: [0xEF, 0xBB, 0xBF]))
+        XCTAssertEqual(
+            String(data: Data(bomSaved.dropFirst(3)), encoding: .utf8),
+            "# Title\r\nFirst line\r\nSecond line\r\n"
+        )
+
+        // 2. UTF-16LE + CRLF with CJK round-trip
+        let utf16LEURL = tempRoot.appendingPathComponent("UTF16LE.md")
+        let leInitial = LeafspanTextEncodingPolicy.encode(
+            "# 笔记\nAlpha\n",
+            preservingLineEnding: .crlf,
+            encoding: .utf16LittleEndian
+        )
+        try leInitial.write(to: utf16LEURL)
+
+        var leState = try IPadCoordinatedFileReader.loadMarkdown(from: utf16LEURL)
+        XCTAssertEqual(leState.textEncoding, .utf16LittleEndian)
+        XCTAssertEqual(leState.lineEnding, .crlf)
+        XCTAssertEqual(leState.draft, "# 笔记\nAlpha\n")
+
+        leState.updateDraft("# 笔记\nAlpha\nBeta\n")
+        IPadMarkdownSaveCoordinator.shared.enqueueSave(leState, for: utf16LEURL)
+        await IPadMarkdownSaveCoordinator.shared.waitForPendingSaves(at: utf16LEURL)
+
+        let leSaved = try Data(contentsOf: utf16LEURL)
+        XCTAssertTrue(leSaved.starts(with: [0xFF, 0xFE]))
+        XCTAssertEqual(LeafspanTextEncodingPolicy.decode(leSaved), .success(
+            LeafspanDecodedText(
+                textNormalizedLF: "# 笔记\nAlpha\nBeta\n",
+                encoding: .utf16LittleEndian,
+                originalLineEnding: .crlf
+            )
+        ))
+
+        // 3. UTF-16BE + CRLF round-trip
+        let utf16BEURL = tempRoot.appendingPathComponent("UTF16BE.md")
+        let beInitial = LeafspanTextEncodingPolicy.encode(
+            "# 标题\nLine 1\n",
+            preservingLineEnding: .crlf,
+            encoding: .utf16BigEndian
+        )
+        try beInitial.write(to: utf16BEURL)
+
+        var beState = try IPadCoordinatedFileReader.loadMarkdown(from: utf16BEURL)
+        XCTAssertEqual(beState.textEncoding, .utf16BigEndian)
+        XCTAssertEqual(beState.lineEnding, .crlf)
+        beState.updateDraft("# 标题\nLine 1\nLine 2\n")
+        _ = try LeafspanMarkdownFileIO.save(beState, to: utf16BEURL)
+
+        let beSaved = try Data(contentsOf: utf16BEURL)
+        XCTAssertTrue(beSaved.starts(with: [0xFE, 0xFF]))
+        XCTAssertEqual(LeafspanTextEncodingPolicy.decode(beSaved), .success(
+            LeafspanDecodedText(
+                textNormalizedLF: "# 标题\nLine 1\nLine 2\n",
+                encoding: .utf16BigEndian,
+                originalLineEnding: .crlf
+            )
+        ))
+
+        // 4. Binary file rejected & GB18030 CRLF fallback preserved
+        let binaryURL = tempRoot.appendingPathComponent("Binary.md")
+        try Data([0x89, 0x50, 0x4E, 0x47, 0x00, 0x01, 0x02]).write(to: binaryURL)
+        XCTAssertThrowsError(try IPadCoordinatedFileReader.loadMarkdown(from: binaryURL)) { error in
+            XCTAssertEqual(error as? LeafspanTextEncodingError, .binaryDataDetected)
+        }
+
+        let gbURL = tempRoot.appendingPathComponent("LegacyGB.md")
+        let gbEncoding = String.Encoding(
+            rawValue: CFStringConvertEncodingToNSStringEncoding(
+                CFStringEncoding(CFStringEncodings.GB_18030_2000.rawValue)
+            )
+        )
+        let gbData = try XCTUnwrap("# 中文\r\n内容\r\n".data(using: gbEncoding))
+        try gbData.write(to: gbURL)
+        let gbState = try IPadCoordinatedFileReader.loadMarkdown(from: gbURL)
+        XCTAssertEqual(gbState.draft, "# 中文\n内容\n")
+        XCTAssertEqual(gbState.lineEnding, .crlf)
+        XCTAssertEqual(gbState.textEncoding, .utf8)
+    }
 }

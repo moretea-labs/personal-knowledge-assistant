@@ -81,9 +81,31 @@ enum IPadCoordinatedFileReader {
 
     static func loadMarkdown(from url: URL) throws -> LeafspanMarkdownDocumentState {
         let data = try readData(from: url)
-        let text = decodeText(from: data)
         let mod = (try? FileManager.default.attributesOfItem(atPath: url.standardizedFileURL.path)[.modificationDate]) as? Date
-        return LeafspanMarkdownDocumentState(fileURL: url, draft: text, diskModifiedAt: mod)
+        switch LeafspanTextEncodingPolicy.decode(data) {
+        case .success(let decoded):
+            return LeafspanMarkdownDocumentState(
+                fileURL: url,
+                draft: decoded.textNormalizedLF,
+                diskModifiedAt: mod,
+                textEncoding: decoded.encoding,
+                lineEnding: decoded.originalLineEnding
+            )
+        case .failure(.binaryDataDetected):
+            throw LeafspanTextEncodingError.binaryDataDetected
+        case .failure(.unsupportedEncoding):
+            guard !data.contains(0x00) else {
+                throw LeafspanTextEncodingError.binaryDataDetected
+            }
+            let fallback = decodeText(from: data)
+            return LeafspanMarkdownDocumentState(
+                fileURL: url,
+                draft: LeafspanLineEnding.normalizeToLF(fallback),
+                diskModifiedAt: mod,
+                textEncoding: .utf8,
+                lineEnding: LeafspanLineEnding.detect(in: fallback)
+            )
+        }
     }
 
     static func decodePrefixText(from data: Data) -> String {
