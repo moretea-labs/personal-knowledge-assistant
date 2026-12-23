@@ -615,4 +615,132 @@ final class LeafspanIPadLifecycleTests: XCTestCase {
         XCTAssertNil(coordinator.selectedDocument)
         XCTAssertNotNil(coordinator.errorMessage)
     }
+
+    func testShortNoteServiceHandlesUTF16FrontmatterScanPinPromoteAndMigration() throws {
+        let shortNotesDir = tempWorkspace.appendingPathComponent("Short Notes", isDirectory: true)
+        try FileManager.default.createDirectory(at: shortNotesDir, withIntermediateDirectories: true)
+
+        // 1. UTF-16LE + CRLF short note inside Short Notes/
+        let utf16LEText = """
+        ---
+        type: short-note
+        created: 2026-12-20T08:00:00Z
+        tags: [utf16, 中文]
+        ---
+
+        第一条 UTF-16LE 闪念
+        """
+        let utf16LEData = LeafspanTextEncodingPolicy.encode(
+            utf16LEText,
+            preservingLineEnding: .crlf,
+            encoding: .utf16LittleEndian
+        )
+        let folderNoteURL = shortNotesDir.appendingPathComponent("utf16-folder.md")
+        try utf16LEData.write(to: folderNoteURL, options: .atomic)
+
+        // 2. UTF-16BE short note outside Short Notes/ with >600-char frontmatter before `type: short-note`
+        let longSummary = String(repeating: "context ", count: 90)
+        let utf16BEText = """
+        ---
+        title: Deep Note
+        summary: "\(longSummary)"
+        type: short-note
+        created: 2026-12-21T09:00:00Z
+        ---
+
+        Outer UTF-16BE short note body
+        """
+        let utf16BEData = LeafspanTextEncodingPolicy.encode(
+            utf16BEText,
+            preservingLineEnding: .lf,
+            encoding: .utf16BigEndian
+        )
+        let outerNoteURL = tempWorkspace.appendingPathComponent("outer-utf16.md")
+        try utf16BEData.write(to: outerNoteURL, options: .atomic)
+
+        let docs = [
+            LeafspanDocument(url: folderNoteURL, kind: .markdown, modifiedAt: Date()),
+            LeafspanDocument(url: outerNoteURL, kind: .markdown, modifiedAt: Date())
+        ]
+        let collected = IPadShortNoteService.collectShortNotes(from: docs, workspaceRoot: tempWorkspace)
+        XCTAssertEqual(collected.notes.count, 2)
+        XCTAssertTrue(collected.notes.contains { $0.body.contains("第一条 UTF-16LE 闪念") })
+        XCTAssertTrue(collected.notes.contains { $0.body.contains("Outer UTF-16BE short note body") })
+
+        // Pinning UTF-16LE note must preserve UTF-16LE encoding, CRLF line endings, and CJK text.
+        let pinned = try IPadShortNoteService.togglePin(at: folderNoteURL)
+        XCTAssertTrue(pinned)
+        let pinnedRaw = try Data(contentsOf: folderNoteURL)
+        let pinnedDecoded = try LeafspanTextEncodingPolicy.decode(pinnedRaw).get()
+        XCTAssertEqual(pinnedDecoded.encoding, .utf16LittleEndian)
+        XCTAssertEqual(pinnedDecoded.originalLineEnding, .crlf)
+        XCTAssertTrue(pinnedDecoded.textNormalizedLF.contains("pinned: true"))
+        XCTAssertTrue(pinnedDecoded.textNormalizedLF.contains("第一条 UTF-16LE 闪念"))
+
+        // Promoting UTF-16BE note must preserve UTF-16BE encoding and text without replacement characters.
+        let promotedURL = try IPadShortNoteService.promoteToLongNote(at: outerNoteURL, workspaceRoot: tempWorkspace)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: outerNoteURL.path))
+        let promotedRaw = try Data(contentsOf: promotedURL)
+        let promotedDecoded = try LeafspanTextEncodingPolicy.decode(promotedRaw).get()
+        XCTAssertEqual(promotedDecoded.encoding, .utf16BigEndian)
+        XCTAssertFalse(promotedDecoded.textNormalizedLF.contains("type: short-note"))
+        XCTAssertTrue(promotedDecoded.textNormalizedLF.contains("Outer UTF-16BE short note body"))
+
+        // Migrating UTF-16LE Quick Capture.md must decode cleanly and archive original.
+        let legacyURL = tempWorkspace.appendingPathComponent("Quick Capture.md")
+        let legacyContent = """
+        # Quick Capture
+
+        - **2026-12-22 10:15** Legacy UTF-16 条目 #archive
+        """
+        let legacyData = LeafspanTextEncodingPolicy.encode(
+            legacyContent,
+            preservingLineEnding: .crlf,
+            encoding: .utf16LittleEndian
+        )
+        try legacyData.write(to: legacyURL, options: .atomic)
+        XCTAssertTrue(IPadShortNoteService.hasLegacyQuickCapture(in: tempWorkspace))
+        let migratedCount = try IPadShortNoteService.migrateLegacyQuickCaptureIfNeeded(workspaceRoot: tempWorkspace)
+        XCTAssertEqual(migratedCount, 1)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: legacyURL.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: tempWorkspace.appendingPathComponent("Quick Capture (Migrated).md").path))
+    }
+
+    func testShortNoteServiceRejectsSymlinksAndEvictedPlaceholders() throws {
+        let outsideDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("LeafspanOutside-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: outsideDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: outsideDir) }
+
+        let outsideNote = outsideDir.appendingPathComponent("secret.md")
+        try "---\ntype: short-note\n---\n\nSecret".write(to: outsideNote, atomically: true, encoding: .utf8)
+
+        let shortNotesDir = tempWorkspace.appendingPathComponent("Short Notes", isDirectory: true)
+        try FileManager.default.createDirectory(at: shortNotesDir, withIntermediateDirectories: true)
+        let symlinkNote = shortNotesDir.appendingPathComponent("link.md")
+        try FileManager.default.createSymbolicLink(at: symlinkNote, withDestinationURL: outsideNote)
+
+        let collected = IPadShortNoteService.collectShortNotes(
+            from: [LeafspanDocument(url: symlinkNote, kind: .markdown, modifiedAt: Date())],
+            workspaceRoot: tempWorkspace
+        )
+        XCTAssertTrue(collected.notes.isEmpty)
+        XCTAssertThrowsError(try IPadShortNoteService.togglePin(at: symlinkNote))
+        XCTAssertThrowsError(try IPadShortNoteService.promoteToLongNote(at: symlinkNote, workspaceRoot: tempWorkspace))
+
+        let legacySymlink = tempWorkspace.appendingPathComponent("Quick Capture.md")
+        try FileManager.default.createSymbolicLink(at: legacySymlink, withDestinationURL: outsideNote)
+        XCTAssertFalse(IPadShortNoteService.hasLegacyQuickCapture(in: tempWorkspace))
+        XCTAssertThrowsError(try IPadShortNoteService.migrateLegacyQuickCaptureIfNeeded(workspaceRoot: tempWorkspace))
+
+        let evictedNote = shortNotesDir.appendingPathComponent("cloud-only.md")
+        let placeholder = LeafspanCloudFileInspector.hiddenICloudPlaceholderURL(for: evictedNote)
+        try Data("placeholder".utf8).write(to: placeholder, options: .atomic)
+        XCTAssertThrowsError(try IPadShortNoteService.togglePin(at: evictedNote)) { error in
+            XCTAssertEqual(error as? LeafspanFrontmatterTagError, .evictedPlaceholder)
+        }
+        XCTAssertThrowsError(try IPadShortNoteService.promoteToLongNote(at: evictedNote, workspaceRoot: tempWorkspace)) { error in
+            XCTAssertEqual(error as? LeafspanFrontmatterTagError, .evictedPlaceholder)
+        }
+    }
 }

@@ -77,13 +77,17 @@ struct IPadShortNotesFeedView: View {
             Button(String(localized: "Migrate")) {
                 guard let root = workspace.root else { return }
                 Task {
-                    let count = await Task.detached(priority: .userInitiated) {
-                        (try? IPadShortNoteService.migrateLegacyQuickCaptureIfNeeded(workspaceRoot: root)) ?? 0
-                    }.value
-                    if count > 0 {
-                        showsLegacyMigrationBanner = false
-                        workspace.refresh()
-                        onShowToast(String(format: String(localized: "Migrated %d short notes"), count))
+                    do {
+                        let count = try await Task.detached(priority: .userInitiated) {
+                            try IPadShortNoteService.migrateLegacyQuickCaptureIfNeeded(workspaceRoot: root)
+                        }.value
+                        if count > 0 {
+                            showsLegacyMigrationBanner = false
+                            workspace.refresh()
+                            onShowToast(String(format: String(localized: "Migrated %d short notes"), count))
+                        }
+                    } catch {
+                        workspace.errorMessage = error.localizedDescription
                     }
                 }
             }
@@ -251,11 +255,15 @@ struct IPadShortNotesFeedView: View {
         Button {
             let url = doc.url
             Task {
-                let pinned = await Task.detached(priority: .userInitiated) {
-                    (try? IPadShortNoteService.togglePin(at: url)) ?? false
-                }.value
-                workspace.refreshShortNotes()
-                onShowToast(pinned ? String(localized: "Pinned to Widget") : String(localized: "Unpinned"))
+                do {
+                    let pinned = try await Task.detached(priority: .userInitiated) {
+                        try IPadShortNoteService.togglePin(at: url)
+                    }.value
+                    workspace.refreshShortNotes()
+                    onShowToast(pinned ? String(localized: "Pinned to Widget") : String(localized: "Unpinned"))
+                } catch {
+                    workspace.errorMessage = error.localizedDescription
+                }
             }
         } label: {
             Label(
@@ -268,14 +276,17 @@ struct IPadShortNotesFeedView: View {
             guard let root = workspace.root else { return }
             let url = doc.url
             Task {
-                let newURL = await Task.detached(priority: .userInitiated) {
-                    try? IPadShortNoteService.promoteToLongNote(at: url, workspaceRoot: root)
-                }.value
-                guard let newURL else { return }
-                let promotedDoc = LeafspanDocument(url: newURL, kind: .markdown, modifiedAt: Date())
-                workspace.refresh(selecting: newURL)
-                onShowToast(String(localized: "Promoted to Long Note"))
-                onOpenDocument(promotedDoc)
+                do {
+                    let newURL = try await Task.detached(priority: .userInitiated) {
+                        try IPadShortNoteService.promoteToLongNote(at: url, workspaceRoot: root)
+                    }.value
+                    let promotedDoc = LeafspanDocument(url: newURL, kind: .markdown, modifiedAt: Date())
+                    workspace.refresh(selecting: newURL)
+                    onShowToast(String(localized: "Promoted to Long Note"))
+                    onOpenDocument(promotedDoc)
+                } catch {
+                    workspace.errorMessage = error.localizedDescription
+                }
             }
         } label: {
             Label(String(localized: "Promote to Long Note"), systemImage: "arrow.up.doc")
@@ -318,21 +329,24 @@ struct IPadShortNotesFeedView: View {
         guard orderedURLs.count >= 2 else { return }
         let title = String(localized: "Short Notes Synthesis")
         Task {
-            let mergedURL = await Task.detached(priority: .userInitiated) {
-                try? LeafspanShortNoteStore.mergeToLongNote(
-                    urls: orderedURLs,
-                    title: title,
-                    workspaceRoot: root,
-                    removeOriginals: false
-                )
-            }.value
-            guard let mergedURL else { return }
-            let mergedDoc = LeafspanDocument(url: mergedURL, kind: .markdown, modifiedAt: Date())
-            isSelectingForMerge = false
-            mergeSelection.removeAll()
-            workspace.refresh(selecting: mergedURL)
-            onShowToast(String(localized: "Merged into Long Note"))
-            onOpenDocument(mergedDoc)
+            do {
+                let mergedURL = try await Task.detached(priority: .userInitiated) {
+                    try LeafspanShortNoteStore.mergeToLongNote(
+                        urls: orderedURLs,
+                        title: title,
+                        workspaceRoot: root,
+                        removeOriginals: false
+                    )
+                }.value
+                let mergedDoc = LeafspanDocument(url: mergedURL, kind: .markdown, modifiedAt: Date())
+                isSelectingForMerge = false
+                mergeSelection.removeAll()
+                workspace.refresh(selecting: mergedURL)
+                onShowToast(String(localized: "Merged into Long Note"))
+                onOpenDocument(mergedDoc)
+            } catch {
+                workspace.errorMessage = error.localizedDescription
+            }
         }
     }
 

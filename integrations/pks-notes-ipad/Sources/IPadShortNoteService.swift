@@ -73,8 +73,7 @@ enum IPadShortNoteService {
         source: String? = nil,
         workspaceRoot: URL
     ) throws -> URL {
-        let folder = workspaceRoot.appendingPathComponent(LeafspanShortNoteParser.folderName, isDirectory: true)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let folder = try ensureShortNotesDirectory(in: workspaceRoot)
 
         let now = Date()
         let trimmedTitle = (title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -152,21 +151,41 @@ enum IPadShortNoteService {
     }
 
     static func togglePin(at url: URL) throws -> Bool {
-        let data = try LeafspanCoordinatedFileIO.coordinatedRead(from: url)
-        let current = String(decoding: data, as: UTF8.self)
-        let wasPinned = LeafspanShortNoteParser.parse(markdown: current, relativePath: url.lastPathComponent)?.isPinned ?? false
+        let target = url.standardizedFileURL
+        if isSymbolicLink(at: target) {
+            throw LeafspanPathSecurityError.symlinkDetected(target.path)
+        }
+        guard !LeafspanCloudFileInspector.hasEvictedPlaceholder(at: target) else {
+            throw LeafspanFrontmatterTagError.evictedPlaceholder
+        }
+        let data = try LeafspanCoordinatedFileIO.coordinatedRead(from: target)
+        let decoded = try decodeNoteText(data)
+        let wasPinned = LeafspanShortNoteParser.parse(markdown: decoded.textNormalizedLF, relativePath: target.lastPathComponent)?.isPinned ?? false
         let nextPinned = !wasPinned
-        let updated = LeafspanShortNoteParser.updatingPinned(in: current, isPinned: nextPinned)
-        try LeafspanCoordinatedFileIO.coordinatedWrite(Data(updated.utf8), to: url)
+        let updated = LeafspanShortNoteParser.updatingPinned(in: decoded.textNormalizedLF, isPinned: nextPinned)
+        let encoded = LeafspanTextEncodingPolicy.encode(
+            updated,
+            preservingLineEnding: decoded.originalLineEnding,
+            encoding: decoded.encoding
+        )
+        try LeafspanCoordinatedFileIO.coordinatedWrite(encoded, to: target)
         return nextPinned
     }
 
     static func promoteToLongNote(at url: URL, workspaceRoot: URL) throws -> URL {
-        let data = try LeafspanCoordinatedFileIO.coordinatedRead(from: url)
-        let current = String(decoding: data, as: UTF8.self)
-        let parsed = LeafspanShortNoteParser.parse(markdown: current, relativePath: url.lastPathComponent)
-        let fallbackTitle = parsed?.title ?? url.deletingPathExtension().lastPathComponent
-        let promoted = LeafspanShortNoteParser.promoteToLongNoteMarkdown(current, fallbackTitle: fallbackTitle)
+        let validatedURL = try LeafspanPathSecurity.validateContainedURL(
+            url,
+            in: workspaceRoot,
+            allowSymlinks: false
+        ).get()
+        guard !LeafspanCloudFileInspector.hasEvictedPlaceholder(at: validatedURL) else {
+            throw LeafspanFrontmatterTagError.evictedPlaceholder
+        }
+        let data = try LeafspanCoordinatedFileIO.coordinatedRead(from: validatedURL)
+        let decoded = try decodeNoteText(data)
+        let parsed = LeafspanShortNoteParser.parse(markdown: decoded.textNormalizedLF, relativePath: validatedURL.lastPathComponent)
+        let fallbackTitle = parsed?.title ?? validatedURL.deletingPathExtension().lastPathComponent
+        let promoted = LeafspanShortNoteParser.promoteToLongNoteMarkdown(decoded.textNormalizedLF, fallbackTitle: fallbackTitle)
 
         let safeBase = LeafspanWorkspacePathUtilities.sanitizedPathComponent(
             fallbackTitle,
@@ -177,9 +196,14 @@ enum IPadShortNoteService {
             baseName: safeBase,
             pathExtension: "md"
         )
-        try LeafspanCoordinatedFileIO.coordinatedWrite(Data(promoted.utf8), to: destination)
-        if destination.standardizedFileURL != url.standardizedFileURL {
-            try? FileManager.default.removeItem(at: url)
+        let encoded = LeafspanTextEncodingPolicy.encode(
+            promoted,
+            preservingLineEnding: decoded.originalLineEnding,
+            encoding: decoded.encoding
+        )
+        try LeafspanCoordinatedFileIO.coordinatedWrite(encoded, to: destination)
+        if destination.standardizedFileURL.resolvingSymlinksInPath() != validatedURL {
+            try? FileManager.default.removeItem(at: validatedURL)
         }
         return destination
     }
@@ -187,20 +211,36 @@ enum IPadShortNoteService {
     static func hasLegacyQuickCapture(in workspaceRoot: URL?) -> Bool {
         guard let root = workspaceRoot else { return false }
         let legacyURL = root.appendingPathComponent("Quick Capture.md")
-        return FileManager.default.fileExists(atPath: legacyURL.path)
+        guard case .success(let validated) = LeafspanPathSecurity.validateContainedURL(
+            legacyURL,
+            in: root,
+            allowSymlinks: false
+        ) else {
+            return false
+        }
+        return FileManager.default.fileExists(atPath: validated.path)
     }
 
     @discardableResult
     static func migrateLegacyQuickCaptureIfNeeded(workspaceRoot: URL) throws -> Int {
         let legacyURL = workspaceRoot.appendingPathComponent("Quick Capture.md")
-        guard FileManager.default.fileExists(atPath: legacyURL.path) else { return 0 }
-        let data = try LeafspanCoordinatedFileIO.coordinatedRead(from: legacyURL)
-        let content = String(decoding: data, as: UTF8.self)
-        let drafts = LeafspanShortNoteParser.splitLegacyQuickCapture(content)
+        guard FileManager.default.fileExists(atPath: legacyURL.path) || isSymbolicLink(at: legacyURL) else {
+            return 0
+        }
+        let validatedLegacyURL = try LeafspanPathSecurity.validateContainedURL(
+            legacyURL,
+            in: workspaceRoot,
+            allowSymlinks: false
+        ).get()
+        guard !LeafspanCloudFileInspector.hasEvictedPlaceholder(at: validatedLegacyURL) else {
+            throw LeafspanFrontmatterTagError.evictedPlaceholder
+        }
+        let data = try LeafspanCoordinatedFileIO.coordinatedRead(from: validatedLegacyURL)
+        let decoded = try decodeNoteText(data)
+        let drafts = LeafspanShortNoteParser.splitLegacyQuickCapture(decoded.textNormalizedLF)
         guard !drafts.isEmpty else { return 0 }
 
-        let folder = workspaceRoot.appendingPathComponent(LeafspanShortNoteParser.folderName, isDirectory: true)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let folder = try ensureShortNotesDirectory(in: workspaceRoot)
 
         for draft in drafts {
             let base = LeafspanShortNoteParser.defaultFilename(for: draft.createdAt)
@@ -225,7 +265,7 @@ enum IPadShortNoteService {
             baseName: "Quick Capture (Migrated)",
             pathExtension: "md"
         )
-        try FileManager.default.moveItem(at: legacyURL, to: archiveURL)
+        try FileManager.default.moveItem(at: validatedLegacyURL, to: archiveURL)
         return drafts.count
     }
 
@@ -279,29 +319,111 @@ enum IPadShortNoteService {
         return url.lastPathComponent
     }
 
+    private static let maxScanBytesPerFile = 2 * 1024 * 1024
+
+    private static func ensureShortNotesDirectory(in workspaceRoot: URL) throws -> URL {
+        let folder = workspaceRoot.appendingPathComponent(LeafspanShortNoteParser.folderName, isDirectory: true)
+        if FileManager.default.fileExists(atPath: folder.path) || isSymbolicLink(at: folder) {
+            return try LeafspanPathSecurity.validateContainedURL(folder, in: workspaceRoot, allowSymlinks: false).get()
+        }
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        return folder
+    }
+
     private static func readTextIfShortNoteCandidate(url: URL, isInShortNotesFolder: Bool) -> String? {
-        // Never trigger blocking iCloud downloads during background short-note scans.
-        if let values = try? url.resourceValues(forKeys: [.ubiquitousItemDownloadingStatusKey]),
-           values.ubiquitousItemDownloadingStatus == .notDownloaded {
+        let standardized = url.standardizedFileURL
+        guard !isSymbolicLink(at: standardized),
+              !LeafspanCloudFileInspector.hasEvictedPlaceholder(at: standardized) else {
             return nil
+        }
+        if let values = try? standardized.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]) {
+            if values.isRegularFile == false {
+                return nil
+            }
+            if let size = values.fileSize, size > maxScanBytesPerFile {
+                return nil
+            }
         }
         if isInShortNotesFolder {
-            guard let data = try? LeafspanCoordinatedFileIO.coordinatedRead(from: url) else { return nil }
-            return String(decoding: data, as: UTF8.self)
+            guard let data = try? LeafspanCoordinatedFileIO.coordinatedRead(from: standardized),
+                  data.count <= maxScanBytesPerFile else {
+                return nil
+            }
+            return try? decodeNoteText(data).textNormalizedLF
         }
         // Quick prefix check for YAML frontmatter without loading huge unrelated files unnecessarily.
-        guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
+        guard let handle = try? FileHandle(forReadingFrom: standardized) else { return nil }
         defer { try? handle.close() }
-        guard let headData = try? handle.read(upToCount: 512), !headData.isEmpty else {
+        guard let headData = try? handle.read(upToCount: 4096), !headData.isEmpty else {
             return nil
         }
-        let head = IPadCoordinatedFileReader.decodePrefixText(from: headData)
-        guard head.hasPrefix("---") else {
+        guard let head = decodeFrontmatterPrefix(from: headData) else {
             return nil
         }
-        let lower = head.lowercased()
-        guard lower.contains("type:") && lower.contains("short-note") else { return nil }
-        guard let fullData = try? LeafspanCoordinatedFileIO.coordinatedRead(from: url) else { return nil }
-        return String(decoding: fullData, as: UTF8.self)
+        let trimmedHead = head.drop(while: { $0 == " " || $0 == "\t" })
+        guard trimmedHead.hasPrefix("---"),
+              head.localizedCaseInsensitiveContains("short-note") else {
+            return nil
+        }
+        guard let fullData = try? LeafspanCoordinatedFileIO.coordinatedRead(from: standardized),
+              fullData.count <= maxScanBytesPerFile else {
+            return nil
+        }
+        return try? decodeNoteText(fullData).textNormalizedLF
+    }
+
+    private static func isSymbolicLink(at url: URL) -> Bool {
+        if let values = try? url.resourceValues(forKeys: [.isSymbolicLinkKey]),
+           values.isSymbolicLink == true {
+            return true
+        }
+        if let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
+           let type = attrs[.type] as? FileAttributeType,
+           type == .typeSymbolicLink {
+            return true
+        }
+        return false
+    }
+
+    private static func decodeNoteText(_ data: Data) throws -> LeafspanDecodedText {
+        switch LeafspanTextEncodingPolicy.decode(data) {
+        case .success(let decoded):
+            return decoded
+        case .failure(.binaryDataDetected):
+            throw LeafspanTextEncodingError.binaryDataDetected
+        case .failure(.unsupportedEncoding):
+            guard !data.contains(0x00) else {
+                throw LeafspanTextEncodingError.binaryDataDetected
+            }
+            let fallback = IPadCoordinatedFileReader.decodeText(from: data)
+            return LeafspanDecodedText(
+                textNormalizedLF: LeafspanLineEnding.normalizeToLF(fallback),
+                encoding: .utf8,
+                originalLineEnding: LeafspanLineEnding.detect(in: fallback)
+            )
+        }
+    }
+
+    private static func decodeFrontmatterPrefix(from data: Data) -> String? {
+        if data.starts(with: [0xFF, 0xFE]) {
+            return decodeUTF16Prefix(data, encoding: .utf16LittleEndian)
+        }
+        if data.starts(with: [0xFE, 0xFF]) {
+            return decodeUTF16Prefix(data, encoding: .utf16BigEndian)
+        }
+        guard !data.contains(0x00) else {
+            return nil
+        }
+        return IPadCoordinatedFileReader.decodePrefixText(from: data)
+    }
+
+    private static func decodeUTF16Prefix(_ data: Data, encoding: String.Encoding) -> String? {
+        let evenLength = data.count - (data.count % 2)
+        guard evenLength >= 2 else { return nil }
+        let slice = data.prefix(evenLength)
+        let raw = String(data: slice, encoding: encoding)
+            ?? (evenLength >= 4 ? String(data: slice.dropLast(2), encoding: encoding) : nil)
+        guard let raw else { return nil }
+        return raw.hasPrefix("\u{FEFF}") ? String(raw.dropFirst()) : raw
     }
 }
