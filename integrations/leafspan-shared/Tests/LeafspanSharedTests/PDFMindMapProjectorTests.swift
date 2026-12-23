@@ -196,4 +196,65 @@ final class PDFMindMapProjectorTests: XCTestCase {
         XCTAssertTrue(result.markdown.contains("  - Broken anchor fallback ([p. 7](Notes.pdf#page=7))"))
         XCTAssertFalse(result.markdown.contains("bad#fragment"))
     }
+
+    func testExtractOutlineStrictlyEnforcesMaxNodesAcrossNestedChildren() {
+        let doc = PDFDocument()
+        let page1 = PDFPage()
+        let page2 = PDFPage()
+        doc.insert(page1, at: 0)
+        doc.insert(page2, at: 1)
+
+        let root = PDFOutline()
+        let ch1 = PDFOutline()
+        ch1.label = "Chapter 1"
+        ch1.destination = PDFDestination(page: page1, at: CGPoint(x: 0, y: 700))
+        let sec1 = PDFOutline()
+        sec1.label = "1.1 First"
+        sec1.destination = PDFDestination(page: page1, at: CGPoint(x: 0, y: 650))
+        let sec2 = PDFOutline()
+        sec2.label = "1.2 Second"
+        sec2.destination = PDFDestination(page: page2, at: CGPoint(x: 0, y: 700))
+        ch1.insertChild(sec1, at: 0)
+        ch1.insertChild(sec2, at: 1)
+
+        let ch2 = PDFOutline()
+        ch2.label = "Chapter 2"
+        ch2.destination = PDFDestination(page: page2, at: CGPoint(x: 0, y: 600))
+
+        root.insertChild(ch1, at: 0)
+        root.insertChild(ch2, at: 1)
+        doc.outlineRoot = root
+
+        let capped = LeafspanPDFMindMapProjector.extractOutline(from: doc, maxNodes: 2)
+        func countNodes(_ items: [LeafspanPDFOutlineItem]) -> Int {
+            items.reduce(0) { $0 + 1 + countNodes($1.children) }
+        }
+        XCTAssertEqual(countNodes(capped), 2)
+        XCTAssertEqual(capped.first?.title, "Chapter 1")
+        XCTAssertEqual(capped.first?.children.map(\.title), ["1.1 First"])
+    }
+
+    func testProjectFallsBackToRecordPageWhenAnchorFragmentPageMismatches() {
+        let mismatchedAnchor = LeafspanPDFSourceAnchor(
+            page: 99,
+            normalizedRects: [CGRect(x: 0.1, y: 0.2, width: 0.5, height: 0.05)],
+            fingerprint: "0123456789abcdef"
+        )
+        let record = LeafspanPDFStudyRecord(
+            pdfKey: "Notes.pdf",
+            page: 3,
+            quote: "Anchor page mismatch",
+            anchorFragment: mismatchedAnchor?.fragment
+        )
+
+        let result = LeafspanPDFMindMapProjector.project(
+            title: "Notes",
+            pdfLinkPath: "Notes.pdf",
+            outline: [],
+            annotations: [record]
+        )
+
+        XCTAssertTrue(result.markdown.contains("  - Anchor page mismatch ([p. 3](Notes.pdf#page=3))"))
+        XCTAssertFalse(result.markdown.contains("page=99"))
+    }
 }

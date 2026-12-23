@@ -70,25 +70,28 @@ public enum LeafspanPDFMindMapProjector {
         maxNodes: Int = 500
     ) -> [LeafspanPDFOutlineItem] {
         guard let root = document.outlineRoot else { return [] }
-        var remaining = max(1, maxNodes)
+        let nodeCap = max(1, maxNodes)
+        var remaining = nodeCap
+        var visitBudget = max(nodeCap * 8, 2_000)
 
         func walk(_ node: PDFOutline, depth: Int) -> [LeafspanPDFOutlineItem] {
-            guard depth < maxDepth, remaining > 0 else { return [] }
+            guard depth < maxDepth, remaining > 0, visitBudget > 0 else { return [] }
             var items: [LeafspanPDFOutlineItem] = []
             for idx in 0..<node.numberOfChildren {
-                guard remaining > 0, let child = node.child(at: idx) else { break }
+                guard remaining > 0, visitBudget > 0, let child = node.child(at: idx) else { break }
+                visitBudget -= 1
                 let rawLabel = (child.label ?? "")
                     .components(separatedBy: .newlines)
                     .joined(separator: " ")
                     .trimmingCharacters(in: .whitespacesAndNewlines)
-                let pageNumber = resolvePageNumber(for: child, in: document)
-                let nested = walk(child, depth: depth + 1)
 
                 if rawLabel.isEmpty {
                     // Promote children of unnamed structural wrapper nodes.
-                    items.append(contentsOf: nested)
+                    items.append(contentsOf: walk(child, depth: depth + 1))
                 } else {
                     remaining -= 1
+                    let pageNumber = resolvePageNumber(for: child, in: document)
+                    let nested = remaining > 0 ? walk(child, depth: depth + 1) : []
                     items.append(LeafspanPDFOutlineItem(
                         title: rawLabel,
                         page: pageNumber,
@@ -319,7 +322,8 @@ public enum LeafspanPDFMindMapProjector {
            !rawFragment.isEmpty,
            !rawFragment.contains("#"),
            !rawFragment.contains(where: \.isWhitespace),
-           LeafspanPDFSourceAnchor.parse(fragment: rawFragment) != nil {
+           let parsedAnchor = LeafspanPDFSourceAnchor.parse(fragment: rawFragment),
+           parsedAnchor.page == record.page {
             fragment = rawFragment
         } else {
             fragment = "page=\(record.page)"

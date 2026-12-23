@@ -151,5 +151,97 @@ final class PDFAnnotationInteropTests: XCTestCase {
         // Unique legacy flat basename key falls back cleanly.
         let loadedLegacy = LeafspanPDFAnnotationInterop.loadSidecarRecords(for: legacyPDF, in: root)
         XCTAssertEqual(loadedLegacy.map(\.quote), ["Legacy flat highlight"])
+
+        // External PDF outside the workspace must NOT inherit a deleted workspace PDF's records via basename fallback.
+        let externalPDF = fm.temporaryDirectory.appendingPathComponent("moved.pdf")
+        try Data("%PDF-1.4\n".utf8).write(to: externalPDF)
+        defer { try? fm.removeItem(at: externalPDF) }
+        XCTAssertTrue(LeafspanPDFAnnotationInterop.loadSidecarRecords(for: externalPDF, in: root).isEmpty)
+    }
+
+    func testLoadSidecarRecordsRejectsSymlinkedSidecarFileOutsideWorkspace() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("leafspan-pdf-symlink-\(UUID().uuidString)", isDirectory: true)
+        let outsideDir = fm.temporaryDirectory.appendingPathComponent("leafspan-pdf-outside-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: root, withIntermediateDirectories: true)
+        try fm.createDirectory(at: outsideDir, withIntermediateDirectories: true)
+        defer {
+            try? fm.removeItem(at: root)
+            try? fm.removeItem(at: outsideDir)
+        }
+
+        let pdfURL = root.appendingPathComponent("paper.pdf")
+        try Data("%PDF-1.4\n".utf8).write(to: pdfURL)
+
+        let outsideRecord = LeafspanPDFStudyRecord(pdfKey: "paper.pdf", page: 1, quote: "Escaped sidecar")
+        let payload: [String: Any] = [
+            "version": 1,
+            "annotations": [
+                "paper.pdf": [try JSONSerialization.jsonObject(with: JSONEncoder().encode(outsideRecord))]
+            ]
+        ]
+        let outsideSidecar = outsideDir.appendingPathComponent("pdf-annotations.json")
+        try JSONSerialization.data(withJSONObject: payload).write(to: outsideSidecar)
+
+        let sidecarDir = root.appendingPathComponent(".leafspan", isDirectory: true)
+        try fm.createDirectory(at: sidecarDir, withIntermediateDirectories: true)
+        let symlinkSidecar = sidecarDir.appendingPathComponent("pdf-annotations.json")
+        try fm.createSymbolicLink(at: symlinkSidecar, withDestinationURL: outsideSidecar)
+
+        XCTAssertTrue(LeafspanPDFAnnotationInterop.loadSidecarRecords(for: pdfURL, in: root).isEmpty)
+    }
+
+    func testApplySidecarRecordsDoesNotSuppressDifferentMarkupKindsOrSmallerNestedHighlights() throws {
+        let doc = try makeSamplePDFDocument()
+        let page = try XCTUnwrap(doc.page(at: 0))
+        let pageBounds = page.bounds(for: .cropBox)
+
+        // Existing large multi-line highlight covering a broad region on page 1.
+        let broadRect = CGRect(
+            x: pageBounds.minX + 0.1 * pageBounds.width,
+            y: pageBounds.minY + 0.6 * pageBounds.height,
+            width: 0.6 * pageBounds.width,
+            height: 0.15 * pageBounds.height
+        )
+        let existingBroadHighlight = PDFAnnotation(bounds: broadRect, forType: .highlight, withProperties: nil)
+        existingBroadHighlight.color = LeafspanPDFHighlightColor.yellow.platformColor
+        page.addAnnotation(existingBroadHighlight)
+
+        // Distinct underline and smaller 1-line highlight inside the broad highlight must still bridge cleanly.
+        let nestedAnchor = try XCTUnwrap(LeafspanPDFSourceAnchor(
+            page: 1,
+            normalizedRects: [CGRect(x: 0.12, y: 0.66, width: 0.40, height: 0.03)],
+            fingerprint: "0123456789abcdef"
+        ))
+        let underlineRecord = LeafspanPDFStudyRecord(
+            id: UUID(),
+            pdfKey: "sample.pdf",
+            page: 1,
+            quote: "Underlined clause",
+            note: "Underline note",
+            color: .blue,
+            anchorFragment: nestedAnchor.fragment,
+            kind: .underline
+        )
+        let smallerHighlightRecord = LeafspanPDFStudyRecord(
+            id: UUID(),
+            pdfKey: "sample.pdf",
+            page: 1,
+            quote: "Focused single-line highlight",
+            note: "Key term",
+            color: .green,
+            anchorFragment: nestedAnchor.fragment,
+            kind: .highlight
+        )
+
+        let added = LeafspanPDFAnnotationInterop.applySidecarRecords(
+            [underlineRecord, smallerHighlightRecord],
+            to: doc
+        )
+        XCTAssertEqual(added, 2)
+        XCTAssertEqual(
+            LeafspanPDFAnnotationInterop.applySidecarRecords([underlineRecord, smallerHighlightRecord], to: doc),
+            0
+        )
     }
 }

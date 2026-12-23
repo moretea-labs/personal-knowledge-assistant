@@ -172,10 +172,17 @@ public enum LeafspanPDFAnnotationInterop {
     ) -> [LeafspanPDFStudyRecord] {
         guard let workspaceRoot else { return [] }
         let fileURL = sidecarURL(for: workspaceRoot)
-        let existsOnDisk = FileManager.default.fileExists(atPath: fileURL.path)
-            || LeafspanCloudFileInspector.isDataless(fileURL)
+        guard case .success(let validatedURL) = LeafspanPathSecurity.validateContainedURL(
+            fileURL,
+            in: workspaceRoot,
+            allowSymlinks: false
+        ) else {
+            return []
+        }
+        let existsOnDisk = FileManager.default.fileExists(atPath: validatedURL.path)
+            || LeafspanCloudFileInspector.isDataless(validatedURL)
         guard existsOnDisk,
-              let data = try? LeafspanCoordinatedFileIO.coordinatedRead(from: fileURL),
+              let data = try? LeafspanCoordinatedFileIO.coordinatedRead(from: validatedURL),
               let envelope = try? JSONDecoder().decode(SidecarEnvelope.self, from: data) else {
             return []
         }
@@ -183,6 +190,7 @@ public enum LeafspanPDFAnnotationInterop {
         if let direct = envelope.annotations[key] {
             return direct
         }
+        guard !key.hasPrefix("/") else { return [] }
         return resolveFallbackSidecarRecords(
             for: pdfURL,
             in: workspaceRoot,
@@ -248,10 +256,13 @@ public enum LeafspanPDFAnnotationInterop {
             }
             guard !rects.isEmpty else { continue }
 
-            // Avoid duplicating an identical native embedded annotation on the same page/bounds
+            // Avoid duplicating an identical native embedded annotation of the same markup kind on the same page/bounds
+            let targetKind = record.resolvedKind
             let alreadyPresent = rects.allSatisfy { rect in
                 page.annotations.contains { existing in
-                    guard LeafspanPDFMarkupKind(pdfTypeName: existing.type) != nil else { return false }
+                    guard LeafspanPDFMarkupKind(pdfTypeName: existing.type) == targetKind else {
+                        return false
+                    }
                     if let userName = existing.userName,
                        userName.hasPrefix(citedRegionPrefix) || userName.hasPrefix(sidecarOverlayPrefix) {
                         return false
@@ -259,7 +270,8 @@ public enum LeafspanPDFAnnotationInterop {
                     let intersection = existing.bounds.intersection(rect)
                     guard !intersection.isNull else { return false }
                     let rectArea = max(1, rect.width * rect.height)
-                    return (intersection.width * intersection.height) / rectArea >= 0.65
+                    let existingArea = max(1, existing.bounds.width * existing.bounds.height)
+                    return (intersection.width * intersection.height) / max(rectArea, existingArea) >= 0.65
                 }
             }
             if alreadyPresent {
