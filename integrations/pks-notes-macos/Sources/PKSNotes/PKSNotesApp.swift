@@ -451,6 +451,22 @@ private struct RelationshipStateInvalidationHost<Content: View>: View {
     }
 }
 
+enum NotesWindowFocusHelper {
+    /// Resigns an active AppKit field editor (e.g. sidebar search or document
+    /// title TextField) synchronously while leaving regular editor NSTextViews
+    /// untouched.
+    @MainActor
+    @discardableResult
+    static func resignActiveFieldEditor(in window: NSWindow?) -> Bool {
+        guard let window,
+              let fieldEditor = window.firstResponder as? NSTextView,
+              fieldEditor.isFieldEditor else {
+            return false
+        }
+        return window.makeFirstResponder(nil)
+    }
+}
+
 struct NotesWindow: View {
     @EnvironmentObject private var model: NotesModel
     @EnvironmentObject private var purchases: ProPurchases
@@ -1707,6 +1723,10 @@ struct NotesWindow: View {
         treeFocused = false
         documentTitleFocused = false
         activePane = .primary
+        // Release any active sidebar/title AppKit field editor synchronously so
+        // menu- or shortcut-driven New Note does not retain focus in the search
+        // TextField while SwiftUI reconciles @FocusState.
+        _ = NotesWindowFocusHelper.resignActiveFieldEditor(in: NSApp.keyWindow ?? NSApp.mainWindow)
         let expectedDraft = model.draft
         let expectedNote = model.selected?.standardizedFileURL
         let expectedDraftID = model.anonymousDraftID
@@ -1715,6 +1735,7 @@ struct NotesWindow: View {
             guard model.selected?.standardizedFileURL == expectedNote,
                   model.anonymousDraftID == expectedDraftID,
                   mode != .read else { return }
+            searchFieldFocused = false
             editorFocused = true
             liveEditorJumpRequest = LiveMarkdownJumpRequest(
                 utf16Offset: (expectedDraft as NSString).length,
@@ -7418,7 +7439,7 @@ struct NotesWindow: View {
                 workbenchState.openSecondary(.markdown(session.id))
                 syncSplitScrollEnabled()
                 if let fragment,
-                   let matched = MarkdownOutline.heading(matchingFragment: fragment, in: opened.content) {
+                   let matched = MarkdownOutline.heading(matchingFragment: fragment, in: session.draft) {
                     secondaryJumpRequest = SecondaryNoteJumpRequest(heading: matched)
                 }
             case .failure(let error):
