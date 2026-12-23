@@ -238,6 +238,37 @@ enum IPadMarkdownLinkResolver {
         return true
     }
 
+    /// Opens an embedded `.leafnote` sketch as the primary document, preserving any 0-based page anchor.
+    @MainActor
+    static func openLeafnote(
+        _ doc: LeafspanDocument,
+        pageIndex: Int? = nil,
+        workspace: IPadWorkspaceCoordinator,
+        foundation: IPadWorkspaceFoundationState
+    ) {
+        if let pageIndex, pageIndex >= 0 {
+            foundation.updateSession(document: doc) { session in
+                session.viewport.page = pageIndex + 1
+            }
+        }
+        workspace.selectedDocument = doc
+    }
+
+    /// Opens an embedded `.leafnote` sketch in the companion split pane, preserving any 0-based page anchor.
+    @MainActor
+    static func splitLeafnote(
+        _ doc: LeafspanDocument,
+        pageIndex: Int? = nil,
+        foundation: IPadWorkspaceFoundationState
+    ) {
+        if let pageIndex, pageIndex >= 0 {
+            foundation.updateSession(document: doc) { session in
+                session.viewport.page = pageIndex + 1
+            }
+        }
+        foundation.activateCompanion(doc)
+    }
+
     @MainActor
     static func resolve(
         link: URL,

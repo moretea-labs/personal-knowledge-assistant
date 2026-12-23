@@ -17,6 +17,8 @@ struct IPadLiveMarkdownEditor: View {
     var headings: [LeafspanMarkdownHeading] = []
     var scrollToHeadingID: Binding<Int?>? = nil
     var undoBridge: IPadMarkdownEditorUndoBridge? = nil
+    var onOpenLeafnote: ((LeafspanDocument, Int) -> Void)? = nil
+    var onSplitLeafnote: ((LeafspanDocument, Int) -> Void)? = nil
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
     @State private var selectionRange = NSRange(location: 0, length: 0)
@@ -236,7 +238,9 @@ struct IPadLiveMarkdownEditor: View {
                                         lastSplicedTextLength = (updatedText as NSString).length
                                         text = updatedText
                                     },
-                                    onEditTable: { editingTable = $0 }
+                                    onEditTable: { editingTable = $0 },
+                                    onOpenLeafnote: onOpenLeafnote,
+                                    onSplitLeafnote: onSplitLeafnote
                                 )
                                     }
                                 }

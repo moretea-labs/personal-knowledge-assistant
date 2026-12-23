@@ -1175,4 +1175,58 @@ final class LeafspanIPadUITests: XCTestCase {
         backButton.tap()
         XCTAssertTrue(libraryItem(app, filename: "Sample Paper.pdf").waitForExistence(timeout: 8))
     }
+
+    @MainActor
+    func testLivePreviewEmbeddedSketchOpenAndSplitJourney() throws {
+        try "# Sketch Host\n\n![[Architecture Sketch.leafnote]]\n"
+            .write(to: vaultURL.appendingPathComponent("Sketch Host.md"), atomically: true, encoding: .utf8)
+
+        let app = launchApp()
+        let hostCard = libraryItem(app, filename: "Sketch Host.md")
+        XCTAssertTrue(hostCard.waitForExistence(timeout: 10), "Seeded Sketch Host.md should appear in Library")
+        hostCard.tap()
+
+        let splitBtn = app.buttons["leafspan.editorial.sketchCard.split"]
+        let openBtn = app.buttons["leafspan.editorial.sketchCard.open"]
+        guard splitBtn.waitForExistence(timeout: 8) else {
+            // Compact layout uses single-text-view Live Preview rather than segmented rich-block cards.
+            let backButton = app.buttons["leafspan.host.backToLibrary"]
+            if backButton.waitForExistence(timeout: 3) { backButton.tap() }
+            return
+        }
+        XCTAssertTrue(openBtn.waitForExistence(timeout: 4), "Live Preview embedded sketch card must show Open button")
+        XCTAssertTrue(splitBtn.isHittable)
+        XCTAssertTrue(openBtn.isHittable)
+
+        if let shotDir = ProcessInfo.processInfo.environment["LEAFSPAN_UI_SHOT_DIR"], !shotDir.isEmpty {
+            let dirURL = URL(fileURLWithPath: shotDir, isDirectory: true)
+            try FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
+            try XCUIScreen.main.screenshot().pngRepresentation
+                .write(to: dirURL.appendingPathComponent("live_preview_leafnote_card.png"), options: .atomic)
+        }
+
+        splitBtn.tap()
+        let shapesBtn = app.buttons["leafspan.handwritten.shapes"]
+        XCTAssertTrue(shapesBtn.waitForExistence(timeout: 8), "Split Edit must open Architecture Sketch side-by-side")
+        let closeCompanionBtn = app.buttons.matching(
+            NSPredicate(format: "label == %@ OR label == %@", "Close Companion", "关闭分栏")
+        ).firstMatch
+        XCTAssertTrue(closeCompanionBtn.waitForExistence(timeout: 4))
+
+        if let shotDir = ProcessInfo.processInfo.environment["LEAFSPAN_UI_SHOT_DIR"], !shotDir.isEmpty {
+            let dirURL = URL(fileURLWithPath: shotDir, isDirectory: true)
+            try XCUIScreen.main.screenshot().pngRepresentation
+                .write(to: dirURL.appendingPathComponent("live_preview_leafnote_split.png"), options: .atomic)
+        }
+
+        closeCompanionBtn.tap()
+        XCTAssertTrue(openBtn.waitForExistence(timeout: 5))
+        openBtn.tap()
+        XCTAssertTrue(shapesBtn.waitForExistence(timeout: 8), "Open must navigate to Architecture Sketch as primary document")
+
+        let backButton = app.buttons["leafspan.host.backToLibrary"]
+        XCTAssertTrue(backButton.waitForExistence(timeout: 5))
+        backButton.tap()
+        XCTAssertTrue(libraryItem(app, filename: "Sketch Host.md").waitForExistence(timeout: 8))
+    }
 }

@@ -506,4 +506,51 @@ final class LeafspanIPadEditorialReaderTests: XCTestCase {
         XCTAssertEqual(linkedBundleMeta.modified, "—")
         XCTAssertTrue(linkedBundleMeta.metrics.isEmpty)
     }
+
+    func testLivePreviewLeafnoteEmbedActionsOpenAndSplitWithPageAnchor() throws {
+        let fm = FileManager.default
+        let tempRoot = fm.temporaryDirectory.appendingPathComponent("LeafspanLiveLeafnote-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: tempRoot, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: tempRoot) }
+
+        let noteURL = tempRoot.appendingPathComponent("Study Note.md")
+        let markdown = "# Study Note\n\n![[Architecture Sketch.leafnote#page-3]]\n"
+        try Data(markdown.utf8).write(to: noteURL)
+
+        let sketchURL = tempRoot.appendingPathComponent("Architecture Sketch.leafnote", isDirectory: true)
+        try fm.createDirectory(at: sketchURL, withIntermediateDirectories: true)
+
+        let parsed = LeafspanLiveMarkdownEngine.parse(markdown)
+        guard case .leafnoteEmbed(let path, let pageIndex, _)? = parsed.richBlocks.first?.kind else {
+            return XCTFail("Expected .leafnoteEmbed rich block for embedded sketch")
+        }
+        XCTAssertEqual(path, "Architecture Sketch.leafnote")
+        XCTAssertEqual(pageIndex, 2)
+
+        let workspace = IPadWorkspaceCoordinator()
+        workspace.openWorkspaceForUITest(tempRoot)
+
+        let noteDoc = LeafspanDocument(url: noteURL, kind: .markdown)
+        let sketchDoc = LeafspanDocument(url: sketchURL, kind: .handwritten)
+        let foundation = IPadWorkspaceFoundationState()
+        foundation.bindWorkspace(root: tempRoot, documents: [noteDoc, sketchDoc], isFullScanComplete: true)
+        foundation.activatePrimary(noteDoc)
+
+        IPadMarkdownLinkResolver.splitLeafnote(sketchDoc, pageIndex: pageIndex, foundation: foundation)
+        XCTAssertTrue(foundation.isSplit)
+        XCTAssertEqual(foundation.interaction.companionDocumentID, sketchDoc.id)
+        XCTAssertEqual(foundation.session(for: sketchDoc).viewport.page, 3)
+
+        foundation.activateCompanion(nil)
+        XCTAssertFalse(foundation.isSplit)
+
+        IPadMarkdownLinkResolver.openLeafnote(
+            sketchDoc,
+            pageIndex: pageIndex,
+            workspace: workspace,
+            foundation: foundation
+        )
+        XCTAssertEqual(workspace.selectedDocument?.id, sketchDoc.id)
+        XCTAssertEqual(foundation.session(for: sketchDoc).viewport.page, 3)
+    }
 }

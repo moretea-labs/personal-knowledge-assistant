@@ -443,7 +443,9 @@ struct MarkdownFilePreview: View {
             wikiLinkCandidates: workspace.wikiLinkCandidates,
             headings: headings,
             scrollToHeadingID: $scrollToHeadingID,
-            undoBridge: editorUndoBridge
+            undoBridge: editorUndoBridge,
+            onOpenLeafnote: { IPadMarkdownLinkResolver.openLeafnote($0, pageIndex: $1, workspace: workspace, foundation: foundation) },
+            onSplitLeafnote: { IPadMarkdownLinkResolver.splitLeafnote($0, pageIndex: $1, foundation: foundation) }
         )
     }
 
@@ -644,12 +646,8 @@ struct MarkdownFilePreview: View {
                     document.updateDraft(updated)
                 }
             },
-            onOpenLeafnote: { targetDoc in
-                workspace.selectedDocument = targetDoc
-            },
-            onSplitLeafnote: { targetDoc in
-                foundation.activateCompanion(targetDoc)
-            },
+            onOpenLeafnote: { IPadMarkdownLinkResolver.openLeafnote($0, workspace: workspace, foundation: foundation) },
+            onSplitLeafnote: { IPadMarkdownLinkResolver.splitLeafnote($0, foundation: foundation) },
             onConvertMermaidToCanvas: { mermaidSource in
                 convertMermaidToInteractiveCanvas(mermaidSource)
             },

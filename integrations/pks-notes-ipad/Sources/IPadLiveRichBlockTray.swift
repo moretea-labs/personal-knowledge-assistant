@@ -80,6 +80,8 @@ struct IPadLiveInlineRichBlockCard: View {
     let onToggleEditSource: () -> Void
     let onUpdateSource: (String) -> Void
     let onEditTable: (LeafspanLiveMarkdownTable) -> Void
+    var onOpenLeafnote: ((LeafspanDocument, Int) -> Void)? = nil
+    var onSplitLeafnote: ((LeafspanDocument, Int) -> Void)? = nil
 
     @Environment(\.colorScheme) private var colorScheme
     @State private var draftSource: String = ""
@@ -278,8 +280,8 @@ struct IPadLiveInlineRichBlockCard: View {
                 caption: caption.isEmpty ? nil : caption,
                 pageAnchor: pageIndex > 0 ? "page-\(pageIndex + 1)" : nil,
                 sourceURL: currentNoteURL,
-                onOpen: nil,
-                onSplit: nil
+                onOpen: onOpenLeafnote.map { handler in { handler($0, pageIndex) } },
+                onSplit: onSplitLeafnote.map { handler in { handler($0, pageIndex) } }
             )
         case .math(let source):
             IPadLiveWebRichBlockCard(
@@ -405,6 +407,8 @@ struct IPadLiveRichBlockTray: View {
     let workspaceRoot: URL?
     let currentNoteURL: URL?
     let onFocusRange: (NSRange) -> Void
+    var onOpenLeafnote: ((LeafspanDocument, Int) -> Void)? = nil
+    var onSplitLeafnote: ((LeafspanDocument, Int) -> Void)? = nil
 
     @Environment(\.colorScheme) private var colorScheme
     @State private var isCollapsed = false
@@ -570,8 +574,8 @@ struct IPadLiveRichBlockTray: View {
                     caption: caption.isEmpty ? nil : caption,
                     pageAnchor: pageIndex > 0 ? "page-\(pageIndex + 1)" : nil,
                     sourceURL: currentNoteURL,
-                    onOpen: nil,
-                    onSplit: nil
+                    onOpen: onOpenLeafnote.map { handler in { handler($0, pageIndex) } },
+                    onSplit: onSplitLeafnote.map { handler in { handler($0, pageIndex) } }
                 )
                 .frame(width: 270)
             case .math(let source):
