@@ -1046,6 +1046,31 @@ final class GlobalSearchPaletteShortcutTests: XCTestCase {
         XCTAssertEqual(results.map(\.title), ["WeixinHelper", "微信"])
     }
 
+    func testMergedRankingPreservesApplicationBundleAndPinyinRanks() {
+        let weChat = GlobalSearchItem.application(
+            URL(fileURLWithPath: "/Applications/WeChat.app"), title: "微信"
+        )
+        let folderMatch = GlobalSearchItem.spotlight(
+            URL(fileURLWithPath: "/Users/test/WeChat/notes.md"), title: "notes.md", isFolder: false
+        )
+        let exactBundleMerged = GlobalSearchRanker.merge(
+            apps: [weChat], documents: [], spotlight: [folderMatch], query: "wechat"
+        )
+        XCTAssertEqual(exactBundleMerged.map(\.title), ["微信", "notes.md"])
+
+        let pinyinHelper = GlobalSearchItem.application(
+            URL(fileURLWithPath: "/Applications/WeixinHelper.app"), title: "WeixinHelper"
+        )
+        let contentOnly = GlobalSearchItem.spotlight(
+            URL(fileURLWithPath: "/Users/test/Documents/archive.md"),
+            title: "archive.md", isFolder: false, contentMatch: true, relevance: 0.9
+        )
+        let pinyinMerged = GlobalSearchRanker.merge(
+            apps: [weChat, pinyinHelper], documents: [], spotlight: [contentOnly], query: "weixin"
+        )
+        XCTAssertEqual(pinyinMerged.map(\.title), ["WeixinHelper", "微信", "archive.md"])
+    }
+
     func testPathMatchRankIgnoresUsersAndHomePrefix() {
         let url = URL(fileURLWithPath: "/Users/greyson/Documents/Quarterly/Note.md")
         XCTAssertEqual(GlobalSearchRanker.pathMatchRank(url: url, for: "users"), 3)

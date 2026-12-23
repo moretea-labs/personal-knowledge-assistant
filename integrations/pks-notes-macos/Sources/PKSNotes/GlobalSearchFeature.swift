@@ -377,9 +377,24 @@ enum GlobalSearchRanker {
         )
 
         if item.kind == .application {
-            let weight = name == term ? 0
-                : name.hasPrefix(term) ? 2
-                : name.contains(term) ? 4 : 13
+            let bundle = item.url.deletingPathExtension().lastPathComponent
+                .folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current)
+            let weight: Int
+            if name == term || bundle == term {
+                weight = 0
+            } else if name.hasPrefix(term) || bundle.hasPrefix(term) {
+                weight = 2
+            } else if name.contains(term) || bundle.contains(term) {
+                weight = 4
+            } else if WorkspaceSearch.transliteratedContains(
+                item.title,
+                queryKey: queryTransliteration ?? WorkspaceSearch.queryTransliterationKey(term),
+                useASCIIIndexFastPath: true
+            ) {
+                weight = 9
+            } else {
+                weight = 13
+            }
             return GlobalSearchRanking(
                 query: term, spotlightNameRank: 5, spotlightPathRank: 5,
                 mergeWeight: weight, contentMatch: false
