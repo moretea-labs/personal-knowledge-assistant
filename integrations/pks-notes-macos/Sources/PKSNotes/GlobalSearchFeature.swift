@@ -288,25 +288,27 @@ struct GlobalSearchItem: Identifiable, Sendable {
 /// Presentation-only ranker: one visible result per path, regardless of the
 /// separate OS application/Spotlight and PKS content result providers.
 enum GlobalSearchRanker {
+    static func isCJKContentScalar(_ scalar: UnicodeScalar) -> Bool {
+        scalar.properties.isIdeographic
+            || (0x3040...0x30FF).contains(scalar.value)
+            || (0xAC00...0xD7AF).contains(scalar.value)
+    }
+
     static func shouldStartDocumentSearch(for query: String) -> Bool {
         let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return false }
         if text.count >= 2 { return true }
-        // A single Han ideograph is a meaningful Chinese search term; do not
-        // suppress local document search just because it is one grapheme.
-        return text.unicodeScalars.first?.properties.isIdeographic == true
+        // A single Han ideograph or Hangul syllable is a meaningful search term;
+        // do not suppress local document search just because it is one grapheme.
+        guard let first = text.unicodeScalars.first else { return false }
+        return first.properties.isIdeographic || (0xAC00...0xD7AF).contains(first.value)
     }
 
-    // Extra suggestions require at least two meaningful terms or a longer Han
+    // Extra suggestions require at least two meaningful terms or a longer CJK
     // phrase. The PKS "related" mode independently requires multiple
     // matching content signals; never infer relatedness from names alone.
     static func shouldFindRelated(_ query: String) -> Bool {
         let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        let isHan: (UnicodeScalar) -> Bool = { scalar in
-            (0x4E00...0x9FFF).contains(scalar.value)
-                || (0x3400...0x4DBF).contains(scalar.value)
-                || (0xF900...0xFAFF).contains(scalar.value)
-        }
         let ignored: Set<String> = [
             "my", "the", "and", "about", "file", "files", "folder", "folders",
             "document", "documents", "note", "notes", "markdown", "search",
@@ -317,10 +319,10 @@ enum GlobalSearchRanker {
             "can", "could", "should", "would"
         ]
         let latinTerms = text.lowercased().split { ch in
-            ch.unicodeScalars.allSatisfy(isHan) || (!ch.isLetter && !ch.isNumber)
+            ch.unicodeScalars.allSatisfy(isCJKContentScalar) || (!ch.isLetter && !ch.isNumber)
         }.filter { $0.count >= 2 && !ignored.contains(String($0)) }
-        let hanCount = text.unicodeScalars.filter(isHan).count
-        if hanCount > 0 {
+        let cjkCount = text.unicodeScalars.filter(isCJKContentScalar).count
+        if cjkCount > 0 {
             // Chinese generic search terms are not evidence of a substantive
             // topic. Remove them before counting the remaining phrase.
             let ignoredPhrases = [
@@ -333,11 +335,11 @@ enum GlobalSearchRanker {
             let meaningful = ignoredPhrases.reduce(text) {
                 $0.replacingOccurrences(of: $1, with: "")
             }
-            let meaningfulHanCount = meaningful.unicodeScalars.filter(isHan).count
-            if meaningfulHanCount >= 4 { return true }
+            let meaningfulCJKCount = meaningful.unicodeScalars.filter(isCJKContentScalar).count
+            if meaningfulCJKCount >= 4 { return true }
             // Mixed CJK + Latin/digit queries (e.g. "Swift并发", "OAuth2认证")
             // combine both scripts into substantive multi-term intent.
-            if !latinTerms.isEmpty && meaningfulHanCount >= 2 { return true }
+            if !latinTerms.isEmpty && meaningfulCJKCount >= 2 { return true }
             return latinTerms.count >= 2
         }
         return latinTerms.count >= 2

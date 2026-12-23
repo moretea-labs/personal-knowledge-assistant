@@ -22,29 +22,13 @@ final class LiveMarkdownUITextView: UITextView {
 
     func replaceTextPreservingUndo(_ newText: String) {
         let current = text ?? ""
-        let oldNS = current as NSString
-        let newNS = newText as NSString
-        let oldLen = oldNS.length
-        let newLen = newNS.length
-        if oldLen == 0 && newLen == 0 {
+        guard let change = MarkdownEditing.minimalChange(from: current, to: newText) else {
             return
         }
-        var prefix = 0
-        let minLen = min(oldLen, newLen)
-        while prefix < minLen && oldNS.character(at: prefix) == newNS.character(at: prefix) {
-            prefix += 1
-        }
-        var suffix = 0
-        while suffix < (minLen - prefix) &&
-            oldNS.character(at: oldLen - 1 - suffix) == newNS.character(at: newLen - 1 - suffix) {
-            suffix += 1
-        }
-        let replaceRange = NSRange(location: prefix, length: oldLen - prefix - suffix)
-        let replacement = newNS.substring(with: NSRange(location: prefix, length: newLen - prefix - suffix))
-        if let start = position(from: beginningOfDocument, offset: replaceRange.location),
-           let end = position(from: start, offset: replaceRange.length),
+        if let start = position(from: beginningOfDocument, offset: change.range.location),
+           let end = position(from: start, offset: change.range.length),
            let uiRange = textRange(from: start, to: end) {
-            replace(uiRange, withText: replacement)
+            replace(uiRange, withText: change.text)
         } else {
             text = newText
         }

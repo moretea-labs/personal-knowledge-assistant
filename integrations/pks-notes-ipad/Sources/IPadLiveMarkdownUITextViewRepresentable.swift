@@ -17,6 +17,7 @@ struct IPadLiveMarkdownUITextViewRepresentable: UIViewRepresentable {
     var resolveFullDocumentText: (() -> String)? = nil
     var externalReferenceDefinitions: [String: String] = [:]
     var currentNoteURL: URL? = nil
+    var undoBridge: IPadMarkdownEditorUndoBridge? = nil
 
     static func styleSignature(
         themeRawValue: String,
@@ -95,8 +96,15 @@ struct IPadLiveMarkdownUITextViewRepresentable: UIViewRepresentable {
         textView.text = text
         context.coordinator.lastNoteURL = currentNoteURL
         context.coordinator.restyle(textView)
+        if isScrollEnabled {
+            undoBridge?.scheduleAttach(to: textView)
+        }
         applyRequestedFocusIfNeeded(to: textView, coordinator: context.coordinator, deferResponder: true)
         return textView
+    }
+
+    static func dismantleUIView(_ textView: LiveMarkdownUITextView, coordinator: LiveMarkdownTextViewCoordinator) {
+        coordinator.parent.undoBridge?.scheduleDetach(ifMatching: textView)
     }
 
     private func applyRequestedFocusIfNeeded(to textView: LiveMarkdownUITextView, coordinator: LiveMarkdownTextViewCoordinator, deferResponder: Bool) {
@@ -187,6 +195,11 @@ struct IPadLiveMarkdownUITextViewRepresentable: UIViewRepresentable {
         } else if textView.markedTextRange == nil && !textView.isScribbleWriting {
             context.coordinator.restyleIfThemeChanged(textView)
         }
+        if isScrollEnabled {
+            undoBridge?.scheduleAttach(to: textView)
+        } else {
+            undoBridge?.scheduleRefresh(for: textView)
+        }
         applyRequestedFocusIfNeeded(to: textView, coordinator: context.coordinator, deferResponder: false)
     }
 
@@ -260,6 +273,7 @@ struct IPadLiveMarkdownUITextViewRepresentable: UIViewRepresentable {
             if parent.text != updated {
                 parent.text = updated
             }
+            parent.undoBridge?.attach(to: tv)
             restyle(tv)
         }
 
@@ -372,6 +386,7 @@ struct IPadLiveMarkdownUITextViewRepresentable: UIViewRepresentable {
 
         func textViewDidBeginEditing(_ textView: UITextView) {
             guard let tv = textView as? LiveMarkdownUITextView else { return }
+            parent.undoBridge?.attach(to: tv)
             restyle(tv, focusedOverride: true)
         }
 

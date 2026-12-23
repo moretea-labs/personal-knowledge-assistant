@@ -4108,24 +4108,32 @@ struct NotesWindow: View {
         }
     }
 
+    @ViewBuilder
     private func fileTreeFolderDisclosure(_ row: NoteTreePresentation.Row) -> some View {
-        let isExpanded = expandedFolderPaths.contains(row.item.id)
-        return Button {
-            treeCursorPath = row.id
-            treeFocused = true
-            toggleFolder(row.item.url)
-        } label: {
-            Image(systemName: "chevron.right")
-                .font(.system(size: 10, weight: .semibold))
-                .foregroundStyle(.secondary)
-                .rotationEffect(.degrees(isExpanded ? 90 : 0))
+        if row.item.hasChildren {
+            let isExpanded = expandedFolderPaths.contains(row.item.id)
+            Button {
+                treeCursorPath = row.id
+                treeFocused = true
+                toggleFolder(row.item.url)
+            } label: {
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                    .rotationEffect(.degrees(isExpanded ? 90 : 0))
+                    .frame(width: NotesGeometry.disclosureWidth,
+                           height: NotesGeometry.treeRowHeight)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help(language.text(isExpanded ? "Collapse folder" : "Expand folder"))
+            .accessibilityLabel(language.text(isExpanded ? "Collapse" : "Expand") + " " + row.item.name)
+        } else {
+            Color.clear
                 .frame(width: NotesGeometry.disclosureWidth,
                        height: NotesGeometry.treeRowHeight)
-                .contentShape(Rectangle())
+                .accessibilityHidden(true)
         }
-        .buttonStyle(.plain)
-        .help(language.text(isExpanded ? "Collapse folder" : "Expand folder"))
-        .accessibilityLabel(language.text(isExpanded ? "Collapse" : "Expand") + " " + row.item.name)
     }
 
     @ViewBuilder
@@ -4170,20 +4178,26 @@ struct NotesWindow: View {
             .onTapGesture(count: 2) {
                 treeCursorPath = row.id
                 treeFocused = true
-                toggleFolder(row.item.url)
+                if row.item.hasChildren {
+                    toggleFolder(row.item.url)
+                }
             }
             .simultaneousGesture(TapGesture(count: 1).onEnded {
                 treeCursorPath = row.id
                 treeFocused = true
             })
-            .help(language.text("Double-click to expand or collapse"))
-            .accessibilityHint(language.text("Activate to expand or collapse"))
-            .accessibilityAddTraits(.isButton)
-            .accessibilityValue(language.text(
-                expandedFolderPaths.contains(row.item.url.path) ? "Expanded" : "Collapsed"
-            ))
+            .help(row.item.hasChildren ? language.text("Double-click to expand or collapse") : "")
+            .accessibilityHint(row.item.hasChildren ? language.text("Activate to expand or collapse") : "")
+            .accessibilityAddTraits(row.item.hasChildren ? .isButton : [])
+            .accessibilityValue(
+                row.item.hasChildren
+                    ? language.text(expandedFolderPaths.contains(row.item.url.path) ? "Expanded" : "Collapsed")
+                    : ""
+            )
             .accessibilityAction(.default) {
-                toggleFolder(row.item.url)
+                if row.item.hasChildren {
+                    toggleFolder(row.item.url)
+                }
             }
     }
 

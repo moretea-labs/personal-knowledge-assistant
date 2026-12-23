@@ -1253,4 +1253,80 @@ final class LeafspanIPadLifecycleTests: XCTestCase {
         XCTAssertNotNil(cache.cachedExcerpt(for: keptNoteURL))
         XCTAssertNotNil(cache.cachedImage(for: otherImageURL))
     }
+
+    func testBrokenLinkNoteCreationAndSelectDocumentAcrossSymlinkedWorkspace() async throws {
+        let symlinkRoot = FileManager.default.temporaryDirectory
+            .appendingPathComponent("LeafspanLinkGraphSymlink-\(UUID().uuidString)", isDirectory: true)
+        let outsideFile = FileManager.default.temporaryDirectory
+            .appendingPathComponent("LeafspanOutside-\(UUID().uuidString).md")
+        try FileManager.default.createSymbolicLink(at: symlinkRoot, withDestinationURL: tempWorkspace)
+        try "# Outside".write(to: outsideFile, atomically: true, encoding: .utf8)
+        defer {
+            try? FileManager.default.removeItem(at: symlinkRoot)
+            try? FileManager.default.removeItem(at: outsideFile)
+        }
+
+        let sourceURL = tempWorkspace.appendingPathComponent("Source.md")
+        try "# Source\nSee [[Missing Topic]] and [[Projects/Deep Missing]].".write(
+            to: sourceURL,
+            atomically: true,
+            encoding: .utf8
+        )
+
+        let coordinator = IPadWorkspaceCoordinator()
+        coordinator.openWorkspaceForUITest(symlinkRoot)
+        for _ in 0..<80 {
+            if coordinator.hasCompletedFullScan { break }
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        XCTAssertTrue(coordinator.hasCompletedFullScan)
+
+        // Canonical centerURL vs symlinked workspaceRoot must still resolve relative path.
+        let canonicalSourceURL = sourceURL.resolvingSymlinksInPath().standardizedFileURL
+        XCTAssertEqual(
+            IPadLocalGraphPopover.relativePath(of: canonicalSourceURL, in: symlinkRoot),
+            "Source.md"
+        )
+        let canonicalMissing = try LeafspanBrokenLinkNoteCreator.createMissingNote(
+            for: "Missing Topic",
+            relativeTo: canonicalSourceURL,
+            workspaceRoot: symlinkRoot
+        )
+        coordinator.selectDocument(at: canonicalMissing)
+        XCTAssertNotNil(coordinator.selectedDocument)
+        XCTAssertEqual(
+            coordinator.selectedDocument?.url.standardizedFileURL.path,
+            symlinkRoot.appendingPathComponent("Missing Topic.md").standardizedFileURL.path
+        )
+        XCTAssertNotNil(coordinator.document(at: canonicalMissing))
+
+        // Nested subfolder broken link creation also registers and selects immediately.
+        let nestedCreated = try LeafspanBrokenLinkNoteCreator.createMissingNote(
+            for: "Projects/Deep Missing",
+            relativeTo: canonicalSourceURL,
+            workspaceRoot: symlinkRoot
+        )
+        coordinator.selectDocument(at: nestedCreated)
+        XCTAssertEqual(
+            coordinator.selectedDocument?.url.standardizedFileURL.path,
+            symlinkRoot.appendingPathComponent("Projects/Deep Missing.md").standardizedFileURL.path
+        )
+
+        // Security & edge cases: out-of-workspace, interior symlink, folder, and missing files are rejected.
+        let interiorSymlink = tempWorkspace.appendingPathComponent("EscapeLink.md")
+        try FileManager.default.createSymbolicLink(at: interiorSymlink, withDestinationURL: outsideFile)
+        XCTAssertNil(IPadWorkspaceURLResolver.openableDocumentCandidate(at: outsideFile, in: symlinkRoot))
+        XCTAssertNil(IPadWorkspaceURLResolver.openableDocumentCandidate(at: interiorSymlink, in: symlinkRoot))
+        XCTAssertNil(IPadWorkspaceURLResolver.openableDocumentCandidate(
+            at: symlinkRoot.appendingPathComponent("Projects", isDirectory: true),
+            in: symlinkRoot
+        ))
+        XCTAssertNil(IPadWorkspaceURLResolver.openableDocumentCandidate(
+            at: symlinkRoot.appendingPathComponent("DoesNotExist.md"),
+            in: symlinkRoot
+        ))
+
+        coordinator.selectDocument(at: outsideFile)
+        XCTAssertNil(coordinator.selectedDocument)
+    }
 }

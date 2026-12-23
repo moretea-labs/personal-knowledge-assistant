@@ -277,6 +277,62 @@ struct LeafspanIPadCommands: Commands {
     }
 }
 
+enum IPadWorkspaceURLResolver {
+    static func workspaceAlignedURL(for url: URL, in root: URL?) -> URL? {
+        guard let root else { return nil }
+        guard case .success(let canonicalCandidate) = LeafspanPathSecurity.validateContainedURL(
+            url,
+            in: root,
+            allowSymlinks: false
+        ) else {
+            return nil
+        }
+        let canonicalRoot = root.standardizedFileURL.resolvingSymlinksInPath().standardizedFileURL
+        let canonicalPrefix = canonicalRoot.path == "/"
+            ? "/"
+            : (canonicalRoot.path.hasSuffix("/") ? canonicalRoot.path : canonicalRoot.path + "/")
+        guard canonicalCandidate.path.hasPrefix(canonicalPrefix) else { return nil }
+        let relativePath = String(canonicalCandidate.path.dropFirst(canonicalPrefix.count))
+        guard !relativePath.isEmpty else { return nil }
+        return root.standardizedFileURL.appendingPathComponent(relativePath).standardizedFileURL
+    }
+
+    static func openableDocumentCandidate(
+        at url: URL,
+        in root: URL?
+    ) -> (url: URL, kind: LeafspanDocumentKind)? {
+        guard let alignedURL = workspaceAlignedURL(for: url, in: root) else { return nil }
+        var isDirectory: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: alignedURL.path, isDirectory: &isDirectory) else {
+            return nil
+        }
+        let ext = alignedURL.pathExtension.lowercased()
+        let isOpaquePackage = isDirectory.boolValue && (ext == "leafnote" || ext == "mindnode")
+        let kind = LeafspanDocumentKind(
+            url: alignedURL,
+            isDirectory: isOpaquePackage ? false : isDirectory.boolValue
+        )
+        guard kind.opensInsideLeafspan else { return nil }
+        return (alignedURL, kind)
+    }
+
+    static func resolveDocument(
+        at url: URL,
+        in root: URL?,
+        lookupByID: (String) -> LeafspanDocument?
+    ) -> LeafspanDocument? {
+        let directPath = url.standardizedFileURL.path
+        if let hit = lookupByID(directPath) {
+            return hit
+        }
+        guard let aligned = workspaceAlignedURL(for: url, in: root),
+              aligned.path != directPath else {
+            return nil
+        }
+        return lookupByID(aligned.path)
+    }
+}
+
 enum IPadWorkspaceRecentOrdering {
     static func buildOrderedRecent(
         recentPaths: [String],

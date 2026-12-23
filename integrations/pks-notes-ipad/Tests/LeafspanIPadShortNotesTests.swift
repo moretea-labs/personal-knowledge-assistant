@@ -1,5 +1,6 @@
 import Foundation
 import LeafspanShared
+import UIKit
 import XCTest
 @testable import Leafspan
 
@@ -580,5 +581,70 @@ final class LeafspanIPadShortNotesTests: XCTestCase {
         let toggled = try XCTUnwrap(IPadMarkdownBlockParser.toggleTaskOccurrence(0, in: markdown))
         XCTAssertTrue(toggled.contains("note: - [ ] not a task\r\n"))
         XCTAssertTrue(toggled.contains("- [x] Body task zero\r\n"))
+    }
+
+    func testMarkdownUndoHistoryGuardsAgainstDivergentTypingAndSupportsRoundTrip() {
+        var history = IPadMarkdownUndoHistory()
+        history.push(before: "Hello", after: "Hello**text**")
+        XCTAssertTrue(history.canUndo(for: "Hello**text**"))
+        XCTAssertFalse(history.canUndo(for: "Hello**text** typed"))
+
+        XCTAssertEqual(history.popUndo(current: "Hello**text**"), "Hello")
+        XCTAssertTrue(history.canRedo(for: "Hello"))
+        XCTAssertEqual(history.popRedo(current: "Hello"), "Hello**text**")
+
+        // Subsequent typing diverges from the recorded post-transform text:
+        // history must refuse to overwrite typed prose and clear stale snapshots.
+        history.invalidateIfDiverged(current: "Hello**text** typed")
+        XCTAssertFalse(history.canUndo(for: "Hello**text** typed"))
+        XCTAssertNil(history.popUndo(current: "Hello**text** typed"))
+
+        // Pushing a new transform after typing still supports undoing that transform
+        // without resurrecting earlier pre-typing snapshots.
+        history.push(before: "Hello", after: "Hello# ")
+        history.push(before: "Hello# typed", after: "Hello# typed\n- [ ] ")
+        XCTAssertEqual(history.popUndo(current: "Hello# typed\n- [ ] "), "Hello# typed")
+        XCTAssertNil(history.popUndo(current: "Hello# typed"))
+
+        history.reset()
+        XCTAssertFalse(history.canUndo(for: "Hello# typed"))
+        XCTAssertFalse(history.canRedo(for: "Hello# typed"))
+    }
+
+    func testLiveMarkdownUITextViewUndoBridgeAndSurrogateSafeReplacement() async {
+        let textView = LiveMarkdownUITextView.makeConfigured()
+        let bridge = IPadMarkdownEditorUndoBridge()
+        bridge.attach(to: textView)
+        XCTAssertFalse(bridge.canUndo)
+        XCTAssertFalse(bridge.canRedo)
+
+        textView.text = "Note 😀"
+        textView.undoManager?.removeAllActions()
+        bridge.refresh()
+        XCTAssertFalse(bridge.canUndo)
+
+        // Replacing adjacent emoji sharing a high surrogate must not split surrogate pairs.
+        textView.replaceTextPreservingUndo("Note 😂")
+        XCTAssertEqual(textView.text, "Note 😂")
+        textView.replaceTextPreservingUndo("Note 😂 updated")
+        XCTAssertEqual(textView.text, "Note 😂 updated")
+
+        bridge.refresh()
+        XCTAssertTrue(bridge.canUndo)
+        XCTAssertTrue(bridge.undo())
+        XCTAssertEqual(textView.text, "Note 😂")
+        XCTAssertTrue(bridge.canRedo)
+        XCTAssertTrue(bridge.redo())
+        XCTAssertEqual(textView.text, "Note 😂 updated")
+
+        let otherTextView = LiveMarkdownUITextView.makeConfigured()
+        bridge.scheduleDetach(ifMatching: otherTextView)
+        try? await Task.sleep(for: .milliseconds(30))
+        XCTAssertTrue(bridge.canUndo)
+
+        bridge.scheduleDetach(ifMatching: textView)
+        try? await Task.sleep(for: .milliseconds(30))
+        XCTAssertFalse(bridge.canUndo)
+        XCTAssertFalse(bridge.canRedo)
     }
 }

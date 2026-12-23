@@ -15,6 +15,7 @@ struct IPadAdaptiveMarkdownTextEditor: View {
     var wikiLinkCandidates: [LeafspanWikiLinkCandidate] = []
     var headings: [LeafspanMarkdownHeading] = []
     var scrollToHeadingID: Binding<Int?>? = nil
+    var undoBridge: IPadMarkdownEditorUndoBridge? = nil
 
     private var isLive: Bool {
         LeafspanMarkdownEditorEngineMode.restored(from: editorEngineModeRaw) == .livePreview
@@ -27,7 +28,7 @@ struct IPadAdaptiveMarkdownTextEditor: View {
                 fontSize: appearance.readingScale.bodyPointSize, lineSpacing: appearance.readingScale.lineSpacing,
                 useSerifFont: appearance.fontStyle == .serif, onOpenTags: onOpenTags, onOpenLink: onOpenLink,
                 workspaceRoot: workspaceRoot, currentNoteURL: currentNoteURL, wikiLinkCandidates: wikiLinkCandidates,
-                headings: headings, scrollToHeadingID: scrollToHeadingID
+                headings: headings, scrollToHeadingID: scrollToHeadingID, undoBridge: undoBridge
             )
         } else if #available(iOS 18.0, *) {
             let selectionBinding = Binding<TextSelection?>(

@@ -293,6 +293,8 @@ final class GlobalSearchFeatureTests: XCTestCase {
 
     func testGlobalSearchAllowsSingleHanCharacterDocumentQueries() {
         XCTAssertTrue(GlobalSearchRanker.shouldStartDocumentSearch(for: "肾"))
+        XCTAssertTrue(GlobalSearchRanker.shouldStartDocumentSearch(for: "노"))
+        XCTAssertFalse(GlobalSearchRanker.shouldStartDocumentSearch(for: "あ"))
         XCTAssertTrue(GlobalSearchRanker.shouldStartDocumentSearch(for: "AB"))
         XCTAssertFalse(GlobalSearchRanker.shouldStartDocumentSearch(for: "a"))
         XCTAssertFalse(GlobalSearchRanker.shouldStartDocumentSearch(for: " "))
@@ -830,6 +832,14 @@ final class GlobalSearchFeatureTests: XCTestCase {
         XCTAssertFalse(GlobalSearchRanker.shouldFindRelated("我的PDF文件"))
         XCTAssertFalse(GlobalSearchRanker.shouldFindRelated("帮我找Swift文件"))
         XCTAssertFalse(GlobalSearchRanker.shouldFindRelated("我的Swift"))
+        XCTAssertTrue(GlobalSearchRanker.shouldFindRelated("設計メモ"))
+        XCTAssertTrue(GlobalSearchRanker.shouldFindRelated("Swiftメモ"))
+        XCTAssertFalse(GlobalSearchRanker.shouldFindRelated("メモ"))
+        XCTAssertTrue(GlobalSearchRanker.shouldFindRelated("회의노트"))
+        XCTAssertTrue(GlobalSearchRanker.shouldFindRelated("Swift노트"))
+        XCTAssertFalse(GlobalSearchRanker.shouldFindRelated("노트"))
+        XCTAssertTrue(GlobalSearchRanker.shouldFindRelated("𠀀𠀁𠀂𠀃"))
+        XCTAssertTrue(GlobalSearchRanker.shouldFindRelated("Swift𠀀𠀁"))
     }
 
     func testRelatedSuggestionsRankAfterDirectMatches() {
@@ -976,6 +986,27 @@ extension GlobalSearchFeatureTests {
             NSMetadataItemFSNameKey: "untitled.md",
             NSMetadataItemPathKey: "/Users/test/untitled.md",
             "kMDItemTextContent": "无关内容"
+        ]))
+
+        let twoKana = GlobalSpotlightLookup.searchPredicate(for: "メモ")
+        XCTAssertTrue(twoKana.evaluate(with: [
+            NSMetadataItemFSNameKey: "untitled.md",
+            NSMetadataItemPathKey: "/Users/test/untitled.md",
+            "kMDItemTextContent": "設計メモを整理する"
+        ]))
+
+        let twoHangul = GlobalSpotlightLookup.searchPredicate(for: "노트")
+        XCTAssertTrue(twoHangul.evaluate(with: [
+            NSMetadataItemFSNameKey: "untitled.md",
+            NSMetadataItemPathKey: "/Users/test/untitled.md",
+            "kMDItemTextContent": "회의 노트 정리"
+        ]))
+
+        let twoExtB = GlobalSpotlightLookup.searchPredicate(for: "𠀀𠀁")
+        XCTAssertTrue(twoExtB.evaluate(with: [
+            NSMetadataItemFSNameKey: "untitled.md",
+            NSMetadataItemPathKey: "/Users/test/untitled.md",
+            "kMDItemTextContent": "rare 𠀀𠀁 ideographs"
         ]))
     }
 

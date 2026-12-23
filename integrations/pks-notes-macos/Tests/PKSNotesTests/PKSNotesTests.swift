@@ -1659,12 +1659,45 @@ final class PKSNotesTests: XCTestCase {
     func testEmptyFolderRemainsNavigable() throws {
         let fm = FileManager.default
         let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try fm.createDirectory(at: root.appendingPathComponent("Empty"), withIntermediateDirectories: true)
+        let emptyURL = root.appendingPathComponent("Empty", isDirectory: true)
+        let dotfilesOnlyURL = root.appendingPathComponent("DotfilesOnly", isDirectory: true)
+        let populatedURL = root.appendingPathComponent("Populated", isDirectory: true)
+        try fm.createDirectory(at: emptyURL, withIntermediateDirectories: true)
+        try fm.createDirectory(at: dotfilesOnlyURL, withIntermediateDirectories: true)
+        try fm.createDirectory(at: populatedURL, withIntermediateDirectories: true)
         defer { try? fm.removeItem(at: root) }
-        let folder = try XCTUnwrap(WorkspaceFiles.tree(in: root).first)
-        XCTAssertTrue(folder.isFolder)
-        XCTAssertEqual(folder.name, "Empty")
-        XCTAssertEqual(folder.children?.count, 0)
+
+        try "ignore".write(to: dotfilesOnlyURL.appendingPathComponent(".DS_Store"), atomically: true, encoding: .utf8)
+        let noteURL = populatedURL.appendingPathComponent("Note.md")
+        try "# Note".write(to: noteURL, atomically: true, encoding: .utf8)
+
+        let recursiveTree = WorkspaceFiles.tree(in: root, recursive: true)
+        let emptyRecursive = try XCTUnwrap(recursiveTree.first(where: { $0.name == "Empty" }))
+        XCTAssertTrue(emptyRecursive.isFolder)
+        XCTAssertEqual(emptyRecursive.children?.count, 0)
+        XCTAssertFalse(emptyRecursive.hasChildren)
+
+        let dotfilesRecursive = try XCTUnwrap(recursiveTree.first(where: { $0.name == "DotfilesOnly" }))
+        XCTAssertFalse(dotfilesRecursive.hasChildren)
+
+        let shallowTree = WorkspaceFiles.tree(in: root, recursive: false)
+        let emptyShallow = try XCTUnwrap(shallowTree.first(where: { $0.name == "Empty" }))
+        let populatedShallow = try XCTUnwrap(shallowTree.first(where: { $0.name == "Populated" }))
+        XCTAssertFalse(emptyShallow.hasChildren)
+        XCTAssertEqual(populatedShallow.children?.count, 0, "Shallow scan must stay lazy.")
+        XCTAssertTrue(populatedShallow.hasChildren, "Non-empty shallow folder must keep its disclosure arrow.")
+
+        let reconciled = WorkspaceFiles.preservingLoadedChildren(shallowTree, from: shallowTree)
+        let reconciledPopulated = try XCTUnwrap(reconciled.first(where: { $0.name == "Populated" }))
+        XCTAssertTrue(reconciledPopulated.hasChildren)
+
+        let emptied = WorkspaceFiles.replacingChildren(in: shallowTree, folder: populatedURL, with: [])
+        let emptiedPopulated = try XCTUnwrap(emptied.first(where: { $0.name == "Populated" }))
+        XCTAssertFalse(emptiedPopulated.hasChildren)
+
+        let emptyRows = NoteTreePresentation.visibleRows(shallowTree, expandedPaths: [])
+        let navResult = NoteTreePresentation.navigate(.right, rows: emptyRows, focusedPath: emptyShallow.id, expandedPaths: [])
+        XCTAssertEqual(navResult?.expanded, [], "Right arrow must not expand an empty folder.")
     }
 
     @MainActor

@@ -26,15 +26,20 @@ struct IPadLocalGraphPopover: View {
     @State private var expandedPaths: Set<String> = []
     @State private var focusedRelativePath: String?
     @State private var locateQuery = ""
+    @State private var brokenLinkCreationError: String?
+
+    static func relativePath(of url: URL, in root: URL) -> String? {
+        let rootPath = root.standardizedFileURL.resolvingSymlinksInPath().standardizedFileURL.path
+        let prefix = rootPath == "/" ? "/" : (rootPath.hasSuffix("/") ? rootPath : rootPath + "/")
+        let targetPath = url.standardizedFileURL.resolvingSymlinksInPath().standardizedFileURL.path
+        guard targetPath.hasPrefix(prefix) else { return nil }
+        return LeafspanWorkspaceIndex.normalizeRelativePath(String(targetPath.dropFirst(prefix.count)))
+    }
 
     private var activeCenterRelativePath: String? {
         if let focusedRelativePath { return focusedRelativePath }
         guard let workspaceRoot else { return nil }
-        let rootPath = workspaceRoot.standardizedFileURL.path
-        let prefix = rootPath.hasSuffix("/") ? rootPath : rootPath + "/"
-        let centerPath = centerURL.standardizedFileURL.path
-        guard centerPath.hasPrefix(prefix) else { return nil }
-        return LeafspanWorkspaceIndex.normalizeRelativePath(String(centerPath.dropFirst(prefix.count)))
+        return Self.relativePath(of: centerURL, in: workspaceRoot)
     }
 
     private var documentGraph: LeafspanDocumentLinkGraph? {
@@ -104,6 +109,19 @@ struct IPadLocalGraphPopover: View {
         .adaptivePopoverFrame(width: 360, height: 460)
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
+        .alert(
+            String(localized: "Action Failed"),
+            isPresented: Binding(
+                get: { brokenLinkCreationError != nil },
+                set: { if !$0 { brokenLinkCreationError = nil } }
+            )
+        ) {
+            Button(String(localized: "OK"), role: .cancel) {
+                brokenLinkCreationError = nil
+            }
+        } message: {
+            Text(brokenLinkCreationError ?? "")
+        }
         .task(id: "\(workspaceRoot?.standardizedFileURL.path ?? "")|\(centerURL.standardizedFileURL.path)|\(markdown.hashValue)") {
             guard let workspaceRoot else {
                 workspaceIndex = nil
@@ -236,12 +254,15 @@ struct IPadLocalGraphPopover: View {
                        workspaceRoot: workspaceRoot
                    ) != nil {
                     Button {
-                        if let created = try? LeafspanBrokenLinkNoteCreator.createMissingNote(
-                            for: item.link.rawTarget,
-                            relativeTo: centerURL,
-                            workspaceRoot: workspaceRoot
-                        ) {
+                        do {
+                            let created = try LeafspanBrokenLinkNoteCreator.createMissingNote(
+                                for: item.link.rawTarget,
+                                relativeTo: centerURL,
+                                workspaceRoot: workspaceRoot
+                            )
                             onSelectPath(created.path)
+                        } catch {
+                            brokenLinkCreationError = error.localizedDescription
                         }
                     } label: {
                         HStack(spacing: 6) {

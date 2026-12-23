@@ -426,6 +426,18 @@ enum IPadMarkdownSnippetHelper {
         }
         return (updated, selectionBox)
     }
+
+    static func appendingBlock(_ block: String, to current: String) -> String {
+        let separator: String
+        if current.isEmpty || current.hasSuffix("\n\n") {
+            separator = ""
+        } else if current.hasSuffix("\n") {
+            separator = "\n"
+        } else {
+            separator = "\n\n"
+        }
+        return current + separator + block + "\n"
+    }
 }
 
 
@@ -621,31 +633,182 @@ extension IPadMarkdownSnippetHelper {
     }
 }
 
-struct IPadMarkdownUndoHistory {
-    private(set) var undoStack: [String] = []
-    private(set) var redoStack: [String] = []
+/// Consistency-guarded snapshot undo history for programmatic Markdown transforms
+/// (quick-insert snippets, dropped citations) when no `UITextView` undo manager owns the edit.
+struct IPadMarkdownUndoHistory: Equatable {
+    struct Entry: Equatable {
+        let before: String
+        let after: String
+    }
 
-    var canUndo: Bool { !undoStack.isEmpty }
-    var canRedo: Bool { !redoStack.isEmpty }
+    private(set) var undoStack: [Entry] = []
+    private(set) var redoStack: [Entry] = []
 
-    mutating func push(_ text: String) {
-        if undoStack.last != text {
-            undoStack.append(text)
-            if undoStack.count > 40 { undoStack.removeFirst(undoStack.count - 40) }
+    func canUndo(for current: String) -> Bool {
+        undoStack.last?.after == current
+    }
+
+    func canRedo(for current: String) -> Bool {
+        redoStack.last?.before == current
+    }
+
+    mutating func push(before: String, after: String) {
+        guard before != after else { return }
+        if undoStack.last?.after != before {
+            undoStack.removeAll()
+        }
+        undoStack.append(Entry(before: before, after: after))
+        if undoStack.count > 40 {
+            undoStack.removeFirst(undoStack.count - 40)
         }
         redoStack.removeAll()
     }
 
+    mutating func invalidateIfDiverged(current: String) {
+        if let topUndo = undoStack.last, topUndo.after != current {
+            undoStack.removeAll()
+        }
+        if let topRedo = redoStack.last, topRedo.before != current {
+            redoStack.removeAll()
+        }
+    }
+
     mutating func popUndo(current: String) -> String? {
-        guard let prev = undoStack.popLast() else { return nil }
-        redoStack.append(current)
-        return prev
+        guard let entry = undoStack.last, entry.after == current else {
+            undoStack.removeAll()
+            return nil
+        }
+        undoStack.removeLast()
+        redoStack.append(entry)
+        return entry.before
     }
 
     mutating func popRedo(current: String) -> String? {
-        guard let next = redoStack.popLast() else { return nil }
-        undoStack.append(current)
-        return next
+        guard let entry = redoStack.last, entry.before == current else {
+            redoStack.removeAll()
+            return nil
+        }
+        redoStack.removeLast()
+        undoStack.append(entry)
+        return entry.after
+    }
+
+    mutating func reset() {
+        undoStack.removeAll()
+        redoStack.removeAll()
+    }
+}
+
+/// Bridges the active `UITextView.undoManager` into SwiftUI toolbar controls
+/// without triggering state publication during view update passes.
+@MainActor
+final class IPadMarkdownEditorUndoBridge: ObservableObject {
+    @Published private(set) var canUndo = false
+    @Published private(set) var canRedo = false
+
+    private weak var activeTextView: UITextView?
+    private weak var observedUndoManager: UndoManager?
+    private var observers: [NSObjectProtocol] = []
+
+    deinit {
+        for token in observers {
+            NotificationCenter.default.removeObserver(token)
+        }
+    }
+
+    func attach(to textView: UITextView) {
+        if activeTextView !== textView {
+            activeTextView = textView
+        }
+        rebindUndoManager(textView.undoManager)
+        refresh()
+    }
+
+    func scheduleAttach(to textView: UITextView) {
+        if activeTextView !== textView {
+            activeTextView = textView
+        }
+        rebindUndoManager(textView.undoManager)
+        scheduleRefresh()
+    }
+
+    func scheduleDetach(ifMatching textView: UITextView) {
+        guard activeTextView === textView else { return }
+        activeTextView = nil
+        rebindUndoManager(nil)
+        scheduleRefresh()
+    }
+
+    func scheduleRefresh(for textView: UITextView? = nil) {
+        if let textView {
+            guard activeTextView == nil || activeTextView === textView || textView.isFirstResponder else {
+                return
+            }
+            if activeTextView !== textView {
+                activeTextView = textView
+            }
+            rebindUndoManager(textView.undoManager)
+        }
+        Task { @MainActor [weak self] in
+            self?.refresh()
+        }
+    }
+
+    func refresh() {
+        let um = activeTextView?.undoManager
+        let nextUndo = um?.canUndo ?? false
+        let nextRedo = um?.canRedo ?? false
+        if canUndo != nextUndo { canUndo = nextUndo }
+        if canRedo != nextRedo { canRedo = nextRedo }
+    }
+
+    func reset() {
+        activeTextView?.undoManager?.removeAllActions()
+        refresh()
+    }
+
+    @discardableResult
+    func undo() -> Bool {
+        guard let um = activeTextView?.undoManager, um.canUndo else { return false }
+        um.undo()
+        refresh()
+        return true
+    }
+
+    @discardableResult
+    func redo() -> Bool {
+        guard let um = activeTextView?.undoManager, um.canRedo else { return false }
+        um.redo()
+        refresh()
+        return true
+    }
+
+    private func rebindUndoManager(_ undoManager: UndoManager?) {
+        guard observedUndoManager !== undoManager else { return }
+        for token in observers {
+            NotificationCenter.default.removeObserver(token)
+        }
+        observers.removeAll()
+        observedUndoManager = undoManager
+        guard let undoManager else { return }
+        let names: [Notification.Name] = [
+            .NSUndoManagerDidUndoChange,
+            .NSUndoManagerDidRedoChange,
+            .NSUndoManagerDidCloseUndoGroup,
+            .NSUndoManagerCheckpoint
+        ]
+        for name in names {
+            let token = NotificationCenter.default.addObserver(
+                forName: name,
+                object: undoManager,
+                queue: .main
+            ) { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    self?.refresh()
+                }
+            }
+            observers.append(token)
+        }
     }
 }
 

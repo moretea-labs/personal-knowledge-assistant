@@ -598,14 +598,9 @@ final class IPadWorkspaceCoordinator: ObservableObject {
             if item.id == id { continue }
             if item.kind == .folder && !item.children.isEmpty && id.hasPrefix(item.id + "/") {
                 let updatedChildren = removing(id: id, from: item.children)
-                result.append(
-                    LeafspanDocument(
-                        url: item.url,
-                        kind: .folder,
-                        children: updatedChildren,
-                        modifiedAt: item.modifiedAt
-                    )
-                )
+                result.append(LeafspanDocument(
+                    url: item.url, kind: .folder, children: updatedChildren, modifiedAt: item.modifiedAt
+                ))
             } else {
                 result.append(item)
             }
@@ -716,11 +711,17 @@ final class IPadWorkspaceCoordinator: ObservableObject {
     }
 
     func selectDocument(at url: URL) {
-        selectedDocument = document(at: url)
+        if let existing = document(at: url) {
+            selectedDocument = existing
+        } else if let candidate = IPadWorkspaceURLResolver.openableDocumentCandidate(at: url, in: root) {
+            registerCreatedDocument(at: candidate.url, kind: candidate.kind, selectImmediately: true)
+        } else {
+            selectedDocument = nil
+        }
     }
 
     func document(at url: URL) -> LeafspanDocument? {
-        document(withID: url.standardizedFileURL.path)
+        IPadWorkspaceURLResolver.resolveDocument(at: url, in: root, lookupByID: document(withID:))
     }
 
     func document(withID id: String) -> LeafspanDocument? {

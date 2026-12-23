@@ -248,7 +248,7 @@ enum NoteTreePresentation {
         case .down:
             return (rows[min(rows.count - 1, index + 1)].id, expanded)
         case .right:
-            guard row.item.isFolder else { return (row.id, expanded) }
+            guard row.item.isFolder, row.item.hasChildren else { return (row.id, expanded) }
             if !expanded.contains(row.id) {
                 expanded.insert(row.id)
                 return (row.id, expanded)

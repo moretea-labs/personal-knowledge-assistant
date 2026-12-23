@@ -16,6 +16,7 @@ struct IPadLiveMarkdownEditor: View {
     var wikiLinkCandidates: [LeafspanWikiLinkCandidate] = []
     var headings: [LeafspanMarkdownHeading] = []
     var scrollToHeadingID: Binding<Int?>? = nil
+    var undoBridge: IPadMarkdownEditorUndoBridge? = nil
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
     @State private var selectionRange = NSRange(location: 0, length: 0)
@@ -183,7 +184,7 @@ struct IPadLiveMarkdownEditor: View {
                 IPadLiveMarkdownUITextViewRepresentable(
                     text: $text, selectionBox: $selectionBox, selectionRange: $selectionRange, requestedFocusRange: $requestedFocusRange,
                     theme: theme, fontSize: fontSize, lineSpacing: lineSpacing, useSerifFont: useSerifFont,
-                    onOpenLink: onOpenLink, currentNoteURL: currentNoteURL
+                    onOpenLink: onOpenLink, currentNoteURL: currentNoteURL, undoBridge: undoBridge
                 )
             } else {
                 ScrollViewReader { scrollProxy in
@@ -202,7 +203,7 @@ struct IPadLiveMarkdownEditor: View {
                                     theme: theme, fontSize: fontSize, lineSpacing: lineSpacing, useSerifFont: useSerifFont,
                                     onOpenLink: onOpenLink, isScrollEnabled: false, segmentOffset: range.location,
                                     resolveFullDocumentText: { text }, externalReferenceDefinitions: cachedReferenceDefinitions,
-                                    currentNoteURL: currentNoteURL
+                                    currentNoteURL: currentNoteURL, undoBridge: undoBridge
                                 )
                             case .rich(let block):
                                 let ns = text as NSString

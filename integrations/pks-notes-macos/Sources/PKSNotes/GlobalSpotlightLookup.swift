@@ -126,12 +126,8 @@ final class GlobalSpotlightLookup {
     // filename/path-only to avoid noisy broad scans, while 2+ CJK characters
     // form complete words and search indexed document bodies as well.
     nonisolated static func searchPredicate(for term: String) -> NSPredicate {
-        let hanCount = term.unicodeScalars.filter { scalar in
-            (0x4E00...0x9FFF).contains(scalar.value)
-                || (0x3400...0x4DBF).contains(scalar.value)
-                || (0xF900...0xFAFF).contains(scalar.value)
-        }.count
-        let allowContentSearch = term.count >= 3 || hanCount >= 2
+        let cjkCount = term.unicodeScalars.filter(GlobalSearchRanker.isCJKContentScalar).count
+        let allowContentSearch = term.count >= 3 || cjkCount >= 2
         if !allowContentSearch {
             return NSPredicate(
                 format: "(%K CONTAINS[cd] %@) OR (%K CONTAINS[cd] %@)",

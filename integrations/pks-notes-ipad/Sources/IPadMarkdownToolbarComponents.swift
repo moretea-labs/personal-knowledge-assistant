@@ -447,3 +447,57 @@ struct IPadEditorEngineToggleButton: View {
         .accessibilityIdentifier("leafspan.markdown.engineToggle")
     }
 }
+
+struct IPadMarkdownStudyNoteHeaderBar: View {
+    let url: URL
+    let mode: IPadMarkdownMode
+    let isLivePreview: Bool
+    let isDirty: Bool
+    let loadFailed: Bool
+    let theme: IPadActiveTheme
+    let voiceEngine: LeafspanVoiceCaptureEngine
+    let onSelectMode: (IPadMarkdownMode) -> Void
+    let onToggleVoice: () -> Void
+    let onSave: () -> Void
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "doc.text")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(theme.accent)
+            Text(url.deletingPathExtension().lastPathComponent)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(theme.ink)
+                .lineLimit(1)
+            IPadCloudStatusBadge(url: url)
+            Spacer(minLength: 4)
+            IPadMarkdownModePill(
+                mode: mode,
+                compact: true,
+                disabled: loadFailed,
+                isLivePreview: isLivePreview,
+                theme: theme,
+                onSelectMode: onSelectMode
+            )
+            IPadLiveVoiceToolbarButton(engine: voiceEngine, theme: theme, compact: true, onTap: onToggleVoice)
+            if isDirty {
+                Button(action: onSave) {
+                    Image(systemName: "square.and.arrow.down")
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(theme.accent)
+                        .frame(width: 34, height: 34)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(String(localized: "Save"))
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 9)
+        .background(theme.sidebarCanvas)
+        .overlay(alignment: .bottom) {
+            Rectangle()
+                .fill(theme.hairline)
+                .frame(height: 0.5)
+        }
+    }
+}

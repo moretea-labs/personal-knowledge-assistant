@@ -21,9 +21,23 @@ struct StoredWorkspaceImageAttachment: Equatable, Sendable {
 struct NoteItem: Identifiable, Hashable, Sendable {
     let url: URL
     let children: [NoteItem]?
+    let knownHasChildren: Bool
+
+    init(url: URL, children: [NoteItem]?, hasChildren: Bool? = nil) {
+        self.url = url
+        self.children = children
+        if let hasChildren {
+            self.knownHasChildren = hasChildren
+        } else if let children {
+            self.knownHasChildren = !children.isEmpty
+        } else {
+            self.knownHasChildren = false
+        }
+    }
 
     var id: String { url.path }
     var isFolder: Bool { children != nil }
+    var hasChildren: Bool { isFolder && knownHasChildren }
     var isMindMapPackage: Bool { !isFolder && ["mindnode", "xmind"].contains(url.pathExtension.lowercased()) }
     var isMarkdown: Bool { !isFolder && ["md", "markdown"].contains(url.pathExtension.lowercased()) }
     var isPDF: Bool { !isFolder && url.pathExtension.lowercased() == "pdf" }
@@ -316,6 +330,40 @@ enum WorkspaceFiles {
         return result
     }
 
+    /// Cheap POSIX check that stops at the first visible entry without
+    /// allocating an entry array or descending into subdirectories.
+    static func hasVisibleEntries(in folder: URL) -> Bool {
+        guard !scanCancelled, let directory = Darwin.opendir(folder.path) else { return false }
+        defer { Darwin.closedir(directory) }
+        while !scanCancelled, let entry = Darwin.readdir(directory) {
+            let length = Int(entry.pointee.d_namlen)
+            guard length > 0 else { continue }
+            let name = withUnsafePointer(to: &entry.pointee.d_name) { pointer in
+                pointer.withMemoryRebound(to: CChar.self, capacity: length + 1) {
+                    String(cString: $0)
+                }
+            }
+            guard name != ".", name != "..", !name.hasPrefix(".") else { continue }
+            switch Int32(entry.pointee.d_type) {
+            case DT_DIR, DT_REG:
+                return true
+            case DT_LNK:
+                continue
+            case DT_UNKNOWN:
+                let url = folder.appendingPathComponent(name)
+                var info = Darwin.stat()
+                guard url.path.withCString({ Darwin.lstat($0, &info) }) == 0 else { continue }
+                let fileType = info.st_mode & mode_t(S_IFMT)
+                if fileType == mode_t(S_IFDIR) || fileType == mode_t(S_IFREG) {
+                    return true
+                }
+            default:
+                continue
+            }
+        }
+        return false
+    }
+
     static func isOpaqueDocumentPackage(_ url: URL) -> Bool {
         ["mindnode", "leafnote"].contains(url.pathExtension.lowercased())
     }
@@ -343,7 +391,8 @@ enum WorkspaceFiles {
                     return NoteItem(url: entry.url, children: nil)
                 }
                 let children = recursive ? tree(in: entry.url, recursive: true) : []
-                return NoteItem(url: entry.url, children: children)
+                let hasChildren = recursive ? !children.isEmpty : hasVisibleEntries(in: entry.url)
+                return NoteItem(url: entry.url, children: children, hasChildren: hasChildren)
             case .regular:
                 return NoteItem(url: entry.url, children: nil)
             }
@@ -398,7 +447,11 @@ enum WorkspaceFiles {
             guard item.isFolder,
                   let old = previousByPath[item.url.standardizedFileURL.path],
                   let loaded = old.children else { return item }
-            return NoteItem(url: item.url, children: loaded)
+            return NoteItem(
+                url: item.url,
+                children: loaded,
+                hasChildren: loaded.isEmpty ? item.knownHasChildren : true
+            )
         }
     }
 
@@ -413,9 +466,11 @@ enum WorkspaceFiles {
         return items.map { item in
             let itemPath = item.url.standardizedFileURL.path
             if itemPath == target, item.isFolder {
+                let merged = preservingLoadedChildren(children, from: item.children ?? [])
                 return NoteItem(
                     url: item.url,
-                    children: preservingLoadedChildren(children, from: item.children ?? [])
+                    children: merged,
+                    hasChildren: !merged.isEmpty
                 )
             }
             guard target.hasPrefix(itemPath + "/"), let current = item.children else {
@@ -423,7 +478,8 @@ enum WorkspaceFiles {
             }
             return NoteItem(
                 url: item.url,
-                children: replacingChildren(in: current, folder: folder, with: children)
+                children: replacingChildren(in: current, folder: folder, with: children),
+                hasChildren: item.knownHasChildren
             )
         }
     }

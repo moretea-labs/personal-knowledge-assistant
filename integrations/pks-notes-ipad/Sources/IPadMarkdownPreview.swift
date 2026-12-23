@@ -24,6 +24,7 @@ struct MarkdownFilePreview: View {
     @StateObject private var liveVoiceEngine = LeafspanVoiceCaptureEngine()
     @State private var liveVoiceStartTask: Task<Void, Never>?
     @State private var markdownUndoHistory = IPadMarkdownUndoHistory()
+    @StateObject private var editorUndoBridge = IPadMarkdownEditorUndoBridge()
     @State private var mindMapSelectionRequest: Int?
     @State private var document = LeafspanMarkdownDocumentState()
     @State private var mode: IPadMarkdownMode = .read
@@ -164,6 +165,8 @@ struct MarkdownFilePreview: View {
                 IPadMarkdownMemoryCache.shared.store(loaded, for: targetURL)
                 if loadedURL != url || !document.isDirty {
                     document = loaded
+                    markdownUndoHistory.reset()
+                    editorUndoBridge.reset()
                 }
                 loadFailed = false
                 loadErrorDetail = nil
@@ -198,39 +201,18 @@ struct MarkdownFilePreview: View {
         }
         .safeAreaInset(edge: .top, spacing: 0) {
             if presentation == .studyNote {
-                HStack(spacing: 10) {
-                    Image(systemName: "doc.text")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(appearance.theme.accent)
-                    Text(url.deletingPathExtension().lastPathComponent)
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(appearance.theme.ink)
-                        .lineLimit(1)
-                    IPadCloudStatusBadge(url: url)
-                    Spacer(minLength: 4)
-                    modeSegmentedPill(compact: true)
-                    liveVoiceToolbarButton(compact: true)
-                    if document.isDirty {
-                        Button {
-                            save()
-                        } label: {
-                            Image(systemName: "square.and.arrow.down")
-                                .font(.subheadline.weight(.medium))
-                                .foregroundStyle(appearance.theme.accent)
-                                .frame(width: 34, height: 34)
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(String(localized: "Save"))
-                    }
-                }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 9)
-                .background(appearance.theme.sidebarCanvas)
-                .overlay(alignment: .bottom) {
-                    Rectangle()
-                        .fill(appearance.theme.hairline)
-                        .frame(height: 0.5)
-                }
+                IPadMarkdownStudyNoteHeaderBar(
+                    url: url,
+                    mode: mode,
+                    isLivePreview: isLivePreviewEngine,
+                    isDirty: document.isDirty,
+                    loadFailed: loadFailed,
+                    theme: appearance.theme,
+                    voiceEngine: liveVoiceEngine,
+                    onSelectMode: { setMode($0) },
+                    onToggleVoice: toggleLiveVoiceRecording,
+                    onSave: save
+                )
             } else if presentation == .document && horizontalSizeClass == .compact {
                 HStack(spacing: 8) {
                     modeSegmentedPill(compact: true)
@@ -339,6 +321,7 @@ struct MarkdownFilePreview: View {
             }
         }
         .onChange(of: document.revision) { _, _ in
+            markdownUndoHistory.invalidateIfDiverged(current: document.draft)
             scheduleAutosave()
         }
         .onChange(of: editorEngineModeRaw) { _, _ in
@@ -399,25 +382,27 @@ struct MarkdownFilePreview: View {
         }
     }
 
-    private func liveVoiceToolbarButton(compact: Bool) -> some View {
-        IPadLiveVoiceToolbarButton(engine: liveVoiceEngine, theme: appearance.theme, compact: compact) {
-            if liveVoiceEngine.isListeningOrPaused || liveVoiceStartTask != nil {
-                liveVoiceStartTask?.cancel()
-                liveVoiceStartTask = nil
-                liveVoiceEngine.stopRecording()
-            } else {
-                if mode != .edit && mode != .split { setMode(.edit) }
-                let seedText = document.draft
-                liveVoiceStartTask?.cancel()
-                liveVoiceStartTask = Task {
-                    await liveVoiceEngine.startRecording(existingText: seedText) { document.updateDraft($0) }
-                    if Task.isCancelled && liveVoiceEngine.isListeningOrPaused {
-                        liveVoiceEngine.stopRecording()
-                    }
-                    liveVoiceStartTask = nil
+    private func toggleLiveVoiceRecording() {
+        if liveVoiceEngine.isListeningOrPaused || liveVoiceStartTask != nil {
+            liveVoiceStartTask?.cancel()
+            liveVoiceStartTask = nil
+            liveVoiceEngine.stopRecording()
+        } else {
+            if mode != .edit && mode != .split { setMode(.edit) }
+            let seedText = document.draft
+            liveVoiceStartTask?.cancel()
+            liveVoiceStartTask = Task {
+                await liveVoiceEngine.startRecording(existingText: seedText) { document.updateDraft($0) }
+                if Task.isCancelled && liveVoiceEngine.isListeningOrPaused {
+                    liveVoiceEngine.stopRecording()
                 }
+                liveVoiceStartTask = nil
             }
         }
+    }
+
+    private func liveVoiceToolbarButton(compact: Bool) -> some View {
+        IPadLiveVoiceToolbarButton(engine: liveVoiceEngine, theme: appearance.theme, compact: compact, onTap: toggleLiveVoiceRecording)
     }
 
     private var liveVoiceStreamingBar: some View {
@@ -449,7 +434,8 @@ struct MarkdownFilePreview: View {
             currentNoteURL: url,
             wikiLinkCandidates: workspace.wikiLinkCandidates,
             headings: headings,
-            scrollToHeadingID: $scrollToHeadingID
+            scrollToHeadingID: $scrollToHeadingID,
+            undoBridge: editorUndoBridge
         )
     }
 
@@ -527,8 +513,8 @@ struct MarkdownFilePreview: View {
     private var editorQuickInsertBar: some View {
         IPadMarkdownQuickInsertBar(
             theme: appearance.theme,
-            canUndo: markdownUndoHistory.canUndo || undoManager?.canUndo == true,
-            canRedo: markdownUndoHistory.canRedo || undoManager?.canRedo == true,
+            canUndo: editorUndoBridge.canUndo || markdownUndoHistory.canUndo(for: document.draft) || (!isLivePreviewEngine && undoManager?.canUndo == true),
+            canRedo: editorUndoBridge.canRedo || markdownUndoHistory.canRedo(for: document.draft) || (!isLivePreviewEngine && undoManager?.canRedo == true),
             onUndo: { performMarkdownUndo() },
             onRedo: { performMarkdownRedo() },
             onInsertSnippet: { appendMarkdownSnippet($0) },
@@ -538,14 +524,24 @@ struct MarkdownFilePreview: View {
         )
     }
 
-    private func pushMarkdownUndoSnapshot(_ text: String) { markdownUndoHistory.push(text) }
-
     private func performMarkdownUndo() {
-        if let prev = markdownUndoHistory.popUndo(current: document.draft) { document.updateDraft(prev) } else { undoManager?.undo() }
+        if editorUndoBridge.undo() {
+            markdownUndoHistory.invalidateIfDiverged(current: document.draft)
+        } else if let prev = markdownUndoHistory.popUndo(current: document.draft) {
+            document.updateDraft(prev)
+        } else if !isLivePreviewEngine {
+            undoManager?.undo()
+        }
     }
 
     private func performMarkdownRedo() {
-        if let next = markdownUndoHistory.popRedo(current: document.draft) { document.updateDraft(next) } else { undoManager?.redo() }
+        if editorUndoBridge.redo() {
+            markdownUndoHistory.invalidateIfDiverged(current: document.draft)
+        } else if let next = markdownUndoHistory.popRedo(current: document.draft) {
+            document.updateDraft(next)
+        } else if !isLivePreviewEngine {
+            undoManager?.redo()
+        }
     }
 
     private func appendMarkdownSnippet(_ snippet: String) {
@@ -556,7 +552,7 @@ struct MarkdownFilePreview: View {
     private func applyMarkdownTransform(_ transform: (String, Any?) -> IPadMarkdownSnippetHelper.EditOutput?) {
         let current = document.draft
         guard let result = transform(current, editorSelectionBox) else { return }
-        pushMarkdownUndoSnapshot(current)
+        markdownUndoHistory.push(before: current, after: result.updated)
         document.updateDraft(result.updated)
         editorSelectionBox = result.nextSelectionBox
     }
@@ -684,8 +680,15 @@ struct MarkdownFilePreview: View {
             .filter { !$0.isEmpty && !$0.hasPrefix("leafspan-mindmap-node:") }
             .joined(separator: "\n\n")
         guard !merged.isEmpty else { return false }
-        let prefix = document.draft.isEmpty ? "" : (document.draft.hasSuffix("\n\n") ? "" : (document.draft.hasSuffix("\n") ? "\n" : "\n\n"))
-        appendMarkdownSnippet(prefix + merged + "\n")
+        applyMarkdownTransform { current, _ in
+            let updated = IPadMarkdownSnippetHelper.appendingBlock(merged, to: current)
+            let endSelection = IPadMarkdownSnippetHelper.selectionBox(
+                for: NSRange(location: (updated as NSString).length, length: 0),
+                in: updated,
+                fallback: editorSelectionBox
+            )
+            return IPadMarkdownSnippetHelper.EditOutput(updated: updated, nextSelectionBox: endSelection)
+        }
         onActivate?()
         return true
     }
@@ -782,17 +785,7 @@ struct MarkdownFilePreview: View {
               let reference = insertionRequest.wrappedValue,
               !reference.isEmpty else { return }
 
-        let separator: String
-        if document.draft.isEmpty {
-            separator = ""
-        } else if document.draft.hasSuffix("\n\n") {
-            separator = ""
-        } else if document.draft.hasSuffix("\n") {
-            separator = "\n"
-        } else {
-            separator = "\n\n"
-        }
-        document.updateDraft(document.draft + separator + reference + "\n")
+        document.updateDraft(IPadMarkdownSnippetHelper.appendingBlock(reference, to: document.draft))
         insertionRequest.wrappedValue = nil
         setMode(.edit)
     }
