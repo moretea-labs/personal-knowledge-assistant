@@ -1329,4 +1329,70 @@ final class LeafspanIPadLifecycleTests: XCTestCase {
         coordinator.selectDocument(at: outsideFile)
         XCTAssertNil(coordinator.selectedDocument)
     }
+
+    func testMarkdownSaveCoordinatorSerializesSavesDetectsFirstSaveConflictsAndPreservesTagEdits() async throws {
+        IPadMarkdownMemoryCache.shared.evictAll()
+        let noteURL = tempWorkspace.appendingPathComponent("PersistenceRace.md")
+        try "# Initial Title\n\nBody v1".write(to: noteURL, atomically: true, encoding: .utf8)
+
+        // 1. IPadCoordinatedFileReader.loadMarkdown captures diskModifiedAt so first-save external edits conflict safely.
+        var state1 = try IPadCoordinatedFileReader.loadMarkdown(from: noteURL)
+        let loadedMod = try XCTUnwrap(state1.diskModifiedAt)
+
+        // 2. Two rapid back-to-back saves prime cache immediately, serialize FIFO, and chain mtime without false conflicts.
+        state1.updateDraft("# Initial Title\n\nBody v2")
+        var state2 = state1
+        state2.updateDraft("# Initial Title\n\nBody v3")
+
+        var completions: [Result<LeafspanMarkdownDocumentState, Error>] = []
+        IPadMarkdownSaveCoordinator.shared.enqueueSave(state1, for: noteURL) { completions.append($0) }
+        IPadMarkdownSaveCoordinator.shared.enqueueSave(state2, for: noteURL) { completions.append($0) }
+
+        // Synchronously primed fast cache reflects latest draft before background disk write finishes.
+        XCTAssertEqual(IPadMarkdownMemoryCache.shared.cachedFast(for: noteURL)?.draft, "# Initial Title\n\nBody v3")
+
+        await IPadMarkdownSaveCoordinator.shared.waitForPendingSaves(at: noteURL)
+        XCTAssertEqual(completions.count, 2)
+        for result in completions {
+            let saved = try result.get()
+            XCTAssertNil(saved.lastConflictCopyURL)
+            XCTAssertFalse(saved.isDirty)
+        }
+        let diskAfterChain = try String(contentsOf: noteURL, encoding: .utf8)
+        XCTAssertEqual(diskAfterChain, "# Initial Title\n\nBody v3")
+        XCTAssertEqual(IPadMarkdownMemoryCache.shared.cachedFast(for: noteURL)?.draft, "# Initial Title\n\nBody v3")
+
+        // 3. Tag mutation queued behind an in-flight body save preserves both body edits and new frontmatter tags.
+        var state3 = try IPadCoordinatedFileReader.loadMarkdown(from: noteURL)
+        state3.updateDraft("# Initial Title\n\nBody v4 before tag")
+        IPadMarkdownSaveCoordinator.shared.enqueueSave(state3, for: noteURL)
+
+        let taggedContent = try await IPadMarkdownSaveCoordinator.shared.performSerializedMutation(at: noteURL) { url in
+            try LeafspanFrontmatterTagEditor.saveTags(["release", "qa"], to: url)
+        }
+        XCTAssertTrue(taggedContent.contains("Body v4 before tag"))
+        XCTAssertTrue(taggedContent.contains("release"))
+        XCTAssertTrue(taggedContent.contains("qa"))
+        let reloadedAfterTag = try IPadCoordinatedFileReader.loadMarkdown(from: noteURL)
+        XCTAssertTrue(reloadedAfterTag.draft.contains("Body v4 before tag"))
+        XCTAssertTrue(reloadedAfterTag.draft.contains("release"))
+
+        // 4. First save after an external modification (using stale diskModifiedAt) writes a conflict copy instead of overwriting.
+        var staleOpen = try IPadCoordinatedFileReader.loadMarkdown(from: noteURL)
+        let baseMod = try XCTUnwrap(staleOpen.diskModifiedAt)
+        try "# External Update\n\nFrom another device".write(to: noteURL, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes(
+            [.modificationDate: max(baseMod, loadedMod).addingTimeInterval(20)],
+            ofItemAtPath: noteURL.path
+        )
+        staleOpen.updateDraft("# Local Unsaved Edit")
+        var conflictResult: LeafspanMarkdownDocumentState?
+        IPadMarkdownSaveCoordinator.shared.enqueueSave(staleOpen, for: noteURL) { result in
+            conflictResult = try? result.get()
+        }
+        await IPadMarkdownSaveCoordinator.shared.waitForPendingSaves(at: noteURL)
+        let conflictURL = try XCTUnwrap(conflictResult?.lastConflictCopyURL)
+        XCTAssertEqual(try String(contentsOf: noteURL, encoding: .utf8), "# External Update\n\nFrom another device")
+        XCTAssertEqual(try String(contentsOf: conflictURL, encoding: .utf8), "# Local Unsaved Edit")
+    }
 }

@@ -54,6 +54,13 @@ public struct LeafspanMarkdownDocumentState: Equatable, Sendable {
         fileURL = url
     }
 
+    /// Update the known on-disk modification timestamp after a serialized
+    /// save in the same process without altering `baseline` or `isDirty`.
+    public mutating func advanceDiskModifiedAt(_ date: Date?) {
+        guard let date else { return }
+        diskModifiedAt = date
+    }
+
     public mutating func markSaved(to url: URL? = nil, diskModifiedAt: Date? = nil) {
         if let url {
             fileURL = url

@@ -113,6 +113,22 @@ final class DataLifecycleTests: XCTestCase {
         XCTAssertEqual(try String(contentsOf: conflict, encoding: .utf8), "# V2 Local")
     }
 
+    func testAdvanceDiskModifiedAtPreservesDirtyDraftWhileUpdatingTimestamp() {
+        let initialDate = Date(timeIntervalSince1970: 1_700_000_000)
+        let newerDate = Date(timeIntervalSince1970: 1_700_000_020)
+        let url = URL(fileURLWithPath: "/tmp/Note.md")
+        var state = LeafspanMarkdownDocumentState(fileURL: url, draft: "Initial", diskModifiedAt: initialDate)
+        state.updateDraft("Edited")
+        XCTAssertTrue(state.isDirty)
+
+        state.advanceDiskModifiedAt(newerDate)
+        XCTAssertEqual(state.diskModifiedAt, newerDate)
+        XCTAssertTrue(state.isDirty)
+
+        state.advanceDiskModifiedAt(nil)
+        XCTAssertEqual(state.diskModifiedAt, newerDate)
+    }
+
 
     func testSafeFileWriterPreservesExistingFileOnPermissionDeniedFault() throws {
         let fm = FileManager.default

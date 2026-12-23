@@ -649,6 +649,8 @@ struct IPadFileTagEditorSheet: View {
 
     private func loadInitialTags() async {
         let targetURL = fileURL
+        await IPadMarkdownSaveCoordinator.shared.waitForPendingSaves(at: targetURL)
+        guard !Task.isCancelled else { return }
         let loaded = await Task.detached(priority: .userInitiated) { () -> [String]? in
             guard let data = try? LeafspanCoordinatedFileIO.coordinatedRead(from: targetURL) else { return nil }
             let content = String(decoding: data, as: UTF8.self)
@@ -670,9 +672,9 @@ struct IPadFileTagEditorSheet: View {
         let targetURL = fileURL
         Task {
             do {
-                let updated = try await Task.detached(priority: .userInitiated) {
-                    try LeafspanFrontmatterTagEditor.saveTags(tagsToSave, to: targetURL)
-                }.value
+                let updated = try await IPadMarkdownSaveCoordinator.shared.performSerializedMutation(at: targetURL) { url in
+                    try LeafspanFrontmatterTagEditor.saveTags(tagsToSave, to: url)
+                }
                 isSaving = false
                 onSaved(updated)
                 dismiss()

@@ -30,7 +30,6 @@ struct MarkdownFilePreview: View {
     @State private var mode: IPadMarkdownMode = .read
     @State private var expandedRichBlock: IPadExpandedRichBlock?
     @State private var autosaveTask: Task<Void, Never>?
-    @State private var saveInFlightTask: Task<Void, Never>?
     @State private var isLoadingDocument = false
     @State private var loadFailed = false
     @State private var loadErrorDetail: String?
@@ -156,6 +155,8 @@ struct MarkdownFilePreview: View {
             }
             do {
                 let targetURL = url
+                await IPadMarkdownSaveCoordinator.shared.waitForPendingSaves(at: targetURL)
+                guard !Task.isCancelled else { return }
                 let loaded = try await Task.detached(priority: .userInitiated) {
                     try LeafspanPerfSignpost.measure(.markdownLoad, label: "IPadMarkdownLoad") {
                         try IPadCoordinatedFileReader.loadMarkdown(from: targetURL)
@@ -163,7 +164,7 @@ struct MarkdownFilePreview: View {
                 }.value
                 guard !Task.isCancelled else { return }
                 IPadMarkdownMemoryCache.shared.store(loaded, for: targetURL)
-                if loadedURL != url || !document.isDirty {
+                if loadedURL != url || !document.isDirty || document.draft == loaded.draft {
                     document = loaded
                     markdownUndoHistory.reset()
                     editorUndoBridge.reset()
@@ -233,7 +234,7 @@ struct MarkdownFilePreview: View {
                         ),
                         showsLocalGraph: $showsLocalGraph,
                         onToggleOutline: { foundation.toggleInspector(.outline, forDocumentURL: url) },
-                        onManageTags: { showsTagEditor = true },
+                        onManageTags: { openTagEditor() },
                         outlinePopover: { outlinePopover },
                         localGraphPopover: { localGraphPopover }
                     )
@@ -285,7 +286,7 @@ struct MarkdownFilePreview: View {
 
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
-                        showsTagEditor = true
+                        openTagEditor()
                     } label: {
                         Image(systemName: "tag")
                     }
@@ -425,7 +426,7 @@ struct MarkdownFilePreview: View {
             text: Binding(get: { document.draft }, set: { document.updateDraft($0) }),
             selectionBox: $editorSelectionBox,
             appearance: appearance,
-            onOpenTags: { showsTagEditor = true },
+            onOpenTags: { openTagEditor() },
             onOpenLink: { link in
                 if onOpenLink?(link) == true { return true }
                 return openInternalNoteLink(link)
@@ -801,19 +802,20 @@ struct MarkdownFilePreview: View {
         }
     }
 
+    private func openTagEditor() {
+        if document.isDirty && !loadFailed {
+            autosaveTask?.cancel()
+            save()
+        }
+        showsTagEditor = true
+    }
+
     private func save() {
         let snapshot = document
         let targetURL = url
-        let previousSave = saveInFlightTask
-        saveInFlightTask = Task { @MainActor in
-            await previousSave?.value
-            do {
-                let saved = try await Task.detached(priority: .utility) {
-                    try LeafspanMarkdownFileIO.save(snapshot)
-                }.value
-                IPadShelfThumbnailCache.shared.invalidate(url: targetURL)
-                IPadMarkdownMemoryCache.shared.invalidate(url: targetURL)
-                IPadMarkdownMemoryCache.shared.store(saved, for: targetURL)
+        IPadMarkdownSaveCoordinator.shared.enqueueSave(snapshot, for: targetURL) { result in
+            switch result {
+            case .success(let saved):
                 if document.revision == snapshot.revision {
                     document = saved
                 }
@@ -823,7 +825,7 @@ struct MarkdownFilePreview: View {
                 }
                 saveFailed = false
                 AppReviewPromptPolicy.shared.recordPositiveMilestone()
-            } catch {
+            case .failure:
                 saveFailed = true
             }
         }

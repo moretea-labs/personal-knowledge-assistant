@@ -82,7 +82,8 @@ enum IPadCoordinatedFileReader {
     static func loadMarkdown(from url: URL) throws -> LeafspanMarkdownDocumentState {
         let data = try readData(from: url)
         let text = decodeText(from: data)
-        return LeafspanMarkdownDocumentState(fileURL: url, draft: text)
+        let mod = (try? FileManager.default.attributesOfItem(atPath: url.standardizedFileURL.path)[.modificationDate]) as? Date
+        return LeafspanMarkdownDocumentState(fileURL: url, draft: text, diskModifiedAt: mod)
     }
 
     static func decodePrefixText(from data: Data) -> String {
@@ -198,6 +199,126 @@ enum IPadCoordinatedFileReader {
 
     static func scanWorkspace(root: URL, recursive: Bool = true) throws -> [LeafspanDocument] {
         try LeafspanWorkspaceScanner.scan(root: root, recursive: recursive)
+    }
+}
+
+/// Serializes Markdown saves and coordinated reads/tag mutations per canonical
+/// file path so closing/reopening a note or editing tags never races an
+/// in-flight background write.
+@MainActor
+final class IPadMarkdownSaveCoordinator {
+    static let shared = IPadMarkdownSaveCoordinator()
+
+    private struct Entry {
+        let id: UUID
+        let task: Task<Void, Never>
+    }
+
+    private struct OwnWriteRecord {
+        let expectedPriorModifiedAt: Date?
+        let writtenModifiedAt: Date?
+    }
+
+    private var inFlightByPath: [String: Entry] = [:]
+    private var lastOwnWriteByPath: [String: OwnWriteRecord] = [:]
+
+    private static func key(for url: URL) -> String {
+        url.standardizedFileURL.resolvingSymlinksInPath().path
+    }
+
+    /// Synchronously primes the in-memory Markdown cache with `snapshot` and
+    /// schedules a serialized disk write for `url`.
+    @discardableResult
+    func enqueueSave(
+        _ snapshot: LeafspanMarkdownDocumentState,
+        for url: URL,
+        onComplete: (@MainActor (Result<LeafspanMarkdownDocumentState, Error>) -> Void)? = nil
+    ) -> Task<Void, Never> {
+        let targetURL = url.standardizedFileURL
+        let pathKey = Self.key(for: targetURL)
+        IPadMarkdownMemoryCache.shared.store(snapshot, for: targetURL)
+
+        return enqueueSerialized(pathKey: pathKey) { [weak self] in
+            var effectiveSnapshot = snapshot
+            if let ownRecord = self?.lastOwnWriteByPath[pathKey],
+               effectiveSnapshot.diskModifiedAt == ownRecord.expectedPriorModifiedAt {
+                effectiveSnapshot.advanceDiskModifiedAt(ownRecord.writtenModifiedAt)
+            }
+            do {
+                let saved = try await Task.detached(priority: .utility) {
+                    try LeafspanMarkdownFileIO.save(effectiveSnapshot, to: targetURL)
+                }.value
+                if saved.lastConflictCopyURL == nil {
+                    self?.lastOwnWriteByPath[pathKey] = OwnWriteRecord(
+                        expectedPriorModifiedAt: snapshot.diskModifiedAt,
+                        writtenModifiedAt: saved.diskModifiedAt
+                    )
+                }
+                IPadShelfThumbnailCache.shared.invalidate(url: targetURL)
+                IPadMarkdownMemoryCache.shared.invalidate(url: targetURL)
+                IPadMarkdownMemoryCache.shared.store(saved, for: targetURL)
+                onComplete?(.success(saved))
+            } catch {
+                onComplete?(.failure(error))
+            }
+        }
+    }
+
+    /// Suspends until all queued saves/mutations for `url` have finished
+    /// writing to disk and updating caches.
+    func waitForPendingSaves(at url: URL) async {
+        let pathKey = Self.key(for: url)
+        while let current = inFlightByPath[pathKey] {
+            await current.task.value
+        }
+    }
+
+    /// Serializes a disk mutation (such as frontmatter tag updates) behind any
+    /// in-flight Markdown saves for `url` and invalidates caches afterwards.
+    func performSerializedMutation<T: Sendable>(
+        at url: URL,
+        operation: @escaping @Sendable (URL) throws -> T
+    ) async throws -> T {
+        let targetURL = url.standardizedFileURL
+        let pathKey = Self.key(for: targetURL)
+        var outcome: Result<T, Error>!
+        let barrier = enqueueSerialized(pathKey: pathKey) {
+            do {
+                let value = try await Task.detached(priority: .userInitiated) {
+                    try operation(targetURL)
+                }.value
+                IPadShelfThumbnailCache.shared.invalidate(url: targetURL)
+                IPadMarkdownMemoryCache.shared.invalidate(url: targetURL)
+                outcome = .success(value)
+            } catch {
+                outcome = .failure(error)
+            }
+        }
+        await barrier.value
+        return try outcome.get()
+    }
+
+    @discardableResult
+    private func enqueueSerialized(
+        pathKey: String,
+        work: @escaping @MainActor () async -> Void
+    ) -> Task<Void, Never> {
+        let previous = inFlightByPath[pathKey]?.task
+        let entryID = UUID()
+        let task = Task { @MainActor [weak self] in
+            if let previous {
+                await previous.value
+            }
+            defer {
+                if self?.inFlightByPath[pathKey]?.id == entryID {
+                    self?.inFlightByPath.removeValue(forKey: pathKey)
+                    self?.lastOwnWriteByPath.removeValue(forKey: pathKey)
+                }
+            }
+            await work()
+        }
+        inFlightByPath[pathKey] = Entry(id: entryID, task: task)
+        return task
     }
 }
 
