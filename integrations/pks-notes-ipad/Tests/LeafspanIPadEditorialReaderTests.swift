@@ -360,4 +360,51 @@ final class LeafspanIPadEditorialReaderTests: XCTestCase {
         XCTAssertEqual(gbState.lineEnding, .crlf)
         XCTAssertEqual(gbState.textEncoding, .utf8)
     }
+
+    func testExternalMindMapImportLoaderEnforcesSymlinkBoundsEvictedPlaceholderAndDestinationSafety() throws {
+        let fm = FileManager.default
+        let tempRoot = fm.temporaryDirectory.appendingPathComponent("LeafspanExtMap-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: tempRoot, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: tempRoot) }
+
+        // 1. Valid OPML loads cleanly
+        let opmlURL = tempRoot.appendingPathComponent("Roadmap.opml")
+        let opmlXML = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <opml version="2.0">
+          <head><title>Roadmap</title></head>
+          <body>
+            <outline text="Roadmap">
+              <outline text="Phase 1" />
+              <outline text="Phase 2" />
+            </outline>
+          </body>
+        </opml>
+        """
+        try Data(opmlXML.utf8).write(to: opmlURL)
+        let loaded = try IPadExternalMindMapImportLoader.loadMarkdown(from: opmlURL)
+        XCTAssertEqual(loaded, "# Roadmap\n- Phase 1\n- Phase 2\n")
+
+        // 2. Symlinked OPML is rejected without reading target
+        let symlinkURL = tempRoot.appendingPathComponent("Linked.opml")
+        try fm.createSymbolicLink(at: symlinkURL, withDestinationURL: opmlURL)
+        XCTAssertThrowsError(try IPadExternalMindMapImportLoader.loadMarkdown(from: symlinkURL))
+
+        // 3. Evicted .icloud placeholder rejects with cloudPlaceholderNotDownloaded
+        let evictedURL = tempRoot.appendingPathComponent("CloudMap.xmind")
+        let hiddenStub = tempRoot.appendingPathComponent(".CloudMap.xmind.icloud")
+        try Data("stub".utf8).write(to: hiddenStub)
+        XCTAssertThrowsError(try IPadExternalMindMapImportLoader.loadMarkdown(from: evictedURL)) { error in
+            XCTAssertEqual(error as? IPadExternalMindMapImportLoader.LoadError, .cloudPlaceholderNotDownloaded)
+        }
+
+        // 4. Destination chooser skips existing files and broken symlinks
+        let brokenMD = tempRoot.appendingPathComponent("Roadmap.md")
+        try fm.createSymbolicLink(atPath: brokenMD.path, withDestinationPath: tempRoot.appendingPathComponent("Missing.md").path)
+        let firstAvailable = IPadExternalMindMapImportLoader.availableMarkdownDestination(nextTo: opmlURL)
+        XCTAssertEqual(firstAvailable.lastPathComponent, "Roadmap Imported.md")
+        try Data("# Existing".utf8).write(to: firstAvailable)
+        let secondAvailable = IPadExternalMindMapImportLoader.availableMarkdownDestination(nextTo: opmlURL)
+        XCTAssertEqual(secondAvailable.lastPathComponent, "Roadmap Imported 2.md")
+    }
 }
