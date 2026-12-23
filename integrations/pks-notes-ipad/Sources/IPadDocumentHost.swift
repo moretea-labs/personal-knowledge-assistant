@@ -271,9 +271,10 @@ struct IPadDocumentHost: View {
                     .navigationBarTitleDisplayMode(.inline)
                     .toolbar {
                         ToolbarItem(placement: .topBarTrailing) {
-                            Button(String(localized: "Close")) {
+                            Button(String(localized: "Done")) {
                                 foundation.closeInspector()
                             }
+                            .accessibilityIdentifier("leafspan.docInfo.done")
                         }
                     }
                 }
