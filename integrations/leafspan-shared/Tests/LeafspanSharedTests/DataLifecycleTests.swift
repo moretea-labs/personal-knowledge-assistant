@@ -156,6 +156,102 @@ final class DataLifecycleTests: XCTestCase {
         XCTAssertEqual(entries, ["Protected.md"])
     }
 
+    func testMarkdownFileIOPreservesUTF16AndUTF8BOMAndCRLFAndRejectsBinary() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("Leafspan-MDFileIOEncoding-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+
+        let cases: [(name: String, encoding: LeafspanTextEncodingKind, ending: LeafspanLineEnding)] = [
+            ("utf16le.md", .utf16LittleEndian, .crlf),
+            ("utf16be.md", .utf16BigEndian, .lf),
+            ("utf8bom.md", .utf8BOM, .crlf)
+        ]
+
+        for testCase in cases {
+            let noteURL = root.appendingPathComponent(testCase.name)
+            let initial = "---\ntags: [alpha]\n---\n\n# 标题\nLine 1"
+            let initialData = LeafspanTextEncodingPolicy.encode(
+                initial,
+                preservingLineEnding: testCase.ending,
+                encoding: testCase.encoding
+            )
+            try initialData.write(to: noteURL, options: .atomic)
+
+            var state = try LeafspanMarkdownFileIO.load(from: noteURL)
+            XCTAssertEqual(state.draft, initial, "Loaded draft should strip BOM and normalize LF for \(testCase.name)")
+            XCTAssertEqual(state.textEncoding, testCase.encoding)
+            XCTAssertEqual(state.lineEnding, testCase.ending)
+
+            state.updateDraft(initial + "\nLine 2")
+            let saved = try LeafspanMarkdownFileIO.save(state)
+            XCTAssertNil(saved.lastConflictCopyURL)
+
+            let diskData = try Data(contentsOf: noteURL)
+            let redecoded = try LeafspanTextEncodingPolicy.decode(diskData).get()
+            XCTAssertEqual(redecoded.encoding, testCase.encoding)
+            XCTAssertEqual(redecoded.originalLineEnding, testCase.ending)
+            XCTAssertEqual(redecoded.textNormalizedLF, initial + "\nLine 2")
+        }
+
+        // Binary payload with NUL bytes (non-UTF-16) must fail closed.
+        let binaryURL = root.appendingPathComponent("binary.md")
+        try Data([0x23, 0x20, 0x00, 0x41, 0x42]).write(to: binaryURL, options: .atomic)
+        XCTAssertThrowsError(try LeafspanMarkdownFileIO.load(from: binaryURL))
+    }
+
+    func testSafeFileWriterAvoidsFalseConflictOnUTF16AndBOMStampDriftAndDetectsRealConflict() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("Leafspan-SafeWriteEncodingConflict-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+
+        let leURL = root.appendingPathComponent("NoteLE.md")
+        let body = "# Note\nSecond line"
+        try LeafspanTextEncodingPolicy.encode(body, preservingLineEnding: .crlf, encoding: .utf16LittleEndian)
+            .write(to: leURL, options: .atomic)
+        let originalMod = try XCTUnwrap((try fm.attributesOfItem(atPath: leURL.path)[.modificationDate]) as? Date)
+        let driftedMod = originalMod.addingTimeInterval(30)
+        try fm.setAttributes([.modificationDate: driftedMod], ofItemAtPath: leURL.path)
+
+        // Identical logical text with drifted mtime must not create a false conflict copy.
+        let sameOutcome = try LeafspanSafeFileWriter.writeTextAtomically(
+            body,
+            to: leURL,
+            expectedModifiedAt: originalMod,
+            encoding: .utf16LittleEndian,
+            lineEnding: .crlf
+        )
+        guard case .written = sameOutcome else {
+            return XCTFail("Expected .written without false conflict copy on UTF-16LE CRLF mtime drift")
+        }
+        XCTAssertEqual(try fm.contentsOfDirectory(atPath: root.path), ["NoteLE.md"])
+
+        // Real external modification in UTF-16LE must still be preserved and save a UTF-16LE conflict copy.
+        let externalBody = "# Note\nExternal line"
+        try LeafspanTextEncodingPolicy.encode(externalBody, preservingLineEnding: .crlf, encoding: .utf16LittleEndian)
+            .write(to: leURL, options: .atomic)
+        let externalMod = driftedMod.addingTimeInterval(30)
+        try fm.setAttributes([.modificationDate: externalMod], ofItemAtPath: leURL.path)
+
+        let conflictOutcome = try LeafspanSafeFileWriter.writeTextAtomically(
+            "# Note\nLocal line",
+            to: leURL,
+            expectedModifiedAt: driftedMod,
+            encoding: .utf16LittleEndian,
+            lineEnding: .crlf
+        )
+        guard case .conflictSaved(let conflictURL, _) = conflictOutcome else {
+            return XCTFail("Expected .conflictSaved when UTF-16LE file was externally modified")
+        }
+        let diskDecoded = try LeafspanTextEncodingPolicy.decode(try Data(contentsOf: leURL)).get()
+        XCTAssertEqual(diskDecoded.textNormalizedLF, externalBody)
+        let conflictDecoded = try LeafspanTextEncodingPolicy.decode(try Data(contentsOf: conflictURL)).get()
+        XCTAssertEqual(conflictDecoded.encoding, .utf16LittleEndian)
+        XCTAssertEqual(conflictDecoded.originalLineEnding, .crlf)
+        XCTAssertEqual(conflictDecoded.textNormalizedLF, "# Note\nLocal line")
+    }
+
     func testWorkspaceInteractionInspectorStateMachineScopesToFocusedPane() {
         var state = LeafspanWorkspaceInteractionState(
             layout: .split,

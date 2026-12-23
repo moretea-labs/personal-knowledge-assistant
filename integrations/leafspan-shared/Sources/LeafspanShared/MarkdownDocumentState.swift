@@ -12,6 +12,8 @@ public struct LeafspanMarkdownDocumentState: Equatable, Sendable {
     public private(set) var revision: UInt64
     public private(set) var diskModifiedAt: Date?
     public private(set) var lastConflictCopyURL: URL?
+    public private(set) var textEncoding: LeafspanTextEncodingKind
+    public private(set) var lineEnding: LeafspanLineEnding
 
     public init(
         fileURL: URL? = nil,
@@ -20,7 +22,9 @@ public struct LeafspanMarkdownDocumentState: Equatable, Sendable {
         baseline: String? = nil,
         revision: UInt64 = 0,
         diskModifiedAt: Date? = nil,
-        lastConflictCopyURL: URL? = nil
+        lastConflictCopyURL: URL? = nil,
+        textEncoding: LeafspanTextEncodingKind = .utf8,
+        lineEnding: LeafspanLineEnding = .lf
     ) {
         self.fileURL = fileURL
         self.anonymousDraftID = anonymousDraftID
@@ -29,6 +33,8 @@ public struct LeafspanMarkdownDocumentState: Equatable, Sendable {
         self.revision = revision
         self.diskModifiedAt = diskModifiedAt
         self.lastConflictCopyURL = lastConflictCopyURL
+        self.textEncoding = textEncoding
+        self.lineEnding = lineEnding
     }
 
     public var isDirty: Bool {
@@ -83,7 +89,9 @@ public struct LeafspanMarkdownDocumentState: Equatable, Sendable {
         to url: URL?,
         content: String,
         anonymousDraftID: UUID? = nil,
-        diskModifiedAt: Date? = nil
+        diskModifiedAt: Date? = nil,
+        textEncoding: LeafspanTextEncodingKind = .utf8,
+        lineEnding: LeafspanLineEnding = .lf
     ) {
         fileURL = url
         self.anonymousDraftID = anonymousDraftID
@@ -91,22 +99,30 @@ public struct LeafspanMarkdownDocumentState: Equatable, Sendable {
         baseline = content
         self.diskModifiedAt = diskModifiedAt
         lastConflictCopyURL = nil
+        self.textEncoding = textEncoding
+        self.lineEnding = lineEnding
         revision &+= 1
     }
 }
 
-/// One shared UTF-8 Markdown file authority for both platform hosts.
+/// One shared Markdown file persistence authority for both platform hosts.
 public enum LeafspanMarkdownFileIO {
     public static func load(
         from url: URL,
         filePresenter: NSFilePresenter? = nil
     ) throws -> LeafspanMarkdownDocumentState {
         let data = try LeafspanCoordinatedFileIO.coordinatedRead(from: url, filePresenter: filePresenter)
-        guard let content = String(data: data, encoding: .utf8) else {
+        guard case .success(let decoded) = LeafspanTextEncodingPolicy.decode(data) else {
             throw CocoaError(.fileReadInapplicableStringEncoding)
         }
         let mod = (try? FileManager.default.attributesOfItem(atPath: url.path)[.modificationDate]) as? Date
-        return LeafspanMarkdownDocumentState(fileURL: url, draft: content, diskModifiedAt: mod)
+        return LeafspanMarkdownDocumentState(
+            fileURL: url,
+            draft: decoded.textNormalizedLF,
+            diskModifiedAt: mod,
+            textEncoding: decoded.encoding,
+            lineEnding: decoded.originalLineEnding
+        )
     }
 
     @discardableResult
@@ -122,6 +138,8 @@ public enum LeafspanMarkdownFileIO {
             state.draft,
             to: target,
             expectedModifiedAt: state.diskModifiedAt,
+            encoding: state.textEncoding,
+            lineEnding: state.lineEnding,
             filePresenter: filePresenter
         )
         var saved = state

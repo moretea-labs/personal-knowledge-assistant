@@ -12,6 +12,8 @@ public enum LeafspanSafeFileWriter: Sendable {
         to url: URL,
         expectedModifiedAt: Date?,
         expectedSHA256: String? = nil,
+        encoding: LeafspanTextEncodingKind? = nil,
+        lineEnding: LeafspanLineEnding? = nil,
         now: Date = Date(),
         filePresenter: NSFilePresenter? = nil,
         fileManager: FileManager = .default
@@ -27,6 +29,8 @@ public enum LeafspanSafeFileWriter: Sendable {
             return try saveConflictCopy(
                 text,
                 for: target,
+                encoding: encoding,
+                lineEnding: lineEnding,
                 now: now,
                 modifiedAt: nil,
                 filePresenter: filePresenter,
@@ -50,6 +54,8 @@ public enum LeafspanSafeFileWriter: Sendable {
                     return try saveConflictCopy(
                         text,
                         for: target,
+                        encoding: encoding,
+                        lineEnding: lineEnding,
                         now: now,
                         modifiedAt: diskModified,
                         filePresenter: filePresenter,
@@ -83,11 +89,12 @@ public enum LeafspanSafeFileWriter: Sendable {
                     filePresenter: filePresenter,
                     fileManager: fileManager
                 ))
-                let diskText = diskData.flatMap { String(data: $0, encoding: .utf8) }
-                if diskText != text || hasUnresolvedCloudVersions {
+                if hasUnresolvedCloudVersions || !decodedDiskTextMatches(diskData, text: text) {
                     return try saveConflictCopy(
                         text,
                         for: target,
+                        encoding: encoding,
+                        lineEnding: lineEnding,
                         now: now,
                         modifiedAt: diskModified,
                         filePresenter: filePresenter,
@@ -101,7 +108,8 @@ public enum LeafspanSafeFileWriter: Sendable {
         if !fileManager.fileExists(atPath: parent.path) {
             try fileManager.createDirectory(at: parent, withIntermediateDirectories: true)
         }
-        try LeafspanCoordinatedFileIO.coordinatedWrite(Data(text.utf8), to: target, filePresenter: filePresenter, fileManager: fileManager)
+        let payload = encodedPayload(for: text, encoding: encoding, lineEnding: lineEnding)
+        try LeafspanCoordinatedFileIO.coordinatedWrite(payload, to: target, filePresenter: filePresenter, fileManager: fileManager)
         let updatedModified = (try? fileManager.attributesOfItem(atPath: target.path)[.modificationDate]) as? Date
         return .written(modifiedAt: updatedModified)
     }
@@ -135,17 +143,52 @@ public enum LeafspanSafeFileWriter: Sendable {
         }
     }
 
+    private static func decodedDiskTextMatches(_ diskData: Data?, text: String) -> Bool {
+        guard let diskData else { return false }
+        let strippedIncoming = text.hasPrefix("\u{FEFF}") ? String(text.dropFirst()) : text
+        let normalizedIncoming = LeafspanLineEnding.normalizeToLF(strippedIncoming)
+        switch LeafspanTextEncodingPolicy.decode(diskData) {
+        case .success(let decoded):
+            return decoded.textNormalizedLF == normalizedIncoming
+        case .failure:
+            return String(data: diskData, encoding: .utf8) == text
+        }
+    }
+
+    private static func encodedPayload(
+        for text: String,
+        encoding: LeafspanTextEncodingKind?,
+        lineEnding: LeafspanLineEnding?
+    ) -> Data {
+        guard encoding != nil || lineEnding != nil else {
+            return Data(text.utf8)
+        }
+        let targetEncoding = encoding ?? .utf8
+        let targetEnding = lineEnding ?? .lf
+        let cleaned = (targetEncoding != .utf8 && text.hasPrefix("\u{FEFF}"))
+            ? String(text.dropFirst())
+            : text
+        return LeafspanTextEncodingPolicy.encode(
+            cleaned,
+            preservingLineEnding: targetEnding,
+            encoding: targetEncoding
+        )
+    }
+
     private static func saveConflictCopy(
         _ text: String,
         for target: URL,
+        encoding: LeafspanTextEncodingKind?,
+        lineEnding: LeafspanLineEnding?,
         now: Date,
         modifiedAt: Date?,
         filePresenter: NSFilePresenter?,
         fileManager: FileManager
     ) throws -> LeafspanSafeWriteOutcome {
         let conflictURL = uniqueConflictURL(for: target, now: now, fileManager: fileManager)
+        let payload = encodedPayload(for: text, encoding: encoding, lineEnding: lineEnding)
         try LeafspanCoordinatedFileIO.coordinatedWrite(
-            Data(text.utf8),
+            payload,
             to: conflictURL,
             filePresenter: filePresenter,
             fileManager: fileManager
