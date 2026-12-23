@@ -2347,6 +2347,119 @@ final class DataLifecycleTests: XCTestCase {
         XCTAssertTrue(ocrResult.text?.contains("第二页扫描件OCR识别文本") == true)
     }
 
+    func testDL14PDFContentExtractorRejectsSymlinksEvictedPlaceholdersAndEmptyPDFs() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("leafspan-dl14-pdf-guard-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let outsideRoot = FileManager.default.temporaryDirectory
+            .appendingPathComponent("leafspan-dl14-pdf-outside-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: outsideRoot, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: outsideRoot) }
+
+        let realPDF = outsideRoot.appendingPathComponent("real.pdf")
+        try Data("%PDF-1.4 real content".utf8).write(to: realPDF)
+
+        // 1. Symlink rejected both with workspaceRoot == nil and with workspaceRoot != nil.
+        final class CallFlag: @unchecked Sendable {
+            private let lock = NSLock()
+            private var value = false
+            func mark() { lock.lock(); value = true; lock.unlock() }
+            var called: Bool { lock.lock(); defer { lock.unlock() }; return value }
+        }
+        let providerFlag = CallFlag()
+
+        let symlinkInside = root.appendingPathComponent("link.pdf")
+        try FileManager.default.createSymbolicLink(at: symlinkInside, withDestinationURL: realPDF)
+        let symlinkNoRoot = LeafspanPDFContentExtractor.extract(
+            from: symlinkInside,
+            workspaceRoot: nil,
+            policy: .nativeAndOCR,
+            nativePageProvider: { _, _ in
+                providerFlag.mark()
+                return (1, ["Should not be read"])
+            }
+        )
+        XCTAssertEqual(symlinkNoRoot.indexStatus, .skippedUnsafePath)
+        XCTAssertNil(symlinkNoRoot.text)
+        XCTAssertFalse(providerFlag.called)
+
+        let symlinkWithRoot = LeafspanPDFContentExtractor.extract(
+            from: symlinkInside,
+            workspaceRoot: root,
+            policy: .nativeAndOCR,
+            nativePageProvider: { _, _ in
+                providerFlag.mark()
+                return (1, ["Should not be read"])
+            }
+        )
+        XCTAssertEqual(symlinkWithRoot.indexStatus, .skippedUnsafePath)
+        XCTAssertNil(symlinkWithRoot.text)
+        XCTAssertFalse(providerFlag.called)
+
+        // 2. Evicted .icloud placeholder detected even when caller passes default isDataless: false.
+        let evictedTarget = root.appendingPathComponent("cloud-only.pdf")
+        let evictedPlaceholder = root.appendingPathComponent(".cloud-only.pdf.icloud")
+        try Data("bplist00".utf8).write(to: evictedPlaceholder)
+        let evictedResult = LeafspanPDFContentExtractor.extract(
+            from: evictedTarget,
+            workspaceRoot: root,
+            policy: .nativeAndOCR,
+            isDataless: false,
+            nativePageProvider: { _, _ in
+                providerFlag.mark()
+                return (1, ["Should not be read"])
+            }
+        )
+        XCTAssertEqual(evictedResult.indexStatus, .skippedDataless)
+        XCTAssertNil(evictedResult.text)
+        XCTAssertFalse(providerFlag.called)
+
+        // 3. 0-byte empty PDF and directory masquerading as .pdf are skipped safely.
+        let emptyPDF = root.appendingPathComponent("empty.pdf")
+        try Data().write(to: emptyPDF)
+        let emptyResult = LeafspanPDFContentExtractor.extract(
+            from: emptyPDF,
+            workspaceRoot: root,
+            policy: .nativeAndOCR,
+            nativePageProvider: { _, _ in
+                providerFlag.mark()
+                return (1, ["Should not be read"])
+            }
+        )
+        XCTAssertEqual(emptyResult.indexStatus, .noExtractableTextMetadataOnly)
+        XCTAssertNil(emptyResult.text)
+        XCTAssertEqual(emptyResult.pageCount, 0)
+        XCTAssertFalse(providerFlag.called)
+
+        let dirPDF = root.appendingPathComponent("folder.pdf")
+        try FileManager.default.createDirectory(at: dirPDF, withIntermediateDirectories: true)
+        let dirResult = LeafspanPDFContentExtractor.extract(
+            from: dirPDF,
+            workspaceRoot: root,
+            policy: .nativeAndOCR,
+            nativePageProvider: { _, _ in
+                providerFlag.mark()
+                return (1, ["Should not be read"])
+            }
+        )
+        XCTAssertEqual(dirResult.indexStatus, .noExtractableTextMetadataOnly)
+        XCTAssertNil(dirResult.text)
+        XCTAssertFalse(providerFlag.called)
+
+        // 4. Valid standalone regular PDF without workspaceRoot still extracts cleanly.
+        let standaloneResult = LeafspanPDFContentExtractor.extract(
+            from: realPDF,
+            workspaceRoot: nil,
+            policy: .nativeOnly,
+            nativePageProvider: { _, _ in (1, ["Standalone PDF body"]) }
+        )
+        XCTAssertEqual(standaloneResult.indexStatus, .indexedNative)
+        XCTAssertEqual(standaloneResult.nativePagesExtracted, 1)
+        XCTAssertTrue(standaloneResult.text?.contains("Standalone PDF body") == true)
+    }
+
     func testDL14ChineseWordSegmentationAndWorkspaceSearch() throws {
         let tokens = LeafspanChineseTokenizer.tokenize("数据库索引优化", includeBigramsForCompoundHan: false)
         XCTAssertTrue(tokens.contains("数据库"))
