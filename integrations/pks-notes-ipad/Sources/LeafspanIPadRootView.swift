@@ -347,6 +347,7 @@ struct LeafspanIPadRootView: View {
             IPadKeyboardShortcutBridge(
                 platform: platform,
                 workspace: workspace,
+                foundation: foundation,
                 onCreateHandwritten: {
                     newFolderParentURL = nil
                     newHandwrittenTitle = ""
@@ -759,6 +760,7 @@ private struct IPadNewHandwrittenSheet: View {
 private struct IPadKeyboardShortcutBridge: ViewModifier {
     @ObservedObject var platform: IPadPlatformServices
     @ObservedObject var workspace: IPadWorkspaceCoordinator
+    @ObservedObject var foundation: IPadWorkspaceFoundationState
     let onCreateHandwritten: () -> Void
 
     func body(content: Content) -> some View {
