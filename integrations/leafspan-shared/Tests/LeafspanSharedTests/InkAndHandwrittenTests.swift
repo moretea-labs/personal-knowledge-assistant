@@ -707,4 +707,48 @@ final class InkAndHandwrittenTests: XCTestCase {
             "# Sketch\n\n![[Sketch.leafnote#page-1]]\n\nFirst page\n"
         )
     }
+
+    func testSnapshotUndoHistoryDrawUndoDrawUndoNeverResurrectsUndoneState() {
+        var history = LeafspanSnapshotUndoHistory<[String]>(maxEntries: 3)
+        var current: [String] = []
+
+        // Draw S1, then S2
+        history.recordPrevious(current, current: ["S1"])
+        current = ["S1"]
+        history.recordPrevious(current, current: ["S1", "S2"])
+        current = ["S1", "S2"]
+
+        // No-op commit must not pollute history
+        history.recordPrevious(current, current: current)
+        XCTAssertEqual(history.snapshots, [[], ["S1"]])
+
+        // Undo S2 -> back to S1
+        current = history.popUndo(from: current, emptyFallback: []) ?? current
+        XCTAssertEqual(current, ["S1"])
+
+        // Draw S3 from S1 -> previous must be S1 (never S2)
+        history.recordPrevious(current, current: ["S1", "S3"])
+        current = ["S1", "S3"]
+
+        // Undo S3 -> back to S1 (S2 is never resurrected)
+        current = history.popUndo(from: current, emptyFallback: []) ?? current
+        XCTAssertEqual(current, ["S1"])
+
+        // Undo S1 -> back to empty
+        current = history.popUndo(from: current, emptyFallback: []) ?? current
+        XCTAssertEqual(current, [])
+        XCTAssertNil(history.popUndo(from: current, emptyFallback: []))
+
+        // Capacity bound: exceeding maxEntries still falls back to emptyFallback when popped past cap
+        history.recordPrevious([], current: ["1"])
+        history.recordPrevious(["1"], current: ["1", "2"])
+        history.recordPrevious(["1", "2"], current: ["1", "2", "3"])
+        history.recordPrevious(["1", "2", "3"], current: ["1", "2", "3", "4"])
+        XCTAssertEqual(history.snapshots.count, 3)
+        XCTAssertEqual(history.popUndo(from: ["1", "2", "3", "4"], emptyFallback: []), ["1", "2", "3"])
+        XCTAssertEqual(history.popUndo(from: ["1", "2", "3"], emptyFallback: []), ["1", "2"])
+        XCTAssertEqual(history.popUndo(from: ["1", "2"], emptyFallback: []), ["1"])
+        XCTAssertEqual(history.popUndo(from: ["1"], emptyFallback: []), [])
+        XCTAssertNil(history.popUndo(from: [], emptyFallback: []))
+    }
 }

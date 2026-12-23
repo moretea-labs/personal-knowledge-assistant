@@ -21,12 +21,13 @@ struct LocalImagePreview: View {
 
     @State private var isAnnotating = false
     @State private var drawing = PKDrawing()
-    @State private var drawingHistory: [PKDrawing] = []
+    @State private var drawingHistory = LeafspanSnapshotUndoHistory<PKDrawing>(maxEntries: 25)
     @State private var inkToolKind = 0 // 0: pen, 1: marker, 2: eraser
     @State private var inkColorIndex = 0
     @State private var inkWidthTier = 0
     @State private var canvasSize: CGSize = .zero
     @State private var statusMessage: String?
+    @State private var statusToastTask: Task<Void, Never>?
 
     private var effectiveScale: CGFloat {
         isAnnotating ? 1 : min(max(scale * pinchScale, 1), 4.5)
@@ -65,11 +66,8 @@ struct LocalImagePreview: View {
                                 IPadImageInkCanvas(
                                     drawing: $drawing,
                                     tool: activeTool,
-                                    onStrokeCommitted: { previous in
-                                        drawingHistory.append(previous)
-                                        if drawingHistory.count > 25 {
-                                            drawingHistory.removeFirst(drawingHistory.count - 25)
-                                        }
+                                    onStrokeCommitted: { previous, updated in
+                                        drawingHistory.recordPrevious(previous, current: updated)
                                     }
                                 )
                                 .onAppear { canvasSize = geo.size }
@@ -169,7 +167,7 @@ struct LocalImagePreview: View {
                                         scale = 1
                                         offset = .zero
                                         drawing = PKDrawing()
-                                        drawingHistory.removeAll()
+                                        drawingHistory.reset()
                                         isAnnotating = true
                                     }
                                 } label: {
@@ -240,7 +238,7 @@ struct LocalImagePreview: View {
             Button(String(localized: "Discard"), role: .destructive) {
                 withAnimation(.spring(response: 0.22, dampingFraction: 0.85)) {
                     drawing = PKDrawing()
-                    drawingHistory.removeAll()
+                    drawingHistory.reset()
                     isAnnotating = false
                 }
             }
@@ -248,14 +246,19 @@ struct LocalImagePreview: View {
             Button(String(localized: "Cancel"), role: .cancel) {}
                 .accessibilityIdentifier("leafspan.imagePreview.discardCancel")
         }
+        .onDisappear {
+            statusToastTask?.cancel()
+            statusToastTask = nil
+        }
         .task(id: "\(url.standardizedFileURL.path)#\(imageReloadToken)") {
             loadedImage = nil
             didFail = false
             scale = 1
             offset = .zero
+            isSavingAnnotation = false
             isAnnotating = false
             drawing = PKDrawing()
-            drawingHistory.removeAll()
+            drawingHistory.reset()
             let targetURL = url
             let decoded = await Task.detached(priority: .userInitiated) {
                 IPadCoordinatedFileReader.loadDownsampledImage(from: targetURL)
@@ -328,10 +331,8 @@ struct LocalImagePreview: View {
                     Rectangle().fill(appearance.theme.hairline).frame(width: 1, height: 18)
 
                     Button {
-                        if let prev = drawingHistory.popLast() {
+                        if let prev = drawingHistory.popUndo(from: drawing, emptyFallback: PKDrawing()) {
                             drawing = prev
-                        } else if !drawing.strokes.isEmpty {
-                            drawing = PKDrawing()
                         }
                     } label: {
                         Image(systemName: "arrow.uturn.backward")
@@ -348,7 +349,7 @@ struct LocalImagePreview: View {
                     Button {
                         if drawing.strokes.isEmpty {
                             withAnimation(.spring(response: 0.22, dampingFraction: 0.85)) {
-                                drawingHistory.removeAll()
+                                drawingHistory.reset()
                                 isAnnotating = false
                             }
                         } else {
@@ -418,6 +419,7 @@ struct LocalImagePreview: View {
             let baseImage = (try? IPadCoordinatedFileReader.readData(from: targetURL)).flatMap { UIImage(data: $0) } ?? fallbackImage
             guard let baseImage else {
                 await MainActor.run {
+                    guard url.standardizedFileURL == targetURL.standardizedFileURL else { return }
                     isSavingAnnotation = false
                     showToast(String(localized: "Failed to save annotated image"))
                 }
@@ -442,6 +444,7 @@ struct LocalImagePreview: View {
                 : rendered.pngData()
             guard let data else {
                 await MainActor.run {
+                    guard url.standardizedFileURL == targetURL.standardizedFileURL else { return }
                     isSavingAnnotation = false
                     showToast(String(localized: "Failed to save annotated image"))
                 }
@@ -475,11 +478,12 @@ struct LocalImagePreview: View {
                     throw coordinationError
                 }
                 await MainActor.run {
-                    isSavingAnnotation = false
                     IPadShelfThumbnailCache.shared.invalidate(url: targetURL)
+                    guard url.standardizedFileURL == targetURL.standardizedFileURL else { return }
+                    isSavingAnnotation = false
                     loadedImage = rendered
                     drawing = PKDrawing()
-                    drawingHistory.removeAll()
+                    drawingHistory.reset()
                     withAnimation(.spring(response: 0.24, dampingFraction: 0.85)) {
                         isAnnotating = false
                     }
@@ -487,6 +491,7 @@ struct LocalImagePreview: View {
                 }
             } catch {
                 await MainActor.run {
+                    guard url.standardizedFileURL == targetURL.standardizedFileURL else { return }
                     isSavingAnnotation = false
                     showToast(error.localizedDescription)
                 }
@@ -495,11 +500,13 @@ struct LocalImagePreview: View {
     }
 
     private func showToast(_ message: String) {
+        statusToastTask?.cancel()
         withAnimation(.easeInOut(duration: 0.18)) {
             statusMessage = message
         }
-        Task { @MainActor in
+        statusToastTask = Task { @MainActor in
             try? await Task.sleep(for: .seconds(2.0))
+            guard !Task.isCancelled else { return }
             if statusMessage == message {
                 withAnimation(.easeInOut(duration: 0.2)) {
                     statusMessage = nil
@@ -509,10 +516,10 @@ struct LocalImagePreview: View {
     }
 }
 
-private struct IPadImageInkCanvas: UIViewRepresentable {
+struct IPadImageInkCanvas: UIViewRepresentable {
     @Binding var drawing: PKDrawing
     let tool: PKTool
-    let onStrokeCommitted: (PKDrawing) -> Void
+    let onStrokeCommitted: (PKDrawing, PKDrawing) -> Void
 
     func makeCoordinator() -> Coordinator {
         Coordinator(drawing: $drawing, onStrokeCommitted: onStrokeCommitted)
@@ -525,7 +532,7 @@ private struct IPadImageInkCanvas: UIViewRepresentable {
         canvas.isScrollEnabled = false
         canvas.drawingPolicy = .anyInput
         canvas.tool = tool
-        canvas.drawing = drawing
+        Self.syncCanvas(canvas, drawing: drawing, coordinator: context.coordinator)
         canvas.delegate = context.coordinator
         return canvas
     }
@@ -534,20 +541,27 @@ private struct IPadImageInkCanvas: UIViewRepresentable {
         context.coordinator.drawing = $drawing
         context.coordinator.onStrokeCommitted = onStrokeCommitted
         canvas.tool = tool
+        Self.syncCanvas(canvas, drawing: drawing, coordinator: context.coordinator)
+    }
+
+    static func syncCanvas(_ canvas: PKCanvasView, drawing: PKDrawing, coordinator: Coordinator) {
         if canvas.drawing != drawing {
-            context.coordinator.isSyncing = true
+            coordinator.isSyncing = true
             canvas.drawing = drawing
-            context.coordinator.isSyncing = false
+            coordinator.lastKnownDrawing = drawing
+            coordinator.isSyncing = false
+        } else if coordinator.lastKnownDrawing != drawing {
+            coordinator.lastKnownDrawing = drawing
         }
     }
 
     final class Coordinator: NSObject, PKCanvasViewDelegate {
         var drawing: Binding<PKDrawing>
-        var onStrokeCommitted: (PKDrawing) -> Void
+        var onStrokeCommitted: (PKDrawing, PKDrawing) -> Void
         var isSyncing = false
-        private var lastKnownDrawing = PKDrawing()
+        var lastKnownDrawing: PKDrawing
 
-        init(drawing: Binding<PKDrawing>, onStrokeCommitted: @escaping (PKDrawing) -> Void) {
+        init(drawing: Binding<PKDrawing>, onStrokeCommitted: @escaping (PKDrawing, PKDrawing) -> Void) {
             self.drawing = drawing
             self.onStrokeCommitted = onStrokeCommitted
             self.lastKnownDrawing = drawing.wrappedValue
@@ -557,9 +571,10 @@ private struct IPadImageInkCanvas: UIViewRepresentable {
             guard !isSyncing else { return }
             let previous = lastKnownDrawing
             let updated = canvasView.drawing
+            guard updated != previous else { return }
             lastKnownDrawing = updated
             DispatchQueue.main.async {
-                self.onStrokeCommitted(previous)
+                self.onStrokeCommitted(previous, updated)
                 self.drawing.wrappedValue = updated
             }
         }

@@ -103,8 +103,16 @@ final class IPadShelfThumbnailCache: @unchecked Sendable {
     private var lastDiskTrimAt: Date = .distantPast
     private var diskWritesSinceLastTrim: Int = 0
     private var memoryWarningObserver: NSObjectProtocol?
+    private let diskCacheDirectory: URL?
 
     private init() {
+        if let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first {
+            let dir = caches.appendingPathComponent("LeafspanThumbnails", isDirectory: true)
+            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            self.diskCacheDirectory = dir
+        } else {
+            self.diskCacheDirectory = nil
+        }
         memoryWarningObserver = NotificationCenter.default.addObserver(
             forName: UIApplication.didReceiveMemoryWarningNotification,
             object: nil,
@@ -147,15 +155,6 @@ final class IPadShelfThumbnailCache: @unchecked Sendable {
     var cacheDirectoryURL: URL? {
         diskCacheDirectory
     }
-
-    private lazy var diskCacheDirectory: URL? = {
-        guard let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first else {
-            return nil
-        }
-        let dir = caches.appendingPathComponent("LeafspanThumbnails", isDirectory: true)
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        return dir
-    }()
 
     func cachedImage(for url: URL) -> UIImage? {
         imageCache.object(forKey: cacheKey(for: url))

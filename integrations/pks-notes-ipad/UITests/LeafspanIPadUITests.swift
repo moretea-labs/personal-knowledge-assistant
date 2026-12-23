@@ -726,4 +726,89 @@ final class LeafspanIPadUITests: XCTestCase {
         Thread.sleep(forTimeInterval: 1.5)
         try saveShot("03_pdf_study_split.png")
     }
+
+    @MainActor
+    func testImagePreviewAnnotationAndUndoJourney() throws {
+        let imgBounds = CGRect(x: 0, y: 0, width: 800, height: 600)
+        let img = UIGraphicsImageRenderer(bounds: imgBounds).image { ctx in
+            UIColor(red: 0.96, green: 0.97, blue: 0.98, alpha: 1.0).setFill()
+            ctx.fill(imgBounds)
+            UIColor.systemBlue.setStroke()
+            let box = UIBezierPath(roundedRect: CGRect(x: 140, y: 140, width: 520, height: 320), cornerRadius: 24)
+            box.lineWidth = 6
+            box.stroke()
+            ("Leafspan Image Preview" as NSString).draw(
+                at: CGPoint(x: 240, y: 280),
+                withAttributes: [.font: UIFont.boldSystemFont(ofSize: 30), .foregroundColor: UIColor.darkGray]
+            )
+        }
+        let pngData = try XCTUnwrap(img.pngData())
+        try pngData.write(to: vaultURL.appendingPathComponent("Sample Diagram.png"), options: .atomic)
+
+        let app = launchApp()
+        let imgItem = libraryItem(app, filename: "Sample Diagram.png")
+        XCTAssertTrue(imgItem.waitForExistence(timeout: 10), "Seeded image should appear in Library")
+        imgItem.tap()
+
+        let annotateBtn = app.buttons["leafspan.imagePreview.annotate"]
+        XCTAssertTrue(annotateBtn.waitForExistence(timeout: 8), "Annotate pill button should appear on image preview")
+
+        if let shotDir = ProcessInfo.processInfo.environment["LEAFSPAN_UI_SHOT_DIR"], !shotDir.isEmpty {
+            let dirURL = URL(fileURLWithPath: shotDir, isDirectory: true)
+            try FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
+            try XCUIScreen.main.screenshot().pngRepresentation
+                .write(to: dirURL.appendingPathComponent("image_preview_view.png"), options: .atomic)
+        }
+
+        annotateBtn.tap()
+
+        let undoBtn = app.buttons["leafspan.imagePreview.ink.undo"]
+        let saveBtn = app.buttons["leafspan.imagePreview.ink.save"]
+        let cancelBtn = app.buttons["leafspan.imagePreview.ink.cancel"]
+        XCTAssertTrue(undoBtn.waitForExistence(timeout: 5))
+        XCTAssertTrue(saveBtn.exists)
+        XCTAssertTrue(cancelBtn.exists)
+        XCTAssertFalse(undoBtn.isEnabled, "Undo should be disabled before drawing")
+        XCTAssertFalse(saveBtn.isEnabled, "Save should be disabled before drawing")
+
+        // Draw two strokes across the center of the image
+        let s1Start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.35, dy: 0.42))
+        let s1End = app.coordinate(withNormalizedOffset: CGVector(dx: 0.62, dy: 0.42))
+        s1Start.press(forDuration: 0.05, thenDragTo: s1End)
+
+        let s2Start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.35, dy: 0.52))
+        let s2End = app.coordinate(withNormalizedOffset: CGVector(dx: 0.62, dy: 0.52))
+        s2Start.press(forDuration: 0.05, thenDragTo: s2End)
+
+        XCTAssertTrue(undoBtn.isEnabled, "Undo should be enabled after drawing")
+        XCTAssertTrue(saveBtn.isEnabled, "Save should be enabled after drawing")
+
+        if let shotDir = ProcessInfo.processInfo.environment["LEAFSPAN_UI_SHOT_DIR"], !shotDir.isEmpty {
+            let dirURL = URL(fileURLWithPath: shotDir, isDirectory: true)
+            try XCUIScreen.main.screenshot().pngRepresentation
+                .write(to: dirURL.appendingPathComponent("image_preview_annotate.png"), options: .atomic)
+        }
+
+        // Undo second stroke -> draw a third stroke -> undo third -> undo first -> back to empty
+        undoBtn.tap()
+        XCTAssertTrue(undoBtn.isEnabled, "First stroke should still remain after undoing second stroke")
+
+        let s3Start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.35, dy: 0.60))
+        let s3End = app.coordinate(withNormalizedOffset: CGVector(dx: 0.62, dy: 0.60))
+        s3Start.press(forDuration: 0.05, thenDragTo: s3End)
+
+        undoBtn.tap()
+        XCTAssertTrue(undoBtn.isEnabled)
+        undoBtn.tap()
+        XCTAssertFalse(undoBtn.isEnabled, "Canvas should return cleanly to empty after undoing all remaining strokes")
+        XCTAssertFalse(saveBtn.isEnabled)
+
+        cancelBtn.tap()
+        XCTAssertTrue(annotateBtn.waitForExistence(timeout: 5), "Cancelling empty annotation should exit cleanly without discard prompt")
+
+        let backButton = app.buttons["leafspan.host.backToLibrary"]
+        XCTAssertTrue(backButton.waitForExistence(timeout: 5))
+        backButton.tap()
+        XCTAssertTrue(imgItem.waitForExistence(timeout: 8), "Back navigation should return to Library")
+    }
 }

@@ -525,3 +525,39 @@ public extension LeafspanInkDocumentDescriptor {
         return "# \(noteTitleBase)\n\n![[\(leafnoteFilename)\(pageRef)]]\n\n\(cleaned)\n"
     }
 }
+
+/// Bounded snapshot undo stack used by canvas-based annotation views.
+public struct LeafspanSnapshotUndoHistory<Snapshot: Equatable>: Equatable {
+    public private(set) var snapshots: [Snapshot] = []
+    public let maxEntries: Int
+
+    public init(maxEntries: Int = 25) {
+        self.maxEntries = max(1, maxEntries)
+    }
+
+    public var isEmpty: Bool { snapshots.isEmpty }
+
+    public mutating func recordPrevious(_ previous: Snapshot, current: Snapshot) {
+        guard previous != current else { return }
+        snapshots.append(previous)
+        if snapshots.count > maxEntries {
+            snapshots.removeFirst(snapshots.count - maxEntries)
+        }
+    }
+
+    public mutating func popUndo(from current: Snapshot, emptyFallback: Snapshot) -> Snapshot? {
+        if let previous = snapshots.popLast() {
+            return previous
+        }
+        if current != emptyFallback {
+            return emptyFallback
+        }
+        return nil
+    }
+
+    public mutating func reset() {
+        snapshots.removeAll()
+    }
+}
+
+extension LeafspanSnapshotUndoHistory: Sendable where Snapshot: Sendable {}
