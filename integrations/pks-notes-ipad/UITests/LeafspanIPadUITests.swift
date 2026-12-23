@@ -811,4 +811,66 @@ final class LeafspanIPadUITests: XCTestCase {
         backButton.tap()
         XCTAssertTrue(imgItem.waitForExistence(timeout: 8), "Back navigation should return to Library")
     }
+
+    @MainActor
+    func testEditorialReaderLinksTableAndDividerLoop() throws {
+        let readerMD = """
+        # Editorial Reader Check
+
+        See [[Sample Paper.pdf#page=2|Paper Page 2]] and [[Welcome Note|Section [2]]].
+
+        Use `[[Code Example]]` in inline code, and compare ![[Architecture Sketch.leafnote#page-1|Sketch p1]].
+
+        Paragraph before underscore divider.
+        ___
+        Paragraph after underscore divider.
+
+        | Document | Link & Format |
+        | --- | --- |
+        | [[Welcome Note|Welcome Link]] | **Verified** with `inline code` |
+        """
+        try readerMD.write(
+            to: vaultURL.appendingPathComponent("Editorial Check.md"),
+            atomically: true,
+            encoding: .utf8
+        )
+
+        let app = XCUIApplication()
+        app.launchArguments += [
+            "-LEAFSPAN_UITEST_WORKSPACE", vaultURL.path,
+            "-leafspan.markdownEditorEngineMode", "classicSource",
+            "-ApplePersistenceIgnoreState", "YES"
+        ]
+        app.launch()
+
+        let checkItem = libraryItem(app, filename: "Editorial Check.md")
+        XCTAssertTrue(checkItem.waitForExistence(timeout: 10), "Seeded Editorial Check note should appear in Library")
+        checkItem.tap()
+
+        let backButton = app.buttons["leafspan.host.backToLibrary"]
+        XCTAssertTrue(backButton.waitForExistence(timeout: 10), "Opening Editorial Check should enter Document Studio")
+
+        let paperLink = app.links["Paper Page 2"]
+        XCTAssertTrue(paperLink.waitForExistence(timeout: 8), "WikiLink with #page=2 fragment should render as a clickable link in Read mode")
+
+        if let shotDir = ProcessInfo.processInfo.environment["LEAFSPAN_UI_SHOT_DIR"], !shotDir.isEmpty {
+            let dirURL = URL(fileURLWithPath: shotDir, isDirectory: true)
+            try FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
+            try XCUIScreen.main.screenshot().pngRepresentation
+                .write(to: dirURL.appendingPathComponent("editorial_reader_verified.png"), options: .atomic)
+        }
+
+        let observedLinks = app.links.allElementsBoundByIndex.map(\.label)
+        XCTAssertTrue(app.links["Section [2]"].waitForExistence(timeout: 4), "Bracketed WikiLink alias should render cleanly; observed links: \(observedLinks)")
+        XCTAssertTrue(app.links["Sketch p1"].waitForExistence(timeout: 4), "Inline ![[...]] embed should render as a clickable link; observed links: \(observedLinks)")
+        XCTAssertTrue(app.links["Welcome Link"].waitForExistence(timeout: 4), "WikiLink inside table cell should render as a clickable link; observed links: \(observedLinks)")
+
+        // Tap #page=2 WikiLink and confirm it navigates to the PDF reader
+        paperLink.tap()
+        XCTAssertTrue(app.buttons["leafspan.pdf.search"].waitForExistence(timeout: 8), "Tapping Paper Page 2 WikiLink should open Sample Paper.pdf")
+
+        XCTAssertTrue(backButton.waitForExistence(timeout: 5))
+        backButton.tap()
+        XCTAssertTrue(checkItem.waitForExistence(timeout: 8), "Back navigation should return cleanly to Library")
+    }
 }

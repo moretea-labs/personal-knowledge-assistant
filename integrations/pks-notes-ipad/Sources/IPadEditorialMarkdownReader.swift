@@ -69,6 +69,15 @@ struct IPadEditorialMarkdownReader: View {
                         switch b.kind {
                         case .heading(_, let t, _), .paragraph(let t), .blockquote(let t), .callout(_, let t), .listItem(_, let t, _, _, _):
                             _ = IPadEditorialMarkdownReader.buildInlineAttributed(t)
+                        case .table(let headers, let rows):
+                            for header in headers {
+                                _ = IPadEditorialMarkdownReader.buildInlineAttributed(header)
+                            }
+                            for row in rows.prefix(20) {
+                                for cell in row {
+                                    _ = IPadEditorialMarkdownReader.buildInlineAttributed(cell)
+                                }
+                            }
                         default:
                             break
                         }
@@ -441,48 +450,12 @@ struct IPadEditorialMarkdownReader: View {
         .padding(.leading, CGFloat(min(indentLevel, 4)) * 20)
     }
 
-    private static let wikiLinkRegex = try? NSRegularExpression(pattern: "\\[\\[([^\\]\\|#]+)(?:\\|([^\\]]+))?\\]\\]")
-    private static let inlineSyntaxChars = CharacterSet(charactersIn: "*_`[~\\<")
-
     private func inlineAttributed(_ source: String) -> AttributedString {
         Self.buildInlineAttributed(source)
     }
 
-    private static func buildInlineAttributed(_ source: String) -> AttributedString {
-        if let cached = IPadRenderMemoCache.inline(for: source) {
-            return cached
-        }
-        if source.rangeOfCharacter(from: inlineSyntaxChars) == nil {
-            let plain = AttributedString(source)
-            IPadRenderMemoCache.storeInline(plain, for: source)
-            return plain
-        }
-        let normalized = expandWikiLinks(in: source)
-        let built = (try? AttributedString(
-            markdown: normalized,
-            options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)
-        )) ?? AttributedString(source)
-        IPadRenderMemoCache.storeInline(built, for: source)
-        return built
-    }
-
-    private static func expandWikiLinks(in source: String) -> String {
-        guard source.contains("[["), let regex = wikiLinkRegex else { return source }
-        let ns = source as NSString
-        let matches = regex.matches(in: source, range: NSRange(location: 0, length: ns.length))
-        guard !matches.isEmpty else { return source }
-        var result = source
-        for match in matches.reversed() {
-            let target = ns.substring(with: match.range(at: 1)).trimmingCharacters(in: .whitespacesAndNewlines)
-            let alias = match.range(at: 2).location != NSNotFound
-                ? ns.substring(with: match.range(at: 2)).trimmingCharacters(in: .whitespacesAndNewlines)
-                : target
-            guard !target.isEmpty,
-                  let encoded = LeafspanWikiLinkCodec.encodeTarget(target),
-                  let swiftRange = Range(match.range, in: result) else { continue }
-            result.replaceSubrange(swiftRange, with: "[\(alias)](leafspan-wikilink://\(encoded))")
-        }
-        return result
+    static func buildInlineAttributed(_ source: String) -> AttributedString {
+        IPadEditorialInlineFormatter.buildInlineAttributed(source)
     }
 }
 
@@ -569,9 +542,10 @@ private struct IPadMarkdownTableCard: View {
             Grid(alignment: .leading, horizontalSpacing: 0, verticalSpacing: 0) {
                 GridRow {
                     ForEach(Array(headers.enumerated()), id: \.offset) { _, header in
-                        Text(header)
+                        Text(IPadEditorialMarkdownReader.buildInlineAttributed(header))
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(appearance.theme.ink)
+                            .textSelection(.enabled)
                             .frame(minWidth: 96, maxWidth: 260, alignment: .leading)
                             .padding(.horizontal, 12)
                             .padding(.vertical, 10)
@@ -587,9 +561,10 @@ private struct IPadMarkdownTableCard: View {
                     GridRow {
                         ForEach(0..<headers.count, id: \.self) { colIndex in
                             let value = colIndex < row.count ? row[colIndex] : ""
-                            Text(value)
+                            Text(IPadEditorialMarkdownReader.buildInlineAttributed(value))
                                 .font(.subheadline)
                                 .foregroundStyle(appearance.theme.ink)
+                                .textSelection(.enabled)
                                 .frame(minWidth: 96, maxWidth: 260, alignment: .leading)
                                 .padding(.horizontal, 12)
                                 .padding(.vertical, 9)

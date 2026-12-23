@@ -305,7 +305,7 @@ enum IPadMarkdownBlockParser {
         if trimmed.isEmpty || openingCodeFence(in: line) != nil || trimmed.hasPrefix(">") {
             return true
         }
-        if trimmed == "---" || trimmed == "***" {
+        if trimmed == "---" || trimmed == "***" || trimmed == "___" {
             return true
         }
         return LeafspanMarkdownParser.heading(in: line) != nil
@@ -359,9 +359,85 @@ enum IPadMarkdownBlockParser {
     private static func splitTableRow(_ line: String) -> [String] {
         var text = line.trimmingCharacters(in: .whitespaces)
         if text.hasPrefix("|") { text.removeFirst() }
-        if text.hasSuffix("|") { text.removeLast() }
-        return text.split(separator: "|", omittingEmptySubsequences: false)
-            .map { $0.trimmingCharacters(in: .whitespaces) }
+        if text.hasSuffix("|"), !text.hasSuffix("\\|") { text.removeLast() }
+        var cells: [String] = []
+        var current = ""
+        var escaped = false
+        var inWikiLink = false
+        var backtickFenceLen = 0
+        let chars = Array(text)
+        var i = 0
+        while i < chars.count {
+            let ch = chars[i]
+            if escaped {
+                current.append(ch == "|" ? "|" : "\\\(ch)")
+                escaped = false
+                i += 1
+                continue
+            }
+            if ch == "\\" {
+                escaped = true
+                i += 1
+                continue
+            }
+            if ch == "`" {
+                var run = 0
+                while i + run < chars.count, chars[i + run] == "`" {
+                    current.append("`")
+                    run += 1
+                }
+                if backtickFenceLen == 0 {
+                    backtickFenceLen = run
+                } else if backtickFenceLen == run {
+                    backtickFenceLen = 0
+                }
+                i += run
+                continue
+            }
+            if backtickFenceLen == 0 {
+                if !inWikiLink,
+                   ch == "[",
+                   i + 1 < chars.count,
+                   chars[i + 1] == "[",
+                   hasClosingWikiBracket(in: chars, from: i + 2) {
+                    inWikiLink = true
+                    current.append("[[")
+                    i += 2
+                    continue
+                }
+                if inWikiLink, ch == "]", i + 1 < chars.count, chars[i + 1] == "]" {
+                    inWikiLink = false
+                    current.append("]]")
+                    i += 2
+                    continue
+                }
+                if !inWikiLink, ch == "|" {
+                    cells.append(current.trimmingCharacters(in: .whitespaces))
+                    current = ""
+                    i += 1
+                    continue
+                }
+            }
+            current.append(ch)
+            i += 1
+        }
+        if escaped { current.append("\\") }
+        cells.append(current.trimmingCharacters(in: .whitespaces))
+        return cells
+    }
+
+    private static func hasClosingWikiBracket(in chars: [Character], from index: Int) -> Bool {
+        var j = index
+        while j + 1 < chars.count {
+            if chars[j] == "]" && chars[j + 1] == "]" {
+                return true
+            }
+            if chars[j] == "[" && chars[j + 1] == "[" {
+                return false
+            }
+            j += 1
+        }
+        return false
     }
 
     static func toggleTaskOccurrence(_ targetIndex: Int, in markdown: String) -> String? {
