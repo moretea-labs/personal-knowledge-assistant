@@ -460,10 +460,12 @@ actor EmbeddedPKSLibraryIndexer {
     ) throws -> (text: String?, pdfIndexStatus: String?) {
         if Self.contentExtensions.contains(ext), byteCount <= Self.maximumTextBytes {
             do {
-                return (try String(contentsOf: canonical, encoding: .utf8), nil)
+                let data = try Data(contentsOf: canonical)
+                let decoded = try LeafspanTextEncodingPolicy.decode(data).get()
+                return (decoded.textNormalizedLF, nil)
             } catch {
-                // Transient file errors must not replace indexed chunks
-                // with metadata-only and silently lose searchable content.
+                // Transient file errors or unreadable text must not replace indexed
+                // chunks with metadata-only and silently lose searchable content.
                 throw EmbeddedPKSLibraryError.enumerationFailed
             }
         }
