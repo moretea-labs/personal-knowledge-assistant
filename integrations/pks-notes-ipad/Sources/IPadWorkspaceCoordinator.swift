@@ -25,6 +25,7 @@ final class IPadWorkspaceCoordinator: ObservableObject {
 
     @Published private(set) var isLoadingWorkspace = false
     @Published private(set) var isRestoringWorkspace = false
+    @Published private(set) var hasCompletedFullScan = false
     @Published private(set) var flattenedOpenableDocuments: [LeafspanDocument] = []
     @Published private(set) var markdownDocuments: [LeafspanDocument] = []
     @Published private(set) var shortNoteDocuments: [LeafspanDocument] = []
@@ -236,14 +237,12 @@ final class IPadWorkspaceCoordinator: ObservableObject {
         guard let root else { return }
         scanTask?.cancel()
         indexTask?.cancel()
+        hasCompletedFullScan = false
 
         let currentRoot = root
         let preferredPath = targetURL?.standardizedFileURL.path
             ?? selectedDocument?.url.standardizedFileURL.path
-        let shouldShowInitialSpinner = documents.isEmpty
-        if shouldShowInitialSpinner {
-            isLoadingWorkspace = true
-        }
+        if documents.isEmpty { isLoadingWorkspace = true }
 
         scanTask = Task { [weak self] in
             // Phase 1: Instant top-level scan so sidebar populates immediately even in large iCloud vaults.
@@ -295,6 +294,7 @@ final class IPadWorkspaceCoordinator: ObservableObject {
 
             guard !Task.isCancelled, self.root == currentRoot else { return }
 
+            self.hasCompletedFullScan = true
             if case .success(let summary) = fullOutcome {
                 self.applyFullScanSummary(summary, currentRoot: currentRoot, preferredPath: preferredPath)
             }
@@ -302,6 +302,7 @@ final class IPadWorkspaceCoordinator: ObservableObject {
     }
 
     private func clearWorkspaceDerivedState() {
+        hasCompletedFullScan = false
         documents = []
         flattenedOpenableDocuments = []
         markdownDocuments = []

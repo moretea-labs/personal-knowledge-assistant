@@ -29,7 +29,8 @@ final class IPadWorkspaceFoundationState: ObservableObject {
     @discardableResult
     func bindWorkspace(
         root: URL?,
-        documents: [LeafspanDocument]
+        documents: [LeafspanDocument],
+        isFullScanComplete: Bool = true
     ) -> LeafspanDocument? {
         guard let root else {
             clearWorkspaceBinding()
@@ -51,7 +52,7 @@ final class IPadWorkspaceFoundationState: ObservableObject {
             result[document.id] = document
         }
 
-        if !documents.isEmpty {
+        if isFullScanComplete && !documents.isEmpty {
             let validPaths = Set(knownDocuments.values.map { $0.url.standardizedFileURL.path })
             _ = LeafspanWorkspacePreferenceCleanup.pruneStaleStudyNoteKeys(
                 workspaceRoot: root,
@@ -60,14 +61,17 @@ final class IPadWorkspaceFoundationState: ObservableObject {
         }
 
         guard let pendingRestoration else {
-            pruneUnavailableSessions()
+            if isFullScanComplete {
+                pruneUnavailableSessions()
+            }
             return nil
         }
 
-        // If a restored workspace has not finished scanning yet, keep the
-        // pending payload and retry when the document list changes.
-        if documents.isEmpty,
-           pendingRestoration.hasDocumentReferences {
+        // Defer restoration during shallow Phase-1 scans unless every persisted
+        // reference is already present, so subfolder sessions are never dropped.
+        if !isFullScanComplete,
+           pendingRestoration.hasDocumentReferences,
+           !hasAllReferencedDocuments(in: pendingRestoration) {
             return nil
         }
 
@@ -293,8 +297,11 @@ final class IPadWorkspaceFoundationState: ObservableObject {
     private func restore(
         _ persisted: PersistedWorkspaceContext
     ) -> LeafspanDocument? {
-        sessions = [:]
+        let liveSessions = sessions
+        let livePrimaryID = interaction.primaryDocumentID
+        let liveCompanionID = interaction.companionDocumentID
 
+        var nextSessions: [String: LeafspanDocumentSessionState] = [:]
         for storedSession in persisted.sessions {
             guard let document = document(locator: storedSession.locator),
                   document.kind == storedSession.kind else {
@@ -307,7 +314,26 @@ final class IPadWorkspaceFoundationState: ObservableObject {
                 presentationMode: storedSession.presentationMode
             )
             session.viewport.page = storedSession.page
-            sessions[document.id] = session
+            nextSessions[document.id] = session
+        }
+        for (id, liveSession) in liveSessions where knownDocuments[id] != nil {
+            nextSessions[id] = liveSession
+        }
+        sessions = nextSessions
+
+        if let livePrimaryID, let livePrimary = knownDocuments[livePrimaryID] {
+            let liveCompanion = liveCompanionID
+                .flatMap { knownDocuments[$0] }
+                .flatMap { $0.id != livePrimary.id ? $0 : nil }
+            interaction.primaryDocumentID = livePrimary.id
+            interaction.companionDocumentID = liveCompanion?.id
+            interaction.layout = liveCompanion != nil ? .split : .browse
+            interaction.navigation = liveCompanion != nil ? .hidden : .shown
+            ensureSession(for: livePrimary)
+            if let liveCompanion {
+                ensureSession(for: liveCompanion)
+            }
+            return livePrimary
         }
 
         let primary = persisted.primaryLocator.flatMap(document(locator:))
@@ -333,6 +359,18 @@ final class IPadWorkspaceFoundationState: ObservableObject {
             ensureSession(for: companion)
         }
         return primary
+    }
+
+    private func hasAllReferencedDocuments(
+        in persisted: PersistedWorkspaceContext
+    ) -> Bool {
+        if let primary = persisted.primaryLocator, document(locator: primary) == nil {
+            return false
+        }
+        if let companion = persisted.companionLocator, document(locator: companion) == nil {
+            return false
+        }
+        return persisted.sessions.allSatisfy { document(locator: $0.locator) != nil }
     }
 
     private func pruneUnavailableSessions() {

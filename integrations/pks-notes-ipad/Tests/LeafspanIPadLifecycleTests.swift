@@ -1082,4 +1082,103 @@ final class LeafspanIPadLifecycleTests: XCTestCase {
         XCTAssertFalse(deletedSync.shouldShowStudyNote)
         XCTAssertNil(deletedSync.studyNoteURL)
     }
+
+    func testTwoPhaseScanPreservesSubfolderSessionsAndDeepLinkResolution() async throws {
+        let projectsDir = tempWorkspace.appendingPathComponent("Projects", isDirectory: true)
+        let pdfsDir = tempWorkspace.appendingPathComponent("PDFs", isDirectory: true)
+        let shortNotesDir = tempWorkspace.appendingPathComponent(LeafspanShortNoteParser.folderName, isDirectory: true)
+        try FileManager.default.createDirectory(at: projectsDir, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: pdfsDir, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: shortNotesDir, withIntermediateDirectories: true)
+
+        let topURL = tempWorkspace.appendingPathComponent("Top.md")
+        let specURL = projectsDir.appendingPathComponent("Spec.md")
+        let pdfURL = pdfsDir.appendingPathComponent("Paper.pdf")
+        let shortURL = shortNotesDir.appendingPathComponent("2026-12-23.md")
+        try "# Top".write(to: topURL, atomically: true, encoding: .utf8)
+        try "# Spec".write(to: specURL, atomically: true, encoding: .utf8)
+        try Data("%PDF-1.4\n".utf8).write(to: pdfURL)
+        try "# Short Note".write(to: shortURL, atomically: true, encoding: .utf8)
+
+        let topDoc = LeafspanDocument(url: topURL, kind: .markdown)
+        let specDoc = LeafspanDocument(url: specURL, kind: .markdown)
+        let pdfDoc = LeafspanDocument(url: pdfURL, kind: .pdf)
+
+        let shallowDocs = [
+            LeafspanDocument(url: projectsDir, kind: .folder, children: []),
+            LeafspanDocument(url: pdfsDir, kind: .folder, children: []),
+            topDoc
+        ]
+        let fullDocs = [
+            LeafspanDocument(url: projectsDir, kind: .folder, children: [specDoc]),
+            LeafspanDocument(url: pdfsDir, kind: .folder, children: [pdfDoc]),
+            topDoc
+        ]
+
+        let studyPrefKey = IPadPDFDocumentHelpers.studyNotePreferenceKey(for: pdfURL)
+        UserDefaults.standard.set(specURL.standardizedFileURL.path, forKey: studyPrefKey)
+        defer { UserDefaults.standard.removeObject(forKey: studyPrefKey) }
+
+        let initial = IPadWorkspaceFoundationState()
+        initial.bindWorkspace(root: tempWorkspace, documents: fullDocs, isFullScanComplete: true)
+        initial.activatePrimary(specDoc)
+        initial.activateCompanion(pdfDoc)
+        initial.updateSession(document: specDoc) { $0.presentationMode = .edit }
+        initial.updateSession(document: pdfDoc) { $0.viewport.page = 4 }
+        try? await Task.sleep(for: .milliseconds(350))
+
+        // Phase 1 shallow scan must not drop subfolder sessions, split panes, or PDF study-note keys.
+        let rehydrated = IPadWorkspaceFoundationState()
+        XCTAssertNil(rehydrated.bindWorkspace(root: tempWorkspace, documents: [], isFullScanComplete: false))
+        XCTAssertNil(rehydrated.bindWorkspace(root: tempWorkspace, documents: shallowDocs, isFullScanComplete: false))
+        try? await Task.sleep(for: .milliseconds(300))
+
+        // Phase 2 full scan restores the subfolder primary/companion split and viewport/mode state.
+        let restored = rehydrated.bindWorkspace(root: tempWorkspace, documents: fullDocs, isFullScanComplete: true)
+        XCTAssertEqual(restored?.id, specDoc.id)
+        XCTAssertTrue(rehydrated.isSplit)
+        XCTAssertEqual(rehydrated.interaction.primaryDocumentID, specDoc.id)
+        XCTAssertEqual(rehydrated.interaction.companionDocumentID, pdfDoc.id)
+        XCTAssertEqual(rehydrated.session(for: specDoc).presentationMode, .edit)
+        XCTAssertEqual(rehydrated.session(for: pdfDoc).viewport.page, 4)
+        XCTAssertEqual(UserDefaults.standard.string(forKey: studyPrefKey), specURL.standardizedFileURL.path)
+
+        // Live selection made during Phase 1 must survive Phase 2 completion without clobbering.
+        let liveUser = IPadWorkspaceFoundationState()
+        _ = liveUser.bindWorkspace(root: tempWorkspace, documents: shallowDocs, isFullScanComplete: false)
+        liveUser.activatePrimary(topDoc)
+        _ = liveUser.bindWorkspace(root: tempWorkspace, documents: fullDocs, isFullScanComplete: true)
+        XCTAssertEqual(liveUser.interaction.primaryDocumentID, topDoc.id)
+        XCTAssertEqual(liveUser.session(for: pdfDoc).viewport.page, 4)
+
+        // Deep links to subfolder short notes wait for full scan completion, then resolve or drop missing.
+        let coordinator = IPadWorkspaceCoordinator()
+        coordinator.openWorkspaceForUITest(tempWorkspace)
+        let shortRelPath = "\(LeafspanShortNoteParser.folderName)/2026-12-23.md"
+        XCTAssertEqual(
+            IPadDeepLinkOpenResolution.evaluate(relativePath: shortRelPath, in: coordinator),
+            .waitForFullScan
+        )
+
+        for _ in 0..<80 {
+            if coordinator.hasCompletedFullScan { break }
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        XCTAssertTrue(coordinator.hasCompletedFullScan)
+        if case .open(let matchedShort) = IPadDeepLinkOpenResolution.evaluate(
+            relativePath: shortRelPath,
+            in: coordinator
+        ) {
+            XCTAssertEqual(matchedShort.url.standardizedFileURL, shortURL.standardizedFileURL)
+        } else {
+            XCTFail("Expected subfolder deep link to resolve after full scan completion")
+        }
+        XCTAssertEqual(
+            IPadDeepLinkOpenResolution.evaluate(
+                relativePath: "\(LeafspanShortNoteParser.folderName)/does-not-exist.md",
+                in: coordinator
+            ),
+            .dropMissing
+        )
+    }
 }

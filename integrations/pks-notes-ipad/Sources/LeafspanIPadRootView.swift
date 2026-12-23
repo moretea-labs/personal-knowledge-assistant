@@ -254,22 +254,20 @@ struct LeafspanIPadRootView: View {
         .background(appearance.theme.canvas.ignoresSafeArea())
         .animation(.spring(response: 0.28, dampingFraction: 0.88), value: workspace.selectedDocument != nil)
         .animation(.spring(response: 0.28, dampingFraction: 0.88), value: workspace.root == nil)
-        .onChange(of: workspace.root) { _, newRoot in
-            if newRoot == nil {
-                foundation.bindWorkspace(root: nil, documents: [])
-                foundation.activatePrimary(nil)
-            } else {
-                foundation.bindWorkspace(root: newRoot, documents: workspace.documents)
-            }
+        .onChange(of: workspace.root) { _, _ in
+            syncFoundationWorkspaceBinding(clearPrimaryIfMissingRoot: true)
         }
-        .onChange(of: workspace.documents) { _, newDocs in
-            if let root = workspace.root {
-                foundation.bindWorkspace(root: root, documents: newDocs)
-            }
+        .onChange(of: workspace.documents) { _, _ in
+            syncFoundationWorkspaceBinding(clearPrimaryIfMissingRoot: false)
             if let pendingURL = pendingInitialDocumentURL,
                let matched = workspace.document(at: pendingURL) {
                 workspace.selectedDocument = matched
                 pendingInitialDocumentURL = nil
+            }
+        }
+        .onChange(of: workspace.hasCompletedFullScan) { _, completed in
+            if completed {
+                syncFoundationWorkspaceBinding(clearPrimaryIfMissingRoot: false)
             }
         }
         .onAppear {
@@ -506,6 +504,21 @@ struct LeafspanIPadRootView: View {
                 Text(deletingDocument?.name ?? "")
             }
         }
+    }
+
+    private func syncFoundationWorkspaceBinding(clearPrimaryIfMissingRoot: Bool) {
+        guard let root = workspace.root else {
+            if clearPrimaryIfMissingRoot {
+                foundation.bindWorkspace(root: nil, documents: [])
+                foundation.activatePrimary(nil)
+            }
+            return
+        }
+        foundation.bindWorkspace(
+            root: root,
+            documents: workspace.documents,
+            isFullScanComplete: workspace.hasCompletedFullScan
+        )
     }
 
     private var appearanceToolbarButton: some View {
@@ -754,84 +767,5 @@ private struct IPadNewHandwrittenSheet: View {
                 }
             }
         }
-    }
-}
-
-private struct IPadKeyboardShortcutBridge: ViewModifier {
-    @ObservedObject var platform: IPadPlatformServices
-    @ObservedObject var workspace: IPadWorkspaceCoordinator
-    @ObservedObject var foundation: IPadWorkspaceFoundationState
-    let onCreateHandwritten: () -> Void
-
-    func body(content: Content) -> some View {
-        content
-            .onChange(of: platform.isNewHandwrittenRequested) { _, requested in
-                guard requested else { return }
-                platform.isNewHandwrittenRequested = false
-                guard workspace.root != nil else {
-                    platform.requestWorkspacePicker()
-                    return
-                }
-                onCreateHandwritten()
-            }
-            .onChange(of: platform.closeActiveTabTrigger) { _, _ in
-                if let current = workspace.selectedDocument {
-                    withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
-                        if foundation.interaction.companionDocumentID == current.id {
-                            foundation.activateCompanion(nil)
-                        }
-                        workspace.closeTab(current)
-                    }
-                }
-            }
-            .onChange(of: platform.switchTabRequest) { _, req in
-                guard let req, workspace.openTabs.count >= 2,
-                      let current = workspace.selectedDocument,
-                      let idx = workspace.openTabs.firstIndex(where: { $0.id == current.id }) else { return }
-                let count = workspace.openTabs.count
-                let nextIdx = (idx + req.delta + count) % count
-                withAnimation(.spring(response: 0.22, dampingFraction: 0.86)) {
-                    workspace.selectedDocument = workspace.openTabs[nextIdx]
-                }
-            }
-    }
-}
-
-private struct IPadDeepLinkBridgeModifier: ViewModifier {
-    @ObservedObject var platform: IPadPlatformServices
-    @ObservedObject var workspace: IPadWorkspaceCoordinator
-
-    private func consumePendingDeepLinkIfReady() {
-        guard let action = platform.pendingDeepLinkAction, let root = workspace.root else { return }
-        switch action {
-        case .openDocument(let relativePath):
-            let target = root.appendingPathComponent(relativePath)
-            if let doc = workspace.document(at: target) {
-                workspace.selectedDocument = doc
-                platform.pendingDeepLinkAction = nil
-            } else if workspace.libraryRevision > 0 && !workspace.isLoadingWorkspace {
-                platform.pendingDeepLinkAction = nil
-            }
-        case .quickCapture, .voiceCapture, .shortNotes:
-            if workspace.selectedDocument != nil {
-                workspace.selectedDocument = nil
-            }
-        }
-    }
-
-    func body(content: Content) -> some View {
-        content
-            .task {
-                consumePendingDeepLinkIfReady()
-            }
-            .onChange(of: platform.pendingDeepLinkAction) { _, _ in
-                consumePendingDeepLinkIfReady()
-            }
-            .onChange(of: workspace.root) { _, _ in
-                consumePendingDeepLinkIfReady()
-            }
-            .onChange(of: workspace.libraryRevision) { _, _ in
-                consumePendingDeepLinkIfReady()
-            }
     }
 }
