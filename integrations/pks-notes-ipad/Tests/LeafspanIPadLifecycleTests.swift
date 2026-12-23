@@ -2298,4 +2298,64 @@ final class LeafspanIPadLifecycleTests: XCTestCase {
         XCTAssertNil(pending)
         XCTAssertNil(IPadDocumentSwitcherFollowUpPolicy.consumePending(&pending))
     }
+
+    func testHandwrittenPagesFollowUpPolicySeparatesCompactSheetAndRegularPopover() {
+        XCTAssertEqual(IPadHandwrittenPagesFollowUpPolicy.presentationKind(isCompact: true), .sheet)
+        XCTAssertEqual(IPadHandwrittenPagesFollowUpPolicy.presentationKind(isCompact: false), .popover)
+
+        let compactPlan = IPadHandwrittenPagesFollowUpPolicy.planDeletePage(at: 1, isCompact: true)
+        XCTAssertTrue(compactPlan.shouldDismissPages)
+        XCTAssertEqual(compactPlan.pendingConfirmation, .deletePage(index: 1))
+        XCTAssertFalse(compactPlan.shouldSchedulePopoverFollowUp)
+
+        let regularPlan = IPadHandwrittenPagesFollowUpPolicy.planDeletePage(at: 0, isCompact: false)
+        XCTAssertTrue(regularPlan.shouldDismissPages)
+        XCTAssertEqual(regularPlan.pendingConfirmation, .deletePage(index: 0))
+        XCTAssertTrue(regularPlan.shouldSchedulePopoverFollowUp)
+
+        var pending = compactPlan.pendingConfirmation
+        XCTAssertEqual(IPadHandwrittenPagesFollowUpPolicy.consumePending(&pending), .deletePage(index: 1))
+        XCTAssertNil(pending)
+        XCTAssertNil(IPadHandwrittenPagesFollowUpPolicy.consumePending(&pending))
+    }
+
+    @MainActor
+    func testHandwrittenPagesFollowUpControllerDefersCompactDeleteUntilDismissAndCancelsCleanly() async throws {
+        let controller = IPadHandwrittenPagesFollowUpController()
+        var dismissedPages = false
+        var presented: [IPadHandwrittenPageConfirmation] = []
+
+        controller.requestDeletePage(
+            at: 1,
+            isCompact: true,
+            dismissPages: { dismissedPages = true },
+            presentConfirmation: { presented.append($0) }
+        )
+
+        XCTAssertTrue(dismissedPages)
+        XCTAssertTrue(controller.hasPendingConfirmation)
+        XCTAssertTrue(presented.isEmpty, "Compact Delete Page dialog must wait until Pages sheet dismisses")
+
+        controller.handlePagesDismissed()
+        XCTAssertFalse(controller.hasPendingConfirmation)
+        XCTAssertEqual(presented, [.deletePage(index: 1)])
+
+        // Repeated dismiss callbacks must not re-present.
+        controller.handlePagesDismissed()
+        XCTAssertEqual(presented.count, 1)
+
+        // Regular popover schedules follow-up, and cancelPending prevents stale presentation.
+        controller.requestDeletePage(
+            at: 0,
+            isCompact: false,
+            dismissPages: {},
+            presentConfirmation: { presented.append($0) }
+        )
+        XCTAssertTrue(controller.hasPendingConfirmation)
+        controller.cancelPending()
+        XCTAssertFalse(controller.hasPendingConfirmation)
+
+        try await Task.sleep(for: .milliseconds(320))
+        XCTAssertEqual(presented.count, 1, "Cancelled Delete Page follow-up must not fire")
+    }
 }

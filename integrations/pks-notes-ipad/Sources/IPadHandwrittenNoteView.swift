@@ -82,8 +82,8 @@ struct IPadHandwrittenNoteView: View {
     @State private var statusMessage: String?
     @State private var isExporting = false
     @State private var showsPagesPopover = false
-    @State private var confirmsClearPage = false
-    @State private var pendingDeletePageIndex: Int?
+    @State private var activePageConfirmation: IPadHandwrittenPageConfirmation?
+    @StateObject private var pagesFollowUp = IPadHandwrittenPagesFollowUpController()
     @State private var selectedNodeID: String?
     @State private var connectingFromNodeID: String?
     @State private var pendingConnectorStyle: LeafspanCanvasConnectorStyle = .curved
@@ -400,6 +400,7 @@ struct IPadHandwrittenNoteView: View {
         .onChange(of: currentPageIndex) { _, newIndex in handleCurrentPageIndexChange(newIndex) }
         .onChange(of: initialPage) { _, newPage in syncExternalInitialPage(newPage) }
         .onDisappear {
+            pagesFollowUp.cancelPending()
             saveTask?.cancel()
             pageLoadTask?.cancel()
             ocrTask?.cancel()
@@ -407,6 +408,11 @@ struct IPadHandwrittenNoteView: View {
             programmaticInkResetTask?.cancel()
             programmaticInkResetTask = nil
             flushCurrentPageSync()
+        }
+        .onChange(of: showsPagesPopover) { _, isPresented in
+            if isPresented {
+                pagesFollowUp.cancelPending()
+            }
         }
         .onChange(of: scenePhase) { _, phase in
             if phase == .background || phase == .inactive {
@@ -417,36 +423,13 @@ struct IPadHandwrittenNoteView: View {
         .onChange(of: paperTemplate) { _, newValue in
             UserDefaults.standard.set(newValue.rawValue, forKey: paperPreferenceKey)
         }
-        .confirmationDialog(
-            String(localized: "Clear Page"),
-            isPresented: $confirmsClearPage,
-            titleVisibility: .visible
-        ) {
-            Button(String(localized: "Clear Page"), role: .destructive) {
-                clearCurrentPage()
-            }
-            Button(String(localized: "Cancel"), role: .cancel) {}
-        }
-        .confirmationDialog(
-            String(localized: "Delete Page?"),
-            isPresented: Binding(
-                get: { pendingDeletePageIndex != nil },
-                set: { if !$0 { pendingDeletePageIndex = nil } }
-            ),
-            titleVisibility: .visible
-        ) {
-            Button(String(localized: "Delete Page"), role: .destructive) {
-                if let idx = pendingDeletePageIndex {
-                    pendingDeletePageIndex = nil
-                    deletePage(at: idx)
-                }
-            }
-            Button(String(localized: "Cancel"), role: .cancel) {
-                pendingDeletePageIndex = nil
-            }
-        } message: {
-            Text(String(localized: "This removes all ink and shapes on this page."))
-        }
+        .modifier(
+            IPadHandwrittenPageConfirmationModifier(
+                activeConfirmation: $activePageConfirmation,
+                onClearPage: clearCurrentPage,
+                onDeletePage: deletePage(at:)
+            )
+        )
         .sheet(item: $editingNode) { node in
             NavigationStack {
                 VStack(alignment: .leading, spacing: 12) {
@@ -959,7 +942,31 @@ struct IPadHandwrittenNoteView: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityIdentifier("leafspan.handwritten.pages")
-                    .popover(isPresented: $showsPagesPopover) {
+                    .popover(
+                        isPresented: Binding(
+                            get: {
+                                IPadHandwrittenPagesFollowUpPolicy.presentationKind(
+                                    isCompact: horizontalSizeClass == .compact
+                                ) == .popover && showsPagesPopover
+                            },
+                            set: { showsPagesPopover = $0 }
+                        )
+                    ) {
+                        pagesPopover
+                    }
+                    .sheet(
+                        isPresented: Binding(
+                            get: {
+                                IPadHandwrittenPagesFollowUpPolicy.presentationKind(
+                                    isCompact: horizontalSizeClass == .compact
+                                ) == .sheet && showsPagesPopover
+                            },
+                            set: { showsPagesPopover = $0 }
+                        ),
+                        onDismiss: {
+                            pagesFollowUp.handlePagesDismissed()
+                        }
+                    ) {
                         pagesPopover
                     }
 
@@ -1125,10 +1132,11 @@ struct IPadHandwrittenNoteView: View {
                     if !isReadOnly {
                         Divider()
                         Button(role: .destructive) {
-                            confirmsClearPage = true
+                            activePageConfirmation = .clearPage
                         } label: {
                             Label(String(localized: "Clear Page"), systemImage: "eraser.line.dashed")
                         }
+                        .accessibilityIdentifier("leafspan.handwritten.clearPage")
                     }
                 } label: {
                     Image(systemName: "square.and.arrow.up")
@@ -1138,6 +1146,7 @@ struct IPadHandwrittenNoteView: View {
                 }
                 .disabled(isExporting)
                 .accessibilityLabel(String(localized: "Share"))
+                .accessibilityIdentifier("leafspan.handwritten.share")
             }
             .padding(.horizontal, 8)
             .padding(.vertical, 4)
@@ -1770,6 +1779,7 @@ struct IPadHandwrittenNoteView: View {
             secondaryInkColor: appearance.theme.secondaryInk,
             onSelectRead: {
                 onActivate?()
+                pagesFollowUp.cancelPending()
                 withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
                     isReadOnly = true
                     isShapeSelectMode = false
@@ -1777,8 +1787,7 @@ struct IPadHandwrittenNoteView: View {
                     connectingFromNodeID = nil
                     editingNode = nil
                     editingConnector = nil
-                    confirmsClearPage = false
-                    pendingDeletePageIndex = nil
+                    activePageConfirmation = nil
                 }
             },
             onSelectEdit: {
@@ -2399,119 +2408,50 @@ struct IPadHandwrittenNoteView: View {
     }
 
     private var pagesPopover: some View {
-        NavigationStack {
-            ScrollView {
-                LazyVGrid(
-                    columns: [
-                        GridItem(.flexible(), spacing: 12),
-                        GridItem(.flexible(), spacing: 12),
-                    ],
-                    spacing: 14
-                ) {
-                    ForEach(0..<activePageCount, id: \.self) { index in
-                        if let desc = descriptor, desc.pages.indices.contains(index) {
-                            let page = desc.pages[index]
-                            let isCurrent = index == currentPageIndex
-                            VStack(spacing: 6) {
-                                Button {
-                                    currentPageIndex = index
-                                    showsPagesPopover = false
-                                } label: {
-                                    IPadHandwrittenPageThumb(
-                                        documentPath: url.standardizedFileURL.path,
-                                        store: store,
-                                        page: page,
-                                        layer: desc.layers.first { $0.pageID == page.id },
-                                        livePayload: isCurrent ? inkState.drawingPayload : nil,
-                                        nodes: desc.nodes.filter { $0.pageID == page.id },
-                                        connectors: desc.connectors.filter { $0.pageID == page.id },
-                                        isCurrent: isCurrent
-                                    )
-                                }
-                                .buttonStyle(.plain)
-
-                                HStack(spacing: 4) {
-                                    Text("\(index + 1)")
-                                        .font(.caption.weight(isCurrent ? .bold : .medium).monospacedDigit())
-                                        .foregroundStyle(isCurrent ? appearance.theme.accent : appearance.theme.secondaryInk)
-                                    Spacer()
-                                    if !isReadOnly {
-                                    if index > 0 {
-                                        Button {
-                                            movePage(from: index, to: index - 1)
-                                        } label: {
-                                            Image(systemName: "arrow.left")
-                                                .font(.system(size: 10.5, weight: .semibold))
-                                                .foregroundStyle(appearance.theme.secondaryInk)
-                                                .frame(width: 24, height: 24)
-                                        }
-                                        .buttonStyle(.plain)
-                                        .accessibilityLabel(String(localized: "Move Page Earlier"))
-                                    }
-                                    if index + 1 < activePageCount {
-                                        Button {
-                                            movePage(from: index, to: index + 1)
-                                        } label: {
-                                            Image(systemName: "arrow.right")
-                                                .font(.system(size: 10.5, weight: .semibold))
-                                                .foregroundStyle(appearance.theme.secondaryInk)
-                                                .frame(width: 24, height: 24)
-                                        }
-                                        .buttonStyle(.plain)
-                                        .accessibilityLabel(String(localized: "Move Page Later"))
-                                    }
-                                    Button {
-                                        duplicatePage(at: index)
-                                    } label: {
-                                        Image(systemName: "doc.on.doc")
-                                            .font(.system(size: 10.5, weight: .medium))
-                                            .foregroundStyle(appearance.theme.secondaryInk)
-                                            .frame(width: 24, height: 24)
-                                    }
-                                    .buttonStyle(.plain)
-                                    .accessibilityLabel(String(localized: "Duplicate Page"))
-
-                                    if activePageCount > 1 {
-                                        Button(role: .destructive) {
-                                            pendingDeletePageIndex = index
-                                            showsPagesPopover = false
-                                        } label: {
-                                            Image(systemName: "trash")
-                                                .font(.system(size: 10.5, weight: .medium))
-                                                .foregroundStyle(.red.opacity(0.8))
-                                                .frame(width: 24, height: 24)
-                                        }
-                                        .buttonStyle(.plain)
-                                        .accessibilityLabel(String(localized: "Delete Page"))
-                                    }
-                                    }
-                                }
-                                .padding(.horizontal, 4)
-                            }
-                        }
-                    }
-                }
-                .padding(14)
+        IPadHandwrittenPagesSheet(
+            pages: descriptor?.pages ?? [],
+            currentPageIndex: currentPageIndex,
+            isReadOnly: isReadOnly,
+            onSelectPage: { index in
+                pagesFollowUp.cancelPending()
+                currentPageIndex = index
+                showsPagesPopover = false
+            },
+            onMovePage: { from, to in
+                movePage(from: from, to: to)
+            },
+            onDuplicatePage: { index in
+                duplicatePage(at: index)
+            },
+            onDeletePage: { index in
+                pagesFollowUp.requestDeletePage(
+                    at: index,
+                    isCompact: horizontalSizeClass == .compact,
+                    dismissPages: { showsPagesPopover = false },
+                    presentConfirmation: { activePageConfirmation = $0 }
+                )
+            },
+            onAddPage: {
+                pagesFollowUp.cancelPending()
+                addNewPage()
+                showsPagesPopover = false
+            },
+            onDone: {
+                pagesFollowUp.cancelPending()
+                showsPagesPopover = false
             }
-            .background(appearance.theme.canvas)
-            .navigationTitle(String(localized: "Pages"))
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                if !isReadOnly {
-                    ToolbarItem(placement: .topBarTrailing) {
-                        Button {
-                            addNewPage()
-                            showsPagesPopover = false
-                        } label: {
-                            Image(systemName: "plus")
-                        }
-                        .accessibilityLabel(String(localized: "Add Page"))
-                        .accessibilityIdentifier("leafspan.handwritten.pages.add")
-                    }
-                }
-            }
+        ) { page, _, isCurrent in
+            IPadHandwrittenPageThumb(
+                documentPath: url.standardizedFileURL.path,
+                store: store,
+                page: page,
+                layer: descriptor?.layers.first { $0.pageID == page.id },
+                livePayload: isCurrent ? inkState.drawingPayload : nil,
+                nodes: descriptor?.nodes.filter { $0.pageID == page.id } ?? [],
+                connectors: descriptor?.connectors.filter { $0.pageID == page.id } ?? [],
+                isCurrent: isCurrent
+            )
         }
-        .adaptivePopoverFrame(width: 360, height: 460)
     }
 
     private func movePage(from sourceIndex: Int, to destinationIndex: Int) {
@@ -2612,6 +2552,8 @@ struct IPadHandwrittenNoteView: View {
         // never points at a different page than the one shown. The load waits for the
         // queued copy above.
         loadedLayer = nil
+        pagesFollowUp.cancelPending()
+        showsPagesPopover = false
         showPage(at: result.insertIndex)
     }
 

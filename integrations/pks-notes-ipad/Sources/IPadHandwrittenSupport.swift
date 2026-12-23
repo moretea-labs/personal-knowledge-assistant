@@ -1,0 +1,290 @@
+import LeafspanShared
+import SwiftUI
+
+enum IPadHandwrittenPagesPresentationKind: Equatable {
+    case sheet
+    case popover
+}
+
+enum IPadHandwrittenPageConfirmation: Equatable, Identifiable {
+    case clearPage
+    case deletePage(index: Int)
+
+    var id: String {
+        switch self {
+        case .clearPage:
+            return "clearPage"
+        case .deletePage(let index):
+            return "deletePage-\(index)"
+        }
+    }
+}
+
+enum IPadHandwrittenPagesFollowUpPolicy {
+    struct DeletePagePlan: Equatable {
+        let shouldDismissPages: Bool
+        let pendingConfirmation: IPadHandwrittenPageConfirmation?
+        let shouldSchedulePopoverFollowUp: Bool
+    }
+
+    static func presentationKind(isCompact: Bool) -> IPadHandwrittenPagesPresentationKind {
+        isCompact ? .sheet : .popover
+    }
+
+    static func planDeletePage(
+        at index: Int,
+        isCompact: Bool
+    ) -> DeletePagePlan {
+        DeletePagePlan(
+            shouldDismissPages: true,
+            pendingConfirmation: .deletePage(index: index),
+            shouldSchedulePopoverFollowUp: !isCompact
+        )
+    }
+
+    static func consumePending(
+        _ pending: inout IPadHandwrittenPageConfirmation?
+    ) -> IPadHandwrittenPageConfirmation? {
+        defer { pending = nil }
+        return pending
+    }
+}
+
+@MainActor
+final class IPadHandwrittenPagesFollowUpController: ObservableObject {
+    private var pendingConfirmation: IPadHandwrittenPageConfirmation?
+    private var pendingPresenter: ((IPadHandwrittenPageConfirmation) -> Void)?
+    private var popoverFollowUpTask: Task<Void, Never>?
+
+    var hasPendingConfirmation: Bool {
+        pendingConfirmation != nil
+    }
+
+    func requestDeletePage(
+        at index: Int,
+        isCompact: Bool,
+        dismissPages: () -> Void,
+        presentConfirmation: @escaping (IPadHandwrittenPageConfirmation) -> Void
+    ) {
+        cancelPending()
+        let plan = IPadHandwrittenPagesFollowUpPolicy.planDeletePage(at: index, isCompact: isCompact)
+        pendingConfirmation = plan.pendingConfirmation
+        pendingPresenter = presentConfirmation
+        if plan.shouldDismissPages {
+            dismissPages()
+        }
+        if plan.shouldSchedulePopoverFollowUp {
+            popoverFollowUpTask = Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .milliseconds(250))
+                guard !Task.isCancelled else { return }
+                self?.flushPending()
+            }
+        }
+    }
+
+    func handlePagesDismissed() {
+        flushPending()
+    }
+
+    func cancelPending() {
+        popoverFollowUpTask?.cancel()
+        popoverFollowUpTask = nil
+        pendingConfirmation = nil
+        pendingPresenter = nil
+    }
+
+    private func flushPending() {
+        popoverFollowUpTask?.cancel()
+        popoverFollowUpTask = nil
+        guard let pending = IPadHandwrittenPagesFollowUpPolicy.consumePending(&pendingConfirmation) else {
+            pendingPresenter = nil
+            return
+        }
+        let presenter = pendingPresenter
+        pendingPresenter = nil
+        presenter?(pending)
+    }
+}
+
+struct IPadHandwrittenPageConfirmationModifier: ViewModifier {
+    @Binding var activeConfirmation: IPadHandwrittenPageConfirmation?
+    let onClearPage: () -> Void
+    let onDeletePage: (Int) -> Void
+
+    private var dialogTitle: String {
+        switch activeConfirmation {
+        case .clearPage:
+            return String(localized: "Clear Page")
+        case .deletePage:
+            return String(localized: "Delete Page?")
+        case nil:
+            return ""
+        }
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .confirmationDialog(
+                dialogTitle,
+                isPresented: Binding(
+                    get: { activeConfirmation != nil },
+                    set: { if !$0 { activeConfirmation = nil } }
+                ),
+                titleVisibility: .visible,
+                presenting: activeConfirmation
+            ) { confirmation in
+                switch confirmation {
+                case .clearPage:
+                    Button(String(localized: "Clear Page"), role: .destructive) {
+                        activeConfirmation = nil
+                        onClearPage()
+                    }
+                    .accessibilityIdentifier("leafspan.handwritten.clearPage.confirm")
+                    Button(String(localized: "Cancel"), role: .cancel) {
+                        activeConfirmation = nil
+                    }
+                    .accessibilityIdentifier("leafspan.handwritten.clearPage.cancel")
+                case .deletePage(let index):
+                    Button(String(localized: "Delete Page"), role: .destructive) {
+                        activeConfirmation = nil
+                        onDeletePage(index)
+                    }
+                    .accessibilityIdentifier("leafspan.handwritten.deletePage.confirm")
+                    Button(String(localized: "Cancel"), role: .cancel) {
+                        activeConfirmation = nil
+                    }
+                    .accessibilityIdentifier("leafspan.handwritten.deletePage.cancel")
+                }
+            } message: { confirmation in
+                if case .deletePage = confirmation {
+                    Text(String(localized: "This removes all ink and shapes on this page."))
+                }
+            }
+    }
+}
+
+struct IPadHandwrittenPagesSheet<Thumb: View>: View {
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @EnvironmentObject private var appearance: IPadAppearanceStore
+
+    let pages: [LeafspanInkPageDescriptor]
+    let currentPageIndex: Int
+    let isReadOnly: Bool
+    let onSelectPage: (Int) -> Void
+    let onMovePage: (Int, Int) -> Void
+    let onDuplicatePage: (Int) -> Void
+    let onDeletePage: (Int) -> Void
+    let onAddPage: () -> Void
+    let onDone: () -> Void
+    @ViewBuilder let pageThumb: (_ page: LeafspanInkPageDescriptor, _ index: Int, _ isCurrent: Bool) -> Thumb
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                LazyVGrid(
+                    columns: [
+                        GridItem(.flexible(), spacing: 12),
+                        GridItem(.flexible(), spacing: 12),
+                    ],
+                    spacing: 14
+                ) {
+                    ForEach(Array(pages.enumerated()), id: \.element.id) { index, page in
+                        let isCurrent = index == currentPageIndex
+                        VStack(spacing: 6) {
+                            Button {
+                                onSelectPage(index)
+                            } label: {
+                                pageThumb(page, index, isCurrent)
+                            }
+                            .buttonStyle(.plain)
+
+                            HStack(spacing: 4) {
+                                Text("\(index + 1)")
+                                    .font(.caption.weight(isCurrent ? .bold : .medium).monospacedDigit())
+                                    .foregroundStyle(isCurrent ? appearance.theme.accent : appearance.theme.secondaryInk)
+                                Spacer()
+                                if !isReadOnly {
+                                    if index > 0 {
+                                        Button {
+                                            onMovePage(index, index - 1)
+                                        } label: {
+                                            Image(systemName: "arrow.left")
+                                                .font(.system(size: 10.5, weight: .semibold))
+                                                .foregroundStyle(appearance.theme.secondaryInk)
+                                                .frame(width: 24, height: 24)
+                                        }
+                                        .buttonStyle(.plain)
+                                        .accessibilityLabel(String(localized: "Move Page Earlier"))
+                                    }
+                                    if index + 1 < pages.count {
+                                        Button {
+                                            onMovePage(index, index + 1)
+                                        } label: {
+                                            Image(systemName: "arrow.right")
+                                                .font(.system(size: 10.5, weight: .semibold))
+                                                .foregroundStyle(appearance.theme.secondaryInk)
+                                                .frame(width: 24, height: 24)
+                                        }
+                                        .buttonStyle(.plain)
+                                        .accessibilityLabel(String(localized: "Move Page Later"))
+                                    }
+                                    Button {
+                                        onDuplicatePage(index)
+                                    } label: {
+                                        Image(systemName: "doc.on.doc")
+                                            .font(.system(size: 10.5, weight: .medium))
+                                            .foregroundStyle(appearance.theme.secondaryInk)
+                                            .frame(width: 24, height: 24)
+                                    }
+                                    .buttonStyle(.plain)
+                                    .accessibilityLabel(String(localized: "Duplicate Page"))
+
+                                    if pages.count > 1 {
+                                        Button(role: .destructive) {
+                                            onDeletePage(index)
+                                        } label: {
+                                            Image(systemName: "trash")
+                                                .font(.system(size: 10.5, weight: .medium))
+                                                .foregroundStyle(.red.opacity(0.8))
+                                                .frame(width: 24, height: 24)
+                                        }
+                                        .buttonStyle(.plain)
+                                        .accessibilityLabel(String(localized: "Delete Page"))
+                                        .accessibilityIdentifier("leafspan.handwritten.pages.delete.\(index)")
+                                    }
+                                }
+                            }
+                            .padding(.horizontal, 4)
+                        }
+                    }
+                }
+                .padding(14)
+            }
+            .background(appearance.theme.canvas)
+            .navigationTitle(String(localized: "Pages"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                if horizontalSizeClass == .compact {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button(String(localized: "Done")) {
+                            onDone()
+                        }
+                        .accessibilityIdentifier("leafspan.handwritten.pages.done")
+                    }
+                }
+                if !isReadOnly {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button {
+                            onAddPage()
+                        } label: {
+                            Image(systemName: "plus")
+                        }
+                        .accessibilityLabel(String(localized: "Add Page"))
+                        .accessibilityIdentifier("leafspan.handwritten.pages.add")
+                    }
+                }
+            }
+        }
+        .adaptivePopoverFrame(width: 360, height: 460)
+    }
+}

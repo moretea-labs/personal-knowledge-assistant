@@ -1497,4 +1497,108 @@ final class LeafspanIPadUITests: XCTestCase {
         backButton.tap()
         XCTAssertTrue(libraryItem(app, filename: "Sample Paper.pdf").waitForExistence(timeout: 8))
     }
+
+    @MainActor
+    func testHandwrittenClearPageAndDeletePageConfirmationJourneys() throws {
+        let app = launchApp()
+        let handCard = libraryItem(app, filename: "Architecture Sketch.leafnote")
+        XCTAssertTrue(handCard.waitForExistence(timeout: 10))
+        handCard.tap()
+
+        let shapesMenu = app.buttons["leafspan.handwritten.shapes"]
+        let shareButton = app.buttons["leafspan.handwritten.share"]
+        let undoButton = app.buttons["leafspan.handwritten.undo"]
+        let addPageButton = app.buttons["leafspan.handwritten.addPage"]
+        let pagesButton = app.buttons["leafspan.handwritten.pages"]
+        XCTAssertTrue(shapesMenu.waitForExistence(timeout: 8))
+        XCTAssertTrue(shareButton.waitForExistence(timeout: 4))
+        XCTAssertTrue(pagesButton.waitForExistence(timeout: 4))
+
+        // Add a shape so the page has diagram content, then clear the Undo stack via page switch or verify Clear Page pushes pageClear undo.
+        shapesMenu.tap()
+        let decisionItem = app.buttons.matching(
+            NSPredicate(format: "label CONTAINS[cd] %@ OR label CONTAINS[cd] %@", "Decision", "判断")
+        ).firstMatch
+        XCTAssertTrue(decisionItem.waitForExistence(timeout: 5))
+        decisionItem.tap()
+        XCTAssertTrue(undoButton.isEnabled, "Adding shape should enable Undo")
+        // Undo and redo once to make sure diagram state is active, or undo so stack is empty?
+        // Actually undo the shape, then add page & switch or keep shape and check undo after clear!
+        // Even better: undo -> confirm undo is disabled -> redo -> clear? No: if we clear with a shape on page,
+        // Clear Page pushes a pageClear snapshot and leaves undo enabled; undoing Clear Page restores the shape
+        // while keeping diagramUndoStack intact (undo remains enabled for the original shape add too).
+        // So verify Undo -> Undo disables? Let's verify Clear Page dialog -> confirm -> Undo restores shape!
+
+        // 1. Share -> Clear Page must present the Clear Page confirmation dialog (not shadowed by Delete Page?).
+        shareButton.tap()
+        let clearPageMenuItem = app.buttons.matching(
+            NSPredicate(format: "identifier == %@ OR label CONTAINS[cd] %@ OR label CONTAINS[cd] %@", "leafspan.handwritten.clearPage", "Clear Page", "清空当前页")
+        ).firstMatch
+        XCTAssertTrue(clearPageMenuItem.waitForExistence(timeout: 5))
+        clearPageMenuItem.tap()
+
+        let clearConfirm = app.buttons.matching(
+            NSPredicate(format: "identifier == %@ OR label == %@ OR label == %@", "leafspan.handwritten.clearPage.confirm", "Clear Page", "清空当前页")
+        ).firstMatch
+        XCTAssertTrue(clearConfirm.waitForExistence(timeout: 5), "Clear Page confirmation dialog must present")
+
+        if let shotDir = ProcessInfo.processInfo.environment["LEAFSPAN_UI_SHOT_DIR"], !shotDir.isEmpty {
+            let dirURL = URL(fileURLWithPath: shotDir, isDirectory: true)
+            try FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
+            try XCUIScreen.main.screenshot().pngRepresentation
+                .write(to: dirURL.appendingPathComponent("handwritten_clear_page_dialog.png"), options: .atomic)
+        }
+
+        clearConfirm.tap()
+        XCTAssertTrue(undoButton.waitForExistence(timeout: 4))
+        XCTAssertTrue(undoButton.isEnabled, "Clearing page with shape should keep Undo enabled via pageClear snapshot")
+        undoButton.tap()
+        // Wait for undo of clearPage to restore the shape so Share -> Copy as Mermaid reappears.
+        shareButton.tap()
+        let copyMermaidItem = app.buttons.matching(
+            NSPredicate(format: "label CONTAINS[cd] %@ OR label CONTAINS[cd] %@", "Mermaid", "Mermaid")
+        ).firstMatch
+        XCTAssertTrue(copyMermaidItem.waitForExistence(timeout: 4), "Undoing Clear Page should restore the page's diagram node")
+        // Dismiss Share menu by tapping canvas center.
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+
+        // 2. Add a second page, open Pages, verify compact Done button, and delete page cleanly.
+        XCTAssertTrue(addPageButton.waitForExistence(timeout: 4))
+        addPageButton.tap()
+
+        pagesButton.tap()
+        let pagesDone = app.buttons["leafspan.handwritten.pages.done"]
+        XCTAssertTrue(pagesDone.waitForExistence(timeout: 5), "Compact Pages sheet should expose a Done button")
+        let deletePage0 = app.buttons["leafspan.handwritten.pages.delete.0"]
+        XCTAssertTrue(deletePage0.waitForExistence(timeout: 6), "Pages sheet/popover should list delete action when multiple pages exist")
+
+        if let shotDir = ProcessInfo.processInfo.environment["LEAFSPAN_UI_SHOT_DIR"], !shotDir.isEmpty {
+            let dirURL = URL(fileURLWithPath: shotDir, isDirectory: true)
+            try FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
+            try XCUIScreen.main.screenshot().pngRepresentation
+                .write(to: dirURL.appendingPathComponent("handwritten_pages_sheet.png"), options: .atomic)
+        }
+
+        deletePage0.tap()
+
+        let deleteConfirm = app.buttons.matching(
+            NSPredicate(format: "identifier == %@ OR label == %@ OR label == %@", "leafspan.handwritten.deletePage.confirm", "Delete Page", "删除此页")
+        ).firstMatch
+        XCTAssertTrue(deleteConfirm.waitForExistence(timeout: 6), "Delete Page? confirmation dialog must present cleanly after Pages dismisses")
+
+        if let shotDir = ProcessInfo.processInfo.environment["LEAFSPAN_UI_SHOT_DIR"], !shotDir.isEmpty {
+            let dirURL = URL(fileURLWithPath: shotDir, isDirectory: true)
+            try FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
+            try XCUIScreen.main.screenshot().pngRepresentation
+                .write(to: dirURL.appendingPathComponent("handwritten_delete_page_dialog.png"), options: .atomic)
+        }
+
+        deleteConfirm.tap()
+        XCTAssertTrue(app.staticTexts["1 / 1"].waitForExistence(timeout: 6), "Deleting one page from a 2-page note should leave 1 / 1")
+
+        let backButton = app.buttons["leafspan.host.backToLibrary"]
+        XCTAssertTrue(backButton.waitForExistence(timeout: 5))
+        backButton.tap()
+        XCTAssertTrue(libraryItem(app, filename: "Architecture Sketch.leafnote").waitForExistence(timeout: 8))
+    }
 }
