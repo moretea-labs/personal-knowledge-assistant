@@ -150,6 +150,33 @@ enum IPadShortNoteService {
         }.value
     }
 
+    @MainActor
+    static func togglePinSerialized(at url: URL) async throws -> Bool {
+        try await IPadMarkdownSaveCoordinator.shared.performSerializedMutation(at: url) { targetURL in
+            try togglePin(at: targetURL)
+        }
+    }
+
+    @MainActor
+    static func mergeToLongNoteSerialized(
+        urls: [URL],
+        title: String,
+        workspaceRoot: URL,
+        removeOriginals: Bool = false
+    ) async throws -> URL {
+        for url in urls {
+            await IPadMarkdownSaveCoordinator.shared.waitForPendingSaves(at: url)
+        }
+        return try await Task.detached(priority: .userInitiated) {
+            try LeafspanShortNoteStore.mergeToLongNote(
+                urls: urls,
+                title: title,
+                workspaceRoot: workspaceRoot,
+                removeOriginals: removeOriginals
+            )
+        }.value
+    }
+
     static func togglePin(at url: URL) throws -> Bool {
         let target = url.standardizedFileURL
         if isSymbolicLink(at: target) {

@@ -649,4 +649,74 @@ final class LeafspanIPadShortNotesTests: XCTestCase {
         XCTAssertFalse(bridge.canUndo)
         XCTAssertFalse(bridge.canRedo)
     }
+
+    func testTogglePinSerializedWaitsForPendingMarkdownSaveAndInvalidatesMemoryCache() async throws {
+        IPadMarkdownMemoryCache.shared.evictAll()
+        let noteURL = try IPadShortNoteService.createShortNote(
+            body: "Initial body",
+            title: nil,
+            tags: ["idea"],
+            isPinned: false,
+            source: "quick-capture",
+            workspaceRoot: tempWorkspace
+        )
+
+        var state = try IPadCoordinatedFileReader.loadMarkdown(from: noteURL)
+        let editedDraft = state.draft.replacingOccurrences(of: "Initial body", with: "Edited body before pin")
+        state.updateDraft(editedDraft)
+
+        // Enqueue an async Markdown save and immediately invoke serialized pin.
+        IPadMarkdownSaveCoordinator.shared.enqueueSave(state, for: noteURL)
+        XCTAssertNotNil(IPadMarkdownMemoryCache.shared.cachedFast(for: noteURL))
+
+        let pinned = try await IPadShortNoteService.togglePinSerialized(at: noteURL)
+        XCTAssertTrue(pinned)
+        // Serialized mutation must invalidate the stale unpinned cache entry.
+        XCTAssertNil(IPadMarkdownMemoryCache.shared.cachedFast(for: noteURL))
+
+        let diskText = try String(contentsOf: noteURL, encoding: .utf8)
+        XCTAssertTrue(diskText.contains("Edited body before pin"))
+        XCTAssertTrue(diskText.contains("pinned: true"))
+
+        let unpinned = try await IPadShortNoteService.togglePinSerialized(at: noteURL)
+        XCTAssertFalse(unpinned)
+        let diskAfterUnpin = try String(contentsOf: noteURL, encoding: .utf8)
+        XCTAssertTrue(diskAfterUnpin.contains("Edited body before pin"))
+        XCTAssertFalse(diskAfterUnpin.contains("pinned: true"))
+    }
+
+    func testMergeToLongNoteSerializedWaitsForPendingMarkdownSaves() async throws {
+        IPadMarkdownMemoryCache.shared.evictAll()
+        let firstURL = try IPadShortNoteService.createShortNote(
+            body: "First original",
+            title: nil,
+            tags: ["study"],
+            isPinned: false,
+            source: "quick-capture",
+            workspaceRoot: tempWorkspace
+        )
+        let secondURL = try IPadShortNoteService.createShortNote(
+            body: "Second original",
+            title: nil,
+            tags: ["study"],
+            isPinned: false,
+            source: "quick-capture",
+            workspaceRoot: tempWorkspace
+        )
+
+        var state1 = try IPadCoordinatedFileReader.loadMarkdown(from: firstURL)
+        state1.updateDraft(state1.draft.replacingOccurrences(of: "First original", with: "First pending edit"))
+        IPadMarkdownSaveCoordinator.shared.enqueueSave(state1, for: firstURL)
+
+        let mergedURL = try await IPadShortNoteService.mergeToLongNoteSerialized(
+            urls: [firstURL, secondURL],
+            title: "Merged Study Notes",
+            workspaceRoot: tempWorkspace,
+            removeOriginals: false
+        )
+
+        let mergedText = try String(contentsOf: mergedURL, encoding: .utf8)
+        XCTAssertTrue(mergedText.contains("First pending edit"))
+        XCTAssertTrue(mergedText.contains("Second original"))
+    }
 }

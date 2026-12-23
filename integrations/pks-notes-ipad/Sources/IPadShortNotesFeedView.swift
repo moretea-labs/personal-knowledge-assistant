@@ -58,6 +58,15 @@ struct IPadShortNotesFeedView: View {
                 showsLegacyMigrationBanner = hasLegacy
             }
         }
+        .onChange(of: workspace.shortNotes) { _, notes in
+            guard isSelectingForMerge else { return }
+            let validURLs = Set(notes.compactMap { documentForNote($0)?.url.standardizedFileURL })
+            mergeSelection.formIntersection(validURLs)
+            if validURLs.count < 2 {
+                isSelectingForMerge = false
+                mergeSelection.removeAll()
+            }
+        }
     }
 
     private var legacyMigrationBanner: some View {
@@ -256,9 +265,7 @@ struct IPadShortNotesFeedView: View {
             let url = doc.url
             Task {
                 do {
-                    let pinned = try await Task.detached(priority: .userInitiated) {
-                        try IPadShortNoteService.togglePin(at: url)
-                    }.value
+                    let pinned = try await IPadShortNoteService.togglePinSerialized(at: url)
                     workspace.refreshShortNotes()
                     onShowToast(pinned ? String(localized: "Pinned to Widget") : String(localized: "Unpinned"))
                 } catch {
@@ -324,14 +331,12 @@ struct IPadShortNotesFeedView: View {
         let title = String(localized: "Short Notes Synthesis")
         Task {
             do {
-                let mergedURL = try await Task.detached(priority: .userInitiated) {
-                    try LeafspanShortNoteStore.mergeToLongNote(
-                        urls: orderedURLs,
-                        title: title,
-                        workspaceRoot: root,
-                        removeOriginals: false
-                    )
-                }.value
+                let mergedURL = try await IPadShortNoteService.mergeToLongNoteSerialized(
+                    urls: orderedURLs,
+                    title: title,
+                    workspaceRoot: root,
+                    removeOriginals: false
+                )
                 let mergedDoc = LeafspanDocument(url: mergedURL, kind: .markdown, modifiedAt: Date())
                 isSelectingForMerge = false
                 mergeSelection.removeAll()
