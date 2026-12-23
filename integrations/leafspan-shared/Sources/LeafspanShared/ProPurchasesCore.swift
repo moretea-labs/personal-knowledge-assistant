@@ -311,6 +311,78 @@ public enum LeafspanProPurchaseStatusMessage: String, CaseIterable, Equatable, S
 
 @MainActor
 public final class LeafspanProPurchases: ObservableObject {
+    enum PurchaseOutcome: Sendable {
+        case verified(@Sendable () async -> Void)
+        case unverified
+        case pending
+        case userCancelled
+        case unknown
+    }
+
+    struct StoreBackend: Sendable {
+        let observeUpdates: @MainActor @Sendable (
+            _ onVerified: @escaping @MainActor @Sendable () async -> Void,
+            _ onUnverified: @escaping @MainActor @Sendable () -> Void
+        ) -> Task<Void, Never>
+        let fetchProduct: @MainActor @Sendable () async throws -> Product?
+        let checkEntitlement: @MainActor @Sendable () async -> Bool
+        let purchaseProduct: @MainActor @Sendable (Product) async throws -> PurchaseOutcome
+        let syncAppStore: @MainActor @Sendable () async throws -> Void
+
+        static let live = StoreBackend(
+            observeUpdates: { onVerified, onUnverified in
+                Task {
+                    for await result in Transaction.updates {
+                        guard !Task.isCancelled else { return }
+                        if case .verified(let transaction) = result {
+                            await onVerified()
+                            await transaction.finish()
+                        } else {
+                            onUnverified()
+                        }
+                    }
+                }
+            },
+            fetchProduct: {
+                try await Product.products(for: [LeafspanProAccess.productID]).first {
+                    $0.id == LeafspanProAccess.productID && $0.type == .nonConsumable
+                }
+            },
+            checkEntitlement: {
+                var verified = false
+                for await result in Transaction.currentEntitlements {
+                    guard case .verified(let transaction) = result,
+                          LeafspanProPurchases.isActiveProTransaction(transaction) else { continue }
+                    verified = true
+                }
+                if !verified,
+                   let latest = await Transaction.latest(for: LeafspanProAccess.productID),
+                   case .verified(let transaction) = latest,
+                   LeafspanProPurchases.isActiveProTransaction(transaction) {
+                    verified = true
+                }
+                return verified
+            },
+            purchaseProduct: { product in
+                switch try await product.purchase() {
+                case .success(.verified(let transaction)):
+                    return .verified { await transaction.finish() }
+                case .success(.unverified):
+                    return .unverified
+                case .pending:
+                    return .pending
+                case .userCancelled:
+                    return .userCancelled
+                @unknown default:
+                    return .unknown
+                }
+            },
+            syncAppStore: {
+                try await AppStore.sync()
+            }
+        )
+    }
+
     @Published public private(set) var product: Product?
     @Published public private(set) var unlocked = false
     @Published public private(set) var busy = false
@@ -325,14 +397,22 @@ public final class LeafspanProPurchases: ObservableObject {
     }
 
     public let isLocalQA: Bool
+    private let backend: StoreBackend
     private var updates: Task<Void, Never>?
+    private var activeLoadProductTask: Task<Void, Never>?
 
-    public init(isLocalQA: Bool = false) {
+    public convenience init(isLocalQA: Bool = false) {
+        self.init(isLocalQA: isLocalQA, backend: .live)
+    }
+
+    init(isLocalQA: Bool = false, backend: StoreBackend) {
         self.isLocalQA = isLocalQA
+        self.backend = backend
     }
 
     deinit {
         updates?.cancel()
+        activeLoadProductTask?.cancel()
     }
 
     public func allows(_ feature: LeafspanProFeature) -> Bool {
@@ -344,48 +424,77 @@ public final class LeafspanProPurchases: ObservableObject {
     }
 
     public func start() async {
-        guard !isLocalQA, updates == nil else { return }
-        updates = Task { [weak self] in
-            for await result in Transaction.updates {
-                guard let self, !Task.isCancelled else { return }
-                if case .verified(let transaction) = result {
-                    await self.refreshEntitlement()
-                    await transaction.finish()
-                } else {
+        guard !isLocalQA else { return }
+        if updates == nil {
+            updates = backend.observeUpdates(
+                { [weak self] in
+                    await self?.refreshEntitlement()
+                },
+                { [weak self] in
+                    guard let self, !self.unlocked else { return }
                     self.statusMessage = .transactionUnverified
                 }
-            }
+            )
         }
         await refreshEntitlement()
-        await loadProduct()
+        if !unlocked && product == nil {
+            await loadProduct()
+        }
     }
 
     public func loadProduct() async {
         guard !isLocalQA else { return }
-        do {
-            product = try await Product.products(for: [LeafspanProAccess.productID]).first {
-                $0.id == LeafspanProAccess.productID && $0.type == .nonConsumable
-            }
-            statusMessage = product == nil ? .productUnavailable : nil
-        } catch {
-            statusMessage = .productLoadFailed
+        if let activeLoadProductTask {
+            await activeLoadProductTask.value
+            return
         }
+        let task = Task { @MainActor [weak self] in
+            guard let self else { return }
+            do {
+                let loaded = try await self.backend.fetchProduct()
+                self.product = loaded
+                if self.unlocked {
+                    if self.statusMessage == .productUnavailable || self.statusMessage == .productLoadFailed {
+                        self.statusMessage = nil
+                    }
+                } else {
+                    self.statusMessage = loaded == nil ? .productUnavailable : nil
+                }
+            } catch {
+                if !self.unlocked {
+                    self.statusMessage = .productLoadFailed
+                }
+            }
+        }
+        activeLoadProductTask = task
+        await task.value
+        activeLoadProductTask = nil
     }
 
     public func refreshEntitlement() async {
-        var verified = false
-        for await result in Transaction.currentEntitlements {
-            guard case .verified(let transaction) = result,
-                  Self.isActiveProTransaction(transaction) else { continue }
-            verified = true
-        }
-        if !verified,
-           let latest = await Transaction.latest(for: LeafspanProAccess.productID),
-           case .verified(let transaction) = latest,
-           Self.isActiveProTransaction(transaction) {
-            verified = true
-        }
+        let verified = await backend.checkEntitlement()
         unlocked = verified
+        if verified {
+            switch statusMessage {
+            case .productUnavailable, .productLoadFailed, .transactionUnverified,
+                 .verificationFailed, .purchasePending, .purchaseCancelled,
+                 .unexpectedPurchaseResult, .purchaseFailed, .noPurchaseFound,
+                 .restoreFailed:
+                statusMessage = nil
+            case .proUnlocked, .purchaseRestored, .purchaseProcessing, nil:
+                break
+            }
+        } else {
+            switch statusMessage {
+            case .proUnlocked, .purchaseRestored, .purchaseProcessing:
+                statusMessage = nil
+            case .productUnavailable, .productLoadFailed, .transactionUnverified,
+                 .verificationFailed, .purchasePending, .purchaseCancelled,
+                 .unexpectedPurchaseResult, .purchaseFailed, .noPurchaseFound,
+                 .restoreFailed, nil:
+                break
+            }
+        }
     }
 
     private static func isActiveProTransaction(_ transaction: StoreKit.Transaction) -> Bool {
@@ -409,18 +518,18 @@ public final class LeafspanProPurchases: ObservableObject {
         if product == nil { await loadProduct() }
         guard let product else { return }
         do {
-            switch try await product.purchase() {
-            case .success(.verified(let transaction)):
+            switch try await backend.purchaseProduct(product) {
+            case .verified(let finish):
                 await refreshEntitlement()
-                await transaction.finish()
+                await finish()
                 statusMessage = unlocked ? .proUnlocked : .purchaseProcessing
-            case .success(.unverified):
+            case .unverified:
                 statusMessage = .verificationFailed
             case .pending:
                 statusMessage = .purchasePending
             case .userCancelled:
                 statusMessage = .purchaseCancelled
-            @unknown default:
+            case .unknown:
                 statusMessage = .unexpectedPurchaseResult
             }
         } catch {
@@ -434,7 +543,7 @@ public final class LeafspanProPurchases: ObservableObject {
         defer { busy = false }
         statusMessage = nil
         do {
-            try await AppStore.sync()
+            try await backend.syncAppStore()
             await refreshEntitlement()
             statusMessage = unlocked ? .purchaseRestored : .noPurchaseFound
         } catch {

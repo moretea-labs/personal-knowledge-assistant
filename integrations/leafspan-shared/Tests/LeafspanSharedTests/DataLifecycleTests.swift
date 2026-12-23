@@ -204,6 +204,196 @@ final class DataLifecycleTests: XCTestCase {
         XCTAssertNil(purchases.localizedMessage(chinese: true))
     }
 
+    @MainActor
+    func testProPurchasesRetriesProductLoadOnSubsequentStartAndCoalescesConcurrentLoads() async {
+        enum MockError: Error { case offline }
+
+        final class Harness: @unchecked Sendable {
+            var observeCalls = 0
+            var entitlementCalls = 0
+            var fetchCalls = 0
+            var shouldThrowOnFetch = true
+            var suspendFetch = false
+            var entitlement = false
+        }
+
+        let harness = Harness()
+        let backend = LeafspanProPurchases.StoreBackend(
+            observeUpdates: { _, _ in
+                harness.observeCalls += 1
+                return Task {}
+            },
+            fetchProduct: {
+                harness.fetchCalls += 1
+                if harness.suspendFetch {
+                    try? await Task.sleep(for: .milliseconds(30))
+                }
+                if harness.shouldThrowOnFetch {
+                    throw MockError.offline
+                }
+                return nil
+            },
+            checkEntitlement: {
+                harness.entitlementCalls += 1
+                return harness.entitlement
+            },
+            purchaseProduct: { _ in .userCancelled },
+            syncAppStore: {}
+        )
+
+        let purchases = LeafspanProPurchases(isLocalQA: false, backend: backend)
+        await purchases.start()
+        XCTAssertEqual(harness.observeCalls, 1)
+        XCTAssertEqual(harness.entitlementCalls, 1)
+        XCTAssertEqual(harness.fetchCalls, 1)
+        XCTAssertFalse(purchases.unlocked)
+        XCTAssertEqual(purchases.statusMessage, .productLoadFailed)
+
+        // Subsequent start() (e.g. Paywall open later) must NOT duplicate observer,
+        // and must retry product fetch when still locked and product == nil.
+        harness.shouldThrowOnFetch = false
+        await purchases.start()
+        XCTAssertEqual(harness.observeCalls, 1)
+        XCTAssertEqual(harness.entitlementCalls, 2)
+        XCTAssertEqual(harness.fetchCalls, 2)
+        XCTAssertEqual(purchases.statusMessage, .productUnavailable)
+
+        // Concurrent loadProduct() calls coalesce onto one in-flight fetch.
+        harness.suspendFetch = true
+        async let firstLoad: Void = purchases.loadProduct()
+        async let secondLoad: Void = purchases.loadProduct()
+        _ = await (firstLoad, secondLoad)
+        XCTAssertEqual(harness.fetchCalls, 3)
+    }
+
+    @MainActor
+    func testProPurchasesSkipsProductLoadWhenUnlockedOfflineAndClearsStaleStatusTransitions() async {
+        enum MockError: Error { case offline }
+
+        final class Harness: @unchecked Sendable {
+            var fetchCalls = 0
+            var entitlement = true
+            var onVerified: (@MainActor @Sendable () async -> Void)?
+            var onUnverified: (@MainActor @Sendable () -> Void)?
+        }
+
+        let harness = Harness()
+        let backend = LeafspanProPurchases.StoreBackend(
+            observeUpdates: { onVerified, onUnverified in
+                harness.onVerified = onVerified
+                harness.onUnverified = onUnverified
+                return Task {}
+            },
+            fetchProduct: {
+                harness.fetchCalls += 1
+                throw MockError.offline
+            },
+            checkEntitlement: { harness.entitlement },
+            purchaseProduct: { _ in .userCancelled },
+            syncAppStore: {}
+        )
+
+        let purchases = LeafspanProPurchases(isLocalQA: false, backend: backend)
+        await purchases.start()
+        XCTAssertTrue(purchases.unlocked)
+        XCTAssertEqual(harness.fetchCalls, 0)
+        XCTAssertNil(purchases.statusMessage)
+
+        // Direct loadProduct() failure while unlocked must not surface an error banner.
+        await purchases.loadProduct()
+        XCTAssertEqual(harness.fetchCalls, 1)
+        XCTAssertNil(purchases.statusMessage)
+
+        // Unverified Transaction.updates while already unlocked must not clobber status.
+        harness.onUnverified?()
+        XCTAssertNil(purchases.statusMessage)
+
+        // Restore sets .purchaseRestored; subsequent verified refund clears stale unlock message.
+        await purchases.restore()
+        XCTAssertTrue(purchases.unlocked)
+        XCTAssertEqual(purchases.statusMessage, .purchaseRestored)
+
+        harness.entitlement = false
+        await harness.onVerified?()
+        XCTAssertFalse(purchases.unlocked)
+        XCTAssertNil(purchases.statusMessage)
+
+        // Unverified Transaction.updates while locked surfaces .transactionUnverified,
+        // and later verified unlock clears that stale error.
+        harness.onUnverified?()
+        XCTAssertEqual(purchases.statusMessage, .transactionUnverified)
+
+        harness.entitlement = true
+        await harness.onVerified?()
+        XCTAssertTrue(purchases.unlocked)
+        XCTAssertNil(purchases.statusMessage)
+    }
+
+    @MainActor
+    func testProPurchasesRestoreAndFailurePathsAndLocalQABypass() async {
+        enum MockError: Error { case network }
+
+        final class Harness: @unchecked Sendable {
+            var observeCalls = 0
+            var fetchCalls = 0
+            var syncCalls = 0
+            var shouldThrowOnSync = true
+            var shouldThrowOnFetch = true
+            var entitlement = false
+        }
+
+        let harness = Harness()
+        let backend = LeafspanProPurchases.StoreBackend(
+            observeUpdates: { _, _ in
+                harness.observeCalls += 1
+                return Task {}
+            },
+            fetchProduct: {
+                harness.fetchCalls += 1
+                if harness.shouldThrowOnFetch { throw MockError.network }
+                return nil
+            },
+            checkEntitlement: { harness.entitlement },
+            purchaseProduct: { _ in .userCancelled },
+            syncAppStore: {
+                harness.syncCalls += 1
+                if harness.shouldThrowOnSync { throw MockError.network }
+            }
+        )
+
+        let qa = LeafspanProPurchases(isLocalQA: true, backend: backend)
+        await qa.start()
+        await qa.loadProduct()
+        await qa.purchase()
+        await qa.restore()
+        XCTAssertEqual(harness.observeCalls, 0)
+        XCTAssertEqual(harness.fetchCalls, 0)
+        XCTAssertEqual(harness.syncCalls, 0)
+        XCTAssertTrue(qa.allows(.mindMap))
+
+        let purchases = LeafspanProPurchases(isLocalQA: false, backend: backend)
+        await purchases.purchase()
+        XCTAssertFalse(purchases.busy)
+        XCTAssertEqual(purchases.statusMessage, .productLoadFailed)
+
+        await purchases.restore()
+        XCTAssertFalse(purchases.busy)
+        XCTAssertFalse(purchases.unlocked)
+        XCTAssertEqual(purchases.statusMessage, .restoreFailed)
+
+        harness.shouldThrowOnSync = false
+        await purchases.restore()
+        XCTAssertFalse(purchases.busy)
+        XCTAssertFalse(purchases.unlocked)
+        XCTAssertEqual(purchases.statusMessage, .noPurchaseFound)
+
+        harness.entitlement = true
+        await purchases.restore()
+        XCTAssertFalse(purchases.busy)
+        XCTAssertTrue(purchases.unlocked)
+        XCTAssertEqual(purchases.statusMessage, .purchaseRestored)
+    }
+
     func testCostLRUEvictsByByteBudgetBeforeCountLimit() {
         let lru = LeafspanCostLRU<String, String>(maxCostBytes: 1000, maxCount: 100)
         lru.insert("payload-a", forKey: "a", costBytes: 400)
