@@ -1,4 +1,5 @@
 import Foundation
+import LeafspanShared
 import XCTest
 @testable import PKSNotes
 
@@ -391,6 +392,165 @@ final class WorkspaceLinkRelocationTests: XCTestCase {
         XCTAssertEqual(copied, copies.appendingPathComponent("Note.md"))
         XCTAssertEqual(try String(contentsOf: note, encoding: .utf8), "# New unsaved draft")
         XCTAssertEqual(try String(contentsOf: copied!, encoding: .utf8), "# New unsaved draft")
+    }
+
+    func testMovePreservesUTF16AndUTF8BOMEncodingsAndCRLFLineEndings() async throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let before = root.appendingPathComponent("Before", isDirectory: true)
+        let after = root.appendingPathComponent("After", isDirectory: true)
+        try fm.createDirectory(at: before, withIntermediateDirectories: true)
+        try fm.createDirectory(at: after, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+
+        let sibling = before.appendingPathComponent("Sibling.md")
+        try "# Sibling".write(to: sibling, atomically: true, encoding: .utf8)
+
+        let cases: [(name: String, encoding: LeafspanTextEncodingKind, ending: LeafspanLineEnding)] = [
+            ("LE.md", .utf16LittleEndian, .crlf),
+            ("BE.md", .utf16BigEndian, .crlf),
+            ("BOM.md", .utf8BOM, .crlf),
+        ]
+
+        for item in cases {
+            let source = before.appendingPathComponent(item.name)
+            let destination = after.appendingPathComponent(item.name)
+            let initialLF = "# Title\n[Sibling](Sibling.md#Top)\n[Self](\(item.name)#Intro)"
+            let initialData = LeafspanTextEncodingPolicy.encode(
+                initialLF,
+                preservingLineEnding: item.ending,
+                encoding: item.encoding
+            )
+            try initialData.write(to: source)
+
+            let preparedResult = try await WorkspaceLinkRelocation.prepare(from: source, to: destination, root: root)
+            let prepared = try XCTUnwrap(preparedResult)
+            XCTAssertEqual(prepared.encoding, item.encoding)
+            XCTAssertEqual(prepared.lineEnding, item.ending)
+            XCTAssertTrue(prepared.updated.contains("[Sibling](/Before/Sibling#Top)"))
+            XCTAssertTrue(prepared.updated.contains("[Self](/After/\(destination.deletingPathExtension().lastPathComponent)#Intro)"))
+
+            try fm.moveItem(at: source, to: destination)
+            XCTAssertTrue(WorkspaceLinkRelocation.apply(prepared, to: destination))
+
+            let diskData = try Data(contentsOf: destination)
+            let decoded = try LeafspanTextEncodingPolicy.decode(diskData).get()
+            XCTAssertEqual(decoded.encoding, item.encoding)
+            XCTAssertEqual(decoded.originalLineEnding, item.ending)
+            XCTAssertEqual(decoded.textNormalizedLF, prepared.updated)
+        }
+    }
+
+    @MainActor
+    func testRenameTargetRepairsIncomingLinksInUTF16AndBOMNotesWithCRLF() async throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try fm.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+
+        let target = root.appendingPathComponent("Target.md")
+        let renamed = root.appendingPathComponent("Renamed.md")
+        try "# Target".write(to: target, atomically: true, encoding: .utf8)
+
+        let refCases: [(url: URL, encoding: LeafspanTextEncodingKind, ending: LeafspanLineEnding)] = [
+            (root.appendingPathComponent("RefLE.md"), .utf16LittleEndian, .crlf),
+            (root.appendingPathComponent("RefBE.md"), .utf16BigEndian, .crlf),
+            (root.appendingPathComponent("RefBOM.md"), .utf8BOM, .crlf),
+        ]
+        for ref in refCases {
+            let data = LeafspanTextEncodingPolicy.encode(
+                "# Ref\nSee [[Target]]\nAlso [Go](Target.md#Sec)",
+                preservingLineEnding: ref.ending,
+                encoding: ref.encoding
+            )
+            try data.write(to: ref.url)
+        }
+
+        let model = NotesModel()
+        XCTAssertTrue(model.openWorkspace(root))
+        let result = await model.renameItem(target, to: "Renamed")
+        XCTAssertEqual(result, renamed)
+
+        for ref in refCases {
+            let diskData = try Data(contentsOf: ref.url)
+            let decoded = try LeafspanTextEncodingPolicy.decode(diskData).get()
+            XCTAssertEqual(decoded.encoding, ref.encoding)
+            XCTAssertEqual(decoded.originalLineEnding, ref.ending)
+            XCTAssertEqual(decoded.textNormalizedLF, "# Ref\nSee [[/Renamed|Target]]\nAlso [Go](/Renamed#Sec)")
+        }
+    }
+
+    func testCopyFolderPreservesUTF16AndBOMEncodingsAndCRLF() async throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let bundle = root.appendingPathComponent("Bundle", isDirectory: true)
+        let copies = root.appendingPathComponent("Copies", isDirectory: true)
+        try fm.createDirectory(at: bundle, withIntermediateDirectories: true)
+        try fm.createDirectory(at: copies, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+
+        let external = root.appendingPathComponent("External.md")
+        try "# External".write(to: external, atomically: true, encoding: .utf8)
+
+        let note = bundle.appendingPathComponent("Guide.md")
+        let initialData = LeafspanTextEncodingPolicy.encode(
+            "# Guide\n[Ext](../External.md)\n[Root](/Bundle/Guide.md)",
+            preservingLineEnding: .crlf,
+            encoding: .utf16LittleEndian
+        )
+        try initialData.write(to: note)
+
+        let copiedBundle = copies.appendingPathComponent("Bundle", isDirectory: true)
+        let plan = try await WorkspaceLinkRelocation.prepareCopiedSources(
+            from: bundle,
+            to: copiedBundle,
+            root: root,
+            markdownFiles: [note, external],
+            candidateBasenames: ["Guide": [note], "External": [external]]
+        )
+        XCTAssertEqual(plan.edits.count, 1)
+
+        try fm.copyItem(at: bundle, to: copiedBundle)
+        XCTAssertTrue(WorkspaceLinkRelocation.apply(plan))
+
+        let copiedNote = copiedBundle.appendingPathComponent("Guide.md")
+        let decoded = try LeafspanTextEncodingPolicy.decode(try Data(contentsOf: copiedNote)).get()
+        XCTAssertEqual(decoded.encoding, .utf16LittleEndian)
+        XCTAssertEqual(decoded.originalLineEnding, .crlf)
+        XCTAssertEqual(decoded.textNormalizedLF, "# Guide\n[Ext](/External)\n[Root](/Copies/Bundle/Guide)")
+    }
+
+    func testApplyFailsClosedWhenDiskEncodingOrLineEndingChanges() async throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let dst = root.appendingPathComponent("Dest", isDirectory: true)
+        try fm.createDirectory(at: dst, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+
+        let source = root.appendingPathComponent("Note.md")
+        let other = root.appendingPathComponent("Other.md")
+        let moved = dst.appendingPathComponent("Note.md")
+        try "# Other".write(to: other, atomically: true, encoding: .utf8)
+        let initialData = LeafspanTextEncodingPolicy.encode(
+            "# Note\n[Other](Other.md)",
+            preservingLineEnding: .crlf,
+            encoding: .utf16LittleEndian
+        )
+        try initialData.write(to: source)
+
+        let preparedResult = try await WorkspaceLinkRelocation.prepare(from: source, to: moved, root: root)
+        let prepared = try XCTUnwrap(preparedResult)
+        try fm.moveItem(at: source, to: moved)
+
+        let externallyReencoded = LeafspanTextEncodingPolicy.encode(
+            "# Note\n[Other](Other.md)",
+            preservingLineEnding: .lf,
+            encoding: .utf8
+        )
+        try externallyReencoded.write(to: moved)
+
+        XCTAssertFalse(WorkspaceLinkRelocation.apply(prepared, to: moved))
+        XCTAssertEqual(try Data(contentsOf: moved), externallyReencoded)
     }
 
 }

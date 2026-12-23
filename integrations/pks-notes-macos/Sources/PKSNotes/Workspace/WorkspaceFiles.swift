@@ -160,6 +160,22 @@ enum WorkspaceFiles {
     /// allow a few short metadata-settling attempts instead of failing instantly
     /// when File Provider updates ctime during the read.
     static func readUTF8ForOpening(_ url: URL) async throws -> (content: String, stamp: WorkspaceFileStamp) {
+        let (data, stamp) = try await readStableDataForOpening(url)
+        guard let content = String(data: data, encoding: .utf8) else {
+            throw CocoaError(.fileReadInapplicableStringEncoding)
+        }
+        return (content, stamp)
+    }
+
+    /// Reads and decodes UTF-8, UTF-8 BOM, UTF-16LE, or UTF-16BE Markdown
+    /// while preserving encoding and line-ending metadata for lossless round-trips.
+    static func readDecodedForOpening(_ url: URL) async throws -> (decoded: LeafspanDecodedText, stamp: WorkspaceFileStamp) {
+        let (data, stamp) = try await readStableDataForOpening(url)
+        let decoded = try LeafspanTextEncodingPolicy.decode(data).get()
+        return (decoded, stamp)
+    }
+
+    private static func readStableDataForOpening(_ url: URL) async throws -> (data: Data, stamp: WorkspaceFileStamp) {
         if isDataless(url) {
             try await hydrateUbiquitousItemIfNeeded(url)
         }
@@ -167,9 +183,9 @@ enum WorkspaceFiles {
         for attempt in 0..<4 {
             try Task.checkCancellation()
             guard let before = fileStamp(url) else { throw CocoaError(.fileReadNoSuchFile) }
-            let content = try String(contentsOf: url, encoding: .utf8)
+            let data = try Data(contentsOf: url)
             guard let after = fileStamp(url) else { throw CocoaError(.fileReadNoSuchFile) }
-            if before == after { return (content, after) }
+            if before == after { return (data, after) }
             if attempt < 3 {
                 try await Task.sleep(for: .milliseconds(40))
             }
