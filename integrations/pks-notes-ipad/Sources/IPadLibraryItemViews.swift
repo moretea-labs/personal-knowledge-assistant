@@ -497,6 +497,8 @@ struct IPadFileTagEditorSheet: View {
     @State private var tags: [String] = []
     @State private var draftTag = ""
     @State private var errorMessage: String?
+    @State private var isLoadingTags = true
+    @State private var loadFailed = false
     @State private var isSaving = false
 
     private var availableSuggestions: [String] {
@@ -531,11 +533,13 @@ struct IPadFileTagEditorSheet: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button(String(localized: "Cancel")) { dismiss() }
+                        .accessibilityIdentifier("leafspan.tagEditor.cancel")
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button(String(localized: "Save Tags")) { saveAndDismiss() }
                         .fontWeight(.semibold)
-                        .disabled(isSaving)
+                        .disabled(isLoadingTags || loadFailed || isSaving)
+                        .accessibilityIdentifier("leafspan.tagEditor.save")
                 }
             }
         }
@@ -564,11 +568,13 @@ struct IPadFileTagEditorSheet: View {
                 .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(appearance.theme.surface))
                 .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(appearance.theme.hairline, lineWidth: 0.75))
                 .onSubmit { commitDraftTag() }
+                .accessibilityIdentifier("leafspan.tagEditor.input")
 
             Button(String(localized: "Add")) { commitDraftTag() }
                 .buttonStyle(.borderedProminent)
                 .tint(appearance.theme.accent)
                 .disabled(draftTag.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .accessibilityIdentifier("leafspan.tagEditor.add")
         }
     }
 
@@ -578,7 +584,11 @@ struct IPadFileTagEditorSheet: View {
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(appearance.theme.mutedInk)
 
-            if tags.isEmpty {
+            if isLoadingTags {
+                ProgressView()
+                    .controlSize(.small)
+                    .padding(.vertical, 4)
+            } else if tags.isEmpty {
                 Text(String(localized: "No tags yet"))
                     .font(.subheadline)
                     .foregroundStyle(appearance.theme.mutedInk)
@@ -648,22 +658,29 @@ struct IPadFileTagEditorSheet: View {
     }
 
     private func loadInitialTags() async {
+        isLoadingTags = true
+        loadFailed = false
+        errorMessage = nil
         let targetURL = fileURL
         await IPadMarkdownSaveCoordinator.shared.waitForPendingSaves(at: targetURL)
         guard !Task.isCancelled else { return }
-        let loaded = await Task.detached(priority: .userInitiated) { () -> [String]? in
-            guard let data = try? LeafspanCoordinatedFileIO.coordinatedRead(from: targetURL) else { return nil }
-            let content = String(decoding: data, as: UTF8.self)
-            let parsed = LeafspanTagAndFrontmatterParser.parse(markdown: content)
-            return LeafspanFrontmatterTagEditor.normalizedTags(parsed.frontmatterTags)
-        }.value
-        if let loaded {
+        do {
+            let loaded = try await Task.detached(priority: .userInitiated) {
+                try LeafspanFrontmatterTagEditor.loadTags(from: targetURL)
+            }.value
+            guard !Task.isCancelled else { return }
             tags = loaded
+            loadFailed = false
+        } catch {
+            guard !Task.isCancelled else { return }
+            loadFailed = true
+            errorMessage = error.localizedDescription
         }
+        isLoadingTags = false
     }
 
     private func saveAndDismiss() {
-        guard !isSaving else { return }
+        guard !isLoadingTags, !loadFailed, !isSaving else { return }
         if !draftTag.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             commitDraftTag()
         }

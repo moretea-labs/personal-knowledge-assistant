@@ -61,6 +61,8 @@ struct FileTagEditorSheet: View {
     @State private var draftTag = ""
     @State private var workspaceTags: [String] = []
     @State private var errorMessage: String?
+    @State private var isLoadingTags = true
+    @State private var loadFailed = false
     @State private var isSaving = false
     @FocusState private var inputFocused: Bool
 
@@ -108,7 +110,11 @@ struct FileTagEditorSheet: View {
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(.secondary)
 
-                if tags.isEmpty {
+                if isLoadingTags {
+                    ProgressView()
+                        .controlSize(.small)
+                        .padding(.vertical, 4)
+                } else if tags.isEmpty {
                     Text(isChinese ? "暂无标签" : "No tags yet")
                         .font(.system(size: 12))
                         .foregroundStyle(.tertiary)
@@ -184,7 +190,7 @@ struct FileTagEditorSheet: View {
                     saveAndClose()
                 }
                 .keyboardShortcut(.defaultAction)
-                .disabled(isSaving)
+                .disabled(isLoadingTags || loadFailed || isSaving)
                 .accessibilityIdentifier("leafspan.tagEditor.save")
             }
         }
@@ -209,16 +215,23 @@ struct FileTagEditorSheet: View {
     }
 
     private func loadInitialTags() async {
+        isLoadingTags = true
+        loadFailed = false
+        errorMessage = nil
         let targetURL = fileURL
-        let loaded = await Task.detached(priority: .userInitiated) { () -> [String]? in
-            guard let data = try? LeafspanCoordinatedFileIO.coordinatedRead(from: targetURL) else { return nil }
-            let content = String(decoding: data, as: UTF8.self)
-            let parsed = LeafspanTagAndFrontmatterParser.parse(markdown: content)
-            return LeafspanFrontmatterTagEditor.normalizedTags(parsed.frontmatterTags)
-        }.value
-        if let loaded {
+        do {
+            let loaded = try await Task.detached(priority: .userInitiated) {
+                try LeafspanFrontmatterTagEditor.loadTags(from: targetURL)
+            }.value
+            guard !Task.isCancelled else { return }
             tags = loaded
+            loadFailed = false
+        } catch {
+            guard !Task.isCancelled else { return }
+            loadFailed = true
+            errorMessage = error.localizedDescription
         }
+        isLoadingTags = false
     }
 
     private func loadWorkspaceSuggestions() async {
@@ -230,7 +243,7 @@ struct FileTagEditorSheet: View {
     }
 
     private func saveAndClose() {
-        guard !isSaving else { return }
+        guard !isLoadingTags, !loadFailed, !isSaving else { return }
         if !draftTag.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             commitDraftTag()
         }

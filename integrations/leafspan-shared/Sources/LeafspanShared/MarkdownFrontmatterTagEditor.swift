@@ -85,21 +85,19 @@ public enum LeafspanFrontmatterTagEditor {
         return bomPrefix + converted
     }
 
+    /// Loads normalized YAML frontmatter tags from a Markdown file, supporting
+    /// UTF-8, UTF-8 BOM, and UTF-16LE/BE while rejecting evicted iCloud placeholders
+    /// and binary/corrupt payloads.
+    public static func loadTags(from url: URL) throws -> [String] {
+        let decoded = try readDecodedNote(from: url)
+        let parsed = LeafspanTagAndFrontmatterParser.parse(markdown: decoded.textNormalizedLF)
+        return normalizedTags(parsed.frontmatterTags)
+    }
+
     @discardableResult
     public static func saveTags(_ rawTags: [String], to url: URL) throws -> String {
         let target = url.standardizedFileURL
-        guard !LeafspanCloudFileInspector.hasEvictedPlaceholder(at: target) else {
-            throw LeafspanFrontmatterTagError.evictedPlaceholder
-        }
-
-        let rawData = try LeafspanCoordinatedFileIO.coordinatedRead(from: target)
-        let decoded: LeafspanDecodedText
-        switch LeafspanTextEncodingPolicy.decode(rawData) {
-        case .success(let value):
-            decoded = value
-        case .failure(let error):
-            throw error
-        }
+        let decoded = try readDecodedNote(from: target)
 
         let updatedNormalized = updatingTags(in: decoded.textNormalizedLF, tags: rawTags)
         if updatedNormalized != decoded.textNormalizedLF {
@@ -113,6 +111,21 @@ public enum LeafspanFrontmatterTagEditor {
 
         let formatted = LeafspanLineEnding.apply(decoded.originalLineEnding, to: updatedNormalized)
         return decoded.encoding == .utf8BOM ? "\u{FEFF}" + formatted : formatted
+    }
+
+    private static func readDecodedNote(from url: URL) throws -> LeafspanDecodedText {
+        let target = url.standardizedFileURL
+        guard !LeafspanCloudFileInspector.hasEvictedPlaceholder(at: target) else {
+            throw LeafspanFrontmatterTagError.evictedPlaceholder
+        }
+
+        let rawData = try LeafspanCoordinatedFileIO.coordinatedRead(from: target)
+        switch LeafspanTextEncodingPolicy.decode(rawData) {
+        case .success(let value):
+            return value
+        case .failure(let error):
+            throw error
+        }
     }
 
     private static func replacingTagsProperty(in yamlLines: [String], with tags: [String]) -> [String] {

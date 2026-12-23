@@ -873,4 +873,62 @@ final class LeafspanIPadUITests: XCTestCase {
         backButton.tap()
         XCTAssertTrue(checkItem.waitForExistence(timeout: 8), "Back navigation should return cleanly to Library")
     }
+
+    @MainActor
+    func testManageTagsUTF16PreservationJourney() throws {
+        let utf16URL = vaultURL.appendingPathComponent("UTF16 Tag Note.md")
+        let initialMarkdown = "---\r\ntitle: UTF16 Tag Note\r\ntags: [existing-tag, 中文标签]\r\n---\r\n\r\nUTF-16 body content."
+        var utf16Payload = Data([0xFF, 0xFE])
+        utf16Payload.append(contentsOf: Data(initialMarkdown.utf16.flatMap { codeUnit in
+            [UInt8(codeUnit & 0xFF), UInt8((codeUnit >> 8) & 0xFF)]
+        }))
+        try utf16Payload.write(to: utf16URL, options: .atomic)
+
+        let app = launchApp()
+        let noteCard = libraryItem(app, filename: "UTF16 Tag Note.md")
+        XCTAssertTrue(noteCard.waitForExistence(timeout: 10), "Seeded UTF-16 note should appear in Library")
+
+        noteCard.press(forDuration: 0.85)
+        let manageTagsItem = app.buttons.matching(
+            NSPredicate(format: "label CONTAINS[cd] %@ OR label CONTAINS[cd] %@", "Manage Tags", "管理标签")
+        ).firstMatch
+        XCTAssertTrue(manageTagsItem.waitForExistence(timeout: 5), "Context menu should offer Manage Tags")
+        manageTagsItem.tap()
+
+        let existingRemove = app.buttons["leafspan.tagEditor.remove.existing-tag"]
+        let zhRemove = app.buttons["leafspan.tagEditor.remove.中文标签"]
+        XCTAssertTrue(existingRemove.waitForExistence(timeout: 6), "Tag editor must display existing UTF-16 tags")
+        XCTAssertTrue(zhRemove.exists, "Tag editor must display existing CJK UTF-16 tags")
+
+        if let shotDir = ProcessInfo.processInfo.environment["LEAFSPAN_UI_SHOT_DIR"], !shotDir.isEmpty {
+            let dirURL = URL(fileURLWithPath: shotDir, isDirectory: true)
+            try FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
+            try XCUIScreen.main.screenshot().pngRepresentation
+                .write(to: dirURL.appendingPathComponent("tag_editor_utf16.png"), options: .atomic)
+        }
+
+        let inputField = app.textFields["leafspan.tagEditor.input"]
+        XCTAssertTrue(inputField.waitForExistence(timeout: 4))
+        inputField.tap()
+        inputField.typeText("added-tag")
+
+        let addButton = app.buttons["leafspan.tagEditor.add"]
+        XCTAssertTrue(addButton.waitForExistence(timeout: 3))
+        addButton.tap()
+        XCTAssertTrue(app.buttons["leafspan.tagEditor.remove.added-tag"].waitForExistence(timeout: 4))
+
+        let saveButton = app.buttons["leafspan.tagEditor.save"]
+        XCTAssertTrue(saveButton.waitForExistence(timeout: 3))
+        XCTAssertTrue(saveButton.isEnabled)
+        saveButton.tap()
+
+        XCTAssertFalse(saveButton.waitForExistence(timeout: 4) && saveButton.isHittable, "Tag editor should dismiss after saving")
+
+        let updatedData = try Data(contentsOf: utf16URL)
+        XCTAssertTrue(updatedData.starts(with: [0xFF, 0xFE]), "Saving tags must preserve UTF-16LE encoding")
+        let decoded = try XCTUnwrap(String(data: updatedData, encoding: .utf16LittleEndian))
+        XCTAssertTrue(decoded.contains("existing-tag"), "Existing ASCII tag must be preserved")
+        XCTAssertTrue(decoded.contains("中文标签"), "Existing CJK tag must be preserved")
+        XCTAssertTrue(decoded.contains("added-tag"), "Newly added tag must be saved")
+    }
 }
