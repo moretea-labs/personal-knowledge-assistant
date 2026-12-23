@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 #if canImport(PDFKit)
 import PDFKit
@@ -70,27 +71,25 @@ public enum LeafspanPDFSearchNavigator {
     }
 
     /// Finds the first (or best-matching) 1-based page number matching `query` in a local PDF file.
-    /// Skips dataless iCloud placeholders and oversized files to keep navigation responsive.
+    /// Rejects symbolic links, evicted cloud placeholders, dataless files, outside-workspace paths
+    /// (when `workspaceRoot` is provided), and oversized or empty PDFs.
     public static func findFirstMatchingPage(
         for query: String,
         in url: URL,
+        workspaceRoot: URL? = nil,
         maxFileSizeBytes: Int = 64 * 1024 * 1024,
         maxPages: Int = 200
     ) -> Int? {
-        guard !Task.isCancelled, url.isFileURL, maxFileSizeBytes > 0, maxPages > 0 else { return nil }
-        guard !LeafspanSearchFileAccess.isDataless(url) else { return nil }
-        let resolvedURL = url.resolvingSymlinksInPath()
-        if resolvedURL.path != url.path, LeafspanSearchFileAccess.isDataless(resolvedURL) {
+        guard !Task.isCancelled,
+              maxPages > 0,
+              let canonicalURL = validatedLocalPDFURL(
+                  url,
+                  in: workspaceRoot,
+                  maxFileSizeBytes: maxFileSizeBytes
+              ) else {
             return nil
         }
-        guard let attrs = try? FileManager.default.attributesOfItem(atPath: resolvedURL.path),
-              (attrs[.type] as? FileAttributeType) == .typeRegular else {
-            return nil
-        }
-        if let size = attrs[.size] as? Int, size > maxFileSizeBytes {
-            return nil
-        }
-        guard !Task.isCancelled, let document = PDFDocument(url: resolvedURL) else { return nil }
+        guard !Task.isCancelled, let document = PDFDocument(url: canonicalURL) else { return nil }
         return findFirstMatchingPage(for: query, in: document, maxPages: maxPages)
     }
 
@@ -208,18 +207,12 @@ public enum LeafspanPDFSearchNavigator {
 
         for (entry, uri) in pdfEntries {
             guard !Task.isCancelled, scanned < maxFiles, hits.count < maxHits else { break }
-            let url = entry.item.url
-            guard !LeafspanSearchFileAccess.isDataless(url) else { continue }
-            guard case .success(let canonicalURL) = LeafspanPathSecurity.validateContainedURL(url, in: root, allowSymlinks: false) else {
-                continue
-            }
-            guard !normalizedExcluded.contains(canonicalURL.path) else { continue }
-            guard !LeafspanSearchFileAccess.isDataless(canonicalURL) else { continue }
-            guard let attrs = try? FileManager.default.attributesOfItem(atPath: canonicalURL.path),
-                  (attrs[.type] as? FileAttributeType) == .typeRegular else {
-                continue
-            }
-            if let size = attrs[.size] as? Int, size > maxFileSizeBytes {
+            guard let canonicalURL = validatedLocalPDFURL(
+                entry.item.url,
+                in: root,
+                maxFileSizeBytes: maxFileSizeBytes
+            ),
+            !normalizedExcluded.contains(canonicalURL.path) else {
                 continue
             }
             scanned += 1
@@ -233,7 +226,7 @@ public enum LeafspanPDFSearchNavigator {
                 continue
             }
 
-            let title = url.deletingPathExtension().lastPathComponent
+            let title = entry.item.url.deletingPathExtension().lastPathComponent
             hits.append(
                 LeafspanSearchHit(
                     documentId: uri,
@@ -249,6 +242,50 @@ public enum LeafspanPDFSearchNavigator {
         }
 
         return hits
+    }
+
+    private static func validatedLocalPDFURL(
+        _ url: URL,
+        in workspaceRoot: URL?,
+        maxFileSizeBytes: Int
+    ) -> URL? {
+        guard url.isFileURL, maxFileSizeBytes > 0 else { return nil }
+        let standardized = url.standardizedFileURL
+
+        let candidateURL: URL
+        if let workspaceRoot {
+            guard case .success(let containedURL) = LeafspanPathSecurity.validateContainedURL(
+                standardized,
+                in: workspaceRoot,
+                allowSymlinks: false
+            ) else {
+                return nil
+            }
+            candidateURL = containedURL
+        } else {
+            candidateURL = standardized.resolvingSymlinksInPath().standardizedFileURL
+        }
+
+        func isSafeRegularPDF(_ targetURL: URL) -> Bool {
+            var info = Darwin.stat()
+            guard targetURL.path.withCString({ Darwin.lstat($0, &info) }) == 0,
+                  (info.st_mode & mode_t(S_IFMT)) == mode_t(S_IFREG),
+                  (info.st_flags & UInt32(SF_DATALESS)) == 0,
+                  info.st_size > 0,
+                  info.st_size <= Int64(maxFileSizeBytes),
+                  !LeafspanSearchFileAccess.isDataless(targetURL),
+                  !LeafspanCloudFileInspector.hasEvictedPlaceholder(at: targetURL) else {
+                return false
+            }
+            return true
+        }
+
+        guard isSafeRegularPDF(standardized) else { return nil }
+        if candidateURL.path != standardized.path, !isSafeRegularPDF(candidateURL) {
+            return nil
+        }
+
+        return candidateURL
     }
     #endif
 

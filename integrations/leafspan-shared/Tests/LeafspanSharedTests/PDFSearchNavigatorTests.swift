@@ -278,4 +278,71 @@ final class PDFSearchNavigatorTests: XCTestCase {
         XCTAssertTrue(LeafspanPDFSearchNavigator.searchWorkspacePDFs(entries: [entry], root: root, query: "P").isEmpty)
         XCTAssertTrue(LeafspanPDFSearchNavigator.searchWorkspacePDFs(entries: [entry], root: root, query: "，").isEmpty)
     }
+
+    func testFindFirstMatchingPageRejectsSymlinksOutsidePathsEmptyFilesAndEvictedPlaceholders() throws {
+        let base = FileManager.default.temporaryDirectory
+            .appendingPathComponent("leafspan-pdf-nav-guards-\(UUID().uuidString)", isDirectory: true)
+        let root = base.appendingPathComponent("vault", isDirectory: true)
+        let aliasRoot = base.appendingPathComponent("alias-vault", isDirectory: true)
+        let outside = base.appendingPathComponent("outside", isDirectory: true)
+        let symlinkSubdir = root.appendingPathComponent("SymSubdir", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: outside, withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(at: aliasRoot, withDestinationURL: root)
+        try FileManager.default.createSymbolicLink(at: symlinkSubdir, withDestinationURL: outside)
+        defer { try? FileManager.default.removeItem(at: base) }
+
+        let pdfData = try LeafspanStarterGuideKit.generateSamplePDFData(isChinese: false)
+        let insidePDF = root.appendingPathComponent("Inside.pdf")
+        let outsidePDF = outside.appendingPathComponent("Outside.pdf")
+        let emptyPDF = root.appendingPathComponent("Empty.pdf")
+        let leafSymlinkPDF = root.appendingPathComponent("Escape.pdf")
+        let evictedTargetPDF = root.appendingPathComponent("Evicted.pdf")
+        let evictedPlaceholder = LeafspanCloudFileInspector.hiddenICloudPlaceholderURL(for: evictedTargetPDF)
+
+        try pdfData.write(to: insidePDF)
+        try pdfData.write(to: outsidePDF)
+        try Data().write(to: emptyPDF)
+        try FileManager.default.createSymbolicLink(at: leafSymlinkPDF, withDestinationURL: outsidePDF)
+        try Data("bplist00_placeholder".utf8).write(to: evictedPlaceholder)
+
+        // 1. Regular inside PDF resolves cleanly, including through a symlinked workspace root alias.
+        XCTAssertEqual(
+            LeafspanPDFSearchNavigator.findFirstMatchingPage(for: "local-first", in: insidePDF, workspaceRoot: root),
+            1
+        )
+        let aliasedInsidePDF = aliasRoot.appendingPathComponent("Inside.pdf")
+        XCTAssertEqual(
+            LeafspanPDFSearchNavigator.findFirstMatchingPage(for: "local-first", in: aliasedInsidePDF, workspaceRoot: aliasRoot),
+            1
+        )
+
+        // 2. Leaf symlinks, nested directory symlinks, and outside-root PDFs must all be rejected.
+        XCTAssertNil(LeafspanPDFSearchNavigator.findFirstMatchingPage(for: "local-first", in: leafSymlinkPDF))
+        XCTAssertNil(LeafspanPDFSearchNavigator.findFirstMatchingPage(for: "local-first", in: leafSymlinkPDF, workspaceRoot: root))
+        XCTAssertNil(
+            LeafspanPDFSearchNavigator.findFirstMatchingPage(
+                for: "local-first",
+                in: symlinkSubdir.appendingPathComponent("Outside.pdf"),
+                workspaceRoot: root
+            )
+        )
+        XCTAssertNil(LeafspanPDFSearchNavigator.findFirstMatchingPage(for: "local-first", in: outsidePDF, workspaceRoot: root))
+
+        // 3. Empty 0-byte PDF and evicted .icloud placeholder must return nil / empty without crashing.
+        XCTAssertNil(LeafspanPDFSearchNavigator.findFirstMatchingPage(for: "local-first", in: emptyPDF, workspaceRoot: root))
+        XCTAssertNil(LeafspanPDFSearchNavigator.findFirstMatchingPage(for: "local-first", in: evictedTargetPDF, workspaceRoot: root))
+
+        let evictedEntry = LeafspanSearchEntry(
+            item: LeafspanSearchDocument(url: evictedTargetPDF, name: "Evicted", isMarkdown: false),
+            insertionOrder: 0
+        )
+        XCTAssertTrue(
+            LeafspanPDFSearchNavigator.searchWorkspacePDFs(
+                entries: [evictedEntry],
+                root: root,
+                query: "local-first"
+            ).isEmpty
+        )
+    }
 }
