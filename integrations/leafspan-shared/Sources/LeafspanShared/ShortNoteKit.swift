@@ -432,6 +432,17 @@ public enum LeafspanShortNoteParser {
     }
 }
 
+public enum LeafspanShortNoteStoreError: Error, Equatable, LocalizedError, Sendable {
+    case noReadableNotes
+
+    public var errorDescription: String? {
+        switch self {
+        case .noReadableNotes:
+            return "None of the selected short notes could be read."
+        }
+    }
+}
+
 public enum LeafspanShortNoteStore {
     public struct Entry: Identifiable, Hashable, Sendable {
         public let url: URL
@@ -560,17 +571,19 @@ public enum LeafspanShortNoteStore {
 
     public static func togglePin(at url: URL) throws -> Bool {
         let standardized = url.standardizedFileURL
-        if isSymbolicLink(at: standardized) {
-            throw LeafspanPathSecurityError.symlinkDetected(standardized.path)
-        }
-        let data = try LeafspanCoordinatedFileIO.coordinatedRead(from: standardized)
-        guard let current = decodePreservingUTF8Format(data) else {
-            throw CocoaError(.fileReadInapplicableStringEncoding)
-        }
-        let wasPinned = LeafspanShortNoteParser.parse(markdown: current, relativePath: standardized.path)?.isPinned ?? false
+        let decoded = try readDecodedShortNote(from: standardized)
+        let wasPinned = LeafspanShortNoteParser.parse(
+            markdown: decoded.textNormalizedLF,
+            relativePath: standardized.path
+        )?.isPinned ?? false
         let nextPinned = !wasPinned
-        let updated = LeafspanShortNoteParser.updatingPinned(in: current, isPinned: nextPinned)
-        try LeafspanCoordinatedFileIO.coordinatedWrite(Data(updated.utf8), to: standardized)
+        let updated = LeafspanShortNoteParser.updatingPinned(in: decoded.textNormalizedLF, isPinned: nextPinned)
+        let encoded = LeafspanTextEncodingPolicy.encode(
+            updated,
+            preservingLineEnding: decoded.originalLineEnding,
+            encoding: decoded.encoding
+        )
+        try LeafspanCoordinatedFileIO.coordinatedWrite(encoded, to: standardized)
         return nextPinned
     }
 
@@ -580,14 +593,14 @@ public enum LeafspanShortNoteStore {
             in: workspaceRoot,
             allowSymlinks: false
         ).get()
-        let data = try LeafspanCoordinatedFileIO.coordinatedRead(from: validatedURL)
-        guard let current = decodePreservingUTF8Format(data) else {
-            throw CocoaError(.fileReadInapplicableStringEncoding)
-        }
+        let decoded = try readDecodedShortNote(from: validatedURL)
         let relPath = relativePath(for: validatedURL, workspaceRoot: workspaceRoot)
-        let parsed = LeafspanShortNoteParser.parse(markdown: current, relativePath: relPath)
+        let parsed = LeafspanShortNoteParser.parse(markdown: decoded.textNormalizedLF, relativePath: relPath)
         let fallbackTitle = parsed?.title ?? validatedURL.deletingPathExtension().lastPathComponent
-        let promoted = LeafspanShortNoteParser.promoteToLongNoteMarkdown(current, fallbackTitle: fallbackTitle)
+        let promoted = LeafspanShortNoteParser.promoteToLongNoteMarkdown(
+            decoded.textNormalizedLF,
+            fallbackTitle: fallbackTitle
+        )
 
         let safeBase = LeafspanWorkspacePathUtilities.sanitizedPathComponent(
             fallbackTitle,
@@ -598,7 +611,12 @@ public enum LeafspanShortNoteStore {
             baseName: safeBase,
             pathExtension: "md"
         )
-        try LeafspanCoordinatedFileIO.coordinatedWrite(Data(promoted.utf8), to: destination)
+        let encoded = LeafspanTextEncodingPolicy.encode(
+            promoted,
+            preservingLineEnding: decoded.originalLineEnding,
+            encoding: decoded.encoding
+        )
+        try LeafspanCoordinatedFileIO.coordinatedWrite(encoded, to: destination)
         if destination.standardizedFileURL.resolvingSymlinksInPath() != validatedURL {
             try? FileManager.default.removeItem(at: validatedURL)
         }
@@ -619,17 +637,25 @@ public enum LeafspanShortNoteStore {
                 in: workspaceRoot,
                 allowSymlinks: false
             ),
-                  !LeafspanSearchFileAccess.isDataless(validatedURL),
+                  !LeafspanCloudFileInspector.hasEvictedPlaceholder(at: validatedURL),
                   let data = try? LeafspanCoordinatedFileIO.coordinatedRead(from: validatedURL),
-                  let markdown = decodePreservingUTF8Format(data) else {
+                  case .success(let decoded) = LeafspanTextEncodingPolicy.decode(data) else {
                 continue
             }
             let relPath = relativePath(for: validatedURL, workspaceRoot: workspaceRoot)
             let modified = (try? validatedURL.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? Date()
-            if let note = LeafspanShortNoteParser.parse(markdown: markdown, relativePath: relPath, modifiedAt: modified) {
+            if let note = LeafspanShortNoteParser.parse(
+                markdown: decoded.textNormalizedLF,
+                relativePath: relPath,
+                modifiedAt: modified
+            ) {
                 parsedNotes.append(note)
                 mergedSourceURLs.append(validatedURL)
             }
+        }
+
+        guard !parsedNotes.isEmpty else {
+            throw LeafspanShortNoteStoreError.noReadableNotes
         }
 
         let trimmedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -671,7 +697,11 @@ public enum LeafspanShortNoteStore {
     @discardableResult
     public static func migrateLegacyQuickCaptureIfNeeded(workspaceRoot: URL) throws -> Int {
         let legacyURL = workspaceRoot.appendingPathComponent("Quick Capture.md")
-        guard FileManager.default.fileExists(atPath: legacyURL.path) || isSymbolicLink(at: legacyURL) else {
+        let placeholderURL = LeafspanCloudFileInspector.hiddenICloudPlaceholderURL(for: legacyURL)
+        let hasFileOrPlaceholder = FileManager.default.fileExists(atPath: legacyURL.path)
+            || isSymbolicLink(at: legacyURL)
+            || FileManager.default.fileExists(atPath: placeholderURL.path)
+        guard hasFileOrPlaceholder else {
             return 0
         }
         let validatedLegacyURL = try LeafspanPathSecurity.validateContainedURL(
@@ -679,14 +709,8 @@ public enum LeafspanShortNoteStore {
             in: workspaceRoot,
             allowSymlinks: false
         ).get()
-        guard !LeafspanSearchFileAccess.isDataless(validatedLegacyURL) else {
-            return 0
-        }
-        let data = try LeafspanCoordinatedFileIO.coordinatedRead(from: validatedLegacyURL)
-        guard let content = decodePreservingUTF8Format(data) else {
-            throw CocoaError(.fileReadInapplicableStringEncoding)
-        }
-        let drafts = LeafspanShortNoteParser.splitLegacyQuickCapture(content)
+        let decoded = try readDecodedShortNote(from: validatedLegacyURL)
+        let drafts = LeafspanShortNoteParser.splitLegacyQuickCapture(decoded.textNormalizedLF)
         guard !drafts.isEmpty else { return 0 }
 
         let folder = workspaceRoot.appendingPathComponent(LeafspanShortNoteParser.folderName, isDirectory: true)
@@ -746,17 +770,21 @@ public enum LeafspanShortNoteStore {
         return false
     }
 
-    private static func decodePreservingUTF8Format(_ data: Data) -> String? {
-        if data.starts(with: [0xFF, 0xFE]) {
-            return String(data: data, encoding: .utf16LittleEndian)
+    private static func readDecodedShortNote(from url: URL) throws -> LeafspanDecodedText {
+        let standardized = url.standardizedFileURL
+        if isSymbolicLink(at: standardized) {
+            throw LeafspanPathSecurityError.symlinkDetected(standardized.path)
         }
-        if data.starts(with: [0xFE, 0xFF]) {
-            return String(data: data, encoding: .utf16BigEndian)
+        guard !LeafspanCloudFileInspector.hasEvictedPlaceholder(at: standardized) else {
+            throw LeafspanFrontmatterTagError.evictedPlaceholder
         }
-        if data.contains(0x00) {
-            return nil
+        let data = try LeafspanCoordinatedFileIO.coordinatedRead(from: standardized)
+        switch LeafspanTextEncodingPolicy.decode(data) {
+        case .success(let decoded):
+            return decoded
+        case .failure(let error):
+            throw error
         }
-        return String(data: data, encoding: .utf8)
     }
 
     private static func decodeUTF16Prefix(_ data: Data, encoding: String.Encoding) -> String {
@@ -774,8 +802,11 @@ public enum LeafspanShortNoteStore {
 
     private static func readTextIfShortNoteCandidate(url: URL, isInShortNotesFolder: Bool) -> String? {
         if isInShortNotesFolder {
-            guard let data = try? LeafspanCoordinatedFileIO.coordinatedRead(from: url) else { return nil }
-            return decodePreservingUTF8Format(data)
+            guard let data = try? LeafspanCoordinatedFileIO.coordinatedRead(from: url),
+                  case .success(let decoded) = LeafspanTextEncodingPolicy.decode(data) else {
+                return nil
+            }
+            return decoded.textNormalizedLF
         }
         guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
         defer { try? handle.close() }
@@ -801,7 +832,10 @@ public enum LeafspanShortNoteStore {
         guard trimmedPrefix.hasPrefix("---"), prefix.localizedCaseInsensitiveContains("short-note") else {
             return nil
         }
-        guard let data = try? LeafspanCoordinatedFileIO.coordinatedRead(from: url) else { return nil }
-        return decodePreservingUTF8Format(data)
+        guard let data = try? LeafspanCoordinatedFileIO.coordinatedRead(from: url),
+              case .success(let decoded) = LeafspanTextEncodingPolicy.decode(data) else {
+            return nil
+        }
+        return decoded.textNormalizedLF
     }
 }
