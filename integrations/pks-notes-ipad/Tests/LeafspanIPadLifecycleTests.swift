@@ -1980,6 +1980,44 @@ final class LeafspanIPadLifecycleTests: XCTestCase {
         )
     }
 
+    func testCompanionHostDrawerPresentationResetsOnSideBySideTransition() {
+        XCTAssertFalse(
+            IPadCompanionLayoutPolicy.resolvedDrawerPresentation(
+                useSideBySide: true,
+                activePane: .companion,
+                isCurrentlyPresented: true
+            )
+        )
+        XCTAssertFalse(
+            IPadCompanionLayoutPolicy.resolvedDrawerPresentation(
+                useSideBySide: true,
+                activePane: .primary,
+                isCurrentlyPresented: true
+            )
+        )
+        XCTAssertTrue(
+            IPadCompanionLayoutPolicy.resolvedDrawerPresentation(
+                useSideBySide: false,
+                activePane: .companion,
+                isCurrentlyPresented: false
+            )
+        )
+        XCTAssertTrue(
+            IPadCompanionLayoutPolicy.resolvedDrawerPresentation(
+                useSideBySide: false,
+                activePane: .primary,
+                isCurrentlyPresented: true
+            )
+        )
+        XCTAssertFalse(
+            IPadCompanionLayoutPolicy.resolvedDrawerPresentation(
+                useSideBySide: false,
+                activePane: .primary,
+                isCurrentlyPresented: false
+            )
+        )
+    }
+
     func testPDFStudyNotePaneFocusPolicySwitchesBetweenPrimaryAndCompanion() {
         XCTAssertTrue(
             IPadPDFDocumentHelpers.isPDFPaneActive(
