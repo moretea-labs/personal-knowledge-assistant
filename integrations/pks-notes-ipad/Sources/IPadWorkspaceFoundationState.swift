@@ -6,6 +6,7 @@ import SwiftUI
 final class IPadWorkspaceFoundationState: ObservableObject {
     @Published private(set) var interaction = LeafspanWorkspaceInteractionState()
     @Published private(set) var sessions: [String: LeafspanDocumentSessionState] = [:]
+    private(set) var isCompanionBoundToPrimaryStudyNote = false
 
     private var workspaceRoot: URL?
     private var workspaceNamespace: String?
@@ -83,15 +84,18 @@ final class IPadWorkspaceFoundationState: ObservableObject {
 
     func activatePrimary(_ document: LeafspanDocument?) {
         let targetID = document?.id
+        let primaryChanged = interaction.primaryDocumentID != targetID
         let conflictsWithCompanion = interaction.companionDocumentID != nil
-            && (targetID == nil || targetID == interaction.companionDocumentID)
+            && (targetID == nil
+                || targetID == interaction.companionDocumentID
+                || (primaryChanged && isCompanionBoundToPrimaryStudyNote))
         if interaction.primaryDocumentID == targetID,
            interaction.focusedPane == .primary,
            !conflictsWithCompanion,
            (targetID == nil || sessions[targetID!] != nil) {
             return
         }
-        if interaction.primaryDocumentID != targetID {
+        if primaryChanged {
             interaction.closeInspector()
         }
         interaction.primaryDocumentID = targetID
@@ -110,6 +114,7 @@ final class IPadWorkspaceFoundationState: ObservableObject {
               let currentCompanion = interaction.companionDocumentID,
               currentPrimary != currentCompanion else { return }
         interaction.closeInspector()
+        isCompanionBoundToPrimaryStudyNote = false
         interaction.primaryDocumentID = currentCompanion
         interaction.companionDocumentID = currentPrimary
         interaction.layout = .split
@@ -118,7 +123,7 @@ final class IPadWorkspaceFoundationState: ObservableObject {
         schedulePersistWorkspaceContext()
     }
 
-    func activateCompanion(_ document: LeafspanDocument?) {
+    func activateCompanion(_ document: LeafspanDocument?, isPDFStudyNote: Bool = false) {
         if let document, document.id == interaction.primaryDocumentID {
             return
         }
@@ -127,6 +132,7 @@ final class IPadWorkspaceFoundationState: ObservableObject {
         }
         interaction.companionDocumentID = document?.id
         guard let document else {
+            isCompanionBoundToPrimaryStudyNote = false
             if interaction.layout == .split {
                 interaction.layout = .browse
                 interaction.navigation = .shown
@@ -136,6 +142,7 @@ final class IPadWorkspaceFoundationState: ObservableObject {
             return
         }
 
+        isCompanionBoundToPrimaryStudyNote = isPDFStudyNote
         ensureSession(for: document)
         interaction.layout = .split
         interaction.focusedPane = .companion
@@ -258,16 +265,20 @@ final class IPadWorkspaceFoundationState: ObservableObject {
             let validCompanion = (interaction.primaryDocumentID != nil
                 && nextCompanion != interaction.primaryDocumentID) ? nextCompanion : nil
             interaction.companionDocumentID = validCompanion
-            if validCompanion == nil && interaction.layout == .split {
-                interaction.layout = .browse
-                interaction.navigation = .shown
-                interaction.focusedPane = .primary
+            if validCompanion == nil {
+                isCompanionBoundToPrimaryStudyNote = false
+                if interaction.layout == .split {
+                    interaction.layout = .browse
+                    interaction.navigation = .shown
+                    interaction.focusedPane = .primary
+                }
             }
         }
         schedulePersistWorkspaceContext()
     }
 
     private func clearCompanionSplitState() {
+        isCompanionBoundToPrimaryStudyNote = false
         interaction.companionDocumentID = nil
         if interaction.layout == .split {
             interaction.layout = .browse
@@ -290,6 +301,7 @@ final class IPadWorkspaceFoundationState: ObservableObject {
         knownDocuments = [:]
         pendingRestoration = nil
         sessions = [:]
+        isCompanionBoundToPrimaryStudyNote = false
         interaction = LeafspanWorkspaceInteractionState()
     }
 

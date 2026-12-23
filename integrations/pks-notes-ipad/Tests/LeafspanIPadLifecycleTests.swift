@@ -1134,6 +1134,58 @@ final class LeafspanIPadLifecycleTests: XCTestCase {
         XCTAssertNil(deletedSync.studyNoteURL)
     }
 
+    func testSwitchingDocumentClearsPDFBoundStudyNoteCompanionWithoutDisturbingGenericSplit() async throws {
+        let pdfURL = tempWorkspace.appendingPathComponent("Paper.pdf")
+        let studyURL = tempWorkspace.appendingPathComponent("Paper Notes.md")
+        let otherURL = tempWorkspace.appendingPathComponent("Other Note.md")
+        try Data("%PDF-1.4\n".utf8).write(to: pdfURL)
+        try "# Paper Notes".write(to: studyURL, atomically: true, encoding: .utf8)
+        try "# Other".write(to: otherURL, atomically: true, encoding: .utf8)
+
+        let coordinator = IPadWorkspaceCoordinator()
+        let foundation = IPadWorkspaceFoundationState()
+        coordinator.openWorkspaceForUITest(tempWorkspace)
+        await waitUntilScanned(coordinator)
+        foundation.bindWorkspace(root: tempWorkspace, documents: coordinator.documents)
+
+        let pdfDoc = try XCTUnwrap(coordinator.document(at: pdfURL))
+        let studyDoc = try XCTUnwrap(coordinator.document(at: studyURL))
+        let otherDoc = try XCTUnwrap(coordinator.document(at: otherURL))
+
+        // 1. Opening PDF Study Note binds companion to the primary PDF.
+        foundation.activatePrimary(pdfDoc)
+        foundation.activateCompanion(studyDoc, isPDFStudyNote: true)
+        XCTAssertTrue(foundation.isSplit)
+        XCTAssertTrue(foundation.isCompanionBoundToPrimaryStudyNote)
+
+        // 2. Activating the same PDF again (e.g. clicking a [p.2] citation link inside Study Note) keeps Study Note open.
+        foundation.activatePrimary(pdfDoc)
+        XCTAssertTrue(foundation.isSplit)
+        XCTAssertEqual(foundation.interaction.companionDocumentID, studyDoc.id)
+        XCTAssertEqual(foundation.interaction.focusedPane, .primary)
+        XCTAssertTrue(foundation.isCompanionBoundToPrimaryStudyNote)
+
+        // 3. Switching to another primary document clears the PDF-bound Study Note instead of leaking a zombie split.
+        foundation.activatePrimary(otherDoc)
+        XCTAssertFalse(foundation.isSplit)
+        XCTAssertNil(foundation.interaction.companionDocumentID)
+        XCTAssertFalse(foundation.isCompanionBoundToPrimaryStudyNote)
+
+        // 4. Re-opening PDF Study Note then swapping panes promotes it to a generic split cleanly.
+        foundation.activatePrimary(pdfDoc)
+        foundation.activateCompanion(studyDoc, isPDFStudyNote: true)
+        foundation.swapPrimaryAndCompanion()
+        XCTAssertTrue(foundation.isSplit)
+        XCTAssertFalse(foundation.isCompanionBoundToPrimaryStudyNote)
+        XCTAssertEqual(foundation.interaction.primaryDocumentID, studyDoc.id)
+        XCTAssertEqual(foundation.interaction.companionDocumentID, pdfDoc.id)
+
+        // 5. Generic companion splits stay pinned across primary document switches.
+        foundation.activatePrimary(otherDoc)
+        XCTAssertTrue(foundation.isSplit)
+        XCTAssertEqual(foundation.interaction.companionDocumentID, pdfDoc.id)
+    }
+
     func testTwoPhaseScanPreservesSubfolderSessionsAndDeepLinkResolution() async throws {
         let projectsDir = tempWorkspace.appendingPathComponent("Projects", isDirectory: true)
         let pdfsDir = tempWorkspace.appendingPathComponent("PDFs", isDirectory: true)

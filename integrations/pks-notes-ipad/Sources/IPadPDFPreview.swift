@@ -486,7 +486,7 @@ struct PDFFilePreview: View {
                     url: studyNoteURL,
                     kind: studyNoteURL.pathExtension.lowercased() == "leafnote" ? .handwritten : .markdown
                 )
-            foundation.activateCompanion(companion)
+            foundation.activateCompanion(companion, isPDFStudyNote: true)
         } else if !visible,
                   let studyNoteURL,
                   foundation.interaction.companionDocumentID == studyNoteURL.standardizedFileURL.path {
