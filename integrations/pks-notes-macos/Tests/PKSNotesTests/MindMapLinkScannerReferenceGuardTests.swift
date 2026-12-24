@@ -80,4 +80,23 @@ final class MindMapLinkScannerReferenceGuardTests: XCTestCase {
             "# Root\n- Topic [[SafeNote]]"
         )
     }
+
+    func testRenameInlineTitleRejectsCRLFAndUnicodeNewlines() {
+        let source = "# Root\n- [Spec](old.pdf)\n"
+        XCTAssertNil(MindMapLinkScanner.renameInlineTitle(in: source, nodeID: 1, to: "Bad\nLabel"))
+        XCTAssertNil(MindMapLinkScanner.renameInlineTitle(in: source, nodeID: 1, to: "Bad\rLabel"))
+        XCTAssertNil(MindMapLinkScanner.renameInlineTitle(in: source, nodeID: 1, to: "Bad\u{2028}Label"))
+        XCTAssertNil(MindMapLinkScanner.renameInlineTitle(in: source, nodeID: 1, to: "Bad\u{2029}Label"))
+        XCTAssertEqual(
+            MindMapLinkScanner.renameInlineTitle(in: source, nodeID: 1, to: "Good Label"),
+            "# Root\n- [Good Label](old.pdf)\n"
+        )
+
+        let wikiSource = "# Root\r\n- [[old.pdf]]\r\n"
+        XCTAssertNil(MindMapLinkScanner.renameInlineTitle(in: wikiSource, nodeID: 1, to: "Bad\u{2028}Label"))
+        XCTAssertEqual(
+            MindMapLinkScanner.renameInlineTitle(in: wikiSource, nodeID: 1, to: "Good Label"),
+            "# Root\r\n- [[old.pdf|Good Label]]\r\n"
+        )
+    }
 }

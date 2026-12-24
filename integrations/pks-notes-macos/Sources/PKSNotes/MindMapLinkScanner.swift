@@ -458,8 +458,7 @@ enum MindMapLinkScanner {
             let cleanLabel = (MindMapTaskNode.parse(node.title) != nil
                 ? (MindMapTaskNode.parse(label)?.title ?? label) : label)
                 .trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !cleanLabel.isEmpty, !cleanLabel.contains("\n"),
-                  !cleanLabel.contains("\r") else { return nil }
+            guard !cleanLabel.isEmpty, !containsNewline(cleanLabel) else { return nil }
             let escapedLabel = MindMapOutline.escapeMarkdownLinkLabel(cleanLabel)
             let rawTitle = node.title as NSString
             let target = rawTitle.substring(with: primaryLink.targetRange)
