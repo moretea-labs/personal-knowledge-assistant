@@ -135,6 +135,11 @@ struct MarkdownEditingBoundaryTests {
         #expect(result.text == "[A &amp; B &#92; &lt;tag&gt; &#91;1&#93;](url)")
         let selected = (result.text as NSString).substring(with: result.selection)
         #expect(selected == "url")
+
+        let multiline = "Line 1\r\nLine 2\rLine 3\nLine 4\u{2028}Line 5\u{2029}Line 6\u{0085}Line 7"
+        let mlResult = MarkdownEditing.apply(.link, to: multiline, selection: NSRange(location: 0, length: (multiline as NSString).length))
+        #expect(mlResult.text == "[Line 1 Line 2 Line 3 Line 4 Line 5 Line 6 Line 7](url)")
+        #expect((mlResult.text as NSString).substring(with: mlResult.selection) == "url")
     }
 
     @Test("table preserves CRLF line endings and selects Column 1")

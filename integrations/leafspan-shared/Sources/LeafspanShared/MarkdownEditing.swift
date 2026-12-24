@@ -633,6 +633,9 @@ public enum MarkdownEditing {
 
     private static func escapedLinkLabel(_ text: String) -> String {
         text
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .components(separatedBy: .newlines)
+            .joined(separator: " ")
             .replacingOccurrences(of: "&", with: "&amp;")
             .replacingOccurrences(of: "\\", with: "&#92;")
             .replacingOccurrences(of: "<", with: "&lt;")
