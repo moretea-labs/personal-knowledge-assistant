@@ -111,18 +111,29 @@ public final class LeafspanCostLRU<Key: Hashable & Sendable, Value: Sendable>: @
 
         if let existing = map[key] {
             currentCostBytes -= existing.costBytes
+            unlink(existing)
             existing.value = value
             existing.costBytes = cost
+            evictIfNeeded(
+                targetCostBytes: activeMaxCostBytes,
+                targetCount: activeMaxCount,
+                incomingCostBytes: cost,
+                incomingCount: 0
+            )
+            insertAtHead(existing)
             currentCostBytes += cost
-            moveToHead(existing)
         } else {
+            evictIfNeeded(
+                targetCostBytes: activeMaxCostBytes,
+                targetCount: activeMaxCount,
+                incomingCostBytes: cost,
+                incomingCount: 1
+            )
             let node = Node(key: key, value: value, costBytes: cost)
             map[key] = node
             insertAtHead(node)
             currentCostBytes += cost
         }
-
-        evictIfNeeded(targetCostBytes: activeMaxCostBytes, targetCount: activeMaxCount)
     }
 
     public func removeValue(forKey key: Key) {
@@ -212,8 +223,15 @@ public final class LeafspanCostLRU<Key: Hashable & Sendable, Value: Sendable>: @
         node.next = nil
     }
 
-    private func evictIfNeeded(targetCostBytes: Int, targetCount: Int) {
-        while (currentCostBytes > targetCostBytes || map.count > targetCount), let lru = tail {
+    private func evictIfNeeded(
+        targetCostBytes: Int,
+        targetCount: Int,
+        incomingCostBytes: Int = 0,
+        incomingCount: Int = 0
+    ) {
+        let maxAllowedCost = max(0, targetCostBytes - incomingCostBytes)
+        let maxAllowedCount = max(0, targetCount - incomingCount)
+        while (currentCostBytes > maxAllowedCost || map.count > maxAllowedCount), let lru = tail {
             map.removeValue(forKey: lru.key)
             currentCostBytes -= lru.costBytes
             unlink(lru)
