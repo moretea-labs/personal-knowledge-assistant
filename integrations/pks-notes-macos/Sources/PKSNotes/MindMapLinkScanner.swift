@@ -768,7 +768,9 @@ enum MindMapLinkScanner {
 
         let nodeIndent = leadingIndentColumns(in: lines[nodeID])
         let continuationIndent = MindMapOutline.listContinuationIndent(in: source, nodeID: nodeID) ?? nodeIndent
-        let blockLines = block.replacingOccurrences(of: "\r\n", with: "\n")
+        let blockLines = block
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\r", with: "\n")
             .trimmingCharacters(in: .newlines)
             .components(separatedBy: "\n")
         guard blockLines.contains(where: {
@@ -786,17 +788,22 @@ enum MindMapLinkScanner {
         ).text
     }
 
+    private static func containsNewline(_ text: String) -> Bool {
+        text.unicodeScalars.contains(where: { CharacterSet.newlines.contains($0) })
+    }
+
     static func appendMarkdownLinkToNodeBody(
         _ markdownLink: String,
         in source: String,
         nodeID: Int
     ) -> String? {
         let block = markdownLink.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !block.contains("\n") else { return nil }
+        guard !containsNewline(block) else { return nil }
         let incoming = links(in: block)
         guard incoming.count == 1, let link = incoming.first else { return nil }
 
         let parsed = MindMapOutline.nodes(in: source)
+        guard parsed.contains(where: { $0.id == nodeID }) else { return nil }
         let existing = presentations(in: source, nodes: parsed)[nodeID]?.links ?? []
         if existing.contains(where: { $0.target == link.target }) { return source }
         return appendBlockToNodeBody(block, in: source, nodeID: nodeID)
@@ -814,8 +821,7 @@ enum MindMapLinkScanner {
         guard !cleanTarget.isEmpty,
               !cleanTarget.contains("|"),
               !cleanTarget.contains("]"),
-              !cleanTarget.contains("\n"),
-              !cleanTarget.contains("\r"),
+              !containsNewline(cleanTarget),
               let node = parsed.first(where: { $0.id == nodeID }),
               lines.indices.contains(nodeID)
         else { return nil }
@@ -828,8 +834,7 @@ enum MindMapLinkScanner {
         let labelIsSafe = !cleanLabel.isEmpty
             && !cleanLabel.contains("|")
             && !cleanLabel.contains("]")
-            && !cleanLabel.contains("\n")
-            && !cleanLabel.contains("\r")
+            && !containsNewline(cleanLabel)
         let markup = labelIsSafe
             ? "[[\(cleanTarget)|\(cleanLabel)]]"
             : "[[\(cleanTarget)]]"
