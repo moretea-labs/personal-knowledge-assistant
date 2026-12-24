@@ -124,6 +124,7 @@ struct IPadDocumentInfoView: View {
                                                     .lineLimit(1)
                                                 Spacer(minLength: 0)
                                             }
+                                            .frame(minHeight: LeafspanDesignMetrics.minimumInteractiveTarget)
                                             .contentShape(Rectangle())
                                         }
                                         .buttonStyle(.plain)
@@ -136,7 +137,10 @@ struct IPadDocumentInfoView: View {
                                                 Image(systemName: "rectangle.split.2x1")
                                                     .font(.caption.weight(.semibold))
                                                     .foregroundStyle(appearance.theme.secondaryInk)
-                                                    .frame(width: 28, height: 28)
+                                                    .frame(
+                                                        width: LeafspanDesignMetrics.minimumInteractiveTarget,
+                                                        height: LeafspanDesignMetrics.minimumInteractiveTarget
+                                                    )
                                                     .contentShape(Rectangle())
                                             }
                                             .buttonStyle(.plain)
@@ -144,8 +148,9 @@ struct IPadDocumentInfoView: View {
                                             .accessibilityIdentifier("leafspan.docInfo.outlinkSplit.\(linkDoc.url.lastPathComponent)")
                                         }
                                     }
-                                    .padding(.horizontal, 12)
-                                    .padding(.vertical, 8)
+                                    .padding(.leading, 12)
+                                    .padding(.trailing, 4)
+                                    .padding(.vertical, 2)
                                     .background(
                                         RoundedRectangle(cornerRadius: 10, style: .continuous)
                                             .fill(appearance.theme.surface)
@@ -232,6 +237,7 @@ struct IPadDocumentInfoView: View {
                                                 .lineLimit(1)
                                             Spacer(minLength: 0)
                                         }
+                                        .frame(minHeight: LeafspanDesignMetrics.minimumInteractiveTarget)
                                         .contentShape(Rectangle())
                                     }
                                     .buttonStyle(.plain)
@@ -244,7 +250,10 @@ struct IPadDocumentInfoView: View {
                                             Image(systemName: "rectangle.split.2x1")
                                                 .font(.caption.weight(.semibold))
                                                 .foregroundStyle(appearance.theme.secondaryInk)
-                                                .frame(width: 28, height: 28)
+                                                .frame(
+                                                    minWidth: LeafspanDesignMetrics.minimumInteractiveTarget,
+                                                    minHeight: LeafspanDesignMetrics.minimumInteractiveTarget
+                                                )
                                                 .contentShape(Rectangle())
                                         }
                                         .buttonStyle(.plain)
@@ -252,8 +261,9 @@ struct IPadDocumentInfoView: View {
                                         .accessibilityIdentifier("leafspan.docInfo.backlinkSplit.\(linkDoc.url.lastPathComponent)")
                                     }
                                 }
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 8)
+                                .padding(.leading, 12)
+                                .padding(.trailing, 4)
+                                .padding(.vertical, 2)
                                 .background(
                                     RoundedRectangle(cornerRadius: 10, style: .continuous)
                                         .fill(appearance.theme.surface)
@@ -394,6 +404,7 @@ struct IPadCompanionDocumentPicker: View {
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
+                        .accessibilityIdentifier("leafspan.companionPicker.item.\(doc.url.lastPathComponent)")
                         .listRowBackground(appearance.theme.canvas)
                         .onAppear {
                             if idx >= prefetchIdx && visibleLimit < allMatches.count {
@@ -414,6 +425,7 @@ struct IPadCompanionDocumentPicker: View {
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button(String(localized: "Cancel")) { dismiss() }
+                        .accessibilityIdentifier("leafspan.companionPicker.cancel")
                 }
             }
         }

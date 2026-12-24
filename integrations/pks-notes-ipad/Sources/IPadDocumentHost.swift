@@ -24,6 +24,8 @@ struct IPadDocumentHost: View {
     @State private var isPDFStudyNoteActive = false
     @State private var isCompactChromeVisible = false
     @State private var pendingSwitcherFollowUp: IPadDocumentSwitcherFollowUp?
+    @State private var pendingCompanionPickerFollowUp: IPadDocumentHostModalFollowUp?
+    @State private var pendingInspectorFollowUp: IPadDocumentHostModalFollowUp?
     @State private var popoverFollowUpTask: Task<Void, Never>?
 
     private var companionDocument: LeafspanDocument? {
@@ -55,250 +57,300 @@ struct IPadDocumentHost: View {
     }
 
     var body: some View {
-        Group {
-            if let document,
-               let companionDocument,
-               foundation.isSplit,
-               !(document.kind == .pdf && isPDFStudyNoteActive) {
-                IPadCompanionHost(
-                    activePane: $activeCompanionPane,
-                    primaryTitle: document.name,
-                    companionTitle: companionDocument.name
-                ) {
-                    LeafspanDocumentDetail(
-                        document: document,
-                        workspaceRoot: workspaceRoot,
-                        initialPresentationMode: currentPresentationMode(for: document),
-                        onPresentationModeChange: { updatePresentationMode($0, for: document) },
-                        initialPDFPage: foundation.session(for: document).viewport.page,
-                        onPDFPageChange: { page in
-                            foundation.updateSession(document: document) { $0.viewport.page = page }
-                        },
-                        onStudyModeChange: { active in
-                            isPDFStudyNoteActive = active
-                            onStudyModeChange?(active)
-                        },
-                        isActive: foundation.interaction.focusedPane == .primary,
-                        onActivate: { foundation.focusPane(.primary) }
-                    )
-                    .id(document.id)
-                    .contentShape(Rectangle())
-                    .simultaneousGesture(TapGesture().onEnded {
-                        foundation.focusPane(.primary)
-                    })
-                } companion: {
-                    LeafspanDocumentDetail(
-                        document: companionDocument,
-                        workspaceRoot: workspaceRoot,
-                        initialPresentationMode: currentPresentationMode(for: companionDocument),
-                        onPresentationModeChange: { updatePresentationMode($0, for: companionDocument) },
-                        initialPDFPage: foundation.session(for: companionDocument).viewport.page,
-                        onPDFPageChange: { page in
-                            foundation.updateSession(document: companionDocument) { $0.viewport.page = page }
-                        },
-                        onStudyModeChange: nil,
-                        isActive: foundation.interaction.focusedPane == .companion,
-                        onActivate: { foundation.focusPane(.companion) }
-                    )
-                    .id(companionDocument.id)
-                    .contentShape(Rectangle())
-                    .simultaneousGesture(TapGesture().onEnded {
-                        foundation.focusPane(.companion)
-                    })
-                }
-            } else {
+        withInspectorAndPaywallSheets(withCompanionAndAppearanceSheets(withStateObservers(stageContent)))
+            .toolbar {
+                documentToolbarContent
+            }
+    }
+
+    @ViewBuilder
+    private var primaryStageBody: some View {
+        if let document,
+           let companionDocument,
+           foundation.isSplit,
+           !(document.kind == .pdf && isPDFStudyNoteActive) {
+            IPadCompanionHost(
+                activePane: $activeCompanionPane,
+                primaryTitle: document.name,
+                companionTitle: companionDocument.name
+            ) {
                 LeafspanDocumentDetail(
                     document: document,
                     workspaceRoot: workspaceRoot,
-                    initialPresentationMode: document.flatMap { currentPresentationMode(for: $0) },
-                    onPresentationModeChange: { mode in
-                        if let document { updatePresentationMode(mode, for: document) }
-                    },
-                    initialPDFPage: document.flatMap { foundation.session(for: $0).viewport.page },
+                    initialPresentationMode: currentPresentationMode(for: document),
+                    onPresentationModeChange: { updatePresentationMode($0, for: document) },
+                    initialPDFPage: foundation.session(for: document).viewport.page,
                     onPDFPageChange: { page in
-                        if let document {
-                            foundation.updateSession(document: document) { $0.viewport.page = page }
-                        }
+                        foundation.updateSession(document: document) { $0.viewport.page = page }
                     },
                     onStudyModeChange: { active in
                         isPDFStudyNoteActive = active
                         onStudyModeChange?(active)
                     },
-                    onCompactHUDVisibilityChange: { visible in
-                        withAnimation(.easeInOut(duration: 0.18)) {
-                            isCompactChromeVisible = visible
-                        }
-                    }
+                    isActive: foundation.interaction.focusedPane == .primary,
+                    onActivate: { foundation.focusPane(.primary) }
                 )
-                .id(document?.id)
+                .id(document.id)
+                .contentShape(Rectangle())
+                .simultaneousGesture(TapGesture().onEnded {
+                    foundation.focusPane(.primary)
+                })
+            } companion: {
+                LeafspanDocumentDetail(
+                    document: companionDocument,
+                    workspaceRoot: workspaceRoot,
+                    initialPresentationMode: currentPresentationMode(for: companionDocument),
+                    onPresentationModeChange: { updatePresentationMode($0, for: companionDocument) },
+                    initialPDFPage: foundation.session(for: companionDocument).viewport.page,
+                    onPDFPageChange: { page in
+                        foundation.updateSession(document: companionDocument) { $0.viewport.page = page }
+                    },
+                    onStudyModeChange: nil,
+                    isActive: foundation.interaction.focusedPane == .companion,
+                    onActivate: { foundation.focusPane(.companion) }
+                )
+                .id(companionDocument.id)
+                .contentShape(Rectangle())
+                .simultaneousGesture(TapGesture().onEnded {
+                    foundation.focusPane(.companion)
+                })
             }
-        }
-        .background(appearance.theme.canvas)
-        .safeAreaInset(edge: .top, spacing: 0) {
-            if IPadDocumentHostChromePolicy.shouldShowOpenTabsStrip(
-                openTabCount: workspace.openTabs.count,
-                hidesCompactPDFChrome: hidesCompactPDFChrome
-            ) {
-                openTabsStrip
-            }
-        }
-        .navigationTitle(document?.name ?? "Leafspan")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar(hidesCompactPDFChrome ? .hidden : .visible, for: .navigationBar)
-        .overlay(alignment: .topLeading) {
-            if hidesCompactPDFChrome, let onBackToLibrary {
-                Button {
-                    onBackToLibrary()
-                } label: {
-                    Image(systemName: "chevron.left")
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(appearance.theme.ink)
-                        .frame(width: 34, height: 34)
-                        .background(Circle().fill(appearance.theme.surface.opacity(0.85)))
-                        .overlay(Circle().strokeBorder(appearance.theme.hairline, lineWidth: 0.75))
-                        .frame(width: 44, height: 44)
-                        .contentShape(Rectangle())
+        } else {
+            LeafspanDocumentDetail(
+                document: document,
+                workspaceRoot: workspaceRoot,
+                initialPresentationMode: document.flatMap { currentPresentationMode(for: $0) },
+                onPresentationModeChange: { mode in
+                    if let document { updatePresentationMode(mode, for: document) }
+                },
+                initialPDFPage: document.flatMap { foundation.session(for: $0).viewport.page },
+                onPDFPageChange: { page in
+                    if let document {
+                        foundation.updateSession(document: document) { $0.viewport.page = page }
+                    }
+                },
+                onStudyModeChange: { active in
+                    isPDFStudyNoteActive = active
+                    onStudyModeChange?(active)
+                },
+                onCompactHUDVisibilityChange: { visible in
+                    withAnimation(.easeInOut(duration: 0.18)) {
+                        isCompactChromeVisible = visible
+                    }
                 }
-                .buttonStyle(.plain)
-                .padding(.leading, 7)
-                .padding(.top, 3)
-                .accessibilityLabel(String(localized: "Back to Library"))
-                .accessibilityIdentifier("leafspan.host.backToLibrary")
-            }
-        }
-        .onChange(of: activeCompanionPane) { _, pane in
-            let target: LeafspanWorkspaceFocusedPane = pane == .companion ? .companion : .primary
-            if foundation.interaction.companionDocumentID != nil,
-               foundation.interaction.focusedPane != target {
-                foundation.focusPane(target)
-            }
-        }
-        .onChange(of: foundation.interaction.focusedPane) { _, pane in
-            let target: IPadCompanionPane = pane == .companion ? .companion : .primary
-            if activeCompanionPane != target {
-                activeCompanionPane = target
-            }
-        }
-        .onChange(of: document?.id) { _, _ in
-            isPDFStudyNoteActive = false
-            isCompactChromeVisible = false
-        }
-        .onChange(of: foundation.interaction.companionDocumentID) { _, newID in
-            if newID == nil && isPDFStudyNoteActive {
-                isPDFStudyNoteActive = false
-            }
-        }
-        .onChange(of: foundation.isSplit) { _, isSplit in
-            let nextChrome = IPadDocumentHostChromePolicy.resolvedCompactChromeVisibilityAfterSplitChange(
-                isCompactChromeVisible: isCompactChromeVisible,
-                isSplit: isSplit
             )
-            if isCompactChromeVisible != nextChrome {
-                isCompactChromeVisible = nextChrome
-            }
+            .id(document?.id)
         }
-        .onChange(of: showsDocumentSwitcher) { _, isPresented in
-            if isPresented {
+    }
+
+    private var stageContent: some View {
+        primaryStageBody
+            .background(appearance.theme.canvas)
+            .safeAreaInset(edge: .top, spacing: 0) {
+                if IPadDocumentHostChromePolicy.shouldShowOpenTabsStrip(
+                    openTabCount: workspace.openTabs.count,
+                    hidesCompactPDFChrome: hidesCompactPDFChrome
+                ) {
+                    IPadOpenTabsStrip(activeDocumentID: document?.id) { tab in
+                        isPDFStudyNoteActive = false
+                        foundation.activateCompanion(tab)
+                        activeCompanionPane = .companion
+                    }
+                }
+            }
+            .navigationTitle(document?.name ?? "Leafspan")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar(hidesCompactPDFChrome ? .hidden : .visible, for: .navigationBar)
+            .overlay(alignment: .topLeading) {
+                if hidesCompactPDFChrome, let onBackToLibrary {
+                    Button {
+                        onBackToLibrary()
+                    } label: {
+                        Image(systemName: "chevron.left")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(appearance.theme.ink)
+                            .frame(width: 34, height: 34)
+                            .background(Circle().fill(appearance.theme.surface.opacity(0.85)))
+                            .overlay(Circle().strokeBorder(appearance.theme.hairline, lineWidth: 0.75))
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.leading, 7)
+                    .padding(.top, 3)
+                    .accessibilityLabel(String(localized: "Back to Library"))
+                    .accessibilityIdentifier("leafspan.host.backToLibrary")
+                }
+            }
+    }
+
+    private func withStateObservers<Content: View>(_ content: Content) -> some View {
+        content
+            .onChange(of: activeCompanionPane) { _, pane in
+                let target: LeafspanWorkspaceFocusedPane = pane == .companion ? .companion : .primary
+                if foundation.interaction.companionDocumentID != nil,
+                   foundation.interaction.focusedPane != target {
+                    foundation.focusPane(target)
+                }
+            }
+            .onChange(of: foundation.interaction.focusedPane) { _, pane in
+                let target: IPadCompanionPane = pane == .companion ? .companion : .primary
+                if activeCompanionPane != target {
+                    activeCompanionPane = target
+                }
+            }
+            .onChange(of: document?.id) { _, _ in
+                isPDFStudyNoteActive = false
+                isCompactChromeVisible = false
+            }
+            .onChange(of: foundation.interaction.companionDocumentID) { _, newID in
+                if newID == nil && isPDFStudyNoteActive {
+                    isPDFStudyNoteActive = false
+                }
+            }
+            .onChange(of: foundation.isSplit) { _, isSplit in
+                let nextChrome = IPadDocumentHostChromePolicy.resolvedCompactChromeVisibilityAfterSplitChange(
+                    isCompactChromeVisible: isCompactChromeVisible,
+                    isSplit: isSplit
+                )
+                if isCompactChromeVisible != nextChrome {
+                    isCompactChromeVisible = nextChrome
+                }
+            }
+            .onChange(of: showsDocumentSwitcher) { _, isPresented in
+                if isPresented {
+                    popoverFollowUpTask?.cancel()
+                    popoverFollowUpTask = nil
+                    pendingSwitcherFollowUp = nil
+                }
+            }
+            .onChange(of: isChoosingCompanion) { _, isPresented in
+                if isPresented {
+                    pendingCompanionPickerFollowUp = nil
+                }
+            }
+            .onChange(of: foundation.interaction.inspector) { _, inspector in
+                if inspector == .properties || inspector == .relationships {
+                    pendingInspectorFollowUp = nil
+                }
+            }
+            .onDisappear {
                 popoverFollowUpTask?.cancel()
                 popoverFollowUpTask = nil
                 pendingSwitcherFollowUp = nil
+                pendingCompanionPickerFollowUp = nil
+                pendingInspectorFollowUp = nil
             }
-        }
-        .onDisappear {
-            popoverFollowUpTask?.cancel()
-            popoverFollowUpTask = nil
-            pendingSwitcherFollowUp = nil
-        }
+    }
 
-        .sheet(isPresented: $isChoosingCompanion) {
-            IPadCompanionDocumentPicker(
-                documents: eligibleCompanionDocuments,
-                onSelect: { selected in
-                    isPDFStudyNoteActive = false
-                    foundation.activateCompanion(selected)
-                    activeCompanionPane = .companion
-                }
-            )
-            .environmentObject(appearance)
-        }
-        .sheet(
-            isPresented: Binding(
-                get: { horizontalSizeClass == .compact && showsAppearancePopover },
-                set: { showsAppearancePopover = $0 }
-            )
-        ) {
-            NavigationStack {
-                IPadAppearancePopover()
-                    .environmentObject(appearance)
-                    .environmentObject(platform)
-                    .navigationTitle(String(localized: "Appearance"))
-                    .navigationBarTitleDisplayMode(.inline)
-                    .toolbar {
-                        ToolbarItem(placement: .topBarTrailing) {
-                            Button(String(localized: "Done")) { showsAppearancePopover = false }
-                        }
+    private func withCompanionAndAppearanceSheets<Content: View>(_ content: Content) -> some View {
+        content
+            .sheet(
+                isPresented: $isChoosingCompanion,
+                onDismiss: {
+                    if let followUp = IPadDocumentHostModalFollowUpPolicy.consumePending(
+                        &pendingCompanionPickerFollowUp
+                    ) {
+                        performHostModalFollowUp(followUp)
                     }
+                }
+            ) {
+                IPadCompanionDocumentPicker(
+                    documents: eligibleCompanionDocuments,
+                    onSelect: { selected in
+                        requestCompanionPickerFollowUp(.openSplit(selected))
+                    }
+                )
+                .environmentObject(appearance)
             }
-            .presentationDetents([.medium, .large])
-        }
-        .sheet(isPresented: $showingProPaywall) {
-            IPadProPaywallView()
-                .environmentObject(purchases)
-                .environmentObject(appearance)
-        }
-        .sheet(
-            isPresented: Binding(
-                get: {
-                    foundation.interaction.inspector == .properties
-                        || foundation.interaction.inspector == .relationships
-                },
-                set: { isPresented in
-                    if !isPresented,
-                       foundation.interaction.inspector == .properties
-                        || foundation.interaction.inspector == .relationships {
-                        foundation.closeInspector()
-                    }
-                }
-            )
-        ) {
-            if let inspected = inspectedDocument {
+            .sheet(
+                isPresented: Binding(
+                    get: { horizontalSizeClass == .compact && showsAppearancePopover },
+                    set: { showsAppearancePopover = $0 }
+                )
+            ) {
                 NavigationStack {
-                    IPadDocumentInfoView(
-                        document: inspected,
-                        workspaceRoot: workspaceRoot,
-                        onSelectBacklink: { target in
-                            foundation.closeInspector()
-                            workspace.selectedDocument = target
-                        },
-                        onOpenBacklinkInSplit: { target in
-                            foundation.closeInspector()
-                            isPDFStudyNoteActive = false
-                            foundation.activateCompanion(target)
-                            activeCompanionPane = .companion
-                        }
-                    )
-                    .navigationTitle(
-                        foundation.interaction.inspector == .relationships
-                            ? String(localized: "Links & Backlinks")
-                            : String(localized: "Document Info")
-                    )
-                    .navigationBarTitleDisplayMode(.inline)
-                    .toolbar {
-                        ToolbarItem(placement: .topBarTrailing) {
-                            Button(String(localized: "Done")) {
-                                foundation.closeInspector()
+                    IPadAppearancePopover()
+                        .environmentObject(appearance)
+                        .environmentObject(platform)
+                        .navigationTitle(String(localized: "Appearance"))
+                        .navigationBarTitleDisplayMode(.inline)
+                        .toolbar {
+                            ToolbarItem(placement: .topBarTrailing) {
+                                Button(String(localized: "Done")) { showsAppearancePopover = false }
                             }
-                            .accessibilityIdentifier("leafspan.docInfo.done")
                         }
-                    }
                 }
-                .environmentObject(workspace)
-                .environmentObject(appearance)
-                .environmentObject(platform)
                 .presentationDetents([.medium, .large])
             }
-        }
-        .toolbar {
+    }
+
+    private func withInspectorAndPaywallSheets<Content: View>(_ content: Content) -> some View {
+        content
+            .sheet(isPresented: $showingProPaywall) {
+                IPadProPaywallView()
+                    .environmentObject(purchases)
+                    .environmentObject(appearance)
+            }
+            .sheet(
+                isPresented: Binding(
+                    get: {
+                        foundation.interaction.inspector == .properties
+                            || foundation.interaction.inspector == .relationships
+                    },
+                    set: { isPresented in
+                        if !isPresented,
+                           foundation.interaction.inspector == .properties
+                            || foundation.interaction.inspector == .relationships {
+                            foundation.closeInspector()
+                        }
+                    }
+                ),
+                onDismiss: {
+                    if let followUp = IPadDocumentHostModalFollowUpPolicy.consumePending(
+                        &pendingInspectorFollowUp
+                    ) {
+                        performHostModalFollowUp(followUp)
+                    }
+                }
+            ) {
+                if let inspected = inspectedDocument {
+                    NavigationStack {
+                        IPadDocumentInfoView(
+                            document: inspected,
+                            workspaceRoot: workspaceRoot,
+                            onSelectBacklink: { target in
+                                requestInspectorFollowUp(.openPrimary(target))
+                            },
+                            onOpenBacklinkInSplit: { target in
+                                requestInspectorFollowUp(.openSplit(target))
+                            }
+                        )
+                        .navigationTitle(
+                            foundation.interaction.inspector == .relationships
+                                ? String(localized: "Links & Backlinks")
+                                : String(localized: "Document Info")
+                        )
+                        .navigationBarTitleDisplayMode(.inline)
+                        .toolbar {
+                            ToolbarItem(placement: .topBarTrailing) {
+                                Button(String(localized: "Done")) {
+                                    foundation.closeInspector()
+                                }
+                                .accessibilityIdentifier("leafspan.docInfo.done")
+                            }
+                        }
+                    }
+                    .environmentObject(workspace)
+                    .environmentObject(appearance)
+                    .environmentObject(platform)
+                    .presentationDetents([.medium, .large])
+                }
+            }
+    }
+
+    @ToolbarContentBuilder
+    private var documentToolbarContent: some ToolbarContent {
             ToolbarItemGroup(placement: .topBarLeading) {
                 if let onBackToLibrary {
                     Button {
@@ -453,10 +505,10 @@ struct IPadDocumentHost: View {
                         Image(systemName: "ellipsis.circle")
                     }
                     .accessibilityLabel(String(localized: "Document"))
+                    .accessibilityIdentifier("leafspan.host.documentMenu")
                 }
             }
         }
-    }
 
 
     private func documentSwitcherButton(for document: LeafspanDocument) -> some View {
@@ -556,132 +608,6 @@ struct IPadDocumentHost: View {
         .environmentObject(appearance)
     }
 
-    private var openTabsStrip: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 6) {
-                ForEach(workspace.openTabs) { tab in
-                    openTabChip(for: tab)
-                }
-            }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 6)
-        }
-        .background(appearance.theme.sidebarCanvas.opacity(0.95))
-        .overlay(alignment: .bottom) {
-            Rectangle()
-                .fill(appearance.theme.hairline)
-                .frame(height: 0.5)
-        }
-    }
-
-    private func openTabChip(for tab: LeafspanDocument) -> some View {
-        let isActive = tab.id == document?.id
-        return HStack(spacing: 6) {
-            Button {
-                if workspace.selectedDocument?.id != tab.id {
-                    workspace.selectedDocument = tab
-                }
-            } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: tab.kind.iPadSymbolName)
-                        .font(.system(size: 11.5, weight: .medium))
-                        .foregroundStyle(isActive ? appearance.theme.accent : tab.kind.iPadTint(theme: appearance.theme))
-                    Text(tab.name)
-                        .font(.caption.weight(isActive ? .semibold : .medium))
-                        .foregroundStyle(isActive ? appearance.theme.ink : appearance.theme.secondaryInk)
-                        .lineLimit(1)
-                        .frame(maxWidth: 160, alignment: .leading)
-                }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-
-            Button {
-                withAnimation(.spring(response: 0.22, dampingFraction: 0.86)) {
-                    if foundation.interaction.companionDocumentID == tab.id {
-                        foundation.activateCompanion(nil)
-                    }
-                    workspace.closeTab(tab)
-                }
-            } label: {
-                Image(systemName: "xmark")
-                    .font(.system(size: 9.5, weight: .bold))
-                    .foregroundStyle(appearance.theme.mutedInk)
-                    .frame(width: 20, height: 20)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(String(localized: "Close Tab"))
-            .accessibilityIdentifier("leafspan.document.tab.close.\(tab.id)")
-        }
-        .padding(.leading, 10)
-        .padding(.trailing, 5)
-        .padding(.vertical, 5)
-        .background(
-            Capsule(style: .continuous)
-                .fill(isActive ? appearance.theme.canvas : appearance.theme.surface.opacity(0.65))
-        )
-        .overlay(
-            Capsule(style: .continuous)
-                .strokeBorder(isActive ? appearance.theme.accent.opacity(0.35) : appearance.theme.hairline, lineWidth: 0.75)
-        )
-        .hoverEffect(.highlight)
-        .contextMenu {
-            openTabChipContextMenu(for: tab)
-        }
-    }
-
-    @ViewBuilder
-    private func openTabChipContextMenu(for tab: LeafspanDocument) -> some View {
-        if tab.id != document?.id {
-            Button {
-                isPDFStudyNoteActive = false
-                foundation.activateCompanion(tab)
-                activeCompanionPane = .companion
-            } label: {
-                Label(String(localized: "Open in Split View"), systemImage: "rectangle.split.2x1")
-            }
-        }
-        Button {
-            withAnimation(.spring(response: 0.22, dampingFraction: 0.86)) {
-                if foundation.interaction.companionDocumentID == tab.id {
-                    foundation.activateCompanion(nil)
-                }
-                workspace.closeTab(tab)
-            }
-        } label: {
-            Label(String(localized: "Close Tab"), systemImage: "xmark")
-        }
-        if workspace.openTabs.count > 1 {
-            Button {
-                let others = workspace.openTabs.filter { $0.id != tab.id }
-                withAnimation(.spring(response: 0.22, dampingFraction: 0.86)) {
-                    if foundation.interaction.companionDocumentID != nil {
-                        foundation.activateCompanion(nil)
-                    }
-                    workspace.selectedDocument = tab
-                    for other in others {
-                        workspace.closeTab(other)
-                    }
-                }
-            } label: {
-                Label(String(localized: "Close Other Tabs"), systemImage: "xmark.circle")
-            }
-        }
-        Divider()
-        Button(role: .destructive) {
-            let allTabs = workspace.openTabs
-            withAnimation(.spring(response: 0.22, dampingFraction: 0.86)) {
-                foundation.activateCompanion(nil)
-                for item in allTabs {
-                    workspace.closeTab(item)
-                }
-            }
-        } label: {
-            Label(String(localized: "Close All Tabs"), systemImage: "xmark.square")
-        }
-    }
-
     private func requestSwitcherFollowUp(_ followUp: IPadDocumentSwitcherFollowUp) {
         popoverFollowUpTask?.cancel()
         popoverFollowUpTask = nil
@@ -718,8 +644,43 @@ struct IPadDocumentHost: View {
         case .documentInfo:
             foundation.setInspector(.properties)
         case .setCompanion(let doc):
+            performHostModalFollowUp(.openSplit(doc))
+        }
+    }
+
+    private func requestCompanionPickerFollowUp(_ followUp: IPadDocumentHostModalFollowUp) {
+        let plan = IPadDocumentHostModalFollowUpPolicy.planRequest(
+            followUp,
+            isCompact: horizontalSizeClass == .compact
+        )
+        pendingCompanionPickerFollowUp = plan.pendingFollowUp
+        if let immediate = plan.immediateFollowUp {
+            performHostModalFollowUp(immediate)
+        }
+    }
+
+    private func requestInspectorFollowUp(_ followUp: IPadDocumentHostModalFollowUp) {
+        let plan = IPadDocumentHostModalFollowUpPolicy.planRequest(
+            followUp,
+            isCompact: horizontalSizeClass == .compact
+        )
+        pendingInspectorFollowUp = plan.pendingFollowUp
+        if plan.shouldDismissModal {
+            foundation.closeInspector()
+        }
+        if let immediate = plan.immediateFollowUp {
+            performHostModalFollowUp(immediate)
+        }
+    }
+
+    private func performHostModalFollowUp(_ followUp: IPadDocumentHostModalFollowUp) {
+        switch followUp {
+        case .openPrimary(let target):
+            workspace.selectedDocument = target
+        case .openSplit(let target):
+            guard target.id != document?.id else { return }
             isPDFStudyNoteActive = false
-            foundation.activateCompanion(doc)
+            foundation.activateCompanion(target)
             activeCompanionPane = .companion
         }
     }

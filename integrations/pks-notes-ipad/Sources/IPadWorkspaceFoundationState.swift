@@ -605,3 +605,41 @@ enum IPadDocumentSwitcherFollowUpPolicy {
         return pending
     }
 }
+
+enum IPadDocumentHostModalFollowUp: Equatable {
+    case openPrimary(LeafspanDocument)
+    case openSplit(LeafspanDocument)
+}
+
+enum IPadDocumentHostModalFollowUpPolicy {
+    struct RequestPlan: Equatable {
+        let shouldDismissModal: Bool
+        let pendingFollowUp: IPadDocumentHostModalFollowUp?
+        let immediateFollowUp: IPadDocumentHostModalFollowUp?
+    }
+
+    static func planRequest(
+        _ followUp: IPadDocumentHostModalFollowUp,
+        isCompact: Bool
+    ) -> RequestPlan {
+        if isCompact {
+            return RequestPlan(
+                shouldDismissModal: true,
+                pendingFollowUp: followUp,
+                immediateFollowUp: nil
+            )
+        }
+        return RequestPlan(
+            shouldDismissModal: true,
+            pendingFollowUp: nil,
+            immediateFollowUp: followUp
+        )
+    }
+
+    static func consumePending(
+        _ pending: inout IPadDocumentHostModalFollowUp?
+    ) -> IPadDocumentHostModalFollowUp? {
+        defer { pending = nil }
+        return pending
+    }
+}

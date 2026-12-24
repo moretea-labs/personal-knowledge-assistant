@@ -2115,4 +2115,89 @@ final class LeafspanIPadUITests: XCTestCase {
         XCTAssertTrue(backButton.waitForExistence(timeout: 4))
         backButton.tap()
     }
+
+    @MainActor
+    func testCompactLinksAndCompanionPickerOpenCompanionDrawerAfterDismiss() throws {
+        try "# Alpha Note\n\nSee [[Beta Target]] for details.\n"
+            .write(to: vaultURL.appendingPathComponent("Alpha Note.md"), atomically: true, encoding: .utf8)
+        try "# Beta Target\n\nBack to [[Alpha Note]].\n"
+            .write(to: vaultURL.appendingPathComponent("Beta Target.md"), atomically: true, encoding: .utf8)
+        try "# Gamma Companion\n\nReference material.\n"
+            .write(to: vaultURL.appendingPathComponent("Gamma Companion.md"), atomically: true, encoding: .utf8)
+
+        let app = launchApp()
+        let alphaItem = libraryItem(app, filename: "Alpha Note.md")
+        XCTAssertTrue(alphaItem.waitForExistence(timeout: 10))
+        alphaItem.tap()
+
+        // Skip on regular-width layouts where companion renders side-by-side instead of sheet drawer
+        guard app.buttons["leafspan.markdown.compactMore"].waitForExistence(timeout: 6) else {
+            throw XCTSkip("Compact companion drawer follow-up test only applies in compact size class")
+        }
+
+        let docMenu = app.buttons["leafspan.host.documentMenu"]
+        XCTAssertTrue(docMenu.waitForExistence(timeout: 5))
+        docMenu.tap()
+
+        let linksItem = app.buttons.matching(
+            NSPredicate(format: "label == %@ OR label == %@", "Links & Backlinks", "链接与反向链接")
+        ).firstMatch
+        XCTAssertTrue(linksItem.waitForExistence(timeout: 4))
+        linksItem.tap()
+
+        let splitOutlinkButton = app.buttons["leafspan.docInfo.outlinkSplit.Beta Target.md"]
+        XCTAssertTrue(splitOutlinkButton.waitForExistence(timeout: 6))
+        // iOS .medium sheet detent scales sheet content slightly (~386/402), so a 44pt target measures ~42.25pt on screen
+        XCTAssertGreaterThanOrEqual(splitOutlinkButton.frame.width, 42.0)
+        XCTAssertGreaterThanOrEqual(splitOutlinkButton.frame.height, 42.0)
+        splitOutlinkButton.tap()
+
+        let drawerDone = app.buttons["leafspan.companion.drawer.done"]
+        XCTAssertTrue(drawerDone.waitForExistence(timeout: 8), "Companion drawer must open after Links & Backlinks sheet dismisses")
+
+        if let shotDir = ProcessInfo.processInfo.environment["LEAFSPAN_UI_SHOT_DIR"], !shotDir.isEmpty {
+            let dirURL = URL(fileURLWithPath: shotDir, isDirectory: true)
+            try FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
+            try XCUIScreen.main.screenshot().pngRepresentation
+                .write(to: dirURL.appendingPathComponent("compact_links_split_companion_drawer.png"), options: .atomic)
+        }
+
+        drawerDone.tap()
+        let openDrawerButton = app.buttons["leafspan.companion.openDrawer"]
+        XCTAssertTrue(openDrawerButton.waitForExistence(timeout: 6))
+        openDrawerButton.tap()
+        XCTAssertTrue(drawerDone.waitForExistence(timeout: 6))
+        drawerDone.tap()
+
+        // Now switch companion via Choose Companion… picker sheet
+        XCTAssertTrue(docMenu.waitForExistence(timeout: 5))
+        docMenu.tap()
+        let chooseCompanion = app.buttons.matching(
+            NSPredicate(format: "label CONTAINS[cd] %@ OR label CONTAINS[cd] %@", "Choose Companion", "选择伴随文档")
+        ).firstMatch
+        XCTAssertTrue(chooseCompanion.waitForExistence(timeout: 4))
+        chooseCompanion.tap()
+
+        let gammaRow = app.buttons["leafspan.companionPicker.item.Gamma Companion.md"]
+        XCTAssertTrue(gammaRow.waitForExistence(timeout: 6))
+        gammaRow.tap()
+
+        XCTAssertTrue(drawerDone.waitForExistence(timeout: 8), "Companion drawer must open after Companion Picker sheet dismisses")
+        drawerDone.tap()
+
+        // Open Links & Backlinks and navigate primary to Beta Target
+        XCTAssertTrue(docMenu.waitForExistence(timeout: 5))
+        docMenu.tap()
+        XCTAssertTrue(linksItem.waitForExistence(timeout: 4))
+        linksItem.tap()
+
+        let outlinkRow = app.buttons["leafspan.docInfo.outlink.Beta Target.md"]
+        XCTAssertTrue(outlinkRow.waitForExistence(timeout: 6))
+        outlinkRow.tap()
+
+        let backButton = app.buttons["leafspan.host.backToLibrary"]
+        XCTAssertTrue(backButton.waitForExistence(timeout: 6))
+        backButton.tap()
+        XCTAssertTrue(alphaItem.waitForExistence(timeout: 8))
+    }
 }

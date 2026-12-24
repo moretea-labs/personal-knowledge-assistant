@@ -143,3 +143,135 @@ struct IPadDocumentSwitcherPopoverView: View {
         )
     }
 }
+
+struct IPadOpenTabsStrip: View {
+    let activeDocumentID: String?
+    let onOpenInSplit: (LeafspanDocument) -> Void
+
+    @EnvironmentObject private var workspace: IPadWorkspaceCoordinator
+    @EnvironmentObject private var foundation: IPadWorkspaceFoundationState
+    @EnvironmentObject private var appearance: IPadAppearanceStore
+
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                ForEach(workspace.openTabs) { tab in
+                    openTabChip(for: tab)
+                }
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 6)
+        }
+        .background(appearance.theme.sidebarCanvas.opacity(0.95))
+        .overlay(alignment: .bottom) {
+            Rectangle()
+                .fill(appearance.theme.hairline)
+                .frame(height: 0.5)
+        }
+    }
+
+    private func openTabChip(for tab: LeafspanDocument) -> some View {
+        let isActive = tab.id == activeDocumentID
+        return HStack(spacing: 6) {
+            Button {
+                if workspace.selectedDocument?.id != tab.id {
+                    workspace.selectedDocument = tab
+                }
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: tab.kind.iPadSymbolName)
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(isActive ? appearance.theme.accent : tab.kind.iPadTint(theme: appearance.theme))
+                    Text(tab.name)
+                        .font(.caption.weight(isActive ? .semibold : .medium))
+                        .foregroundStyle(isActive ? appearance.theme.ink : appearance.theme.secondaryInk)
+                        .lineLimit(1)
+                        .frame(maxWidth: 160, alignment: .leading)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            Button {
+                closeTab(tab)
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 9.5, weight: .bold))
+                    .foregroundStyle(appearance.theme.mutedInk)
+                    .frame(width: 20, height: 20)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(String(localized: "Close Tab"))
+            .accessibilityIdentifier("leafspan.document.tab.close.\(tab.id)")
+        }
+        .padding(.leading, 10)
+        .padding(.trailing, 5)
+        .padding(.vertical, 5)
+        .background(
+            Capsule(style: .continuous)
+                .fill(isActive ? appearance.theme.canvas : appearance.theme.surface.opacity(0.65))
+        )
+        .overlay(
+            Capsule(style: .continuous)
+                .strokeBorder(isActive ? appearance.theme.accent.opacity(0.35) : appearance.theme.hairline, lineWidth: 0.75)
+        )
+        .hoverEffect(.highlight)
+        .contextMenu {
+            openTabChipContextMenu(for: tab)
+        }
+    }
+
+    @ViewBuilder
+    private func openTabChipContextMenu(for tab: LeafspanDocument) -> some View {
+        if tab.id != activeDocumentID {
+            Button {
+                onOpenInSplit(tab)
+            } label: {
+                Label(String(localized: "Open in Split View"), systemImage: "rectangle.split.2x1")
+            }
+        }
+        Button {
+            closeTab(tab)
+        } label: {
+            Label(String(localized: "Close Tab"), systemImage: "xmark")
+        }
+        if workspace.openTabs.count > 1 {
+            Button {
+                let others = workspace.openTabs.filter { $0.id != tab.id }
+                withAnimation(.spring(response: 0.22, dampingFraction: 0.86)) {
+                    if foundation.interaction.companionDocumentID != nil {
+                        foundation.activateCompanion(nil)
+                    }
+                    workspace.selectedDocument = tab
+                    for other in others {
+                        workspace.closeTab(other)
+                    }
+                }
+            } label: {
+                Label(String(localized: "Close Other Tabs"), systemImage: "xmark.circle")
+            }
+        }
+        Divider()
+        Button(role: .destructive) {
+            let allTabs = workspace.openTabs
+            withAnimation(.spring(response: 0.22, dampingFraction: 0.86)) {
+                foundation.activateCompanion(nil)
+                for item in allTabs {
+                    workspace.closeTab(item)
+                }
+            }
+        } label: {
+            Label(String(localized: "Close All Tabs"), systemImage: "xmark.square")
+        }
+    }
+
+    private func closeTab(_ tab: LeafspanDocument) {
+        withAnimation(.spring(response: 0.22, dampingFraction: 0.86)) {
+            if foundation.interaction.companionDocumentID == tab.id {
+                foundation.activateCompanion(nil)
+            }
+            workspace.closeTab(tab)
+        }
+    }
+}

@@ -2449,4 +2449,37 @@ final class LeafspanIPadLifecycleTests: XCTestCase {
         XCTAssertEqual(appliedSources.last, moved.source)
         XCTAssertTrue(undoTarget.canUndo)
     }
+
+    func testDocumentHostModalFollowUpPolicyDefersCompactModalTransitionsAndConsumesOnce() {
+        let targetDoc = LeafspanDocument(
+            url: URL(fileURLWithPath: "/tmp/Target.md"),
+            kind: .markdown,
+            modifiedAt: Date()
+        )
+
+        let compactSplit = IPadDocumentHostModalFollowUpPolicy.planRequest(.openSplit(targetDoc), isCompact: true)
+        XCTAssertTrue(compactSplit.shouldDismissModal)
+        XCTAssertEqual(compactSplit.pendingFollowUp, .openSplit(targetDoc))
+        XCTAssertNil(compactSplit.immediateFollowUp)
+
+        let compactPrimary = IPadDocumentHostModalFollowUpPolicy.planRequest(.openPrimary(targetDoc), isCompact: true)
+        XCTAssertTrue(compactPrimary.shouldDismissModal)
+        XCTAssertEqual(compactPrimary.pendingFollowUp, .openPrimary(targetDoc))
+        XCTAssertNil(compactPrimary.immediateFollowUp)
+
+        let regularSplit = IPadDocumentHostModalFollowUpPolicy.planRequest(.openSplit(targetDoc), isCompact: false)
+        XCTAssertTrue(regularSplit.shouldDismissModal)
+        XCTAssertNil(regularSplit.pendingFollowUp)
+        XCTAssertEqual(regularSplit.immediateFollowUp, .openSplit(targetDoc))
+
+        let regularPrimary = IPadDocumentHostModalFollowUpPolicy.planRequest(.openPrimary(targetDoc), isCompact: false)
+        XCTAssertTrue(regularPrimary.shouldDismissModal)
+        XCTAssertNil(regularPrimary.pendingFollowUp)
+        XCTAssertEqual(regularPrimary.immediateFollowUp, .openPrimary(targetDoc))
+
+        var pending = compactSplit.pendingFollowUp
+        XCTAssertEqual(IPadDocumentHostModalFollowUpPolicy.consumePending(&pending), .openSplit(targetDoc))
+        XCTAssertNil(pending)
+        XCTAssertNil(IPadDocumentHostModalFollowUpPolicy.consumePending(&pending))
+    }
 }
