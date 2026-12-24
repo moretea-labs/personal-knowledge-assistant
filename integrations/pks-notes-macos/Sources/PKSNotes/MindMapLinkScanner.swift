@@ -629,12 +629,21 @@ enum MindMapLinkScanner {
             var refLinks: [MindMapLink] = []
             if let refUseRegex {
                 let nsLine = line as NSString
-                for m in refUseRegex.matches(in: line, range: NSRange(location: 0, length: nsLine.length))
-                where m.numberOfRanges >= 3 {
-                    let label = nsLine.substring(with: m.range(at: 1))
-                    let refKey = nsLine.substring(with: m.range(at: 2)).lowercased()
-                    if let target = refDefs[refKey] {
-                        refLinks.append(MindMapLink(label: label, target: target))
+                let refMatches = refUseRegex.matches(in: line, range: NSRange(location: 0, length: nsLine.length))
+                if !refMatches.isEmpty {
+                    let units = Array(line.utf16)
+                    let codeRanges = inlineCodeRanges(in: line)
+                    for m in refMatches where m.numberOfRanges >= 3 {
+                        let start = m.range.location
+                        guard !isEscaped(at: start, in: units),
+                              start == 0 || includeImages || nsLine.character(at: start - 1) != 33,
+                              !codeRanges.contains(where: { NSIntersectionRange($0, m.range).length > 0 })
+                        else { continue }
+                        let label = nsLine.substring(with: m.range(at: 1))
+                        let refKey = nsLine.substring(with: m.range(at: 2)).lowercased()
+                        if let target = refDefs[refKey] {
+                            refLinks.append(MindMapLink(label: label, target: target))
+                        }
                     }
                 }
             }
