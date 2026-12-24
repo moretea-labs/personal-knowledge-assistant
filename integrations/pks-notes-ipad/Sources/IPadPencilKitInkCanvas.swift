@@ -70,6 +70,8 @@ final class IPadInkHostState: ObservableObject {
     var onDrawingChange: ((Data) -> Void)?
 
     private weak var undoManager: UndoManager?
+    private var pendingViewportUpdate: (offset: CGPoint, zoom: CGFloat, viewport: CGSize?)?
+    private var viewportUpdateScheduled = false
 
     init(
         tool: LeafspanInkToolState = .defaultPen,
@@ -171,7 +173,16 @@ final class IPadInkHostState: ObservableObject {
     }
 
     fileprivate func updateViewport(offset: CGPoint, zoom: CGFloat, viewport size: CGSize? = nil) {
-        viewport.update(offset: offset, zoom: zoom, viewport: size)
+        pendingViewportUpdate = (offset: offset, zoom: zoom, viewport: size)
+        guard !viewportUpdateScheduled else { return }
+        viewportUpdateScheduled = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.viewportUpdateScheduled = false
+            guard let pending = self.pendingViewportUpdate else { return }
+            self.pendingViewportUpdate = nil
+            self.viewport.update(offset: pending.offset, zoom: pending.zoom, viewport: pending.viewport)
+        }
     }
 
     private func refreshUndoAvailability() {
