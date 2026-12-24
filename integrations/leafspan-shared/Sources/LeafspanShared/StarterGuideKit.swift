@@ -64,7 +64,7 @@ public enum LeafspanStarterGuideKit {
 
         var folderURL = root.appendingPathComponent(baseFolderName, isDirectory: true)
         var suffix = 2
-        while fm.fileExists(atPath: folderURL.path) {
+        while entryExists(atPath: folderURL.path, fileManager: fm) {
             folderURL = root.appendingPathComponent("\(baseFolderName) \(suffix)", isDirectory: true)
             suffix += 1
         }
@@ -125,6 +125,14 @@ public enum LeafspanStarterGuideKit {
             flowchartURL: flowURL,
             shortcutsNoteURL: shortcutsURL
         )
+    }
+
+    private static func entryExists(atPath path: String, fileManager: FileManager) -> Bool {
+        if fileManager.fileExists(atPath: path) {
+            return true
+        }
+        // Treat dangling symlinks as occupied so createDirectory never fails or traverses them.
+        return (try? fileManager.attributesOfItem(atPath: path)) != nil
     }
 
     private static func encodeRelativeFilename(_ filename: String) -> String {
