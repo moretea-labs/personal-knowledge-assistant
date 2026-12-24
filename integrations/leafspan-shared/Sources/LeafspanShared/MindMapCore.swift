@@ -206,7 +206,7 @@ public enum LeafspanMindMapProjection {
     ) -> [Int: Int] {
         guard !oldNodes.isEmpty, !newNodes.isEmpty else { return [:] }
         if nodesMatchInPlace(oldNodes, newNodes) {
-            return Dictionary(uniqueKeysWithValues: zip(oldNodes, newNodes).map { ($0.id, $1.id) })
+            return Dictionary(zip(oldNodes, newNodes).map { ($0.id, $1.id) }, uniquingKeysWith: { _, latest in latest })
         }
 
         var result = diffBasedLineIndexMap(from: oldNodes, to: newNodes)

@@ -45,7 +45,8 @@ public enum LeafspanMindMapTreeLayout {
         let parentByID = LeafspanMindMapProjection.parentByID(in: nodes)
         let childrenByID = LeafspanMindMapProjection.childrenByID(in: nodes)
         let nodeByID = Dictionary(
-            uniqueKeysWithValues: nodes.map { ($0.id, $0) }
+            nodes.map { ($0.id, $0) },
+            uniquingKeysWith: { _, latest in latest }
         )
 
         func nodeSize(_ node: LeafspanMindMapNode) -> CGSize {
