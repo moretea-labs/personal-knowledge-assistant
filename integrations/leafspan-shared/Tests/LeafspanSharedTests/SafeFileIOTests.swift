@@ -429,4 +429,99 @@ final class SafeFileIOTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: target), Data())
     }
 
+    func testWriteTextAtomicallyPreservesEncodingAndLineEndingInConflictCopyAndReturnsDiskModifiedDate() throws {
+        let target = tempRoot.appendingPathComponent("conflict-encoded.md")
+        try "remote body".write(to: target, atomically: true, encoding: .utf8)
+        let attrs = try fm.attributesOfItem(atPath: target.path)
+        let diskModified = try XCTUnwrap(attrs[.modificationDate] as? Date)
+        let staleExpected = diskModified.addingTimeInterval(-10.0)
+        let fixedNow = Date(timeIntervalSince1970: 1_700_000_700)
+
+        let outcome = try LeafspanSafeFileWriter.writeTextAtomically(
+            "\u{FEFF}line1\nline2",
+            to: target,
+            expectedModifiedAt: staleExpected,
+            encoding: .utf8BOM,
+            lineEnding: .crlf,
+            now: fixedNow
+        )
+
+        guard case .conflictSaved(let conflictURL, let returnedModified) = outcome else {
+            return XCTFail("Expected .conflictSaved outcome, got \(outcome)")
+        }
+        XCTAssertEqual(returnedModified, diskModified)
+        let raw = try Data(contentsOf: conflictURL)
+        XCTAssertEqual(Array(raw.prefix(3)), [0xEF, 0xBB, 0xBF])
+        XCTAssertEqual(String(data: raw.dropFirst(3), encoding: .utf8), "line1\r\nline2")
+        XCTAssertEqual(try String(contentsOf: target, encoding: .utf8), "remote body")
+    }
+
+    func testWriteTextAtomicallySkipsConflictCopyWhenDiskUTF16LEMatchesNormalizedIncoming() throws {
+        let target = tempRoot.appendingPathComponent("utf16-same.md")
+        let diskData = LeafspanTextEncodingPolicy.encode(
+            "hello\nworld",
+            preservingLineEnding: .crlf,
+            encoding: .utf16LittleEndian
+        )
+        try diskData.write(to: target)
+        let wrongHash = LeafspanSafeFileWriter.sha256Hex(Data("stale".utf8))
+
+        let outcome = try LeafspanSafeFileWriter.writeTextAtomically(
+            "hello\nworld",
+            to: target,
+            expectedModifiedAt: Date(timeIntervalSince1970: 0),
+            expectedSHA256: wrongHash
+        )
+
+        guard case .written = outcome else {
+            return XCTFail("Expected .written when decoded UTF-16LE LF-normalized text matches, got \(outcome)")
+        }
+    }
+
+    func testWriteTextAtomicallyPreservesUTF16BigEndianAndStripsLeadingBOM() throws {
+        let target = tempRoot.appendingPathComponent("utf16be.md")
+        let outcome = try LeafspanSafeFileWriter.writeTextAtomically(
+            "\u{FEFF}top\nbottom",
+            to: target,
+            expectedModifiedAt: nil,
+            encoding: .utf16BigEndian,
+            lineEnding: .lf
+        )
+
+        guard case .written = outcome else {
+            return XCTFail("Expected .written outcome, got \(outcome)")
+        }
+        let raw = try Data(contentsOf: target)
+        XCTAssertEqual(Array(raw.prefix(2)), [0xFE, 0xFF])
+        let decoded = try XCTUnwrap(String(data: raw.dropFirst(2), encoding: .utf16BigEndian))
+        XCTAssertEqual(decoded, "top\nbottom")
+        XCTAssertFalse(decoded.hasPrefix("\u{FEFF}"))
+    }
+
+    func testWriteTextAtomicallySkipsOccupiedConflictSlotForHiddenICloudPlaceholder() throws {
+        let target = tempRoot.appendingPathComponent("synced.md")
+        let placeholder = LeafspanCloudFileInspector.hiddenICloudPlaceholderURL(for: target)
+        try Data("placeholder".utf8).write(to: placeholder)
+
+        let fixedNow = Date(timeIntervalSince1970: 1_700_000_800)
+        let firstSlot = LeafspanSafeFileWriter.uniqueConflictURL(for: target, now: fixedNow)
+        try "existing conflict".write(to: firstSlot, atomically: true, encoding: .utf8)
+
+        let outcome = try LeafspanSafeFileWriter.writeTextAtomically(
+            "new local draft",
+            to: target,
+            expectedModifiedAt: nil,
+            now: fixedNow
+        )
+
+        guard case .conflictSaved(let conflictURL, let modifiedAt) = outcome else {
+            return XCTFail("Expected .conflictSaved outcome, got \(outcome)")
+        }
+        XCTAssertNil(modifiedAt)
+        XCTAssertNotEqual(conflictURL.lastPathComponent, firstSlot.lastPathComponent)
+        XCTAssertTrue(conflictURL.deletingPathExtension().lastPathComponent.hasSuffix("-1)"))
+        XCTAssertEqual(try String(contentsOf: firstSlot, encoding: .utf8), "existing conflict")
+        XCTAssertEqual(try String(contentsOf: conflictURL, encoding: .utf8), "new local draft")
+    }
+
 }
