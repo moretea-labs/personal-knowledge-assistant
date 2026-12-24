@@ -524,4 +524,87 @@ final class SafeFileIOTests: XCTestCase {
         XCTAssertEqual(try String(contentsOf: conflictURL, encoding: .utf8), "new local draft")
     }
 
+    func testWriteTextAtomicallyDefaultsLineEndingToLFWhenOnlyEncodingIsSpecified() throws {
+        let target = tempRoot.appendingPathComponent("utf8bom-default-lf.md")
+        let outcome = try LeafspanSafeFileWriter.writeTextAtomically(
+            "\u{FEFF}first\r\nsecond\r\n",
+            to: target,
+            expectedModifiedAt: nil,
+            encoding: .utf8BOM,
+            lineEnding: nil
+        )
+
+        guard case .written = outcome else {
+            return XCTFail("Expected .written outcome, got \(outcome)")
+        }
+        let raw = try Data(contentsOf: target)
+        XCTAssertEqual(Array(raw.prefix(3)), [0xEF, 0xBB, 0xBF])
+        XCTAssertEqual(String(data: raw.dropFirst(3), encoding: .utf8), "first\nsecond\n")
+    }
+
+    func testWriteTextAtomicallySkipsConflictCopyWhenDiskUTF16BEMatchesNormalizedIncomingWithBOM() throws {
+        let target = tempRoot.appendingPathComponent("utf16be-same.md")
+        let diskData = LeafspanTextEncodingPolicy.encode(
+            "alpha\nbeta",
+            preservingLineEnding: .crlf,
+            encoding: .utf16BigEndian
+        )
+        try diskData.write(to: target)
+        let wrongHash = LeafspanSafeFileWriter.sha256Hex(Data("stale-base".utf8))
+
+        let outcome = try LeafspanSafeFileWriter.writeTextAtomically(
+            "\u{FEFF}alpha\nbeta",
+            to: target,
+            expectedModifiedAt: Date(timeIntervalSince1970: 0),
+            expectedSHA256: wrongHash
+        )
+
+        guard case .written = outcome else {
+            return XCTFail("Expected .written when decoded UTF-16BE LF-normalized text matches incoming BOM text, got \(outcome)")
+        }
+    }
+
+    func testWriteTextAtomicallyPreservesLeadingBOMWhenEncodingAndLineEndingAreNil() throws {
+        let target = tempRoot.appendingPathComponent("raw-bom.md")
+        let outcome = try LeafspanSafeFileWriter.writeTextAtomically(
+            "\u{FEFF}keep-bom\nline2",
+            to: target,
+            expectedModifiedAt: nil
+        )
+
+        guard case .written = outcome else {
+            return XCTFail("Expected .written outcome, got \(outcome)")
+        }
+        let raw = try Data(contentsOf: target)
+        XCTAssertEqual(Array(raw.prefix(3)), [0xEF, 0xBB, 0xBF])
+        XCTAssertEqual(String(data: raw.dropFirst(3), encoding: .utf8), "keep-bom\nline2")
+    }
+
+    func testWriteTextAtomicallySavesConflictCopyWithUTF16LEAndCRLFForHiddenICloudPlaceholder() throws {
+        let target = tempRoot.appendingPathComponent("cloud-utf16le.md")
+        let placeholder = LeafspanCloudFileInspector.hiddenICloudPlaceholderURL(for: target)
+        try Data("placeholder".utf8).write(to: placeholder)
+
+        let fixedNow = Date(timeIntervalSince1970: 1_700_000_900)
+        let outcome = try LeafspanSafeFileWriter.writeTextAtomically(
+            "\u{FEFF}draft\nline2",
+            to: target,
+            expectedModifiedAt: nil,
+            encoding: .utf16LittleEndian,
+            lineEnding: .crlf,
+            now: fixedNow
+        )
+
+        guard case .conflictSaved(let conflictURL, let modifiedAt) = outcome else {
+            return XCTFail("Expected .conflictSaved outcome, got \(outcome)")
+        }
+        XCTAssertNil(modifiedAt)
+        XCTAssertFalse(fm.fileExists(atPath: target.path))
+        let raw = try Data(contentsOf: conflictURL)
+        XCTAssertEqual(Array(raw.prefix(2)), [0xFF, 0xFE])
+        let decoded = try XCTUnwrap(String(data: raw.dropFirst(2), encoding: .utf16LittleEndian))
+        XCTAssertEqual(decoded, "draft\r\nline2")
+        XCTAssertFalse(decoded.hasPrefix("\u{FEFF}"))
+    }
+
 }
