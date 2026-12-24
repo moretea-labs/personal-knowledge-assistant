@@ -323,14 +323,43 @@ final class PDFMindMapProjectorTests: XCTestCase {
             options: options
         )
 
+        XCTAssertEqual(invalidPage.page, 1)
         XCTAssertTrue(result.markdown.contains("tags: [pdf-mindmap]"))
         XCTAssertFalse(result.markdown.contains("\"\""))
+        XCTAssertTrue(result.markdown.contains("- [Page 1](Notes.pdf#page=1)"))
         XCTAssertTrue(result.markdown.contains("- [Page 2](Notes.pdf#page=2)"))
-        XCTAssertTrue(result.markdown.contains("- Highlights & Notes"))
         XCTAssertFalse(result.markdown.contains("#page=0"))
         XCTAssertFalse(result.markdown.contains("[p. 0]"))
         XCTAssertTrue(result.markdown.contains("  - V… ([p. 2](Notes.pdf#page=2))"))
-        XCTAssertTrue(result.markdown.contains("  - U…"))
+        XCTAssertTrue(result.markdown.contains("  - U… ([p. 1](Notes.pdf#page=1))"))
         XCTAssertTrue(result.markdown.contains("    > Needs manual check"))
+    }
+
+    func testProjectNormalizesCRLFInTitleOutlineAndAnnotations() {
+        let outline = [
+            LeafspanPDFOutlineItem(title: "Part 1\r\nOverview", page: 1)
+        ]
+        let record = LeafspanPDFStudyRecord(
+            pdfKey: "Notes.pdf",
+            page: 1,
+            quote: "First\r\nSecond",
+            note: "Line A\r\nLine B"
+        )
+        let result = LeafspanPDFMindMapProjector.project(
+            title: "My\r\nBook",
+            pdfLinkPath: "Notes.pdf",
+            outline: outline,
+            annotations: [record],
+            options: LeafspanPDFMindMapProjectionOptions(includeFrontmatter: false)
+        )
+
+        XCTAssertTrue(result.markdown.contains("# My Book"))
+        XCTAssertTrue(result.markdown.contains("- Part 1 Overview ([p. 1](Notes.pdf#page=1))"))
+        XCTAssertTrue(result.markdown.contains("  - First Second ([p. 1](Notes.pdf#page=1))"))
+        XCTAssertTrue(result.markdown.contains("    > Line A Line B"))
+        XCTAssertFalse(result.markdown.contains("  Book"))
+        XCTAssertFalse(result.markdown.contains("  Overview"))
+        XCTAssertFalse(result.markdown.contains("  Second"))
+        XCTAssertFalse(result.markdown.contains("  Line B"))
     }
 }
