@@ -452,4 +452,290 @@ final class MindNodeImportBoundaryTests: XCTestCase {
             }
         }
     }
+
+    func testWireMessageBudgetExhaustionAndFixedWidthSkipping() throws {
+        // Valid message containing fixed64 (tag 1, wire 1), fixed32 (tag 2, wire 5), and varint (tag 3, wire 0).
+        var payload = Data([0x09]) + Data(repeating: 0x11, count: 8)
+        payload.append(Data([0x15]) + Data(repeating: 0x22, count: 4))
+        payload.append(encodeVarintField(tag: 3, 42))
+
+        var budget = 3
+        let message = try LeafspanMindNodeImport.WireMessage(payload, budget: &budget)
+        XCTAssertEqual(message.number(3), 42)
+        XCTAssertEqual(budget, 0)
+
+        var tinyBudget = 2
+        XCTAssertThrowsError(try LeafspanMindNodeImport.WireMessage(payload, budget: &tinyBudget)) { error in
+            guard case LeafspanMindNodeImport.Failure.tooLarge = error else {
+                return XCTFail("Expected tooLarge when wire budget is exhausted, got \(error)")
+            }
+        }
+    }
+
+    // MARK: - Expanded Classic Safety & Formatting Boundaries
+
+    func testClassicRejectsXMLPlistWithDTDAndSymlinkContents() throws {
+        let xmlBundle = tempDir.appendingPathComponent("XMLDTD.mindnode", isDirectory: true)
+        try FileManager.default.createDirectory(at: xmlBundle, withIntermediateDirectories: true)
+        let xml = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+        <plist version="1.0"><dict><key>version</key><integer>9</integer></dict></plist>
+        """
+        try Data(xml.utf8).write(to: xmlBundle.appendingPathComponent("contents.xml"))
+        XCTAssertThrowsError(try LeafspanMindNodeImport.markdown(from: xmlBundle)) { error in
+            guard case LeafspanMindNodeImport.Failure.unsupported = error else {
+                return XCTFail("Expected unsupported for XML plist with DTD, got \(error)")
+            }
+        }
+
+        let target = tempDir.appendingPathComponent("target.xml")
+        try makeClassicPlist(mindMaps: [["mainNode": ["title": ["text": "<p>Target</p>"]]]]).write(to: target)
+        let symlinkBundle = tempDir.appendingPathComponent("SymlinkContents.mindnode", isDirectory: true)
+        try FileManager.default.createDirectory(at: symlinkBundle, withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(
+            at: symlinkBundle.appendingPathComponent("contents.xml"),
+            withDestinationURL: target
+        )
+        XCTAssertThrowsError(try LeafspanMindNodeImport.markdown(from: symlinkBundle)) { error in
+            guard case LeafspanMindNodeImport.Failure.malformed = error else {
+                return XCTFail("Expected malformed for symlink contents.xml, got \(error)")
+            }
+        }
+    }
+
+    func testClassicCompletedTaskMalformedTaskTypesAndHTMLDecoding() throws {
+        let completed = try writeClassicBundle(
+            "CompletedAndHTML.mindnode",
+            mindMaps: [[
+                "mainNode": [
+                    "title": ["text": "<p>Plan &amp; Review &lt;1.5&gt;</p>"],
+                    "task": ["state": 2],
+                    "note": ["text": "<p>First line<br/>with &quot;quotes&quot; &amp; &apos;ticks&apos;&#39;!</p><p>Second&nbsp;para</p><p>   </p>"],
+                    "subnodes": [[
+                        "title": ["text": "<p>Done child</p>"],
+                        "task": ["state": 2]
+                    ]]
+                ]
+            ]]
+        )
+        let markdown = try LeafspanMindNodeImport.markdown(from: completed)
+        XCTAssertEqual(
+            markdown,
+            "- [x] Plan & Review &lt;1.5&gt;\n  > First line with \"quotes\" & 'ticks''\\!\n  > Second para\n  >\n  - [x] Done child\n"
+        )
+
+        let badTaskType = try writeClassicBundle(
+            "BadTaskType.mindnode",
+            mindMaps: [[
+                "mainNode": [
+                    "title": ["text": "<p>Bad</p>"],
+                    "task": "invalid"
+                ]
+            ]]
+        )
+        XCTAssertThrowsError(try LeafspanMindNodeImport.markdown(from: badTaskType)) { error in
+            guard case LeafspanMindNodeImport.Failure.malformed = error else {
+                return XCTFail("Expected malformed for non-dictionary task, got \(error)")
+            }
+        }
+
+        let badTaskStateType = try writeClassicBundle(
+            "BadTaskStateType.mindnode",
+            mindMaps: [[
+                "mainNode": [
+                    "title": ["text": "<p>Bad</p>"],
+                    "task": ["state": "1"]
+                ]
+            ]]
+        )
+        XCTAssertThrowsError(try LeafspanMindNodeImport.markdown(from: badTaskStateType)) { error in
+            guard case LeafspanMindNodeImport.Failure.malformed = error else {
+                return XCTFail("Expected malformed for non-int task state, got \(error)")
+            }
+        }
+    }
+
+    func testClassicNodeCountCap10001Rejected() throws {
+        let children: [[String: Any]] = (0..<10_000).map { index in
+            ["title": ["text": "<p>N\(index)</p>"]]
+        }
+        let oversized = try writeClassicBundle(
+            "ClassicTooManyNodes.mindnode",
+            mindMaps: [[
+                "mainNode": [
+                    "title": ["text": "<p>Root</p>"],
+                    "subnodes": children
+                ]
+            ]]
+        )
+        XCTAssertThrowsError(try LeafspanMindNodeImport.markdown(from: oversized)) { error in
+            guard case LeafspanMindNodeImport.Failure.tooLarge = error else {
+                return XCTFail("Expected tooLarge for 10001 classic nodes, got \(error)")
+            }
+        }
+    }
+
+    // MARK: - Expanded Next Security & Limit Boundaries
+
+    func testNextRejectsInvalidUTF8OversizedLabelMultipleNotesAndSymlinkEntry() throws {
+        func makeID(_ byte: UInt8) -> Data { Data(repeating: byte, count: 16) }
+
+        func writeRawNext(
+            _ name: String,
+            recordsData: Data,
+            relations: [(nodeID: Data, parentID: Data)],
+            treeID: Data = makeID(0x01)
+        ) throws -> URL {
+            let bundle = tempDir.appendingPathComponent(name, isDirectory: true)
+            try FileManager.default.createDirectory(at: bundle, withIntermediateDirectories: true)
+            let metadata = try JSONSerialization.data(
+                withJSONObject: ["fileFormatVersion": 1, "minFileFormatVersionForReading": 1]
+            )
+            try metadata.write(to: bundle.appendingPathComponent("Metadata.json"))
+            var relationsData = Data()
+            for rel in relations {
+                var relation = encodeBytesField(tag: 1, rel.nodeID)
+                relation.append(encodeBytesField(tag: 2, rel.parentID))
+                relationsData.append(encodeBytesField(tag: 2, relation))
+            }
+            var tree = encodeBytesField(tag: 1, treeID)
+            tree.append(relationsData)
+            var document = recordsData
+            document.append(encodeBytesField(tag: 3, tree))
+            var snapshot = encodeBytesField(tag: 1, treeID)
+            snapshot.append(encodeBytesField(tag: 2, encodeBytesField(tag: 1, document)))
+            try encodeBytesField(tag: 1, snapshot).write(to: bundle.appendingPathComponent("Contents.data"))
+            return bundle
+        }
+
+        let treeID = makeID(0x01)
+        let rootID = makeID(0x02)
+
+        // 1. Invalid UTF-8 byte sequence in title run
+        let badRun = encodeBytesField(tag: 1, Data([0xFF, 0xFE]))
+        let badTitle = encodeBytesField(tag: 1, encodeBytesField(tag: 4, badRun))
+        var badRecord = encodeBytesField(tag: 1, rootID)
+        badRecord.append(encodeBytesField(tag: 2, encodeBytesField(tag: 11, badTitle)))
+        let invalidUTF8Bundle = try writeRawNext(
+            "NextInvalidUTF8.mindnode",
+            recordsData: encodeBytesField(tag: 2, badRecord),
+            relations: [(nodeID: rootID, parentID: treeID)],
+            treeID: treeID
+        )
+        XCTAssertThrowsError(try LeafspanMindNodeImport.markdown(from: invalidUTF8Bundle)) { error in
+            guard case LeafspanMindNodeImport.Failure.malformed = error else {
+                return XCTFail("Expected malformed for invalid UTF-8 title, got \(error)")
+            }
+        }
+
+        // 2. Oversized label (> 10_000 chars)
+        let longLabelBundle = try writeNextBundle(
+            "NextLongLabel.mindnode",
+            treeID: treeID,
+            records: [(id: rootID, order: 0, title: String(repeating: "x", count: 10_001), note: nil)],
+            relations: [(nodeID: rootID, parentID: treeID)]
+        )
+        XCTAssertThrowsError(try LeafspanMindNodeImport.markdown(from: longLabelBundle)) { error in
+            guard case LeafspanMindNodeImport.Failure.tooLarge = error else {
+                return XCTFail("Expected tooLarge for label > 10000 chars, got \(error)")
+            }
+        }
+
+        // 3. Multiple non-empty notes on a single Next node
+        var multiNoteProps = encodeBytesField(tag: 11, encodeNextText("Root"))
+        multiNoteProps.append(encodeBytesField(tag: 12, encodeNextNote("Note 1")))
+        multiNoteProps.append(encodeBytesField(tag: 12, encodeNextNote("Note 2")))
+        var multiNoteRecord = encodeBytesField(tag: 1, rootID)
+        multiNoteRecord.append(encodeBytesField(tag: 2, multiNoteProps))
+        let multiNoteBundle = try writeRawNext(
+            "NextMultiNote.mindnode",
+            recordsData: encodeBytesField(tag: 2, multiNoteRecord),
+            relations: [(nodeID: rootID, parentID: treeID)],
+            treeID: treeID
+        )
+        XCTAssertThrowsError(try LeafspanMindNodeImport.markdown(from: multiNoteBundle)) { error in
+            guard case LeafspanMindNodeImport.Failure.malformed = error else {
+                return XCTFail("Expected malformed for multiple notes on Next node, got \(error)")
+            }
+        }
+
+        // 4. Empty records array
+        let emptyRecordsBundle = try writeNextBundle(
+            "NextEmptyRecords.mindnode",
+            treeID: treeID,
+            records: [],
+            relations: []
+        )
+        XCTAssertThrowsError(try LeafspanMindNodeImport.markdown(from: emptyRecordsBundle)) { error in
+            guard case LeafspanMindNodeImport.Failure.tooLarge = error else {
+                return XCTFail("Expected tooLarge for empty Next records, got \(error)")
+            }
+        }
+
+        // 5. Symlinked Metadata.json
+        let validNext = try writeNextBundle(
+            "NextValidTarget.mindnode",
+            treeID: treeID,
+            records: [(id: rootID, order: 0, title: "Root", note: nil)],
+            relations: [(nodeID: rootID, parentID: treeID)]
+        )
+        let symlinkNext = tempDir.appendingPathComponent("NextSymlinkMeta.mindnode", isDirectory: true)
+        try FileManager.default.createDirectory(at: symlinkNext, withIntermediateDirectories: true)
+        try FileManager.default.copyItem(
+            at: validNext.appendingPathComponent("Contents.data"),
+            to: symlinkNext.appendingPathComponent("Contents.data")
+        )
+        try FileManager.default.createSymbolicLink(
+            at: symlinkNext.appendingPathComponent("Metadata.json"),
+            withDestinationURL: validNext.appendingPathComponent("Metadata.json")
+        )
+        XCTAssertThrowsError(try LeafspanMindNodeImport.markdown(from: symlinkNext)) { error in
+            guard case LeafspanMindNodeImport.Failure.malformed = error else {
+                return XCTFail("Expected malformed for symlink Metadata.json, got \(error)")
+            }
+        }
+    }
+
+    func testNextDepthCap64AllowedAnd65Rejected() throws {
+        func makeChain(count: Int) -> ([(id: Data, order: UInt64, title: String?, note: String?)], [(nodeID: Data, parentID: Data)], Data) {
+            let treeID = Data(repeating: 0x10, count: 16)
+            var records: [(id: Data, order: UInt64, title: String?, note: String?)] = []
+            var relations: [(nodeID: Data, parentID: Data)] = []
+            var parent = treeID
+            for index in 0..<count {
+                var id = Data(repeating: 0, count: 16)
+                id[14] = UInt8((index >> 8) & 0xFF)
+                id[15] = UInt8(index & 0xFF)
+                records.append((id: id, order: 0, title: "N\(index)", note: nil))
+                relations.append((nodeID: id, parentID: parent))
+                parent = id
+            }
+            return (records, relations, treeID)
+        }
+
+        let chain64 = makeChain(count: 64)
+        let allowed = try writeNextBundle(
+            "NextDepth64.mindnode",
+            treeID: chain64.2,
+            records: chain64.0,
+            relations: chain64.1
+        )
+        let markdown = try LeafspanMindNodeImport.markdown(from: allowed)
+        XCTAssertTrue(markdown.hasPrefix("# N0\n"))
+        XCTAssertTrue(markdown.contains("- N63\n"))
+
+        let chain65 = makeChain(count: 65)
+        let rejected = try writeNextBundle(
+            "NextDepth65.mindnode",
+            treeID: chain65.2,
+            records: chain65.0,
+            relations: chain65.1
+        )
+        XCTAssertThrowsError(try LeafspanMindNodeImport.markdown(from: rejected)) { error in
+            guard case LeafspanMindNodeImport.Failure.tooDeep = error else {
+                return XCTFail("Expected tooDeep for 65 Next levels, got \(error)")
+            }
+        }
+    }
 }
