@@ -110,6 +110,16 @@ struct MarkdownEditingBoundaryTests {
         #expect(spacedWrapped == MarkdownEditResult(text: "`  hi  `", selection: NSRange(location: 2, length: 4)))
         let spacedUnwrapped = MarkdownEditing.apply(.inlineCode, to: spacedWrapped.text, selection: spacedWrapped.selection)
         #expect(spacedUnwrapped == MarkdownEditResult(text: spaced, selection: NSRange(location: 0, length: 4)))
+
+        // CRLF and Unicode newlines at both boundaries normalize to spaces for padding
+        for (start, end) in [("\r\n", "\r\n"), ("\u{2028}", "\u{2029}"), ("\u{0085}", "\u{0085}")] {
+            let nlSpaced = "\(start)hi\(end)"
+            let nlLength = (nlSpaced as NSString).length
+            let nlWrapped = MarkdownEditing.apply(.inlineCode, to: nlSpaced, selection: NSRange(location: 0, length: nlLength))
+            #expect(nlWrapped == MarkdownEditResult(text: "` \(nlSpaced) `", selection: NSRange(location: 2, length: nlLength)))
+            let nlUnwrapped = MarkdownEditing.apply(.inlineCode, to: nlWrapped.text, selection: nlWrapped.selection)
+            #expect(nlUnwrapped == MarkdownEditResult(text: nlSpaced, selection: NSRange(location: 0, length: nlLength)))
+        }
     }
 
     @Test("codeBlock expands fence length past embedded backticks and separates surrounding prose")
