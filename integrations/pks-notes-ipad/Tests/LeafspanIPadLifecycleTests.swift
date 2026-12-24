@@ -2367,6 +2367,45 @@ final class LeafspanIPadLifecycleTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(IPadMarkdownCompactModalPolicy.compactMoreHitTarget, 44)
     }
 
+    func testMarkdownCompactModalCoordinatorDefersCompactFollowUpsUntilDismissal() {
+        var coordinator = IPadMarkdownCompactModalCoordinator()
+
+        let compactGraphPlan = coordinator.requestLocalGraphFollowUp(
+            .selectGraphDocument(path: "/tmp/note-a.md"),
+            isCompact: true
+        )
+        XCTAssertTrue(compactGraphPlan.shouldDismissModal)
+        XCTAssertNil(compactGraphPlan.immediateFollowUp)
+        XCTAssertEqual(compactGraphPlan.pendingFollowUp, .selectGraphDocument(path: "/tmp/note-a.md"))
+        XCTAssertEqual(coordinator.consumeLocalGraphDismissal(), .selectGraphDocument(path: "/tmp/note-a.md"))
+        XCTAssertNil(coordinator.consumeLocalGraphDismissal())
+
+        let regularGraphPlan = coordinator.requestLocalGraphFollowUp(
+            .openGraphSideBySide(path: "/tmp/note-b.md"),
+            isCompact: false
+        )
+        XCTAssertTrue(regularGraphPlan.shouldDismissModal)
+        XCTAssertNil(regularGraphPlan.pendingFollowUp)
+        XCTAssertEqual(regularGraphPlan.immediateFollowUp, .openGraphSideBySide(path: "/tmp/note-b.md"))
+        XCTAssertNil(coordinator.consumeLocalGraphDismissal())
+
+        let compactOutlinePlan = coordinator.requestOutlineFollowUp(
+            .selectOutlineHeading(index: 3),
+            isCompact: true
+        )
+        XCTAssertTrue(compactOutlinePlan.shouldDismissModal)
+        XCTAssertNil(compactOutlinePlan.immediateFollowUp)
+        XCTAssertEqual(compactOutlinePlan.pendingFollowUp, .selectOutlineHeading(index: 3))
+        XCTAssertEqual(coordinator.consumeOutlineDismissal(), .selectOutlineHeading(index: 3))
+        XCTAssertNil(coordinator.consumeOutlineDismissal())
+
+        _ = coordinator.requestOutlineFollowUp(.selectOutlineHeading(index: 1), isCompact: true)
+        _ = coordinator.requestLocalGraphFollowUp(.selectGraphDocument(path: "/tmp/note-c.md"), isCompact: true)
+        coordinator.clearAll()
+        XCTAssertNil(coordinator.consumeOutlineDismissal())
+        XCTAssertNil(coordinator.consumeLocalGraphDismissal())
+    }
+
     func testCompactMindMapOutlineHeaderPolicyAndNodeActionParity() throws {
         XCTAssertFalse(
             IPadCompactMindMapHeaderPolicy.shouldShowOutlineUndoControls(

@@ -43,6 +43,7 @@ struct MarkdownFilePreview: View {
     @State private var showsAssetPicker = false
     @State private var isKeyboardVisible = false
     @State private var showsLocalGraph = false
+    @State private var modalCoordinator = IPadMarkdownCompactModalCoordinator()
     @State private var showsTagEditor = false
     @State private var showsProPaywall = false
     @State private var mermaidConversionError: String?
@@ -245,6 +246,16 @@ struct MarkdownFilePreview: View {
                         showsLocalGraph: $showsLocalGraph,
                         onToggleOutline: { foundation.toggleInspector(.outline, forDocumentURL: url) },
                         onManageTags: { openTagEditor() },
+                        onOutlineDismiss: {
+                            if let followUp = modalCoordinator.consumeOutlineDismissal() {
+                                performMarkdownModalFollowUp(followUp)
+                            }
+                        },
+                        onLocalGraphDismiss: {
+                            if let followUp = modalCoordinator.consumeLocalGraphDismissal() {
+                                performMarkdownModalFollowUp(followUp)
+                            }
+                        },
                         outlinePopover: { outlinePopover },
                         localGraphPopover: { localGraphPopover }
                     )
@@ -375,8 +386,19 @@ struct MarkdownFilePreview: View {
             \.leafspanDocumentCommands,
             isActive ? documentCommandActions : nil
         )
+        .onChange(of: showsLocalGraph) { _, isPresented in
+            if isPresented {
+                modalCoordinator.clearLocalGraphPending()
+            }
+        }
+        .onChange(of: foundation.interaction.inspector) { _, inspector in
+            if inspector == .outline {
+                modalCoordinator.clearOutlinePending()
+            }
+        }
         .onDisappear {
             autosaveTask?.cancel()
+            modalCoordinator.clearAll()
             if document.isDirty && !loadFailed {
                 save()
             }
@@ -568,8 +590,8 @@ struct MarkdownFilePreview: View {
             markdown: document.draft, workspaceRoot: workspace.root,
             markdownDocuments: workspace.markdownDocuments, tagIndex: workspace.tagIndex,
             accentColor: appearance.theme.accent,
-            onSelectPath: { showsLocalGraph = false; workspace.selectDocument(at: URL(fileURLWithPath: $0)) },
-            onOpenSideBySide: { showsLocalGraph = false; if let doc = workspace.document(at: URL(fileURLWithPath: $0)) { foundation.activateCompanion(doc) } }
+            onSelectPath: { requestLocalGraphFollowUp(.selectGraphDocument(path: $0)) },
+            onOpenSideBySide: { requestLocalGraphFollowUp(.openGraphSideBySide(path: $0)) }
         )
     }
 
@@ -617,17 +639,55 @@ struct MarkdownFilePreview: View {
             headings: headings,
             theme: appearance.theme,
             onSelectHeading: { idx in
-                foundation.closeInspector()
-                let targetMode = IPadMarkdownSplitTransition.resolvedModeAfterOutlineSelection(
-                    currentMode: mode,
-                    isLivePreviewEngine: isLivePreviewEngine
-                )
-                if targetMode != mode {
-                    setMode(targetMode)
-                }
-                scrollToHeadingID = idx
+                requestOutlineFollowUp(.selectOutlineHeading(index: idx))
             }
         )
+    }
+
+    private func requestLocalGraphFollowUp(_ followUp: IPadMarkdownModalFollowUp) {
+        let plan = modalCoordinator.requestLocalGraphFollowUp(
+            followUp,
+            isCompact: horizontalSizeClass == .compact
+        )
+        if plan.shouldDismissModal {
+            showsLocalGraph = false
+        }
+        if let immediate = plan.immediateFollowUp {
+            performMarkdownModalFollowUp(immediate)
+        }
+    }
+
+    private func requestOutlineFollowUp(_ followUp: IPadMarkdownModalFollowUp) {
+        let plan = modalCoordinator.requestOutlineFollowUp(
+            followUp,
+            isCompact: horizontalSizeClass == .compact
+        )
+        if plan.shouldDismissModal {
+            foundation.closeInspector()
+        }
+        if let immediate = plan.immediateFollowUp {
+            performMarkdownModalFollowUp(immediate)
+        }
+    }
+
+    private func performMarkdownModalFollowUp(_ followUp: IPadMarkdownModalFollowUp) {
+        switch followUp {
+        case .selectGraphDocument(let path):
+            workspace.selectDocument(at: URL(fileURLWithPath: path))
+        case .openGraphSideBySide(let path):
+            if let doc = workspace.document(at: URL(fileURLWithPath: path)) {
+                foundation.activateCompanion(doc)
+            }
+        case .selectOutlineHeading(let idx):
+            let targetMode = IPadMarkdownSplitTransition.resolvedModeAfterOutlineSelection(
+                currentMode: mode,
+                isLivePreviewEngine: isLivePreviewEngine
+            )
+            if targetMode != mode {
+                setMode(targetMode)
+            }
+            scrollToHeadingID = idx
+        }
     }
 
     private var readerSurface: some View {

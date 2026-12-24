@@ -605,6 +605,86 @@ enum IPadMarkdownCompactModalPolicy {
     }
 }
 
+enum IPadMarkdownModalFollowUp: Equatable {
+    case selectGraphDocument(path: String)
+    case openGraphSideBySide(path: String)
+    case selectOutlineHeading(index: Int)
+}
+
+struct IPadMarkdownCompactModalCoordinator: Equatable {
+    struct RequestPlan: Equatable {
+        let shouldDismissModal: Bool
+        let pendingFollowUp: IPadMarkdownModalFollowUp?
+        let immediateFollowUp: IPadMarkdownModalFollowUp?
+    }
+
+    private(set) var pendingOutlineFollowUp: IPadMarkdownModalFollowUp?
+    private(set) var pendingLocalGraphFollowUp: IPadMarkdownModalFollowUp?
+
+    mutating func requestOutlineFollowUp(
+        _ followUp: IPadMarkdownModalFollowUp,
+        isCompact: Bool
+    ) -> RequestPlan {
+        if isCompact {
+            pendingOutlineFollowUp = followUp
+            return RequestPlan(
+                shouldDismissModal: true,
+                pendingFollowUp: followUp,
+                immediateFollowUp: nil
+            )
+        }
+        pendingOutlineFollowUp = nil
+        return RequestPlan(
+            shouldDismissModal: true,
+            pendingFollowUp: nil,
+            immediateFollowUp: followUp
+        )
+    }
+
+    mutating func requestLocalGraphFollowUp(
+        _ followUp: IPadMarkdownModalFollowUp,
+        isCompact: Bool
+    ) -> RequestPlan {
+        if isCompact {
+            pendingLocalGraphFollowUp = followUp
+            return RequestPlan(
+                shouldDismissModal: true,
+                pendingFollowUp: followUp,
+                immediateFollowUp: nil
+            )
+        }
+        pendingLocalGraphFollowUp = nil
+        return RequestPlan(
+            shouldDismissModal: true,
+            pendingFollowUp: nil,
+            immediateFollowUp: followUp
+        )
+    }
+
+    mutating func consumeOutlineDismissal() -> IPadMarkdownModalFollowUp? {
+        defer { pendingOutlineFollowUp = nil }
+        return pendingOutlineFollowUp
+    }
+
+    mutating func consumeLocalGraphDismissal() -> IPadMarkdownModalFollowUp? {
+        defer { pendingLocalGraphFollowUp = nil }
+        return pendingLocalGraphFollowUp
+    }
+
+    mutating func clearOutlinePending() {
+        pendingOutlineFollowUp = nil
+    }
+
+    mutating func clearLocalGraphPending() {
+        pendingLocalGraphFollowUp = nil
+    }
+
+    mutating func clearAll() {
+        pendingOutlineFollowUp = nil
+        pendingLocalGraphFollowUp = nil
+    }
+}
+
 struct IPadMarkdownCompactMoreMenu<OutlinePopover: View, GraphPopover: View>: View {
     @AppStorage(LeafspanMarkdownEditorEngineMode.userDefaultsKey)
     private var editorEngineModeRaw = LeafspanMarkdownEditorEngineMode.livePreview.rawValue
@@ -615,6 +695,8 @@ struct IPadMarkdownCompactMoreMenu<OutlinePopover: View, GraphPopover: View>: Vi
     @Binding var showsLocalGraph: Bool
     let onToggleOutline: () -> Void
     let onManageTags: () -> Void
+    var onOutlineDismiss: (() -> Void)? = nil
+    var onLocalGraphDismiss: (() -> Void)? = nil
     @ViewBuilder let outlinePopover: () -> OutlinePopover
     @ViewBuilder let localGraphPopover: () -> GraphPopover
 
@@ -672,13 +754,13 @@ struct IPadMarkdownCompactMoreMenu<OutlinePopover: View, GraphPopover: View>: Vi
         .accessibilityIdentifier("leafspan.markdown.compactMore")
         .background {
             Color.clear
-                .sheet(isPresented: $isOutlinePresented) {
+                .sheet(isPresented: $isOutlinePresented, onDismiss: onOutlineDismiss) {
                     outlinePopover()
                 }
         }
         .background {
             Color.clear
-                .sheet(isPresented: $showsLocalGraph) {
+                .sheet(isPresented: $showsLocalGraph, onDismiss: onLocalGraphDismiss) {
                     localGraphPopover()
                 }
         }
