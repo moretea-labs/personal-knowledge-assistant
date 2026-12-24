@@ -278,6 +278,22 @@ final class PDFMindMapProjectorTests: XCTestCase {
         XCTAssertTrue(zeroDepth.isEmpty)
     }
 
+    func testExtractOutlineNormalizesCRLFLabelsToSingleSpace() {
+        let doc = PDFDocument()
+        let page1 = PDFPage()
+        doc.insert(page1, at: 0)
+
+        let root = PDFOutline()
+        let ch1 = PDFOutline()
+        ch1.label = "Chapter 1\r\nIntro\u{2028}Section"
+        ch1.destination = PDFDestination(page: page1, at: CGPoint(x: 0, y: 700))
+        root.insertChild(ch1, at: 0)
+        doc.outlineRoot = root
+
+        let extracted = LeafspanPDFMindMapProjector.extractOutline(from: doc)
+        XCTAssertEqual(extracted.first?.title, "Chapter 1 Intro Section")
+    }
+
     func testProjectFiltersBlankTagsAndOmitsInvalidPageLinks() {
         let json = """
         {

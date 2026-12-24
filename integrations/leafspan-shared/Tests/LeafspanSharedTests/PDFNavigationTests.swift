@@ -200,4 +200,84 @@ final class PDFNavigationTests: XCTestCase {
         XCTAssertTrue(snippet.contains("#\(wrongPageAnchor.fragment)"))
         XCTAssertTrue(snippet.contains("> 1\\. &lt;script&gt; & \\*bold\\*"))
     }
+
+    func testNoteSnippetEscapesOnlyLeadingOrderedListDelimiterAndNormalizesCRLF() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("leafspan-pdf-nav-escape-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let pdfURL = root.appendingPathComponent("Spec.pdf")
+        try Data("%PDF-1.4\n".utf8).write(to: pdfURL)
+
+        let quote1 = "1. First sentence. See (note). Done."
+        let fp1 = try XCTUnwrap(LeafspanPDFSourceAnchor.fingerprint(for: quote1))
+        let anchor1 = try XCTUnwrap(
+            LeafspanPDFSourceAnchor(
+                page: 1,
+                normalizedRects: [CGRect(x: 0.1, y: 0.1, width: 0.4, height: 0.1)],
+                fingerprint: fp1
+            )
+        )
+        let snippet1 = try XCTUnwrap(
+            LeafspanPDFPageReference.noteSnippet(
+                for: pdfURL,
+                page: 1,
+                root: root,
+                selectedText: quote1,
+                anchor: anchor1
+            )
+        )
+        XCTAssertTrue(snippet1.hasSuffix("> 1\\. First sentence. See (note). Done."))
+
+        let quote2 = "12) Item (note).\r\n<b>&amp;</b>\u{2028}Next"
+        let fp2 = try XCTUnwrap(LeafspanPDFSourceAnchor.fingerprint(for: quote2))
+        let anchor2 = try XCTUnwrap(
+            LeafspanPDFSourceAnchor(
+                page: 2,
+                normalizedRects: [CGRect(x: 0.1, y: 0.1, width: 0.4, height: 0.1)],
+                fingerprint: fp2
+            )
+        )
+        let snippet2 = try XCTUnwrap(
+            LeafspanPDFPageReference.noteSnippet(
+                for: pdfURL,
+                page: 2,
+                root: root,
+                selectedText: quote2,
+                anchor: anchor2
+            )
+        )
+        XCTAssertTrue(snippet2.hasSuffix("> 12\\) Item (note).\n> &lt;b&gt;&amp;amp;&lt;/b&gt; Next"))
+    }
+
+    func testNoteSnippetEscapesOnlyLeadingOrderedListDelimiter() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("leafspan-pdf-ord-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+
+        let pdfURL = root.appendingPathComponent("Guide.pdf")
+        try Data("%PDF-1.4\n".utf8).write(to: pdfURL)
+
+        let selected = "1. See v2.0 (draft) or item)."
+        let fp = try XCTUnwrap(LeafspanPDFSourceAnchor.fingerprint(for: selected))
+        let anchor = try XCTUnwrap(
+            LeafspanPDFSourceAnchor(
+                page: 3,
+                normalizedRects: [CGRect(x: 0.1, y: 0.2, width: 0.4, height: 0.1)],
+                fingerprint: fp
+            )
+        )
+        let snippet = try XCTUnwrap(
+            LeafspanPDFPageReference.noteSnippet(
+                for: pdfURL,
+                page: 3,
+                root: root,
+                selectedText: selected,
+                anchor: anchor
+            )
+        )
+        XCTAssertTrue(snippet.contains("> 1\\. See v2.0 (draft) or item)."))
+    }
 }

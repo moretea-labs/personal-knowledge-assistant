@@ -82,6 +82,7 @@ public enum LeafspanPDFMindMapProjector {
                 guard remaining > 0, visitBudget > 0, let child = node.child(at: idx) else { break }
                 visitBudget -= 1
                 let rawLabel = (child.label ?? "")
+                    .replacingOccurrences(of: "\r\n", with: "\n")
                     .components(separatedBy: .newlines)
                     .joined(separator: " ")
                     .trimmingCharacters(in: .whitespacesAndNewlines)
