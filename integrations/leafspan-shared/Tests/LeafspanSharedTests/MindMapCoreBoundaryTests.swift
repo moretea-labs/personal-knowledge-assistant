@@ -156,4 +156,34 @@ final class MindMapCoreBoundaryTests: XCTestCase {
         XCTAssertEqual(nodesB.count, 1)
         XCTAssertEqual(nodesA[0].attachedBodyFingerprint, nodesB[0].attachedBodyFingerprint)
     }
+
+    func testNegativeAndMinBaseIndentClampSafelyWithoutOverflow() {
+        let markdown = [
+            "# Root",
+            "```md",
+            "# Inside fence",
+            "```",
+            "- Child",
+            "  - Grandchild"
+        ].joined(separator: "\n")
+
+        let baseline = LeafspanMindMapProjection.nodes(in: markdown, baseIndent: 0)
+        XCTAssertEqual(LeafspanMindMapProjection.nodes(in: markdown, baseIndent: -1), baseline)
+        XCTAssertEqual(LeafspanMindMapProjection.nodes(in: markdown, baseIndent: Int.min), baseline)
+        XCTAssertEqual(baseline.map(\.title), ["Root", "Child", "Grandchild"])
+    }
+
+    func testMaxBaseIndentAvoidsOverflowInIndentedCodeAndFenceChecks() {
+        let markdown = [
+            "# Root",
+            "- Child",
+            "    - Nested"
+        ].joined(separator: "\n")
+
+        for extreme in [Int.max - 3, Int.max - 1, Int.max] {
+            let nodes = LeafspanMindMapProjection.nodes(in: markdown, baseIndent: extreme)
+            XCTAssertEqual(nodes.map(\.title), ["Root", "Child", "Nested"])
+            XCTAssertEqual(nodes.map(\.depth), [0, 1, 2])
+        }
+    }
 }
