@@ -1,0 +1,331 @@
+import Foundation
+import XCTest
+@testable import LeafspanShared
+
+final class DocumentLinkGraphBoundaryTests: XCTestCase {
+    private var tempDir: URL!
+
+    override func setUpWithError() throws {
+        try super.setUpWithError()
+        tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("DocumentLinkGraphBoundary-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+    }
+
+    override func tearDownWithError() throws {
+        if let tempDir, FileManager.default.fileExists(atPath: tempDir.path) {
+            try? FileManager.default.removeItem(at: tempDir)
+        }
+        try super.tearDownWithError()
+    }
+
+    @discardableResult
+    private func writeFile(_ relPath: String, content: String, in root: URL? = nil) throws -> URL {
+        let base = root ?? tempDir!
+        let url = base.appendingPathComponent(relPath)
+        try FileManager.default.createDirectory(
+            at: url.deletingLastPathComponent(),
+            withIntermediateDirectories: true
+        )
+        try Data(content.utf8).write(to: url)
+        return url
+    }
+
+    private func makeIndex(_ docs: [(String, String)]) -> LeafspanWorkspaceIndex {
+        var index = LeafspanWorkspaceIndex(workspaceRootPath: tempDir.path)
+        for (i, (relPath, content)) in docs.enumerated() {
+            let fp = LeafspanDocumentFingerprint(fileSize: Int64(content.utf8.count), modifiedAt: TimeInterval(1000 + i))
+            index.upsertMarkdownIfChanged(relativePath: relPath, fingerprint: fp) { content }
+        }
+        return index
+    }
+
+    // MARK: - Graph Builder Boundary Cases
+
+    func testBuildMissingCenterReturnsEmptyGraph() {
+        let index = makeIndex([("a.md", "# A\n")])
+
+        let graph = LeafspanDocumentLinkGraphBuilder.build(
+            from: index,
+            centeredAt: "does-not-exist.md"
+        )
+        XCTAssertTrue(graph.nodes.isEmpty)
+        XCTAssertTrue(graph.edges.isEmpty)
+        XCTAssertTrue(graph.brokenLinks.isEmpty)
+        XCTAssertTrue(graph.ambiguousLinks.isEmpty)
+        XCTAssertTrue(graph.isEmpty)
+        XCTAssertNil(graph.centerNode)
+        XCTAssertEqual(graph.centerRelativePath, "does-not-exist.md")
+    }
+
+    func testBuildClampsMaxNodesToMinimumTwo() {
+        let index = makeIndex([
+            ("center.md", "# Center\n[[b]] [[c]] [[d]]\n"),
+            ("b.md", "# B\n"),
+            ("c.md", "# C\n"),
+            ("d.md", "# D\n")
+        ])
+
+        let graph = LeafspanDocumentLinkGraphBuilder.build(
+            from: index,
+            centeredAt: "center.md",
+            maxNodes: 0
+        )
+        XCTAssertEqual(graph.nodes.count, 2)
+        XCTAssertEqual(graph.centerNode?.relativePath, "center.md")
+        XCTAssertEqual(graph.centerNode?.hopDistance, 0)
+        XCTAssertEqual(graph.centerNode?.normalizedPosition, CGPoint(x: 0.5, y: 0.5))
+    }
+
+    func testBuildDeepExpansionRequiresConnectedBridge() {
+        let index = makeIndex([
+            ("a.md", "# A\n[[b]]\n"),
+            ("b.md", "# B\n[[c]]\n"),
+            ("c.md", "# C\n[[d]]\n"),
+            ("d.md", "# D\n")
+        ])
+
+        // Expanding c.md without expanding b.md must not reveal d.md.
+        let disconnected = LeafspanDocumentLinkGraphBuilder.build(
+            from: index,
+            centeredAt: "a.md",
+            expandedPaths: ["c.md"]
+        )
+        XCTAssertEqual(Set(disconnected.nodes.map(\.relativePath)), ["a.md", "b.md"])
+        let bNode = disconnected.nodes.first { $0.relativePath == "b.md" }
+        XCTAssertEqual(bNode?.isExpanded, false)
+        XCTAssertEqual(bNode?.canExpand, true)
+
+        // Expanding both b.md and c.md reveals c.md (hop 2) and d.md (hop 3).
+        let connected = LeafspanDocumentLinkGraphBuilder.build(
+            from: index,
+            centeredAt: "a.md",
+            expandedPaths: ["b.md", "c.md"]
+        )
+        XCTAssertEqual(Set(connected.nodes.map(\.relativePath)), ["a.md", "b.md", "c.md", "d.md"])
+        XCTAssertEqual(connected.nodes.first { $0.relativePath == "d.md" }?.hopDistance, 3)
+    }
+
+    func testBuildCollapsesBidirectionalEdgesAndExcludesSelfLinks() {
+        let index = makeIndex([
+            ("a.md", "# A\n[[a]] [[b#Beta]] [[b#Alpha]]\n"),
+            ("b.md", "# B\n[[a#Gamma]] [[b]]\n")
+        ])
+
+        let graph = LeafspanDocumentLinkGraphBuilder.build(
+            from: index,
+            centeredAt: "a.md",
+            expandedPaths: ["b.md"]
+        )
+        XCTAssertEqual(graph.edges.count, 1)
+        let edge = graph.edges[0]
+        XCTAssertEqual(edge.direction, .bidirectional)
+        XCTAssertEqual(edge.id, "a.md<->b.md")
+        XCTAssertEqual(edge.headingAnchors, ["Alpha", "Beta", "Gamma"])
+        // Two occurrences A->B plus one B->A (self-links excluded, no double count from backlinks).
+        XCTAssertEqual(edge.referenceCount, 3)
+        XCTAssertEqual(graph.centerNode?.outgoingCount, 2)
+        XCTAssertEqual(graph.nodes.first { $0.relativePath == "b.md" }?.directionFromCenter, .bidirectional)
+    }
+
+    func testBuildRadialPositionsStayBoundedWithMoreThanSixNeighbors() {
+        let targets = (1...8).map { "[[n\($0)]]" }.joined(separator: " ")
+        var docs: [(String, String)] = [("hub.md", "# Hub\n\(targets)\n")]
+        for i in 1...8 {
+            docs.append(("n\(i).md", "# N\(i)\n"))
+        }
+        let index = makeIndex(docs)
+
+        let graph = LeafspanDocumentLinkGraphBuilder.build(
+            from: index,
+            centeredAt: "hub.md"
+        )
+        XCTAssertEqual(graph.nodes.count, 9)
+        for node in graph.nodes where !node.isCenter {
+            XCTAssertGreaterThanOrEqual(node.normalizedPosition.x, 0.06)
+            XCTAssertLessThanOrEqual(node.normalizedPosition.x, 0.94)
+            XCTAssertGreaterThanOrEqual(node.normalizedPosition.y, 0.10)
+            XCTAssertLessThanOrEqual(node.normalizedPosition.y, 0.90)
+        }
+    }
+
+    func testBuildCollectsBrokenAndAmbiguousLinksOnlyForCenter() {
+        let index = makeIndex([
+            ("center.md", "# Center\n[[missing-from-center]] [[dup]] [[neighbor]]\n"),
+            ("neighbor.md", "# Neighbor\n[[missing-from-neighbor]]\n"),
+            ("folder1/dup.md", "# Dup 1\n"),
+            ("folder2/dup.md", "# Dup 2\n")
+        ])
+
+        let graph = LeafspanDocumentLinkGraphBuilder.build(
+            from: index,
+            centeredAt: "center.md",
+            expandedPaths: ["neighbor.md"]
+        )
+        XCTAssertEqual(graph.brokenLinks.map(\.link.targetPathComponent), ["missing-from-center"])
+        XCTAssertEqual(graph.ambiguousLinks.map(\.link.targetPathComponent), ["dup"])
+        XCTAssertEqual(graph.centerNode?.brokenLinkCount, 1)
+    }
+
+    func testLocateNodesDelegatesToIndexSearch() {
+        let index = makeIndex([
+            ("alpha.md", "# Alpha Guide\nUniqueTokenXYZ\n"),
+            ("beta.md", "# Beta Note\n")
+        ])
+
+        let hits = LeafspanDocumentLinkGraphBuilder.locateNodes(in: index, query: "UniqueTokenXYZ", limit: 5)
+        XCTAssertEqual(hits.map(\.relativePath), ["alpha.md"])
+    }
+
+    // MARK: - LeafspanBrokenLinkNoteCreator Boundary Cases
+
+    func testProposedNoteURLRejectsInvalidSchemesExtensionsAndTraversal() throws {
+        let sourceURL = try writeFile("notes/source.md", content: "# Source\n")
+        let outsideDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("Outside-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: outsideDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: outsideDir) }
+
+        let invalidTargets = [
+            "",
+            "   ",
+            "[[|AliasOnly]]",
+            "#SameFileHeading",
+            "folder/",
+            "http://example.com",
+            "https://example.com/a.md",
+            "mailto:a@b.com",
+            "tel:+123",
+            "file:///tmp/a.md",
+            "data:text/plain,hi",
+            "javascript:void(0)",
+            "https%3A%2F%2Fexample.com",
+            "bad:name.md",
+            "bad\0name.md",
+            "bad\nname.md",
+            ".",
+            "..",
+            "../..",
+            "../../outside.md",
+            "/../../outside.md",
+            "doc.pdf",
+            "image.png",
+            "plain.txt"
+        ]
+        for target in invalidTargets {
+            XCTAssertNil(
+                LeafspanBrokenLinkNoteCreator.proposedNoteURL(
+                    for: target,
+                    relativeTo: sourceURL,
+                    workspaceRoot: tempDir
+                ),
+                "Expected nil for invalid target: \(target.debugDescription)"
+            )
+        }
+
+        // Source outside workspace must be rejected.
+        let outsideSource = outsideDir.appendingPathComponent("outside.md")
+        XCTAssertNil(
+            LeafspanBrokenLinkNoteCreator.proposedNoteURL(
+                for: "child.md",
+                relativeTo: outsideSource,
+                workspaceRoot: tempDir
+            )
+        )
+
+        // Existing directory at target path must be rejected.
+        try FileManager.default.createDirectory(
+            at: tempDir.appendingPathComponent("notes/existing-dir.md"),
+            withIntermediateDirectories: true
+        )
+        XCTAssertNil(
+            LeafspanBrokenLinkNoteCreator.proposedNoteURL(
+                for: "existing-dir.md",
+                relativeTo: sourceURL,
+                workspaceRoot: tempDir
+            )
+        )
+    }
+
+    func testProposedNoteURLRejectsSymlinkEscape() throws {
+        let sourceURL = try writeFile("notes/source.md", content: "# Source\n")
+        let outsideDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("SymlinkOutside-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: outsideDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: outsideDir) }
+
+        let symlinkDir = tempDir.appendingPathComponent("notes/escape-dir")
+        try FileManager.default.createSymbolicLink(at: symlinkDir, withDestinationURL: outsideDir)
+
+        XCTAssertNil(
+            LeafspanBrokenLinkNoteCreator.proposedNoteURL(
+                for: "escape-dir/nested/new-note.md",
+                relativeTo: sourceURL,
+                workspaceRoot: tempDir
+            )
+        )
+    }
+
+    func testProposedNoteURLNormalizesWrappersEncodingAndExtensions() throws {
+        let sourceURL = try writeFile("notes/source.md", content: "# Source\n")
+        let canonicalRoot = LeafspanWorkspaceIdentity.canonicalRoot(tempDir)
+
+        let wiki = LeafspanBrokenLinkNoteCreator.proposedNoteURL(
+            for: "[[Sub/New Note#Heading|Alias]]",
+            relativeTo: sourceURL,
+            workspaceRoot: tempDir
+        )
+        XCTAssertEqual(wiki?.path, canonicalRoot.appendingPathComponent("notes/Sub/New Note.md").path)
+
+        let angled = LeafspanBrokenLinkNoteCreator.proposedNoteURL(
+            for: "<Encoded%20Doc.markdown>",
+            relativeTo: sourceURL,
+            workspaceRoot: tempDir
+        )
+        XCTAssertEqual(angled?.path, canonicalRoot.appendingPathComponent("notes/Encoded Doc.markdown").path)
+
+        let rootRel = LeafspanBrokenLinkNoteCreator.proposedNoteURL(
+            for: "/Top/Target",
+            relativeTo: sourceURL,
+            workspaceRoot: tempDir
+        )
+        XCTAssertEqual(rootRel?.path, canonicalRoot.appendingPathComponent("Top/Target.md").path)
+    }
+
+    func testCreateMissingNoteCreatesStarterFileAndPreservesExisting() throws {
+        let sourceURL = try writeFile("notes/source.md", content: "# Source\n")
+
+        let created = try LeafspanBrokenLinkNoteCreator.createMissingNote(
+            for: "[[Created Note]]",
+            relativeTo: sourceURL,
+            workspaceRoot: tempDir
+        )
+        let createdContent = try String(contentsOf: created, encoding: .utf8)
+        XCTAssertEqual(createdContent, "# Created Note\n\n")
+
+        // Overwrite with custom content and verify createMissingNote never clobbers it.
+        let custom = "# Custom Content\nKeep me.\n"
+        try Data(custom.utf8).write(to: created)
+        let secondCall = try LeafspanBrokenLinkNoteCreator.createMissingNote(
+            for: "[[Created Note]]",
+            relativeTo: sourceURL,
+            workspaceRoot: tempDir
+        )
+        XCTAssertEqual(secondCall, created)
+        XCTAssertEqual(try String(contentsOf: secondCall, encoding: .utf8), custom)
+
+        // Invalid target throws Failure.invalidTarget.
+        XCTAssertThrowsError(
+            try LeafspanBrokenLinkNoteCreator.createMissingNote(
+                for: "https://example.com",
+                relativeTo: sourceURL,
+                workspaceRoot: tempDir
+            )
+        ) { error in
+            XCTAssertEqual(
+                error as? LeafspanBrokenLinkNoteCreator.Failure,
+                .invalidTarget("https://example.com")
+            )
+        }
+    }
+}
