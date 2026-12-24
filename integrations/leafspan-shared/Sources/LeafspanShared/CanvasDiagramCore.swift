@@ -55,35 +55,79 @@ public enum LeafspanDiagramPalette {
 // MARK: - Cross-Platform Layout & Geometry Engine
 
 public enum LeafspanDiagramLayoutEngine {
+    private static let maxSafeClearance: CGFloat = 1_000_000
+
+    private static func finitePoint(_ point: CGPoint, fallback: CGPoint = .zero) -> CGPoint {
+        CGPoint(
+            x: point.x.isFinite ? point.x : fallback.x,
+            y: point.y.isFinite ? point.y : fallback.y
+        )
+    }
+
+    private static func finiteNonNegativeSize(_ size: CGSize) -> CGSize {
+        CGSize(
+            width: size.width.isFinite ? max(0, size.width) : 0,
+            height: size.height.isFinite ? max(0, size.height) : 0
+        )
+    }
+
+    private static func isFiniteRect(_ rect: CGRect) -> Bool {
+        guard !rect.isNull, !rect.isInfinite else { return false }
+        let s = rect.standardized
+        return s.origin.x.isFinite && s.origin.y.isFinite
+            && s.size.width.isFinite && s.size.height.isFinite
+    }
+
+    private static func finiteMidpoint(_ a: CGPoint, _ b: CGPoint) -> CGPoint {
+        let midX = a.x * 0.5 + b.x * 0.5
+        let midY = a.y * 0.5 + b.y * 0.5
+        return CGPoint(
+            x: midX.isFinite ? midX : (a.x.isFinite ? a.x : 0),
+            y: midY.isFinite ? midY : (a.y.isFinite ? a.y : 0)
+        )
+    }
+
     public static func edgeAnchor(
         center: CGPoint,
         size: CGSize,
         shape: LeafspanCanvasNodeShape,
         toward target: CGPoint
     ) -> CGPoint {
-        let dx = target.x - center.x
-        let dy = target.y - center.y
-        let halfW = max(1, size.width / 2) + 4
-        let halfH = max(1, size.height / 2) + 4
+        let safeCenter = finitePoint(center)
+        let safeTarget = finitePoint(target, fallback: safeCenter)
+        let safeSize = finiteNonNegativeSize(size)
+        let dx = safeTarget.x - safeCenter.x
+        let dy = safeTarget.y - safeCenter.y
+        let halfW = max(1, safeSize.width / 2) + 4
+        let halfH = max(1, safeSize.height / 2) + 4
+        guard dx.isFinite, dy.isFinite, halfW.isFinite, halfH.isFinite else {
+            return safeCenter
+        }
         if abs(dx) < 0.001 && abs(dy) < 0.001 {
-            return center
+            return safeCenter
         }
         let t: CGFloat
         switch shape {
         case .diamond:
             let denom = abs(dx) / halfW + abs(dy) / halfH
-            t = denom > 0.0001 ? (1.0 / denom) : 1.0
+            t = (denom.isFinite && denom > 0.0001) ? (1.0 / denom) : 1.0
         case .ellipse:
             let nx = dx / halfW
             let ny = dy / halfH
-            let denom = sqrt(nx * nx + ny * ny)
-            t = denom > 0.0001 ? (1.0 / denom) : 1.0
+            let denom = hypot(nx, ny)
+            t = (denom.isFinite && denom > 0.0001) ? (1.0 / denom) : 1.0
         case .rectangle, .rounded, .sticky, .text, .parallelogram, .database, .document, .subprocess, .hexagon:
             let tx = abs(dx) > 0.001 ? halfW / abs(dx) : .greatestFiniteMagnitude
             let ty = abs(dy) > 0.001 ? halfH / abs(dy) : .greatestFiniteMagnitude
             t = min(tx, ty)
         }
-        return CGPoint(x: center.x + dx * t, y: center.y + dy * t)
+        guard t.isFinite else { return safeCenter }
+        let rx = safeCenter.x + dx * t
+        let ry = safeCenter.y + dy * t
+        return CGPoint(
+            x: rx.isFinite ? rx : safeCenter.x,
+            y: ry.isFinite ? ry : safeCenter.y
+        )
     }
 
     /// Obstacle-aware routed connector output (screen or world space).
@@ -101,22 +145,29 @@ public enum LeafspanDiagramLayoutEngine {
 
     /// Liang-Barsky exact line segment vs axis-aligned rectangle intersection test.
     public static func segmentIntersectsRect(_ p1: CGPoint, _ p2: CGPoint, rect: CGRect) -> Bool {
+        guard p1.x.isFinite, p1.y.isFinite, p2.x.isFinite, p2.y.isFinite, isFiniteRect(rect) else {
+            return false
+        }
+        let targetRect = rect.standardized
         let dx = p2.x - p1.x
         let dy = p2.y - p1.y
+        guard dx.isFinite, dy.isFinite else { return false }
         var t0: CGFloat = 0
         var t1: CGFloat = 1
 
         let checks: [(CGFloat, CGFloat)] = [
-            (-dx, p1.x - rect.minX),
-            (dx, rect.maxX - p1.x),
-            (-dy, p1.y - rect.minY),
-            (dy, rect.maxY - p1.y),
+            (-dx, p1.x - targetRect.minX),
+            (dx, targetRect.maxX - p1.x),
+            (-dy, p1.y - targetRect.minY),
+            (dy, targetRect.maxY - p1.y),
         ]
         for (p, q) in checks {
+            if !q.isFinite { return false }
             if abs(p) < 1e-6 {
                 if q < 0 { return false }
             } else {
                 let r = q / p
+                guard r.isFinite else { return false }
                 if p < 0 {
                     if r > t1 { return false }
                     if r > t0 { t0 = r }
@@ -143,10 +194,22 @@ public enum LeafspanDiagramLayoutEngine {
         style: LeafspanCanvasConnectorStyle,
         clearance: CGFloat = 14
     ) -> RoutedConnector {
-        let directStart = edgeAnchor(center: fromCenter, size: fromSize, shape: fromShape, toward: toCenter)
-        let directEnd = edgeAnchor(center: toCenter, size: toSize, shape: toShape, toward: fromCenter)
-        let inflatedObstacles = obstacleRects.map { $0.insetBy(dx: -clearance, dy: -clearance) }
-        let preferVertical = abs(toCenter.y - fromCenter.y) >= abs(toCenter.x - fromCenter.x) * 0.65
+        let safeFrom = finitePoint(fromCenter)
+        let safeTo = finitePoint(toCenter, fallback: safeFrom)
+        let safeFromSize = finiteNonNegativeSize(fromSize)
+        let safeToSize = finiteNonNegativeSize(toSize)
+        let safeClearance = clearance.isFinite ? min(max(0, clearance), maxSafeClearance) : 14
+
+        let directStart = edgeAnchor(center: safeFrom, size: safeFromSize, shape: fromShape, toward: safeTo)
+        let directEnd = edgeAnchor(center: safeTo, size: safeToSize, shape: toShape, toward: safeFrom)
+        let inflatedObstacles = obstacleRects.compactMap { rect -> CGRect? in
+            guard isFiniteRect(rect) else { return nil }
+            let inflated = rect.standardized.insetBy(dx: -safeClearance, dy: -safeClearance)
+            return isFiniteRect(inflated) ? inflated : nil
+        }
+        let spanY = abs(safeTo.y - safeFrom.y)
+        let spanX = abs(safeTo.x - safeFrom.x)
+        let preferVertical = (spanY.isFinite && spanX.isFinite) ? (spanY >= spanX * 0.65) : true
 
         let directPoints = directConnectorWaypoints(
             start: directStart,
@@ -157,29 +220,23 @@ public enum LeafspanDiagramLayoutEngine {
 
         if let blocked = blockingObstacleUnion(for: directPoints, in: inflatedObstacles) {
             return detourConnector(
-                fromCenter: fromCenter,
-                fromSize: fromSize,
+                fromCenter: safeFrom,
+                fromSize: safeFromSize,
                 fromShape: fromShape,
-                toCenter: toCenter,
-                toSize: toSize,
+                toCenter: safeTo,
+                toSize: safeToSize,
                 toShape: toShape,
                 blocked: blocked,
                 preferVertical: preferVertical,
-                clearance: clearance
+                clearance: safeClearance
             )
         }
 
         let labelPt: CGPoint
         if directPoints.count == 4 {
-            labelPt = CGPoint(
-                x: (directPoints[1].x + directPoints[2].x) * 0.5,
-                y: (directPoints[1].y + directPoints[2].y) * 0.5
-            )
+            labelPt = finiteMidpoint(directPoints[1], directPoints[2])
         } else {
-            labelPt = CGPoint(
-                x: (directStart.x + directEnd.x) * 0.5,
-                y: (directStart.y + directEnd.y) * 0.5
-            )
+            labelPt = finiteMidpoint(directStart, directEnd)
         }
         return RoutedConnector(waypoints: directPoints, labelPoint: labelPt, detoured: false)
     }
@@ -307,7 +364,15 @@ public enum LeafspanDiagramLayoutEngine {
             incomingParents[c.toNodeID, default: []].append(c.fromNodeID)
         }
 
-        let sortedInitial = pageNodes.sorted { ($0.y, $0.x, $0.id) < ($1.y, $1.x, $1.id) }
+        let sortedInitial = pageNodes.sorted { lhs, rhs in
+            let ly = lhs.y.isFinite ? lhs.y : 0
+            let ry = rhs.y.isFinite ? rhs.y : 0
+            if ly != ry { return ly < ry }
+            let lx = lhs.x.isFinite ? lhs.x : 0
+            let rx = rhs.x.isFinite ? rhs.x : 0
+            if lx != rx { return lx < rx }
+            return lhs.id < rhs.id
+        }
         var levelOf: [String: Int] = [:]
         var roots = sortedInitial.filter { (incomingCount[$0.id] ?? 0) == 0 }.map(\.id)
         if roots.isEmpty, let first = sortedInitial.first { roots = [first.id] }
@@ -345,10 +410,14 @@ public enum LeafspanDiagramLayoutEngine {
 
         let hGap = 56.0
         let vGap = 72.0
-        let centerX = isInfinite
-            ? (pageNodes.map(\.x).reduce(0, +) / Double(pageNodes.count))
-            : Double(canvasSize.width) / 2
-        var cursorY = isInfinite ? (pageNodes.map(\.y).min() ?? 240.0) : 140.0
+        let finiteXs = pageNodes.map(\.x).filter(\.isFinite)
+        let finiteYs = pageNodes.map(\.y).filter(\.isFinite)
+        let safeCanvasWidth = (canvasSize.width.isFinite && canvasSize.width > 0) ? Double(canvasSize.width) : 840.0
+        let rawCenterX = isInfinite
+            ? (finiteXs.isEmpty ? 420.0 : (finiteXs.reduce(0, +) / Double(finiteXs.count)))
+            : safeCanvasWidth / 2
+        let centerX = rawCenterX.isFinite ? rawCenterX : (safeCanvasWidth / 2)
+        var cursorY = isInfinite ? (finiteYs.min() ?? 240.0) : 140.0
 
         // Track assigned X per node so downstream rows sort by parent barycenter (minimizing edge crossings)
         var assignedX: [String: Double] = [:]
@@ -356,32 +425,40 @@ public enum LeafspanDiagramLayoutEngine {
         for level in sortedLevels {
             guard var row = rowsByLevel[level], !row.isEmpty else { continue }
             row.sort { lhs, rhs in
+                let lhsX = lhs.x.isFinite ? lhs.x : centerX
+                let rhsX = rhs.x.isFinite ? rhs.x : centerX
                 let lhsParents = (incomingParents[lhs.id] ?? []).compactMap { assignedX[$0] }
                 let rhsParents = (incomingParents[rhs.id] ?? []).compactMap { assignedX[$0] }
-                let lhsBary = lhsParents.isEmpty ? lhs.x : (lhsParents.reduce(0, +) / Double(lhsParents.count))
-                let rhsBary = rhsParents.isEmpty ? rhs.x : (rhsParents.reduce(0, +) / Double(rhsParents.count))
+                let lhsBary = lhsParents.isEmpty ? lhsX : (lhsParents.reduce(0, +) / Double(lhsParents.count))
+                let rhsBary = rhsParents.isEmpty ? rhsX : (rhsParents.reduce(0, +) / Double(rhsParents.count))
                 if abs(lhsBary - rhsBary) > 0.5 {
                     return lhsBary < rhsBary
                 }
-                if abs(lhs.x - rhs.x) > 0.5 {
-                    return lhs.x < rhs.x
+                if abs(lhsX - rhsX) > 0.5 {
+                    return lhsX < rhsX
                 }
                 return lhs.id < rhs.id
             }
 
-            let totalW = row.map(\.width).reduce(0, +) + hGap * Double(max(0, row.count - 1))
-            let maxH = row.map(\.height).max() ?? 60.0
+            let safeWidths = row.map { $0.width.isFinite ? max(0, $0.width) : 164.0 }
+            let safeHeights = row.map { $0.height.isFinite ? max(0, $0.height) : 60.0 }
+            let totalW = safeWidths.reduce(0, +) + hGap * Double(max(0, row.count - 1))
+            let maxH = safeHeights.max() ?? 60.0
             // Shift the whole row start instead of clamping individual nodes so nodes NEVER overlap
             var cursorX = isInfinite ? (centerX - totalW / 2) : max(24.0, centerX - totalW / 2)
-            for node in row {
-                let targetX = cursorX + node.width / 2
+            for (rowIndex, node) in row.enumerated() {
+                let nodeW = safeWidths[rowIndex]
+                let targetX = cursorX + nodeW / 2
                 let targetY = cursorY + maxH / 2
-                if let idx = descriptor.nodes.firstIndex(where: { $0.id == node.id }) {
+                if targetX.isFinite, targetY.isFinite,
+                   let idx = descriptor.nodes.firstIndex(where: { $0.id == node.id }) {
                     descriptor.nodes[idx].x = targetX
                     descriptor.nodes[idx].y = targetY
                 }
-                assignedX[node.id] = targetX
-                cursorX += node.width + hGap
+                if targetX.isFinite {
+                    assignedX[node.id] = targetX
+                }
+                cursorX += nodeW + hGap
             }
             cursorY += maxH + vGap
         }
@@ -394,9 +471,13 @@ public enum LeafspanDiagramLayoutEngine {
     ) -> Bool {
         let pageNodes = descriptor.nodes.filter { $0.pageID == pageID }
         guard pageNodes.count >= 2 else { return false }
-        let avgX = pageNodes.map(\.x).reduce(0, +) / Double(pageNodes.count)
+        let finiteXs = pageNodes.map(\.x).filter(\.isFinite)
+        guard !finiteXs.isEmpty else { return false }
+        let avgX = finiteXs.reduce(0, +) / Double(finiteXs.count)
+        guard avgX.isFinite else { return false }
         for idx in descriptor.nodes.indices where descriptor.nodes[idx].pageID == pageID {
-            descriptor.nodes[idx].x = max(descriptor.nodes[idx].width / 2 + 16, avgX)
+            let safeW = descriptor.nodes[idx].width.isFinite ? max(0, descriptor.nodes[idx].width) : 0
+            descriptor.nodes[idx].x = max(safeW / 2 + 16, avgX)
         }
         return true
     }
@@ -407,19 +488,29 @@ public enum LeafspanDiagramLayoutEngine {
         to newSize: LeafspanInkCanvasSize,
         clampInsidePaper: Bool
     ) {
+        guard oldSize.width.isFinite, oldSize.height.isFinite,
+              newSize.width.isFinite, newSize.height.isFinite else { return }
         let dx = (newSize.width - oldSize.width) / 2
         let dy = (newSize.height - oldSize.height) / 2
+        guard dx.isFinite, dy.isFinite else { return }
         for idx in descriptor.nodes.indices {
-            var nx = descriptor.nodes[idx].x + dx
-            var ny = descriptor.nodes[idx].y + dy
+            let rawX = descriptor.nodes[idx].x
+            let rawY = descriptor.nodes[idx].y
+            guard rawX.isFinite, rawY.isFinite else { continue }
+            var nx = rawX + dx
+            var ny = rawY + dy
             if clampInsidePaper {
-                let halfW = descriptor.nodes[idx].width / 2 + 16
-                let halfH = descriptor.nodes[idx].height / 2 + 16
+                let safeW = descriptor.nodes[idx].width.isFinite ? max(0, descriptor.nodes[idx].width) : 0
+                let safeH = descriptor.nodes[idx].height.isFinite ? max(0, descriptor.nodes[idx].height) : 0
+                let halfW = safeW / 2 + 16
+                let halfH = safeH / 2 + 16
                 nx = min(max(halfW, nx), max(halfW, newSize.width - halfW))
                 ny = min(max(halfH, ny), max(halfH, newSize.height - halfH))
             }
-            descriptor.nodes[idx].x = nx
-            descriptor.nodes[idx].y = ny
+            if nx.isFinite, ny.isFinite {
+                descriptor.nodes[idx].x = nx
+                descriptor.nodes[idx].y = ny
+            }
         }
     }
 }
