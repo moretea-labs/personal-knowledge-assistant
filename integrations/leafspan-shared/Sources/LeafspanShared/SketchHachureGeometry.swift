@@ -35,13 +35,31 @@ internal enum LeafspanSketchHachure {
         roughness: CGFloat = 1.0,
         spacing: CGFloat? = nil
     ) -> LeafspanSketchPath {
-        guard rect.width > 10, rect.height > 10 else {
+        guard rect.origin.x.isFinite, rect.origin.y.isFinite,
+              rect.width.isFinite, rect.height.isFinite,
+              rect.maxX.isFinite, rect.maxY.isFinite,
+              rect.maxX - rect.minX > 10, rect.maxY - rect.minY > 10,
+              rect.width > 10, rect.height > 10 else {
             return LeafspanSketchPath(ops: [])
         }
         var rng = LeafspanSketchRNG(seed: "hatch:" + seed)
-        let r = max(0, min(2.0, roughness))
+        let r = roughness.isFinite ? max(0, min(2.0, roughness)) : 1.0
         let insetRect = rect.insetBy(dx: 2.5, dy: 2.5)
-        let step = spacing ?? max(6.5, min(10.5, min(insetRect.width, insetRect.height) * 0.11))
+        guard insetRect.origin.x.isFinite, insetRect.origin.y.isFinite,
+              insetRect.width.isFinite, insetRect.height.isFinite,
+              insetRect.width > 0, insetRect.height > 0 else {
+            return LeafspanSketchPath(ops: [])
+        }
+        let defaultStep = max(6.5, min(10.5, min(insetRect.width, insetRect.height) * 0.11))
+        let step: CGFloat
+        if let spacing {
+            guard spacing.isFinite, spacing > 0 else {
+                return LeafspanSketchPath(ops: [])
+            }
+            step = spacing
+        } else {
+            step = defaultStep
+        }
         var ops: [LeafspanSketchOp] = []
 
         func appendHatchLines(angleDegrees: CGFloat) {
@@ -75,10 +93,21 @@ internal enum LeafspanSketchHachure {
         angleDegrees: CGFloat,
         step: CGFloat
     ) -> [(CGPoint, CGPoint)] {
-        let theta = angleDegrees * .pi / 180.0
+        guard rect.origin.x.isFinite, rect.origin.y.isFinite,
+              rect.width.isFinite, rect.height.isFinite,
+              rect.maxX.isFinite, rect.maxY.isFinite,
+              rect.maxX - rect.minX > 0, rect.maxY - rect.minY > 0,
+              rect.width > 0, rect.height > 0,
+              angleDegrees.isFinite,
+              step.isFinite, step > 0 else {
+            return []
+        }
+        let normalizedAngle = angleDegrees.truncatingRemainder(dividingBy: 360.0)
+        let theta = normalizedAngle * .pi / 180.0
         let dir = CGPoint(x: cos(theta), y: sin(theta))
         let normal = CGPoint(x: -dir.y, y: dir.x)
         let center = CGPoint(x: rect.midX, y: rect.midY)
+        guard center.x.isFinite, center.y.isFinite else { return [] }
 
         let corners = [
             CGPoint(x: rect.minX, y: rect.minY),
@@ -90,22 +119,36 @@ internal enum LeafspanSketchHachure {
         var maxProj: CGFloat = -.greatestFiniteMagnitude
         for c in corners {
             let proj = (c.x - center.x) * normal.x + (c.y - center.y) * normal.y
+            guard proj.isFinite else { return [] }
             minProj = min(minProj, proj)
             maxProj = max(maxProj, proj)
+        }
+        guard minProj.isFinite, maxProj.isFinite, maxProj > minProj else {
+            return []
         }
 
         let polygon = hatchPolygon(for: shape, in: rect, corners: corners)
         let extent = hypot(rect.width, rect.height)
+        guard extent.isFinite, extent > 0 else { return [] }
+        let maxLines = 4096
         var out: [(CGPoint, CGPoint)] = []
         var offset = minProj + step * 0.65
-        while offset < maxProj - step * 0.35 {
+        let upperBound = maxProj - step * 0.35
+        guard offset.isFinite, upperBound.isFinite else { return [] }
+        var iterations = 0
+        while offset < upperBound, iterations < maxLines {
+            iterations += 1
             let lineOrigin = CGPoint(x: center.x + normal.x * offset, y: center.y + normal.y * offset)
-            if let poly = polygon {
-                out.append(contentsOf: clipPolygonHatchLine(poly, origin: lineOrigin, dir: dir))
-            } else if let seg = clipEllipseHatchLine(in: rect, center: center, origin: lineOrigin, dir: dir, extent: extent) {
-                out.append(seg)
+            if lineOrigin.x.isFinite, lineOrigin.y.isFinite {
+                if let poly = polygon {
+                    out.append(contentsOf: clipPolygonHatchLine(poly, origin: lineOrigin, dir: dir))
+                } else if let seg = clipEllipseHatchLine(in: rect, center: center, origin: lineOrigin, dir: dir, extent: extent) {
+                    out.append(seg)
+                }
             }
-            offset += step
+            let nextOffset = offset + step
+            guard nextOffset.isFinite, nextOffset > offset else { break }
+            offset = nextOffset
         }
         return out
     }
@@ -168,7 +211,7 @@ internal enum LeafspanSketchHachure {
             let qy = a.y - lineOrigin.y
             let t = (qx * ey - qy * ex) / denom
             let u = (qx * dir.y - qy * dir.x) / denom
-            if u >= 0 && u <= 1 {
+            if t.isFinite && u.isFinite && u >= 0 && u <= 1 {
                 ts.append(t)
             }
         }
@@ -179,10 +222,11 @@ internal enum LeafspanSketchHachure {
             let t0 = ts[idx]
             let t1 = ts[idx + 1]
             if t1 - t0 > 3 {
-                out.append((
-                    CGPoint(x: lineOrigin.x + dir.x * t0, y: lineOrigin.y + dir.y * t0),
-                    CGPoint(x: lineOrigin.x + dir.x * t1, y: lineOrigin.y + dir.y * t1)
-                ))
+                let p0 = CGPoint(x: lineOrigin.x + dir.x * t0, y: lineOrigin.y + dir.y * t0)
+                let p1 = CGPoint(x: lineOrigin.x + dir.x * t1, y: lineOrigin.y + dir.y * t1)
+                if p0.x.isFinite && p0.y.isFinite && p1.x.isFinite && p1.y.isFinite {
+                    out.append((p0, p1))
+                }
             }
             idx += 2
         }
@@ -198,6 +242,7 @@ internal enum LeafspanSketchHachure {
     ) -> (CGPoint, CGPoint)? {
         let rx = max(1, rect.width / 2)
         let ry = max(1, rect.height / 2)
+        guard rx.isFinite, ry.isFinite else { return nil }
         let ox = (lineOrigin.x - center.x) / rx
         let oy = (lineOrigin.y - center.y) / ry
         let dx = dir.x / rx
@@ -206,14 +251,14 @@ internal enum LeafspanSketchHachure {
         let B = 2 * (ox * dx + oy * dy)
         let C = ox * ox + oy * oy - 1
         let disc = B * B - 4 * A * C
-        guard disc > 0, A > 1e-8 else { return nil }
+        guard A.isFinite, B.isFinite, C.isFinite, disc.isFinite, disc > 0, A > 1e-8 else { return nil }
         let sqrtD = sqrt(disc)
         let t0 = (-B - sqrtD) / (2 * A)
         let t1 = (-B + sqrtD) / (2 * A)
-        guard t1 - t0 > 3 else { return nil }
-        return (
-            CGPoint(x: lineOrigin.x + dir.x * max(-extent, t0), y: lineOrigin.y + dir.y * max(-extent, t0)),
-            CGPoint(x: lineOrigin.x + dir.x * min(extent, t1), y: lineOrigin.y + dir.y * min(extent, t1))
-        )
+        guard t0.isFinite, t1.isFinite, t1 - t0 > 3 else { return nil }
+        let p0 = CGPoint(x: lineOrigin.x + dir.x * max(-extent, t0), y: lineOrigin.y + dir.y * max(-extent, t0))
+        let p1 = CGPoint(x: lineOrigin.x + dir.x * min(extent, t1), y: lineOrigin.y + dir.y * min(extent, t1))
+        guard p0.x.isFinite, p0.y.isFinite, p1.x.isFinite, p1.y.isFinite else { return nil }
+        return (p0, p1)
     }
 }
