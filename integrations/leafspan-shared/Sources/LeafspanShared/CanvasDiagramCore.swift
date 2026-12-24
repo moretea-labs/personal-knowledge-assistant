@@ -295,7 +295,10 @@ public enum LeafspanDiagramLayoutEngine {
         let pageConns = descriptor.connectors.filter {
             $0.pageID == pageID && nodeIDs.contains($0.fromNodeID) && nodeIDs.contains($0.toNodeID) && $0.fromNodeID != $0.toNodeID
         }
-        var incomingCount: [String: Int] = Dictionary(uniqueKeysWithValues: pageNodes.map { ($0.id, 0) })
+        var incomingCount: [String: Int] = Dictionary(
+            pageNodes.map { ($0.id, 0) },
+            uniquingKeysWith: { _, latest in latest }
+        )
         var outgoing: [String: [String]] = [:]
         var incomingParents: [String: [String]] = [:]
         for c in pageConns {
