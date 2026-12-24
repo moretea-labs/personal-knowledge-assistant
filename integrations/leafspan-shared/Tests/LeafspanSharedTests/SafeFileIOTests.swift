@@ -192,4 +192,114 @@ final class SafeFileIOTests: XCTestCase {
             "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
         )
     }
+
+    func testWriteTextAtomicallyRejectsDanglingSymlinkWithoutCreatingDestination() throws {
+        let missingDestination = tempRoot.appendingPathComponent("missing-target.md")
+        let danglingLink = tempRoot.appendingPathComponent("dangling.md")
+        try fm.createSymbolicLink(at: danglingLink, withDestinationURL: missingDestination)
+
+        XCTAssertThrowsError(
+            try LeafspanSafeFileWriter.writeTextAtomically(
+                "should not write",
+                to: danglingLink,
+                expectedModifiedAt: nil
+            )
+        ) { error in
+            let cocoa = error as? CocoaError
+            XCTAssertEqual(cocoa?.code, .fileWriteNoPermission)
+        }
+        XCTAssertFalse(fm.fileExists(atPath: missingDestination.path))
+    }
+
+    func testWriteTextAtomicallyAllowsOverwriteWithinOneSecondToleranceWhenSHA256Matches() throws {
+        let target = tempRoot.appendingPathComponent("within-tolerance.md")
+        let initialData = Data("initial body".utf8)
+        try initialData.write(to: target)
+        let attrs = try fm.attributesOfItem(atPath: target.path)
+        let diskModified = try XCTUnwrap(attrs[.modificationDate] as? Date)
+        let slightlyDifferent = diskModified.addingTimeInterval(-0.5)
+        let matchingHash = LeafspanSafeFileWriter.sha256Hex(initialData)
+
+        let outcome = try LeafspanSafeFileWriter.writeTextAtomically(
+            "updated body",
+            to: target,
+            expectedModifiedAt: slightlyDifferent,
+            expectedSHA256: matchingHash
+        )
+
+        guard case .written = outcome else {
+            return XCTFail("Expected .written when modification drift <= 1.0s and SHA256 matches, got \(outcome)")
+        }
+        XCTAssertEqual(try String(contentsOf: target, encoding: .utf8), "updated body")
+    }
+
+    func testWriteTextAtomicallyOverwritesExistingFileWhenNoExpectationsProvided() throws {
+        let target = tempRoot.appendingPathComponent("unconditional.md")
+        try "v1".write(to: target, atomically: true, encoding: .utf8)
+
+        let outcome = try LeafspanSafeFileWriter.writeTextAtomically(
+            "v2",
+            to: target,
+            expectedModifiedAt: nil,
+            expectedSHA256: nil
+        )
+
+        guard case .written = outcome else {
+            return XCTFail("Expected .written outcome, got \(outcome)")
+        }
+        XCTAssertEqual(try String(contentsOf: target, encoding: .utf8), "v2")
+    }
+
+    func testWriteTextAtomicallySavesConflictCopyWhenDiskHasInvalidEncodingAndStaleMetadata() throws {
+        let target = tempRoot.appendingPathComponent("binary-corrupt.md")
+        // Invalid UTF-8 byte sequence that fails LeafspanTextEncodingPolicy.decode
+        let invalidBytes = Data([0xFF, 0xFE, 0x00, 0xD8, 0x00, 0xDC])
+        try invalidBytes.write(to: target)
+        let fixedNow = Date(timeIntervalSince1970: 1_700_000_300)
+
+        let outcome = try LeafspanSafeFileWriter.writeTextAtomically(
+            "clean local text",
+            to: target,
+            expectedModifiedAt: Date(timeIntervalSince1970: 0),
+            now: fixedNow
+        )
+
+        guard case .conflictSaved(let conflictURL, _) = outcome else {
+            return XCTFail("Expected .conflictSaved for undecodable disk content with stale timestamp, got \(outcome)")
+        }
+        XCTAssertEqual(try Data(contentsOf: target), invalidBytes)
+        XCTAssertEqual(try String(contentsOf: conflictURL, encoding: .utf8), "clean local text")
+    }
+
+    func testWriteTextAtomicallyDefaultsEncodingToUTF8WhenOnlyLineEndingIsSpecified() throws {
+        let target = tempRoot.appendingPathComponent("crlf-only.md")
+        let outcome = try LeafspanSafeFileWriter.writeTextAtomically(
+            "one\ntwo\n",
+            to: target,
+            expectedModifiedAt: nil,
+            encoding: nil,
+            lineEnding: .crlf
+        )
+
+        guard case .written = outcome else {
+            return XCTFail("Expected .written outcome, got \(outcome)")
+        }
+        let raw = try Data(contentsOf: target)
+        XCTAssertNotEqual(Array(raw.prefix(3)), [0xEF, 0xBB, 0xBF])
+        XCTAssertEqual(String(data: raw, encoding: .utf8), "one\r\ntwo\r\n")
+    }
+
+    func testUniqueConflictURLInsertsCollisionIndexBeforeFileExtension() throws {
+        let target = tempRoot.appendingPathComponent("notes.md")
+        let fixedNow = Date(timeIntervalSince1970: 1_700_000_400)
+
+        let first = LeafspanSafeFileWriter.uniqueConflictURL(for: target, now: fixedNow)
+        XCTAssertEqual(first.pathExtension, "md")
+        try "occupied".write(to: first, atomically: true, encoding: .utf8)
+
+        let second = LeafspanSafeFileWriter.uniqueConflictURL(for: target, now: fixedNow)
+        XCTAssertEqual(second.pathExtension, "md")
+        XCTAssertTrue(second.deletingPathExtension().lastPathComponent.hasSuffix("-1)"))
+        XCTAssertNotEqual(first.lastPathComponent, second.lastPathComponent)
+    }
 }
