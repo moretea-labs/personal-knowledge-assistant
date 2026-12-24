@@ -238,7 +238,7 @@ public enum LeafspanMermaidToLeafnoteConverter {
     }
 
     private static func computeLayerDepths(nodeOrder: [String], edges: [RawEdge]) -> [String: Int] {
-        var indegree = Dictionary(uniqueKeysWithValues: nodeOrder.map { ($0, 0) })
+        var indegree = Dictionary(nodeOrder.map { ($0, 0) }, uniquingKeysWith: { existing, _ in existing })
         var outgoing: [String: [String]] = [:]
         for edge in edges where edge.fromID != edge.toID {
             indegree[edge.toID, default: 0] += 1

@@ -419,7 +419,8 @@ public enum LeafspanAttachmentAuditor: Sendable {
         fileManager: FileManager
     ) -> ReferenceScanContext {
         let attachmentByPath: [String: String] = Dictionary(
-            uniqueKeysWithValues: attachmentURLs.map { ($0.url.path, $0.rel) }
+            attachmentURLs.map { ($0.url.path, $0.rel) },
+            uniquingKeysWith: { existing, _ in existing }
         )
         var attachmentPathsByLowerName: [String: [String]] = [:]
         for item in attachmentURLs {
