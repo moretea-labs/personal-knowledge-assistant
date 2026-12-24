@@ -125,7 +125,7 @@ enum MarkdownOutline {
         var firstLine = 0
         for section in sections {
             result.append(firstLine)
-            firstLine += section.markdown.components(separatedBy: "\n").count
+            firstLine += section.markdown.utf8.reduce(1) { $1 == 0x0A ? $0 + 1 : $0 }
         }
         return result
     }

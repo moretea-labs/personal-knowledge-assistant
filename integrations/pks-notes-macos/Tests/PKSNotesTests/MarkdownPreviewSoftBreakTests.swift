@@ -114,4 +114,29 @@ final class MarkdownPreviewSoftBreakTests: XCTestCase {
         )
         XCTAssertEqual(setextSections.count, 1)
     }
+
+    func testPreviewSectionStartLinesAndIDsTrackCRLFUTF8LFLines() {
+        let crlfHeadings = "# Title\r\nIntro\r\n## Section A\r\nLine 1\r\nLine 2\r\n## Section B\r\nEnd\r\n"
+        let startLines = MarkdownOutline.previewSectionStartLines(in: crlfHeadings)
+        XCTAssertEqual(startLines, [0, 2, 5])
+        XCTAssertEqual(MarkdownOutline.previewSectionID(containingLineIndex: 0, in: crlfHeadings), 0)
+        XCTAssertEqual(MarkdownOutline.previewSectionID(containingLineIndex: 1, in: crlfHeadings), 0)
+        XCTAssertEqual(MarkdownOutline.previewSectionID(containingLineIndex: 2, in: crlfHeadings), 1)
+        XCTAssertEqual(MarkdownOutline.previewSectionID(containingLineIndex: 4, in: crlfHeadings), 1)
+        XCTAssertEqual(MarkdownOutline.previewSectionID(containingLineIndex: 5, in: crlfHeadings), 2)
+        XCTAssertEqual(MarkdownOutline.previewSectionID(containingLineIndex: 6, in: crlfHeadings), 2)
+
+        let paragraph = String(repeating: "Alpha beta gamma delta. ", count: 40)
+        let crlfProse = Array(repeating: paragraph, count: 20).joined(separator: "\r\n\r\n") + "\r\n"
+        let proseStarts = MarkdownOutline.previewSectionStartLines(in: crlfProse)
+        XCTAssertGreaterThan(proseStarts.count, 1)
+        XCTAssertEqual(proseStarts.first, 0)
+        let expectedLineCount = MindMapOutline.lineStartOffsets(in: crlfProse).count
+        let lastSectionStart = proseStarts.last ?? 0
+        XCTAssertLessThan(lastSectionStart, expectedLineCount)
+        XCTAssertEqual(
+            MarkdownOutline.previewSectionID(containingLineIndex: expectedLineCount - 1, in: crlfProse),
+            proseStarts.count - 1
+        )
+    }
 }
