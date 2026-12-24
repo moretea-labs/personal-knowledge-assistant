@@ -11,6 +11,7 @@ import SwiftUI
 /// - Native `.presentationDetents([.medium, .large])` on compact iPhone
 struct IPadLocalGraphPopover: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.dismiss) private var dismiss
 
     let centerURL: URL
     let centerTitle: String
@@ -96,8 +97,19 @@ struct IPadLocalGraphPopover: View {
             .navigationTitle(String(localized: "Link Graph"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                if !expandedPaths.isEmpty || focusedRelativePath != nil {
+                if IPadMarkdownCompactModalPolicy.shouldShowDoneButton(isCompact: horizontalSizeClass == .compact) {
                     ToolbarItem(placement: .topBarTrailing) {
+                        Button(String(localized: "Done")) {
+                            dismiss()
+                        }
+                        .accessibilityIdentifier("leafspan.localGraph.done")
+                    }
+                }
+                if !expandedPaths.isEmpty || focusedRelativePath != nil {
+                    let placement: ToolbarItemPlacement = IPadMarkdownCompactModalPolicy.localGraphResetPlacement(
+                        isCompact: horizontalSizeClass == .compact
+                    ) == .topBarLeading ? .topBarLeading : .topBarTrailing
+                    ToolbarItem(placement: placement) {
                         Button(String(localized: "Reset")) {
                             expandedPaths.removeAll()
                             focusedRelativePath = nil

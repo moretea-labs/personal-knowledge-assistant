@@ -2358,4 +2358,12 @@ final class LeafspanIPadLifecycleTests: XCTestCase {
         try await Task.sleep(for: .milliseconds(320))
         XCTAssertEqual(presented.count, 1, "Cancelled Delete Page follow-up must not fire")
     }
+
+    func testMarkdownCompactModalPolicyShowsDoneAndSeparatesResetOnCompact() {
+        XCTAssertTrue(IPadMarkdownCompactModalPolicy.shouldShowDoneButton(isCompact: true))
+        XCTAssertFalse(IPadMarkdownCompactModalPolicy.shouldShowDoneButton(isCompact: false))
+        XCTAssertEqual(IPadMarkdownCompactModalPolicy.localGraphResetPlacement(isCompact: true), .topBarLeading)
+        XCTAssertEqual(IPadMarkdownCompactModalPolicy.localGraphResetPlacement(isCompact: false), .topBarTrailing)
+        XCTAssertGreaterThanOrEqual(IPadMarkdownCompactModalPolicy.compactMoreHitTarget, 44)
+    }
 }

@@ -546,6 +546,25 @@ extension IPadMarkdownSnippetHelper {
     }
 }
 
+enum IPadMarkdownCompactModalPolicy {
+    enum ResetPlacement: Equatable {
+        case topBarLeading
+        case topBarTrailing
+    }
+
+    static func shouldShowDoneButton(isCompact: Bool) -> Bool {
+        isCompact
+    }
+
+    static func localGraphResetPlacement(isCompact: Bool) -> ResetPlacement {
+        isCompact ? .topBarLeading : .topBarTrailing
+    }
+
+    static var compactMoreHitTarget: CGFloat {
+        LeafspanDesignMetrics.minimumInteractiveTarget
+    }
+}
+
 struct IPadMarkdownCompactMoreMenu<OutlinePopover: View, GraphPopover: View>: View {
     @AppStorage(LeafspanMarkdownEditorEngineMode.userDefaultsKey)
     private var editorEngineModeRaw = LeafspanMarkdownEditorEngineMode.livePreview.rawValue
@@ -566,7 +585,10 @@ struct IPadMarkdownCompactMoreMenu<OutlinePopover: View, GraphPopover: View>: Vi
     var body: some View {
         Menu {
             if canShowOutline {
-                Button(action: onToggleOutline) {
+                Button {
+                    showsLocalGraph = false
+                    onToggleOutline()
+                } label: {
                     Label(String(localized: "Outline"), systemImage: "list.bullet.indent")
                 }
             }
@@ -574,6 +596,7 @@ struct IPadMarkdownCompactMoreMenu<OutlinePopover: View, GraphPopover: View>: Vi
                 Label(String(localized: "Manage Tags"), systemImage: "tag")
             }
             Button {
+                isOutlinePresented = false
                 showsLocalGraph.toggle()
             } label: {
                 Label(String(localized: "Local Graph"), systemImage: "circle.hexagongrid")
@@ -599,14 +622,25 @@ struct IPadMarkdownCompactMoreMenu<OutlinePopover: View, GraphPopover: View>: Vi
                 .foregroundStyle(theme.ink)
                 .frame(width: 32, height: 32)
                 .background(Circle().fill(theme.surface))
+                .frame(
+                    minWidth: IPadMarkdownCompactModalPolicy.compactMoreHitTarget,
+                    minHeight: IPadMarkdownCompactModalPolicy.compactMoreHitTarget
+                )
+                .contentShape(Rectangle())
         }
         .accessibilityLabel(String(localized: "More"))
         .accessibilityIdentifier("leafspan.markdown.compactMore")
-        .popover(isPresented: $isOutlinePresented) {
-            outlinePopover()
+        .background {
+            Color.clear
+                .sheet(isPresented: $isOutlinePresented) {
+                    outlinePopover()
+                }
         }
-        .popover(isPresented: $showsLocalGraph) {
-            localGraphPopover()
+        .background {
+            Color.clear
+                .sheet(isPresented: $showsLocalGraph) {
+                    localGraphPopover()
+                }
         }
     }
 }

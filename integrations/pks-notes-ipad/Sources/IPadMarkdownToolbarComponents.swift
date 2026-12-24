@@ -159,6 +159,9 @@ struct IPadMarkdownQuickInsertBar: View {
 
 /// Adaptive Markdown heading outline popover (iPad) / half-sheet (iPhone compact).
 struct IPadMarkdownOutlineSheet: View {
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.dismiss) private var dismiss
+
     let headings: [LeafspanMarkdownHeading]
     let theme: IPadActiveTheme
     let onSelectHeading: (Int) -> Void
@@ -198,6 +201,16 @@ struct IPadMarkdownOutlineSheet: View {
             .background(theme.canvas)
             .navigationTitle(String(localized: "Outline"))
             .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                if IPadMarkdownCompactModalPolicy.shouldShowDoneButton(isCompact: horizontalSizeClass == .compact) {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button(String(localized: "Done")) {
+                            dismiss()
+                        }
+                        .accessibilityIdentifier("leafspan.markdown.outline.done")
+                    }
+                }
+            }
         }
         .adaptivePopoverFrame(width: 300, height: 380)
         .presentationDetents([.medium, .large])

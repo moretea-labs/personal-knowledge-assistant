@@ -1601,4 +1601,71 @@ final class LeafspanIPadUITests: XCTestCase {
         backButton.tap()
         XCTAssertTrue(libraryItem(app, filename: "Architecture Sketch.leafnote").waitForExistence(timeout: 8))
     }
+
+    @MainActor
+    func testCompactMarkdownOutlineAndLocalGraphSheetDismiss() throws {
+        let app = launchApp()
+        let welcomeCard = libraryItem(app, filename: "Welcome Note.md")
+        XCTAssertTrue(welcomeCard.waitForExistence(timeout: 10))
+        welcomeCard.tap()
+
+        let compactMore = app.buttons["leafspan.markdown.compactMore"]
+        guard compactMore.waitForExistence(timeout: 4) else {
+            throw XCTSkip("Compact Markdown header menu only appears in compact size class")
+        }
+
+        XCTAssertGreaterThanOrEqual(compactMore.frame.width, 44, "Compact More button should meet 44pt hit width")
+        XCTAssertGreaterThanOrEqual(compactMore.frame.height, 44, "Compact More button should meet 44pt hit height")
+
+        // 1. Open Outline sheet from compact More menu -> verify Done button -> screenshot -> dismiss.
+        compactMore.tap()
+        let outlineItem = app.buttons.matching(
+            NSPredicate(format: "label CONTAINS[cd] %@ OR label CONTAINS[cd] %@", "Outline", "大纲")
+        ).firstMatch
+        XCTAssertTrue(outlineItem.waitForExistence(timeout: 5))
+        outlineItem.tap()
+
+        let outlineDone = app.buttons["leafspan.markdown.outline.done"]
+        XCTAssertTrue(outlineDone.waitForExistence(timeout: 6), "Compact Markdown Outline sheet should expose a Done button")
+        let welcomeHeading = app.buttons.matching(
+            NSPredicate(format: "label CONTAINS[cd] %@", "Welcome Note")
+        ).firstMatch
+        XCTAssertTrue(welcomeHeading.waitForExistence(timeout: 4), "Outline sheet should list document heading")
+
+        if let shotDir = ProcessInfo.processInfo.environment["LEAFSPAN_UI_SHOT_DIR"], !shotDir.isEmpty {
+            let dirURL = URL(fileURLWithPath: shotDir, isDirectory: true)
+            try FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
+            try XCUIScreen.main.screenshot().pngRepresentation
+                .write(to: dirURL.appendingPathComponent("compact_markdown_outline_sheet.png"), options: .atomic)
+        }
+
+        outlineDone.tap()
+        XCTAssertTrue(compactMore.waitForExistence(timeout: 5), "Dismissing Outline should return cleanly to Markdown header")
+
+        // 2. Open Local Graph sheet from compact More menu -> verify Done button -> screenshot -> dismiss.
+        compactMore.tap()
+        let localGraphItem = app.buttons.matching(
+            NSPredicate(format: "label CONTAINS[cd] %@ OR label CONTAINS[cd] %@", "Local Graph", "局部关系图")
+        ).firstMatch
+        XCTAssertTrue(localGraphItem.waitForExistence(timeout: 5))
+        localGraphItem.tap()
+
+        let localGraphDone = app.buttons["leafspan.localGraph.done"]
+        XCTAssertTrue(localGraphDone.waitForExistence(timeout: 6), "Compact Local Graph sheet should expose a Done button")
+
+        if let shotDir = ProcessInfo.processInfo.environment["LEAFSPAN_UI_SHOT_DIR"], !shotDir.isEmpty {
+            let dirURL = URL(fileURLWithPath: shotDir, isDirectory: true)
+            try FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
+            try XCUIScreen.main.screenshot().pngRepresentation
+                .write(to: dirURL.appendingPathComponent("compact_markdown_local_graph_sheet.png"), options: .atomic)
+        }
+
+        localGraphDone.tap()
+        XCTAssertTrue(compactMore.waitForExistence(timeout: 5), "Dismissing Local Graph should return cleanly to Markdown header")
+
+        let backButton = app.buttons["leafspan.host.backToLibrary"]
+        XCTAssertTrue(backButton.waitForExistence(timeout: 5))
+        backButton.tap()
+        XCTAssertTrue(libraryItem(app, filename: "Welcome Note.md").waitForExistence(timeout: 8))
+    }
 }
