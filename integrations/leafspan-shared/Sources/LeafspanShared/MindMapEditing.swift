@@ -183,14 +183,18 @@ public enum LeafspanMindMapEditing {
         let firstChild = LeafspanMindMapLineSupport.firstChildID(at: position, nodes: parsed)
         let insertion = firstChild ?? endLine
 
-        if isList && !LeafspanMindMapLineSupport.hasSafelyIndentedListContent(
-            in: source,
-            lineStartOffsets: offsets,
-            from: parentID + 1,
-            to: insertion,
-            baseIndent: indent
-        ) {
-            return nil
+        if isList {
+            guard insertion >= parentID else { return nil }
+            let contentStart = min(parentID + 1, insertion)
+            guard LeafspanMindMapLineSupport.hasSafelyIndentedListContent(
+                in: source,
+                lineStartOffsets: offsets,
+                from: contentStart,
+                to: insertion,
+                baseIndent: indent
+            ) else {
+                return nil
+            }
         }
 
         // Reuse the first existing list child's exact indentation (Tab or 4-space
@@ -203,9 +207,18 @@ public enum LeafspanMindMapEditing {
                 $0 == " " || $0 == "\t"
             }))
         } else {
-            let childIndent = isList
-                ? (LeafspanMindMapLineSupport.listContinuationIndent(in: parentLine) ?? (indent + 2))
-                : 0
+            let childIndent: Int
+            if isList {
+                if let continuation = LeafspanMindMapLineSupport.listContinuationIndent(in: parentLine) {
+                    childIndent = continuation
+                } else {
+                    let (fallbackIndent, overflow) = indent.addingReportingOverflow(2)
+                    guard !overflow, fallbackIndent >= 0 else { return nil }
+                    childIndent = fallbackIndent
+                }
+            } else {
+                childIndent = 0
+            }
             childLeading = String(repeating: " ", count: max(0, childIndent))
         }
         let childPrefix = parentMarker?.newItemPrefix ?? "- "
@@ -314,6 +327,9 @@ public enum LeafspanMindMapEditing {
             nodes: context.parsed,
             lineCount: count
         )
+        guard endLine >= nodeID, endLine <= context.lines.count else {
+            return nil
+        }
         let nextNode = context.position + 1 < context.parsed.count
             ? context.parsed[context.position + 1]
             : nil
@@ -376,10 +392,19 @@ public enum LeafspanMindMapEditing {
                 let parentIndent = LeafspanMindMapLineSupport.leadingIndentColumns(
                     in: lines[parent.id]
                 )
-                let childIndent = LeafspanMindMapLineSupport.listContinuationIndent(
+                let childIndent: Int
+                if let continuation = LeafspanMindMapLineSupport.listContinuationIndent(
                     in: lines[parent.id]
-                ) ?? (parentIndent + 2)
-                delta = childIndent - currentIndent
+                ) {
+                    childIndent = continuation
+                } else {
+                    let (fallbackIndent, overflow) = parentIndent.addingReportingOverflow(2)
+                    guard !overflow else { return nil }
+                    childIndent = fallbackIndent
+                }
+                let (computedDelta, deltaOverflow) = childIndent.subtractingReportingOverflow(currentIndent)
+                guard !deltaOverflow else { return nil }
+                delta = computedDelta
             } else {
                 guard let parent = context.parsed[
                     ..<context.position
@@ -390,9 +415,12 @@ public enum LeafspanMindMapEditing {
                 LeafspanMindMapLineSupport.isListLine(lines[parent.id]) else {
                     return nil
                 }
-                delta = LeafspanMindMapLineSupport.leadingIndentColumns(
+                let parentIndent = LeafspanMindMapLineSupport.leadingIndentColumns(
                     in: lines[parent.id]
-                ) - currentIndent
+                )
+                let (computedDelta, deltaOverflow) = parentIndent.subtractingReportingOverflow(currentIndent)
+                guard !deltaOverflow else { return nil }
+                delta = computedDelta
             }
 
             for index in nodeID..<endLine
@@ -413,10 +441,14 @@ public enum LeafspanMindMapEditing {
         let delta = deeper ? 1 : -1
         for candidate in context.parsed
         where candidate.id >= nodeID && candidate.id < endLine && lines.indices.contains(candidate.id) {
-            guard let level = LeafspanMindMapLineSupport.headingLevel(in: lines[candidate.id]),
+            guard let level = LeafspanMindMapLineSupport.headingLevel(in: lines[candidate.id]) else {
+                continue
+            }
+            let (shiftedLevel, overflow) = level.addingReportingOverflow(delta)
+            guard !overflow,
                   let updated = LeafspanMindMapLineSupport.replacingHeadingLevel(
                     in: lines[candidate.id],
-                    with: level + delta
+                    with: shiftedLevel
                   ) else {
                 continue
             }
