@@ -131,4 +131,70 @@ final class MindMapGeometryBoundaryTests: XCTestCase {
         )
         XCTAssertEqual(badMin.size, CGSize(width: 560, height: 320))
     }
+
+    func testTreeLayoutClampsNegativeSpacingDepthAndSanitizesNodeSizes() {
+        let nodes = [
+            LeafspanMindMapNode(id: 0, depth: -2, title: "Root"),
+            LeafspanMindMapNode(id: 1, depth: 1, title: "Child")
+        ]
+        let sizes: [Int: CGSize] = [
+            0: CGSize(width: CGFloat.nan, height: -40),
+            1: CGSize(width: 120, height: CGFloat.infinity)
+        ]
+
+        let layout = LeafspanMindMapTreeLayout.layout(
+            nodes: nodes,
+            nodeSizes: sizes,
+            margin: -10,
+            columnStride: -50,
+            siblingGap: -8,
+            rootGap: -16,
+            minimumSize: CGSize(width: 300, height: 200)
+        )
+
+        XCTAssertEqual(layout.placements.count, 2)
+        for placement in layout.placements {
+            XCTAssertTrue(placement.center.x.isFinite)
+            XCTAssertTrue(placement.center.y.isFinite)
+            XCTAssertGreaterThanOrEqual(placement.center.x, 0)
+            XCTAssertGreaterThanOrEqual(placement.center.y, 0)
+            XCTAssertGreaterThanOrEqual(placement.size.width, 0)
+            XCTAssertGreaterThanOrEqual(placement.size.height, 0)
+        }
+        XCTAssertEqual(layout.placements[0].size, .zero)
+        XCTAssertEqual(layout.placements[1].size, CGSize(width: 120, height: 0))
+        XCTAssertEqual(layout.placements[0].center.x, 0)
+        XCTAssertEqual(layout.size, CGSize(width: 300, height: 200))
+    }
+
+    func testConnectorIntersectsViewportFailsSafeOnSpanOverflow() {
+        let viewport = CGRect(x: 0, y: 0, width: 100, height: 100)
+        XCTAssertTrue(
+            LeafspanMindMapViewportGeometry.connectorIntersectsViewport(
+                start: CGPoint(x: -1e308, y: 0),
+                end: CGPoint(x: 1e308, y: 0),
+                control1: .zero,
+                control2: .zero,
+                viewport: viewport,
+                lineWidth: 2
+            )
+        )
+    }
+
+    func testInitialRootViewportGuardsOverflowingOffset() {
+        let root = LeafspanMindMapPlacementGeometry(
+            id: 0,
+            parentID: nil,
+            center: CGPoint(x: -1.5e308, y: 100),
+            size: CGSize(width: 100, height: 40)
+        )
+        let result = LeafspanMindMapViewportGeometry.initialRootViewport(
+            root: root,
+            visiblePlacements: [root],
+            mapSize: CGSize(width: 1.5e308, height: 1000),
+            viewport: CGSize(width: 800, height: 600)
+        )
+        XCTAssertEqual(result.zoom, 1)
+        XCTAssertEqual(result.offset, .zero)
+    }
 }

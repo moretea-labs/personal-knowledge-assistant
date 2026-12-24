@@ -47,6 +47,10 @@ public enum LeafspanMindMapTreeLayout {
               siblingGap.isFinite, rootGap.isFinite else {
             return .init(placements: [], size: safeMinSize)
         }
+        let margin = max(0, margin)
+        let columnStride = max(0, columnStride)
+        let siblingGap = max(0, siblingGap)
+        let rootGap = max(0, rootGap)
 
         let parentByID = LeafspanMindMapProjection.parentByID(in: nodes)
         let childrenByID = LeafspanMindMapProjection.childrenByID(in: nodes)
@@ -56,7 +60,11 @@ public enum LeafspanMindMapTreeLayout {
         )
 
         func nodeSize(_ node: LeafspanMindMapNode) -> CGSize {
-            nodeSizes[node.id] ?? .zero
+            guard let raw = nodeSizes[node.id] else { return .zero }
+            return CGSize(
+                width: raw.width.isFinite ? max(0, raw.width) : 0,
+                height: raw.height.isFinite ? max(0, raw.height) : 0
+            )
         }
 
         var subtreeHeights: [Int: CGFloat] = [:]
@@ -87,7 +95,7 @@ public enum LeafspanMindMapTreeLayout {
         while let frame = pending.popLast() {
             guard let node = nodeByID[frame.id] else { continue }
             let children = childrenByID[node.id] ?? []
-            let ownSize = nodeSizes[node.id] ?? .zero
+            let ownSize = nodeSize(node)
             let height = subtreeHeights[node.id] ?? ownSize.height
             let childrenHeight = children.reduce(CGFloat.zero) {
                 $0 + (subtreeHeights[$1] ?? 0)
@@ -110,7 +118,7 @@ public enum LeafspanMindMapTreeLayout {
                     parentID: parentByID[node.id],
                     center: CGPoint(
                         x: margin
-                            + CGFloat(node.depth) * columnStride
+                            + CGFloat(max(0, node.depth)) * columnStride
                             + ownSize.width / 2,
                         y: frame.top + height / 2
                     ),
@@ -230,12 +238,21 @@ public enum LeafspanMindMapViewportGeometry {
         let minY = min(min(start.y, end.y), min(control1.y, control2.y))
         let maxY = max(max(start.y, end.y), max(control1.y, control2.y))
         let margin = (lineWidth.isFinite ? max(0, lineWidth) : 0) / 2
+        let spanWidth = maxX - minX
+        let spanHeight = maxY - minY
+        guard spanWidth.isFinite, spanHeight.isFinite else {
+            return true
+        }
         let bounds = CGRect(
             x: minX,
             y: minY,
-            width: maxX - minX,
-            height: maxY - minY
+            width: spanWidth,
+            height: spanHeight
         ).insetBy(dx: -margin, dy: -margin)
+        guard bounds.minX.isFinite, bounds.minY.isFinite,
+              bounds.maxX.isFinite, bounds.maxY.isFinite else {
+            return true
+        }
         return bounds.intersects(viewport)
     }
 
@@ -378,6 +395,9 @@ public enum LeafspanMindMapViewportGeometry {
             height: rootScreenY - viewport.height / 2
                 - (root.center.y - mapSize.height / 2) * fitZoom
         )
+        guard offset.width.isFinite, offset.height.isFinite else {
+            return (1, .zero)
+        }
         return (fitZoom, offset)
     }
 
