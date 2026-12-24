@@ -635,7 +635,10 @@ enum PDFCitationReferenceComposer {
         let bodyAddition = blockParts.joined(separator: "\n\n")
 
         // Keep reference definitions grouped at the very bottom of the document.
-        let existingLines = markdown.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        let normalizedMarkdown = markdown
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\r", with: "\n")
+        let existingLines = normalizedMarkdown.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
         var splitIndex = existingLines.count
         while splitIndex > 0 {
             let trimmed = existingLines[splitIndex - 1].trimmingCharacters(in: .whitespaces)
@@ -744,7 +747,10 @@ enum PDFCitationReferenceComposer {
         let standaloneBadgeRegex = try? NSRegularExpression(
             pattern: #"^\s*(\[↗ [^\]\n]*p\.\d+\](?:\([^)\n]+\)|\[[^\]\n]+\]))\s*$"#
         )
-        let lines = markdown.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        let normalizedMarkdown = markdown
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\r", with: "\n")
+        let lines = normalizedMarkdown.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
         var merged: [String] = []
         var i = 0
         while i < lines.count {

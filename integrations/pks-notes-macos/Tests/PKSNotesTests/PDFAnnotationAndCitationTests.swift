@@ -252,6 +252,33 @@ final class PDFAnnotationAndCitationTests: XCTestCase {
         XCTAssertFalse(compacted.contains("📄"))
     }
 
+    func testReferenceCitationAndCompactPreviewNormalizeCRLFAndCR() {
+        let initial = "# Reading Notes\r\n\r\nBody line\r\n\r\n[pdf-1]: /papers/Old.pdf#page=1\r"
+        let appended = PDFCitationReferenceComposer.appendingReferenceCitation(
+            quote: "Line A\r\nLine B\rLine C",
+            destination: "/papers/New.pdf#page=4",
+            page: 4,
+            to: initial
+        )
+        XCTAssertFalse(appended.contains("\r"))
+        XCTAssertTrue(appended.contains("> Line A\n> Line B\n> Line C [p.4][pdf-2]"))
+        XCTAssertTrue(appended.contains("[pdf-1]: /papers/Old.pdf#page=1\n[pdf-2]: /papers/New.pdf#page=4\n"))
+
+        let crlfDetached = [
+            "[Guide.pdf · p. 3](/Guide.pdf#page=3)",
+            "",
+            "> First quoted line",
+            "> Second quoted line",
+            "",
+            "[Guide.pdf · p. 5](/Guide.pdf#page=5)",
+            "Follow-up note"
+        ].joined(separator: "\r\n")
+        let compacted = PDFCitationReferenceComposer.compactPDFLinksForPreview(in: crlfDetached)
+        XCTAssertFalse(compacted.contains("\r"))
+        XCTAssertTrue(compacted.contains("> Second quoted line  [↗ Guide · p.3](/Guide.pdf#page=3)"))
+        XCTAssertTrue(compacted.contains("Follow-up note  [↗ Guide · p.5](/Guide.pdf#page=5)"))
+    }
+
     @MainActor
     func testPDFAnnotationStoreMergesEmbeddedIPadAnnotationsWithoutPollutingSidecar() throws {
         let root = try makeTempWorkspace()
