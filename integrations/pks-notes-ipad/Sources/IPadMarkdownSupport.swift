@@ -3,6 +3,10 @@ import SwiftUI
 import UIKit
 
 final class IPadMindMapUndoTarget: NSObject, ObservableObject {
+    @Published private(set) var canUndo = false
+    @Published private(set) var canRedo = false
+
+    private let fallbackUndoManager = UndoManager()
     var apply: ((LeafspanMindMapEditTransaction) -> Void)?
 
     func registerUndo(
@@ -10,15 +14,47 @@ final class IPadMindMapUndoTarget: NSObject, ObservableObject {
         undoManager: UndoManager?,
         actionName: String
     ) {
-        guard let undoManager else { return }
-        undoManager.registerUndo(withTarget: self) { target in
+        let manager = resolvedManager(undoManager)
+        manager.registerUndo(withTarget: self) { target in
             target.perform(
                 transaction.reversed,
-                undoManager: undoManager,
+                undoManager: manager,
                 actionName: actionName
             )
         }
-        undoManager.setActionName(actionName)
+        manager.setActionName(actionName)
+        syncCapabilities(using: manager)
+    }
+
+    func undo(using undoManager: UndoManager?) {
+        let manager = resolvedManager(undoManager)
+        guard manager.canUndo else { return }
+        manager.undo()
+        syncCapabilities(using: manager)
+    }
+
+    func redo(using undoManager: UndoManager?) {
+        let manager = resolvedManager(undoManager)
+        guard manager.canRedo else { return }
+        manager.redo()
+        syncCapabilities(using: manager)
+    }
+
+    func reset(undoManager: UndoManager?) {
+        undoManager?.removeAllActions(withTarget: self)
+        fallbackUndoManager.removeAllActions()
+        apply = nil
+        canUndo = false
+        canRedo = false
+    }
+
+    private func syncCapabilities(using manager: UndoManager) {
+        canUndo = manager.canUndo
+        canRedo = manager.canRedo
+    }
+
+    private func resolvedManager(_ undoManager: UndoManager?) -> UndoManager {
+        undoManager ?? fallbackUndoManager
     }
 
     private func perform(
@@ -27,11 +63,15 @@ final class IPadMindMapUndoTarget: NSObject, ObservableObject {
         actionName: String
     ) {
         apply?(transaction)
-        registerUndo(
-            for: transaction,
-            undoManager: undoManager,
-            actionName: actionName
-        )
+        undoManager.registerUndo(withTarget: self) { target in
+            target.perform(
+                transaction.reversed,
+                undoManager: undoManager,
+                actionName: actionName
+            )
+        }
+        undoManager.setActionName(actionName)
+        syncCapabilities(using: undoManager)
     }
 }
 

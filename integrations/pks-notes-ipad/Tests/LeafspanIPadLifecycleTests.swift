@@ -2366,4 +2366,87 @@ final class LeafspanIPadLifecycleTests: XCTestCase {
         XCTAssertEqual(IPadMarkdownCompactModalPolicy.localGraphResetPlacement(isCompact: false), .topBarTrailing)
         XCTAssertGreaterThanOrEqual(IPadMarkdownCompactModalPolicy.compactMoreHitTarget, 44)
     }
+
+    func testCompactMindMapOutlineHeaderPolicyAndNodeActionParity() throws {
+        XCTAssertFalse(
+            IPadCompactMindMapHeaderPolicy.shouldShowOutlineUndoControls(
+                displayModeIsOutline: true,
+                canUndo: false,
+                canRedo: false
+            )
+        )
+        XCTAssertTrue(
+            IPadCompactMindMapHeaderPolicy.shouldShowOutlineUndoControls(
+                displayModeIsOutline: true,
+                canUndo: true,
+                canRedo: false
+            )
+        )
+        XCTAssertTrue(
+            IPadCompactMindMapHeaderPolicy.shouldShowOutlineUndoControls(
+                displayModeIsOutline: true,
+                canUndo: false,
+                canRedo: true
+            )
+        )
+        XCTAssertFalse(
+            IPadCompactMindMapHeaderPolicy.shouldShowOutlineUndoControls(
+                displayModeIsOutline: false,
+                canUndo: true,
+                canRedo: true
+            )
+        )
+        XCTAssertGreaterThanOrEqual(IPadCompactMindMapHeaderPolicy.minimumControlTarget, 44)
+
+        let source = "# Topic\n\n- Alpha\n- Beta\n  - Beta Child\n"
+        let nodes = LeafspanMindMapProjection.nodes(in: source)
+        let alpha = try XCTUnwrap(nodes.first(where: { $0.title == "Alpha" }))
+        let beta = try XCTUnwrap(nodes.first(where: { $0.title == "Beta" }))
+
+        let alphaAvail = LeafspanMindMapEditing.actionAvailability(in: source, nodeID: alpha.id)
+        XCTAssertFalse(alphaAvail.canMoveUp)
+        XCTAssertTrue(alphaAvail.canMoveDown)
+        XCTAssertFalse(alphaAvail.canPromote)
+        XCTAssertFalse(alphaAvail.canDemote)
+        XCTAssertTrue(alphaAvail.canDeleteLeaf)
+
+        let betaAvail = LeafspanMindMapEditing.actionAvailability(in: source, nodeID: beta.id)
+        XCTAssertTrue(betaAvail.canMoveUp)
+        XCTAssertFalse(betaAvail.canMoveDown)
+        XCTAssertTrue(betaAvail.canDemote)
+        XCTAssertFalse(betaAvail.canDeleteLeaf)
+        XCTAssertNotNil(LeafspanMindMapEditing.deleteNodeSubtree(in: source, nodeID: beta.id))
+
+        let undoTarget = IPadMindMapUndoTarget()
+        var appliedSources: [String] = []
+        undoTarget.apply = { appliedSources.append($0.afterSource) }
+        let moved = try XCTUnwrap(
+            LeafspanMindMapEditing.moveNodeToAdjacentSibling(
+                in: source,
+                nodeID: alpha.id,
+                direction: .down
+            )
+        )
+        let tx = try XCTUnwrap(
+            LeafspanMindMapEditTransaction(
+                beforeSource: source,
+                afterSource: moved.source,
+                beforeSelectionID: alpha.id,
+                afterSelectionID: moved.movedNodeID,
+                action: .move
+            )
+        )
+        undoTarget.registerUndo(for: tx, undoManager: nil, actionName: "Move")
+        XCTAssertTrue(undoTarget.canUndo)
+        XCTAssertFalse(undoTarget.canRedo)
+
+        undoTarget.undo(using: nil)
+        XCTAssertEqual(appliedSources.last, source)
+        XCTAssertFalse(undoTarget.canUndo)
+        XCTAssertTrue(undoTarget.canRedo)
+
+        undoTarget.redo(using: nil)
+        XCTAssertEqual(appliedSources.last, moved.source)
+        XCTAssertTrue(undoTarget.canUndo)
+    }
 }

@@ -2011,4 +2011,108 @@ final class LeafspanIPadUITests: XCTestCase {
         backButton.tap()
         XCTAssertTrue(libraryItem(app, filename: "Sample Paper.pdf").waitForExistence(timeout: 8))
     }
+
+    @MainActor
+    func testCompactMindMapOutlineEditRestructureUndoAndDeleteJourneys() throws {
+        let mapFilename = "Compact Outline Map.md"
+        try "# Topic\n\n- Alpha\n- Beta\n  - Beta Child\n"
+            .write(to: vaultURL.appendingPathComponent(mapFilename), atomically: true, encoding: .utf8)
+
+        let app = XCUIApplication()
+        app.launchArguments += [
+            "-LEAFSPAN_UITEST_WORKSPACE", vaultURL.path,
+            "-LEAFSPAN_UITEST_MINDMAP_FILE", mapFilename,
+            "-ApplePersistenceIgnoreState", "YES"
+        ]
+        app.launch()
+
+        let mapItem = libraryItem(app, filename: mapFilename)
+        XCTAssertTrue(mapItem.waitForExistence(timeout: 10))
+        mapItem.tap()
+
+        let modePicker = app.descendants(matching: .any)["leafspan.mindmap.compactModePicker"]
+        guard modePicker.waitForExistence(timeout: 6) else {
+            throw XCTSkip("Compact Mind Map outline test only applies in compact size class")
+        }
+
+        let outlineList = app.descendants(matching: .any)["leafspan.mindmap.compactOutline"]
+        XCTAssertTrue(outlineList.waitForExistence(timeout: 6))
+
+        let betaToggle = app.buttons.matching(
+            NSPredicate(format: "identifier BEGINSWITH %@", "leafspan.mindmap.outline.toggle.")
+        ).firstMatch
+        XCTAssertTrue(betaToggle.waitForExistence(timeout: 4))
+        XCTAssertGreaterThanOrEqual(betaToggle.frame.width, 43.5)
+        XCTAssertGreaterThanOrEqual(betaToggle.frame.height, 43.5)
+
+        let alphaRow = app.buttons.matching(
+            NSPredicate(format: "label == %@", "Alpha")
+        ).firstMatch
+        XCTAssertTrue(alphaRow.waitForExistence(timeout: 4))
+        alphaRow.tap()
+
+        let actionsButton = app.buttons["leafspan.mindmap.outline.actions"]
+        XCTAssertTrue(actionsButton.waitForExistence(timeout: 4))
+        XCTAssertGreaterThanOrEqual(actionsButton.frame.width, 43.5)
+        XCTAssertGreaterThanOrEqual(actionsButton.frame.height, 43.5)
+        actionsButton.tap()
+
+        let moveDown = app.buttons["leafspan.mindmap.outline.moveDown"]
+        XCTAssertTrue(moveDown.waitForExistence(timeout: 4))
+        XCTAssertTrue(moveDown.isEnabled)
+        let moveUp = app.buttons["leafspan.mindmap.outline.moveUp"]
+        XCTAssertFalse(moveUp.isEnabled)
+        moveDown.tap()
+
+        let undoButton = app.buttons["leafspan.mindmap.outline.undo"]
+        XCTAssertTrue(undoButton.waitForExistence(timeout: 4), "Undo button must appear in compact outline header after edit")
+        XCTAssertGreaterThanOrEqual(undoButton.frame.width, 43.5)
+        XCTAssertGreaterThanOrEqual(undoButton.frame.height, 43.5)
+
+        if let shotDir = ProcessInfo.processInfo.environment["LEAFSPAN_UI_SHOT_DIR"], !shotDir.isEmpty {
+            let dirURL = URL(fileURLWithPath: shotDir, isDirectory: true)
+            try FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
+            try XCUIScreen.main.screenshot().pngRepresentation
+                .write(to: dirURL.appendingPathComponent("compact_mindmap_outline_undo.png"), options: .atomic)
+        }
+
+        undoButton.tap()
+        let redoButton = app.buttons["leafspan.mindmap.outline.redo"]
+        XCTAssertTrue(redoButton.waitForExistence(timeout: 4))
+        XCTAssertTrue(redoButton.isEnabled)
+        redoButton.tap()
+
+        // Select Beta (parent with child) and delete its branch via confirmation dialog
+        let betaRow = app.buttons.matching(
+            NSPredicate(format: "label == %@", "Beta")
+        ).firstMatch
+        XCTAssertTrue(betaRow.waitForExistence(timeout: 4))
+        betaRow.tap()
+
+        XCTAssertTrue(actionsButton.waitForExistence(timeout: 4))
+        actionsButton.tap()
+
+        let deleteNode = app.buttons["leafspan.mindmap.outline.deleteNode"]
+        XCTAssertTrue(deleteNode.waitForExistence(timeout: 4))
+        XCTAssertFalse(deleteNode.isEnabled, "Parent node cannot be deleted with Delete Leaf")
+
+        let deleteBranch = app.buttons["leafspan.mindmap.outline.deleteBranch"]
+        XCTAssertTrue(deleteBranch.isEnabled)
+        deleteBranch.tap()
+
+        let confirmDeleteBranch = app.buttons.matching(
+            NSPredicate(format: "label == %@ OR label == %@", "Delete Branch", "删除分支")
+        ).firstMatch
+        XCTAssertTrue(confirmDeleteBranch.waitForExistence(timeout: 4))
+        confirmDeleteBranch.tap()
+
+        let betaChild = app.buttons.matching(
+            NSPredicate(format: "label == %@", "Beta Child")
+        ).firstMatch
+        XCTAssertFalse(betaChild.waitForExistence(timeout: 2), "Deleting branch must remove Beta Child")
+
+        let backButton = app.buttons["leafspan.host.backToLibrary"]
+        XCTAssertTrue(backButton.waitForExistence(timeout: 4))
+        backButton.tap()
+    }
 }

@@ -104,7 +104,11 @@ struct MarkdownFilePreview: View {
                     ),
                     selectionRequest: $mindMapSelectionRequest,
                     onCommit: commitMindMapTransaction,
-                    isActive: isActive
+                    isActive: isActive,
+                    canUndo: mindMapUndoTarget.canUndo,
+                    canRedo: mindMapUndoTarget.canRedo,
+                    onUndo: { mindMapUndoTarget.undo(using: undoManager) },
+                    onRedo: { mindMapUndoTarget.redo(using: undoManager) }
                 ).id(url.standardizedFileURL)
             } else if mode == .split {
                 IPadCompanionHost(
@@ -153,7 +157,7 @@ struct MarkdownFilePreview: View {
             if loadedURL != url {
                 loadedURL = nil
             }
-            undoManager?.removeAllActions(withTarget: mindMapUndoTarget)
+            mindMapUndoTarget.reset(undoManager: undoManager)
             mindMapSelectionRequest = nil
             configureMindMapUndoTarget()
             if loadedURL == url, !document.draft.isEmpty {
@@ -376,8 +380,7 @@ struct MarkdownFilePreview: View {
             if document.isDirty && !loadFailed {
                 save()
             }
-            undoManager?.removeAllActions(withTarget: mindMapUndoTarget)
-            mindMapUndoTarget.apply = nil
+            mindMapUndoTarget.reset(undoManager: undoManager)
             commandTarget.clear()
         }
         .onChange(of: scenePhase) { _, phase in

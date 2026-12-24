@@ -6,7 +6,10 @@ import SwiftUI
 struct IPadMindMapCanvasOverlay: View {
     let isActive: Bool
     let theme: IPadActiveTheme
-    let undoManager: UndoManager?
+    let canUndo: Bool
+    let canRedo: Bool
+    let onUndo: () -> Void
+    let onRedo: () -> Void
     let hasCollapsedNodes: Bool
     let hasSelection: Bool
     let selectedAvailability: LeafspanMindMapActionAvailability
@@ -39,12 +42,10 @@ struct IPadMindMapCanvasOverlay: View {
 
     private var topControlsBar: some View {
         HStack {
-            if (undoManager?.canUndo == true) || (undoManager?.canRedo == true) || hasCollapsedNodes {
+            if canUndo || canRedo || hasCollapsedNodes {
                 HStack(spacing: 0) {
-                    if undoManager?.canUndo == true || undoManager?.canRedo == true {
-                        Button {
-                            undoManager?.undo()
-                        } label: {
+                    if canUndo || canRedo {
+                        Button(action: onUndo) {
                             Image(systemName: "arrow.uturn.backward")
                                 .frame(
                                     width: LeafspanDesignMetrics.minimumInteractiveTarget,
@@ -52,15 +53,13 @@ struct IPadMindMapCanvasOverlay: View {
                                 )
                         }
                         .buttonStyle(.plain)
-                        .disabled(undoManager?.canUndo != true)
-                        .foregroundStyle(undoManager?.canUndo == true ? theme.ink : theme.mutedInk)
+                        .disabled(!canUndo)
+                        .foregroundStyle(canUndo ? theme.ink : theme.mutedInk)
                         .conditionalKeyboardShortcut(isActive, "z", modifiers: .command)
                         .accessibilityLabel(String(localized: "Undo"))
                         .accessibilityIdentifier("leafspan.mindmap.canvas.undo")
 
-                        Button {
-                            undoManager?.redo()
-                        } label: {
+                        Button(action: onRedo) {
                             Image(systemName: "arrow.uturn.forward")
                                 .frame(
                                     width: LeafspanDesignMetrics.minimumInteractiveTarget,
@@ -68,8 +67,8 @@ struct IPadMindMapCanvasOverlay: View {
                                 )
                         }
                         .buttonStyle(.plain)
-                        .disabled(undoManager?.canRedo != true)
-                        .foregroundStyle(undoManager?.canRedo == true ? theme.ink : theme.mutedInk)
+                        .disabled(!canRedo)
+                        .foregroundStyle(canRedo ? theme.ink : theme.mutedInk)
                         .conditionalKeyboardShortcut(isActive, "z", modifiers: [.command, .shift])
                         .accessibilityLabel(String(localized: "Redo"))
                         .accessibilityIdentifier("leafspan.mindmap.canvas.redo")
