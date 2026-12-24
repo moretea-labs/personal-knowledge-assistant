@@ -361,4 +361,112 @@ final class BoundedZipArchiveTests: XCTestCase {
             try LeafspanBoundedZipArchive.readEntry("any.txt", from: Data([0x50, 0x4B, 0x05, 0x06]))
         }
     }
+
+    func testRejectsStoredSizeMismatchAndEmptyDeflate() throws {
+        let storedMismatch = try buildZip(entries: [
+            TestEntrySpec(
+                name: "mismatch.txt",
+                payload: Data("hello".utf8),
+                method: 0,
+                localInflatedSizeOverride: 6,
+                centralInflatedSizeOverride: 6
+            ),
+        ])
+        assertThrowsFailure(.malformed) {
+            try LeafspanBoundedZipArchive.readEntry("mismatch.txt", from: storedMismatch)
+        }
+
+        let emptyDeflate = try buildZip(entries: [
+            TestEntrySpec(
+                name: "empty.deflate",
+                payload: Data(),
+                method: 8,
+                compressedPayloadOverride: Data([0x03, 0x00])
+            ),
+        ])
+        assertThrowsFailure(.malformed) {
+            try LeafspanBoundedZipArchive.readEntry("empty.deflate", from: emptyDeflate)
+        }
+    }
+
+    func testRejectsLocalMethodMismatchShortExtraAndNonBit3LocalSizeMismatch() throws {
+        let payload = Data("payload".utf8)
+        let crc = computeCRC32(payload)
+
+        var badLocalMethod = try buildZip(entries: [
+            TestEntrySpec(name: "method.txt", payload: payload, method: 0),
+        ])
+        // Local header compression method field is at offset 8 (UInt16).
+        badLocalMethod[8] = 8
+        assertThrowsFailure(.malformed) {
+            try LeafspanBoundedZipArchive.readEntry("method.txt", from: badLocalMethod)
+        }
+
+        let shortExtraZip = try buildZip(entries: [
+            TestEntrySpec(name: "shortextra.txt", payload: payload, centralExtra: Data([0x55, 0x54])),
+        ])
+        assertThrowsFailure(.malformed) {
+            try LeafspanBoundedZipArchive.readEntry("shortextra.txt", from: shortExtraZip)
+        }
+
+        let badLocalCRC = try buildZip(entries: [
+            TestEntrySpec(
+                name: "localcrc.txt",
+                payload: payload,
+                localCRCOverride: crc ^ 0x01,
+                centralCRCOverride: crc
+            ),
+        ])
+        assertThrowsFailure(.malformed) {
+            try LeafspanBoundedZipArchive.readEntry("localcrc.txt", from: badLocalCRC)
+        }
+
+        let badLocalSize = try buildZip(entries: [
+            TestEntrySpec(
+                name: "localsize.txt",
+                payload: payload,
+                localInflatedSizeOverride: UInt32(payload.count + 1)
+            ),
+        ])
+        assertThrowsFailure(.malformed) {
+            try LeafspanBoundedZipArchive.readEntry("localsize.txt", from: badLocalSize)
+        }
+    }
+
+    func testRejectsMultiDiskTrailingGarbageAndBadSignatures() throws {
+        let payload = Data("sig".utf8)
+        let validZip = try buildZip(entries: [
+            TestEntrySpec(name: "sig.txt", payload: payload),
+        ])
+        // EOCD is the last 22 bytes (comment is empty).
+        let eocdOffset = validZip.count - 22
+
+        var multiDisk = validZip
+        multiDisk[eocdOffset + 4] = 1
+        assertThrowsFailure(.unsupported) {
+            try LeafspanBoundedZipArchive.readEntry("sig.txt", from: multiDisk)
+        }
+
+        var trailingGarbage = validZip
+        trailingGarbage.append(0x00)
+        assertThrowsFailure(.unsupported) {
+            try LeafspanBoundedZipArchive.readEntry("sig.txt", from: trailingGarbage)
+        }
+
+        var badLocalSig = validZip
+        badLocalSig[0] = 0x00
+        assertThrowsFailure(.malformed) {
+            try LeafspanBoundedZipArchive.readEntry("sig.txt", from: badLocalSig)
+        }
+
+        var badCentralSig = validZip
+        let centralOffset = Int(validZip[eocdOffset + 16])
+            | (Int(validZip[eocdOffset + 17]) << 8)
+            | (Int(validZip[eocdOffset + 18]) << 16)
+            | (Int(validZip[eocdOffset + 19]) << 24)
+        badCentralSig[centralOffset] = 0x00
+        assertThrowsFailure(.malformed) {
+            try LeafspanBoundedZipArchive.readEntry("sig.txt", from: badCentralSig)
+        }
+    }
 }
