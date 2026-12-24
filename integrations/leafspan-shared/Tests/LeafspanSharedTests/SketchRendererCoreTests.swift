@@ -321,4 +321,142 @@ final class SketchRendererCoreTests: XCTestCase {
         let pixels = UnsafeBufferPointer(start: buf, count: byteCount)
         XCTAssertTrue(pixels.allSatisfy { $0 == 0 }, "Node translated outside the canvas bounds should not paint pixels")
     }
+
+    func testSketchFontGuardsNonFiniteAndOversizedSizes() {
+        let nanFont = LeafspanSketchFont.ctFont(for: .code, size: .nan, bold: false)
+        let negInfFont = LeafspanSketchFont.ctFont(for: .code, size: -.infinity, bold: false)
+        let minFont = LeafspanSketchFont.ctFont(for: .code, size: 6.0, bold: false)
+        XCTAssertEqual(CTFontGetSize(nanFont), 6.0, accuracy: 1e-4)
+        XCTAssertEqual(CTFontGetSize(negInfFont), 6.0, accuracy: 1e-4)
+        XCTAssertTrue(nanFont === minFont)
+        XCTAssertTrue(negInfFont === minFont)
+
+        let posInfFont = LeafspanSketchFont.ctFont(for: .sans, size: .infinity, bold: false)
+        let hugeFont = LeafspanSketchFont.ctFont(for: .sans, size: 10_000, bold: false)
+        let maxFont = LeafspanSketchFont.ctFont(for: .sans, size: 512.0, bold: false)
+        XCTAssertEqual(CTFontGetSize(posInfFont), 512.0, accuracy: 1e-4)
+        XCTAssertEqual(CTFontGetSize(hugeFont), 512.0, accuracy: 1e-4)
+        XCTAssertTrue(posInfFont === maxFont)
+        XCTAssertTrue(hugeFont === maxFont)
+    }
+
+    func testMeasureTextHandlesEmptyStringAndCJKText() {
+        let font = LeafspanSketchFont.ctFont(for: .sans, size: 14, bold: false)
+        let empty = LeafspanSketchFont.measureText("", font: font, maxWidth: 200)
+        XCTAssertTrue(empty.width.isFinite && empty.height.isFinite)
+        XCTAssertGreaterThanOrEqual(empty.width, 0)
+        XCTAssertGreaterThanOrEqual(empty.height, 0)
+
+        let cjk = "叶脉笔记手绘流程图渲染测试文本换行检查"
+        let narrow = LeafspanSketchFont.measureText(cjk, font: font, maxWidth: 64)
+        let wide = LeafspanSketchFont.measureText(cjk, font: font, maxWidth: 400)
+        XCTAssertGreaterThan(narrow.height, wide.height)
+        XCTAssertLessThanOrEqual(wide.width, 400)
+    }
+
+    func testSketchOutlineAndHachureShapesDeterministicAndEmptyRectSafe() {
+        let rect = CGRect(x: 16, y: 20, width: 140, height: 80)
+        let o1 = LeafspanSketchOutlineShape(shape: .hexagon, seed: "seed-a", pass: 0).path(in: rect)
+        let o2 = LeafspanSketchOutlineShape(shape: .hexagon, seed: "seed-a", pass: 0).path(in: rect)
+        XCTAssertEqual(o1.boundingRect, o2.boundingRect)
+
+        let h1 = LeafspanSketchHachureShape(shape: .rectangle, seed: "seed-h", crossHatch: false).path(in: rect)
+        let h2 = LeafspanSketchHachureShape(shape: .rectangle, seed: "seed-h", crossHatch: false).path(in: rect)
+        XCTAssertEqual(h1.boundingRect, h2.boundingRect)
+
+        let emptyRect = CGRect.zero
+        XCTAssertTrue(LeafspanSketchOutlineShape(shape: .rectangle, seed: "seed-a", pass: 0).path(in: emptyRect).isEmpty)
+        XCTAssertTrue(LeafspanSketchHachureShape(shape: .rectangle, seed: "seed-h").path(in: emptyRect).isEmpty)
+    }
+
+    func testCGContextRendererDuplicateNodeIDsUsesLatestNodeForConnector() throws {
+        let width = 300
+        let height = 140
+        let pageID = LeafspanInkPageID(rawValue: "page-dup-latest")
+        let first = LeafspanCanvasNode(id: "dup", pageID: pageID, shape: .rectangle, title: "First", x: 40, y: 40, width: 60, height: 36)
+        let latest = LeafspanCanvasNode(id: "dup", pageID: pageID, shape: .rectangle, title: "Latest", x: 250, y: 40, width: 60, height: 36)
+        let target = LeafspanCanvasNode(id: "end", pageID: pageID, shape: .rectangle, title: "End", x: 250, y: 110, width: 60, height: 36)
+        let conn = LeafspanCanvasConnector(id: "c-latest", pageID: pageID, fromNodeID: "dup", toNodeID: "end", style: .straight)
+
+        let (noConnCtx, noConnBuf, _) = try makeBitmapContext(width: width, height: height)
+        defer { noConnBuf.deallocate() }
+        LeafspanSketchCGContextRenderer.drawDiagram(nodes: [first, latest, target], connectors: [], in: noConnCtx)
+
+        let (withConnCtx, withConnBuf, _) = try makeBitmapContext(width: width, height: height)
+        defer { withConnBuf.deallocate() }
+        LeafspanSketchCGContextRenderer.drawDiagram(nodes: [first, latest, target], connectors: [conn], in: withConnCtx)
+
+        var leftMidDiffs = 0
+        var rightColumnDiffs = 0
+        for y in 0..<height {
+            for x in 0..<width {
+                let offset = (y * width + x) * 4
+                let differs = (0..<4).contains { withConnBuf[offset + $0] != noConnBuf[offset + $0] }
+                if differs {
+                    if x >= 90 && x <= 190 {
+                        leftMidDiffs += 1
+                    } else if x >= 220 && x <= 280 {
+                        rightColumnDiffs += 1
+                    }
+                }
+            }
+        }
+        XCTAssertEqual(leftMidDiffs, 0, "Connector must attach to the latest duplicate node rather than spanning from the first node")
+        XCTAssertGreaterThan(rightColumnDiffs, 0, "Connector must render between the latest duplicate node and target")
+    }
+
+    func testCGContextRendererTextNodeFillOnlyStrokeOnlyAndStickyDefaults() throws {
+        let pageID = LeafspanInkPageID(rawValue: "page-text-sticky")
+
+        let (fillCtx, fillBuf, byteCount) = try makeBitmapContext()
+        defer { fillBuf.deallocate() }
+        let fillOnlyText = LeafspanCanvasNode(
+            id: "text-fill-only",
+            pageID: pageID,
+            shape: .text,
+            title: "",
+            x: 110,
+            y: 70,
+            width: 90,
+            height: 44,
+            fillColorHex: "#FEF08A",
+            strokeColorHex: nil
+        )
+        LeafspanSketchCGContextRenderer.drawDiagram(nodes: [fillOnlyText], connectors: [], in: fillCtx)
+        XCTAssertTrue(UnsafeBufferPointer(start: fillBuf, count: byteCount).contains { $0 != 0 })
+
+        let (strokeCtx, strokeBuf, _) = try makeBitmapContext()
+        defer { strokeBuf.deallocate() }
+        let strokeOnlyText = LeafspanCanvasNode(
+            id: "text-stroke-only",
+            pageID: pageID,
+            shape: .text,
+            title: "",
+            x: 110,
+            y: 70,
+            width: 90,
+            height: 44,
+            fillColorHex: nil,
+            strokeColorHex: "#0F766E"
+        )
+        LeafspanSketchCGContextRenderer.drawDiagram(nodes: [strokeOnlyText], connectors: [], in: strokeCtx)
+        XCTAssertTrue(UnsafeBufferPointer(start: strokeBuf, count: byteCount).contains { $0 != 0 })
+
+        let (stickyCtx, stickyBuf, _) = try makeBitmapContext()
+        defer { stickyBuf.deallocate() }
+        let defaultSticky = LeafspanCanvasNode(
+            id: "sticky-default",
+            pageID: pageID,
+            shape: .sticky,
+            title: "Note",
+            x: 110,
+            y: 70,
+            width: 100,
+            height: 60,
+            fillColorHex: nil,
+            strokeColorHex: nil
+        )
+        LeafspanSketchCGContextRenderer.drawDiagram(nodes: [defaultSticky], connectors: [], in: stickyCtx)
+        XCTAssertTrue(UnsafeBufferPointer(start: stickyBuf, count: byteCount).contains { $0 != 0 })
+    }
 }

@@ -28,7 +28,13 @@ public enum LeafspanSketchFont {
         size: CGFloat,
         bold: Bool = false
     ) -> CTFont {
-        let halfPt = Int((max(6, size) * 2).rounded())
+        let clampedSize: CGFloat
+        if size.isFinite {
+            clampedSize = min(512, max(6, size))
+        } else {
+            clampedSize = size == .infinity ? 512 : 6
+        }
+        let halfPt = Int((clampedSize * 2).rounded())
         let key = "\(family.rawValue)|\(halfPt)|\(bold ? 1 : 0)" as NSString
         if let hit = Cache.shared.ctFontCache.object(forKey: key) {
             return hit as! CTFont
