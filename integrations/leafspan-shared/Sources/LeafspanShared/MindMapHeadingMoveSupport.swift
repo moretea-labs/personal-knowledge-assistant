@@ -27,8 +27,10 @@ enum LeafspanMindMapHeadingMoveSupport {
                 })?.id ?? targetEnd
             return (insertionLine: insertionLine, desiredLevel: desiredLevel)
         case .before:
+            guard targetID >= 0, (1...6).contains(targetLevel) else { return nil }
             return (insertionLine: targetID, desiredLevel: targetLevel)
         case .after:
+            guard targetEnd >= 0, (1...6).contains(targetLevel) else { return nil }
             return (insertionLine: targetEnd, desiredLevel: targetLevel)
         }
     }
@@ -44,13 +46,15 @@ enum LeafspanMindMapHeadingMoveSupport {
         var moved = subtreeLines
         for candidate in parsed
         where candidate.id >= sourceRange.lowerBound && candidate.id < sourceRange.upperBound {
-            let offset = candidate.id - sourceRange.lowerBound
-            guard moved.indices.contains(offset),
+            let (offset, offsetOverflow) = candidate.id.subtractingReportingOverflow(sourceRange.lowerBound)
+            guard !offsetOverflow,
+                  moved.indices.contains(offset),
                   let currentLevel = headingLevel(moved[offset]) else {
                 continue
             }
             let (newLevel, overflow) = currentLevel.addingReportingOverflow(delta)
             guard !overflow,
+                  (1...6).contains(newLevel),
                   let updated = replacingHeadingLevel(moved[offset], newLevel) else {
                 return nil
             }

@@ -188,4 +188,102 @@ final class MindMapHeadingMoveSupportTests: XCTestCase {
             )
         )
     }
+
+    func testInsertionPlanBeforeAndAfterGuardNegativeLinesAndInvalidLevels() {
+        let lines = ["# Root", "## Child"]
+        let parsed = [
+            makeNode(id: 0, depth: 0, text: "Root"),
+            makeNode(id: 1, depth: 1, text: "Child")
+        ]
+
+        XCTAssertNil(
+            LeafspanMindMapHeadingMoveSupport.insertionPlan(
+                targetID: -1,
+                targetPosition: 0,
+                targetLevel: 1,
+                targetEnd: 2,
+                placement: .before,
+                parsed: parsed,
+                lines: lines,
+                headingLevel: parseHeadingLevel
+            )
+        )
+        XCTAssertNil(
+            LeafspanMindMapHeadingMoveSupport.insertionPlan(
+                targetID: 0,
+                targetPosition: 0,
+                targetLevel: 0,
+                targetEnd: 2,
+                placement: .before,
+                parsed: parsed,
+                lines: lines,
+                headingLevel: parseHeadingLevel
+            )
+        )
+        XCTAssertNil(
+            LeafspanMindMapHeadingMoveSupport.insertionPlan(
+                targetID: 0,
+                targetPosition: 0,
+                targetLevel: 1,
+                targetEnd: -1,
+                placement: .after,
+                parsed: parsed,
+                lines: lines,
+                headingLevel: parseHeadingLevel
+            )
+        )
+        XCTAssertNil(
+            LeafspanMindMapHeadingMoveSupport.insertionPlan(
+                targetID: 0,
+                targetPosition: 0,
+                targetLevel: 7,
+                targetEnd: 2,
+                placement: .after,
+                parsed: parsed,
+                lines: lines,
+                headingLevel: parseHeadingLevel
+            )
+        )
+    }
+
+    func testRelevelSubtreeGuardsOffsetOverflowAndNegativeSourceRange() {
+        let subtree = ["## Section"]
+        let parsed = [makeNode(id: 0, depth: 0, text: "OverflowCandidate")]
+
+        let unchanged = LeafspanMindMapHeadingMoveSupport.relevelSubtree(
+            subtree,
+            parsed: parsed,
+            sourceRange: Int.min..<1,
+            delta: 1,
+            headingLevel: parseHeadingLevel,
+            replacingHeadingLevel: replaceHeadingLevel
+        )
+        XCTAssertEqual(unchanged, subtree)
+    }
+
+    func testRelevelSubtreeRejectsOutOfRangeLevelEvenIfReplacerPermitsIt() {
+        let subtree = ["## Section"]
+        let parsed = [makeNode(id: 0, depth: 0, text: "Section")]
+
+        XCTAssertNil(
+            LeafspanMindMapHeadingMoveSupport.relevelSubtree(
+                subtree,
+                parsed: parsed,
+                sourceRange: 0..<1,
+                delta: 5,
+                headingLevel: parseHeadingLevel,
+                replacingHeadingLevel: { line, level in "\(level):\(line)" }
+            )
+        )
+        XCTAssertNil(
+            LeafspanMindMapHeadingMoveSupport.relevelSubtree(
+                subtree,
+                parsed: parsed,
+                sourceRange: 0..<1,
+                delta: -2,
+                headingLevel: parseHeadingLevel,
+                replacingHeadingLevel: { line, level in "\(level):\(line)" }
+            )
+        )
+    }
 }
