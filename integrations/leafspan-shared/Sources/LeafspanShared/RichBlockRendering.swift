@@ -162,6 +162,8 @@ public enum LeafspanRichRenderHTML {
         palette: LeafspanRichRenderPalette
     ) -> String {
         let escaped = jsonEscaped(source)
+        let fallback = palette.isDark ? LeafspanRichRenderPalette.dark : .light
+        let inkHex = sanitizedHexColor(palette.inkHex, fallback: fallback.inkHex)
         return """
         <!doctype html>
         <html>
@@ -173,7 +175,7 @@ public enum LeafspanRichRenderHTML {
           html, body {
             margin: 0; padding: 0;
             background: transparent;
-            color: \(palette.inkHex);
+            color: \(inkHex);
             overflow-x: auto; overflow-y: hidden;
             font-family: -apple-system, BlinkMacSystemFont, sans-serif;
           }
@@ -188,7 +190,7 @@ public enum LeafspanRichRenderHTML {
             min-height: 28px;
           }
           .katex-display { margin: 0 !important; }
-          .katex { font-size: 1.18em; color: \(palette.inkHex); }
+          .katex { font-size: 1.18em; color: \(inkHex); }
           .err {
             font-family: ui-monospace, SFMono-Regular, monospace;
             font-size: 12px;
@@ -209,7 +211,8 @@ public enum LeafspanRichRenderHTML {
             katex.render(expr, root, {
               displayMode: true,
               throwOnError: false,
-              strict: false
+              strict: false,
+              trust: false
             });
           } catch (e) {
             const err = document.createElement('div');
@@ -245,6 +248,10 @@ public enum LeafspanRichRenderHTML {
         interactionMode: LeafspanRichBlockInteractionMode
     ) -> String {
         let escaped = jsonEscaped(source)
+        let fallback = palette.isDark ? LeafspanRichRenderPalette.dark : .light
+        let inkHex = sanitizedHexColor(palette.inkHex, fallback: fallback.inkHex)
+        let canvasHex = sanitizedHexColor(palette.canvasHex, fallback: fallback.canvasHex)
+        let backgroundHex = sanitizedHexColor(palette.backgroundHex, fallback: fallback.backgroundHex)
         let nodeBackground = palette.isDark ? "#1E2A3D" : "#EBF3FD"
         let border = palette.isDark ? "#3B4F6B" : "#C5D7EC"
         let edge = palette.isDark ? "#9AA8BE" : "#5F6C7B"
@@ -263,8 +270,8 @@ public enum LeafspanRichRenderHTML {
         <style>
           html, body {
             margin: 0; padding: 0;
-            background: \(palette.canvasHex);
-            color: \(palette.inkHex);
+            background: \(canvasHex);
+            color: \(inkHex);
             overflow-x: auto; overflow-y: \(overflowY);
             font-family: -apple-system, BlinkMacSystemFont,
               "SF Pro Text", sans-serif;
@@ -272,7 +279,7 @@ public enum LeafspanRichRenderHTML {
           #root {
             box-sizing: border-box;
             padding: \(rootPadding);
-            background: \(palette.canvasHex);
+            background: \(canvasHex);
             width: max-content;
             min-width: 100%;
             display: flex;
@@ -286,7 +293,7 @@ public enum LeafspanRichRenderHTML {
             height: auto;
             overflow: visible;
           }
-          \(LeafspanDiagramStyle.css(scope: "#root", inkColor: palette.inkHex))
+          \(LeafspanDiagramStyle.css(scope: "#root", inkColor: inkHex))
           .err {
             font-family: ui-monospace, SFMono-Regular, monospace;
             font-size: 12px;
@@ -342,18 +349,18 @@ public enum LeafspanRichRenderHTML {
                 timeline: { useMaxWidth: \(useMaxWidth) },
                 themeVariables: {
                   darkMode: \(palette.isDark ? "true" : "false"),
-                  background: '\(palette.canvasHex)',
+                  background: '\(canvasHex)',
                   primaryColor: '\(nodeBackground)',
-                  primaryTextColor: '\(palette.inkHex)',
+                  primaryTextColor: '\(inkHex)',
                   primaryBorderColor: '\(border)',
                   lineColor: '\(edge)',
-                  secondaryColor: '\(palette.backgroundHex)',
+                  secondaryColor: '\(backgroundHex)',
                   tertiaryColor: '\(nodeBackground)',
-                  textColor: '\(palette.inkHex)',
+                  textColor: '\(inkHex)',
                   mainBkg: '\(nodeBackground)',
                   nodeBorder: '\(border)',
-                  edgeLabelBackground: '\(palette.canvasHex)',
-                  clusterBkg: '\(palette.backgroundHex)',
+                  edgeLabelBackground: '\(canvasHex)',
+                  clusterBkg: '\(backgroundHex)',
                   clusterBorder: '\(border)',
                   fontFamily: '-apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif',
                   fontSize: '13px'
@@ -408,6 +415,17 @@ public enum LeafspanRichRenderHTML {
         """
     }
 
+    private static func sanitizedHexColor(_ raw: String, fallback: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.range(
+            of: #"^#(?:[0-9A-Fa-f]{3}|[0-9A-Fa-f]{4}|[0-9A-Fa-f]{6}|[0-9A-Fa-f]{8})$"#,
+            options: .regularExpression
+        ) != nil else {
+            return fallback
+        }
+        return trimmed
+    }
+
     private static func jsonEscaped(_ value: String) -> String {
         guard let data = try? JSONSerialization.data(withJSONObject: [value]),
               let raw = String(data: data, encoding: .utf8),
@@ -428,14 +446,29 @@ public enum LeafspanDiagramExport {
         background: String,
         inkColor: String = "#22262C"
     ) -> Data? {
-        guard let svgStart = svg.range(of: "<svg"),
+        guard let svgStart = svg.range(
+            of: #"<svg(?=\s|>|/)"#,
+            options: [.regularExpression, .caseInsensitive]
+        ),
               let openingEnd = svg[svgStart.lowerBound...].firstIndex(of: ">") else {
             return nil
         }
 
         var opening = String(svg[svgStart.lowerBound...openingEnd])
-        if !opening.contains("xmlns="),
-           let range = opening.range(of: "<svg") {
+        let isSelfClosing = opening
+            .dropLast()
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .hasSuffix("/")
+        if isSelfClosing,
+           let slashIndex = opening.lastIndex(of: "/") {
+            opening.remove(at: slashIndex)
+        }
+
+        if opening.range(
+            of: #"\sxmlns\s*="#,
+            options: .regularExpression
+        ) == nil,
+           let range = opening.range(of: #"<svg(?=\s|>)"#, options: [.regularExpression, .caseInsensitive]) {
             opening.replaceSubrange(
                 range,
                 with: #"<svg xmlns="http://www.w3.org/2000/svg""#
@@ -448,12 +481,12 @@ public enum LeafspanDiagramExport {
         var height = "100%"
 
         if let range = opening.range(
-            of: #"viewBox="[^"]+""#,
-            options: .regularExpression
+            of: #"viewBox\s*=\s*["']([^"']+)["']"#,
+            options: [.regularExpression, .caseInsensitive]
         ) {
             let attribute = String(opening[range])
-            if let firstQuote = attribute.firstIndex(of: "\""),
-               let lastQuote = attribute.lastIndex(of: "\""),
+            if let firstQuote = attribute.firstIndex(where: { $0 == "\"" || $0 == "'" }),
+               let lastQuote = attribute.lastIndex(where: { $0 == "\"" || $0 == "'" }),
                firstQuote < lastQuote {
                 let raw = attribute[
                     attribute.index(after: firstQuote)..<lastQuote
@@ -461,10 +494,11 @@ public enum LeafspanDiagramExport {
                 let parts = raw
                     .split {
                         $0 == " " || $0 == ","
-                            || $0 == "\t" || $0 == "\n"
+                            || $0 == "\t" || $0 == "\n" || $0 == "\r"
                     }
                     .map(String.init)
-                if parts.count == 4 {
+                if parts.count == 4,
+                   parts.allSatisfy({ Double($0)?.isFinite == true }) {
                     x = parts[0]
                     y = parts[1]
                     width = parts[2]
@@ -487,6 +521,7 @@ public enum LeafspanDiagramExport {
         let safeBackground = background
             .replacingOccurrences(of: "&", with: "&amp;")
             .replacingOccurrences(of: "\"", with: "&quot;")
+            .replacingOccurrences(of: "'", with: "&#39;")
             .replacingOccurrences(of: "<", with: "&lt;")
             .replacingOccurrences(of: ">", with: "&gt;")
 
@@ -494,7 +529,9 @@ public enum LeafspanDiagramExport {
             "<rect x=\"\(x)\" y=\"\(y)\" width=\"\(width)\" height=\"\(height)\" "
             + "fill=\"\(safeBackground)\" stroke=\"none\"/>"
 
-        let remainder = String(svg[svg.index(after: openingEnd)...])
+        let remainder = isSelfClosing
+            ? "</svg>" + String(svg[svg.index(after: openingEnd)...])
+            : String(svg[svg.index(after: openingEnd)...])
         let output = #"<?xml version="1.0" encoding="UTF-8"?>"#
             + "\n"
             + opening

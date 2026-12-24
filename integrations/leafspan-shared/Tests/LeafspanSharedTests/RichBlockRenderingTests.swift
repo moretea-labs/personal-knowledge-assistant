@@ -93,4 +93,58 @@ final class RichBlockRenderingTests: XCTestCase {
         XCTAssertTrue(output.contains("fill=\"red&quot;&gt;&lt;script/&gt;\""))
         XCTAssertTrue(output.contains("#000&lt;/style&gt;&lt;script&gt;"))
     }
+
+    func testRichRenderHTMLSanitizesPaletteHexColorsAndLocksKaTeXTrust() {
+        let hostilePalette = LeafspanRichRenderPalette(
+            isDark: false,
+            inkHex: "#000;}</style><script>alert(1)</script>",
+            accentHex: "#2E7DE9",
+            backgroundHex: "#F3F5F7',x:alert(1)//",
+            canvasHex: "url(javascript:alert(1))"
+        )
+
+        for kind in [LeafspanRichBlockKind.math, .mermaid] {
+            let html = LeafspanRichRenderHTML.document(
+                kind: kind,
+                source: "a + b",
+                palette: hostilePalette
+            )
+            XCTAssertFalse(html.contains("<script>alert(1)</script>"))
+            XCTAssertFalse(html.contains("x:alert(1)"))
+            XCTAssertFalse(html.contains("javascript:alert(1)"))
+            XCTAssertTrue(html.contains(LeafspanRichRenderPalette.light.inkHex))
+        }
+
+        let mathHTML = LeafspanRichRenderHTML.document(
+            kind: .math,
+            source: "E = mc^2",
+            palette: .light
+        )
+        XCTAssertTrue(mathHTML.contains("trust: false"))
+    }
+
+    func testSelfContainedSVGExportHandlesTagBoundarySelfClosingAndViewBoxValidation() throws {
+        XCTAssertNil(LeafspanDiagramExport.selfContainedSVGData(svg: "<svgx></svgx>", background: "#FFF"))
+
+        let selfClosing = try XCTUnwrap(
+            LeafspanDiagramExport.selfContainedSVGData(
+                svg: "<svg viewBox='5 10 100 50' data-xmlns='nope'/>",
+                background: "#FFF' onload='alert(1)"
+            )
+        )
+        let selfClosingOut = try XCTUnwrap(String(data: selfClosing, encoding: .utf8))
+        XCTAssertTrue(selfClosingOut.contains(#"xmlns="http://www.w3.org/2000/svg""#))
+        XCTAssertTrue(selfClosingOut.contains(##"<rect x="5" y="10" width="100" height="50" fill="#FFF&#39; onload=&#39;alert(1)" stroke="none"/>"##))
+        XCTAssertTrue(selfClosingOut.hasSuffix("</svg>"))
+        XCTAssertFalse(selfClosingOut.contains("/><style>"))
+
+        let badViewBox = try XCTUnwrap(
+            LeafspanDiagramExport.selfContainedSVGData(
+                svg: #"<svg viewBox="0 0 NaN 10"></svg>"#,
+                background: "#FFF"
+            )
+        )
+        let badViewBoxOut = try XCTUnwrap(String(data: badViewBox, encoding: .utf8))
+        XCTAssertTrue(badViewBoxOut.contains(##"<rect x="0" y="0" width="100%" height="100%" fill="#FFF" stroke="none"/>"##))
+    }
 }
