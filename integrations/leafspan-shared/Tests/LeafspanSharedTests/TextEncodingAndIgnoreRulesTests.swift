@@ -121,6 +121,23 @@ final class TextEncodingAndIgnoreRulesTests: XCTestCase {
             LeafspanTextEncodingPolicy.decodePrefix(loneHighBE),
             .success(LeafspanDecodedText(textNormalizedLF: "", encoding: .utf16BigEndian, originalLineEnding: .lf))
         )
+
+        // Non-zero-based Data slices must not crash or read bytes before startIndex.
+        let paddedLE = Data([0x99, 0x99, 0x99, 0x99]) + utf16LE.dropLast(2)
+        let sliceLE = paddedLE[4...]
+        XCTAssertEqual(sliceLE.startIndex, 4)
+        XCTAssertEqual(
+            LeafspanTextEncodingPolicy.decodePrefix(sliceLE),
+            .success(LeafspanDecodedText(textNormalizedLF: "A", encoding: .utf16LittleEndian, originalLineEnding: .lf))
+        )
+
+        let paddedBE = Data([0x00, 0x00, 0x00, 0x00, 0xFE, 0xFF, 0xD8, 0x3D])
+        let sliceBE = paddedBE[4...]
+        XCTAssertEqual(sliceBE.startIndex, 4)
+        XCTAssertEqual(
+            LeafspanTextEncodingPolicy.decodePrefix(sliceBE),
+            .success(LeafspanDecodedText(textNormalizedLF: "", encoding: .utf16BigEndian, originalLineEnding: .lf))
+        )
     }
 
     func testIgnoreRulesParseAndMatching() {

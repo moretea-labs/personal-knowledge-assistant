@@ -156,8 +156,9 @@ public enum LeafspanTextEncodingPolicy: Sendable {
     private static func alignedUTF16Prefix(_ data: Data, littleEndian: Bool) -> Data {
         var end = data.count - (data.count % 2)
         if end >= 4 {
-            let b0 = UInt16(data[end - 2])
-            let b1 = UInt16(data[end - 1])
+            let base = data.startIndex
+            let b0 = UInt16(data[base + end - 2])
+            let b1 = UInt16(data[base + end - 1])
             let lastUnit = littleEndian ? (b0 | (b1 << 8)) : ((b0 << 8) | b1)
             if (0xD800...0xDBFF).contains(lastUnit) {
                 end -= 2
