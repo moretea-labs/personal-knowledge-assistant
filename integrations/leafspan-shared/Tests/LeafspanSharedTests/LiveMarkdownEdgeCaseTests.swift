@@ -283,4 +283,45 @@ struct LiveMarkdownEdgeCaseTests {
                 == [true, false, true, true, true, true, false]
         )
     }
+
+    @Test("Skips frontmatter code-like lines, honors supplied nodes safely, and keeps list continuation after blank line")
+    func frontmatterSkipSuppliedNodesAndBacktickInfoGuard() {
+        let withFrontmatter = """
+        ---
+        title: Test
+            indented: true
+        ```fake
+        ---
+        plain prose
+            realCode()
+        """
+        #expect(
+            LeafspanMarkdownBlockClassifier.blockCodeLineFlags(in: withFrontmatter)
+                == [false, false, false, false, false, false, true]
+        )
+
+        let backtickInfoAndListContinuation = """
+        - item
+
+            continuationParagraph()
+              listCodeAfterBlank()
+        ```lang`extra
+        notCode()
+        """
+        #expect(
+            LeafspanMarkdownBlockClassifier.blockCodeLineFlags(in: backtickInfoAndListContinuation)
+                == [false, false, false, true, false, false]
+        )
+
+        let bomListWithSuppliedNodes = "\u{FEFF}- item\n  codeInOrOut?\n# Heading\n    afterHeading()"
+        let supplied: [LeafspanMindMapNode] = [
+            LeafspanMindMapNode(id: 0, depth: 0, title: "item"),
+            LeafspanMindMapNode(id: 2, depth: 0, title: "Heading"),
+            LeafspanMindMapNode(id: 99, depth: 0, title: "OutOfBounds")
+        ]
+        #expect(
+            LeafspanMarkdownBlockClassifier.blockCodeLineFlags(in: bomListWithSuppliedNodes, nodes: supplied)
+                == [false, false, false, true]
+        )
+    }
 }
