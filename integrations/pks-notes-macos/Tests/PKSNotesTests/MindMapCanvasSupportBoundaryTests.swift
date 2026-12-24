@@ -1,0 +1,135 @@
+import XCTest
+@testable import PKSNotes
+
+final class MindMapCanvasSupportBoundaryTests: XCTestCase {
+    private func makeNode(id: Int, depth: Int, title: String) -> MindMapNode {
+        MindMapNode(id: id, depth: depth, title: title)
+    }
+
+    func testLayoutCacheKeyDistinguishesCollapsedCountAndTitleBoundaries() {
+        let nodesA = [
+            makeNode(id: 0, depth: 0, title: "AB"),
+            makeNode(id: 1, depth: 1, title: "C")
+        ]
+        let nodesB = [
+            makeNode(id: 0, depth: 0, title: "A"),
+            makeNode(id: 1, depth: 1, title: "BC")
+        ]
+
+        let keyA = MindMapLayoutCacheKey(nodes: nodesA, collapsed: [1, 2], density: .standard, style: .classic)
+        let keyASame = MindMapLayoutCacheKey(nodes: nodesA, collapsed: [2, 1], density: .standard, style: .classic)
+        let keyB = MindMapLayoutCacheKey(nodes: nodesB, collapsed: [1, 2], density: .standard, style: .classic)
+        let keyDifferentCollapsed = MindMapLayoutCacheKey(nodes: nodesA, collapsed: [1], density: .standard, style: .classic)
+        let keyDifferentStyle = MindMapLayoutCacheKey(nodes: nodesA, collapsed: [1, 2], density: .standard, style: .colorful)
+
+        XCTAssertEqual(keyA, keyASame)
+        XCTAssertEqual(keyA.collapsedCount, 2)
+        XCTAssertEqual(keyDifferentCollapsed.collapsedCount, 1)
+        XCTAssertNotEqual(keyA, keyB)
+        XCTAssertNotEqual(keyA, keyDifferentCollapsed)
+        XCTAssertNotEqual(keyA, keyDifferentStyle)
+    }
+
+    func testExportBudgetRejectsInvalidAndOverflowingSizes() {
+        let invalidSizes: [CGSize] = [
+            .zero,
+            CGSize(width: -100, height: 100),
+            CGSize(width: 100, height: -100),
+            CGSize(width: CGFloat.nan, height: 100),
+            CGSize(width: 100, height: CGFloat.infinity),
+            CGSize(width: 1e200, height: 1e200)
+        ]
+
+        for size in invalidSizes {
+            XCTAssertNil(MindMapExportBudget.recommendedPNGScale(size: size))
+            XCTAssertFalse(MindMapExportBudget.allowsPNG(size: size))
+        }
+
+        XCTAssertFalse(MindMapExportBudget.allowsPNG(size: CGSize(width: 100, height: 100), scale: CGFloat.nan))
+        XCTAssertFalse(MindMapExportBudget.allowsPNG(size: CGSize(width: 100, height: 100), scale: 0))
+        XCTAssertEqual(MindMapExportBudget.recommendedPNGScale(size: CGSize(width: 1000, height: 1000)), 2)
+        XCTAssertTrue(MindMapExportBudget.allowsPNG(size: CGSize(width: 1000, height: 1000), scale: 2))
+        XCTAssertNil(MindMapExportBudget.recommendedPNGScale(size: CGSize(width: 100_000, height: 100_000)))
+    }
+
+    func testNodeDragPayloadResolveValidatesSessionRevisionAndMembership() {
+        let session = UUID()
+        let otherSession = UUID()
+        let payload = MindMapNodeDragPayload(canvasSessionID: session, revision: 7, nodeID: 2)
+
+        XCTAssertEqual(payload.resolve(in: [1, 2, 3], target: 3, canvasSessionID: session, revision: 7), 2)
+        XCTAssertNil(payload.resolve(in: [1, 2, 3], target: 3, canvasSessionID: otherSession, revision: 7))
+        XCTAssertNil(payload.resolve(in: [1, 2, 3], target: 3, canvasSessionID: session, revision: 8))
+        XCTAssertNil(payload.resolve(in: [1, 3], target: 3, canvasSessionID: session, revision: 7))
+        XCTAssertNil(payload.resolve(in: [1, 2], target: 3, canvasSessionID: session, revision: 7))
+    }
+
+    func testNodeCreationAnchorAndExpectedRebaseGuards() {
+        XCTAssertEqual(
+            MindMapNodeCreationAnchor.resolve(selectedID: nil, nodeIDs: [0, 1], rootID: 0, allowsRootFallback: true),
+            0
+        )
+        XCTAssertNil(
+            MindMapNodeCreationAnchor.resolve(selectedID: nil, nodeIDs: [0, 1], rootID: 0, allowsRootFallback: false)
+        )
+        XCTAssertNil(
+            MindMapNodeCreationAnchor.resolve(selectedID: 99, nodeIDs: [0, 1], rootID: 0, allowsRootFallback: false)
+        )
+        XCTAssertEqual(
+            MindMapNodeCreationAnchor.resolve(selectedID: 1, nodeIDs: [0, 1], rootID: 0, allowsRootFallback: false),
+            1
+        )
+
+        let rebase = MindMapExpectedRebase(source: "# Root\n- Child\n", pendingNodeID: 1, nodeID: 2)
+        XCTAssertEqual(
+            MindMapExpectedRebase.resolve(1, expected: rebase, projectedSource: rebase.source, projectedNodeIDs: [0, 2], fallback: 0),
+            2
+        )
+        XCTAssertEqual(
+            MindMapExpectedRebase.resolve(1, expected: rebase, projectedSource: "# Other\n", projectedNodeIDs: [0, 2], fallback: 0),
+            0
+        )
+        XCTAssertEqual(
+            MindMapExpectedRebase.resolve(1, expected: rebase, projectedSource: rebase.source, projectedNodeIDs: [0], fallback: 0),
+            0
+        )
+    }
+
+    func testSelectionProjectionAndPendingCreationRollbackGuards() {
+        XCTAssertNil(
+            MindMapSelectionProjectionState.resolve(
+                selectedID: nil,
+                oldNodeIDs: [0, 1],
+                newNodeIDs: [0, 1],
+                lineIndexMap: [0: 0, 1: 1],
+                selectionTargetsNewSource: false
+            )
+        )
+        XCTAssertEqual(
+            MindMapSelectionProjectionState.resolve(
+                selectedID: 1,
+                oldNodeIDs: [0, 1],
+                newNodeIDs: [0, 2],
+                lineIndexMap: [0: 0, 1: 2],
+                selectionTargetsNewSource: false
+            ),
+            2
+        )
+        XCTAssertNil(
+            MindMapSelectionProjectionState.resolve(
+                selectedID: 1,
+                oldNodeIDs: [0, 1],
+                newNodeIDs: [0, 2],
+                lineIndexMap: [0: 0, 1: 2],
+                selectionTargetsNewSource: true
+            )
+        )
+
+        let source = "# Root\n- New idea\n"
+        XCTAssertNil(MindMapPendingCreation.rollback(in: source, expected: "# Changed\n", nodeID: 1))
+        XCTAssertNil(MindMapPendingCreation.rollback(in: "# Root\n- Real\n", expected: "# Root\n- Real\n", nodeID: 1))
+        let rolledBack = MindMapPendingCreation.rollback(in: source, expected: source, nodeID: 1)
+        XCTAssertNotNil(rolledBack)
+        XCTAssertFalse(rolledBack?.contains("New idea") ?? true)
+    }
+}

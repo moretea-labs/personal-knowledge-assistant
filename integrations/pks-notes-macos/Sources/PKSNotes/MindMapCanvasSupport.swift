@@ -643,6 +643,7 @@ struct MindMapLayoutCacheKey: Hashable, Sendable {
     let nodesDigest: UInt64
     let nodeCount: Int
     let collapsedDigest: UInt64
+    let collapsedCount: Int
     let density: MindMapLayoutDensity
     let style: MindMapVisualStyle
 
@@ -658,6 +659,8 @@ struct MindMapLayoutCacheKey: Hashable, Sendable {
             nHash &*= 1099511628211
             nHash ^= UInt64(bitPattern: Int64(node.depth))
             nHash &*= 1099511628211
+            nHash ^= UInt64(bitPattern: Int64(node.title.utf8.count))
+            nHash &*= 1099511628211
             for byte in node.title.utf8 {
                 nHash ^= UInt64(byte)
                 nHash &*= 1099511628211
@@ -671,6 +674,7 @@ struct MindMapLayoutCacheKey: Hashable, Sendable {
         self.nodesDigest = nHash
         self.nodeCount = nodes.count
         self.collapsedDigest = cHash
+        self.collapsedCount = collapsed.count
         self.density = density
         self.style = style
     }
