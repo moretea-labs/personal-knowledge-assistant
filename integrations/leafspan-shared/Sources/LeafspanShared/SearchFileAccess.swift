@@ -9,6 +9,7 @@ struct LeafspanSearchFileStamp: Equatable, Sendable {
     let modificationNanoseconds: Int64
     let changeSeconds: Int64
     let changeNanoseconds: Int64
+    let isDataless: Bool
 }
 
 enum LeafspanSearchFileAccess {
@@ -37,12 +38,21 @@ enum LeafspanSearchFileAccess {
         let components = Array(relativeSubstring.split(separator: "/"))
         guard !components.isEmpty else { return nil }
 
-        var cursor = URL(fileURLWithPath: canonicalRootPath, isDirectory: true)
+        var cursorPath = canonicalRootPath
+        if cursorPath != "/" && cursorPath.hasSuffix("/") {
+            cursorPath.removeLast()
+        }
+        cursorPath.reserveCapacity(canonicalRootPath.count + relativeSubstring.count + 1)
         var finalStamp: LeafspanSearchFileStamp?
         for (index, component) in components.enumerated() {
-            cursor.appendPathComponent(String(component))
+            if cursorPath == "/" {
+                cursorPath.append(contentsOf: component)
+            } else {
+                cursorPath.append("/")
+                cursorPath.append(contentsOf: component)
+            }
             var info = Darwin.stat()
-            guard cursor.path.withCString({ Darwin.lstat($0, &info) }) == 0,
+            guard cursorPath.withCString({ Darwin.lstat($0, &info) }) == 0,
                   (info.st_mode & mode_t(S_IFMT)) != mode_t(S_IFLNK) else {
                 return nil
             }
@@ -54,7 +64,8 @@ enum LeafspanSearchFileAccess {
                 modificationSeconds: Int64(info.st_mtimespec.tv_sec),
                 modificationNanoseconds: Int64(info.st_mtimespec.tv_nsec),
                 changeSeconds: Int64(info.st_ctimespec.tv_sec),
-                changeNanoseconds: Int64(info.st_ctimespec.tv_nsec)
+                changeNanoseconds: Int64(info.st_ctimespec.tv_nsec),
+                isDataless: (info.st_flags & UInt32(SF_DATALESS)) != 0
             )
         }
         return finalStamp

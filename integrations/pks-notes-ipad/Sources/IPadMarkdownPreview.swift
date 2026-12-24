@@ -596,42 +596,27 @@ struct MarkdownFilePreview: View {
     }
 
     private func insertExistingAsset(_ asset: LeafspanDocument, openInSplit: Bool) {
-        let embed = IPadMarkdownSnippetHelper.embedSnippet(for: asset, relativeTo: url)
-        appendMarkdownSnippet(embed)
-        if openInSplit {
-            foundation.activateCompanion(asset)
-        }
+        IPadMarkdownPreviewActionRouter.insertExistingAsset(
+            asset, relativeTo: url, openInSplit: openInSplit,
+            foundation: foundation, appendSnippet: { appendMarkdownSnippet($0) }
+        )
     }
 
     private func insertLinkedSketch(template: LeafspanHandwrittenStarterTemplate = .flowchart) {
-        let suffix = template == .flowchart ? " Flowchart" : " Sketch"
-        let baseTitle = url.deletingPathExtension().lastPathComponent + suffix
-        let folder = url.deletingLastPathComponent()
-        Task {
-            if let created = await workspace.createNewHandwrittenNote(
-                title: baseTitle,
-                canvasMode: .infinite,
-                paperPreset: .infinite,
-                orientation: .landscape,
-                starterTemplate: template,
-                inDirectory: folder,
-                selectImmediately: false
-            ) {
-                let embedLine = "\n![[\(created.url.lastPathComponent)]]\n"
-                appendMarkdownSnippet(embedLine)
-                foundation.activateCompanion(created)
-            }
-        }
+        IPadMarkdownPreviewActionRouter.insertLinkedSketch(
+            template: template, sourceURL: url, workspace: workspace,
+            foundation: foundation, appendSnippet: { appendMarkdownSnippet($0) }
+        )
     }
 
     private func convertMermaidToInteractiveCanvas(_ mermaidSource: String) {
-        guard purchases.allows(.whiteboardStudio) else { showsProPaywall = true; return }
-        Task { @MainActor in
-            do {
-                let doc = try await IPadMermaidCanvasBridge.convert(mermaidSource: mermaidSource, sourceMarkdownURL: url, workspace: workspace, appendSnippet: { appendMarkdownSnippet($0) })
-                if horizontalSizeClass == .compact { workspace.selectedDocument = doc } else { foundation.activateCompanion(doc) }
-            } catch { mermaidConversionError = error.localizedDescription }
-        }
+        IPadMarkdownPreviewActionRouter.convertMermaidToInteractiveCanvas(
+            mermaidSource, sourceURL: url, isCompact: horizontalSizeClass == .compact,
+            workspace: workspace, foundation: foundation, purchases: purchases,
+            showProPaywall: { showsProPaywall = true },
+            appendSnippet: { appendMarkdownSnippet($0) },
+            onError: { mermaidConversionError = $0 }
+        )
     }
 
     private var outlinePopover: some View {
@@ -645,49 +630,23 @@ struct MarkdownFilePreview: View {
     }
 
     private func requestLocalGraphFollowUp(_ followUp: IPadMarkdownModalFollowUp) {
-        let plan = modalCoordinator.requestLocalGraphFollowUp(
-            followUp,
-            isCompact: horizontalSizeClass == .compact
-        )
-        if plan.shouldDismissModal {
-            showsLocalGraph = false
-        }
-        if let immediate = plan.immediateFollowUp {
-            performMarkdownModalFollowUp(immediate)
-        }
+        let plan = modalCoordinator.requestLocalGraphFollowUp(followUp, isCompact: horizontalSizeClass == .compact)
+        if plan.shouldDismissModal { showsLocalGraph = false }
+        if let immediate = plan.immediateFollowUp { performMarkdownModalFollowUp(immediate) }
     }
 
     private func requestOutlineFollowUp(_ followUp: IPadMarkdownModalFollowUp) {
-        let plan = modalCoordinator.requestOutlineFollowUp(
-            followUp,
-            isCompact: horizontalSizeClass == .compact
-        )
-        if plan.shouldDismissModal {
-            foundation.closeInspector()
-        }
-        if let immediate = plan.immediateFollowUp {
-            performMarkdownModalFollowUp(immediate)
-        }
+        let plan = modalCoordinator.requestOutlineFollowUp(followUp, isCompact: horizontalSizeClass == .compact)
+        if plan.shouldDismissModal { foundation.closeInspector() }
+        if let immediate = plan.immediateFollowUp { performMarkdownModalFollowUp(immediate) }
     }
 
     private func performMarkdownModalFollowUp(_ followUp: IPadMarkdownModalFollowUp) {
-        switch followUp {
-        case .selectGraphDocument(let path):
-            workspace.selectDocument(at: URL(fileURLWithPath: path))
-        case .openGraphSideBySide(let path):
-            if let doc = workspace.document(at: URL(fileURLWithPath: path)) {
-                foundation.activateCompanion(doc)
-            }
-        case .selectOutlineHeading(let idx):
-            let targetMode = IPadMarkdownSplitTransition.resolvedModeAfterOutlineSelection(
-                currentMode: mode,
-                isLivePreviewEngine: isLivePreviewEngine
-            )
-            if targetMode != mode {
-                setMode(targetMode)
-            }
-            scrollToHeadingID = idx
-        }
+        IPadMarkdownPreviewActionRouter.handleFollowUp(
+            followUp, workspace: workspace, foundation: foundation,
+            mode: mode, isLivePreviewEngine: isLivePreviewEngine,
+            setMode: setMode, setScrollToHeadingID: { scrollToHeadingID = $0 }
+        )
     }
 
     private var readerSurface: some View {
@@ -738,20 +697,12 @@ struct MarkdownFilePreview: View {
     }
 
     private func handleDroppedCitation(_ items: [String]) -> Bool {
-        guard loadedURL == url, !loadFailed else { return false }
-        let merged = items
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter { !$0.isEmpty && !$0.hasPrefix("leafspan-mindmap-node:") }
-            .joined(separator: "\n\n")
-        guard !merged.isEmpty else { return false }
+        guard loadedURL == url, !loadFailed,
+              let merged = IPadMarkdownPreviewActionRouter.droppedCitationMergedText(items) else { return false }
         applyMarkdownTransform { current, _ in
-            let updated = IPadMarkdownSnippetHelper.appendingBlock(merged, to: current)
-            let endSelection = IPadMarkdownSnippetHelper.selectionBox(
-                for: NSRange(location: (updated as NSString).length, length: 0),
-                in: updated,
-                fallback: editorSelectionBox
+            IPadMarkdownPreviewActionRouter.droppedCitationOutput(
+                merged: merged, current: current, fallbackSelection: editorSelectionBox
             )
-            return IPadMarkdownSnippetHelper.EditOutput(updated: updated, nextSelectionBox: endSelection)
         }
         onActivate?()
         return true
@@ -806,12 +757,7 @@ struct MarkdownFilePreview: View {
 
     private func toggleSplitMode() {
         guard !loadFailed else { return }
-        setMode(
-            IPadMarkdownSplitTransition.toggledSplitMode(
-                currentMode: mode,
-                isLivePreviewEngine: isLivePreviewEngine
-            )
-        )
+        setMode(IPadMarkdownSplitTransition.toggledSplitMode(currentMode: mode, isLivePreviewEngine: isLivePreviewEngine))
     }
 
     private func toggleMindMapMode() {
@@ -825,14 +771,8 @@ struct MarkdownFilePreview: View {
         }
     }
 
-    private func commitMindMapTransaction(
-        _ transaction: LeafspanMindMapEditTransaction
-    ) {
-        mindMapUndoTarget.registerUndo(
-            for: transaction,
-            undoManager: undoManager,
-            actionName: IPadMermaidCanvasBridge.mindMapUndoActionName(transaction.action)
-        )
+    private func commitMindMapTransaction(_ transaction: LeafspanMindMapEditTransaction) {
+        mindMapUndoTarget.registerUndo(for: transaction, undoManager: undoManager, actionName: IPadMermaidCanvasBridge.mindMapUndoActionName(transaction.action))
         document.updateDraft(transaction.afterSource)
         mindMapSelectionRequest = transaction.afterSelectionID
     }

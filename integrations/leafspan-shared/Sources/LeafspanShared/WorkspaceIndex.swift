@@ -608,24 +608,28 @@ public struct LeafspanWorkspaceIndex: Equatable, Sendable {
         return doc.headings.contains { $0.slug == targetSlug }
     }
 
+    private static func containsFolded(_ text: String, _ needle: String) -> Bool {
+        text.range(of: needle, options: [.caseInsensitive, .diacriticInsensitive]) != nil
+    }
+
     private func scoreDocument(
         _ doc: LeafspanIndexedDocument,
         foldedQuery: String,
         tokens: [String]
     ) -> LeafspanIndexSearchHit? {
-        let foldedTitle = doc.title.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current)
-        let foldedPath = doc.relativePath.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current)
-        let foldedBody = doc.searchableText.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current)
-
         var score = 0
-        if foldedTitle == foldedQuery { score += 120 }
-        else if foldedTitle.contains(foldedQuery) { score += 80 }
-        if foldedPath.contains(foldedQuery) { score += 50 }
+        if doc.title.compare(foldedQuery, options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame {
+            score += 120
+        } else if Self.containsFolded(doc.title, foldedQuery) {
+            score += 80
+        }
+        if Self.containsFolded(doc.relativePath, foldedQuery) {
+            score += 50
+        }
 
         var matchedHeading: LeafspanIndexedHeading?
         for heading in doc.headings {
-            let foldedHeading = heading.text.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current)
-            if foldedHeading.contains(foldedQuery) {
+            if Self.containsFolded(heading.text, foldedQuery) {
                 matchedHeading = heading
                 score += 65
                 break
@@ -633,10 +637,14 @@ public struct LeafspanWorkspaceIndex: Equatable, Sendable {
         }
 
         var snippet = ""
-        if foldedBody.contains(foldedQuery) {
+        if Self.containsFolded(doc.searchableText, foldedQuery) {
             score += 40
             snippet = extractSnippet(from: doc.searchableText, matching: tokens.first ?? foldedQuery)
-        } else if tokens.count > 1 && tokens.allSatisfy({ foldedTitle.contains($0) || foldedPath.contains($0) || foldedBody.contains($0) }) {
+        } else if tokens.count > 1 && tokens.allSatisfy({
+            Self.containsFolded(doc.title, $0)
+                || Self.containsFolded(doc.relativePath, $0)
+                || Self.containsFolded(doc.searchableText, $0)
+        }) {
             score += 30
             snippet = extractSnippet(from: doc.searchableText, matching: tokens[0])
         }

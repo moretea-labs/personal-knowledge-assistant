@@ -102,23 +102,26 @@ enum IPadLiveMarkdownStyler {
         }
 
         let nsText = textStorage.string as NSString
-        var activeCodeLanguage: String?
+        var activeFenceRange: NSRange?
         var changedLines: [(line: LeafspanLiveMarkdownLine, isActive: Bool, codeLanguageBeforeLine: String?)] = []
 
         for line in doc.lines where line.kind != .frontmatter {
-            let langBefore = activeCodeLanguage
+            let fenceRangeBefore = activeFenceRange
             if case .codeFence(let isOpening) = line.kind {
                 if isOpening {
                     guard line.lineRange.location >= 0, NSMaxRange(line.lineRange) <= totalLen else { return false }
-                    activeCodeLanguage = IPadLiveMarkdownCodeSyntaxStyler.parseFenceLanguage(from: nsText.substring(with: line.lineRange))
+                    activeFenceRange = line.lineRange
                 } else {
-                    activeCodeLanguage = nil
+                    activeFenceRange = nil
                 }
             }
             let wasActive = oldIsFocused && line.isActive(selection: oldSelection)
             let isActive = newIsFocused && line.isActive(selection: newSelection)
             if wasActive != isActive {
                 guard NSMaxRange(line.fullLineRange) <= totalLen else { return false }
+                let langBefore = fenceRangeBefore.map {
+                    IPadLiveMarkdownCodeSyntaxStyler.parseFenceLanguage(from: nsText.substring(with: $0))
+                }
                 let codeLangForLine: String?
                 if case .codeFence(let isOpening) = line.kind {
                     codeLangForLine = isOpening ? nil : (langBefore ?? "")
