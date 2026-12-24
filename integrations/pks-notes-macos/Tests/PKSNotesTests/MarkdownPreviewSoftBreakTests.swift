@@ -243,4 +243,44 @@ final class MarkdownPreviewSoftBreakTests: XCTestCase {
         XCTAssertEqual(prepared.sections.first?.isDocumentTitle, false)
         XCTAssertEqual(prepared.sections.first?.source.markdown, largeWithSharedDef)
     }
+
+    func testCRLFFootnoteDefinitionsAndAdditionalNonChunkableBlocksGuardSingleSection() {
+        let footnote = "# Title\r\nSee note[^fn].\r\n\r\n[^fn]: Footnote body\r\n"
+        XCTAssertTrue(MarkdownPreviewParsing.hasSharedDefinitions(footnote))
+
+        let indentedFootnote = "# Title\r\nSee note[^fn].\r\n\r\n   [^fn]: Indented footnote\r\n"
+        XCTAssertTrue(MarkdownPreviewParsing.hasSharedDefinitions(indentedFootnote))
+
+        let codeFootnote = "# Title\r\n    [^fn]: Indented code line\r\n"
+        XCTAssertFalse(MarkdownPreviewParsing.hasSharedDefinitions(codeFootnote))
+
+        let paragraph = String(repeating: "Alpha beta gamma delta. ", count: 40)
+        let baseCRLF = "# Title\r\n\r\n"
+            + Array(repeating: paragraph, count: 16).joined(separator: "\r\n\r\n")
+
+        let largeWithFootnote = baseCRLF + "\r\n\r\n[^fn]: Shared footnote\r\n"
+        XCTAssertGreaterThanOrEqual(largeWithFootnote.utf8.count, 8_000)
+        let footnotePrepared = MarkdownPreviewParsing.preparation(largeWithFootnote, match: nil)
+        XCTAssertFalse(footnotePrepared.sectionedForNavigation)
+        XCTAssertEqual(footnotePrepared.sections.count, 1)
+
+        let additionalNonChunkableSuffixes = [
+            "| col1 | col2 |",
+            "::: note",
+            "!!! info",
+            "$$",
+            "***",
+            "___",
+        ]
+        for suffix in additionalNonChunkableSuffixes {
+            let doc = baseCRLF + "\r\n\r\n" + suffix + "\r\n"
+            let flags = MindMapOutline.blockCodeLineFlags(in: doc)
+            let sections = MarkdownPreviewParsing.previewSections(
+                in: doc,
+                codeLines: flags,
+                allowParagraphChunking: true
+            )
+            XCTAssertEqual(sections.count, 1, "Expected single section for CRLF suffix: \(suffix)")
+        }
+    }
 }
