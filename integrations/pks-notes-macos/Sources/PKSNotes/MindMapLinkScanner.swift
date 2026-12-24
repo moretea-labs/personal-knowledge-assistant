@@ -518,8 +518,7 @@ enum MindMapLinkScanner {
     ) -> String? {
         guard !oldTarget.isEmpty, !newTarget.isEmpty,
               !newTarget.contains("]"), !newTarget.contains(")"),
-              !newTarget.contains("|"), !newTarget.contains("\n"),
-              !newTarget.contains("\r") else { return nil }
+              !newTarget.contains("|"), !containsNewline(newTarget) else { return nil }
         let touched = Set(linkOccurrences(in: source, includeImages: includeImages)
             .filter { $0.link.target == oldTarget }
             .map(\.lineIndex))
@@ -772,7 +771,7 @@ enum MindMapLinkScanner {
             .replacingOccurrences(of: "\r\n", with: "\n")
             .replacingOccurrences(of: "\r", with: "\n")
             .trimmingCharacters(in: .newlines)
-            .components(separatedBy: "\n")
+            .components(separatedBy: .newlines)
         guard blockLines.contains(where: {
             !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         }) else { return nil }

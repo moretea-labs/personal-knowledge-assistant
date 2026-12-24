@@ -46,11 +46,25 @@ final class MindMapLinkScannerReferenceGuardTests: XCTestCase {
         XCTAssertEqual(MindMapLinkScanner.appendMarkdownLinkToNodeBody("[A](a.md)", in: appended!, nodeID: 1), appended)
     }
 
-    func testAppendBlockToNodeBodyNormalizesCarriageReturns() {
+    func testAppendBlockToNodeBodyNormalizesCarriageReturnsAndUnicodeNewlines() {
         let source = "# Root\n- Topic\n"
-        let updated = MindMapLinkScanner.appendBlockToNodeBody("Line 1\rLine 2\r\nLine 3", in: source, nodeID: 1)
-        XCTAssertEqual(updated, "# Root\n- Topic\n\n  Line 1\n  Line 2\n  Line 3\n\n\n")
+        let updated = MindMapLinkScanner.appendBlockToNodeBody("Line 1\rLine 2\r\nLine 3\u{2028}Line 4\u{2029}Line 5", in: source, nodeID: 1)
+        XCTAssertEqual(updated, "# Root\n- Topic\n\n  Line 1\n  Line 2\n  Line 3\n  Line 4\n  Line 5\n\n\n")
         XCTAssertFalse(updated?.contains("\r") ?? true)
+        XCTAssertFalse(updated?.contains("\u{2028}") ?? true)
+        XCTAssertFalse(updated?.contains("\u{2029}") ?? true)
+    }
+
+    func testRetargetLinksRejectsCRLFAndUnicodeNewlinesInNewTarget() {
+        let source = "# Root\n- [Spec](old.pdf) and [[old.pdf]]\n"
+        XCTAssertNil(MindMapLinkScanner.retargetLinks(in: source, from: "old.pdf", to: "new\n.pdf"))
+        XCTAssertNil(MindMapLinkScanner.retargetLinks(in: source, from: "old.pdf", to: "new\r.pdf"))
+        XCTAssertNil(MindMapLinkScanner.retargetLinks(in: source, from: "old.pdf", to: "new\u{2028}.pdf"))
+        XCTAssertNil(MindMapLinkScanner.retargetLinks(in: source, from: "old.pdf", to: "new\u{2029}.pdf"))
+        XCTAssertEqual(
+            MindMapLinkScanner.retargetLinks(in: source, from: "old.pdf", to: "new.pdf"),
+            "# Root\n- [Spec](new.pdf) and [[new.pdf|old.pdf]]\n"
+        )
     }
 
     func testAppendWikiLinkGuardsUnicodeNewlines() {
