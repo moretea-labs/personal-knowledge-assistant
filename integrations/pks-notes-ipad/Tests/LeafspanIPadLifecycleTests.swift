@@ -2521,4 +2521,37 @@ final class LeafspanIPadLifecycleTests: XCTestCase {
         XCTAssertNil(pending)
         XCTAssertNil(IPadDocumentHostModalFollowUpPolicy.consumePending(&pending))
     }
+
+    func testQuickOpenFollowUpPolicyDefersCompactSplitAndAllowsPDFPrimary() {
+        let pdfDoc = LeafspanDocument(
+            url: URL(fileURLWithPath: "/tmp/Paper.pdf"),
+            kind: .pdf,
+            modifiedAt: Date()
+        )
+        let noteDoc = LeafspanDocument(
+            url: URL(fileURLWithPath: "/tmp/Study.md"),
+            kind: .markdown,
+            modifiedAt: Date()
+        )
+
+        XCTAssertEqual(IPadQuickOpenSplitPolicy.minimumTargetSize, LeafspanDesignMetrics.minimumInteractiveTarget)
+        XCTAssertTrue(IPadQuickOpenSplitPolicy.canOpenInSplitView(selectedPrimary: pdfDoc, candidate: noteDoc))
+        XCTAssertFalse(IPadQuickOpenSplitPolicy.canOpenInSplitView(selectedPrimary: pdfDoc, candidate: pdfDoc))
+        XCTAssertFalse(IPadQuickOpenSplitPolicy.canOpenInSplitView(selectedPrimary: nil, candidate: noteDoc))
+
+        let compactPlan = IPadQuickOpenFollowUpPolicy.planRequest(.openSplit(noteDoc), isCompact: true)
+        XCTAssertTrue(compactPlan.shouldDismissSheet)
+        XCTAssertEqual(compactPlan.pendingFollowUp, .openSplit(noteDoc))
+        XCTAssertNil(compactPlan.immediateFollowUp)
+
+        let regularPlan = IPadQuickOpenFollowUpPolicy.planRequest(.openSplit(noteDoc), isCompact: false)
+        XCTAssertTrue(regularPlan.shouldDismissSheet)
+        XCTAssertNil(regularPlan.pendingFollowUp)
+        XCTAssertEqual(regularPlan.immediateFollowUp, .openSplit(noteDoc))
+
+        var pending = compactPlan.pendingFollowUp
+        XCTAssertEqual(IPadQuickOpenFollowUpPolicy.consumePending(&pending), .openSplit(noteDoc))
+        XCTAssertNil(pending)
+        XCTAssertNil(IPadQuickOpenFollowUpPolicy.consumePending(&pending))
+    }
 }

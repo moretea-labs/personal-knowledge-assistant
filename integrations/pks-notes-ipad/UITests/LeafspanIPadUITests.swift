@@ -2200,4 +2200,70 @@ final class LeafspanIPadUITests: XCTestCase {
         backButton.tap()
         XCTAssertTrue(alphaItem.waitForExistence(timeout: 8))
     }
+
+    @MainActor
+    func testQuickOpenSplitFromPDFDefersCompactDrawerAndMeets44ptTargets() throws {
+        let app = launchApp()
+
+        let pdfItem = libraryItem(app, filename: "Sample Paper.pdf")
+        XCTAssertTrue(pdfItem.waitForExistence(timeout: 10))
+        pdfItem.tap()
+
+        let switcherButton = app.buttons["leafspan.host.documentSwitcher"]
+        if !switcherButton.waitForExistence(timeout: 3) {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45)).tap()
+        }
+        XCTAssertTrue(switcherButton.waitForExistence(timeout: 6))
+        switcherButton.tap()
+
+        let quickOpenButton = app.buttons["leafspan.documentSwitcher.quickOpen"]
+        XCTAssertTrue(quickOpenButton.waitForExistence(timeout: 5))
+        quickOpenButton.tap()
+
+        let searchField = app.textFields["leafspan.quickOpen.searchField"]
+        XCTAssertTrue(searchField.waitForExistence(timeout: 8), "Quick Open sheet should open after Document Switcher dismisses")
+        searchField.tap()
+        searchField.typeText("Welcome")
+
+        let clearButton = app.buttons["leafspan.quickOpen.clear"]
+        XCTAssertTrue(clearButton.waitForExistence(timeout: 4))
+        XCTAssertGreaterThanOrEqual(clearButton.frame.width, 42.0)
+        XCTAssertGreaterThanOrEqual(clearButton.frame.height, 42.0)
+
+        let splitButton = app.buttons["leafspan.quickOpen.split.Welcome Note.md"]
+        XCTAssertTrue(splitButton.waitForExistence(timeout: 6), "Quick Open should allow opening a companion in Split View from a PDF")
+        XCTAssertGreaterThanOrEqual(splitButton.frame.width, 42.0)
+        XCTAssertGreaterThanOrEqual(splitButton.frame.height, 42.0)
+        splitButton.tap()
+
+        XCTAssertFalse(searchField.waitForExistence(timeout: 4) && searchField.isHittable, "Quick Open should dismiss after choosing Split View")
+
+        let drawerDone = app.buttons["leafspan.companion.drawer.done"]
+        if drawerDone.waitForExistence(timeout: 8) {
+            if let shotDir = ProcessInfo.processInfo.environment["LEAFSPAN_UI_SHOT_DIR"], !shotDir.isEmpty {
+                let dirURL = URL(fileURLWithPath: shotDir, isDirectory: true)
+                try FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
+                try XCUIScreen.main.screenshot().pngRepresentation
+                    .write(to: dirURL.appendingPathComponent("compact_quickopen_pdf_split_drawer.png"), options: .atomic)
+            }
+            drawerDone.tap()
+            XCTAssertTrue(app.buttons["leafspan.companion.openDrawer"].waitForExistence(timeout: 6))
+        } else {
+            XCTAssertTrue(app.staticTexts["Welcome Note"].waitForExistence(timeout: 6), "Regular split should display companion Welcome Note")
+            if let shotDir = ProcessInfo.processInfo.environment["LEAFSPAN_UI_SHOT_DIR"], !shotDir.isEmpty {
+                let dirURL = URL(fileURLWithPath: shotDir, isDirectory: true)
+                try FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
+                try XCUIScreen.main.screenshot().pngRepresentation
+                    .write(to: dirURL.appendingPathComponent("regular_quickopen_pdf_split.png"), options: .atomic)
+            }
+        }
+
+        let backButton = app.buttons["leafspan.host.backToLibrary"]
+        if !backButton.waitForExistence(timeout: 2) {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45)).tap()
+        }
+        XCTAssertTrue(backButton.waitForExistence(timeout: 6))
+        backButton.tap()
+        XCTAssertTrue(pdfItem.waitForExistence(timeout: 8))
+    }
 }

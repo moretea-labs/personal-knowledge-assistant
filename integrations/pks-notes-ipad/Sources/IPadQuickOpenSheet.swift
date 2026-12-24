@@ -1,7 +1,58 @@
 import LeafspanShared
 import SwiftUI
 
+enum IPadQuickOpenFollowUp: Equatable {
+    case openSplit(LeafspanDocument)
+}
+
+enum IPadQuickOpenFollowUpPolicy {
+    struct RequestPlan: Equatable {
+        let shouldDismissSheet: Bool
+        let pendingFollowUp: IPadQuickOpenFollowUp?
+        let immediateFollowUp: IPadQuickOpenFollowUp?
+    }
+
+    static func planRequest(
+        _ followUp: IPadQuickOpenFollowUp,
+        isCompact: Bool
+    ) -> RequestPlan {
+        if isCompact {
+            return RequestPlan(
+                shouldDismissSheet: true,
+                pendingFollowUp: followUp,
+                immediateFollowUp: nil
+            )
+        }
+        return RequestPlan(
+            shouldDismissSheet: true,
+            pendingFollowUp: nil,
+            immediateFollowUp: followUp
+        )
+    }
+
+    static func consumePending(_ pending: inout IPadQuickOpenFollowUp?) -> IPadQuickOpenFollowUp? {
+        defer { pending = nil }
+        return pending
+    }
+}
+
+enum IPadQuickOpenSplitPolicy {
+    static var minimumTargetSize: CGFloat {
+        LeafspanDesignMetrics.minimumInteractiveTarget
+    }
+
+    static func canOpenInSplitView(
+        selectedPrimary: LeafspanDocument?,
+        candidate: LeafspanDocument?
+    ) -> Bool {
+        guard let selectedPrimary, let candidate else { return false }
+        return selectedPrimary.id != candidate.id
+    }
+}
+
 struct IPadQuickOpenSheet: View {
+    var onRequestSplitView: ((LeafspanDocument) -> Void)? = nil
+
     @EnvironmentObject private var workspace: IPadWorkspaceCoordinator
     @EnvironmentObject private var foundation: IPadWorkspaceFoundationState
     @EnvironmentObject private var appearance: IPadAppearanceStore
@@ -44,6 +95,11 @@ struct IPadQuickOpenSheet: View {
                         } label: {
                             Image(systemName: "xmark.circle.fill")
                                 .foregroundStyle(appearance.theme.mutedInk)
+                                .frame(
+                                    minWidth: IPadQuickOpenSplitPolicy.minimumTargetSize,
+                                    minHeight: IPadQuickOpenSplitPolicy.minimumTargetSize
+                                )
+                                .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel(String(localized: "Clear Search"))
@@ -81,7 +137,9 @@ struct IPadQuickOpenSheet: View {
                             .foregroundStyle(appearance.theme.ink)
                         if workspace.root != nil {
                             Button {
-                                _ = workspace.createNewNote(title: trimmedQuery)
+                                if let created = workspace.createNewNote(title: trimmedQuery) {
+                                    foundation.updateSession(document: created) { $0.presentationMode = .edit }
+                                }
                                 dismiss()
                             } label: {
                                 Label(
@@ -166,19 +224,11 @@ struct IPadQuickOpenSheet: View {
                         }
                         .buttonStyle(.plain)
 
-                        if let selected = workspace.selectedDocument, selected.kind != .pdf, selected.id != doc.id {
-                            Button {
-                                foundation.activateCompanion(doc)
-                                dismiss()
-                            } label: {
-                                Image(systemName: "rectangle.split.2x1")
-                                    .font(.caption.weight(.semibold))
-                                    .foregroundStyle(appearance.theme.secondaryInk)
-                                    .frame(width: 30, height: 30)
-                                    .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel(String(localized: "Open in Split View"))
+                        if IPadQuickOpenSplitPolicy.canOpenInSplitView(
+                            selectedPrimary: workspace.selectedDocument,
+                            candidate: doc
+                        ) {
+                            splitViewButton(for: doc)
                         }
                     }
                     .padding(.horizontal, 12)
@@ -232,21 +282,11 @@ struct IPadQuickOpenSheet: View {
                         .buttonStyle(.plain)
 
                         if let resolvedDoc,
-                           let selected = workspace.selectedDocument,
-                           selected.kind != .pdf,
-                           selected.id != resolvedDoc.id {
-                            Button {
-                                foundation.activateCompanion(resolvedDoc)
-                                dismiss()
-                            } label: {
-                                Image(systemName: "rectangle.split.2x1")
-                                    .font(.caption.weight(.semibold))
-                                    .foregroundStyle(appearance.theme.secondaryInk)
-                                    .frame(width: 30, height: 30)
-                                    .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel(String(localized: "Open in Split View"))
+                           IPadQuickOpenSplitPolicy.canOpenInSplitView(
+                            selectedPrimary: workspace.selectedDocument,
+                            candidate: resolvedDoc
+                           ) {
+                            splitViewButton(for: resolvedDoc)
                         }
                     }
                     .padding(.horizontal, 12)
@@ -334,6 +374,29 @@ struct IPadQuickOpenSheet: View {
             }
             isSearching = false
         }
+    }
+
+    private func splitViewButton(for doc: LeafspanDocument) -> some View {
+        Button {
+            if let onRequestSplitView {
+                onRequestSplitView(doc)
+            } else {
+                foundation.activateCompanion(doc)
+                dismiss()
+            }
+        } label: {
+            Image(systemName: "rectangle.split.2x1")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(appearance.theme.secondaryInk)
+                .frame(
+                    width: IPadQuickOpenSplitPolicy.minimumTargetSize,
+                    height: IPadQuickOpenSplitPolicy.minimumTargetSize
+                )
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(String(localized: "Open in Split View"))
+        .accessibilityIdentifier("leafspan.quickOpen.split.\(doc.url.lastPathComponent)")
     }
 
     private func openSearchHitWithPDFPage(_ hit: LeafspanSearchHit) {

@@ -70,6 +70,7 @@ struct LeafspanIPadRootView: View {
     @State private var showsAppearancePopover = false
     @State private var showingProPaywall = false
     @State private var deletingDocument: LeafspanDocument?
+    @State private var pendingQuickOpenFollowUp: IPadQuickOpenFollowUp?
     @State private var pendingInitialDocumentURL: URL?
     @State private var hasSeenActiveScene = false
     @State private var reviewPromptTask: Task<Void, Never>?
@@ -419,11 +420,11 @@ struct LeafspanIPadRootView: View {
         .sheet(item: $platform.shareRequest) { request in
             IPadActivityView(items: request.items)
         }
-        .sheet(isPresented: $platform.isQuickOpenPresented) {
-            IPadQuickOpenSheet()
-                .environmentObject(workspace)
-                .environmentObject(appearance)
-                .presentationDetents([.medium, .large])
+        .onChange(of: platform.isQuickOpenPresented) { _, isPresented in
+            if isPresented { pendingQuickOpenFollowUp = nil }
+        }
+        .sheet(isPresented: $platform.isQuickOpenPresented, onDismiss: handleQuickOpenDismiss) {
+            quickOpenSheetContent
         }
         .sheet(item: $activeTextPrompt) { prompt in
             IPadTextPromptSheet(
@@ -494,25 +495,65 @@ struct LeafspanIPadRootView: View {
         }
         .confirmationDialog(
             String(localized: "Delete Document?"),
-            isPresented: Binding(
-                get: { deletingDocument != nil },
-                set: { if !$0 { deletingDocument = nil } }
-            ),
-            titleVisibility: .visible
-        ) {
-            Button(String(localized: "Delete"), role: .destructive) {
-                if let doc = deletingDocument {
-                    workspace.deleteDocument(doc)
-                }
-                deletingDocument = nil
+            isPresented: isDeleteDialogPresented,
+            titleVisibility: .visible,
+            actions: deleteDialogActions,
+            message: deleteDialogMessage
+        )
+    }
+
+    private var isDeleteDialogPresented: Binding<Bool> {
+        Binding(
+            get: { deletingDocument != nil },
+            set: { if !$0 { deletingDocument = nil } }
+        )
+    }
+
+    @ViewBuilder
+    private func deleteDialogActions() -> some View {
+        Button(String(localized: "Delete"), role: .destructive) {
+            if let doc = deletingDocument {
+                workspace.deleteDocument(doc)
             }
-            Button(String(localized: "Cancel"), role: .cancel) { deletingDocument = nil }
-        } message: {
-            if let doc = deletingDocument, doc.kind == .folder, !doc.children.isEmpty {
-                Text(String(format: String(localized: "Folder \"%@\" contains %d items and will be permanently deleted."), doc.name, doc.children.count))
-            } else {
-                Text(deletingDocument?.name ?? "")
-            }
+            deletingDocument = nil
+        }
+        Button(String(localized: "Cancel"), role: .cancel) { deletingDocument = nil }
+    }
+
+    @ViewBuilder
+    private func deleteDialogMessage() -> some View {
+        if let doc = deletingDocument, doc.kind == .folder, !doc.children.isEmpty {
+            Text(String(format: String(localized: "Folder \"%@\" contains %d items and will be permanently deleted."), doc.name, doc.children.count))
+        } else {
+            Text(deletingDocument?.name ?? "")
+        }
+    }
+
+    private var quickOpenSheetContent: some View {
+        IPadQuickOpenSheet(onRequestSplitView: handleQuickOpenSplitRequest)
+            .environmentObject(workspace)
+            .environmentObject(foundation)
+            .environmentObject(appearance)
+            .presentationDetents([.medium, .large])
+    }
+
+    private func handleQuickOpenSplitRequest(_ target: LeafspanDocument) {
+        let plan = IPadQuickOpenFollowUpPolicy.planRequest(
+            .openSplit(target),
+            isCompact: horizontalSizeClass == .compact
+        )
+        pendingQuickOpenFollowUp = plan.pendingFollowUp
+        if plan.shouldDismissSheet {
+            platform.isQuickOpenPresented = false
+        }
+        if case .openSplit(let immediate) = plan.immediateFollowUp {
+            foundation.activateCompanion(immediate)
+        }
+    }
+
+    private func handleQuickOpenDismiss() {
+        if case .openSplit(let target) = IPadQuickOpenFollowUpPolicy.consumePending(&pendingQuickOpenFollowUp) {
+            foundation.activateCompanion(target)
         }
     }
 

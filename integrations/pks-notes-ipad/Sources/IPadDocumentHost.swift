@@ -208,6 +208,11 @@ struct IPadDocumentHost: View {
                     isPDFStudyNoteActive = false
                 }
             }
+            .onChange(of: foundation.isCompanionBoundToPrimaryStudyNote) { _, isBound in
+                if !isBound && isPDFStudyNoteActive {
+                    isPDFStudyNoteActive = false
+                }
+            }
             .onChange(of: foundation.isSplit) { _, isSplit in
                 let nextChrome = IPadDocumentHostChromePolicy.resolvedCompactChromeVisibilityAfterSplitChange(
                     isCompactChromeVisible: isCompactChromeVisible,

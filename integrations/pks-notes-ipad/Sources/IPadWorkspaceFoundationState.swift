@@ -6,7 +6,7 @@ import SwiftUI
 final class IPadWorkspaceFoundationState: ObservableObject {
     @Published private(set) var interaction = LeafspanWorkspaceInteractionState()
     @Published private(set) var sessions: [String: LeafspanDocumentSessionState] = [:]
-    private(set) var isCompanionBoundToPrimaryStudyNote = false
+    @Published private(set) var isCompanionBoundToPrimaryStudyNote = false
 
     private var workspaceRoot: URL?
     private var workspaceNamespace: String?
