@@ -36,6 +36,7 @@ struct IPadPDFOutlineSheet: View {
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
+                        .accessibilityIdentifier("leafspan.pdf.outline.item.\(item.id)")
                     }
                 }
                 .padding(12)
@@ -156,6 +157,7 @@ struct IPadPDFSearchSheet: View {
                             .background(theme.surface.opacity(0.6), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                         }
                         .buttonStyle(.plain)
+                        .accessibilityIdentifier("leafspan.pdf.search.hit.\(hit.id)")
                     }
                 }
                 .padding(12)
@@ -400,6 +402,58 @@ struct IPadPDFModalsModifier: ViewModifier {
             } message: {
                 Text(studyNoteError ?? "")
             }
+    }
+}
+
+struct IPadPDFModalCoordinationModifier: ViewModifier {
+    let url: URL
+    @ObservedObject var foundation: IPadWorkspaceFoundationState
+    @Binding var showsPDFSearch: Bool
+    @Binding var showsPDFHighlights: Bool
+    @Binding var showsPDFDictation: Bool
+    let onActivatePDFPane: () -> Void
+    let onCancelHighlightsFollowUp: () -> Void
+
+    func body(content: Content) -> some View {
+        content
+            .onChange(of: showsPDFSearch) { _, isPresented in
+                if isPresented {
+                    onActivatePDFPane()
+                    clearCompetingModals(for: .search)
+                }
+            }
+            .onChange(of: showsPDFDictation) { _, isPresented in
+                if isPresented {
+                    onActivatePDFPane()
+                    clearCompetingModals(for: .dictation)
+                }
+            }
+            .onChange(of: showsPDFHighlights) { _, isPresented in
+                if isPresented {
+                    onActivatePDFPane()
+                    onCancelHighlightsFollowUp()
+                    clearCompetingModals(for: .highlights)
+                }
+            }
+            .onChange(of: foundation.interaction.inspector) { _, _ in
+                if foundation.isInspectorPresented(.outline, forDocumentURL: url) {
+                    clearCompetingModals(for: .outline)
+                }
+            }
+    }
+
+    private func clearCompetingModals(for active: IPadPDFModalKind) {
+        var outline = foundation.isInspectorPresented(.outline, forDocumentURL: url)
+        IPadPDFModalCoordinationPolicy.clearCompetingModals(
+            for: active,
+            isOutlinePresented: &outline,
+            showsHighlights: &showsPDFHighlights,
+            showsSearch: &showsPDFSearch,
+            showsDictation: &showsPDFDictation
+        )
+        if !outline && foundation.isInspectorPresented(.outline, forDocumentURL: url) {
+            foundation.closeInspector()
+        }
     }
 }
 

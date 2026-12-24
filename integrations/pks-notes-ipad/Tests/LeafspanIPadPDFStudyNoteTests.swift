@@ -249,4 +249,52 @@ final class LeafspanIPadPDFStudyNoteTests: XCTestCase {
             )
         )
     }
+
+    func testPDFModalCoordinationClearsCompetingModalsAndResetsOnSwitch() {
+        var isOutlinePresented = false
+        var showsHighlights = true
+        var showsSearch = true
+        var showsDictation = true
+
+        IPadPDFModalCoordinationPolicy.clearCompetingModals(
+            for: .outline,
+            isOutlinePresented: &isOutlinePresented,
+            showsHighlights: &showsHighlights,
+            showsSearch: &showsSearch,
+            showsDictation: &showsDictation
+        )
+        XCTAssertFalse(showsHighlights)
+        XCTAssertFalse(showsSearch)
+        XCTAssertFalse(showsDictation)
+
+        isOutlinePresented = true
+        showsSearch = true
+        IPadPDFModalCoordinationPolicy.clearCompetingModals(
+            for: .highlights,
+            isOutlinePresented: &isOutlinePresented,
+            showsHighlights: &showsHighlights,
+            showsSearch: &showsSearch,
+            showsDictation: &showsDictation
+        )
+        XCTAssertFalse(isOutlinePresented)
+        XCTAssertFalse(showsSearch)
+        XCTAssertFalse(showsDictation)
+
+        showsHighlights = true
+        showsSearch = true
+        showsDictation = true
+        IPadPDFModalCoordinationPolicy.resetAll(
+            showsHighlights: &showsHighlights,
+            showsSearch: &showsSearch,
+            showsDictation: &showsDictation
+        )
+        XCTAssertFalse(showsHighlights)
+        XCTAssertFalse(showsSearch)
+        XCTAssertFalse(showsDictation)
+    }
+
+    func testPDFSearchPresentationPolicyUsesSheetOnCompactAndPopoverOnRegular() {
+        XCTAssertEqual(IPadPDFSearchPresentationPolicy.presentationKind(isCompact: true), .sheet)
+        XCTAssertEqual(IPadPDFSearchPresentationPolicy.presentationKind(isCompact: false), .popover)
+    }
 }

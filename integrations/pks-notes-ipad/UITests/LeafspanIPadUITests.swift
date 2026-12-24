@@ -1740,4 +1740,89 @@ final class LeafspanIPadUITests: XCTestCase {
         backButton.tap()
         XCTAssertTrue(libraryItem(app, filename: "Sample Paper.pdf").waitForExistence(timeout: 8))
     }
+
+    @MainActor
+    func testPDFCompactOutlineSheetAndNavigationJourney() throws {
+        let pdfURL = vaultURL.appendingPathComponent("Sample Paper.pdf")
+        let objects = [
+            "1 0 obj\n<< /Type /Catalog /Pages 2 0 R /Outlines 5 0 R >>\nendobj\n",
+            "2 0 obj\n<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>\nendobj\n",
+            "3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>\nendobj\n",
+            "4 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>\nendobj\n",
+            "5 0 obj\n<< /Type /Outlines /First 6 0 R /Last 7 0 R /Count 2 >>\nendobj\n",
+            "6 0 obj\n<< /Title (Chapter 1: Foundations) /Parent 5 0 R /Next 7 0 R /Dest [3 0 R /Fit] >>\nendobj\n",
+            "7 0 obj\n<< /Title (Chapter 2: Experiments) /Parent 5 0 R /Prev 6 0 R /Dest [4 0 R /Fit] >>\nendobj\n"
+        ]
+        var pdfString = "%PDF-1.4\n"
+        var offsets = ["0000000000 65535 f \n"]
+        for obj in objects {
+            offsets.append(String(format: "%010d 00000 n \n", pdfString.utf8.count))
+            pdfString += obj
+        }
+        let xrefOffset = pdfString.utf8.count
+        pdfString += "xref\n0 \(objects.count + 1)\n" + offsets.joined()
+        pdfString += "trailer\n<< /Size \(objects.count + 1) /Root 1 0 R >>\nstartxref\n\(xrefOffset)\n%%EOF\n"
+        try Data(pdfString.utf8).write(to: pdfURL, options: .atomic)
+        let pdfDoc = try XCTUnwrap(PDFDocument(url: pdfURL))
+        XCTAssertEqual(pdfDoc.outlineRoot?.numberOfChildren, 2)
+
+        let app = launchApp()
+        let pdfCard = libraryItem(app, filename: "Sample Paper.pdf")
+        XCTAssertTrue(pdfCard.waitForExistence(timeout: 10))
+        pdfCard.tap()
+
+        let pdfSearch = app.buttons["leafspan.pdf.search"]
+        if !pdfSearch.waitForExistence(timeout: 2) {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45)).tap()
+        }
+        XCTAssertTrue(pdfSearch.waitForExistence(timeout: 8))
+
+        let moreMenu = app.buttons["leafspan.pdf.more"]
+        guard moreMenu.waitForExistence(timeout: 2) else {
+            throw XCTSkip("Compact PDF More menu only appears in compact size class")
+        }
+        moreMenu.tap()
+        let outlineMenuItem = app.buttons.matching(
+            NSPredicate(format: "label CONTAINS[cd] %@ OR label CONTAINS[cd] %@", "Outline", "大纲")
+        ).firstMatch
+        XCTAssertTrue(outlineMenuItem.waitForExistence(timeout: 5), "Outline item should appear in compact More menu when PDF has an outline")
+        outlineMenuItem.tap()
+
+        let outlineDone = app.buttons["leafspan.pdf.outline.done"]
+        XCTAssertTrue(outlineDone.waitForExistence(timeout: 6), "Compact PDF Outline sheet must present and expose a Done button")
+        let ch2Row = app.buttons["leafspan.pdf.outline.item.1-1"]
+        XCTAssertTrue(ch2Row.waitForExistence(timeout: 4), "Outline sheet should list Chapter 2 item")
+
+        if let shotDir = ProcessInfo.processInfo.environment["LEAFSPAN_UI_SHOT_DIR"], !shotDir.isEmpty {
+            let dirURL = URL(fileURLWithPath: shotDir, isDirectory: true)
+            try FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
+            try XCUIScreen.main.screenshot().pngRepresentation
+                .write(to: dirURL.appendingPathComponent("compact_pdf_outline_sheet.png"), options: .atomic)
+        }
+
+        // Dismiss via Done and verify action pill remains intact.
+        outlineDone.tap()
+        XCTAssertTrue(moreMenu.waitForExistence(timeout: 5), "Dismissing Outline via Done should keep PDF action pill available")
+
+        // Re-open Outline and tap Chapter 2 to jump to page 2.
+        moreMenu.tap()
+        XCTAssertTrue(outlineMenuItem.waitForExistence(timeout: 5))
+        outlineMenuItem.tap()
+        XCTAssertTrue(ch2Row.waitForExistence(timeout: 6))
+        ch2Row.tap()
+
+        XCTAssertFalse(outlineDone.waitForExistence(timeout: 2), "Selecting an outline item should dismiss the Outline sheet")
+        if !app.staticTexts["2 / 2"].waitForExistence(timeout: 2) {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45)).tap()
+        }
+        XCTAssertTrue(app.staticTexts["2 / 2"].waitForExistence(timeout: 5), "Selecting Chapter 2 outline item should navigate PDF to page 2")
+
+        let backButton = app.buttons["leafspan.host.backToLibrary"]
+        if !backButton.waitForExistence(timeout: 2) {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45)).tap()
+        }
+        XCTAssertTrue(backButton.waitForExistence(timeout: 6))
+        backButton.tap()
+        XCTAssertTrue(libraryItem(app, filename: "Sample Paper.pdf").waitForExistence(timeout: 8))
+    }
 }

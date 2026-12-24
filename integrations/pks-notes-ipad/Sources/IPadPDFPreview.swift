@@ -142,16 +142,14 @@ struct PDFFilePreview: View {
                 annotations.flushPendingSave(document, to: previousURL)
                 document = nil
                 loadedDocumentURL = nil
-                showsPDFHighlights = false
-                showsPDFDictation = false
+                IPadPDFModalCoordinationPolicy.resetAll(showsHighlights: &showsPDFHighlights, showsSearch: &showsPDFSearch, showsDictation: &showsPDFDictation)
                 currentPage = max(1, initialPage ?? 1)
             }
             let hadCachedDocument = (document != nil && loadedDocumentURL?.standardizedFileURL.path == targetURL.path)
             if !hadCachedDocument {
                 document = nil
                 loadedDocumentURL = nil
-                showsPDFHighlights = false
-                showsPDFDictation = false
+                IPadPDFModalCoordinationPolicy.resetAll(showsHighlights: &showsPDFHighlights, showsSearch: &showsPDFSearch, showsDictation: &showsPDFDictation)
                 currentPage = max(1, initialPage ?? 1)
             }
             loadFailed = false
@@ -214,18 +212,17 @@ struct PDFFilePreview: View {
         .onChange(of: isCompactHUDVisible) { _, visible in
             onCompactHUDVisibilityChange?(visible)
         }
-        .onChange(of: showsPDFSearch) { _, isPresented in
-            if isPresented { activatePDFPane() }
-        }
-        .onChange(of: showsPDFDictation) { _, isPresented in
-            if isPresented { activatePDFPane() }
-        }
-        .onChange(of: showsPDFHighlights) { _, isPresented in
-            if isPresented {
-                activatePDFPane()
-                highlightsFollowUp.cancelPending()
-            }
-        }
+        .modifier(
+            IPadPDFModalCoordinationModifier(
+                url: url,
+                foundation: foundation,
+                showsPDFSearch: $showsPDFSearch,
+                showsPDFHighlights: $showsPDFHighlights,
+                showsPDFDictation: $showsPDFDictation,
+                onActivatePDFPane: activatePDFPane,
+                onCancelHighlightsFollowUp: { highlightsFollowUp.cancelPending() }
+            )
+        )
         .onDisappear {
             searchSession.cancel()
             annotations.cancelTasks()

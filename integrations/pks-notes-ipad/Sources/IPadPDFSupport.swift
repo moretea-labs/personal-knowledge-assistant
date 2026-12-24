@@ -988,3 +988,35 @@ enum IPadPDFActionPillVisibilityPolicy {
             || isDictationPresented
     }
 }
+
+enum IPadPDFModalKind: Equatable {
+    case outline
+    case highlights
+    case search
+    case dictation
+}
+
+enum IPadPDFModalCoordinationPolicy {
+    static func clearCompetingModals(
+        for active: IPadPDFModalKind,
+        isOutlinePresented: inout Bool,
+        showsHighlights: inout Bool,
+        showsSearch: inout Bool,
+        showsDictation: inout Bool
+    ) {
+        if active != .outline && isOutlinePresented { isOutlinePresented = false }
+        if active != .highlights && showsHighlights { showsHighlights = false }
+        if active != .search && showsSearch { showsSearch = false }
+        if active != .dictation && showsDictation { showsDictation = false }
+    }
+
+    static func resetAll(
+        showsHighlights: inout Bool,
+        showsSearch: inout Bool,
+        showsDictation: inout Bool
+    ) {
+        showsHighlights = false
+        showsSearch = false
+        showsDictation = false
+    }
+}

@@ -2,6 +2,17 @@ import PDFKit
 import SwiftUI
 import UIKit
 
+enum IPadPDFSearchPresentationKind: Equatable {
+    case sheet
+    case popover
+}
+
+enum IPadPDFSearchPresentationPolicy {
+    static func presentationKind(isCompact: Bool) -> IPadPDFSearchPresentationKind {
+        isCompact ? .sheet : .popover
+    }
+}
+
 struct IPadPDFActionPill<SearchPopover: View, OutlinePopover: View, HighlightsPopover: View>: View {
     let currentPage: Int
     let pageCount: Int
@@ -76,11 +87,17 @@ struct IPadPDFActionPill<SearchPopover: View, OutlinePopover: View, HighlightsPo
                 }
                 .padding(.horizontal, 8)
                 .padding(.vertical, 4)
-                .sheet(isPresented: isOutlinePresented) {
-                    outlinePopover()
+                .background {
+                    Color.clear
+                        .sheet(isPresented: isOutlinePresented) {
+                            outlinePopover()
+                        }
                 }
-                .sheet(isPresented: $showsPDFHighlights, onDismiss: onHighlightsDismiss) {
-                    highlightsPopover()
+                .background {
+                    Color.clear
+                        .sheet(isPresented: $showsPDFHighlights, onDismiss: onHighlightsDismiss) {
+                            highlightsPopover()
+                        }
                 }
                 .background {
                     Color.clear
@@ -90,6 +107,12 @@ struct IPadPDFActionPill<SearchPopover: View, OutlinePopover: View, HighlightsPo
                                 pageNumber: currentPage,
                                 onInsertSummary: onDictateSummary
                             )
+                        }
+                }
+                .background {
+                    Color.clear
+                        .sheet(isPresented: $showsPDFSearch) {
+                            searchPopover()
                         }
                 }
             } else {
@@ -141,12 +164,31 @@ struct IPadPDFActionPill<SearchPopover: View, OutlinePopover: View, HighlightsPo
             }
             if hasOutlineItems {
                 Button {
+                    var outline = isOutlinePresented.wrappedValue
+                    IPadPDFModalCoordinationPolicy.clearCompetingModals(
+                        for: .outline,
+                        isOutlinePresented: &outline,
+                        showsHighlights: &showsPDFHighlights,
+                        showsSearch: &showsPDFSearch,
+                        showsDictation: &showsPDFDictation
+                    )
                     onToggleOutline()
                 } label: {
                     Label(String(localized: "Outline"), systemImage: "list.bullet.indent")
                 }
             }
             Button {
+                var outline = isOutlinePresented.wrappedValue
+                IPadPDFModalCoordinationPolicy.clearCompetingModals(
+                    for: .highlights,
+                    isOutlinePresented: &outline,
+                    showsHighlights: &showsPDFHighlights,
+                    showsSearch: &showsPDFSearch,
+                    showsDictation: &showsPDFDictation
+                )
+                if outline != isOutlinePresented.wrappedValue {
+                    isOutlinePresented.wrappedValue = outline
+                }
                 onShowHighlights()
             } label: {
                 Label(String(localized: "Highlights"), systemImage: "list.bullet.rectangle")
@@ -300,6 +342,19 @@ struct IPadPDFActionPill<SearchPopover: View, OutlinePopover: View, HighlightsPo
     private var searchButton: some View {
         Button {
             onPrimaryInteraction?()
+            if !showsPDFSearch {
+                var outline = isOutlinePresented.wrappedValue
+                IPadPDFModalCoordinationPolicy.clearCompetingModals(
+                    for: .search,
+                    isOutlinePresented: &outline,
+                    showsHighlights: &showsPDFHighlights,
+                    showsSearch: &showsPDFSearch,
+                    showsDictation: &showsPDFDictation
+                )
+                if outline != isOutlinePresented.wrappedValue {
+                    isOutlinePresented.wrappedValue = outline
+                }
+            }
             showsPDFSearch.toggle()
         } label: {
             Image(systemName: "magnifyingglass")
@@ -311,7 +366,15 @@ struct IPadPDFActionPill<SearchPopover: View, OutlinePopover: View, HighlightsPo
         .conditionalKeyboardShortcut(isPDFPaneActive, "f", modifiers: .command)
         .accessibilityLabel(String(localized: "Search PDF"))
         .accessibilityIdentifier("leafspan.pdf.search")
-        .popover(isPresented: $showsPDFSearch) {
+        .popover(
+            isPresented: Binding(
+                get: {
+                    IPadPDFSearchPresentationPolicy.presentationKind(isCompact: isCompact) == .popover
+                        && showsPDFSearch
+                },
+                set: { showsPDFSearch = $0 }
+            )
+        ) {
             searchPopover()
         }
     }
