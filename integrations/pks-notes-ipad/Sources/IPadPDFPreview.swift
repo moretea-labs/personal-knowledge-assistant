@@ -336,7 +336,7 @@ struct PDFFilePreview: View {
                         onCopyExcerpt: { platform.copyText($0) }
                     )
 
-                    if horizontalSizeClass != .compact || isCompactHUDVisible || isPDFInkMode || isRegionExcerptMode || annotations.selectedAnnotation != nil || showsPDFSearch || showsPDFHighlights {
+                    if IPadPDFActionPillVisibilityPolicy.shouldShow(isCompact: horizontalSizeClass == .compact, isCompactHUDVisible: isCompactHUDVisible, isPDFInkMode: isPDFInkMode, isRegionExcerptMode: isRegionExcerptMode, hasSelectedAnnotation: annotations.selectedAnnotation != nil, isSearchPresented: showsPDFSearch, isHighlightsPresented: showsPDFHighlights, isOutlinePresented: foundation.isInspectorPresented(.outline, forDocumentURL: url)) {
                         IPadPDFActionPill(
                         currentPage: currentPage,
                         pageCount: document.pageCount,

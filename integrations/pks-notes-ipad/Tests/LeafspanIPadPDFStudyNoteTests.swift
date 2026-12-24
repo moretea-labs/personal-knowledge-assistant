@@ -174,4 +174,59 @@ final class LeafspanIPadPDFStudyNoteTests: XCTestCase {
         try await Task.sleep(for: .milliseconds(320))
         XCTAssertEqual(presentedCount, 0, "Cancelled regular follow-up must not present stale note editor")
     }
+
+    func testActionPillRemainsVisibleInCompactModeWhileOutlineIsPresented() {
+        XCTAssertTrue(
+            IPadPDFActionPillVisibilityPolicy.shouldShow(
+                isCompact: true,
+                isCompactHUDVisible: false,
+                isPDFInkMode: false,
+                isRegionExcerptMode: false,
+                hasSelectedAnnotation: false,
+                isSearchPresented: false,
+                isHighlightsPresented: false,
+                isOutlinePresented: true
+            ),
+            "Compact PDF action pill must stay mounted while the Outline sheet is presented so page changes do not tear down the sheet"
+        )
+    }
+
+    func testActionPillFollowsCompactHUDVisibilityWhenNoModalOrModeIsActive() {
+        XCTAssertFalse(
+            IPadPDFActionPillVisibilityPolicy.shouldShow(
+                isCompact: true,
+                isCompactHUDVisible: false,
+                isPDFInkMode: false,
+                isRegionExcerptMode: false,
+                hasSelectedAnnotation: false,
+                isSearchPresented: false,
+                isHighlightsPresented: false,
+                isOutlinePresented: false
+            )
+        )
+        XCTAssertTrue(
+            IPadPDFActionPillVisibilityPolicy.shouldShow(
+                isCompact: true,
+                isCompactHUDVisible: true,
+                isPDFInkMode: false,
+                isRegionExcerptMode: false,
+                hasSelectedAnnotation: false,
+                isSearchPresented: false,
+                isHighlightsPresented: false,
+                isOutlinePresented: false
+            )
+        )
+        XCTAssertTrue(
+            IPadPDFActionPillVisibilityPolicy.shouldShow(
+                isCompact: false,
+                isCompactHUDVisible: false,
+                isPDFInkMode: false,
+                isRegionExcerptMode: false,
+                hasSelectedAnnotation: false,
+                isSearchPresented: false,
+                isHighlightsPresented: false,
+                isOutlinePresented: false
+            )
+        )
+    }
 }

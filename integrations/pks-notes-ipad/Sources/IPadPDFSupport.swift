@@ -964,3 +964,25 @@ final class IPadPDFHighlightsFollowUpController: ObservableObject {
         presenter?(pending.draft, pending.text)
     }
 }
+
+enum IPadPDFActionPillVisibilityPolicy {
+    static func shouldShow(
+        isCompact: Bool,
+        isCompactHUDVisible: Bool,
+        isPDFInkMode: Bool,
+        isRegionExcerptMode: Bool,
+        hasSelectedAnnotation: Bool,
+        isSearchPresented: Bool,
+        isHighlightsPresented: Bool,
+        isOutlinePresented: Bool
+    ) -> Bool {
+        guard isCompact else { return true }
+        return isCompactHUDVisible
+            || isPDFInkMode
+            || isRegionExcerptMode
+            || hasSelectedAnnotation
+            || isSearchPresented
+            || isHighlightsPresented
+            || isOutlinePresented
+    }
+}
