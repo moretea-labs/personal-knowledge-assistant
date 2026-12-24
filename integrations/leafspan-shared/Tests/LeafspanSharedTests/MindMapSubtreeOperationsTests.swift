@@ -216,5 +216,91 @@ final class MindMapSubtreeOperationsTests: XCTestCase {
             in: crlfSource, nodeID: 2, relativeTo: 1, placement: .before
         )
         XCTAssertEqual(movedCRLF?.source, "\u{FEFF}# Root\r\n## B\r\n## A")
+
+        // Self-move rejected
+        XCTAssertNil(LeafspanMindMapSubtreeOperations.moveHeadingSubtreeWithOutcome(
+            in: source, nodeID: 1, relativeTo: 1, placement: .after
+        ))
+    }
+
+    func testOutOfBoundsEditContextAndHelperGuardsDoNotTrap() {
+        let validNode = LeafspanMindMapNode(id: 0, depth: 0, title: "Root")
+        let oobNode = LeafspanMindMapNode(id: 5, depth: 1, title: "Ghost")
+
+        // Position out of bounds
+        let badPosCtx = LeafspanMindMapLineSupport.EditContext(
+            parsed: [validNode],
+            position: 3,
+            node: validNode,
+            lines: ["# Root"]
+        )
+        XCTAssertFalse(LeafspanMindMapSubtreeOperations.canShiftNodeSubtree(badPosCtx, deeper: true))
+        XCTAssertFalse(LeafspanMindMapSubtreeOperations.canDeleteLeaf(badPosCtx))
+
+        // node.id out of bounds for lines
+        let badLineCtx = LeafspanMindMapLineSupport.EditContext(
+            parsed: [validNode, oobNode],
+            position: 1,
+            node: oobNode,
+            lines: ["# Root"]
+        )
+        XCTAssertFalse(LeafspanMindMapSubtreeOperations.canShiftNodeSubtree(badLineCtx, deeper: true))
+        XCTAssertFalse(LeafspanMindMapSubtreeOperations.canShiftNodeSubtree(badLineCtx, deeper: false))
+        XCTAssertFalse(LeafspanMindMapSubtreeOperations.canDeleteLeaf(badLineCtx))
+        XCTAssertNil(LeafspanMindMapSubtreeOperations.adjacentSiblingID(in: badLineCtx, direction: .up))
+
+        // Valid node with an out-of-bounds sibling in parsed does not trap during sibling filtering
+        let mixedCtx = LeafspanMindMapLineSupport.EditContext(
+            parsed: [validNode, oobNode],
+            position: 0,
+            node: validNode,
+            lines: ["# Root"]
+        )
+        XCTAssertNil(LeafspanMindMapSubtreeOperations.adjacentSiblingID(in: mixedCtx, direction: .down))
+
+        // Heading subtree shift with out-of-bounds descendant id returns false cleanly
+        let badHeadingCtx = LeafspanMindMapLineSupport.EditContext(
+            parsed: [validNode, oobNode],
+            position: 0,
+            node: validNode,
+            lines: ["# Root", "## Other"]
+        )
+        XCTAssertFalse(LeafspanMindMapSubtreeOperations.canShiftNodeSubtree(badHeadingCtx, deeper: false))
+
+        // resolveListMoveInsertion guards out-of-bounds targetID / targetPosition
+        XCTAssertNil(LeafspanMindMapSubtreeOperations.resolveListMoveInsertion(
+            lines: ["- A"],
+            parsed: [LeafspanMindMapNode(id: 0, depth: 0, title: "A")],
+            targetPosition: 0,
+            targetID: 9,
+            placement: .after,
+            count: 1
+        ))
+        XCTAssertNil(LeafspanMindMapSubtreeOperations.resolveListMoveInsertion(
+            lines: ["- A"],
+            parsed: [LeafspanMindMapNode(id: 0, depth: 0, title: "A")],
+            targetPosition: 4,
+            targetID: 0,
+            placement: .after,
+            count: 1
+        ))
+
+        // prepareMovedListLines rejects empty and out-of-bounds ranges
+        XCTAssertNil(LeafspanMindMapSubtreeOperations.prepareMovedListLines(
+            ["- A"],
+            range: 0..<0,
+            delta: 0,
+            sourceMarker: .bullet("-"),
+            targetMarker: nil,
+            placement: .after
+        ))
+        XCTAssertNil(LeafspanMindMapSubtreeOperations.prepareMovedListLines(
+            ["- A"],
+            range: 0..<5,
+            delta: 0,
+            sourceMarker: .bullet("-"),
+            targetMarker: nil,
+            placement: .after
+        ))
     }
 }
