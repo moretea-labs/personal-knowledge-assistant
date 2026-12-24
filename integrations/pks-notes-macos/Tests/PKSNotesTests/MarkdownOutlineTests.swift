@@ -315,4 +315,32 @@ final class MarkdownOutlineTests: XCTestCase {
         XCTAssertNotEqual(headings[1].sectionID, headings[2].sectionID)
         XCTAssertNotEqual(headings[1].utf16Offset, headings[2].utf16Offset)
     }
+
+    func testLineRangeHandlesCRLFAndStandaloneCRWithoutTrailingCR() throws {
+        let crlf = "# Title 😀\r\nSecond\r\n"
+        let nsCRLF = crlf as NSString
+        XCTAssertEqual(
+            nsCRLF.substring(with: try XCTUnwrap(MarkdownOutline.lineRange(in: crlf, lineIndex: 0))),
+            "# Title 😀"
+        )
+        XCTAssertEqual(
+            nsCRLF.substring(with: try XCTUnwrap(MarkdownOutline.lineRange(in: crlf, lineIndex: 1))),
+            "Second"
+        )
+        XCTAssertEqual(MarkdownOutline.lineRange(in: crlf, lineIndex: 2), NSRange(location: nsCRLF.length, length: 0))
+        XCTAssertNil(MarkdownOutline.lineRange(in: crlf, lineIndex: 3))
+        XCTAssertNil(MarkdownOutline.lineRange(in: crlf, lineIndex: -1))
+
+        let crOnly = "First\rSecond"
+        let nsCR = crOnly as NSString
+        XCTAssertEqual(
+            nsCR.substring(with: try XCTUnwrap(MarkdownOutline.lineRange(in: crOnly, lineIndex: 0))),
+            "First"
+        )
+        XCTAssertEqual(
+            nsCR.substring(with: try XCTUnwrap(MarkdownOutline.lineRange(in: crOnly, lineIndex: 1))),
+            "Second"
+        )
+        XCTAssertNil(MarkdownOutline.lineRange(in: crOnly, lineIndex: 2))
+    }
 }
