@@ -104,7 +104,7 @@ public enum LeafspanMindMapEditing {
         let insertion: Int
         if let marker = LeafspanMindMapLineSupport.listMarker(in: line) {
             let indent = LeafspanMindMapLineSupport.leadingIndentColumns(in: line)
-            insertedLine = String(repeating: " ", count: indent) + marker.newItemPrefix + title
+            insertedLine = String(repeating: " ", count: max(0, indent)) + marker.newItemPrefix + title
             // Stay inside the list: a paragraph or code block that follows the item
             // after a blank line closes the list, so a sibling written after it would
             // attach to the section instead of the item's parent.
@@ -206,7 +206,7 @@ public enum LeafspanMindMapEditing {
             let childIndent = isList
                 ? (LeafspanMindMapLineSupport.listContinuationIndent(in: parentLine) ?? (indent + 2))
                 : 0
-            childLeading = String(repeating: " ", count: childIndent)
+            childLeading = String(repeating: " ", count: max(0, childIndent))
         }
         let childPrefix = parentMarker?.newItemPrefix ?? "- "
         let insertedLine = childLeading + childPrefix + title
@@ -268,7 +268,7 @@ public enum LeafspanMindMapEditing {
             return nil
         }
 
-        let updatedLine = bom + String(repeating: " ", count: leadingIndent)
+        let updatedLine = bom + String(repeating: " ", count: max(0, leadingIndent))
             + prefix + title + lineEnding
         return LeafspanMindMapLineSupport.replacingLine(
             updatedLine,
@@ -320,9 +320,10 @@ public enum LeafspanMindMapEditing {
         let hasDescendants = nextNode.map {
             $0.depth > context.node.depth
         } ?? false
-        let attachedContentEnd = nextNode?.id ?? count
+        let attachedContentStart = nodeID < context.lines.count ? nodeID + 1 : context.lines.count
+        let attachedContentEnd = min(max(nextNode?.id ?? count, attachedContentStart), context.lines.count)
         let hasAttachedContent = context.lines[
-            (nodeID + 1)..<attachedContentEnd
+            attachedContentStart..<attachedContentEnd
         ].contains {
             !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         }
@@ -336,8 +337,9 @@ public enum LeafspanMindMapEditing {
         guard !remainingNodes.isEmpty else { return nil }
 
         var lines = context.lines
+        let clampedEnd = min(max(endLine, nodeID), lines.count)
         let hadBOM = LeafspanMindMapLineSupport.detachLeadingBOM(from: &lines)
-        LeafspanMindMapLineSupport.removeLines(nodeID..<endLine, from: &lines)
+        LeafspanMindMapLineSupport.removeLines(nodeID..<clampedEnd, from: &lines)
         LeafspanMindMapLineSupport.restoreLeadingBOM(hadBOM, to: &lines)
         return lines.joined(separator: "\n")
     }
@@ -353,7 +355,8 @@ public enum LeafspanMindMapEditing {
         }
 
         var lines = context.lines
-        let endLine = LeafspanMindMapLineSupport.shiftSubtreeEndLine(context)
+        guard lines.indices.contains(nodeID) else { return nil }
+        let endLine = min(max(LeafspanMindMapLineSupport.shiftSubtreeEndLine(context), nodeID), lines.count)
 
         if LeafspanMindMapLineSupport.isListLine(lines[nodeID]) {
             let currentIndent = LeafspanMindMapLineSupport.leadingIndentColumns(in: lines[nodeID])
@@ -366,6 +369,7 @@ public enum LeafspanMindMapEditing {
                         where: { $0.depth <= context.node.depth }
                       ),
                       parent.depth == context.node.depth,
+                      lines.indices.contains(parent.id),
                       LeafspanMindMapLineSupport.isListLine(lines[parent.id]) else {
                     return nil
                 }
@@ -382,6 +386,7 @@ public enum LeafspanMindMapEditing {
                 ].reversed().first(
                     where: { $0.depth < context.node.depth }
                 ),
+                lines.indices.contains(parent.id),
                 LeafspanMindMapLineSupport.isListLine(lines[parent.id]) else {
                     return nil
                 }
@@ -407,7 +412,7 @@ public enum LeafspanMindMapEditing {
 
         let delta = deeper ? 1 : -1
         for candidate in context.parsed
-        where candidate.id >= nodeID && candidate.id < endLine {
+        where candidate.id >= nodeID && candidate.id < endLine && lines.indices.contains(candidate.id) {
             guard let level = LeafspanMindMapLineSupport.headingLevel(in: lines[candidate.id]),
                   let updated = LeafspanMindMapLineSupport.replacingHeadingLevel(
                     in: lines[candidate.id],

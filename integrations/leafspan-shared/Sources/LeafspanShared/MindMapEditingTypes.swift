@@ -79,6 +79,8 @@ public enum LeafspanMindMapDropPlacementResolver {
         targetHeight: Double
     ) -> LeafspanMindMapDropPlacement {
         guard sourceIsList == targetIsList,
+              locationY.isFinite,
+              targetHeight.isFinite,
               targetHeight > 0 else {
             return .child
         }

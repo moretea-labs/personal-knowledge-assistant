@@ -186,4 +186,30 @@ final class MindMapEditingTypesTests: XCTestCase {
         XCTAssertFalse(availability.canDemote)
         XCTAssertTrue(availability.canDeleteLeaf)
     }
+
+    func testDropPlacementNonFiniteInputsReturnChild() {
+        let nonFiniteValues: [Double] = [.nan, .infinity, -.infinity]
+        for locationY in nonFiniteValues {
+            XCTAssertEqual(
+                LeafspanMindMapDropPlacementResolver.placement(
+                    sourceIsList: true,
+                    targetIsList: true,
+                    locationY: locationY,
+                    targetHeight: 100
+                ),
+                .child
+            )
+        }
+        for targetHeight in nonFiniteValues {
+            XCTAssertEqual(
+                LeafspanMindMapDropPlacementResolver.placement(
+                    sourceIsList: false,
+                    targetIsList: false,
+                    locationY: 1,
+                    targetHeight: targetHeight
+                ),
+                .child
+            )
+        }
+    }
 }

@@ -155,4 +155,28 @@ final class MindMapEditingCacheTests: XCTestCase {
 
         XCTAssertNil(result)
     }
+
+    func testEditingGuardsRejectOutOfBoundsAndIntMaxNodeIDsWithoutTrapping() {
+        let source = "# Root\n- Parent\n  - Child\n"
+        let badIDs = [-1, Int.min, 99, Int.max]
+        for id in badIDs {
+            XCTAssertNil(LeafspanMindMapEditing.addSiblingWithOutcome(in: source, nodeID: id))
+            XCTAssertNil(LeafspanMindMapEditing.addChildWithOutcome(in: source, parentID: id))
+            XCTAssertNil(LeafspanMindMapEditing.rename(in: source, nodeID: id, to: "Renamed"))
+            XCTAssertNil(LeafspanMindMapEditing.deleteLeaf(in: source, nodeID: id))
+            XCTAssertNil(LeafspanMindMapEditing.deleteNodeSubtree(in: source, nodeID: id))
+            XCTAssertNil(LeafspanMindMapEditing.shiftNodeSubtree(in: source, nodeID: id, deeper: true))
+            XCTAssertNil(LeafspanMindMapEditing.shiftNodeSubtree(in: source, nodeID: id, deeper: false))
+            XCTAssertNil(LeafspanMindMapEditing.moveNodeSubtreeWithOutcome(in: source, nodeID: id, asChildOf: 0))
+            XCTAssertNil(LeafspanMindMapEditing.moveNodeSubtreeWithOutcome(in: source, nodeID: 0, asChildOf: id))
+            XCTAssertFalse(LeafspanMindMapEditing.isListNode(in: source, nodeID: id))
+            XCTAssertNil(LeafspanMindMapEditing.listContinuationIndent(in: source, nodeID: id))
+            let availability = LeafspanMindMapEditing.actionAvailability(in: source, nodeID: id)
+            XCTAssertFalse(availability.canMoveUp)
+            XCTAssertFalse(availability.canMoveDown)
+            XCTAssertFalse(availability.canPromote)
+            XCTAssertFalse(availability.canDemote)
+            XCTAssertFalse(availability.canDeleteLeaf)
+        }
+    }
 }
