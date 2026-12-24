@@ -257,4 +257,146 @@ final class TagIndexBoundaryTests: XCTestCase {
         XCTAssertEqual(Set(index.documentsByPath.keys), [keepURL.standardizedFileURL.path])
         XCTAssertEqual(index.tags.map(\.id), ["keep"])
     }
+
+    func testMultiLevelHierarchyDirectZeroCountsDisplayNamePrecedenceAndFrontmatterKeys() {
+        let index = LeafspanTagIndex.build(fromContentsByPath: [
+            "/ws/a.md": """
+            ---
+            topic: Systems
+            status: draft
+            ---
+            #Alpha/Beta/Gamma
+            """,
+            "/ws/b.md": """
+            ---
+            owner: Greyson
+            status: done
+            ---
+            #alpha/beta/delta
+            """
+        ])
+
+        let byID = Dictionary(uniqueKeysWithValues: index.tags.map { ($0.id, $0) })
+        XCTAssertEqual(byID["alpha"]?.directCount, 0)
+        XCTAssertEqual(byID["alpha"]?.documentCount, 2)
+        XCTAssertEqual(byID["alpha"]?.name, "Alpha")
+
+        XCTAssertEqual(byID["alpha/beta"]?.directCount, 0)
+        XCTAssertEqual(byID["alpha/beta"]?.documentCount, 2)
+        XCTAssertEqual(byID["alpha/beta"]?.name, "Alpha/Beta")
+
+        XCTAssertEqual(byID["alpha/beta/gamma"]?.directCount, 1)
+        XCTAssertEqual(byID["alpha/beta/delta"]?.directCount, 1)
+        XCTAssertEqual(index.frontmatterKeys, ["owner", "status", "topic"])
+    }
+
+    func testMatchingTagDoesNotMatchSiblingPrefix() {
+        let index = LeafspanTagIndex.build(fromContentsByPath: [
+            "/ws/parent.md": "#study",
+            "/ws/child.md": "#study/math",
+            "/ws/sibling-word.md": "#studying",
+            "/ws/sibling-num.md": "#study2"
+        ])
+
+        XCTAssertEqual(
+            index.paths(matchingTag: "study", includeChildren: true),
+            ["/ws/parent.md", "/ws/child.md"]
+        )
+        XCTAssertEqual(
+            index.paths(matchingTag: "study", includeChildren: false),
+            ["/ws/parent.md"]
+        )
+    }
+
+    func testBuildFromRootSupportsMarkdownExtensionSkipsHiddenAndHonorsIgnoreRules() throws {
+        let root = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        try writeUTF8("ignored-dir/\nignored.md\n", to: root.appendingPathComponent(".leafspanignore"))
+        let mdURL = root.appendingPathComponent("note.md")
+        let markdownURL = root.appendingPathComponent("long.markdown")
+        try writeUTF8("#short\n", to: mdURL)
+        try writeUTF8("#long\n", to: markdownURL)
+        try writeUTF8("#plain\n", to: root.appendingPathComponent("plain.txt"))
+        try writeUTF8("#hidden\n", to: root.appendingPathComponent(".hidden.md"))
+        try writeUTF8("#hiddendir\n", to: root.appendingPathComponent(".hidden-dir/inside.md"))
+        try writeUTF8("#ignoredfile\n", to: root.appendingPathComponent("ignored.md"))
+        try writeUTF8("#ignoreddir\n", to: root.appendingPathComponent("ignored-dir/inside.md"))
+
+        let index = LeafspanTagIndex.build(root: root)
+        XCTAssertEqual(
+            Set(index.documentsByPath.keys),
+            [mdURL.standardizedFileURL.path, markdownURL.standardizedFileURL.path]
+        )
+        XCTAssertEqual(Set(index.tags.map(\.id)), ["long", "short"])
+    }
+
+    func testBuildFromRootWorksWhenRootIsSymlink() throws {
+        let realRoot = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: realRoot) }
+
+        let parent = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: parent) }
+
+        let noteURL = realRoot.appendingPathComponent("linked.md")
+        try writeUTF8("#via-symlink\n", to: noteURL)
+
+        let symlinkRoot = parent.appendingPathComponent("ws-link", isDirectory: true)
+        try FileManager.default.createSymbolicLink(at: symlinkRoot, withDestinationURL: realRoot)
+
+        let index = LeafspanTagIndex.build(root: symlinkRoot)
+        XCTAssertEqual(index.documentsByPath.count, 1)
+        XCTAssertEqual(index.tags.map(\.id), ["via-symlink"])
+        XCTAssertEqual(
+            Set(index.documentsByPath.keys),
+            [noteURL.resolvingSymlinksInPath().standardizedFileURL.path]
+        )
+    }
+
+    func testBuildFromDocumentsSkipsNonMarkdownKindsAndOutsideRootFiles() throws {
+        let root = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let outside = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: outside) }
+
+        let insideURL = root.appendingPathComponent("inside.md")
+        let pdfURL = root.appendingPathComponent("doc.pdf")
+        let outsideURL = outside.appendingPathComponent("outside.md")
+        try writeUTF8("#inside\n", to: insideURL)
+        try writeUTF8("#pdf\n", to: pdfURL)
+        try writeUTF8("#outside\n", to: outsideURL)
+
+        let docs = [
+            LeafspanDocument(url: insideURL, kind: .markdown),
+            LeafspanDocument(url: pdfURL, kind: .pdf),
+            LeafspanDocument(url: outsideURL, kind: .markdown)
+        ]
+
+        let index = LeafspanTagIndex.build(from: docs, root: root)
+        XCTAssertEqual(Set(index.documentsByPath.keys), [insideURL.standardizedFileURL.path])
+        XCTAssertEqual(index.tags.map(\.id), ["inside"])
+    }
+
+    func testSearchHitsFrontmatterWildcardWithoutTagsOmitsSeparator() throws {
+        let docURL = URL(fileURLWithPath: "/ws/Plain.md")
+        let index = LeafspanTagIndex.build(fromContentsByPath: [
+            docURL.path: """
+            ---
+            status: draft
+            ---
+            Body without tags
+            """
+        ])
+        let doc = LeafspanDocument(url: docURL, kind: .markdown)
+        let hits = index.searchHits(forQuery: "status:*", documentsByPath: [docURL.path: doc])
+        XCTAssertEqual(hits.count, 1)
+        let hit = try XCTUnwrap(hits.first)
+        XCTAssertEqual(hit.documentId, doc.id)
+        XCTAssertEqual(hit.chunkId, "meta:\(doc.id)")
+        XCTAssertEqual(hit.sourceType, "local")
+        XCTAssertEqual(hit.score, 1.2)
+        XCTAssertEqual(hit.snippet, "status: *")
+        XCTAssertEqual(hit.headingPath, "draft")
+    }
 }
