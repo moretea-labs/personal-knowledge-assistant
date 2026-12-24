@@ -343,4 +343,25 @@ final class MarkdownOutlineTests: XCTestCase {
         )
         XCTAssertNil(MarkdownOutline.lineRange(in: crOnly, lineIndex: 2))
     }
+
+    func testPreviewSectionStartLinesMatchBetweenLFAndCRLFIncludingLargeChunking() throws {
+        let lfSmall = "# Title\nIntro\n## First\nBody 1\n\n## Second\nBody 2\n"
+        let crlfSmall = lfSmall.replacingOccurrences(of: "\n", with: "\r\n")
+        let lfSmallStarts = MarkdownOutline.previewSectionStartLines(in: lfSmall)
+        let crlfSmallStarts = MarkdownOutline.previewSectionStartLines(in: crlfSmall)
+        XCTAssertEqual(crlfSmallStarts, lfSmallStarts)
+        XCTAssertEqual(lfSmallStarts, [0, 2, 5])
+
+        let paragraph = String(repeating: "Alpha beta gamma delta. ", count: 40)
+        let lfLarge = Array(repeating: paragraph, count: 20).joined(separator: "\n\n") + "\n\n"
+        let crlfLarge = lfLarge.replacingOccurrences(of: "\n", with: "\r\n")
+        let lfLargeStarts = MarkdownOutline.previewSectionStartLines(in: lfLarge)
+        let crlfLargeStarts = MarkdownOutline.previewSectionStartLines(in: crlfLarge)
+        XCTAssertGreaterThan(lfLargeStarts.count, 1)
+        XCTAssertEqual(crlfLargeStarts, lfLargeStarts)
+
+        for startLine in crlfLargeStarts {
+            XCTAssertNotNil(MarkdownOutline.lineRange(in: crlfLarge, lineIndex: startLine))
+        }
+    }
 }
