@@ -175,4 +175,53 @@ final class MarkdownPreviewSoftBreakTests: XCTestCase {
             XCTAssertLessThan(start, expectedLineCount)
         }
     }
+    func testMixedCRLFAndLFProseParityAndNonChunkableCRLFGuards() {
+        let paragraph = String(repeating: "Alpha beta gamma delta. ", count: 40)
+        var mixedParts: [String] = []
+        for idx in 0..<20 {
+            let sep = idx.isMultiple(of: 2) ? "\r\n\r\n" : "\n\n"
+            mixedParts.append(paragraph + (idx < 19 ? sep : "\r\n"))
+        }
+        let mixed = "# Mixed Title\r\n\r\n" + mixedParts.joined()
+        let lfOnly = mixed.replacingOccurrences(of: "\r\n", with: "\n")
+
+        let mixedCodeLines = MindMapOutline.blockCodeLineFlags(in: mixed)
+        let lfCodeLines = MindMapOutline.blockCodeLineFlags(in: lfOnly)
+
+        let mixedSections = MarkdownPreviewParsing.previewSections(
+            in: mixed,
+            codeLines: mixedCodeLines,
+            allowParagraphChunking: true
+        )
+        let lfSections = MarkdownPreviewParsing.previewSections(
+            in: lfOnly,
+            codeLines: lfCodeLines,
+            allowParagraphChunking: true
+        )
+        XCTAssertGreaterThan(mixedSections.count, 1)
+        XCTAssertEqual(mixedSections.count, lfSections.count)
+        XCTAssertEqual(mixedSections.map(\.markdown).joined(separator: "\n"), mixed)
+        XCTAssertEqual(
+            MarkdownOutline.previewSectionStartLines(in: mixed, codeLines: mixedCodeLines),
+            MarkdownOutline.previewSectionStartLines(in: lfOnly, codeLines: lfCodeLines)
+        )
+
+        let nonChunkableSuffixes = [
+            "> Blockquote line",
+            "- Unordered item",
+            "1. Ordered item",
+            "---",
+            "<div>html</div>",
+        ]
+        for suffix in nonChunkableSuffixes {
+            let doc = mixed + "\r\n" + suffix + "\r\n"
+            let flags = MindMapOutline.blockCodeLineFlags(in: doc)
+            let sections = MarkdownPreviewParsing.previewSections(
+                in: doc,
+                codeLines: flags,
+                allowParagraphChunking: true
+            )
+            XCTAssertEqual(sections.count, 1, "Expected single section for CRLF suffix: \(suffix)")
+        }
+    }
 }
