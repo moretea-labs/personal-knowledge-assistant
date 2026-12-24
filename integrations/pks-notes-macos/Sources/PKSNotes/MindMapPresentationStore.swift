@@ -52,7 +52,10 @@ final class MindMapPresentationStore: ObservableObject {
         collapsedNodeIDs: Set<Int>
     ) {
         let key = normalizedIdentity(identity)
-        guard !key.isEmpty else { return }
+        guard !key.isEmpty,
+              zoom.isFinite, zoom > 0,
+              viewportOffset.width.isFinite,
+              viewportOffset.height.isFinite else { return }
         snapshots[key] = Snapshot(
             revision: revision,
             zoom: zoom,
