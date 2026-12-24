@@ -23,17 +23,19 @@ public enum LeafspanSketchFont {
         }()
     }
 
+    private static func clampedFontSize(_ size: CGFloat) -> CGFloat {
+        if size.isFinite {
+            return min(512, max(6, size))
+        }
+        return size == .infinity ? 512 : 6
+    }
+
     public static func ctFont(
         for family: LeafspanCanvasFontFamily,
         size: CGFloat,
         bold: Bool = false
     ) -> CTFont {
-        let clampedSize: CGFloat
-        if size.isFinite {
-            clampedSize = min(512, max(6, size))
-        } else {
-            clampedSize = size == .infinity ? 512 : 6
-        }
+        let clampedSize = clampedFontSize(size)
         let halfPt = Int((clampedSize * 2).rounded())
         let key = "\(family.rawValue)|\(halfPt)|\(bold ? 1 : 0)" as NSString
         if let hit = Cache.shared.ctFontCache.object(forKey: key) {
@@ -68,7 +70,7 @@ public enum LeafspanSketchFont {
         case .handwritten:
             return Font(ctFont(for: .handwritten, size: size, bold: bold))
         case .sans:
-            return .system(size: size, weight: bold ? .semibold : .medium)
+            return .system(size: clampedFontSize(size), weight: bold ? .semibold : .medium)
         case .code:
             return Font(ctFont(for: .code, size: size, bold: bold))
         }
@@ -84,11 +86,17 @@ public enum LeafspanSketchFont {
         ]
         let attrStr = NSAttributedString(string: text, attributes: attr)
         let framesetter = CTFramesetterCreateWithAttributedString(attrStr as CFAttributedString)
+        let clampedMaxWidth: CGFloat
+        if maxWidth.isFinite {
+            clampedMaxWidth = min(10_000, max(20, maxWidth))
+        } else {
+            clampedMaxWidth = maxWidth == .infinity ? 10_000 : 20
+        }
         let fitSize = CTFramesetterSuggestFrameSizeWithConstraints(
             framesetter,
             CFRange(location: 0, length: attrStr.length),
             nil,
-            CGSize(width: max(20, maxWidth), height: 2000),
+            CGSize(width: clampedMaxWidth, height: 2000),
             nil
         )
         return CGSize(width: ceil(fitSize.width), height: ceil(fitSize.height))
@@ -332,6 +340,7 @@ public enum LeafspanSketchCGContextRenderer {
         originOffset: CGPoint = .zero,
         compactThumbnail: Bool = false
     ) {
+        guard scale.isFinite, scale > 0, originOffset.x.isFinite, originOffset.y.isFinite else { return }
         let nodesByID = Dictionary(nodes.map { ($0.id, $0) }, uniquingKeysWith: { _, latest in latest })
         let palette = DiagramRenderPalette()
         let transform = DiagramRenderTransform(
@@ -357,7 +366,9 @@ public enum LeafspanSketchCGContextRenderer {
         palette: DiagramRenderPalette
     ) {
         guard let from = nodesByID[conn.fromNodeID],
-              let to = nodesByID[conn.toNodeID] else { return }
+              let to = nodesByID[conn.toNodeID],
+              from.x.isFinite, from.y.isFinite, from.width.isFinite, from.height.isFinite,
+              to.x.isFinite, to.y.isFinite, to.width.isFinite, to.height.isFinite else { return }
         let c1 = transform.mapPoint(CGPoint(x: from.x, y: from.y))
         let c2 = transform.mapPoint(CGPoint(x: to.x, y: to.y))
         let s1 = CGSize(
@@ -456,6 +467,7 @@ public enum LeafspanSketchCGContextRenderer {
         transform: DiagramRenderTransform,
         palette: DiagramRenderPalette
     ) {
+        guard node.x.isFinite, node.y.isFinite, node.width.isFinite, node.height.isFinite else { return }
         let center = transform.mapPoint(CGPoint(x: node.x, y: node.y))
         let w = max(transform.compactThumbnail ? 22 : 60, CGFloat(node.width) * transform.scale)
         let h = max(transform.compactThumbnail ? 14 : 36, CGFloat(node.height) * transform.scale)

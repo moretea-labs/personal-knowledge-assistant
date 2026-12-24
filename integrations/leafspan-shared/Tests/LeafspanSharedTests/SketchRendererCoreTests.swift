@@ -459,4 +459,87 @@ final class SketchRendererCoreTests: XCTestCase {
         LeafspanSketchCGContextRenderer.drawDiagram(nodes: [defaultSticky], connectors: [], in: stickyCtx)
         XCTAssertTrue(UnsafeBufferPointer(start: stickyBuf, count: byteCount).contains { $0 != 0 })
     }
+
+    func testSketchSwiftUIFontAndMeasureTextGuardNonFiniteInputs() {
+        for family in LeafspanCanvasFontFamily.allCases {
+            for size in [CGFloat.nan, -.infinity, .infinity, 0, 10_000] {
+                _ = LeafspanSketchFont.swiftUIFont(for: family, size: size, bold: false)
+                _ = LeafspanSketchFont.swiftUIFont(for: family, size: size, bold: true)
+            }
+        }
+
+        let font = LeafspanSketchFont.ctFont(for: .sans, size: 14, bold: false)
+        let sample = "Leafspan non-finite maxWidth check"
+        let nanMeasured = LeafspanSketchFont.measureText(sample, font: font, maxWidth: .nan)
+        let negInfMeasured = LeafspanSketchFont.measureText(sample, font: font, maxWidth: -.infinity)
+        let minMeasured = LeafspanSketchFont.measureText(sample, font: font, maxWidth: 20)
+        XCTAssertEqual(nanMeasured, minMeasured)
+        XCTAssertEqual(negInfMeasured, minMeasured)
+
+        let posInfMeasured = LeafspanSketchFont.measureText(sample, font: font, maxWidth: .infinity)
+        let maxMeasured = LeafspanSketchFont.measureText(sample, font: font, maxWidth: 10_000)
+        XCTAssertEqual(posInfMeasured, maxMeasured)
+        XCTAssertTrue(posInfMeasured.width.isFinite && posInfMeasured.height.isFinite)
+    }
+
+    func testCGContextRendererSkipsNonFiniteOrNonPositiveTransformsAndNodes() throws {
+        let pageID = LeafspanInkPageID(rawValue: "page-nonfinite")
+        let validNode = LeafspanCanvasNode(id: "ok", pageID: pageID, shape: .rectangle, title: "OK", x: 110, y: 70, width: 100, height: 50)
+        let badNode = LeafspanCanvasNode(id: "bad", pageID: pageID, shape: .rectangle, title: "Bad", x: .nan, y: 70, width: 100, height: 50)
+        let infSizeNode = LeafspanCanvasNode(id: "inf", pageID: pageID, shape: .ellipse, title: "Inf", x: 110, y: 70, width: .infinity, height: 50)
+        let connToBad = LeafspanCanvasConnector(id: "c-bad", pageID: pageID, fromNodeID: "ok", toNodeID: "bad", style: .straight)
+
+        let invalidTransforms: [(CGFloat, CGPoint)] = [
+            (0, .zero),
+            (-1.5, .zero),
+            (.nan, .zero),
+            (.infinity, .zero),
+            (1.0, CGPoint(x: CGFloat.nan, y: 0)),
+            (1.0, CGPoint(x: 0, y: CGFloat.infinity)),
+        ]
+        for (scale, offset) in invalidTransforms {
+            let (ctx, buf, byteCount) = try makeBitmapContext()
+            defer { buf.deallocate() }
+            LeafspanSketchCGContextRenderer.drawDiagram(
+                nodes: [validNode],
+                connectors: [],
+                in: ctx,
+                scale: scale,
+                originOffset: offset
+            )
+            XCTAssertTrue(
+                UnsafeBufferPointer(start: buf, count: byteCount).allSatisfy { $0 == 0 },
+                "Invalid transform scale=\(scale), offset=\(offset) must skip rendering"
+            )
+        }
+
+        let (badOnlyCtx, badOnlyBuf, byteCount) = try makeBitmapContext()
+        defer { badOnlyBuf.deallocate() }
+        LeafspanSketchCGContextRenderer.drawDiagram(
+            nodes: [badNode, infSizeNode],
+            connectors: [connToBad],
+            in: badOnlyCtx
+        )
+        XCTAssertTrue(
+            UnsafeBufferPointer(start: badOnlyBuf, count: byteCount).allSatisfy { $0 == 0 },
+            "Non-finite nodes and connectors attached to them must be skipped"
+        )
+
+        let (validOnlyCtx, validOnlyBuf, _) = try makeBitmapContext()
+        defer { validOnlyBuf.deallocate() }
+        LeafspanSketchCGContextRenderer.drawDiagram(nodes: [validNode], connectors: [], in: validOnlyCtx)
+
+        let (mixedCtx, mixedBuf, _) = try makeBitmapContext()
+        defer { mixedBuf.deallocate() }
+        LeafspanSketchCGContextRenderer.drawDiagram(
+            nodes: [validNode, badNode, infSizeNode],
+            connectors: [connToBad],
+            in: mixedCtx
+        )
+        XCTAssertEqual(
+            Array(UnsafeBufferPointer(start: mixedBuf, count: byteCount)),
+            Array(UnsafeBufferPointer(start: validOnlyBuf, count: byteCount)),
+            "Skipping non-finite nodes/connectors must leave valid nodes rendered identically"
+        )
+    }
 }
