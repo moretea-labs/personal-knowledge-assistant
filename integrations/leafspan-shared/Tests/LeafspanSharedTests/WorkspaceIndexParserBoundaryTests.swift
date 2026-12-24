@@ -285,4 +285,164 @@ final class WorkspaceIndexParserBoundaryTests: XCTestCase {
         XCTAssertTrue(parsed.searchableText.contains("First line"))
         XCTAssertTrue(parsed.searchableText.contains("OCR ref [Spec](spec.md#v1)"))
     }
+
+    // MARK: - Expanded Boundary Cases
+
+    func testIsEscapedAndEvenOddBackslashes() {
+        let plain = "[[a]]"
+        XCTAssertFalse(LeafspanWorkspaceIndexParser.isEscaped(in: plain, at: plain.startIndex))
+
+        let one = "\\[[a]]"
+        let oneIdx = one.firstIndex(of: "[")!
+        XCTAssertTrue(LeafspanWorkspaceIndexParser.isEscaped(in: one, at: oneIdx))
+
+        let two = "\\\\[[a]]"
+        let twoIdx = two.firstIndex(of: "[")!
+        XCTAssertFalse(LeafspanWorkspaceIndexParser.isEscaped(in: two, at: twoIdx))
+
+        let three = "\\\\\\[[a]]"
+        let threeIdx = three.firstIndex(of: "[")!
+        XCTAssertTrue(LeafspanWorkspaceIndexParser.isEscaped(in: three, at: threeIdx))
+
+        let markdown = "\\\\[[Even]] \\\\\\[[Triple]]"
+        let parsed = LeafspanWorkspaceIndexParser.parseMarkdown(markdown, fallbackTitle: "Esc")
+        XCTAssertEqual(parsed.outgoingLinks.map(\.targetPathComponent), ["Even"])
+    }
+
+    func testFrontmatterTitleCaseInsensitiveLastWinsAndLimit202() {
+        let multiTitle = """
+        ---
+        Title: First
+        title: Second
+        title: ""
+        ---
+        # H1
+        """
+        XCTAssertEqual(
+            LeafspanWorkspaceIndexParser.parseMarkdown(multiTitle, fallbackTitle: "Fallback").title,
+            "Second"
+        )
+
+        let hashNoSpace = """
+        ---
+        title: C# Notes
+        ---
+        """
+        XCTAssertEqual(
+            LeafspanWorkspaceIndexParser.parseMarkdown(hashNoSpace, fallbackTitle: "Fallback").title,
+            "C# Notes"
+        )
+
+        let trailingNonComment = """
+        ---
+        title: "Hello" extra
+        ---
+        """
+        XCTAssertEqual(
+            LeafspanWorkspaceIndexParser.parseMarkdown(trailingNonComment, fallbackTitle: "Fallback").title,
+            "\"Hello\" extra"
+        )
+
+        let filler = (0..<202).map { "key_\($0): val" }.joined(separator: "\n")
+        let overLimit = "---\ntitle: TooFar\n\(filler)\n---\n# Body H1"
+        let parsedOver = LeafspanWorkspaceIndexParser.parseMarkdown(overLimit, fallbackTitle: "Fallback")
+        XCTAssertEqual(parsedOver.title, "Body H1")
+    }
+
+    func testCodeFenceLengthMismatchDoesNotCloseEarly() {
+        let raw = """
+        ````markdown
+        # Fake Heading
+        ```
+        [[StillInside]]
+        ````
+        [[Outside]]
+        """
+        let parsed = LeafspanWorkspaceIndexParser.parseMarkdown(raw, fallbackTitle: "Fallback")
+        XCTAssertTrue(parsed.headings.isEmpty)
+        XCTAssertEqual(parsed.outgoingLinks.map(\.targetPathComponent), ["Outside"])
+    }
+
+    func testWikiLinkUnclosedAndEmptyTargetWithAlias() {
+        let raw = "[[|Alias]] [[   ]] \\[[Escaped]] [[After]] [[Unclosed"
+        let parsed = LeafspanWorkspaceIndexParser.parseMarkdown(raw, fallbackTitle: "Fallback")
+        XCTAssertEqual(parsed.outgoingLinks.map(\.targetPathComponent), ["After"])
+    }
+
+    func testMarkdownLinkEdgeCasesEmptyLabelUnclosedAngleAndEscapedDelimiters() {
+        let raw = """
+        [](empty-label.md)
+        [UnclosedAngle](<dir/note.md)
+        [Escaped \\] Label](dir/escaped\\)path.md)
+        [TrailingHash](doc.md#)
+        [EncodedAnchor](doc.md#My%20Heading)
+        [UnclosedParen](doc.md
+        [UpperScheme](HTTPS://example.com)
+        [MailMixed](MailTo:a@b.com)
+        """
+        let parsed = LeafspanWorkspaceIndexParser.parseMarkdown(raw, fallbackTitle: "Fallback")
+        XCTAssertEqual(
+            parsed.outgoingLinks.map(\.targetPathComponent),
+            ["empty-label.md", "dir/escaped\\)path.md", "doc.md", "doc.md"]
+        )
+        XCTAssertNil(parsed.outgoingLinks[0].displayLabel)
+        XCTAssertEqual(parsed.outgoingLinks[1].displayLabel, "Escaped \\] Label")
+        XCTAssertNil(parsed.outgoingLinks[2].headingAnchor)
+        XCTAssertEqual(parsed.outgoingLinks[3].headingAnchor, "My Heading")
+    }
+
+    func testParseMarkdownEmptyAndZeroSearchableBytes() {
+        let empty = LeafspanWorkspaceIndexParser.parseMarkdown("", fallbackTitle: "Empty")
+        XCTAssertEqual(empty.title, "Empty")
+        XCTAssertTrue(empty.headings.isEmpty)
+        XCTAssertTrue(empty.outgoingLinks.isEmpty)
+        XCTAssertEqual(empty.searchableText, "")
+
+        let zeroBytes = LeafspanWorkspaceIndexParser.parseMarkdown(
+            "Hello world",
+            fallbackTitle: "X",
+            maxSearchableBytes: 0
+        )
+        XCTAssertEqual(zeroBytes.searchableText, "")
+
+        let subBeforeH1 = LeafspanWorkspaceIndexParser.parseMarkdown(
+            "   ## Sub\n# Main",
+            fallbackTitle: "Fallback"
+        )
+        XCTAssertEqual(subBeforeH1.title, "Main")
+        XCTAssertEqual(subBeforeH1.headings.count, 2)
+    }
+
+    func testParseLeafnoteEmptySortedKeysAndUTF8Truncation() {
+        let pageID = LeafspanInkPageID(rawValue: "page-1")
+        let layerID = LeafspanInkLayerID(rawValue: "layer-1")
+        let pageSize = LeafspanInkCanvasSize(width: 840, height: 1188)
+        var desc = LeafspanInkDocumentDescriptor(
+            pages: [LeafspanInkPageDescriptor(id: pageID, coordinateSpace: .init(canvasSize: pageSize))],
+            layers: [LeafspanInkLayerDescriptor(id: layerID, pageID: pageID)]
+        )
+        let emptyParsed = LeafspanWorkspaceIndexParser.parseLeafnote(
+            descriptor: desc,
+            fallbackTitle: "Blank"
+        )
+        XCTAssertEqual(emptyParsed.title, "Blank")
+        XCTAssertTrue(emptyParsed.outgoingLinks.isEmpty)
+        XCTAssertEqual(emptyParsed.searchableText, "")
+
+        desc.recognizedTextByPage = [
+            "p2": "😀😀",
+            "p10": "[[First]]"
+        ]
+        let parsed = LeafspanWorkspaceIndexParser.parseLeafnote(
+            descriptor: desc,
+            fallbackTitle: "Order",
+            maxSearchableBytes: 15
+        )
+        // Lexicographical sort puts "p10" (line 1) before "p2" (line 2).
+        XCTAssertEqual(parsed.outgoingLinks.map(\.targetPathComponent), ["First"])
+        XCTAssertEqual(parsed.outgoingLinks.first?.lineNumber, 1)
+        // "[[First]]\n" is 10 bytes, leaving 5 bytes -> only one 4-byte emoji fits.
+        XCTAssertEqual(parsed.searchableText, "[[First]]\n😀")
+        XCTAssertEqual(parsed.searchableText.utf8.count, 14)
+    }
 }
