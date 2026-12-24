@@ -2724,4 +2724,83 @@ final class LeafspanIPadLifecycleTests: XCTestCase {
         XCTAssertTrue(coordinator.searchResult.hits.isEmpty)
         XCTAssertFalse(coordinator.isSearching)
     }
+
+    @MainActor
+    func testQuickOpenSearchPolicyFallsBackToDocumentsBeforeIndexBuildsAndPreservesUnindexedInstantHits() async throws {
+        let pdfData = try LeafspanStarterGuideKit.generateSamplePDFData(isChinese: false)
+        let pdfURL = tempWorkspace.appendingPathComponent("Paper.pdf")
+        try pdfData.write(to: pdfURL)
+
+        let noteURL = tempWorkspace.appendingPathComponent("Alpha.md")
+        try "# Alpha\n\nBody keyword quantum.\n".write(to: noteURL, atomically: true, encoding: .utf8)
+
+        let coordinator = IPadWorkspaceCoordinator()
+        coordinator.openWorkspaceForUITest(tempWorkspace)
+        await waitUntilScanned(coordinator)
+
+        // Before delayed background indexing finishes, searchEntries is still empty;
+        // Quick Open must fall back to workspace.documents so PDF/note content searches work.
+        let fallbackEntries = IPadQuickOpenSearchPolicy.resolvedEntries(
+            indexedEntries: [],
+            fallbackDocuments: coordinator.documents
+        )
+        XCTAssertEqual(Set(fallbackEntries.map(\.id)), Set([pdfURL.standardizedFileURL.path, noteURL.standardizedFileURL.path]))
+
+        let pdfContentHits = LeafspanPDFSearchNavigator.searchWorkspaceWithPDFs(
+            entries: fallbackEntries,
+            root: tempWorkspace,
+            query: "jump-back"
+        ).hits
+        let pdfHit = try XCTUnwrap(pdfContentHits.first(where: { $0.localFileURL == pdfURL.standardizedFileURL }))
+        XCTAssertEqual(IPadQuickOpenSplitPolicy.matchedPDFPage(for: pdfHit, resolvedKind: .pdf), 2)
+
+        // When a newly created document has not entered a stale searchEntries snapshot yet,
+        // mergeHits must keep its instant filename hit alongside indexed content hits without duplicating already-searched entries.
+        let freshDocURL = tempWorkspace.appendingPathComponent("Quantum Draft.md")
+        let freshInstantHit = LeafspanSearchHit(
+            documentId: freshDocURL.standardizedFileURL.path,
+            chunkId: nil,
+            title: "Quantum Draft",
+            uri: freshDocURL.standardizedFileURL.path,
+            sourceType: "local",
+            snippet: nil,
+            score: 1.0,
+            headingPath: nil
+        )
+        let alreadyIndexedInstantHit = LeafspanSearchHit(
+            documentId: pdfURL.standardizedFileURL.path,
+            chunkId: nil,
+            title: "Paper.pdf",
+            uri: pdfURL.standardizedFileURL.path,
+            sourceType: "local",
+            snippet: nil,
+            score: 1.0,
+            headingPath: nil
+        )
+        let contentHit = LeafspanSearchHit(
+            documentId: noteURL.standardizedFileURL.path,
+            chunkId: noteURL.standardizedFileURL.path,
+            title: "Alpha",
+            uri: noteURL.standardizedFileURL.path,
+            sourceType: "local",
+            snippet: "Body keyword quantum.",
+            score: 0.9,
+            headingPath: nil
+        )
+
+        let merged = IPadQuickOpenSearchPolicy.mergeHits(
+            searchHits: [contentHit],
+            instantHits: [freshInstantHit, alreadyIndexedInstantHit],
+            searchedEntryURIs: Set(fallbackEntries.map(\.id))
+        )
+        XCTAssertEqual(merged.map(\.uri), [freshDocURL.standardizedFileURL.path, noteURL.standardizedFileURL.path])
+
+        // When content search returns no hits (e.g. short 1-char query), keep instant filename hits.
+        let fallbackToInstant = IPadQuickOpenSearchPolicy.mergeHits(
+            searchHits: [],
+            instantHits: [freshInstantHit],
+            searchedEntryURIs: Set(fallbackEntries.map(\.id))
+        )
+        XCTAssertEqual(fallbackToInstant.map(\.uri), [freshInstantHit.uri])
+    }
 }

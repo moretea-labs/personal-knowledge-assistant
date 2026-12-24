@@ -54,6 +54,37 @@ enum IPadQuickOpenSplitPolicy {
     }
 }
 
+enum IPadQuickOpenSearchPolicy {
+    static func resolvedEntries(
+        indexedEntries: [LeafspanSearchEntry],
+        fallbackDocuments: [LeafspanDocument]
+    ) -> [LeafspanSearchEntry] {
+        if !indexedEntries.isEmpty {
+            return indexedEntries
+        }
+        guard !fallbackDocuments.isEmpty else { return [] }
+        return LeafspanSearchEntry.entries(from: fallbackDocuments)
+    }
+
+    static func mergeHits(
+        searchHits: [LeafspanSearchHit],
+        instantHits: [LeafspanSearchHit],
+        searchedEntryURIs: Set<String>
+    ) -> [LeafspanSearchHit] {
+        guard !searchHits.isEmpty else {
+            return instantHits
+        }
+        let existingURIs = Set(searchHits.map(\.uri))
+        let unindexedInstantHits = instantHits.filter { hit in
+            !existingURIs.contains(hit.uri) && !searchedEntryURIs.contains(hit.uri)
+        }
+        guard !unindexedInstantHits.isEmpty else {
+            return searchHits
+        }
+        return unindexedInstantHits + searchHits
+    }
+}
+
 struct IPadQuickOpenSheet: View {
     var onRequestSplitView: ((LeafspanDocument) -> Void)? = nil
 
@@ -355,8 +386,9 @@ struct IPadQuickOpenSheet: View {
         }
         results = Array(instantHits.prefix(40))
 
-        let entries = workspace.searchEntries
-        guard !entries.isEmpty else {
+        let indexedEntries = workspace.searchEntries
+        let fallbackDocuments = indexedEntries.isEmpty ? workspace.documents : []
+        guard !indexedEntries.isEmpty || !fallbackDocuments.isEmpty else {
             results = Array(instantHits.prefix(40))
             isSearching = false
             return
@@ -366,18 +398,25 @@ struct IPadQuickOpenSheet: View {
         searchTask = Task {
             try? await Task.sleep(for: .milliseconds(100))
             guard !Task.isCancelled else { return }
-            let mergedHits = await Task.detached(priority: .userInitiated) { () -> [LeafspanSearchHit] in
-                LeafspanPDFSearchNavigator.searchWorkspaceWithPDFs(
-                    entries: entries,
+            let (mergedHits, searchedURIs) = await Task.detached(priority: .userInitiated) { () -> ([LeafspanSearchHit], Set<String>) in
+                let effectiveEntries = IPadQuickOpenSearchPolicy.resolvedEntries(
+                    indexedEntries: indexedEntries,
+                    fallbackDocuments: fallbackDocuments
+                )
+                let hits = LeafspanPDFSearchNavigator.searchWorkspaceWithPDFs(
+                    entries: effectiveEntries,
                     root: root,
                     query: cleaned,
                     cache: LeafspanWorkspaceSearchCache.shared
                 ).hits
+                return (hits, Set(effectiveEntries.map(\.id)))
             }.value
             guard !Task.isCancelled else { return }
-            if !mergedHits.isEmpty || instantHits.isEmpty {
-                results = mergedHits
-            }
+            results = IPadQuickOpenSearchPolicy.mergeHits(
+                searchHits: mergedHits,
+                instantHits: Array(instantHits.prefix(40)),
+                searchedEntryURIs: searchedURIs
+            )
             isSearching = false
         }
     }
