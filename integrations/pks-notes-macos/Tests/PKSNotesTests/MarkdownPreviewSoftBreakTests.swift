@@ -283,4 +283,41 @@ final class MarkdownPreviewSoftBreakTests: XCTestCase {
             XCTAssertEqual(sections.count, 1, "Expected single section for CRLF suffix: \(suffix)")
         }
     }
+
+    func testCRLFSharedDefinitionNegativesAndRemainingNonChunkableGuards() {
+        let emptyLabel = "# Title\r\n[]: https://example.com\r\n"
+        XCTAssertFalse(MarkdownPreviewParsing.hasSharedDefinitions(emptyLabel))
+
+        let fencedDef = "# Title\r\n```\r\n[r]: https://example.com\r\n```\r\n"
+        XCTAssertFalse(MarkdownPreviewParsing.hasSharedDefinitions(fencedDef))
+
+        let tabIndentedDef = "# Title\r\n\t[r]: https://example.com\r\n"
+        XCTAssertFalse(MarkdownPreviewParsing.hasSharedDefinitions(tabIndentedDef))
+
+        let paragraph = String(repeating: "Alpha beta gamma delta. ", count: 40)
+        let baseCRLF = "# Title\r\n\r\n"
+            + Array(repeating: paragraph, count: 16).joined(separator: "\r\n\r\n")
+
+        let remainingNonChunkableSuffixes = [
+            "+ Plus list item",
+            "* Star list item",
+            "1) Paren ordered item",
+            "```swift\r\nlet x = 1\r\n```",
+            "~~~\r\nplain\r\n~~~",
+            "\\[\r\nx^2\r\n\\]",
+            "\\begin{aligned}\r\na = b\r\n\\end{aligned}",
+            "===",
+            "    indented code line",
+        ]
+        for suffix in remainingNonChunkableSuffixes {
+            let doc = baseCRLF + "\r\n\r\n" + suffix + "\r\n"
+            let flags = MindMapOutline.blockCodeLineFlags(in: doc)
+            let sections = MarkdownPreviewParsing.previewSections(
+                in: doc,
+                codeLines: flags,
+                allowParagraphChunking: true
+            )
+            XCTAssertEqual(sections.count, 1, "Expected single section for CRLF suffix: \(suffix)")
+        }
+    }
 }
