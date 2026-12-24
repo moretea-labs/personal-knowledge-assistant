@@ -261,4 +261,106 @@ final class AttachmentImporterBoundaryTests: XCTestCase {
         XCTAssertFalse(stored.deduplicated)
         XCTAssertEqual(stored.relativePath, "attachments/fresh.png")
     }
+
+    func testRejectsSymlinkedAttachmentsFolder() throws {
+        let externalDir = tempRoot.appendingPathComponent("ExternalAttachments", isDirectory: true)
+        try FileManager.default.createDirectory(at: externalDir, withIntermediateDirectories: true)
+        let attachmentsLink = workspaceRoot.appendingPathComponent("attachments", isDirectory: true)
+        try FileManager.default.createSymbolicLink(at: attachmentsLink, withDestinationURL: externalDir)
+
+        let stored = LeafspanAttachmentImporter.storeAttachment(
+            Data([0x89, 0x50, 0x4E, 0x47, 0x99]),
+            for: noteURL,
+            in: workspaceRoot,
+            stem: "escape",
+            fileExtension: "png"
+        )
+        XCTAssertNil(stored)
+        let externalItems = try FileManager.default.contentsOfDirectory(atPath: externalDir.path)
+        XCTAssertTrue(externalItems.isEmpty)
+    }
+
+    func testRejectsWhenAttachmentsPathIsRegularFile() throws {
+        let attachmentsFile = workspaceRoot.appendingPathComponent("attachments")
+        try Data("not a directory".utf8).write(to: attachmentsFile, options: .atomic)
+
+        XCTAssertNil(LeafspanAttachmentImporter.storeAttachment(
+            Data([0x89, 0x50, 0x4E, 0x47, 0x77]),
+            for: noteURL,
+            in: workspaceRoot,
+            stem: "blocked",
+            fileExtension: "png"
+        ))
+    }
+
+    func testDeduplicatesIdenticalContentWithDifferentStemAndUppercaseExtension() throws {
+        let payload = Data([0x89, 0x50, 0x4E, 0x47, 0x01, 0x02, 0x03, 0x04])
+        let attachmentsDir = workspaceRoot.appendingPathComponent("attachments", isDirectory: true)
+        try FileManager.default.createDirectory(at: attachmentsDir, withIntermediateDirectories: true)
+        let existingURL = attachmentsDir.appendingPathComponent("alpha.PNG")
+        try payload.write(to: existingURL, options: .atomic)
+
+        let stored = try XCTUnwrap(LeafspanAttachmentImporter.storeAttachment(
+            payload,
+            for: noteURL,
+            in: workspaceRoot,
+            stem: "beta",
+            fileExtension: "png",
+            deduplicateSameScopeContent: true
+        ))
+        XCTAssertTrue(stored.deduplicated)
+        XCTAssertEqual(stored.relativePath, "attachments/alpha.PNG")
+        XCTAssertEqual(stored.fileURL.lastPathComponent, "alpha.PNG")
+    }
+
+    func testDeduplicationIsScopedToNoteDirectory() throws {
+        let payload = Data([0x25, 0x50, 0x44, 0x46, 0x2D, 0x31])
+        let rootStored = try XCTUnwrap(LeafspanAttachmentImporter.storeAttachment(
+            payload,
+            for: noteURL,
+            in: workspaceRoot,
+            stem: "paper",
+            fileExtension: "pdf"
+        ))
+
+        let subDir = workspaceRoot.appendingPathComponent("Sub", isDirectory: true)
+        try FileManager.default.createDirectory(at: subDir, withIntermediateDirectories: true)
+        let subNote = subDir.appendingPathComponent("Nested.md")
+        try Data("# Nested\n".utf8).write(to: subNote, options: .atomic)
+
+        let subStored = try XCTUnwrap(LeafspanAttachmentImporter.storeAttachment(
+            payload,
+            for: subNote,
+            in: workspaceRoot,
+            stem: "paper",
+            fileExtension: "pdf"
+        ))
+
+        XCTAssertFalse(rootStored.deduplicated)
+        XCTAssertFalse(subStored.deduplicated)
+        XCTAssertNotEqual(rootStored.fileURL.path, subStored.fileURL.path)
+        XCTAssertTrue(subStored.fileURL.path.hasSuffix("/Sub/attachments/paper.pdf"))
+    }
+
+    func testWriteFailureReturnsNilAndCleansUpPartialFile() throws {
+        struct SimulatedWriteError: Error {}
+        let payload = Data([0x89, 0x50, 0x4E, 0x47, 0x55, 0x66])
+
+        let stored = LeafspanAttachmentImporter.storeAttachment(
+            payload,
+            for: noteURL,
+            in: workspaceRoot,
+            stem: "partial",
+            fileExtension: "png",
+            writeToHandle: { handle, _ in
+                try handle.write(contentsOf: Data([0x89, 0x50]))
+                throw SimulatedWriteError()
+            }
+        )
+
+        XCTAssertNil(stored)
+        let attachmentsDir = workspaceRoot.appendingPathComponent("attachments", isDirectory: true)
+        let remaining = try FileManager.default.contentsOfDirectory(atPath: attachmentsDir.path)
+        XCTAssertTrue(remaining.isEmpty, "Expected partial file to be removed after write failure")
+    }
 }
