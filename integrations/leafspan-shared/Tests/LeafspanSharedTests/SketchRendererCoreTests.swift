@@ -161,6 +161,32 @@ final class SketchRendererCoreTests: XCTestCase {
         XCTAssertTrue(buffer.contains { $0 != 0 }, "Stroked filled text node must render visible pixels")
     }
 
+    func testCGContextRendererHandlesDuplicateNodeIDsWithoutCrashing() throws {
+        let width = 240
+        let height = 120
+        let bytesPerRow = width * 4
+        var buffer = [UInt8](repeating: 0, count: bytesPerRow * height)
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        let context = try XCTUnwrap(CGContext(
+            data: &buffer,
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bytesPerRow: bytesPerRow,
+            space: colorSpace,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ))
+
+        let pageID = LeafspanInkPageID(rawValue: "page-dup-ids")
+        let first = LeafspanCanvasNode(id: "dup", pageID: pageID, shape: .rectangle, title: "First", x: 60, y: 60, width: 80, height: 44)
+        let second = LeafspanCanvasNode(id: "dup", pageID: pageID, shape: .ellipse, title: "Latest", x: 180, y: 60, width: 80, height: 44)
+        let target = LeafspanCanvasNode(id: "end", pageID: pageID, shape: .rounded, title: "End", x: 180, y: 95, width: 60, height: 32)
+        let conn = LeafspanCanvasConnector(id: "c-dup", pageID: pageID, fromNodeID: "dup", toNodeID: "end", style: .straight)
+
+        LeafspanSketchCGContextRenderer.drawDiagram(nodes: [first, second, target], connectors: [conn], in: context)
+        XCTAssertTrue(buffer.contains { $0 != 0 })
+    }
+
     func testDiagramPaletteColorFromHexAndSwatchPreviewColor() {
         XCTAssertNotNil(LeafspanDiagramPalette.color(fromHex: "#1F2937"))
         XCTAssertNotNil(LeafspanDiagramPalette.color(fromHex: "3B82F6"))

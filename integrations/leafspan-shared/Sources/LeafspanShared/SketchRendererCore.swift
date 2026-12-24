@@ -326,7 +326,7 @@ public enum LeafspanSketchCGContextRenderer {
         originOffset: CGPoint = .zero,
         compactThumbnail: Bool = false
     ) {
-        let nodesByID = Dictionary(uniqueKeysWithValues: nodes.map { ($0.id, $0) })
+        let nodesByID = Dictionary(nodes.map { ($0.id, $0) }, uniquingKeysWith: { _, latest in latest })
         let palette = DiagramRenderPalette()
         let transform = DiagramRenderTransform(
             scale: scale,
