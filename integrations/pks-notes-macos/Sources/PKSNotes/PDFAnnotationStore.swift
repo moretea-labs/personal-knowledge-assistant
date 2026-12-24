@@ -364,6 +364,15 @@ final class PDFAnnotationStore: ObservableObject {
         var refDefs: [String] = []
         for (index, item) in items.enumerated() {
             let refID = "pdf-\(index + 1)"
+            let normalizedQuote = item.quote
+                .replacingOccurrences(of: "\r\n", with: "\n")
+                .replacingOccurrences(of: "\r", with: "\n")
+            let quoteLine = normalizedQuote.isEmpty
+                ? ""
+                : normalizedQuote
+                    .components(separatedBy: "\n")
+                    .map { "> \($0)" }
+                    .joined(separator: "\n")
             if let destination = PDFCitationReferenceComposer.destination(
                 for: pdf,
                 page: item.page,
@@ -371,19 +380,13 @@ final class PDFAnnotationStore: ObservableObject {
                 anchor: item.anchor
             ) {
                 refDefs.append("[\(refID)]: \(destination)")
-                let quoteLine = item.quote
-                    .replacingOccurrences(of: "\r\n", with: "\n")
-                    .replacingOccurrences(of: "\r", with: "\n")
-                    .split(separator: "\n", omittingEmptySubsequences: false)
-                    .map { "> \($0)" }
-                    .joined(separator: "\n")
                 if !quoteLine.isEmpty {
                     bodyLines.append("\(quoteLine) [p.\(item.page)][\(refID)]")
                 } else {
                     bodyLines.append("- [p.\(item.page)][\(refID)]")
                 }
-            } else if !item.quote.isEmpty {
-                bodyLines.append("> \(item.quote)")
+            } else if !quoteLine.isEmpty {
+                bodyLines.append(quoteLine)
             }
             if !item.note.isEmpty {
                 bodyLines.append("")

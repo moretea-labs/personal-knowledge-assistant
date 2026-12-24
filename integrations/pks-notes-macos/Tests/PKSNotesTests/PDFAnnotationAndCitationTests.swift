@@ -474,4 +474,32 @@ final class PDFAnnotationAndCitationTests: XCTestCase {
         let outsideContents = try String(contentsOf: outsideFile, encoding: .utf8)
         XCTAssertFalse(outsideContents.contains("Should not overwrite outside target"))
     }
+
+    @MainActor
+    func testPDFAnnotationStoreExportHandlesEmptyQuoteAndMultilineCRLFQuotes() throws {
+        let root = try makeTempWorkspace()
+        let outside = try makeTempWorkspace()
+        defer {
+            try? FileManager.default.removeItem(at: root)
+            try? FileManager.default.removeItem(at: outside)
+        }
+
+        let pdfInRoot = root.appendingPathComponent("Inside.pdf")
+        try Data("%PDF-1.4\n".utf8).write(to: pdfInRoot)
+        let pdfOutside = outside.appendingPathComponent("Outside.pdf")
+        try Data("%PDF-1.4\n".utf8).write(to: pdfOutside)
+
+        let store = PDFAnnotationStore()
+        _ = store.add(pdf: pdfInRoot, in: root, page: 3, quote: "", note: "Bookmark only", anchor: nil)
+        _ = store.add(pdf: pdfInRoot, in: root, page: 4, quote: "Line A\r\nLine B\rLine C", note: "", anchor: nil)
+        let exportedInside = store.exportMarkdown(for: pdfInRoot, in: root, chinese: false)
+        XCTAssertTrue(exportedInside.contains("- [p.3][pdf-1]"))
+        XCTAssertFalse(exportedInside.contains(">  [p.3][pdf-1]"))
+        XCTAssertTrue(exportedInside.contains("> Line A\n> Line B\n> Line C [p.4][pdf-2]"))
+
+        _ = store.add(pdf: pdfOutside, in: root, page: 1, quote: "First\r\nSecond\rThird", note: "", anchor: nil)
+        let exportedOutside = store.exportMarkdown(for: pdfOutside, in: root, chinese: false)
+        XCTAssertTrue(exportedOutside.contains("> First\n> Second\n> Third"))
+        XCTAssertFalse(exportedOutside.contains("\r"))
+    }
 }
