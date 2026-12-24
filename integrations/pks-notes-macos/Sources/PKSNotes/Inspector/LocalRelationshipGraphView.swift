@@ -202,12 +202,15 @@ struct LocalRelationshipGraphView: View {
     private func graphCard(_ graph: LeafspanDocumentLinkGraph) -> some View {
         GeometryReader { geo in
             let size = geo.size
-            let positionByPath = Dictionary(uniqueKeysWithValues: graph.nodes.map { node in
-                (node.relativePath, CGPoint(
-                    x: node.normalizedPosition.x * size.width,
-                    y: node.normalizedPosition.y * size.height
-                ))
-            })
+            let positionByPath = Dictionary(
+                graph.nodes.map { node in
+                    (node.relativePath, CGPoint(
+                        x: node.normalizedPosition.x * size.width,
+                        y: node.normalizedPosition.y * size.height
+                    ))
+                },
+                uniquingKeysWith: { existing, _ in existing }
+            )
 
             ZStack {
                 Canvas { context, _ in

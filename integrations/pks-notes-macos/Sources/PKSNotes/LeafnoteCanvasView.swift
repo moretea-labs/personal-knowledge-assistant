@@ -1987,7 +1987,7 @@ struct LeafnoteCanvasView: View {
     private var connectorCanvas: some View {
         Canvas { context, _ in
             let nodes = activeNodes
-            let nodesByID = Dictionary(uniqueKeysWithValues: nodes.map { ($0.id, $0) })
+            let nodesByID = Dictionary(nodes.map { ($0.id, $0) }, uniquingKeysWith: { existing, _ in existing })
             for conn in activeConnectors {
                 guard let route = routedConnectorScreenGeometry(
                     for: conn,
@@ -2086,7 +2086,7 @@ struct LeafnoteCanvasView: View {
 
     private func hitTestConnector(at screenPoint: CGPoint) -> LeafspanCanvasConnector? {
         let nodes = activeNodes
-        let nodesByID = Dictionary(uniqueKeysWithValues: nodes.map { ($0.id, $0) })
+        let nodesByID = Dictionary(nodes.map { ($0.id, $0) }, uniquingKeysWith: { existing, _ in existing })
         let routes: [(id: String, waypoints: [CGPoint], labelPoint: CGPoint, hasLabel: Bool)] = activeConnectors.compactMap { conn in
             guard let route = routedConnectorScreenGeometry(
                 for: conn,
@@ -2104,7 +2104,7 @@ struct LeafnoteCanvasView: View {
 
     private var connectorHitHandles: some View {
         let nodes = activeNodes
-        let nodesByID = Dictionary(uniqueKeysWithValues: nodes.map { ($0.id, $0) })
+        let nodesByID = Dictionary(nodes.map { ($0.id, $0) }, uniquingKeysWith: { existing, _ in existing })
         return ZStack(alignment: .topLeading) {
             ForEach(activeConnectors) { conn in
                 if let route = routedConnectorScreenGeometry(
@@ -3959,7 +3959,7 @@ enum LeafnoteCanvasExporter {
                     .frame(width: size.width, height: size.height)
             }
             Canvas { context, _ in
-                let nodesByID = Dictionary(uniqueKeysWithValues: nodes.map { ($0.id, $0) })
+                let nodesByID = Dictionary(nodes.map { ($0.id, $0) }, uniquingKeysWith: { existing, _ in existing })
                 for conn in connectors {
                     guard let from = nodesByID[conn.fromNodeID],
                           let to = nodesByID[conn.toNodeID] else { continue }

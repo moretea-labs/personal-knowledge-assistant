@@ -1062,7 +1062,10 @@ struct MarkdownPreviewPane: View {
                 guard !Task.isCancelled else { return nil }
                 let headings = MarkdownOutline.scrollHeadings(in: input, codeLines: codeLines)
                 guard !Task.isCancelled else { return nil }
-                let titles = Dictionary(uniqueKeysWithValues: headings.map { ($0.id, MarkdownScrollOutlineTracking.title(for: $0)) })
+                let titles = Dictionary(
+                    headings.map { ($0.id, MarkdownScrollOutlineTracking.title(for: $0)) },
+                    uniquingKeysWith: { existing, _ in existing }
+                )
                 return Task.isCancelled ? nil : (preparation, headings, titles)
             }
             defer { parser.cancel() }
