@@ -28,6 +28,7 @@ struct LocalImagePreview: View {
     @State private var canvasSize: CGSize = .zero
     @State private var statusMessage: String?
     @State private var statusToastTask: Task<Void, Never>?
+    @StateObject private var annotationSession = IPadImageAnnotationSessionState()
 
     private var effectiveScale: CGFloat {
         isAnnotating ? 1 : min(max(scale * pinchScale, 1), 4.5)
@@ -175,7 +176,8 @@ struct LocalImagePreview: View {
                                         .font(.caption.weight(.semibold))
                                         .foregroundStyle(appearance.theme.ink)
                                         .padding(.horizontal, 10)
-                                        .padding(.vertical, 7)
+                                        .frame(minHeight: LeafspanDesignMetrics.minimumInteractiveTarget)
+                                        .contentShape(Rectangle())
                                 }
                                 .buttonStyle(.plain)
                                 .accessibilityIdentifier("leafspan.imagePreview.annotate")
@@ -196,7 +198,8 @@ struct LocalImagePreview: View {
                                         }
                                         .foregroundStyle(appearance.theme.accent)
                                         .padding(.horizontal, 8)
-                                        .padding(.vertical, 7)
+                                        .frame(minHeight: LeafspanDesignMetrics.minimumInteractiveTarget)
+                                        .contentShape(Rectangle())
                                     }
                                     .buttonStyle(.plain)
                                     .conditionalKeyboardShortcut(isActive, "0", modifiers: .command)
@@ -214,7 +217,11 @@ struct LocalImagePreview: View {
                                     Image(systemName: "doc.on.doc")
                                         .font(.system(size: 13.5, weight: .semibold))
                                         .foregroundStyle(appearance.theme.ink)
-                                        .frame(width: 34, height: 34)
+                                        .frame(
+                                            minWidth: LeafspanDesignMetrics.minimumInteractiveTarget,
+                                            minHeight: LeafspanDesignMetrics.minimumInteractiveTarget
+                                        )
+                                        .contentShape(Rectangle())
                                 }
                                 .buttonStyle(.plain)
                                 .accessibilityLabel(String(localized: "Copy Image"))
@@ -246,11 +253,16 @@ struct LocalImagePreview: View {
             Button(String(localized: "Cancel"), role: .cancel) {}
                 .accessibilityIdentifier("leafspan.imagePreview.discardCancel")
         }
+        .onAppear {
+            annotationSession.markAppeared()
+        }
         .onDisappear {
+            annotationSession.markDisappeared()
             statusToastTask?.cancel()
             statusToastTask = nil
         }
         .task(id: "\(url.standardizedFileURL.path)#\(imageReloadToken)") {
+            _ = annotationSession.beginLoadGeneration()
             loadedImage = nil
             didFail = false
             scale = 1
@@ -273,16 +285,16 @@ struct LocalImagePreview: View {
     }
 
     private var imageInkToolbar: some View {
-        let swatches: [(idx: Int, preview: Color)] = [
-            (0, .red),
-            (1, .yellow),
-            (2, .blue),
-            (3, Color(red: 0.12, green: 0.15, blue: 0.20)),
+        let swatches: [(idx: Int, preview: Color, label: String)] = [
+            (0, .red, String(localized: "Red")),
+            (1, .yellow, String(localized: "Yellow")),
+            (2, .blue, String(localized: "Blue")),
+            (3, Color(red: 0.12, green: 0.15, blue: 0.20), String(localized: "Ink Black")),
         ]
         return IPadFloatingGlassPill(cornerRadius: 20) {
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 10) {
-                    HStack(spacing: 4) {
+                HStack(spacing: 4) {
+                    HStack(spacing: 0) {
                         toolButton(index: 0, icon: "pencil.tip", label: String(localized: "Pen"))
                         toolButton(index: 1, icon: "highlighter", label: String(localized: "Marker"))
                         toolButton(index: 2, icon: "eraser", label: String(localized: "Eraser"))
@@ -290,7 +302,7 @@ struct LocalImagePreview: View {
 
                     if inkToolKind != 2 {
                         Rectangle().fill(appearance.theme.hairline).frame(width: 1, height: 18)
-                        HStack(spacing: 7) {
+                        HStack(spacing: 0) {
                             ForEach(swatches, id: \.idx) { swatch in
                                 Button {
                                     inkColorIndex = swatch.idx
@@ -303,8 +315,14 @@ struct LocalImagePreview: View {
                                                 .strokeBorder(appearance.theme.accent, lineWidth: inkColorIndex == swatch.idx ? 2.2 : 0)
                                                 .padding(-2.5)
                                         )
+                                        .frame(
+                                            minWidth: LeafspanDesignMetrics.minimumInteractiveTarget,
+                                            minHeight: LeafspanDesignMetrics.minimumInteractiveTarget
+                                        )
+                                        .contentShape(Rectangle())
                                 }
                                 .buttonStyle(.plain)
+                                .accessibilityLabel(swatch.label)
                                 .accessibilityIdentifier("leafspan.imagePreview.ink.color.\(swatch.idx)")
                             }
                         }
@@ -312,7 +330,7 @@ struct LocalImagePreview: View {
 
                     if inkToolKind == 0 {
                         Rectangle().fill(appearance.theme.hairline).frame(width: 1, height: 18)
-                        HStack(spacing: 3) {
+                        HStack(spacing: 0) {
                             ForEach(0..<2, id: \.self) { tier in
                                 Button {
                                     inkWidthTier = tier
@@ -320,9 +338,14 @@ struct LocalImagePreview: View {
                                     Circle()
                                         .fill(inkWidthTier == tier ? appearance.theme.accent : appearance.theme.secondaryInk)
                                         .frame(width: tier == 0 ? 6 : 10, height: tier == 0 ? 6 : 10)
-                                        .frame(width: 24, height: 24)
+                                        .frame(
+                                            minWidth: LeafspanDesignMetrics.minimumInteractiveTarget,
+                                            minHeight: LeafspanDesignMetrics.minimumInteractiveTarget
+                                        )
+                                        .contentShape(Rectangle())
                                 }
                                 .buttonStyle(.plain)
+                                .accessibilityLabel(tier == 0 ? String(localized: "Fine Stroke") : String(localized: "Bold Stroke"))
                                 .accessibilityIdentifier("leafspan.imagePreview.ink.width.\(tier)")
                             }
                         }
@@ -338,7 +361,11 @@ struct LocalImagePreview: View {
                         Image(systemName: "arrow.uturn.backward")
                             .font(.system(size: 13.5, weight: .semibold))
                             .foregroundStyle(drawing.strokes.isEmpty && drawingHistory.isEmpty ? appearance.theme.mutedInk : appearance.theme.ink)
-                            .frame(width: 28, height: 28)
+                            .frame(
+                                minWidth: LeafspanDesignMetrics.minimumInteractiveTarget,
+                                minHeight: LeafspanDesignMetrics.minimumInteractiveTarget
+                            )
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .disabled(drawing.strokes.isEmpty && drawingHistory.isEmpty)
@@ -360,7 +387,11 @@ struct LocalImagePreview: View {
                             .font(.caption.weight(.medium))
                             .foregroundStyle(appearance.theme.secondaryInk)
                             .padding(.horizontal, 8)
-                            .padding(.vertical, 5)
+                            .frame(
+                                minWidth: LeafspanDesignMetrics.minimumInteractiveTarget,
+                                minHeight: LeafspanDesignMetrics.minimumInteractiveTarget
+                            )
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .disabled(isSavingAnnotation)
@@ -376,13 +407,18 @@ struct LocalImagePreview: View {
                             .padding(.horizontal, 12)
                             .padding(.vertical, 6)
                             .background(Capsule(style: .continuous).fill(appearance.theme.accent))
+                            .frame(
+                                minWidth: LeafspanDesignMetrics.minimumInteractiveTarget,
+                                minHeight: LeafspanDesignMetrics.minimumInteractiveTarget
+                            )
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .disabled(drawing.strokes.isEmpty || isSavingAnnotation)
                     .accessibilityIdentifier("leafspan.imagePreview.ink.save")
                 }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 6)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 2)
             }
             .scrollDisabled(horizontalSizeClass != .compact)
             .fixedSize(horizontal: horizontalSizeClass != .compact, vertical: true)
@@ -398,6 +434,11 @@ struct LocalImagePreview: View {
                 .foregroundStyle(inkToolKind == index ? appearance.theme.accent : appearance.theme.secondaryInk)
                 .frame(width: 30, height: 30)
                 .background(Circle().fill(inkToolKind == index ? appearance.theme.selectionFill : Color.clear))
+                .frame(
+                    minWidth: LeafspanDesignMetrics.minimumInteractiveTarget,
+                    minHeight: LeafspanDesignMetrics.minimumInteractiveTarget
+                )
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel(label)
@@ -407,6 +448,7 @@ struct LocalImagePreview: View {
     private func saveAnnotatedImage() {
         guard !isSavingAnnotation else { return }
         let targetURL = url
+        let expectedGeneration = annotationSession.generation
         let currentDrawing = drawing
         let overlaySize = canvasSize
         let fallbackImage = loadedImage
@@ -417,69 +459,25 @@ struct LocalImagePreview: View {
         isSavingAnnotation = true
         Task.detached(priority: .userInitiated) {
             let baseImage = (try? IPadCoordinatedFileReader.readData(from: targetURL)).flatMap { UIImage(data: $0) } ?? fallbackImage
-            guard let baseImage else {
+            guard let baseImage,
+                  let (rendered, data) = Self.renderAnnotatedImageData(
+                    baseImage: baseImage,
+                    drawing: currentDrawing,
+                    overlaySize: overlaySize,
+                    pathExtension: targetURL.pathExtension
+                  ) else {
                 await MainActor.run {
-                    guard url.standardizedFileURL == targetURL.standardizedFileURL else { return }
-                    isSavingAnnotation = false
-                    showToast(String(localized: "Failed to save annotated image"))
-                }
-                return
-            }
-            let targetSize = baseImage.size
-            let format = UIGraphicsImageRendererFormat()
-            format.scale = baseImage.scale
-            let renderer = UIGraphicsImageRenderer(size: targetSize, format: format)
-            let rendered = renderer.image { _ in
-                baseImage.draw(in: CGRect(origin: .zero, size: targetSize))
-                let scaleFactor = max(targetSize.width / overlaySize.width, targetSize.height / overlaySize.height)
-                let inkImage = currentDrawing.image(
-                    from: CGRect(origin: .zero, size: overlaySize),
-                    scale: max(1.0, scaleFactor * baseImage.scale)
-                )
-                inkImage.draw(in: CGRect(origin: .zero, size: targetSize))
-            }
-            let ext = targetURL.pathExtension.lowercased()
-            let data: Data? = (ext == "jpg" || ext == "jpeg")
-                ? rendered.jpegData(compressionQuality: 0.92)
-                : rendered.pngData()
-            guard let data else {
-                await MainActor.run {
-                    guard url.standardizedFileURL == targetURL.standardizedFileURL else { return }
+                    guard annotationSession.isCurrent(expectedGeneration) else { return }
                     isSavingAnnotation = false
                     showToast(String(localized: "Failed to save annotated image"))
                 }
                 return
             }
             do {
-                let scoped = targetURL.startAccessingSecurityScopedResource()
-                defer {
-                    if scoped {
-                        targetURL.stopAccessingSecurityScopedResource()
-                    }
-                }
-                var coordinationError: NSError?
-                var writeError: Error?
-                let coordinator = NSFileCoordinator(filePresenter: nil)
-                coordinator.coordinate(
-                    writingItemAt: targetURL,
-                    options: .forReplacing,
-                    error: &coordinationError
-                ) { coordinatedURL in
-                    do {
-                        try data.write(to: coordinatedURL, options: .atomic)
-                    } catch {
-                        writeError = error
-                    }
-                }
-                if let writeError {
-                    throw writeError
-                }
-                if let coordinationError {
-                    throw coordinationError
-                }
+                try Self.writeCoordinatedImageData(data, to: targetURL)
                 await MainActor.run {
                     IPadShelfThumbnailCache.shared.invalidate(url: targetURL)
-                    guard url.standardizedFileURL == targetURL.standardizedFileURL else { return }
+                    guard annotationSession.isCurrent(expectedGeneration) else { return }
                     isSavingAnnotation = false
                     loadedImage = rendered
                     drawing = PKDrawing()
@@ -491,12 +489,64 @@ struct LocalImagePreview: View {
                 }
             } catch {
                 await MainActor.run {
-                    guard url.standardizedFileURL == targetURL.standardizedFileURL else { return }
+                    guard annotationSession.isCurrent(expectedGeneration) else { return }
                     isSavingAnnotation = false
                     showToast(error.localizedDescription)
                 }
             }
         }
+    }
+
+    private nonisolated static func renderAnnotatedImageData(
+        baseImage: UIImage,
+        drawing: PKDrawing,
+        overlaySize: CGSize,
+        pathExtension: String
+    ) -> (UIImage, Data)? {
+        let targetSize = baseImage.size
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = baseImage.scale
+        let renderer = UIGraphicsImageRenderer(size: targetSize, format: format)
+        let rendered = renderer.image { _ in
+            baseImage.draw(in: CGRect(origin: .zero, size: targetSize))
+            let scaleFactor = max(targetSize.width / overlaySize.width, targetSize.height / overlaySize.height)
+            let inkImage = drawing.image(
+                from: CGRect(origin: .zero, size: overlaySize),
+                scale: max(1.0, scaleFactor * baseImage.scale)
+            )
+            inkImage.draw(in: CGRect(origin: .zero, size: targetSize))
+        }
+        let ext = pathExtension.lowercased()
+        let data: Data? = (ext == "jpg" || ext == "jpeg")
+            ? rendered.jpegData(compressionQuality: 0.92)
+            : rendered.pngData()
+        guard let data else { return nil }
+        return (rendered, data)
+    }
+
+    private nonisolated static func writeCoordinatedImageData(_ data: Data, to targetURL: URL) throws {
+        let scoped = targetURL.startAccessingSecurityScopedResource()
+        defer {
+            if scoped {
+                targetURL.stopAccessingSecurityScopedResource()
+            }
+        }
+        var coordinationError: NSError?
+        var writeError: Error?
+        let coordinator = NSFileCoordinator(filePresenter: nil)
+        coordinator.coordinate(
+            writingItemAt: targetURL,
+            options: .forReplacing,
+            error: &coordinationError
+        ) { coordinatedURL in
+            do {
+                try data.write(to: coordinatedURL, options: .atomic)
+            } catch {
+                writeError = error
+            }
+        }
+        if let writeError { throw writeError }
+        if let coordinationError { throw coordinationError }
     }
 
     private func showToast(_ message: String) {
@@ -516,6 +566,31 @@ struct LocalImagePreview: View {
     }
 }
 
+@MainActor
+final class IPadImageAnnotationSessionState: ObservableObject {
+    private(set) var generation: Int = 0
+    private(set) var isMounted: Bool = true
+
+    @discardableResult
+    func beginLoadGeneration() -> Int {
+        isMounted = true
+        generation &+= 1
+        return generation
+    }
+
+    func markAppeared() {
+        isMounted = true
+    }
+
+    func markDisappeared() {
+        isMounted = false
+    }
+
+    func isCurrent(_ expectedGeneration: Int) -> Bool {
+        isMounted && generation == expectedGeneration
+    }
+}
+
 struct IPadImageInkCanvas: UIViewRepresentable {
     @Binding var drawing: PKDrawing
     let tool: PKTool
@@ -526,7 +601,7 @@ struct IPadImageInkCanvas: UIViewRepresentable {
     }
 
     func makeUIView(context: Context) -> PKCanvasView {
-        let canvas = PKCanvasView()
+        let canvas = LeafspanPKCanvasView()
         canvas.backgroundColor = .clear
         canvas.isOpaque = false
         canvas.isScrollEnabled = false
@@ -548,6 +623,7 @@ struct IPadImageInkCanvas: UIViewRepresentable {
         if canvas.drawing != drawing {
             coordinator.isSyncing = true
             canvas.drawing = drawing
+            canvas.undoManager?.removeAllActions()
             coordinator.lastKnownDrawing = drawing
             coordinator.isSyncing = false
         } else if coordinator.lastKnownDrawing != drawing {
