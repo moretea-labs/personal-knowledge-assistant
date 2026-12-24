@@ -72,7 +72,8 @@ public enum LeafspanPDFMindMapProjector {
         guard let root = document.outlineRoot else { return [] }
         let nodeCap = max(1, maxNodes)
         var remaining = nodeCap
-        var visitBudget = max(nodeCap * 8, 2_000)
+        let scaledBudget = nodeCap > (Int.max / 8) ? Int.max : nodeCap * 8
+        var visitBudget = max(scaledBudget, 2_000)
 
         func walk(_ node: PDFOutline, depth: Int) -> [LeafspanPDFOutlineItem] {
             guard depth < maxDepth, remaining > 0, visitBudget > 0 else { return [] }
@@ -171,8 +172,11 @@ public enum LeafspanPDFMindMapProjector {
             lines.append("---")
             lines.append("type: mindmap")
             lines.append("source: \(yamlScalar(pdfLinkPath))")
-            if !options.tags.isEmpty {
-                let tagList = options.tags.map(yamlScalar).joined(separator: ", ")
+            let cleanTags = options.tags
+                .map(sanitizeSingleLine)
+                .filter { !$0.isEmpty }
+            if !cleanTags.isEmpty {
+                let tagList = cleanTags.map(yamlScalar).joined(separator: ", ")
                 lines.append("tags: [\(tagList)]")
             }
             lines.append("---")
@@ -229,10 +233,15 @@ public enum LeafspanPDFMindMapProjector {
                 }
             }
         } else if !activeAnnotations.isEmpty {
-            // No PDF outline: group annotations cleanly by page.
+            // No PDF outline: group valid-page annotations cleanly by page and isolate invalid pages.
             var pagesOrder: [Int] = []
             var byPage: [Int: [LeafspanPDFStudyRecord]] = [:]
+            var unpagedAnnotations: [LeafspanPDFStudyRecord] = []
             for record in activeAnnotations {
+                guard record.page > 0 else {
+                    unpagedAnnotations.append(record)
+                    continue
+                }
                 if byPage[record.page] == nil {
                     pagesOrder.append(record.page)
                 }
@@ -241,6 +250,12 @@ public enum LeafspanPDFMindMapProjector {
             for page in pagesOrder {
                 lines.append("- [Page \(page)](\(encodedTarget)#page=\(page))")
                 for record in byPage[page] ?? [] {
+                    emitAnnotation(record, depth: 1, encodedTarget: encodedTarget, maxQuoteLength: options.maxQuoteLength, into: &lines)
+                }
+            }
+            if !unpagedAnnotations.isEmpty {
+                lines.append("- Highlights & Notes")
+                for record in unpagedAnnotations {
                     emitAnnotation(record, depth: 1, encodedTarget: encodedTarget, maxQuoteLength: options.maxQuoteLength, into: &lines)
                 }
             }
@@ -328,17 +343,19 @@ public enum LeafspanPDFMindMapProjector {
         } else {
             fragment = "page=\(record.page)"
         }
-        let link = "([p. \(record.page)](\(encodedTarget)#\(fragment)))"
+        let linkSuffix = record.page > 0
+            ? " ([p. \(record.page)](\(encodedTarget)#\(fragment)))"
+            : ""
 
         if !quoteText.isEmpty {
-            lines.append("\(indent)- \(escapeInlineText(quoteText)) \(link)")
+            lines.append("\(indent)- \(escapeInlineText(quoteText))\(linkSuffix)")
             if !noteText.isEmpty {
                 lines.append("\(indent)  > \(escapeInlineText(noteText))")
             }
         } else if !noteText.isEmpty {
-            lines.append("\(indent)- \(escapeInlineText(noteText)) \(link)")
+            lines.append("\(indent)- \(escapeInlineText(noteText))\(linkSuffix)")
         } else {
-            lines.append("\(indent)- Highlight \(link)")
+            lines.append("\(indent)- Highlight\(linkSuffix)")
         }
     }
 
@@ -369,8 +386,9 @@ public enum LeafspanPDFMindMapProjector {
     }
 
     private static func truncate(_ text: String, limit: Int) -> String {
-        guard text.count > limit else { return text }
-        let idx = text.index(text.startIndex, offsetBy: max(1, limit - 1))
+        let effectiveLimit = max(1, limit)
+        guard text.count > effectiveLimit else { return text }
+        let idx = text.index(text.startIndex, offsetBy: max(1, effectiveLimit - 1))
         return String(text[..<idx]).trimmingCharacters(in: .whitespaces) + "…"
     }
 
