@@ -54,7 +54,10 @@ struct MindMapViewportConnectorSnapshot: View, Equatable {
   /// Keep strokes legible when the map is zoomed far out, without allowing
   /// them to become excessively heavy when the user zooms in.
   static func screenLineWidth(for connector: MindMapConnector, zoom: CGFloat) -> CGFloat {
-    min(2, max(1, connector.lineWidth * max(0.0001, zoom)))
+    guard connector.lineWidth.isFinite, connector.lineWidth > 0,
+      zoom.isFinite, zoom > 0
+    else { return 1 }
+    return min(2, max(1, connector.lineWidth * max(0.0001, zoom)))
   }
 
   static func strokeRuns(
@@ -63,7 +66,9 @@ struct MindMapViewportConnectorSnapshot: View, Equatable {
   ) -> [MindMapConnectorStrokeRun] {
     guard zoom.isFinite, zoom > 0,
       mapSize.width.isFinite, mapSize.height.isFinite,
+      mapSize.width >= 0, mapSize.height >= 0,
       viewportSize.width.isFinite, viewportSize.height.isFinite,
+      viewportSize.width > 0, viewportSize.height > 0,
       offset.width.isFinite, offset.height.isFinite
     else { return [] }
 
@@ -86,6 +91,7 @@ struct MindMapViewportConnectorSnapshot: View, Equatable {
     }
 
     for connector in connectors {
+      guard connector.lineWidth.isFinite, connector.lineWidth > 0 else { continue }
       let start = mapToScreen(
         connector.start, mapSize: mapSize, viewportSize: viewportSize,
         offset: offset, zoom: zoom

@@ -365,4 +365,89 @@ final class MindMapViewportConnectorSnapshotTests: XCTestCase {
       "The full-map shared spine disappeared at overview zoom."
     )
   }
+
+  func testStrokeRunsAndLineWidthGuardNonFiniteAndNonPositiveGeometry() {
+    let parent = MindMapPlacement(
+      node: MindMapNode(id: 0, depth: 0, title: "Root"),
+      parentID: nil, center: CGPoint(x: 150, y: 200),
+      size: CGSize(width: 100, height: 60)
+    )
+    let child = MindMapPlacement(
+      node: MindMapNode(id: 1, depth: 1, title: "Child"),
+      parentID: 0, center: CGPoint(x: 400, y: 260),
+      size: CGSize(width: 100, height: 60)
+    )
+    let nanChild = MindMapPlacement(
+      node: MindMapNode(id: 2, depth: 1, title: "Bad"),
+      parentID: 0, center: CGPoint(x: CGFloat.nan, y: 260),
+      size: CGSize(width: 100, height: 60)
+    )
+    let validConnector = MindMapConnector(
+      parent: parent, child: child, style: .classic, branch: 0
+    )
+    let badConnector = MindMapConnector(
+      parent: parent, child: nanChild, style: .classic, branch: 0
+    )
+    let mapSize = CGSize(width: 800, height: 600)
+    let viewport = CGSize(width: 800, height: 600)
+
+    for invalidZoom: CGFloat in [.nan, .infinity, -.infinity, 0, -0.5] {
+      XCTAssertEqual(
+        MindMapViewportConnectorSnapshot.screenLineWidth(for: validConnector, zoom: invalidZoom),
+        1,
+        accuracy: 0.001
+      )
+      XCTAssertTrue(
+        MindMapViewportConnectorSnapshot.strokeRuns(
+          connectors: [validConnector], style: .classic,
+          mapSize: mapSize, viewportSize: viewport, offset: .zero, zoom: invalidZoom
+        ).isEmpty
+      )
+    }
+
+    let invalidMapSizes = [
+      CGSize(width: -1, height: 600),
+      CGSize(width: 800, height: -1),
+      CGSize(width: CGFloat.nan, height: 600),
+      CGSize(width: 800, height: CGFloat.infinity),
+    ]
+    for badMap in invalidMapSizes {
+      XCTAssertTrue(
+        MindMapViewportConnectorSnapshot.strokeRuns(
+          connectors: [validConnector], style: .classic,
+          mapSize: badMap, viewportSize: viewport, offset: .zero, zoom: 1
+        ).isEmpty
+      )
+    }
+
+    let invalidViewports = [
+      CGSize.zero,
+      CGSize(width: -10, height: 600),
+      CGSize(width: 800, height: 0),
+      CGSize(width: CGFloat.nan, height: 600),
+    ]
+    for badViewport in invalidViewports {
+      XCTAssertTrue(
+        MindMapViewportConnectorSnapshot.strokeRuns(
+          connectors: [validConnector], style: .classic,
+          mapSize: mapSize, viewportSize: badViewport, offset: .zero, zoom: 1
+        ).isEmpty
+      )
+    }
+
+    XCTAssertTrue(
+      MindMapViewportConnectorSnapshot.strokeRuns(
+        connectors: [validConnector], style: .classic,
+        mapSize: mapSize, viewportSize: viewport,
+        offset: CGSize(width: CGFloat.nan, height: 0), zoom: 1
+      ).isEmpty
+    )
+
+    let filteredRuns = MindMapViewportConnectorSnapshot.strokeRuns(
+      connectors: [badConnector, validConnector], style: .classic,
+      mapSize: mapSize, viewportSize: viewport, offset: .zero, zoom: 1
+    )
+    XCTAssertEqual(filteredRuns.count, 1)
+    XCTAssertFalse(filteredRuns[0].path.isEmpty)
+  }
 }
