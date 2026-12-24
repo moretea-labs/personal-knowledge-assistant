@@ -12,7 +12,7 @@ enum MarkdownDocumentTitle {
     }
 
     static func split(_ source: String) -> Split? {
-        let firstLine = source.components(separatedBy: "\n").first ?? ""
+        let firstLine = firstLine(of: source)
         let indentation = firstLine.prefix { $0 == " " }.count
         guard indentation <= 3,
               let heading = MarkdownHeadingScanner.heading(in: String(firstLine.dropFirst(indentation))),
@@ -21,8 +21,37 @@ enum MarkdownDocumentTitle {
     }
 
     static func body(afterFirstLineOf markdown: String) -> String {
-        guard let newline = markdown.firstIndex(of: "\n") else { return "" }
-        return String(markdown[markdown.index(after: newline)...])
+        let scalars = markdown.unicodeScalars
+        var index = scalars.startIndex
+        while index < scalars.endIndex {
+            let scalar = scalars[index]
+            if isLineBreak(scalar) {
+                var after = scalars.index(after: index)
+                if scalar == "\r", after < scalars.endIndex, scalars[after] == "\n" {
+                    after = scalars.index(after: after)
+                }
+                return String(scalars[after...])
+            }
+            index = scalars.index(after: index)
+        }
+        return ""
+    }
+
+    private static func firstLine(of source: String) -> String {
+        let scalars = source.unicodeScalars
+        var index = scalars.startIndex
+        while index < scalars.endIndex {
+            if isLineBreak(scalars[index]) {
+                return String(scalars[..<index])
+            }
+            index = scalars.index(after: index)
+        }
+        return source
+    }
+
+    private static func isLineBreak(_ scalar: Unicode.Scalar) -> Bool {
+        scalar == "\n" || scalar == "\r"
+            || scalar == "\u{0085}" || scalar == "\u{2028}" || scalar == "\u{2029}"
     }
 }
 

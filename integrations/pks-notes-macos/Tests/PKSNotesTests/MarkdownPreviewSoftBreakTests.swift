@@ -60,4 +60,25 @@ final class MarkdownPreviewSoftBreakTests: XCTestCase {
             try renderedHeight("```text\ncode first code second\n```") + 2
         )
     }
+
+    func testDocumentTitleSplitAndBodyHandleCRLFAndUnicodeNewlines() throws {
+        let cases: [(separator: String, body: String)] = [
+            ("\n", "Body line 1\nBody line 2"),
+            ("\r\n", "Body line 1\r\nBody line 2"),
+            ("\r", "Body line 1\rBody line 2"),
+            ("\u{0085}", "Body line 1\u{0085}Body line 2"),
+            ("\u{2028}", "Body line 1\u{2028}Body line 2"),
+            ("\u{2029}", "Body line 1\u{2029}Body line 2"),
+        ]
+
+        for entry in cases {
+            let source = "# Document Title" + entry.separator + entry.body
+            let split = try XCTUnwrap(MarkdownDocumentTitle.split(source))
+            XCTAssertEqual(split.markdown, "# Document Title")
+            XCTAssertEqual(split.title, "Document Title")
+            XCTAssertEqual(MarkdownDocumentTitle.body(afterFirstLineOf: source), entry.body)
+        }
+
+        XCTAssertEqual(MarkdownDocumentTitle.body(afterFirstLineOf: "# Title Only"), "")
+    }
 }
