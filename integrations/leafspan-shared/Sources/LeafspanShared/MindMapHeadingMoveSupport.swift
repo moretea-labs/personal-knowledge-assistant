@@ -13,13 +13,16 @@ enum LeafspanMindMapHeadingMoveSupport {
     ) -> (insertionLine: Int, desiredLevel: Int)? {
         switch placement {
         case .child:
+            guard targetLevel >= 1,
+                  targetLevel < 6,
+                  parsed.indices.contains(targetPosition) else { return nil }
             let desiredLevel = targetLevel + 1
-            guard desiredLevel <= 6 else { return nil }
             let targetDepth = parsed[targetPosition].depth
             let insertionLine = parsed[(targetPosition + 1)...]
                 .prefix(while: { $0.depth > targetDepth })
                 .first(where: { candidate in
-                    headingLevel(lines[candidate.id])
+                    guard lines.indices.contains(candidate.id) else { return false }
+                    return headingLevel(lines[candidate.id])
                         .map { $0 <= desiredLevel } ?? false
                 })?.id ?? targetEnd
             return (insertionLine: insertionLine, desiredLevel: desiredLevel)
@@ -46,7 +49,9 @@ enum LeafspanMindMapHeadingMoveSupport {
                   let currentLevel = headingLevel(moved[offset]) else {
                 continue
             }
-            guard let updated = replacingHeadingLevel(moved[offset], currentLevel + delta) else {
+            let (newLevel, overflow) = currentLevel.addingReportingOverflow(delta)
+            guard !overflow,
+                  let updated = replacingHeadingLevel(moved[offset], newLevel) else {
                 return nil
             }
             moved[offset] = updated
