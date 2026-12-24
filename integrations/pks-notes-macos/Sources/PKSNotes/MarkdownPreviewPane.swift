@@ -76,11 +76,20 @@ struct MarkdownPreviewPreparation {
 }
 
 enum MarkdownPreviewParsing {
+    private static func splitLF(_ text: String) -> [Substring] {
+        text.utf8.split(separator: 0x0A, omittingEmptySubsequences: false)
+            .map { Substring($0) }
+    }
+
+    private static func strippingTrailingCR(_ line: Substring) -> Substring {
+        line.utf8.last == 0x0D ? Substring(line.utf8.dropLast()) : line
+    }
+
     static func hasSharedDefinitions(
         _ text: String,
         codeLines suppliedCodeLines: [Bool]? = nil
     ) -> Bool {
-        let lines = text.split(separator: "\n", omittingEmptySubsequences: false)
+        let lines = splitLF(text)
         let codeLines = suppliedCodeLines?.count == lines.count
             ? suppliedCodeLines!
             : MindMapOutline.blockCodeLineFlags(in: text)
@@ -132,15 +141,16 @@ enum MarkdownPreviewParsing {
         codeLines: [Bool],
         isCancelled: () -> Bool
     ) -> Bool {
-        let lines = text.split(separator: "\n", omittingEmptySubsequences: false)
+        let lines = splitLF(text)
         guard lines.count == codeLines.count, !codeLines.contains(true) else { return false }
         let hasLeadingDocumentTitle = MarkdownDocumentTitle.split(text) != nil
 
         for (index, rawLine) in lines.enumerated() {
             if index.isMultiple(of: 128), isCancelled() { return false }
-            let indentation = rawLine.prefix { $0 == " " }.count
+            let cleanLine = strippingTrailingCR(rawLine)
+            let indentation = cleanLine.prefix { $0 == " " }.count
             guard indentation <= 3 else { return false }
-            let line = rawLine.dropFirst(indentation)
+            let line = cleanLine.dropFirst(indentation)
             guard !line.isEmpty else { continue }
 
             if index == 0, hasLeadingDocumentTitle {
@@ -187,7 +197,7 @@ enum MarkdownPreviewParsing {
         heading: String?,
         isCancelled: () -> Bool
     ) -> [MarkdownSection] {
-        let lines = text.split(separator: "\n", omittingEmptySubsequences: false)
+        let lines = splitLF(text)
         var result: [MarkdownSection] = []
         var currentLines: [Substring] = []
         var currentBytes = 0
@@ -212,7 +222,7 @@ enum MarkdownPreviewParsing {
 
         for (index, line) in lines.enumerated() {
             if index.isMultiple(of: 128), isCancelled() { return [] }
-            if line.isEmpty, currentBytes >= paragraphChunkByteLimit {
+            if strippingTrailingCR(line).isEmpty, currentBytes >= paragraphChunkByteLimit {
                 // Keep the separator line at the start of the next chunk so line
                 // counts still map to the source editor's canonical lines.
                 flush()
@@ -225,7 +235,7 @@ enum MarkdownPreviewParsing {
         }
 
         if !currentLines.isEmpty {
-            if currentLines.allSatisfy(\.isEmpty), let lastIndex = result.indices.last {
+            if currentLines.allSatisfy({ strippingTrailingCR($0).isEmpty }), let lastIndex = result.indices.last {
                 let suffix = currentLines.joined(separator: "\n")
                 let last = result[lastIndex]
                 result[lastIndex] = MarkdownSection(

@@ -81,4 +81,37 @@ final class MarkdownPreviewSoftBreakTests: XCTestCase {
 
         XCTAssertEqual(MarkdownDocumentTitle.body(afterFirstLineOf: "# Title Only"), "")
     }
+
+    func testHasSharedDefinitionsDetectsReferenceDefinitionOnCRLFLines() {
+        let crlf = "# Title\r\nSee [guide][g].\r\n\r\n[g]: https://example.com\r\n"
+        XCTAssertTrue(MarkdownPreviewParsing.hasSharedDefinitions(crlf))
+
+        let crlfWithoutDef = "# Title\r\nPlain paragraph.\r\n"
+        XCTAssertFalse(MarkdownPreviewParsing.hasSharedDefinitions(crlfWithoutDef))
+
+        let crlfInsideFence = "# Title\r\n```markdown\r\n[g]: https://example.com\r\n```\r\n"
+        XCTAssertFalse(MarkdownPreviewParsing.hasSharedDefinitions(crlfInsideFence))
+    }
+
+    func testLargeCRLFProseChunksParagraphsWhileSetextUnderlineStaysSingleSection() {
+        let paragraph = String(repeating: "Alpha beta gamma delta. ", count: 40)
+        let crlfProse = Array(repeating: paragraph, count: 20).joined(separator: "\r\n\r\n")
+        let proseCodeLines = MindMapOutline.blockCodeLineFlags(in: crlfProse)
+        let proseSections = MarkdownPreviewParsing.previewSections(
+            in: crlfProse,
+            codeLines: proseCodeLines,
+            allowParagraphChunking: true
+        )
+        XCTAssertGreaterThan(proseSections.count, 1)
+        XCTAssertEqual(proseSections.map(\.markdown).joined(separator: "\n"), crlfProse)
+
+        let crlfWithSetext = crlfProse + "\r\n\r\nHeading\r\n-------\r\n" + paragraph
+        let setextCodeLines = MindMapOutline.blockCodeLineFlags(in: crlfWithSetext)
+        let setextSections = MarkdownPreviewParsing.previewSections(
+            in: crlfWithSetext,
+            codeLines: setextCodeLines,
+            allowParagraphChunking: true
+        )
+        XCTAssertEqual(setextSections.count, 1)
+    }
 }
