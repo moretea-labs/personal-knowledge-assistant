@@ -390,4 +390,57 @@ final class PDFSearchNavigatorTests: XCTestCase {
         XCTAssertEqual(iCloudLikeHit.sourceLabel, "iCloud Drive")
         XCTAssertEqual(iCloudLikeHit.sourceLocation, "Leafspan")
     }
+
+    func testSearchWorkspaceWithPDFsMergesMarkdownAndPDFAndExtractsMatchedPage() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("leafspan-merged-search-\(UUID().uuidString)", isDirectory: true)
+        let folder = root.appendingPathComponent("Papers", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let noteURL = root.appendingPathComponent("Study Overview.md")
+        try "# Study Overview\n\nCovers local-first note workflows.\n".write(to: noteURL, atomically: true, encoding: .utf8)
+
+        let pdfData = try LeafspanStarterGuideKit.generateSamplePDFData(isChinese: false)
+        let pdfURL = folder.appendingPathComponent("Leafspan-Starter.pdf")
+        try pdfData.write(to: pdfURL)
+
+        let entries = [
+            LeafspanSearchEntry(item: LeafspanSearchDocument(url: noteURL, name: "Study Overview", isMarkdown: true), insertionOrder: 0),
+            LeafspanSearchEntry(item: LeafspanSearchDocument(url: pdfURL, name: "Leafspan-Starter", isMarkdown: false), insertionOrder: 1),
+        ]
+
+        // 1. Query appearing in both Markdown and PDF surfaces both hits with matched PDF page metadata.
+        let sharedResult = LeafspanPDFSearchNavigator.searchWorkspaceWithPDFs(
+            entries: entries,
+            root: root,
+            query: "local-first",
+            cache: nil
+        )
+        XCTAssertEqual(Set(sharedResult.hits.map(\.title)), ["Study Overview", "Leafspan-Starter"])
+        let pdfHit = try XCTUnwrap(sharedResult.hits.first { $0.title == "Leafspan-Starter" })
+        XCTAssertEqual(LeafspanPDFSearchNavigator.matchedPDFPage(for: pdfHit, isPDF: true), 1)
+        XCTAssertNil(LeafspanPDFSearchNavigator.matchedPDFPage(for: pdfHit, isPDF: false))
+        XCTAssertEqual(pdfHit.sourceLocation, "Papers")
+
+        // 2. Query matching the PDF filename must not emit a duplicate PDF content hit.
+        let filenameResult = LeafspanPDFSearchNavigator.searchWorkspaceWithPDFs(
+            entries: entries,
+            root: root,
+            query: "Leafspan-Starter",
+            cache: nil
+        )
+        XCTAssertEqual(filenameResult.hits.filter { $0.localFileURL == pdfURL.standardizedFileURL }.count, 1)
+
+        // 3. Page-2-only PDF content query must surface the PDF hit with page 2 extracted.
+        let page2Result = LeafspanPDFSearchNavigator.searchWorkspaceWithPDFs(
+            entries: entries,
+            root: root,
+            query: "jump-back",
+            cache: nil
+        )
+        let page2Hit = try XCTUnwrap(page2Result.hits.first)
+        XCTAssertEqual(page2Hit.title, "Leafspan-Starter")
+        XCTAssertEqual(LeafspanPDFSearchNavigator.matchedPDFPage(for: page2Hit, isPDF: true), 2)
+    }
 }

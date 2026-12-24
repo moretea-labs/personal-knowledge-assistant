@@ -2688,4 +2688,40 @@ final class LeafspanIPadLifecycleTests: XCTestCase {
         coordinator.openSearchHit(hit)
         XCTAssertEqual(coordinator.selectedDocument?.url.standardizedFileURL, pdfURL.standardizedFileURL)
     }
+
+    @MainActor
+    func testLibraryUpdateSearchSurfacesPDFContentHitWithoutDuplicateFilenameHits() async throws {
+        let pdfData = try LeafspanStarterGuideKit.generateSamplePDFData(isChinese: false)
+        let pdfURL = tempWorkspace.appendingPathComponent("LibraryPDF.pdf")
+        try pdfData.write(to: pdfURL)
+
+        let coordinator = IPadWorkspaceCoordinator()
+        coordinator.openWorkspaceForUITest(tempWorkspace)
+        await waitUntilScanned(coordinator)
+
+        coordinator.updateSearch("jump-back")
+        let deadline = Date().addingTimeInterval(3.0)
+        while Date() < deadline {
+            if !coordinator.isSearching && !coordinator.searchResult.hits.isEmpty {
+                break
+            }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+
+        let hit = try XCTUnwrap(coordinator.searchResult.hits.first)
+        XCTAssertEqual(hit.localFileURL, pdfURL.standardizedFileURL)
+        XCTAssertEqual(LeafspanPDFSearchNavigator.matchedPDFPage(for: hit, isPDF: true), 2)
+
+        let doc = try XCTUnwrap(coordinator.document(at: pdfURL))
+        let foundation = IPadWorkspaceFoundationState()
+        foundation.bindWorkspace(root: tempWorkspace, documents: coordinator.documents)
+        if let matchedPage = LeafspanPDFSearchNavigator.matchedPDFPage(for: hit, isPDF: doc.kind == .pdf) {
+            foundation.updateSession(document: doc) { $0.viewport.page = matchedPage }
+        }
+        XCTAssertEqual(foundation.session(for: doc).viewport.page, 2)
+
+        coordinator.updateSearch("")
+        XCTAssertTrue(coordinator.searchResult.hits.isEmpty)
+        XCTAssertFalse(coordinator.isSearching)
+    }
 }

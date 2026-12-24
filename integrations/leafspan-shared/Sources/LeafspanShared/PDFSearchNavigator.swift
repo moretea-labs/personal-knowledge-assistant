@@ -60,6 +60,48 @@ public enum LeafspanPDFSearchNavigator {
         return nil
     }
 
+    /// Extracts a 1-based matched PDF page number for a search hit when the resolved document is a PDF.
+    public static func matchedPDFPage(for hit: LeafspanSearchHit, isPDF: Bool) -> Int? {
+        guard isPDF,
+              let snippet = hit.snippet,
+              let page = extractPageNumber(fromSnippet: snippet) else {
+            return nil
+        }
+        return max(1, page)
+    }
+
+    /// Searches Markdown/handwritten entries and appends bounded PDF content matches for PDFs not
+    /// already present in the primary result set.
+    public static func searchWorkspaceWithPDFs(
+        entries: [LeafspanSearchEntry],
+        root: URL,
+        query: String,
+        cache: LeafspanWorkspaceSearchCache? = LeafspanWorkspaceSearchCache.shared
+    ) -> LeafspanWorkspaceSearch.Result {
+        let base = LeafspanWorkspaceSearch.search(
+            entries: entries,
+            root: root,
+            query: query,
+            cache: cache
+        )
+        #if canImport(PDFKit)
+        let existingURIs = Set(base.hits.map(\.uri))
+        let pdfHits = searchWorkspacePDFs(
+            entries: entries,
+            root: root,
+            query: query,
+            excludingURIs: existingURIs
+        )
+        guard !pdfHits.isEmpty else { return base }
+        return LeafspanWorkspaceSearch.Result(
+            hits: base.hits + pdfHits,
+            coverage: base.coverage
+        )
+        #else
+        return base
+        #endif
+    }
+
     #if canImport(PDFKit)
     /// Finds the first (or best-matching) 1-based page number matching `query` in `document`.
     public static func findFirstMatchingPage(

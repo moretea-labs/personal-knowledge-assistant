@@ -50,12 +50,7 @@ enum IPadQuickOpenSplitPolicy {
     }
 
     static func matchedPDFPage(for hit: LeafspanSearchHit, resolvedKind: LeafspanDocumentKind) -> Int? {
-        guard resolvedKind == .pdf,
-              let snippet = hit.snippet,
-              let page = LeafspanPDFSearchNavigator.extractPageNumber(fromSnippet: snippet) else {
-            return nil
-        }
-        return max(1, page)
+        LeafspanPDFSearchNavigator.matchedPDFPage(for: hit, isPDF: resolvedKind == .pdf)
     }
 }
 
@@ -372,15 +367,12 @@ struct IPadQuickOpenSheet: View {
             try? await Task.sleep(for: .milliseconds(100))
             guard !Task.isCancelled else { return }
             let mergedHits = await Task.detached(priority: .userInitiated) { () -> [LeafspanSearchHit] in
-                let result = LeafspanWorkspaceSearch.search(entries: entries, root: root, query: cleaned)
-                let existingURIs = Set(result.hits.map(\.uri))
-                let pdfHits = LeafspanPDFSearchNavigator.searchWorkspacePDFs(
+                LeafspanPDFSearchNavigator.searchWorkspaceWithPDFs(
                     entries: entries,
                     root: root,
                     query: cleaned,
-                    excludingURIs: existingURIs
-                )
-                return result.hits + pdfHits
+                    cache: LeafspanWorkspaceSearchCache.shared
+                ).hits
             }.value
             guard !Task.isCancelled else { return }
             if !mergedHits.isEmpty || instantHits.isEmpty {

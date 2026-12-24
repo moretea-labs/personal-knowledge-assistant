@@ -2328,4 +2328,54 @@ final class LeafspanIPadUITests: XCTestCase {
         backButton.tap()
         XCTAssertTrue(libraryItem(app, filename: "Sample Paper.pdf").waitForExistence(timeout: 8))
     }
+
+    @MainActor
+    func testLibrarySearchPDFContentOpensMatchedPage() throws {
+        let app = launchApp()
+
+        let inlineSearchField = app.textFields["leafspan.library.searchField"]
+        guard inlineSearchField.waitForExistence(timeout: 8) else {
+            throw XCTSkip("Inline library search bar only appears in regular width; compact routes via Quick Open")
+        }
+
+        // Allow deferred search index (900ms) to populate workspace entries before querying PDF content.
+        Thread.sleep(forTimeInterval: 2.2)
+        inlineSearchField.tap()
+        inlineSearchField.typeText("Acceptance PDF Page 2")
+
+        let pdfHitTitle = app.staticTexts["Sample Paper"]
+        XCTAssertTrue(pdfHitTitle.waitForExistence(timeout: 8), "Library Search should surface PDF content search hit")
+        XCTAssertFalse(app.staticTexts["Local-pdf"].exists)
+
+        if let shotDir = ProcessInfo.processInfo.environment["LEAFSPAN_UI_SHOT_DIR"], !shotDir.isEmpty {
+            let dirURL = URL(fileURLWithPath: shotDir, isDirectory: true)
+            try FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
+            try XCUIScreen.main.screenshot().pngRepresentation
+                .write(to: dirURL.appendingPathComponent("library_search_pdf_content_hit.png"), options: .atomic)
+        }
+
+        pdfHitTitle.tap()
+
+        let switcherButton = app.buttons["leafspan.host.documentSwitcher"]
+        XCTAssertTrue(switcherButton.waitForExistence(timeout: 8), "Tapping PDF search hit should open Document Studio")
+        XCTAssertTrue(app.staticTexts["2 / 2"].waitForExistence(timeout: 5), "Opening PDF content hit from Library Search should land on matched page 2")
+
+        if let shotDir = ProcessInfo.processInfo.environment["LEAFSPAN_UI_SHOT_DIR"], !shotDir.isEmpty {
+            let dirURL = URL(fileURLWithPath: shotDir, isDirectory: true)
+            try FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
+            try XCUIScreen.main.screenshot().pngRepresentation
+                .write(to: dirURL.appendingPathComponent("library_search_pdf_opened_page2.png"), options: .atomic)
+        }
+
+        let backButton = app.buttons["leafspan.host.backToLibrary"]
+        XCTAssertTrue(backButton.waitForExistence(timeout: 6))
+        backButton.tap()
+        XCTAssertTrue(inlineSearchField.waitForExistence(timeout: 6))
+
+        let clearBtn = app.buttons["leafspan.library.searchClear"]
+        if clearBtn.waitForExistence(timeout: 3) {
+            clearBtn.tap()
+        }
+        XCTAssertTrue(libraryItem(app, filename: "Sample Paper.pdf").waitForExistence(timeout: 8))
+    }
 }

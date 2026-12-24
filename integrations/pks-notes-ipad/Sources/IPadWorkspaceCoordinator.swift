@@ -654,7 +654,7 @@ final class IPadWorkspaceCoordinator: ObservableObject {
                     builtEntries = nil
                     effectiveEntries = entries
                 }
-                let result = LeafspanWorkspaceSearch.search(
+                let result = LeafspanPDFSearchNavigator.searchWorkspaceWithPDFs(
                     entries: effectiveEntries,
                     root: root,
                     query: trimmed,

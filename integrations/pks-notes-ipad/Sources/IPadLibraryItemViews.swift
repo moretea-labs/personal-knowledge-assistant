@@ -293,6 +293,7 @@ struct IPadLibraryShelfListRow<MenuContent: View>: View {
 
 struct IPadLibrarySearchResultsShelf: View {
     @EnvironmentObject private var workspace: IPadWorkspaceCoordinator
+    @EnvironmentObject private var foundation: IPadWorkspaceFoundationState
     @EnvironmentObject private var appearance: IPadAppearanceStore
 
     @Binding var searchVisibleLimit: Int
@@ -318,7 +319,16 @@ struct IPadLibrarySearchResultsShelf: View {
                 LazyVStack(spacing: 8) {
                     ForEach(Array(visibleHits.enumerated()), id: \.element.id) { idx, hit in
                         Button {
-                            if let url = hit.localFileURL, let doc = workspace.document(at: url) {
+                            if let doc = workspace.document(withID: hit.uri)
+                                ?? hit.localFileURL.flatMap({ workspace.document(at: $0) }) {
+                                if let matchedPage = LeafspanPDFSearchNavigator.matchedPDFPage(
+                                    for: hit,
+                                    isPDF: doc.kind == .pdf
+                                ) {
+                                    foundation.updateSession(document: doc) { session in
+                                        session.viewport.page = matchedPage
+                                    }
+                                }
                                 onOpenDocument(doc)
                             }
                         } label: {
