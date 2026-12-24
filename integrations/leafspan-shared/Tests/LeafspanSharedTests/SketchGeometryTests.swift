@@ -150,4 +150,87 @@ final class SketchGeometryTests: XCTestCase {
             XCTAssertGreaterThan(nonZeroBytes, 1000, "Renderer should draw visible pixels (compact=\(compact))")
         }
     }
+
+    func testCachedCGPathsGuardNonFiniteAndOversizedInputs() {
+        let nonFiniteRects: [CGRect] = [
+            CGRect(x: CGFloat.nan, y: 0, width: 100, height: 60),
+            CGRect(x: 0, y: CGFloat.infinity, width: 100, height: 60),
+            CGRect(x: 0, y: 0, width: CGFloat.infinity, height: 60),
+            CGRect(x: 0, y: 0, width: 100, height: CGFloat.nan),
+        ]
+        for rect in nonFiniteRects {
+            XCTAssertTrue(
+                LeafspanSketchGeometry.cachedShapeCGPaths(for: .rectangle, in: rect, seed: "nf", roughness: .nan).isEmpty
+            )
+            XCTAssertTrue(
+                LeafspanSketchGeometry.cachedHachureCGPath(
+                    for: .rectangle,
+                    in: rect,
+                    seed: "nf",
+                    roughness: .infinity,
+                    spacing: .infinity
+                ).isEmpty
+            )
+        }
+
+        let validRect = CGRect(x: 0, y: 0, width: 120, height: 80)
+        XCTAssertTrue(
+            LeafspanSketchGeometry.cachedHachureCGPath(
+                for: .rectangle,
+                in: validRect,
+                seed: "huge-spacing",
+                roughness: .nan,
+                spacing: 1e20
+            ).isEmpty
+        )
+        XCTAssertFalse(
+            LeafspanSketchGeometry.cachedShapeCGPaths(
+                for: .rectangle,
+                in: validRect,
+                seed: "nan-rough",
+                roughness: .nan
+            ).isEmpty
+        )
+
+        let hugeRect = CGRect(x: 0, y: 0, width: 1e12, height: 1e12)
+        XCTAssertFalse(
+            LeafspanSketchGeometry.cachedShapeCGPaths(for: .rectangle, in: hugeRect, seed: "huge").isEmpty
+        )
+    }
+
+    func testConnectorStrokeGuardsNonFiniteInputs() {
+        let empty = LeafspanSketchGeometry.connectorStroke(
+            from: CGPoint(x: 0, y: 0),
+            to: CGPoint(x: CGFloat.infinity, y: 10),
+            style: .curved,
+            seed: "inf"
+        )
+        XCTAssertTrue(empty.points.isEmpty)
+
+        let nanStart = LeafspanSketchGeometry.connectorStroke(
+            from: CGPoint(x: CGFloat.nan, y: 0),
+            to: CGPoint(x: 100, y: 50),
+            style: .straight,
+            seed: "nan"
+        )
+        XCTAssertTrue(nanStart.points.isEmpty)
+
+        let overflowDist = LeafspanSketchGeometry.connectorStroke(
+            from: CGPoint(x: -1e308, y: 0),
+            to: CGPoint(x: 1e308, y: 0),
+            style: .straight,
+            seed: "overflow"
+        )
+        XCTAssertEqual(overflowDist.points.count, 2)
+
+        let finiteWithNaNRoughness = LeafspanSketchGeometry.connectorStroke(
+            from: CGPoint(x: 0, y: 0),
+            to: CGPoint(x: 120, y: 80),
+            style: .curved,
+            seed: "nan-r",
+            roughness: .nan
+        )
+        XCTAssertGreaterThan(finiteWithNaNRoughness.points.count, 2)
+        XCTAssertTrue(finiteWithNaNRoughness.points.allSatisfy { $0.x.isFinite && $0.y.isFinite })
+    }
 }

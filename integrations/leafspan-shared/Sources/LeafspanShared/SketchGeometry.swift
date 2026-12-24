@@ -194,9 +194,10 @@ public enum LeafspanSketchGeometry {
                 if scale <= 0 {
                     self.outlines.removeAllObjects()
                     self.hachures.removeAllObjects()
-                } else {
-                    let costLimit = max(1024, Int(Double(Self.baseCostLimit) * scale))
-                    let countLimit = max(16, Int(Double(Self.baseCountLimit) * scale))
+                } else if scale.isFinite {
+                    let clampedScale = min(scale, 16.0)
+                    let costLimit = max(1024, Int(Double(Self.baseCostLimit) * clampedScale))
+                    let countLimit = max(16, Int(Double(Self.baseCountLimit) * clampedScale))
                     self.outlines.totalCostLimit = costLimit
                     self.outlines.countLimit = countLimit
                     self.hachures.totalCostLimit = costLimit
@@ -219,16 +220,23 @@ public enum LeafspanSketchGeometry {
         seed: String,
         roughness: CGFloat = 1.0
     ) -> [CGPath] {
-        guard rect.width > 4, rect.height > 4 else { return [] }
+        guard rect.origin.x.isFinite, rect.origin.y.isFinite,
+              rect.width.isFinite, rect.height.isFinite,
+              rect.width > 4, rect.height > 4 else { return [] }
+        let safeRoughness = roughness.isFinite ? max(0, min(2.0, roughness)) : 1.0
         let qw = (rect.width * 2).rounded() / 2
         let qh = (rect.height * 2).rounded() / 2
-        let qr = Int((max(0, min(2.0, roughness)) * 20).rounded())
+        let maxCacheCoord = CGFloat(Int32.max)
+        guard qw.isFinite, qh.isFinite, qw * 2 <= maxCacheCoord, qh * 2 <= maxCacheCoord else {
+            return shapePaths(for: shape, in: rect, seed: seed, roughness: safeRoughness).map { $0.cgPath() }
+        }
+        let qr = Int((safeRoughness * 20).rounded())
         let key = "\(shape.rawValue)|\(Int(qw * 2))|\(Int(qh * 2))|\(qr)|\(seed)" as NSString
         if let hit = SketchCGPathCache.shared.outlines.object(forKey: key) {
             return translated(hit.paths, origin: rect.origin)
         }
         let localRect = CGRect(x: 0, y: 0, width: qw, height: qh)
-        let built = shapePaths(for: shape, in: localRect, seed: seed, roughness: roughness).map { $0.cgPath() }
+        let built = shapePaths(for: shape, in: localRect, seed: seed, roughness: safeRoughness).map { $0.cgPath() }
         SketchCGPathCache.shared.outlines.setObject(CachedCGPathsEntry(built), forKey: key, cost: max(128, built.count * 512))
         return translated(built, origin: rect.origin)
     }
@@ -242,11 +250,32 @@ public enum LeafspanSketchGeometry {
         roughness: CGFloat = 1.0,
         spacing: CGFloat? = nil
     ) -> CGPath {
-        guard rect.width > 10, rect.height > 10 else { return CGMutablePath() }
+        guard rect.origin.x.isFinite, rect.origin.y.isFinite,
+              rect.width.isFinite, rect.height.isFinite,
+              rect.width > 10, rect.height > 10 else { return CGMutablePath() }
+        let safeRoughness = roughness.isFinite ? max(0, min(2.0, roughness)) : 1.0
+        let safeSpacing: CGFloat? = spacing.flatMap { $0.isFinite ? $0 : nil }
         let qw = (rect.width * 2).rounded() / 2
         let qh = (rect.height * 2).rounded() / 2
-        let qr = Int((max(0, min(2.0, roughness)) * 20).rounded())
-        let qs = spacing.map { Int(($0 * 2).rounded()) } ?? -1
+        let maxCacheCoord = CGFloat(Int32.max)
+        guard qw.isFinite, qh.isFinite, qw * 2 <= maxCacheCoord, qh * 2 <= maxCacheCoord else {
+            return hachurePath(
+                for: shape,
+                in: rect,
+                seed: seed,
+                crossHatch: crossHatch,
+                roughness: safeRoughness,
+                spacing: safeSpacing
+            ).cgPath()
+        }
+        let qr = Int((safeRoughness * 20).rounded())
+        let qs: Int
+        if let safeSpacing {
+            let doubled = (safeSpacing * 2).rounded()
+            qs = (doubled >= Double(Int32.min) && doubled <= Double(Int32.max)) ? Int(doubled) : -1
+        } else {
+            qs = -1
+        }
         let key = "\(shape.rawValue)|\(Int(qw * 2))|\(Int(qh * 2))|\(crossHatch ? 1 : 0)|\(qr)|\(qs)|\(seed)" as NSString
         if let hit = SketchCGPathCache.shared.hachures.object(forKey: key), let first = hit.paths.first {
             return translated([first], origin: rect.origin).first ?? first
@@ -257,8 +286,8 @@ public enum LeafspanSketchGeometry {
             in: localRect,
             seed: seed,
             crossHatch: crossHatch,
-            roughness: roughness,
-            spacing: spacing
+            roughness: safeRoughness,
+            spacing: safeSpacing
         ).cgPath()
         SketchCGPathCache.shared.hachures.setObject(CachedCGPathsEntry([built]), forKey: key, cost: 1024)
         return translated([built], origin: rect.origin).first ?? built
@@ -503,13 +532,17 @@ public enum LeafspanSketchGeometry {
         seed: String,
         roughness: CGFloat = 1.0
     ) -> LeafspanSketchStroke {
+        guard start.x.isFinite, start.y.isFinite, end.x.isFinite, end.y.isFinite else {
+            return LeafspanSketchStroke(points: [], closed: false)
+        }
+        let safeRoughness = roughness.isFinite ? max(0, roughness) : 1.0
         var rng = SeededRNG(seed: "conn:" + seed)
         let dist = hypot(end.x - start.x, end.y - start.y)
-        guard dist > 2 else {
+        guard dist.isFinite, dist > 2 else {
             return LeafspanSketchStroke(points: [LeafspanSketchPoint(x: start.x, y: start.y), LeafspanSketchPoint(x: end.x, y: end.y)], closed: false)
         }
-        let steps = max(6, min(20, Int(dist / 26)))
-        let amp = max(0.5, min(2.2, dist * 0.008)) * roughness
+        let steps = max(6, min(20, Int(min(dist / 26, 20))))
+        let amp = max(0.5, min(2.2, dist * 0.008)) * safeRoughness
         var pts: [LeafspanSketchPoint] = []
         pts.reserveCapacity(steps + 1)
 
