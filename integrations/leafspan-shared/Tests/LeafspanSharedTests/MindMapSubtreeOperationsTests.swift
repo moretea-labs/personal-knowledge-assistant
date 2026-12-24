@@ -303,4 +303,61 @@ final class MindMapSubtreeOperationsTests: XCTestCase {
             placement: .after
         ))
     }
+
+    func testResolveListMoveInsertionGuardsCountAndMalformedChildBounds() {
+        let root = LeafspanMindMapNode(id: 1, depth: 0, title: "Target")
+        let earlier = LeafspanMindMapNode(id: 0, depth: 1, title: "MalformedChild")
+        let lines = ["- Earlier", "- Target"]
+
+        // Negative or exceeding count is rejected cleanly.
+        XCTAssertNil(LeafspanMindMapSubtreeOperations.resolveListMoveInsertion(
+            lines: lines,
+            parsed: [root],
+            targetPosition: 0,
+            targetID: 1,
+            placement: .after,
+            count: -1
+        ))
+        XCTAssertNil(LeafspanMindMapSubtreeOperations.resolveListMoveInsertion(
+            lines: lines,
+            parsed: [root],
+            targetPosition: 0,
+            targetID: 1,
+            placement: .child,
+            count: lines.count + 1
+        ))
+
+        // A child node whose id precedes targetID must not place .child insertion before targetID.
+        XCTAssertNil(LeafspanMindMapSubtreeOperations.resolveListMoveInsertion(
+            lines: lines,
+            parsed: [root, earlier],
+            targetPosition: 0,
+            targetID: 1,
+            placement: .child,
+            count: lines.count
+        ))
+
+        // A sibling whose id precedes targetID must not yield targetEnd < targetID for .after.
+        let earlierSibling = LeafspanMindMapNode(id: 0, depth: 0, title: "MalformedSibling")
+        XCTAssertNil(LeafspanMindMapSubtreeOperations.resolveListMoveInsertion(
+            lines: lines,
+            parsed: [root, earlierSibling],
+            targetPosition: 0,
+            targetID: 1,
+            placement: .after,
+            count: lines.count
+        ))
+
+        // Valid .after still works when bounds are coherent.
+        let valid = LeafspanMindMapSubtreeOperations.resolveListMoveInsertion(
+            lines: lines,
+            parsed: [root],
+            targetPosition: 0,
+            targetID: 1,
+            placement: .after,
+            count: lines.count
+        )
+        XCTAssertEqual(valid?.insertionLine, 2)
+        XCTAssertEqual(valid?.desiredIndent, 0)
+    }
 }
