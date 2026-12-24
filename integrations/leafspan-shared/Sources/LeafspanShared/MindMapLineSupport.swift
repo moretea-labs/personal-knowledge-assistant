@@ -105,6 +105,10 @@ enum LeafspanMindMapLineSupport {
         _ context: LeafspanMindMapLineSupport.EditContext
     ) -> Int {
         var structuralEnd = context.lines.count
+        guard context.parsed.indices.contains(context.position),
+              context.lines.indices.contains(context.node.id) else {
+            return structuralEnd
+        }
         if context.position + 1 < context.parsed.count {
             for candidate in context.parsed[
                 (context.position + 1)...

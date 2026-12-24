@@ -93,4 +93,44 @@ final class MindMapLineSupportBoundaryTests: XCTestCase {
             )
         )
     }
+
+    func testShiftSubtreeEndLineGuardsOutOfBoundsPositionAndNodeID() {
+        let lines = ["- Root", "  - Child"]
+        let nodes = [
+            LeafspanMindMapNode(id: 0, depth: 0, title: "Root"),
+            LeafspanMindMapNode(id: 1, depth: 1, title: "Child"),
+        ]
+
+        let negativePos = LeafspanMindMapLineSupport.EditContext(
+            parsed: nodes,
+            position: -1,
+            node: nodes[0],
+            lines: lines
+        )
+        XCTAssertEqual(LeafspanMindMapLineSupport.shiftSubtreeEndLine(negativePos), lines.count)
+
+        let outOfBoundsPos = LeafspanMindMapLineSupport.EditContext(
+            parsed: nodes,
+            position: 5,
+            node: nodes[0],
+            lines: lines
+        )
+        XCTAssertEqual(LeafspanMindMapLineSupport.shiftSubtreeEndLine(outOfBoundsPos), lines.count)
+
+        let outOfBoundsNodeID = LeafspanMindMapLineSupport.EditContext(
+            parsed: [LeafspanMindMapNode(id: 99, depth: 0, title: "Ghost")],
+            position: 0,
+            node: LeafspanMindMapNode(id: 99, depth: 0, title: "Ghost"),
+            lines: lines
+        )
+        XCTAssertEqual(LeafspanMindMapLineSupport.shiftSubtreeEndLine(outOfBoundsNodeID), lines.count)
+
+        let negativeNodeID = LeafspanMindMapLineSupport.EditContext(
+            parsed: [LeafspanMindMapNode(id: -2, depth: 0, title: "Neg")],
+            position: 0,
+            node: LeafspanMindMapNode(id: -2, depth: 0, title: "Neg"),
+            lines: lines
+        )
+        XCTAssertEqual(LeafspanMindMapLineSupport.shiftSubtreeEndLine(negativeNodeID), lines.count)
+    }
 }
