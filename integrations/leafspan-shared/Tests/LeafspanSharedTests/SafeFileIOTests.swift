@@ -182,6 +182,45 @@ final class SafeFileIOTests: XCTestCase {
         XCTAssertTrue(fourth.lastPathComponent.hasSuffix("-3)"))
     }
 
+    func testWriteTextAtomicallyDetectsSHA256DriftWhenExpectedModifiedAtIsNil() throws {
+        let target = tempRoot.appendingPathComponent("hash-only.md")
+        try "remote".write(to: target, atomically: true, encoding: .utf8)
+        let staleHash = LeafspanSafeFileWriter.sha256Hex(Data("base".utf8))
+
+        let outcome = try LeafspanSafeFileWriter.writeTextAtomically(
+            "local",
+            to: target,
+            expectedModifiedAt: nil,
+            expectedSHA256: staleHash
+        )
+
+        guard case .conflictSaved(let conflictURL, _) = outcome else {
+            return XCTFail("Expected .conflictSaved when SHA-256 differs and expectedModifiedAt is nil, got \(outcome)")
+        }
+        XCTAssertEqual(try String(contentsOf: target, encoding: .utf8), "remote")
+        XCTAssertEqual(try String(contentsOf: conflictURL, encoding: .utf8), "local")
+    }
+
+    func testWriteTextAtomicallyPreservesUTF16LittleEndianAndStripsLeadingBOM() throws {
+        let target = tempRoot.appendingPathComponent("utf16le.md")
+        let outcome = try LeafspanSafeFileWriter.writeTextAtomically(
+            "\u{FEFF}hi\nbye",
+            to: target,
+            expectedModifiedAt: nil,
+            encoding: .utf16LittleEndian,
+            lineEnding: .lf
+        )
+
+        guard case .written = outcome else {
+            return XCTFail("Expected .written outcome, got \(outcome)")
+        }
+        let raw = try Data(contentsOf: target)
+        XCTAssertEqual(Array(raw.prefix(2)), [0xFF, 0xFE])
+        let decoded = try XCTUnwrap(String(data: raw.dropFirst(2), encoding: .utf16LittleEndian))
+        XCTAssertEqual(decoded, "hi\nbye")
+        XCTAssertFalse(decoded.hasPrefix("\u{FEFF}"))
+    }
+
     func testSHA256HexMatchesKnownEmptyAndSampleDigests() {
         XCTAssertEqual(
             LeafspanSafeFileWriter.sha256Hex(Data()),
