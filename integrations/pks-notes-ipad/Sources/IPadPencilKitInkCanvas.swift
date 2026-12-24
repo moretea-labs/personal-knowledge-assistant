@@ -172,8 +172,8 @@ final class IPadInkHostState: ObservableObject {
         }
     }
 
-    fileprivate func updateViewport(offset: CGPoint, zoom: CGFloat, viewport size: CGSize? = nil) {
-        pendingViewportUpdate = (offset: offset, zoom: zoom, viewport: size)
+    func updateViewport(offset: CGPoint, zoom: CGFloat, viewport size: CGSize? = nil) {
+        pendingViewportUpdate = (offset: offset, zoom: zoom, viewport: size ?? pendingViewportUpdate?.viewport)
         guard !viewportUpdateScheduled else { return }
         viewportUpdateScheduled = true
         DispatchQueue.main.async { [weak self] in

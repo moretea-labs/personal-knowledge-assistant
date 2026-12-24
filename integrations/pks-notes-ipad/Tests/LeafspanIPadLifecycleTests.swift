@@ -651,6 +651,30 @@ final class LeafspanIPadLifecycleTests: XCTestCase {
         XCTAssertEqual(externalValue, 0)
     }
 
+    func testInkHostStateCoalescesViewportUpdatesAndPreservesNonNilSize() {
+        let host = IPadInkHostState()
+        let initialSize = CGSize(width: 1024, height: 768)
+
+        host.updateViewport(offset: CGPoint(x: 12, y: 24), zoom: 1.5, viewport: initialSize)
+        host.updateViewport(offset: CGPoint(x: 48, y: 96), zoom: 2.0, viewport: nil)
+
+        // Updates are coalesced onto the next main runloop turn rather than applied synchronously.
+        XCTAssertEqual(host.contentOffset, .zero)
+        XCTAssertEqual(host.zoomScale, 1.0)
+
+        let flushed = expectation(description: "coalesced viewport update flushed")
+        DispatchQueue.main.async {
+            flushed.fulfill()
+        }
+        wait(for: [flushed], timeout: 1.0)
+
+        XCTAssertEqual(host.contentOffset.x, 48, accuracy: 0.01)
+        XCTAssertEqual(host.contentOffset.y, 96, accuracy: 0.01)
+        XCTAssertEqual(host.zoomScale, 2.0, accuracy: 0.001)
+        XCTAssertEqual(host.viewportSize.width, 1024, accuracy: 0.01)
+        XCTAssertEqual(host.viewportSize.height, 768, accuracy: 0.01)
+    }
+
     func testWorkspaceSwitchClearsStaleStateAndSanitizesMindMapAndStarterGuide() async throws {
         let workspaceA = tempWorkspace.appendingPathComponent("WorkspaceA", isDirectory: true)
         let workspaceB = tempWorkspace.appendingPathComponent("WorkspaceB", isDirectory: true)
