@@ -247,7 +247,9 @@ enum MindMapVisualStyle: String, CaseIterable, Identifiable, Equatable, Sendable
 
     func branchColor(_ index: Int) -> Color {
         guard usesBranchColors else { return .accentColor }
-        return Self.branchPalette[index % Self.branchPalette.count]
+        let count = Self.branchPalette.count
+        let normalized = ((index % count) + count) % count
+        return Self.branchPalette[normalized]
     }
 
     func fill(depth: Int, branch: Int, scheme: ColorScheme) -> Color {
