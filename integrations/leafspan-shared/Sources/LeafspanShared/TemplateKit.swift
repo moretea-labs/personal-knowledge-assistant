@@ -65,11 +65,25 @@ public enum LeafspanTemplateKit {
     public static func templatesDirectory(in workspaceRoot: URL, fileManager: FileManager = .default) -> URL {
         let standardizedRoot = workspaceRoot.standardizedFileURL
         let preferred = standardizedRoot.appendingPathComponent(defaultFolderName, isDirectory: true)
+        let lowercase = standardizedRoot.appendingPathComponent("templates", isDirectory: true)
         var isDir: ObjCBool = false
+        if let entries = try? fileManager.contentsOfDirectory(atPath: standardizedRoot.path) {
+            if entries.contains(defaultFolderName),
+               fileManager.fileExists(atPath: preferred.path, isDirectory: &isDir),
+               isDir.boolValue {
+                return preferred
+            }
+            isDir = false
+            if entries.contains("templates"),
+               fileManager.fileExists(atPath: lowercase.path, isDirectory: &isDir),
+               isDir.boolValue {
+                return lowercase
+            }
+        }
+        isDir = false
         if fileManager.fileExists(atPath: preferred.path, isDirectory: &isDir), isDir.boolValue {
             return preferred
         }
-        let lowercase = standardizedRoot.appendingPathComponent("templates", isDirectory: true)
         isDir = false
         if fileManager.fileExists(atPath: lowercase.path, isDirectory: &isDir), isDir.boolValue {
             return lowercase
