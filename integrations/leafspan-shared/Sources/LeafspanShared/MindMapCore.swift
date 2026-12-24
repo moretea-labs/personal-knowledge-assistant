@@ -711,10 +711,11 @@ public enum LeafspanMindMapProjection {
                 }
                 continue
             }
-            if let marker = listMarker(in: trimmed) {
+            if listMarker(in: trimmed) != nil {
                 guard !listItemStartsWithIndentedCode(line) else { continue }
+                let markerWidth = trimmed.prefix(while: { $0 != " " && $0 != "\t" }).count
                 let title = String(
-                    trimmed.dropFirst(marker.markdownPrefix.count)
+                    trimmed.dropFirst(markerWidth)
                 ).trimmingCharacters(in: .whitespacesAndNewlines)
                 if !title.isEmpty {
                     while let parent = listIndentStack.last,
