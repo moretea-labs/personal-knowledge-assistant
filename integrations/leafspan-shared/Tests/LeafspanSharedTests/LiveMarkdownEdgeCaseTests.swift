@@ -324,4 +324,39 @@ struct LiveMarkdownEdgeCaseTests {
                 == [false, false, false, true]
         )
     }
+    @Test("Handles ordered list code padding, tab-split fence indentation, and nested list context pops")
+    func orderedListPaddingTabSplitFenceAndNestedListPop() {
+        let orderedPadding = "1.     code()\n2)    prose\n3.     \n"
+        #expect(
+            LeafspanMarkdownBlockClassifier.blockCodeLineFlags(in: orderedPadding)
+                == [true, false, false, false]
+        )
+
+        let tabSplitFence = """
+        - item
+        	```swift
+        let a = 1
+        	```
+        after
+        """
+        // list contentIndent is 2; leading tab expands to col 4 (residual 2 spaces), valid fence at offset 2.
+        #expect(
+            LeafspanMarkdownBlockClassifier.blockCodeLineFlags(in: tabSplitFence)
+                == [false, true, true, true, false]
+        )
+
+        let nestedListPop = """
+        - outer
+          - inner
+                innerCode()
+        - sibling
+              siblingCode()
+            siblingProse
+        """
+        // outer contentIndent=2, inner contentIndent=4 (col 8 is code); sibling resets to contentIndent=2 (col 6 is code, col 4 is prose).
+        #expect(
+            LeafspanMarkdownBlockClassifier.blockCodeLineFlags(in: nestedListPop)
+                == [false, false, true, false, true, false]
+        )
+    }
 }
