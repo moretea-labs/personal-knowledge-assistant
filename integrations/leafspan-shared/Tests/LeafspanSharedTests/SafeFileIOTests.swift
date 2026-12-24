@@ -607,4 +607,56 @@ final class SafeFileIOTests: XCTestCase {
         XCTAssertFalse(decoded.hasPrefix("\u{FEFF}"))
     }
 
+    func testWriteTextAtomicallyAllowsOverwriteAtExactOneSecondToleranceBoundary() throws {
+        let target = tempRoot.appendingPathComponent("exact-one-second.md")
+        try "initial".write(to: target, atomically: true, encoding: .utf8)
+        let attrs = try fm.attributesOfItem(atPath: target.path)
+        let diskModified = try XCTUnwrap(attrs[.modificationDate] as? Date)
+        let exactBoundary = diskModified.addingTimeInterval(-1.0)
+
+        let outcome = try LeafspanSafeFileWriter.writeTextAtomically(
+            "updated",
+            to: target,
+            expectedModifiedAt: exactBoundary,
+            expectedSHA256: nil
+        )
+
+        guard case .written = outcome else {
+            return XCTFail("Expected .written when modification drift equals 1.0s boundary, got \(outcome)")
+        }
+        XCTAssertEqual(try String(contentsOf: target, encoding: .utf8), "updated")
+    }
+
+    func testWriteTextAtomicallySkipsConflictCopyWhenOnlyModifiedDateDriftsAndContentMatches() throws {
+        let target = tempRoot.appendingPathComponent("mtime-only-same.md")
+        try Data("line1\r\nline2".utf8).write(to: target)
+        let attrs = try fm.attributesOfItem(atPath: target.path)
+        let diskModified = try XCTUnwrap(attrs[.modificationDate] as? Date)
+        let staleExpected = diskModified.addingTimeInterval(-10.0)
+
+        let outcome = try LeafspanSafeFileWriter.writeTextAtomically(
+            "line1\nline2",
+            to: target,
+            expectedModifiedAt: staleExpected,
+            expectedSHA256: nil
+        )
+
+        guard case .written = outcome else {
+            return XCTFail("Expected .written when only modifiedAt drifts and normalized content matches, got \(outcome)")
+        }
+    }
+
+    func testUniqueConflictURLAvoidsExistingDirectoryAtCandidateSlot() throws {
+        let target = tempRoot.appendingPathComponent("dir-slot.md")
+        let fixedNow = Date(timeIntervalSince1970: 1_700_001_000)
+
+        let first = LeafspanSafeFileWriter.uniqueConflictURL(for: target, now: fixedNow)
+        try fm.createDirectory(at: first, withIntermediateDirectories: true)
+
+        let second = LeafspanSafeFileWriter.uniqueConflictURL(for: target, now: fixedNow)
+        XCTAssertEqual(second.pathExtension, "md")
+        XCTAssertTrue(second.deletingPathExtension().lastPathComponent.hasSuffix("-1)"))
+        XCTAssertNotEqual(first.lastPathComponent, second.lastPathComponent)
+    }
+
 }
