@@ -289,7 +289,7 @@ enum IPadMarkdownLinkResolver {
         workspace: IPadWorkspaceCoordinator
     ) -> LeafspanDocument? {
         if link.scheme == "leafspan-wikilink" {
-            return resolveWikiLink(link, workspace: workspace)
+            return resolveWikiLink(link, sourceURL: sourceURL, workspace: workspace)
         }
         if link.isFileURL || link.scheme == nil {
             return resolveFileLink(link, sourceURL: sourceURL, workspace: workspace)
@@ -300,25 +300,41 @@ enum IPadMarkdownLinkResolver {
     @MainActor
     private static func resolveWikiLink(
         _ link: URL,
+        sourceURL: URL,
         workspace: IPadWorkspaceCoordinator
     ) -> LeafspanDocument? {
         guard let decoded = LeafspanWikiLinkCodec.decodeTarget(from: link) else { return nil }
         let targetName = decoded.target
+        let openable = workspace.flattenedOpenableDocuments
 
         if targetName.contains("/") {
             let normalized = targetName.lowercased()
             let suffixes = ["", ".md", ".markdown", ".pdf", ".leafnote"].map { "/" + normalized + $0 }
-            if let pathMatch = workspace.flattenedOpenableDocuments.first(where: { doc in
+            if let pathMatch = openable.first(where: { doc in
                 let stdPath = doc.url.standardizedFileURL.path.lowercased()
                 return suffixes.contains { stdPath.hasSuffix($0) }
             }) {
                 return pathMatch
             }
         }
-        return workspace.flattenedOpenableDocuments.first {
-            $0.name.localizedCaseInsensitiveCompare(targetName) == .orderedSame
-                || $0.url.lastPathComponent.localizedCaseInsensitiveCompare(targetName) == .orderedSame
+
+        let matchesTarget: (LeafspanDocument) -> Bool = { doc in
+            doc.name.localizedCaseInsensitiveCompare(targetName) == .orderedSame
+                || doc.url.lastPathComponent.localizedCaseInsensitiveCompare(targetName) == .orderedSame
         }
+        let sourceDir = sourceURL.deletingLastPathComponent().standardizedFileURL
+        if let siblingMatch = openable.first(where: {
+            $0.url.deletingLastPathComponent().standardizedFileURL == sourceDir && matchesTarget($0)
+        }) {
+            return siblingMatch
+        }
+        if let rootDir = workspace.root?.standardizedFileURL,
+           let rootMatch = openable.first(where: {
+               $0.url.deletingLastPathComponent().standardizedFileURL == rootDir && matchesTarget($0)
+           }) {
+            return rootMatch
+        }
+        return openable.first(where: matchesTarget)
     }
 
     @MainActor
@@ -327,17 +343,42 @@ enum IPadMarkdownLinkResolver {
         sourceURL: URL,
         workspace: IPadWorkspaceCoordinator
     ) -> LeafspanDocument? {
+        if link.isFileURL {
+            return resolveCandidate(link.standardizedFileURL, workspace: workspace)
+        }
         let cleanPath = link.path
-        let candidate = sourceURL.deletingLastPathComponent()
-            .appendingPathComponent(cleanPath)
-            .standardizedFileURL
-        if let direct = workspace.document(at: candidate) {
-            return direct
+        guard !cleanPath.isEmpty else { return nil }
+        if !cleanPath.hasPrefix("/") {
+            let candidate = sourceURL.deletingLastPathComponent()
+                .appendingPathComponent(cleanPath)
+                .standardizedFileURL
+            if let direct = resolveCandidate(candidate, workspace: workspace) {
+                return direct
+            }
         }
         guard let root = workspace.root else { return nil }
         let rel = cleanPath.hasPrefix("/") ? String(cleanPath.dropFirst()) : cleanPath
+        guard !rel.isEmpty else { return nil }
         let rootResolved = root.appendingPathComponent(rel).standardizedFileURL
-        return workspace.document(at: rootResolved)
+        return resolveCandidate(rootResolved, workspace: workspace)
+    }
+
+    @MainActor
+    private static func resolveCandidate(
+        _ candidate: URL,
+        workspace: IPadWorkspaceCoordinator
+    ) -> LeafspanDocument? {
+        if let direct = workspace.document(at: candidate) {
+            return direct
+        }
+        if candidate.pathExtension.isEmpty {
+            for ext in ["md", "markdown"] {
+                if let fallback = workspace.document(at: candidate.appendingPathExtension(ext)) {
+                    return fallback
+                }
+            }
+        }
+        return nil
     }
 
     /// Parses a 0-based `.leafnote` page index from an embed anchor or link fragment (`#page-3`, `#p3`, `#p.3`, `#3`).

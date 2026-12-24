@@ -640,4 +640,94 @@ final class LeafspanIPadEditorialReaderTests: XCTestCase {
             "Out-of-range page anchors must clamp to the final available page"
         )
     }
+
+    @MainActor
+    func testMarkdownLinkResolverHandlesDirectFileURLsExtensionlessLinksAndSiblingWikiLinks() async throws {
+        let fm = FileManager.default
+        let tempRoot = fm.temporaryDirectory.appendingPathComponent("LeafspanLinkResolver-\(UUID().uuidString)", isDirectory: true)
+        let outsideDir = fm.temporaryDirectory.appendingPathComponent("LeafspanLinkResolverOutside-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: tempRoot, withIntermediateDirectories: true)
+        try fm.createDirectory(at: outsideDir, withIntermediateDirectories: true)
+        defer {
+            try? fm.removeItem(at: tempRoot)
+            try? fm.removeItem(at: outsideDir)
+        }
+
+        let archiveDir = tempRoot.appendingPathComponent("Archive", isDirectory: true)
+        let subDir = tempRoot.appendingPathComponent("Projects", isDirectory: true)
+        try fm.createDirectory(at: archiveDir, withIntermediateDirectories: true)
+        try fm.createDirectory(at: subDir, withIntermediateDirectories: true)
+
+        let rootNote = tempRoot.appendingPathComponent("Guide.md")
+        let archiveGuide = archiveDir.appendingPathComponent("Guide.md")
+        let projectIndex = subDir.appendingPathComponent("Index.md")
+        let projectGuide = subDir.appendingPathComponent("Guide.md")
+        let markdownExtNote = subDir.appendingPathComponent("Spec.markdown")
+        let pdfFile = archiveDir.appendingPathComponent("Manual.pdf")
+        let outsideFile = outsideDir.appendingPathComponent("Secret.md")
+
+        try "# Root Guide".write(to: rootNote, atomically: true, encoding: .utf8)
+        try "# Archive Guide".write(to: archiveGuide, atomically: true, encoding: .utf8)
+        try "# Project Index".write(to: projectIndex, atomically: true, encoding: .utf8)
+        try "# Project Guide".write(to: projectGuide, atomically: true, encoding: .utf8)
+        try "# Spec".write(to: markdownExtNote, atomically: true, encoding: .utf8)
+        try Data("%PDF-1.4\n".utf8).write(to: pdfFile)
+        try "# Outside".write(to: outsideFile, atomically: true, encoding: .utf8)
+
+        let workspace = IPadWorkspaceCoordinator()
+        workspace.openWorkspaceForUITest(tempRoot)
+        for _ in 0..<80 where workspace.document(at: projectGuide) == nil || workspace.document(at: pdfFile) == nil {
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+
+        // 1. Direct file:// URL with fragment resolves cleanly inside workspace and updates PDF page session.
+        let foundation = IPadWorkspaceFoundationState()
+        let filePDFLink = try XCTUnwrap(URL(string: "\(pdfFile.absoluteString)#page=4"))
+        let resolvedPDF = try XCTUnwrap(IPadMarkdownLinkResolver.resolve(link: filePDFLink, sourceURL: projectIndex, workspace: workspace))
+        XCTAssertTrue(IPadPDFDocumentHelpers.sameFile(resolvedPDF.url, pdfFile))
+        XCTAssertTrue(IPadMarkdownLinkResolver.open(link: filePDFLink, sourceURL: projectIndex, workspace: workspace, foundation: foundation))
+        XCTAssertEqual(foundation.session(for: resolvedPDF).viewport.page, 4)
+
+        // Direct file:// URL pointing outside workspace must be rejected.
+        XCTAssertNil(IPadMarkdownLinkResolver.resolve(link: outsideFile, sourceURL: projectIndex, workspace: workspace))
+
+        // 2. Extensionless relative (.md and .markdown) and root-relative links resolve without requiring .md suffix.
+        let relExtensionless = try XCTUnwrap(URL(string: "Guide#overview"))
+        XCTAssertEqual(
+            IPadMarkdownLinkResolver.resolve(link: relExtensionless, sourceURL: projectIndex, workspace: workspace)?.url.standardizedFileURL,
+            projectGuide.standardizedFileURL
+        )
+        let relMarkdownExt = try XCTUnwrap(URL(string: "Spec"))
+        XCTAssertEqual(
+            IPadMarkdownLinkResolver.resolve(link: relMarkdownExt, sourceURL: projectIndex, workspace: workspace)?.url.standardizedFileURL,
+            markdownExtNote.standardizedFileURL
+        )
+        let rootRelativeLink = try XCTUnwrap(URL(string: "/Archive/Guide"))
+        XCTAssertEqual(
+            IPadMarkdownLinkResolver.resolve(link: rootRelativeLink, sourceURL: projectIndex, workspace: workspace)?.url.standardizedFileURL,
+            archiveGuide.standardizedFileURL
+        )
+
+        // 3. Bare [[Guide]] prefers sibling Guide in source folder, then root Guide when no sibling exists, while [[Archive/Guide]] stays explicit.
+        let bareWiki = try XCTUnwrap(LeafspanWikiLinkCodec.wikiLinkURL(for: "Guide"))
+        XCTAssertEqual(
+            IPadMarkdownLinkResolver.resolve(link: bareWiki, sourceURL: projectIndex, workspace: workspace)?.url.standardizedFileURL,
+            projectGuide.standardizedFileURL
+        )
+        XCTAssertEqual(
+            IPadMarkdownLinkResolver.resolve(link: bareWiki, sourceURL: tempRoot.appendingPathComponent("Home.md"), workspace: workspace)?.url.standardizedFileURL,
+            rootNote.standardizedFileURL
+        )
+        let explicitWiki = try XCTUnwrap(LeafspanWikiLinkCodec.wikiLinkURL(for: "Archive/Guide"))
+        XCTAssertEqual(
+            IPadMarkdownLinkResolver.resolve(link: explicitWiki, sourceURL: projectIndex, workspace: workspace)?.url.standardizedFileURL,
+            archiveGuide.standardizedFileURL
+        )
+
+        // 4. Same-note empty-path fragment and external links must return nil / false.
+        let fragmentOnly = try XCTUnwrap(URL(string: "#overview"))
+        XCTAssertNil(IPadMarkdownLinkResolver.resolve(link: fragmentOnly, sourceURL: projectIndex, workspace: workspace))
+        let external = try XCTUnwrap(URL(string: "https://example.com"))
+        XCTAssertFalse(IPadMarkdownLinkResolver.open(link: external, sourceURL: projectIndex, workspace: workspace, foundation: foundation))
+    }
 }
