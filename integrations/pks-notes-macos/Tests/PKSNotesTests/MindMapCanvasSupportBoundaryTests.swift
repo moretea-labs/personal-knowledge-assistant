@@ -174,4 +174,92 @@ final class MindMapCanvasSupportBoundaryTests: XCTestCase {
             []
         )
     }
+
+    func testTitleEmphasisToggleGuardsUnsupportedMarkersDelimiterOnlyAndTaskSpans() {
+        XCTAssertEqual(MindMapTitleEmphasis.toggle("", marker: "**"), "")
+        XCTAssertEqual(MindMapTitleEmphasis.toggle("Title", marker: "_"), "Title")
+        XCTAssertEqual(MindMapTitleEmphasis.toggle("Title", marker: ""), "Title")
+        XCTAssertEqual(MindMapTitleEmphasis.toggle("**", marker: "**"), "******")
+        XCTAssertEqual(MindMapTitleEmphasis.toggle("****", marker: "**"), "********")
+        XCTAssertEqual(MindMapTitleEmphasis.toggle("******", marker: "*"), "********")
+        XCTAssertEqual(MindMapTitleEmphasis.toggle("*a* **b**", marker: "*"), "**a* **b***")
+        XCTAssertEqual(MindMapTitleEmphasis.toggle("[ ] **a** **b**", marker: "**"), "[ ] ****a** **b****")
+        XCTAssertEqual(MindMapTitleEmphasis.toggle("[x] ***Done***", marker: "**"), "[x] *Done*")
+    }
+
+    func testDocumentProjectionStateRebasesCollapsedIDsAndDetectsStandardizedURLChanges() {
+        let docA = URL(fileURLWithPath: "/tmp/vault/note.md")
+        let docASame = URL(fileURLWithPath: "/tmp/vault/sub/../note.md")
+        let docB = URL(fileURLWithPath: "/tmp/vault/other.md")
+
+        XCTAssertFalse(MindMapDocumentProjectionState.hasChanged(from: nil, to: nil))
+        XCTAssertTrue(MindMapDocumentProjectionState.hasChanged(from: nil, to: docA))
+        XCTAssertTrue(MindMapDocumentProjectionState.hasChanged(from: docA, to: nil))
+        XCTAssertFalse(MindMapDocumentProjectionState.hasChanged(from: docA, to: docASame))
+        XCTAssertTrue(MindMapDocumentProjectionState.hasChanged(from: docA, to: docB))
+
+        XCTAssertEqual(
+            MindMapDocumentProjectionState.rebasedCollapsedNodeIDs(
+                [1, 3, 9],
+                from: docA,
+                to: docASame,
+                lineIndexMap: [1: 2, 3: 5]
+            ),
+            [2, 5]
+        )
+        XCTAssertEqual(
+            MindMapDocumentProjectionState.rebasedCollapsedNodeIDs(
+                [1, 3],
+                from: docA,
+                to: docB,
+                lineIndexMap: [1: 1, 3: 3]
+            ),
+            []
+        )
+    }
+
+    func testBranchDeleteCandidateMatchesOnlyExactSourceRevisionAndExistence() {
+        let candidate = MindMapBranchDeleteCandidate(nodeID: 4, source: "# Root\n- Branch\n", revision: 12)
+        XCTAssertTrue(candidate.matches(source: "# Root\n- Branch\n", revision: 12, nodeExists: true))
+        XCTAssertFalse(candidate.matches(source: "# Root\n- Changed\n", revision: 12, nodeExists: true))
+        XCTAssertFalse(candidate.matches(source: "# Root\n- Branch\n", revision: 13, nodeExists: true))
+        XCTAssertFalse(candidate.matches(source: "# Root\n- Branch\n", revision: 12, nodeExists: false))
+    }
+
+    func testKeyboardSelectionAndInitialSelectionResolverBoundaries() {
+        let nodes = [
+            makeNode(id: 0, depth: 0, title: "Root"),
+            makeNode(id: 1, depth: 1, title: "Branch"),
+            makeNode(id: 2, depth: 2, title: "Leaf")
+        ]
+
+        XCTAssertNil(MindMapKeyboard.selection(from: nil, in: [], moving: .next))
+        XCTAssertEqual(MindMapKeyboard.selection(from: nil, in: nodes, moving: .previous), 2)
+        XCTAssertEqual(MindMapKeyboard.selection(from: nil, in: nodes, moving: .next), 0)
+        XCTAssertNil(MindMapKeyboard.selection(from: 0, in: nodes, moving: .parentOrCollapse))
+        XCTAssertEqual(MindMapKeyboard.selection(from: 2, in: nodes, moving: .parentOrCollapse), 1)
+        XCTAssertEqual(MindMapKeyboard.selection(from: 1, in: nodes, moving: .childOrExpand), 2)
+        XCTAssertNil(MindMapKeyboard.selection(from: 2, in: nodes, moving: .childOrExpand))
+        XCTAssertNil(MindMapKeyboard.selection(from: 1, in: nodes, moving: .fit))
+
+        XCTAssertFalse(MindMapInitialSelectionResolver.shouldCaptureEditorCaret(from: .read))
+        XCTAssertEqual(
+            MindMapInitialSelectionResolver.resolve(
+                preferredUTF16Offset: nil,
+                existingNodeID: 2,
+                lineStartOffsets: [0, 7, 16],
+                nodes: nodes
+            ),
+            2
+        )
+        XCTAssertEqual(
+            MindMapInitialSelectionResolver.resolve(
+                preferredUTF16Offset: nil,
+                existingNodeID: 99,
+                lineStartOffsets: [0, 7, 16],
+                nodes: nodes
+            ),
+            0
+        )
+    }
 }
