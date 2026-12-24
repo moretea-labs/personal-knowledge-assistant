@@ -138,6 +138,15 @@ final class MindMapViewportNodeSnapshotTests: XCTestCase {
             for: validPlacement, mapSize: mapSize, viewportSize: CGSize(width: 0, height: 600), offset: .zero, zoom: 1
         ))
         XCTAssertNil(MindMapViewportNodeSnapshot.screenRect(
+            for: validPlacement, mapSize: CGSize(width: -1, height: 600), viewportSize: viewport, offset: .zero, zoom: 1
+        ))
+        XCTAssertNil(MindMapViewportNodeSnapshot.screenRect(
+            for: validPlacement, mapSize: CGSize(width: 1_000, height: -1), viewportSize: viewport, offset: .zero, zoom: 1
+        ))
+        XCTAssertNil(MindMapViewportNodeSnapshot.screenRect(
+            for: validPlacement, mapSize: CGSize(width: CGFloat.nan, height: 600), viewportSize: viewport, offset: .zero, zoom: 1
+        ))
+        XCTAssertNil(MindMapViewportNodeSnapshot.screenRect(
             for: validPlacement,
             mapSize: mapSize,
             viewportSize: viewport,

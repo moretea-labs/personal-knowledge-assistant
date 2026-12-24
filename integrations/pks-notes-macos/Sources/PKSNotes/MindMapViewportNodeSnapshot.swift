@@ -56,6 +56,7 @@ struct MindMapViewportNodeSnapshot: View, Equatable {
         guard viewportSize.width.isFinite, viewportSize.height.isFinite,
               viewportSize.width > 0, viewportSize.height > 0,
               mapSize.width.isFinite, mapSize.height.isFinite,
+              mapSize.width >= 0, mapSize.height >= 0,
               offset.width.isFinite, offset.height.isFinite,
               zoom.isFinite, zoom > 0,
               placement.center.x.isFinite, placement.center.y.isFinite,
