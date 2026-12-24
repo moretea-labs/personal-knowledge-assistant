@@ -42,6 +42,78 @@ final class MindNodeWireAndZipSliceTests: XCTestCase {
         XCTAssertEqual(minBudget, Int.min)
     }
 
+    func testWireMessageEmptySliceAndRepeatedFieldOrder() throws {
+        let padded = Data([0xFF, 0xEE])
+        let emptySlice = padded[1..<1]
+        XCTAssertNotEqual(emptySlice.startIndex, 0)
+
+        var emptyBudget = 5
+        let emptyMessage = try LeafspanMindNodeImport.WireMessage(emptySlice, budget: &emptyBudget)
+        XCTAssertNil(emptyMessage.number(1))
+        XCTAssertNil(emptyMessage.data(1))
+        XCTAssertEqual(emptyMessage.allData(1), [])
+        XCTAssertEqual(emptyBudget, 5)
+
+        let repeatedPayload: [UInt8] = [
+            0x12, 0x01, 0x41, // field 2, "A"
+            0x12, 0x00,       // field 2, empty
+            0x12, 0x02, 0x42, 0x43 // field 2, "BC"
+        ]
+        var budget = 3
+        let message = try LeafspanMindNodeImport.WireMessage(Data(repeatedPayload), budget: &budget)
+        XCTAssertEqual(message.data(2), Data("A".utf8))
+        XCTAssertEqual(
+            message.allData(2),
+            [Data("A".utf8), Data(), Data("BC".utf8)]
+        )
+        XCTAssertEqual(budget, 0)
+    }
+
+    func testWireMessageVarintBoundsAndOverflow() throws {
+        // Maximum UInt64 varint: 9 bytes of 0xFF followed by 0x01.
+        let maxVarint: [UInt8] = [0x08] + Array(repeating: 0xFF, count: 9) + [0x01]
+        var budget = 1
+        let message = try LeafspanMindNodeImport.WireMessage(Data(maxVarint), budget: &budget)
+        XCTAssertEqual(message.number(1), UInt64.max)
+        XCTAssertEqual(budget, 0)
+
+        // Shift 63 with byte = 0x02 overflows UInt64.
+        let overflowVarint: [UInt8] = [0x08] + Array(repeating: 0xFF, count: 9) + [0x02]
+        assertMalformed(Data(overflowVarint), "Expected malformed for overflowing 64-bit varint")
+
+        // 10th byte with continuation bit set exceeds 64-bit varint.
+        let overlongVarint: [UInt8] = [0x08] + Array(repeating: 0x80, count: 10) + [0x01]
+        assertMalformed(Data(overlongVarint), "Expected malformed for overlong 11-byte varint")
+
+        // Truncated varint value with continuation bit set.
+        assertMalformed(Data([0x08, 0x80]), "Expected malformed for truncated varint")
+    }
+
+    func testWireMessageRejectsInvalidKeysUnknownWireTypesAndTruncation() {
+        // Tag 0 (key < 8)
+        assertMalformed(Data([0x00, 0x01]), "Expected malformed for tag 0")
+        assertMalformed(Data([0x07, 0x01]), "Expected malformed for key 7")
+
+        // Key > UInt32.max (0x1_0000_0000 encoded as varint)
+        assertMalformed(
+            Data([0x80, 0x80, 0x80, 0x80, 0x10]),
+            "Expected malformed for key exceeding UInt32.max"
+        )
+
+        // Unknown / deprecated wire types: 3, 4, 6, 7 (all with tag 1)
+        for wireType in [3, 4, 6, 7] {
+            let key = UInt8((1 << 3) | wireType)
+            assertMalformed(Data([key, 0x00]), "Expected malformed for wire type \(wireType)")
+        }
+
+        // Truncated fixed32 (wire type 5)
+        assertMalformed(Data([0x0D, 0x01, 0x02, 0x03]), "Expected malformed for truncated fixed32")
+        // Truncated fixed64 (wire type 1)
+        assertMalformed(Data([0x09, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07]), "Expected malformed for truncated fixed64")
+        // Truncated length-delimited payload (wire type 2)
+        assertMalformed(Data([0x12, 0x04, 0x41, 0x42]), "Expected malformed for truncated bytes field")
+    }
+
     func testBoundedZipArchiveReadsStoredEntryFromNonZeroStartIndexSlice() throws {
         let entryName = "content.json"
         let entryBody = Data(#"{"ok":true}"#.utf8)
@@ -53,6 +125,40 @@ final class MindNodeWireAndZipSliceTests: XCTestCase {
 
         let extracted = try LeafspanBoundedZipArchive.readEntry(entryName, from: slice)
         XCTAssertEqual(extracted, entryBody)
+    }
+
+    func testBoundedZipArchiveMissingEntryAndCorruptCRCDoNotTrapOnSlice() {
+        let archive = makeStoredZip(entries: [("content.json", Data(#"{"ok":true}"#.utf8))])
+        let padded = Data([0x11, 0x22]) + archive + Data([0x33])
+        let slice = padded[2..<(2 + archive.count)]
+        XCTAssertNotEqual(slice.startIndex, 0)
+
+        XCTAssertThrowsError(try LeafspanBoundedZipArchive.readEntry("missing.json", from: slice))
+
+        // Flip a byte inside the stored entry payload while keeping the slice non-zero-based.
+        var corrupted = padded
+        corrupted[2 + 30 + "content.json".utf8.count] ^= 0xFF
+        let corruptSlice = corrupted[2..<(2 + archive.count)]
+        XCTAssertThrowsError(try LeafspanBoundedZipArchive.readEntry("content.json", from: corruptSlice))
+    }
+
+    private func assertMalformed(
+        _ data: Data,
+        _ message: String,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) {
+        var budget = 16
+        XCTAssertThrowsError(
+            try LeafspanMindNodeImport.WireMessage(data, budget: &budget),
+            message,
+            file: file,
+            line: line
+        ) { error in
+            guard case LeafspanMindNodeImport.Failure.malformed = error else {
+                return XCTFail("Expected malformed, got \(error)", file: file, line: line)
+            }
+        }
     }
 
     private func makeStoredZip(entries: [(name: String, data: Data)]) -> Data {
