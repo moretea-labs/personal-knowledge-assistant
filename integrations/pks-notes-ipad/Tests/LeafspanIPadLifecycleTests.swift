@@ -2554,4 +2554,104 @@ final class LeafspanIPadLifecycleTests: XCTestCase {
         XCTAssertNil(pending)
         XCTAssertNil(IPadQuickOpenFollowUpPolicy.consumePending(&pending))
     }
+
+    @MainActor
+    func testHandwrittenOCRFollowUpControllerDefersLinkedNoteUntilDismissAndCancelsCleanly() async throws {
+        let controller = IPadHandwrittenOCRFollowUpController()
+        let coordinator = IPadWorkspaceCoordinator()
+        let foundation = IPadWorkspaceFoundationState()
+        coordinator.openWorkspaceForUITest(tempWorkspace)
+        await waitUntilScanned(coordinator)
+
+        guard let handwritten = await coordinator.createNewHandwrittenNote(
+            title: "Geometry",
+            inDirectory: tempWorkspace,
+            selectImmediately: true
+        ) else {
+            return XCTFail("Expected handwritten note creation")
+        }
+        foundation.bindWorkspace(root: tempWorkspace, documents: coordinator.documents)
+        foundation.activatePrimary(handwritten)
+
+        var dismissed = false
+        controller.requestCreateLinkedNote(
+            draft: "  Pythagorean theorem  \n",
+            pageIndex: 1,
+            dismissSheet: { dismissed = true },
+            perform: { request in
+                let baseName = handwritten.url.deletingPathExtension().lastPathComponent
+                let markdown = LeafspanInkDocumentDescriptor.linkedOCRMarkdown(
+                    noteTitleBase: baseName,
+                    leafnoteFilename: handwritten.url.lastPathComponent,
+                    pageIndex: request.pageIndex,
+                    recognizedText: request.draft
+                )
+                if let created = coordinator.createNewNote(
+                    title: baseName + " Notes",
+                    inDirectory: handwritten.url.deletingLastPathComponent(),
+                    initialContent: markdown,
+                    selectImmediately: false
+                ) {
+                    foundation.activateCompanion(created)
+                }
+            }
+        )
+
+        XCTAssertTrue(dismissed)
+        XCTAssertTrue(controller.hasPendingRequest)
+        XCTAssertFalse(foundation.isSplit, "Compact companion drawer must not activate before OCR sheet dismisses")
+        XCTAssertEqual(foundation.interaction.focusedPane, .primary)
+        XCTAssertFalse(
+            IPadCompanionLayoutPolicy.resolvedDrawerPresentation(
+                useSideBySide: false,
+                activePane: foundation.interaction.focusedPane == .companion ? .companion : .primary,
+                isCurrentlyPresented: false
+            )
+        )
+
+        controller.handleSheetDismissed()
+        XCTAssertFalse(controller.hasPendingRequest)
+        XCTAssertEqual(coordinator.selectedDocument?.id, handwritten.id)
+        XCTAssertTrue(foundation.isSplit)
+        XCTAssertEqual(foundation.interaction.focusedPane, .companion)
+        XCTAssertTrue(
+            IPadCompanionLayoutPolicy.resolvedDrawerPresentation(
+                useSideBySide: false,
+                activePane: foundation.interaction.focusedPane == .companion ? .companion : .primary,
+                isCurrentlyPresented: false
+            )
+        )
+        let linkedURL = tempWorkspace.appendingPathComponent("Geometry Notes.md")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: linkedURL.path))
+        let linkedText = try String(contentsOf: linkedURL, encoding: .utf8)
+        XCTAssertEqual(linkedText, "# Geometry\n\n![[Geometry.leafnote#page-2]]\n\nPythagorean theorem\n")
+
+        // Repeated dismiss callbacks must remain idempotent.
+        controller.handleSheetDismissed()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: tempWorkspace.appendingPathComponent("Geometry Notes 2.md").path))
+
+        // Cancel / Close / Disappear clears pending requests, and whitespace-only drafts do not enqueue.
+        var staleCount = 0
+        controller.requestCreateLinkedNote(
+            draft: "Stale draft",
+            pageIndex: 0,
+            dismissSheet: {},
+            perform: { _ in staleCount += 1 }
+        )
+        XCTAssertTrue(controller.hasPendingRequest)
+        controller.cancelPending()
+        XCTAssertFalse(controller.hasPendingRequest)
+        controller.handleSheetDismissed()
+        XCTAssertEqual(staleCount, 0)
+
+        controller.requestCreateLinkedNote(
+            draft: "   \n\t ",
+            pageIndex: 0,
+            dismissSheet: { dismissed = true },
+            perform: { _ in staleCount += 1 }
+        )
+        XCTAssertFalse(controller.hasPendingRequest)
+        controller.handleSheetDismissed()
+        XCTAssertEqual(staleCount, 0)
+    }
 }

@@ -84,6 +84,7 @@ struct IPadHandwrittenNoteView: View {
     @State private var showsPagesPopover = false
     @State private var activePageConfirmation: IPadHandwrittenPageConfirmation?
     @StateObject private var pagesFollowUp = IPadHandwrittenPagesFollowUpController()
+    @StateObject private var ocrFollowUp = IPadHandwrittenOCRFollowUpController()
     @State private var selectedNodeID: String?
     @State private var connectingFromNodeID: String?
     @State private var pendingConnectorStyle: LeafspanCanvasConnectorStyle = .curved
@@ -401,6 +402,7 @@ struct IPadHandwrittenNoteView: View {
         .onChange(of: initialPage) { _, newPage in syncExternalInitialPage(newPage) }
         .onDisappear {
             pagesFollowUp.cancelPending()
+            ocrFollowUp.cancelPending()
             saveTask?.cancel()
             pageLoadTask?.cancel()
             ocrTask?.cancel()
@@ -412,6 +414,11 @@ struct IPadHandwrittenNoteView: View {
         .onChange(of: showsPagesPopover) { _, isPresented in
             if isPresented {
                 pagesFollowUp.cancelPending()
+            }
+        }
+        .onChange(of: showsRecognizedTextSheet) { _, isPresented in
+            if isPresented {
+                ocrFollowUp.cancelPending()
             }
         }
         .onChange(of: scenePhase) { _, phase in
@@ -514,65 +521,47 @@ struct IPadHandwrittenNoteView: View {
                 .environmentObject(purchases)
                 .environmentObject(appearance)
         }
-        .sheet(isPresented: $showsRecognizedTextSheet) {
-            NavigationStack {
-                VStack(spacing: 12) {
-                    TextEditor(text: $recognizedTextDraft)
-                        .font(.body)
-                        .foregroundStyle(appearance.theme.ink)
-                        .scrollContentBackground(.hidden)
-                        .padding(12)
-                        .background(appearance.theme.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-
-                    HStack(spacing: 10) {
-                        Button {
-                            platform.copyText(recognizedTextDraft)
-                            showTransientStatus(String(localized: "Copied"))
-                        } label: {
-                            Label(String(localized: "Copy"), systemImage: "doc.on.doc")
-                                .font(.subheadline.weight(.medium))
-                                .frame(maxWidth: .infinity, minHeight: 40)
-                        }
-                        .buttonStyle(.bordered)
-
-                        Button {
-                            createMarkdownNoteFromOCR()
-                            showsRecognizedTextSheet = false
-                        } label: {
-                            Label(String(localized: "Create Linked Note"), systemImage: "doc.badge.plus")
-                                .font(.subheadline.weight(.semibold))
-                                .frame(maxWidth: .infinity, minHeight: 40)
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .tint(appearance.theme.accent)
-                        .disabled(recognizedTextDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    }
-                }
-                .padding(16)
-                .background(appearance.theme.canvas)
-                .navigationTitle(String(localized: "Recognized Handwriting"))
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) {
-                        Button(String(localized: "Close")) {
-                            showsRecognizedTextSheet = false
-                        }
-                    }
-                    ToolbarItem(placement: .confirmationAction) {
-                        Button(String(localized: "Save")) {
-                            if let pageKey = recognizedTextPageID, var updated = descriptor {
-                                updated.recognizedTextByPage[pageKey] = recognizedTextDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-                                descriptor = updated
-                                persistDescriptor(updated)
-                                showTransientStatus(String(localized: "Saved to search index"))
-                            }
-                            showsRecognizedTextSheet = false
-                        }
-                        .fontWeight(.semibold)
-                    }
-                }
+        .sheet(
+            isPresented: $showsRecognizedTextSheet,
+            onDismiss: {
+                ocrFollowUp.handleSheetDismissed()
             }
-            .presentationDetents([.medium, .large])
+        ) {
+            IPadHandwrittenRecognizedTextSheet(
+                draft: $recognizedTextDraft,
+                onCopy: {
+                    platform.copyText(recognizedTextDraft)
+                    showTransientStatus(String(localized: "Copied"))
+                },
+                onCreateLinkedNote: {
+                    ocrFollowUp.requestCreateLinkedNote(
+                        draft: recognizedTextDraft,
+                        pageIndex: currentPageIndex,
+                        dismissSheet: { showsRecognizedTextSheet = false },
+                        perform: { request in
+                            createMarkdownNoteFromOCR(
+                                draft: request.draft,
+                                pageIndex: request.pageIndex
+                            )
+                        }
+                    )
+                },
+                onClose: {
+                    ocrFollowUp.cancelPending()
+                    showsRecognizedTextSheet = false
+                },
+                onSave: {
+                    ocrFollowUp.cancelPending()
+                    if let pageKey = recognizedTextPageID, var updated = descriptor {
+                        updated.recognizedTextByPage[pageKey] = recognizedTextDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+                        descriptor = updated
+                        persistDescriptor(updated)
+                        showTransientStatus(String(localized: "Saved to search index"))
+                    }
+                    showsRecognizedTextSheet = false
+                }
+            )
+            .environmentObject(appearance)
         }
         .sheet(item: $editingConnector) { conn in
             NavigationStack {
@@ -2321,13 +2310,13 @@ struct IPadHandwrittenNoteView: View {
         }
     }
 
-    private func createMarkdownNoteFromOCR() {
-        let cleaned = recognizedTextDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+    private func createMarkdownNoteFromOCR(draft: String, pageIndex: Int) {
+        let cleaned = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleaned.isEmpty else { return }
         let baseName = url.deletingPathExtension().lastPathComponent
         let markdown = LeafspanInkDocumentDescriptor.linkedOCRMarkdown(
             noteTitleBase: baseName, leafnoteFilename: url.lastPathComponent,
-            pageIndex: currentPageIndex, recognizedText: cleaned
+            pageIndex: pageIndex, recognizedText: cleaned
         )
         let isPrimary = workspace.selectedDocument?.url.standardizedFileURL == url.standardizedFileURL
         guard let created = workspace.createNewNote(

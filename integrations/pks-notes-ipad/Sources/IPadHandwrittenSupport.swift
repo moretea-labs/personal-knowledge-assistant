@@ -288,3 +288,125 @@ struct IPadHandwrittenPagesSheet<Thumb: View>: View {
         .adaptivePopoverFrame(width: 360, height: 460)
     }
 }
+
+struct IPadHandwrittenOCRFollowUpRequest: Equatable {
+    let draft: String
+    let pageIndex: Int
+}
+
+/// Coordinates the OCR "Create Linked Note" follow-up so companion drawer presentation
+/// or primary document replacement runs only after the Recognized Handwriting sheet finishes dismissing.
+@MainActor
+final class IPadHandwrittenOCRFollowUpController: ObservableObject {
+    private var pendingRequest: IPadHandwrittenOCRFollowUpRequest?
+    private var pendingPerform: ((IPadHandwrittenOCRFollowUpRequest) -> Void)?
+
+    var hasPendingRequest: Bool {
+        pendingRequest != nil
+    }
+
+    func requestCreateLinkedNote(
+        draft: String,
+        pageIndex: Int,
+        dismissSheet: () -> Void,
+        perform: @escaping (IPadHandwrittenOCRFollowUpRequest) -> Void
+    ) {
+        cancelPending()
+        let trimmed = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            dismissSheet()
+            return
+        }
+        pendingRequest = IPadHandwrittenOCRFollowUpRequest(draft: trimmed, pageIndex: pageIndex)
+        pendingPerform = perform
+        dismissSheet()
+    }
+
+    func handleSheetDismissed() {
+        guard let request = pendingRequest else {
+            pendingPerform = nil
+            return
+        }
+        let perform = pendingPerform
+        pendingRequest = nil
+        pendingPerform = nil
+        perform?(request)
+    }
+
+    func cancelPending() {
+        pendingRequest = nil
+        pendingPerform = nil
+    }
+}
+
+struct IPadHandwrittenRecognizedTextSheet: View {
+    @Binding var draft: String
+    let onCopy: () -> Void
+    let onCreateLinkedNote: () -> Void
+    let onClose: () -> Void
+    let onSave: () -> Void
+
+    @EnvironmentObject private var appearance: IPadAppearanceStore
+
+    private var hasNonEmptyDraft: Bool {
+        !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 12) {
+                TextEditor(text: $draft)
+                    .font(.body)
+                    .foregroundStyle(appearance.theme.ink)
+                    .scrollContentBackground(.hidden)
+                    .padding(12)
+                    .background(appearance.theme.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .accessibilityIdentifier("leafspan.handwritten.ocr.textEditor")
+
+                HStack(spacing: 10) {
+                    Button {
+                        onCopy()
+                    } label: {
+                        Label(String(localized: "Copy"), systemImage: "doc.on.doc")
+                            .font(.subheadline.weight(.medium))
+                            .frame(maxWidth: .infinity, minHeight: LeafspanDesignMetrics.minimumInteractiveTarget)
+                    }
+                    .buttonStyle(.bordered)
+                    .accessibilityIdentifier("leafspan.handwritten.ocr.copy")
+
+                    Button {
+                        onCreateLinkedNote()
+                    } label: {
+                        Label(String(localized: "Create Linked Note"), systemImage: "doc.badge.plus")
+                            .font(.subheadline.weight(.semibold))
+                            .frame(maxWidth: .infinity, minHeight: LeafspanDesignMetrics.minimumInteractiveTarget)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(appearance.theme.accent)
+                    .disabled(!hasNonEmptyDraft)
+                    .accessibilityIdentifier("leafspan.handwritten.ocr.createLinkedNote")
+                }
+            }
+            .padding(16)
+            .background(appearance.theme.canvas)
+            .navigationTitle(String(localized: "Recognized Handwriting"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(String(localized: "Close")) {
+                        onClose()
+                    }
+                    .accessibilityIdentifier("leafspan.handwritten.ocr.close")
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(String(localized: "Save")) {
+                        onSave()
+                    }
+                    .fontWeight(.semibold)
+                    .accessibilityIdentifier("leafspan.handwritten.ocr.save")
+                }
+            }
+        }
+        .presentationDetents([.medium, .large])
+    }
+}
