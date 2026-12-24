@@ -785,4 +785,51 @@ final class WorkspaceIndexAndLinkGraphTests: XCTestCase {
         // Whitespace-only query yields no results
         XCTAssertTrue(index.search(query: "   \n\t ").isEmpty)
     }
+
+    func testWorkspaceSearchDeferredHitLimitAndHanSkipsPinyinFallback() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("leafspan-search-a04249e-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+
+        try Data("# Alpha\nSharedToken exact hit for alpha.".utf8).write(to: root.appendingPathComponent("alpha.md"))
+        try Data("# SharedToken Title\nBody content here.".utf8).write(to: root.appendingPathComponent("SharedToken Title.md"))
+        try Data("# Gamma\nsharedtoken lowercase hit.".utf8).write(to: root.appendingPathComponent("gamma.md"))
+        try Data("# 中文笔记\n记录架构设计决策。".utf8).write(to: root.appendingPathComponent("中文笔记.md"))
+
+        let docs = try LeafspanWorkspaceScanner.scan(root: root)
+        let entries = LeafspanSearchEntry.entries(from: docs)
+
+        // Deferred buildSearchHit still ranks title/exact matches ahead of body matches and flags limited=true
+        let limited = LeafspanWorkspaceSearch.search(
+            entries: entries,
+            root: root,
+            query: "SharedToken",
+            limits: .init(results: 2)
+        )
+        XCTAssertTrue(limited.coverage.limited)
+        XCTAssertEqual(limited.hits.count, 2)
+        XCTAssertEqual(limited.hits[0].title, "SharedToken Title")
+        XCTAssertNil(limited.hits[0].snippet)
+        XCTAssertEqual(limited.hits[1].title, "alpha")
+        let bodySnippet = try XCTUnwrap(limited.hits[1].snippet)
+        XCTAssertFalse(bodySnippet.isEmpty)
+
+        // Exact-case fast-path and diacritic/case-insensitive fallback return all 3 when uncapped
+        let allMatches = LeafspanWorkspaceSearch.search(
+            entries: entries,
+            root: root,
+            query: "SharedToken"
+        )
+        XCTAssertFalse(allMatches.coverage.limited)
+        XCTAssertEqual(allMatches.hits.count, 3)
+
+        // Han query matches literal Chinese text without falling back to unrelated pinyin matches
+        let hanHit = LeafspanWorkspaceSearch.search(
+            entries: entries,
+            root: root,
+            query: "架构设计"
+        )
+        XCTAssertEqual(hanHit.hits.map(\.title), ["中文笔记"])
+    }
 }

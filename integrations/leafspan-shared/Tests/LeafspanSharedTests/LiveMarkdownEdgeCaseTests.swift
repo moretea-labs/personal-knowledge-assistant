@@ -245,4 +245,42 @@ struct LiveMarkdownEdgeCaseTests {
                 == [false, true, true, true, true, false]
         )
     }
+
+    @Test("Resets list context on ATX headings, enforces tilde fence rules, handles tab list code, and respects baseIndent")
+    func atxHeadingResetTildeFenceBoundsTabIndentAndBaseIndent() {
+        let headingResetsList = """
+        - item
+        # Heading
+            topLevelCode()
+        """
+        #expect(
+            LeafspanMarkdownBlockClassifier.blockCodeLineFlags(in: headingResetsList)
+                == [false, false, true]
+        )
+
+        let tildeFenceRules = """
+        ~~~~markdown
+        ~~~
+        ~~~~ not-closing
+        ~~~~   
+        after
+        """
+        #expect(
+            LeafspanMarkdownBlockClassifier.blockCodeLineFlags(in: tildeFenceRules)
+                == [true, true, true, true, false]
+        )
+
+        let tabListCode = "-\t\tcode()\n-\tprose"
+        #expect(
+            LeafspanMarkdownBlockClassifier.blockCodeLineFlags(in: tabListCode)
+                == [true, false]
+        )
+
+        let baseIndentFence = "      code()\n    prose\n  ```swift\nlet x = 1\n```\n  ```\nafter"
+        // baseIndent is 2: col-6 is indented code (2+4), col-4 is prose, col-0 fence does not close col-2 fence
+        #expect(
+            LeafspanMarkdownBlockClassifier.blockCodeLineFlags(in: baseIndentFence, baseIndent: 2)
+                == [true, false, true, true, true, true, false]
+        )
+    }
 }
