@@ -415,6 +415,10 @@ public enum LeafspanRichRenderHTML {
             return #""""#
         }
         return String(raw.dropFirst().dropLast())
+            .replacingOccurrences(of: "<", with: "\\u003C")
+            .replacingOccurrences(of: ">", with: "\\u003E")
+            .replacingOccurrences(of: "\u{2028}", with: "\\u2028")
+            .replacingOccurrences(of: "\u{2029}", with: "\\u2029")
     }
 }
 
@@ -424,11 +428,12 @@ public enum LeafspanDiagramExport {
         background: String,
         inkColor: String = "#22262C"
     ) -> Data? {
-        guard let openingEnd = svg.firstIndex(of: ">") else {
+        guard let svgStart = svg.range(of: "<svg"),
+              let openingEnd = svg[svgStart.lowerBound...].firstIndex(of: ">") else {
             return nil
         }
 
-        var opening = String(svg[...openingEnd])
+        var opening = String(svg[svgStart.lowerBound...openingEnd])
         if !opening.contains("xmlns="),
            let range = opening.range(of: "<svg") {
             opening.replaceSubrange(
@@ -468,9 +473,14 @@ public enum LeafspanDiagramExport {
             }
         }
 
+        let safeInkColor = inkColor
+            .replacingOccurrences(of: "&", with: "&amp;")
+            .replacingOccurrences(of: "<", with: "&lt;")
+            .replacingOccurrences(of: ">", with: "&gt;")
+
         let style = """
         <style>
-        \(LeafspanDiagramStyle.css(inkColor: inkColor))
+        \(LeafspanDiagramStyle.css(inkColor: safeInkColor))
         </style>
         """
 
