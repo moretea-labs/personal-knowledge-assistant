@@ -121,7 +121,7 @@ public enum LeafspanWikiLinkParser {
 
         let afterOpenStart = linePrefix.index(openStart, offsetBy: 2)
         let afterOpen = String(linePrefix[afterOpenStart...])
-        if afterOpen.contains("]]") || afterOpen.contains("\n") || afterOpen.contains("\r") || afterOpen.contains("|") {
+        if afterOpen.contains("]]") || afterOpen.contains(where: \.isNewline) || afterOpen.contains("|") {
             return nil
         }
 

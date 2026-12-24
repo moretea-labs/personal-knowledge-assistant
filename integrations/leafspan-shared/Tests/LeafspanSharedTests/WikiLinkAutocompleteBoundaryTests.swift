@@ -57,6 +57,13 @@ struct WikiLinkAutocompleteBoundaryTests {
 
         let multiLine = "[[Previous\n["
         #expect(LeafspanWikiLinkParser.activeQuery(in: multiLine, caretUTF16Offset: (multiLine as NSString).length) == nil)
+
+        for separator in ["\r\n", "\r", "\n", "\u{0085}", "\u{2028}", "\u{2029}"] {
+            let splitQuery = "[[Alpha\(separator)Beta"
+            #expect(LeafspanWikiLinkParser.activeQuery(in: splitQuery, caretUTF16Offset: (splitQuery as NSString).length) == nil)
+        }
+        let singleLine = "[[Alpha Beta"
+        #expect(LeafspanWikiLinkParser.activeQuery(in: singleLine, caretUTF16Offset: (singleLine as NSString).length)?.query == "Alpha Beta")
     }
 
     @Test("Stops at pipe alias, handles multiple/nested brackets, and trims query whitespace")
