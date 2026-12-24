@@ -341,4 +341,92 @@ final class SafeFileIOTests: XCTestCase {
         XCTAssertTrue(second.deletingPathExtension().lastPathComponent.hasSuffix("-1)"))
         XCTAssertNotEqual(first.lastPathComponent, second.lastPathComponent)
     }
+    func testWriteTextAtomicallyPreservesLeadingBOMWhenEncodingIsExplicitUTF8() throws {
+        let target = tempRoot.appendingPathComponent("explicit-utf8-bom.md")
+        let outcome = try LeafspanSafeFileWriter.writeTextAtomically(
+            "\u{FEFF}alpha\nbeta",
+            to: target,
+            expectedModifiedAt: nil,
+            encoding: .utf8,
+            lineEnding: .lf
+        )
+
+        guard case .written = outcome else {
+            return XCTFail("Expected .written outcome, got \(outcome)")
+        }
+        let raw = try Data(contentsOf: target)
+        XCTAssertEqual(Array(raw.prefix(3)), [0xEF, 0xBB, 0xBF])
+        XCTAssertEqual(String(data: raw.dropFirst(3), encoding: .utf8), "alpha\nbeta")
+    }
+
+    func testWriteTextAtomicallyDetectsFutureExpectedModifiedDateDrift() throws {
+        let target = tempRoot.appendingPathComponent("future-drift.md")
+        try "disk version".write(to: target, atomically: true, encoding: .utf8)
+        let attrs = try fm.attributesOfItem(atPath: target.path)
+        let diskModified = try XCTUnwrap(attrs[.modificationDate] as? Date)
+        let futureExpected = diskModified.addingTimeInterval(10.0)
+        let fixedNow = Date(timeIntervalSince1970: 1_700_000_500)
+
+        let outcome = try LeafspanSafeFileWriter.writeTextAtomically(
+            "local version",
+            to: target,
+            expectedModifiedAt: futureExpected,
+            now: fixedNow
+        )
+
+        guard case .conflictSaved(let conflictURL, _) = outcome else {
+            return XCTFail("Expected .conflictSaved when expectedModifiedAt is >1.0s ahead, got \(outcome)")
+        }
+        XCTAssertEqual(try String(contentsOf: target, encoding: .utf8), "disk version")
+        XCTAssertEqual(try String(contentsOf: conflictURL, encoding: .utf8), "local version")
+    }
+
+    func testUniqueConflictURLAvoidsDanglingSymlinkCandidate() throws {
+        let target = tempRoot.appendingPathComponent("report.md")
+        let fixedNow = Date(timeIntervalSince1970: 1_700_000_600)
+
+        let first = LeafspanSafeFileWriter.uniqueConflictURL(for: target, now: fixedNow)
+        let missing = tempRoot.appendingPathComponent("does-not-exist.md")
+        try fm.createSymbolicLink(at: first, withDestinationURL: missing)
+        XCTAssertFalse(fm.fileExists(atPath: first.path))
+
+        let second = LeafspanSafeFileWriter.uniqueConflictURL(for: target, now: fixedNow)
+        XCTAssertEqual(second.pathExtension, "md")
+        XCTAssertTrue(second.deletingPathExtension().lastPathComponent.hasSuffix("-1)"))
+        XCTAssertNotEqual(first.lastPathComponent, second.lastPathComponent)
+    }
+
+    func testWriteTextAtomicallyAllowsOverwriteWhenExpectedModifiedAtIsNilAndSHA256Matches() throws {
+        let target = tempRoot.appendingPathComponent("hash-match.md")
+        let initialData = Data("baseline".utf8)
+        try initialData.write(to: target)
+        let matchingHash = LeafspanSafeFileWriter.sha256Hex(initialData)
+
+        let outcome = try LeafspanSafeFileWriter.writeTextAtomically(
+            "updated",
+            to: target,
+            expectedModifiedAt: nil,
+            expectedSHA256: matchingHash
+        )
+
+        guard case .written = outcome else {
+            return XCTFail("Expected .written when SHA-256 matches and expectedModifiedAt is nil, got \(outcome)")
+        }
+        XCTAssertEqual(try String(contentsOf: target, encoding: .utf8), "updated")
+    }
+
+    func testWriteTextAtomicallyCreatesEmptyFileWhenTextIsEmpty() throws {
+        let target = tempRoot.appendingPathComponent("empty.md")
+        let outcome = try LeafspanSafeFileWriter.writeTextAtomically(
+            "",
+            to: target,
+            expectedModifiedAt: nil
+        )
+
+        guard case .written = outcome else {
+            return XCTFail("Expected .written outcome, got \(outcome)")
+        }
+        XCTAssertEqual(try Data(contentsOf: target), Data())
+    }
+
 }
