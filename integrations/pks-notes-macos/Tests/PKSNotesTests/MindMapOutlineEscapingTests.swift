@@ -60,4 +60,13 @@ final class MindMapOutlineEscapingTests: XCTestCase {
         XCTAssertEqual(MindMapOutline.displayMarkdownLinkLabel("&unknown; text"), "&unknown; text")
         XCTAssertEqual(MindMapOutline.displayMarkdownLinkLabel("&&amp;"), "&&")
     }
+
+    func testMarkdownLinkLabelNormalizesCRLFAndUnicodeNewlines() {
+        let raw = "Spec\r\n& Notes\u{2028}[v1]\n<draft>\u{2029}End\rNow"
+        let escaped = MindMapOutline.escapeMarkdownLinkLabel(raw)
+        XCTAssertEqual(escaped, "Spec &amp; Notes &#91;v1&#93; &lt;draft&gt; End Now")
+        XCTAssertFalse(escaped.contains("\r"))
+        XCTAssertFalse(escaped.contains("\n"))
+        XCTAssertFalse(escaped.contains("  "))
+    }
 }

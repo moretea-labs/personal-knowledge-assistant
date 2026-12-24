@@ -395,6 +395,9 @@ public enum LeafspanPDFPageReference {
 
     static func escapeMarkdownLinkLabel(_ label: String) -> String {
         label
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .components(separatedBy: .newlines)
+            .joined(separator: " ")
             .replacingOccurrences(of: "&", with: "&amp;")
             .replacingOccurrences(of: "<", with: "&lt;")
             .replacingOccurrences(of: ">", with: "&gt;")

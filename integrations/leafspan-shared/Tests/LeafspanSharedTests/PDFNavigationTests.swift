@@ -280,4 +280,20 @@ final class PDFNavigationTests: XCTestCase {
         )
         XCTAssertTrue(snippet.contains("> 1\\. See v2.0 (draft) or item)."))
     }
+
+    func testMarkdownReferenceNormalizesCRLFAndUnicodeNewlinesInLinkLabel() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("leafspan-pdf-label-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+
+        let pdfURL = root.appendingPathComponent("Spec\r\n& Part\u{2028}[1].pdf")
+        try Data("%PDF-1.4\n".utf8).write(to: pdfURL)
+
+        let link = try XCTUnwrap(LeafspanPDFPageReference.markdown(for: pdfURL, page: 2, root: root))
+        XCTAssertTrue(link.hasPrefix("[Spec &amp; Part &#91;1&#93;.pdf · p. 2]("))
+        XCTAssertFalse(link.contains("\r"))
+        XCTAssertFalse(link.contains("\n"))
+        XCTAssertFalse(link.contains("  "))
+    }
 }
