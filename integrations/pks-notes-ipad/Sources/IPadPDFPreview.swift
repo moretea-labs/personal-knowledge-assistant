@@ -37,6 +37,7 @@ struct PDFFilePreview: View {
     @StateObject private var annotations = IPadPDFAnnotationSession()
     @StateObject private var searchSession = IPadPDFSearchSession()
     @StateObject private var highlightsFollowUp = IPadPDFHighlightsFollowUpController()
+    @StateObject private var dictationFollowUp = IPadPDFDeferredSheetActionController()
     @State private var showsPDFHighlights = false
     @State private var showsPDFSearch = false
     @State private var showsPDFDictation = false
@@ -142,14 +143,14 @@ struct PDFFilePreview: View {
                 annotations.flushPendingSave(document, to: previousURL)
                 document = nil
                 loadedDocumentURL = nil
-                IPadPDFModalCoordinationPolicy.resetAll(showsHighlights: &showsPDFHighlights, showsSearch: &showsPDFSearch, showsDictation: &showsPDFDictation)
+                resetAllModals()
                 currentPage = max(1, initialPage ?? 1)
             }
             let hadCachedDocument = (document != nil && loadedDocumentURL?.standardizedFileURL.path == targetURL.path)
             if !hadCachedDocument {
                 document = nil
                 loadedDocumentURL = nil
-                IPadPDFModalCoordinationPolicy.resetAll(showsHighlights: &showsPDFHighlights, showsSearch: &showsPDFSearch, showsDictation: &showsPDFDictation)
+                resetAllModals()
                 currentPage = max(1, initialPage ?? 1)
             }
             loadFailed = false
@@ -220,13 +221,15 @@ struct PDFFilePreview: View {
                 showsPDFHighlights: $showsPDFHighlights,
                 showsPDFDictation: $showsPDFDictation,
                 onActivatePDFPane: activatePDFPane,
-                onCancelHighlightsFollowUp: { highlightsFollowUp.cancelPending() }
+                onCancelHighlightsFollowUp: { highlightsFollowUp.cancelPending() },
+                onCancelDictationFollowUp: { dictationFollowUp.cancelPending() }
             )
         )
         .onDisappear {
             searchSession.cancel()
             annotations.cancelTasks()
             highlightsFollowUp.cancelPending()
+            dictationFollowUp.cancelPending()
             flushPendingPagePersistIfNeeded()
             annotations.flushPendingSave(document, to: loadedDocumentURL ?? url)
             onStudyModeChange?(false)
@@ -391,9 +394,9 @@ struct PDFFilePreview: View {
                         isRegionExcerptMode: isRegionExcerptMode,
                         hasSelectedAnnotation: annotations.selectedAnnotation != nil,
                         isSearchPresented: showsPDFSearch,
-                        isHighlightsPresented: showsPDFHighlights,
+                        isHighlightsPresented: showsPDFHighlights || highlightsFollowUp.hasPendingAction,
                         isOutlinePresented: foundation.isInspectorPresented(.outline, forDocumentURL: url),
-                        isDictationPresented: showsPDFDictation
+                        isDictationPresented: showsPDFDictation || dictationFollowUp.hasPendingAction
                     ) {
                         IPadPDFActionPill(
                             currentPage: currentPage,
@@ -447,11 +450,18 @@ struct PDFFilePreview: View {
                             onCreateHandwrittenStudyNote: createHandwrittenStudyNote,
                             onCreateMindMapFromPDF: createMindMapFromPDF,
                             onInsertPageReference: insertCurrentPageReference,
-                            onDictateSummary: insertDictationSummary,
+                            onDictateSummary: { summary in
+                                dictationFollowUp.request(
+                                    deferUntilDismiss: horizontalSizeClass == .compact,
+                                    dismiss: { showsPDFDictation = false },
+                                    perform: { insertDictationSummary(summary) }
+                                )
+                            },
                             onPrimaryInteraction: activatePDFPane,
                             onHighlightsDismiss: { highlightsFollowUp.handleHighlightsDismissed() },
+                            onDictationDismiss: { dictationFollowUp.handleDismissed() },
                             searchPopover: { pdfSearchPopover(for: document) },
-                            outlinePopover: { pdfOutlinePopover },
+                            outlinePopover: { pdfOutlinePopover() },
                             highlightsPopover: { pdfHighlightsPopover(for: document) }
                         )
                     }
@@ -707,39 +717,31 @@ struct PDFFilePreview: View {
         }
     }
 
-    private var pdfOutlinePopover: some View {
-        IPadPDFOutlineSheet(
-            items: pdfOutlineItems,
-            theme: appearance.theme,
-            onSelectPage: { page in
-                foundation.closeInspector()
-                currentPage = page
-            }
-        )
+    private func resetAllModals() {
+        highlightsFollowUp.cancelPending()
+        dictationFollowUp.cancelPending()
+        IPadPDFModalCoordinationPolicy.resetAll(showsHighlights: &showsPDFHighlights, showsSearch: &showsPDFSearch, showsDictation: &showsPDFDictation)
+    }
+
+    private func pdfOutlinePopover() -> some View {
+        IPadPDFOutlineSheet(items: pdfOutlineItems, theme: appearance.theme) { page in
+            foundation.closeInspector()
+            currentPage = page
+        }
     }
 
     private func pdfSearchPopover(for doc: PDFDocument) -> some View {
         IPadPDFSearchSheet(
-            query: $searchSession.query,
-            hits: searchSession.hits,
-            theme: appearance.theme,
+            query: $searchSession.query, hits: searchSession.hits, theme: appearance.theme,
             onSearch: { searchSession.runSearch(in: doc, query: $0) },
-            onClear: {
-                searchSession.reset()
-                focusedSelection = nil
-            },
-            onSelectHit: { hit in
-                currentPage = hit.pageNumber
-                focusedSelection = hit.selection
-                showsPDFSearch = false
-            }
+            onClear: { searchSession.reset(); focusedSelection = nil },
+            onSelectHit: { hit in currentPage = hit.pageNumber; focusedSelection = hit.selection; showsPDFSearch = false }
         )
     }
 
     private func pdfHighlightsPopover(for doc: PDFDocument) -> some View {
         IPadPDFHighlightsSheet(
-            highlights: annotations.highlights,
-            theme: appearance.theme,
+            highlights: annotations.highlights, theme: appearance.theme,
             formatCitation: { formattedPDFCitation(excerpt: $0, pageNumber: $1) },
             onSelectHighlight: { item in
                 highlightsFollowUp.cancelPending()
@@ -749,27 +751,27 @@ struct PDFFilePreview: View {
             },
             onEditNote: { item in
                 highlightsFollowUp.requestNoteEdit(
-                    for: item,
-                    isCompact: horizontalSizeClass == .compact,
+                    for: item, isCompact: horizontalSizeClass == .compact,
                     dismissHighlights: { showsPDFHighlights = false },
-                    presentNoteEditor: { draft, text in
-                        editingPDFNoteText = text
-                        editingPDFNoteTarget = draft
-                    }
+                    presentNoteEditor: { draft, text in editingPDFNoteText = text; editingPDFNoteTarget = draft }
                 )
             },
             onQuoteToNote: { item in
-                highlightsFollowUp.cancelPending()
-                sendPDFQuoteToNote(excerpt: item.excerpt, pageNumber: item.pageNumber)
-                showsPDFHighlights = false
+                highlightsFollowUp.requestDeferredAction(
+                    isCompact: horizontalSizeClass == .compact,
+                    dismissHighlights: { showsPDFHighlights = false },
+                    perform: { sendPDFQuoteToNote(excerpt: item.excerpt, pageNumber: item.pageNumber) }
+                )
             },
             onDeleteHighlight: { item in
                 annotations.removeAnnotation(page: item.page, annotation: item.annotation, in: doc, onSave: savePDFAnnotations)
             },
             onCopyAll: {
-                highlightsFollowUp.cancelPending()
-                copyAllHighlightsAsMarkdown()
-                showsPDFHighlights = false
+                highlightsFollowUp.requestDeferredAction(
+                    isCompact: horizontalSizeClass == .compact,
+                    dismissHighlights: { showsPDFHighlights = false },
+                    perform: { copyAllHighlightsAsMarkdown() }
+                )
             }
         )
     }

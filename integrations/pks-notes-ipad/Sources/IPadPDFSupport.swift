@@ -905,10 +905,15 @@ enum IPadPDFHighlightsFollowUpPolicy {
 final class IPadPDFHighlightsFollowUpController: ObservableObject {
     private var pendingNoteEdit: IPadPDFHighlightsFollowUpPolicy.PendingNoteEdit?
     private var pendingPresenter: ((IPadPDFNoteDraft, String) -> Void)?
+    private var pendingDeferredAction: (() -> Void)?
     private var popoverFollowUpTask: Task<Void, Never>?
 
     var hasPendingNoteEdit: Bool {
         pendingNoteEdit != nil
+    }
+
+    var hasPendingAction: Bool {
+        pendingNoteEdit != nil || pendingDeferredAction != nil
     }
 
     func requestNoteEdit(
@@ -941,6 +946,21 @@ final class IPadPDFHighlightsFollowUpController: ObservableObject {
         }
     }
 
+    func requestDeferredAction(
+        isCompact: Bool,
+        dismissHighlights: () -> Void,
+        perform: @escaping () -> Void
+    ) {
+        cancelPending()
+        guard isCompact else {
+            dismissHighlights()
+            perform()
+            return
+        }
+        pendingDeferredAction = perform
+        dismissHighlights()
+    }
+
     func handleHighlightsDismissed() {
         flushPending()
     }
@@ -950,18 +970,24 @@ final class IPadPDFHighlightsFollowUpController: ObservableObject {
         popoverFollowUpTask = nil
         pendingNoteEdit = nil
         pendingPresenter = nil
+        pendingDeferredAction = nil
     }
 
     private func flushPending() {
         popoverFollowUpTask?.cancel()
         popoverFollowUpTask = nil
-        guard let pending = IPadPDFHighlightsFollowUpPolicy.consumePendingNoteEdit(&pendingNoteEdit) else {
+        if let pending = IPadPDFHighlightsFollowUpPolicy.consumePendingNoteEdit(&pendingNoteEdit) {
+            let presenter = pendingPresenter
             pendingPresenter = nil
+            pendingDeferredAction = nil
+            presenter?(pending.draft, pending.text)
             return
         }
-        let presenter = pendingPresenter
         pendingPresenter = nil
-        presenter?(pending.draft, pending.text)
+        if let action = pendingDeferredAction {
+            pendingDeferredAction = nil
+            action()
+        }
     }
 }
 

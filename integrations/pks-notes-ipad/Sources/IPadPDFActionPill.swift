@@ -62,6 +62,7 @@ struct IPadPDFActionPill<SearchPopover: View, OutlinePopover: View, HighlightsPo
     let onDictateSummary: (String) -> Void
     var onPrimaryInteraction: (() -> Void)? = nil
     var onHighlightsDismiss: (() -> Void)? = nil
+    var onDictationDismiss: (() -> Void)? = nil
     @ViewBuilder let searchPopover: () -> SearchPopover
     @ViewBuilder let outlinePopover: () -> OutlinePopover
     @ViewBuilder let highlightsPopover: () -> HighlightsPopover
@@ -101,7 +102,7 @@ struct IPadPDFActionPill<SearchPopover: View, OutlinePopover: View, HighlightsPo
                 }
                 .background {
                     Color.clear
-                        .sheet(isPresented: $showsPDFDictation) {
+                        .sheet(isPresented: $showsPDFDictation, onDismiss: onDictationDismiss) {
                             IPadPDFDictationSheet(
                                 theme: theme,
                                 pageNumber: currentPage,

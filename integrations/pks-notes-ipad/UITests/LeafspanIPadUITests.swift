@@ -1825,4 +1825,190 @@ final class LeafspanIPadUITests: XCTestCase {
         backButton.tap()
         XCTAssertTrue(libraryItem(app, filename: "Sample Paper.pdf").waitForExistence(timeout: 8))
     }
+
+    @MainActor
+    func testPDFCompactSearchSheetPresentationAndDismissJourney() throws {
+        let app = launchApp()
+        let pdfCard = libraryItem(app, filename: "Sample Paper.pdf")
+        XCTAssertTrue(pdfCard.waitForExistence(timeout: 10))
+        pdfCard.tap()
+
+        let pdfSearch = app.buttons["leafspan.pdf.search"]
+        if !pdfSearch.waitForExistence(timeout: 2) {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45)).tap()
+        }
+        XCTAssertTrue(pdfSearch.waitForExistence(timeout: 8))
+
+        let moreMenu = app.buttons["leafspan.pdf.more"]
+        guard moreMenu.waitForExistence(timeout: 2) else {
+            throw XCTSkip("Compact PDF Search sheet verification runs in compact size class")
+        }
+
+        pdfSearch.tap()
+
+        let searchField = app.textFields["leafspan.pdf.search.field"]
+        let doneButton = app.buttons["leafspan.pdf.search.done"]
+        XCTAssertTrue(searchField.waitForExistence(timeout: 6), "Compact PDF search should present as a sheet with search field")
+        XCTAssertTrue(doneButton.waitForExistence(timeout: 6), "Compact PDF search sheet must expose a Done button")
+
+        searchField.tap()
+        searchField.typeText("Page")
+
+        let clearButton = app.buttons["leafspan.pdf.search.clear"]
+        XCTAssertTrue(clearButton.waitForExistence(timeout: 5), "Typing a query should expose the Clear Search button")
+
+        if let shotDir = ProcessInfo.processInfo.environment["LEAFSPAN_UI_SHOT_DIR"], !shotDir.isEmpty {
+            let dirURL = URL(fileURLWithPath: shotDir, isDirectory: true)
+            try FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
+            try XCUIScreen.main.screenshot().pngRepresentation
+                .write(to: dirURL.appendingPathComponent("compact_pdf_search_sheet.png"), options: .atomic)
+        }
+
+        clearButton.tap()
+        XCTAssertFalse(clearButton.waitForExistence(timeout: 2), "Clear Search button should dismiss after clearing query")
+
+        doneButton.tap()
+        XCTAssertFalse(doneButton.waitForExistence(timeout: 2), "Done should dismiss the compact PDF search sheet")
+        XCTAssertTrue(pdfSearch.waitForExistence(timeout: 5), "Dismissing search sheet should keep PDF action pill mounted")
+        XCTAssertTrue(moreMenu.waitForExistence(timeout: 5), "Compact More menu should remain accessible after dismissing search sheet")
+
+        // Verify re-opening search sheet works cleanly after dismissal.
+        pdfSearch.tap()
+        XCTAssertTrue(doneButton.waitForExistence(timeout: 6), "Re-opening compact PDF search sheet should succeed")
+        doneButton.tap()
+        XCTAssertFalse(doneButton.waitForExistence(timeout: 2))
+
+        let backButton = app.buttons["leafspan.host.backToLibrary"]
+        if !backButton.waitForExistence(timeout: 2) {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45)).tap()
+        }
+        XCTAssertTrue(backButton.waitForExistence(timeout: 6))
+        backButton.tap()
+        XCTAssertTrue(libraryItem(app, filename: "Sample Paper.pdf").waitForExistence(timeout: 8))
+    }
+
+    @MainActor
+    func testPDFCompactQuoteAndDictateToExistingStudyNoteDrawerJourneys() throws {
+        // Seed a pre-existing adjacent Study Note and a highlight on Sample Paper.pdf
+        // so both Quote to Note and Dictate Insert Summary synchronously target an
+        // existing Markdown Study Note (which previously collided with dismissing sheets).
+        try "# Sample Paper\n\nExisting study notes.\n"
+            .write(to: vaultURL.appendingPathComponent("Sample Paper.md"), atomically: true, encoding: .utf8)
+
+        let pdfURL = vaultURL.appendingPathComponent("Sample Paper.pdf")
+        let pdfDoc = try XCTUnwrap(PDFDocument(url: pdfURL))
+        let page = try XCTUnwrap(pdfDoc.page(at: 0))
+        let highlight = PDFAnnotation(
+            bounds: CGRect(x: 64, y: 660, width: 220, height: 24),
+            forType: .highlight,
+            withProperties: nil
+        )
+        highlight.color = UIColor.systemYellow.withAlphaComponent(0.45)
+        highlight.contents = "Quote test note"
+        page.addAnnotation(highlight)
+        XCTAssertTrue(pdfDoc.write(to: pdfURL))
+
+        let interruptionToken = addUIInterruptionMonitor(withDescription: "Speech and Microphone Permissions") { alert in
+            for title in ["Allow", "OK", "Don't Allow", "允许", "好", "不允许"] {
+                let btn = alert.buttons[title].firstMatch
+                if btn.exists {
+                    btn.tap()
+                    return true
+                }
+            }
+            return false
+        }
+        defer { removeUIInterruptionMonitor(interruptionToken) }
+
+        let app = launchApp()
+        let pdfCard = libraryItem(app, filename: "Sample Paper.pdf")
+        XCTAssertTrue(pdfCard.waitForExistence(timeout: 10))
+        pdfCard.tap()
+
+        let moreMenu = app.buttons["leafspan.pdf.more"]
+        guard moreMenu.waitForExistence(timeout: 3) || {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45)).tap()
+            return moreMenu.waitForExistence(timeout: 4)
+        }() else {
+            throw XCTSkip("Compact PDF More menu only appears in compact size class")
+        }
+
+        // 1. Highlights -> Quote to Note must dismiss Highlights and present Study Note drawer cleanly.
+        moreMenu.tap()
+        let highlightsMenuItem = app.buttons.matching(
+            NSPredicate(format: "label CONTAINS[cd] %@ OR label CONTAINS[cd] %@", "Highlights", "高亮")
+        ).firstMatch
+        XCTAssertTrue(highlightsMenuItem.waitForExistence(timeout: 5))
+        highlightsMenuItem.tap()
+
+        let quoteButton = app.buttons["leafspan.pdf.highlights.quoteToNote"].firstMatch
+        XCTAssertTrue(quoteButton.waitForExistence(timeout: 8))
+        quoteButton.tap()
+
+        let drawerDone = app.buttons["leafspan.companion.drawer.done"]
+        XCTAssertTrue(drawerDone.waitForExistence(timeout: 8), "Compact Study Note drawer must open cleanly after Highlights dismisses")
+        let noteEditor = app.textViews.firstMatch
+        XCTAssertTrue(noteEditor.waitForExistence(timeout: 6))
+        let quotePredicate = NSPredicate(format: "value CONTAINS %@", "Sample Paper.pdf")
+        expectation(for: quotePredicate, evaluatedWith: noteEditor)
+        waitForExpectations(timeout: 6)
+
+        if let shotDir = ProcessInfo.processInfo.environment["LEAFSPAN_UI_SHOT_DIR"], !shotDir.isEmpty {
+            let dirURL = URL(fileURLWithPath: shotDir, isDirectory: true)
+            try FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
+            try XCUIScreen.main.screenshot().pngRepresentation
+                .write(to: dirURL.appendingPathComponent("compact_pdf_quote_study_drawer.png"), options: .atomic)
+        }
+
+        drawerDone.tap()
+        XCTAssertFalse(drawerDone.waitForExistence(timeout: 2))
+
+        // 2. Dictate Summary -> Insert Summary must dismiss Dictation sheet and reopen Study Note drawer.
+        let dictateButton = app.buttons["leafspan.pdf.dictate"]
+        if !dictateButton.waitForExistence(timeout: 2) {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45)).tap()
+        }
+        XCTAssertTrue(dictateButton.waitForExistence(timeout: 6))
+        dictateButton.tap()
+        app.tap()
+
+        let cancelButton = app.buttons["leafspan.pdf.dictate.cancel"]
+        XCTAssertTrue(cancelButton.waitForExistence(timeout: 8))
+        cancelButton.tap()
+        XCTAssertTrue(dictateButton.waitForExistence(timeout: 6))
+
+        dictateButton.tap()
+        let transcriptView = app.textViews["leafspan.pdf.dictate.transcript"]
+        XCTAssertTrue(transcriptView.waitForExistence(timeout: 6))
+        transcriptView.tap()
+        transcriptView.typeText("Deferred summary inserted cleanly.")
+
+        let insertButton = app.buttons["leafspan.pdf.dictate.insert"]
+        XCTAssertTrue(insertButton.waitForExistence(timeout: 5))
+        insertButton.tap()
+
+        XCTAssertFalse(cancelButton.waitForExistence(timeout: 2))
+        XCTAssertTrue(drawerDone.waitForExistence(timeout: 8), "Compact Study Note drawer must reopen cleanly after Dictate Summary dismisses")
+        let dictateEditor = app.textViews.firstMatch
+        XCTAssertTrue(dictateEditor.waitForExistence(timeout: 6))
+        let summaryPredicate = NSPredicate(format: "value CONTAINS %@", "Deferred summary inserted cleanly.")
+        expectation(for: summaryPredicate, evaluatedWith: dictateEditor)
+        waitForExpectations(timeout: 6)
+
+        if let shotDir = ProcessInfo.processInfo.environment["LEAFSPAN_UI_SHOT_DIR"], !shotDir.isEmpty {
+            let dirURL = URL(fileURLWithPath: shotDir, isDirectory: true)
+            try FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
+            try XCUIScreen.main.screenshot().pngRepresentation
+                .write(to: dirURL.appendingPathComponent("compact_pdf_dictate_study_drawer.png"), options: .atomic)
+        }
+
+        drawerDone.tap()
+        let backButton = app.buttons["leafspan.host.backToLibrary"]
+        if !backButton.waitForExistence(timeout: 2) {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45)).tap()
+        }
+        XCTAssertTrue(backButton.waitForExistence(timeout: 6))
+        backButton.tap()
+        XCTAssertTrue(libraryItem(app, filename: "Sample Paper.pdf").waitForExistence(timeout: 8))
+    }
 }

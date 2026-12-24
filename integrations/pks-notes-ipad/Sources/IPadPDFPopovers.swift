@@ -349,6 +349,40 @@ struct IPadPDFNoteEditorSheet: View {
     }
 }
 
+@MainActor
+final class IPadPDFDeferredSheetActionController: ObservableObject {
+    private var pendingAction: (() -> Void)?
+
+    var hasPendingAction: Bool {
+        pendingAction != nil
+    }
+
+    func request(
+        deferUntilDismiss: Bool,
+        dismiss: () -> Void,
+        perform: @escaping () -> Void
+    ) {
+        cancelPending()
+        guard deferUntilDismiss else {
+            dismiss()
+            perform()
+            return
+        }
+        pendingAction = perform
+        dismiss()
+    }
+
+    func handleDismissed() {
+        guard let action = pendingAction else { return }
+        pendingAction = nil
+        action()
+    }
+
+    func cancelPending() {
+        pendingAction = nil
+    }
+}
+
 struct IPadPDFModalsModifier: ViewModifier {
     @Binding var isChoosingStudyNote: Bool
     let availableNotes: [LeafspanDocument]
@@ -360,12 +394,31 @@ struct IPadPDFModalsModifier: ViewModifier {
     @Binding var pdfSaveErrorMessage: String?
     @Binding var studyNoteError: String?
 
+    @StateObject private var studyNotePickerFollowUp = IPadPDFDeferredSheetActionController()
+
     func body(content: Content) -> some View {
         content
-            .sheet(isPresented: $isChoosingStudyNote) {
+            .onChange(of: isChoosingStudyNote) { _, isPresented in
+                if isPresented {
+                    studyNotePickerFollowUp.cancelPending()
+                }
+            }
+            .onDisappear {
+                studyNotePickerFollowUp.cancelPending()
+            }
+            .sheet(
+                isPresented: $isChoosingStudyNote,
+                onDismiss: { studyNotePickerFollowUp.handleDismissed() }
+            ) {
                 IPadStudyNotePicker(
                     notes: availableNotes,
-                    onSelect: onChooseStudyNote
+                    onSelect: { selected in
+                        studyNotePickerFollowUp.request(
+                            deferUntilDismiss: true,
+                            dismiss: { isChoosingStudyNote = false },
+                            perform: { onChooseStudyNote(selected) }
+                        )
+                    }
                 )
             }
             .sheet(item: $editingPDFNoteTarget) { draft in
@@ -413,6 +466,7 @@ struct IPadPDFModalCoordinationModifier: ViewModifier {
     @Binding var showsPDFDictation: Bool
     let onActivatePDFPane: () -> Void
     let onCancelHighlightsFollowUp: () -> Void
+    var onCancelDictationFollowUp: (() -> Void)? = nil
 
     func body(content: Content) -> some View {
         content
@@ -425,6 +479,7 @@ struct IPadPDFModalCoordinationModifier: ViewModifier {
             .onChange(of: showsPDFDictation) { _, isPresented in
                 if isPresented {
                     onActivatePDFPane()
+                    onCancelDictationFollowUp?()
                     clearCompetingModals(for: .dictation)
                 }
             }

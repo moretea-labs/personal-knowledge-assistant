@@ -297,4 +297,85 @@ final class LeafspanIPadPDFStudyNoteTests: XCTestCase {
         XCTAssertEqual(IPadPDFSearchPresentationPolicy.presentationKind(isCompact: true), .sheet)
         XCTAssertEqual(IPadPDFSearchPresentationPolicy.presentationKind(isCompact: false), .popover)
     }
+
+    func testCompactHighlightsDeferredActionWaitsForDismissalAndSupportsCancel() {
+        let controller = IPadPDFHighlightsFollowUpController()
+        var dismissed = 0
+        var executed = 0
+
+        controller.requestDeferredAction(
+            isCompact: true,
+            dismissHighlights: { dismissed += 1 },
+            perform: { executed += 1 }
+        )
+        XCTAssertEqual(dismissed, 1)
+        XCTAssertEqual(executed, 0)
+        XCTAssertTrue(controller.hasPendingAction)
+
+        controller.handleHighlightsDismissed()
+        XCTAssertEqual(executed, 1)
+        XCTAssertFalse(controller.hasPendingAction)
+
+        controller.handleHighlightsDismissed()
+        XCTAssertEqual(executed, 1)
+
+        // Cancelling before dismissal prevents stale Study Note drawer transitions.
+        controller.requestDeferredAction(
+            isCompact: true,
+            dismissHighlights: { dismissed += 1 },
+            perform: { executed += 1 }
+        )
+        XCTAssertTrue(controller.hasPendingAction)
+        controller.cancelPending()
+        XCTAssertFalse(controller.hasPendingAction)
+        controller.handleHighlightsDismissed()
+        XCTAssertEqual(executed, 1)
+
+        // Regular popover executes immediately without waiting for sheet onDismiss.
+        controller.requestDeferredAction(
+            isCompact: false,
+            dismissHighlights: { dismissed += 1 },
+            perform: { executed += 1 }
+        )
+        XCTAssertEqual(dismissed, 3)
+        XCTAssertEqual(executed, 2)
+        XCTAssertFalse(controller.hasPendingAction)
+    }
+
+    func testDeferredSheetActionControllerCoordinatesDictationAndStudyNotePicker() {
+        let controller = IPadPDFDeferredSheetActionController()
+        var dismissed = 0
+        var executed: [String] = []
+
+        controller.request(
+            deferUntilDismiss: true,
+            dismiss: { dismissed += 1 },
+            perform: { executed.append("dictate") }
+        )
+        XCTAssertEqual(dismissed, 1)
+        XCTAssertTrue(executed.isEmpty)
+        XCTAssertTrue(controller.hasPendingAction)
+
+        controller.handleDismissed()
+        XCTAssertEqual(executed, ["dictate"])
+        XCTAssertFalse(controller.hasPendingAction)
+
+        controller.request(
+            deferUntilDismiss: true,
+            dismiss: { dismissed += 1 },
+            perform: { executed.append("stale") }
+        )
+        controller.cancelPending()
+        controller.handleDismissed()
+        XCTAssertEqual(executed, ["dictate"])
+
+        controller.request(
+            deferUntilDismiss: false,
+            dismiss: { dismissed += 1 },
+            perform: { executed.append("regular") }
+        )
+        XCTAssertEqual(dismissed, 3)
+        XCTAssertEqual(executed, ["dictate", "regular"])
+        XCTAssertFalse(controller.hasPendingAction)
+    }
 }
