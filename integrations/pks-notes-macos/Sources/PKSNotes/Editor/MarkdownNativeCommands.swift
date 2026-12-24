@@ -309,7 +309,12 @@ final class PDFCitationDropTarget {
         let safeOffset = min(max(0, offset), source.length)
         // Adapt only the inserted PDFKit payload; the Markdown file stays untouched.
         let lineEnding = markdown.contains("\r\n") ? "\r\n" : "\n"
-        let normalizedCitation = citation.replacingOccurrences(of: "\r\n", with: "\n")
+        let normalizedCitation = citation
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\r", with: "\n")
+            .replacingOccurrences(of: "\u{2028}", with: "\n")
+            .replacingOccurrences(of: "\u{2029}", with: "\n")
+            .replacingOccurrences(of: "\u{0085}", with: "\n")
         let adaptedCitation = normalizedCitation.replacingOccurrences(of: "\n", with: lineEnding)
         guard let nodeID = MindMapOutline.nodeID(atUTF16Offset: safeOffset, in: markdown),
               MindMapOutline.isListNode(in: markdown, nodeID: nodeID) else {
