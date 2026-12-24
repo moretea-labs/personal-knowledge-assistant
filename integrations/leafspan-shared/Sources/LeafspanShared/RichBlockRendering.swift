@@ -68,6 +68,7 @@ public enum LeafspanDiagramStyle {
     public static func css(scope: String = "", inkColor: String) -> String {
         let trimmed = scope.trimmingCharacters(in: .whitespacesAndNewlines)
         let prefix = trimmed.isEmpty ? "" : trimmed + " "
+        let safeInkColor = sanitizedCSSColor(inkColor, fallback: LeafspanRichRenderPalette.light.inkHex)
         func selector(_ value: String) -> String { prefix + value }
 
         return """
@@ -93,10 +94,10 @@ public enum LeafspanDiagramStyle {
           font-size: 13px !important;
           font-weight: 500 !important;
           letter-spacing: -0.01em;
-          color: \(inkColor) !important;
+          color: \(safeInkColor) !important;
         }
         \(selector("text.nodeLabel")) {
-          fill: \(inkColor) !important;
+          fill: \(safeInkColor) !important;
         }
         \(selector("svg")) {
           font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
@@ -107,7 +108,7 @@ public enum LeafspanDiagramStyle {
         \(selector(".edgeLabel div")) {
           background: transparent !important;
           background-color: transparent !important;
-          color: \(inkColor) !important;
+          color: \(safeInkColor) !important;
         }
         \(selector(".edgeLabel rect")) {
           fill: transparent !important;
@@ -507,10 +508,7 @@ public enum LeafspanDiagramExport {
             }
         }
 
-        let safeInkColor = inkColor
-            .replacingOccurrences(of: "&", with: "&amp;")
-            .replacingOccurrences(of: "<", with: "&lt;")
-            .replacingOccurrences(of: ">", with: "&gt;")
+        let safeInkColor = sanitizedCSSColor(inkColor, fallback: LeafspanRichRenderPalette.light.inkHex)
 
         let style = """
         <style>
@@ -518,12 +516,7 @@ public enum LeafspanDiagramExport {
         </style>
         """
 
-        let safeBackground = background
-            .replacingOccurrences(of: "&", with: "&amp;")
-            .replacingOccurrences(of: "\"", with: "&quot;")
-            .replacingOccurrences(of: "'", with: "&#39;")
-            .replacingOccurrences(of: "<", with: "&lt;")
-            .replacingOccurrences(of: ">", with: "&gt;")
+        let safeBackground = sanitizedCSSColor(background, fallback: LeafspanRichRenderPalette.light.canvasHex)
 
         let backgroundRect =
             "<rect x=\"\(x)\" y=\"\(y)\" width=\"\(width)\" height=\"\(height)\" "
@@ -540,4 +533,27 @@ public enum LeafspanDiagramExport {
             + remainder
         return output.data(using: .utf8)
     }
+}
+
+private func sanitizedCSSColor(_ raw: String, fallback: String) -> String {
+    let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    if trimmed.range(
+        of: #"^#(?:[0-9A-Fa-f]{3}|[0-9A-Fa-f]{4}|[0-9A-Fa-f]{6}|[0-9A-Fa-f]{8})$"#,
+        options: .regularExpression
+    ) != nil {
+        return trimmed
+    }
+    if trimmed.range(
+        of: #"^(?:rgb|rgba|hsl|hsla)\([0-9.\s,%\/+-]+\)$"#,
+        options: [.regularExpression, .caseInsensitive]
+    ) != nil {
+        return trimmed
+    }
+    if trimmed.range(
+        of: #"^[A-Za-z]+$"#,
+        options: .regularExpression
+    ) != nil {
+        return trimmed
+    }
+    return fallback
 }

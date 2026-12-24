@@ -90,8 +90,35 @@ final class RichBlockRenderingTests: XCTestCase {
 
         XCTAssertFalse(output.contains("<script/>"))
         XCTAssertFalse(output.contains("</style><script>"))
-        XCTAssertTrue(output.contains("fill=\"red&quot;&gt;&lt;script/&gt;\""))
-        XCTAssertTrue(output.contains("#000&lt;/style&gt;&lt;script&gt;"))
+        XCTAssertTrue(output.contains("fill=\"#FFFFFF\""))
+        XCTAssertTrue(output.contains("color: #22262C !important;"))
+        XCTAssertFalse(output.contains("red&quot;"))
+        XCTAssertFalse(output.contains("#000&lt;/style&gt;"))
+    }
+
+    func testDiagramStyleAndSVGExportSanitizeCSSColorsWhileAllowingComputedRGB() throws {
+        let hostileCSS = LeafspanDiagramStyle.css(
+            scope: "#root",
+            inkColor: "#000; } body { background: url(https://evil.test) }"
+        )
+        XCTAssertFalse(hostileCSS.contains("evil.test"))
+        XCTAssertFalse(hostileCSS.contains("url("))
+        XCTAssertTrue(hostileCSS.contains("color: #22262C !important;"))
+        XCTAssertTrue(hostileCSS.contains("fill: #22262C !important;"))
+
+        let rgbCSS = LeafspanDiagramStyle.css(scope: "#root", inkColor: "rgb(34, 38, 44)")
+        XCTAssertTrue(rgbCSS.contains("color: rgb(34, 38, 44) !important;"))
+
+        let data = try XCTUnwrap(
+            LeafspanDiagramExport.selfContainedSVGData(
+                svg: #"<svg viewBox="0 0 100 50"></svg>"#,
+                background: "rgba(255, 255, 255, 1)",
+                inkColor: "rgb(34, 38, 44)"
+            )
+        )
+        let output = try XCTUnwrap(String(data: data, encoding: .utf8))
+        XCTAssertTrue(output.contains("fill=\"rgba(255, 255, 255, 1)\""))
+        XCTAssertTrue(output.contains("color: rgb(34, 38, 44) !important;"))
     }
 
     func testRichRenderHTMLSanitizesPaletteHexColorsAndLocksKaTeXTrust() {
@@ -134,7 +161,8 @@ final class RichBlockRenderingTests: XCTestCase {
         )
         let selfClosingOut = try XCTUnwrap(String(data: selfClosing, encoding: .utf8))
         XCTAssertTrue(selfClosingOut.contains(#"xmlns="http://www.w3.org/2000/svg""#))
-        XCTAssertTrue(selfClosingOut.contains(##"<rect x="5" y="10" width="100" height="50" fill="#FFF&#39; onload=&#39;alert(1)" stroke="none"/>"##))
+        XCTAssertTrue(selfClosingOut.contains(##"<rect x="5" y="10" width="100" height="50" fill="#FFFFFF" stroke="none"/>"##))
+        XCTAssertFalse(selfClosingOut.contains("onload="))
         XCTAssertTrue(selfClosingOut.hasSuffix("</svg>"))
         XCTAssertFalse(selfClosingOut.contains("/><style>"))
 
