@@ -237,15 +237,9 @@ struct IPadMindMapPreview: View {
             width: viewportOffset.width + dragTranslation.width,
             height: viewportOffset.height + dragTranslation.height
         )
-        let placementsByID = Dictionary(
-            layout.placements.map { ($0.id, $0) },
-            uniquingKeysWith: { existing, _ in existing }
-        )
+        let placementsByID = Dictionary(layout.placements.map { ($0.id, $0) }, uniquingKeysWith: { existing, _ in existing })
         let parentIDs = LeafspanMindMapProjection.parentIDs(in: nodes)
-        let nodesByID = Dictionary(
-            nodes.map { ($0.id, $0) },
-            uniquingKeysWith: { existing, _ in existing }
-        )
+        let nodesByID = Dictionary(nodes.map { ($0.id, $0) }, uniquingKeysWith: { existing, _ in existing })
         let branchColorByID = IPadMindMapBranchColorResolver.resolve(placements: layout.placements, placementsByID: placementsByID, palette: appearance.theme.mindMapBranchPalette)
 
         return ZStack {
