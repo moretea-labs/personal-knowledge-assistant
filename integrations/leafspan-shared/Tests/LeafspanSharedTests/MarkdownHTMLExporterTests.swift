@@ -259,4 +259,90 @@ final class MarkdownHTMLExporterTests: XCTestCase {
         XCTAssertTrue(yamlHTML.contains("<span>author: Ada \"Lovelace\"</span>"))
         XCTAssertTrue(yamlHTML.contains("<span>tags: release, v1, swift</span>"))
     }
+
+    func testSanitizesMaliciousThemeColorsAndLocksKaTeXTrust() {
+        let maliciousTheme = LeafspanCommunityTheme(
+            id: "unsafe-test",
+            name: "Unsafe Test",
+            colors: .init(
+                canvas: .init(
+                    light: "#FFFFFF; } </style><script>alert(1)</script>",
+                    dark: "javascript:alert(2)"
+                ),
+                ink: .init(
+                    light: "#111111', x: alert(3), y: '",
+                    dark: "red; background:url(https://evil.test)"
+                ),
+                codeBackground: .init(
+                    light: "#F6F8FA';alert(4);//",
+                    dark: "#abc"
+                ),
+                link: .init(
+                    light: "expression(alert(5))",
+                    dark: "#7AA2F7"
+                )
+            ),
+            chrome: .init(
+                toolbarSurface: .init(light: "#FFFFFF", dark: "#111318"),
+                glassTint: .init(light: "#FFFFFF", dark: "#111318"),
+                accent: .init(
+                    light: "#2E7DE9';window.__pwned=1;//",
+                    dark: "#1A2B3C"
+                )
+            ),
+            typography: .init(),
+            blocks: .init()
+        )
+
+        let md = """
+        Inline $x + 1$
+
+        $$
+        y = 2
+        $$
+
+        ```mermaid
+        flowchart LR
+          A --> B
+        ```
+        """
+
+        let lightHTML = LeafspanMarkdownHTMLExporter.renderHTML(
+            markdown: md,
+            options: LeafspanMarkdownExportOptions(
+                title: "Theme Security Light",
+                theme: maliciousTheme,
+                isDark: false,
+                inlineRichAssets: false
+            )
+        )
+        XCTAssertFalse(lightHTML.contains("</style><script>alert(1)</script>"))
+        XCTAssertFalse(lightHTML.contains("alert(3)"))
+        XCTAssertFalse(lightHTML.contains("alert(4)"))
+        XCTAssertFalse(lightHTML.contains("expression(alert(5))"))
+        XCTAssertFalse(lightHTML.contains("window.__pwned"))
+        XCTAssertTrue(lightHTML.contains("--bg: #FFFFFF;"))
+        XCTAssertTrue(lightHTML.contains("--surface: #F6F8FA;"))
+        XCTAssertTrue(lightHTML.contains("--ink: #1F2328;"))
+        XCTAssertTrue(lightHTML.contains("--accent: #2E7DE9;"))
+        XCTAssertTrue(lightHTML.contains("katex.render(expr, el, { displayMode: true, throwOnError: false, trust: false });"))
+        XCTAssertTrue(lightHTML.contains("katex.render(expr, el, { displayMode: false, throwOnError: false, trust: false });"))
+        XCTAssertTrue(lightHTML.contains("securityLevel: 'strict'"))
+
+        let darkHTML = LeafspanMarkdownHTMLExporter.renderHTML(
+            markdown: md,
+            options: LeafspanMarkdownExportOptions(
+                title: "Theme Security Dark",
+                theme: maliciousTheme,
+                isDark: true,
+                inlineRichAssets: false
+            )
+        )
+        XCTAssertFalse(darkHTML.contains("javascript:alert(2)"))
+        XCTAssertFalse(darkHTML.contains("evil.test"))
+        XCTAssertTrue(darkHTML.contains("--bg: #111318;"))
+        XCTAssertTrue(darkHTML.contains("--surface: #abc;"))
+        XCTAssertTrue(darkHTML.contains("--ink: #E6E8EC;"))
+        XCTAssertTrue(darkHTML.contains("--accent: #1A2B3C;"))
+    }
 }
