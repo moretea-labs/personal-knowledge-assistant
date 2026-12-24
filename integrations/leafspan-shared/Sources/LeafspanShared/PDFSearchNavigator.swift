@@ -230,7 +230,7 @@ public enum LeafspanPDFSearchNavigator {
             hits.append(
                 LeafspanSearchHit(
                     documentId: uri,
-                    chunkId: "pdf-p\(firstMatch.page)",
+                    chunkId: "\(uri)#pdf-p\(firstMatch.page)",
                     title: title,
                     uri: uri,
                     sourceType: "local-pdf",

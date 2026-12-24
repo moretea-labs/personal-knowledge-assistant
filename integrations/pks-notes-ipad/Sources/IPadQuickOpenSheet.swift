@@ -48,6 +48,15 @@ enum IPadQuickOpenSplitPolicy {
         guard let selectedPrimary, let candidate else { return false }
         return selectedPrimary.id != candidate.id
     }
+
+    static func matchedPDFPage(for hit: LeafspanSearchHit, resolvedKind: LeafspanDocumentKind) -> Int? {
+        guard resolvedKind == .pdf,
+              let snippet = hit.snippet,
+              let page = LeafspanPDFSearchNavigator.extractPageNumber(fromSnippet: snippet) else {
+            return nil
+        }
+        return max(1, page)
+    }
 }
 
 struct IPadQuickOpenSheet: View {
@@ -253,6 +262,7 @@ struct IPadQuickOpenSheet: View {
             LazyVStack(alignment: .leading, spacing: 6) {
                 ForEach(Array(slice.enumerated()), id: \.element.id) { idx, hit in
                     let resolvedDoc = workspace.document(withID: hit.uri)
+                        ?? hit.localFileURL.flatMap { workspace.document(at: $0) }
                     HStack(spacing: 8) {
                         Button {
                             openSearchHitWithPDFPage(hit)
@@ -286,7 +296,11 @@ struct IPadQuickOpenSheet: View {
                             selectedPrimary: workspace.selectedDocument,
                             candidate: resolvedDoc
                            ) {
-                            splitViewButton(for: resolvedDoc)
+                            let matchedPage = IPadQuickOpenSplitPolicy.matchedPDFPage(
+                                for: hit,
+                                resolvedKind: resolvedDoc.kind
+                            )
+                            splitViewButton(for: resolvedDoc, matchedPage: matchedPage)
                         }
                     }
                     .padding(.horizontal, 12)
@@ -376,8 +390,13 @@ struct IPadQuickOpenSheet: View {
         }
     }
 
-    private func splitViewButton(for doc: LeafspanDocument) -> some View {
+    private func splitViewButton(for doc: LeafspanDocument, matchedPage: Int? = nil) -> some View {
         Button {
+            if let matchedPage {
+                foundation.updateSession(document: doc) { session in
+                    session.viewport.page = matchedPage
+                }
+            }
             if let onRequestSplitView {
                 onRequestSplitView(doc)
             } else {
@@ -400,12 +419,11 @@ struct IPadQuickOpenSheet: View {
     }
 
     private func openSearchHitWithPDFPage(_ hit: LeafspanSearchHit) {
-        if let resolvedDoc = workspace.document(withID: hit.uri),
-           resolvedDoc.kind == .pdf,
-           let snippet = hit.snippet,
-           let page = LeafspanPDFSearchNavigator.extractPageNumber(fromSnippet: snippet) {
+        if let resolvedDoc = workspace.document(withID: hit.uri)
+            ?? hit.localFileURL.flatMap({ workspace.document(at: $0) }),
+           let page = IPadQuickOpenSplitPolicy.matchedPDFPage(for: hit, resolvedKind: resolvedDoc.kind) {
             foundation.updateSession(document: resolvedDoc) { session in
-                session.viewport.page = max(1, page)
+                session.viewport.page = page
             }
         }
         workspace.openSearchHit(hit)

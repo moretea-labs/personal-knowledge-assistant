@@ -2654,4 +2654,38 @@ final class LeafspanIPadLifecycleTests: XCTestCase {
         controller.handleSheetDismissed()
         XCTAssertEqual(staleCount, 0)
     }
+
+    @MainActor
+    func testQuickOpenPDFContentSearchHitOpensDocumentAndExtractsMatchedPage() async throws {
+        let pdfData = try LeafspanStarterGuideKit.generateSamplePDFData(isChinese: false)
+        let pdfURL = tempWorkspace.appendingPathComponent("Consensus.pdf")
+        try pdfData.write(to: pdfURL)
+
+        let coordinator = IPadWorkspaceCoordinator()
+        coordinator.openWorkspaceForUITest(tempWorkspace)
+        await waitUntilScanned(coordinator)
+
+        let entry = LeafspanSearchEntry(
+            item: LeafspanSearchDocument(url: pdfURL, name: "Consensus", isMarkdown: false),
+            insertionOrder: 0
+        )
+        let hits = LeafspanPDFSearchNavigator.searchWorkspacePDFs(
+            entries: [entry],
+            root: tempWorkspace,
+            query: "jump-back"
+        )
+        let hit = try XCTUnwrap(hits.first)
+        XCTAssertEqual(hit.sourceType, "local-pdf")
+        XCTAssertEqual(hit.localFileURL, pdfURL.standardizedFileURL)
+
+        let matchedPage = IPadQuickOpenSplitPolicy.matchedPDFPage(for: hit, resolvedKind: .pdf)
+        XCTAssertNotNil(matchedPage)
+        XCTAssertEqual(
+            IPadQuickOpenSplitPolicy.matchedPDFPage(for: hit, resolvedKind: .markdown),
+            nil
+        )
+
+        coordinator.openSearchHit(hit)
+        XCTAssertEqual(coordinator.selectedDocument?.url.standardizedFileURL, pdfURL.standardizedFileURL)
+    }
 }

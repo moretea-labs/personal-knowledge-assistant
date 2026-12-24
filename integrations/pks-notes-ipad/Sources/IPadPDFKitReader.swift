@@ -52,10 +52,14 @@ struct PDFKitReader: UIViewRepresentable {
         )
         context.coordinator.updateSelectionHighlight(selectedAnnotationBounds)
 
+        context.coordinator.beginProgrammaticUpdate()
+        defer { context.coordinator.endProgrammaticUpdate() }
+
         if view.document !== document {
             view.document = document
             view.autoScales = true
             context.coordinator.lastPublishedPage = nil
+            context.coordinator.pendingTargetPage = currentPage
         }
 
         let targetIndex = min(
@@ -63,23 +67,42 @@ struct PDFKitReader: UIViewRepresentable {
             max(0, document.pageCount - 1)
         )
         if let selection = focusedSelection {
+            context.coordinator.pendingTargetPage = nil
             view.go(to: selection)
             view.setCurrentSelection(selection, animate: true)
             DispatchQueue.main.async {
                 focusedSelection = nil
             }
-        } else if context.coordinator.lastPublishedPage != currentPage,
-                  let targetPage = document.page(at: targetIndex),
-                  view.currentPage !== targetPage {
-            context.coordinator.lastPublishedPage = currentPage
-            view.go(to: targetPage)
+            context.coordinator.syncPublishedPageAfterNavigation(from: view)
+        } else if context.coordinator.lastPublishedPage != currentPage || context.coordinator.pendingTargetPage == currentPage,
+                  let targetPage = document.page(at: targetIndex) {
+            if view.window != nil && view.bounds.width > 1 && view.bounds.height > 1 {
+                if view.currentPage !== targetPage {
+                    view.layoutDocumentView()
+                    view.go(to: targetPage)
+                }
+                if view.currentPage === targetPage {
+                    context.coordinator.pendingTargetPage = nil
+                    context.coordinator.lastPublishedPage = currentPage
+                } else {
+                    context.coordinator.scheduleDeferredNavigation(
+                        to: targetIndex,
+                        expectedPage: currentPage,
+                        in: view
+                    )
+                }
+            } else {
+                context.coordinator.scheduleDeferredNavigation(
+                    to: targetIndex,
+                    expectedPage: currentPage,
+                    in: view
+                )
+            }
         }
 
         if let request = highlightRequest {
             applyHighlightRequest(request, in: view)
         }
-
-        context.coordinator.publishPage(from: view)
     }
 
     private func applyHighlightRequest(_ request: IPadPDFHighlightRequest, in view: PDFView) {
@@ -192,6 +215,9 @@ struct PDFKitReader: UIViewRepresentable {
         private var inkLineWidth: CGFloat = 2.5
         private var isCommittingInk = false
         var lastPublishedPage: Int?
+        var pendingTargetPage: Int?
+        private var isSuppressingPagePublish = false
+        private var deferredNavGeneration: UInt64 = 0
 
         init(
             currentPage: Binding<Int>,
@@ -571,7 +597,15 @@ struct PDFKitReader: UIViewRepresentable {
             }
         }
 
-        func publishPage(from view: PDFView) {
+        func beginProgrammaticUpdate() {
+            isSuppressingPagePublish = true
+        }
+
+        func endProgrammaticUpdate() {
+            isSuppressingPagePublish = false
+        }
+
+        func syncPublishedPageAfterNavigation(from view: PDFView) {
             guard let document = view.document,
                   let page = view.currentPage else {
                 return
@@ -580,7 +614,79 @@ struct PDFKitReader: UIViewRepresentable {
             lastPublishedPage = value
             if currentPage.wrappedValue != value {
                 let binding = currentPage
-                DispatchQueue.main.async {
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, self.pendingTargetPage == nil else { return }
+                    if binding.wrappedValue != value {
+                        binding.wrappedValue = value
+                    }
+                }
+            }
+        }
+
+        func scheduleDeferredNavigation(to targetIndex: Int, expectedPage: Int, in view: PDFView) {
+            pendingTargetPage = expectedPage
+            deferredNavGeneration &+= 1
+            let generation = deferredNavGeneration
+            DispatchQueue.main.async { [weak self, weak view] in
+                guard let self, let view, self.deferredNavGeneration == generation else { return }
+                self.applyDeferredNavigation(to: targetIndex, expectedPage: expectedPage, in: view, remainingAttempts: 4)
+            }
+        }
+
+        private func applyDeferredNavigation(
+            to targetIndex: Int,
+            expectedPage: Int,
+            in view: PDFView,
+            remainingAttempts: Int
+        ) {
+            guard pendingTargetPage == expectedPage,
+                  currentPage.wrappedValue == expectedPage,
+                  let document = view.document,
+                  let targetPage = document.page(at: targetIndex) else {
+                return
+            }
+            guard view.window != nil && view.bounds.width > 1 && view.bounds.height > 1 else {
+                guard remainingAttempts > 0 else { return }
+                let generation = deferredNavGeneration
+                DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(40)) { [weak self, weak view] in
+                    guard let self, let view, self.deferredNavGeneration == generation else { return }
+                    self.applyDeferredNavigation(
+                        to: targetIndex,
+                        expectedPage: expectedPage,
+                        in: view,
+                        remainingAttempts: remainingAttempts - 1
+                    )
+                }
+                return
+            }
+            isSuppressingPagePublish = true
+            view.layoutDocumentView()
+            view.go(to: targetPage)
+            isSuppressingPagePublish = false
+            pendingTargetPage = nil
+            lastPublishedPage = expectedPage
+        }
+
+        func publishPage(from view: PDFView) {
+            guard !isSuppressingPagePublish,
+                  let document = view.document,
+                  let page = view.currentPage else {
+                return
+            }
+            let value = document.index(for: page) + 1
+            if let pending = pendingTargetPage, value != pending {
+                return
+            }
+            pendingTargetPage = nil
+            lastPublishedPage = value
+            if currentPage.wrappedValue != value {
+                let binding = currentPage
+                DispatchQueue.main.async { [weak self] in
+                    guard let self,
+                          self.pendingTargetPage == nil,
+                          self.lastPublishedPage == value else {
+                        return
+                    }
                     if binding.wrappedValue != value {
                         binding.wrappedValue = value
                     }

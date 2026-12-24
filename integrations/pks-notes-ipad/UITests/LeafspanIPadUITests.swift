@@ -2266,4 +2266,66 @@ final class LeafspanIPadUITests: XCTestCase {
         backButton.tap()
         XCTAssertTrue(pdfItem.waitForExistence(timeout: 8))
     }
+
+    func testQuickOpenPDFContentSearchOpensMatchedPageAndRendersFolderLocation() throws {
+        let app = launchApp()
+
+        let searchToggle = app.buttons["leafspan.library.searchToggle"]
+        if searchToggle.waitForExistence(timeout: 5) {
+            searchToggle.tap()
+        } else {
+            let welcomeItem = libraryItem(app, filename: "Welcome Note.md")
+            XCTAssertTrue(welcomeItem.waitForExistence(timeout: 10))
+            welcomeItem.tap()
+            let switcherButton = app.buttons["leafspan.host.documentSwitcher"]
+            XCTAssertTrue(switcherButton.waitForExistence(timeout: 8))
+            switcherButton.tap()
+            let quickOpenButton = app.buttons["leafspan.documentSwitcher.quickOpen"]
+            XCTAssertTrue(quickOpenButton.waitForExistence(timeout: 5))
+            quickOpenButton.tap()
+        }
+
+        let searchField = app.textFields["leafspan.quickOpen.searchField"]
+        XCTAssertTrue(searchField.waitForExistence(timeout: 8))
+
+        // Allow deferred search index (900ms) to finish populating workspace entries before querying PDF content.
+        Thread.sleep(forTimeInterval: 2.2)
+        searchField.tap()
+        searchField.typeText("Acceptance PDF Page 2")
+
+        let pdfHitTitle = app.staticTexts["Sample Paper"]
+        XCTAssertTrue(pdfHitTitle.waitForExistence(timeout: 8), "Quick Open should surface PDF content search hit")
+        XCTAssertFalse(app.staticTexts["Local-pdf"].exists)
+
+        let hitShot = XCUIScreen.main.screenshot()
+        let hitAttachment = XCTAttachment(screenshot: hitShot)
+        hitAttachment.name = "quickopen_pdf_content_hit"
+        hitAttachment.lifetime = .keepAlways
+        add(hitAttachment)
+
+        pdfHitTitle.tap()
+        XCTAssertFalse(searchField.waitForExistence(timeout: 4) && searchField.isHittable, "Quick Open should dismiss after tapping PDF content hit")
+
+        let switcherButton = app.buttons["leafspan.host.documentSwitcher"]
+        if !switcherButton.waitForExistence(timeout: 3) {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45)).tap()
+        }
+        XCTAssertTrue(switcherButton.waitForExistence(timeout: 8))
+        XCTAssertTrue(switcherButton.label.contains("Sample Paper") || app.staticTexts["Sample Paper"].waitForExistence(timeout: 4))
+        XCTAssertTrue(app.staticTexts["2 / 2"].waitForExistence(timeout: 5), "Opening PDF content hit should land on matched page 2")
+
+        let openedShot = XCUIScreen.main.screenshot()
+        let openedAttachment = XCTAttachment(screenshot: openedShot)
+        openedAttachment.name = "quickopen_pdf_opened_page2"
+        openedAttachment.lifetime = .keepAlways
+        add(openedAttachment)
+
+        let backButton = app.buttons["leafspan.host.backToLibrary"]
+        if !backButton.waitForExistence(timeout: 2) {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45)).tap()
+        }
+        XCTAssertTrue(backButton.waitForExistence(timeout: 6))
+        backButton.tap()
+        XCTAssertTrue(libraryItem(app, filename: "Sample Paper.pdf").waitForExistence(timeout: 8))
+    }
 }

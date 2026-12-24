@@ -345,4 +345,49 @@ final class PDFSearchNavigatorTests: XCTestCase {
             ).isEmpty
         )
     }
+
+    func testWorkspacePDFSearchHitsResolveLocalFileURLSourceLabelsAndDistinctIDsAcrossSamePageMatches() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("leafspan-pdf-hit-id-\(UUID().uuidString)", isDirectory: true)
+        let folder = root.appendingPathComponent("Research", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let pdfData = try LeafspanStarterGuideKit.generateSamplePDFData(isChinese: false)
+        let firstPDF = folder.appendingPathComponent("PaperAlpha.pdf")
+        let secondPDF = folder.appendingPathComponent("PaperBeta.pdf")
+        try pdfData.write(to: firstPDF)
+        try pdfData.write(to: secondPDF)
+
+        let entries = [
+            LeafspanSearchEntry(item: LeafspanSearchDocument(url: firstPDF, name: "PaperAlpha", isMarkdown: false), insertionOrder: 0),
+            LeafspanSearchEntry(item: LeafspanSearchDocument(url: secondPDF, name: "PaperBeta", isMarkdown: false), insertionOrder: 1),
+        ]
+        let hits = LeafspanPDFSearchNavigator.searchWorkspacePDFs(
+            entries: entries,
+            root: root,
+            query: "local-first"
+        )
+        XCTAssertEqual(hits.count, 2)
+        XCTAssertEqual(Set(hits.map(\.id)).count, 2, "Hits across different PDFs on the same page must have unique IDs")
+        XCTAssertEqual(hits.compactMap(\.localFileURL), [firstPDF.standardizedFileURL, secondPDF.standardizedFileURL])
+        XCTAssertEqual(hits[0].sourceLabel, "Local file")
+        XCTAssertEqual(hits[0].sourceLocation, "Research")
+        XCTAssertEqual(hits[1].sourceLabel, "Local file")
+        XCTAssertEqual(hits[1].sourceLocation, "Research")
+
+        let iCloudLikeHit = LeafspanSearchHit(
+            documentId: "/Users/test/Library/Mobile Documents/com~apple~CloudDocs/Leafspan/Guide.pdf",
+            chunkId: "/Users/test/Library/Mobile Documents/com~apple~CloudDocs/Leafspan/Guide.pdf#pdf-p2",
+            title: "Guide",
+            uri: "/Users/test/Library/Mobile Documents/com~apple~CloudDocs/Leafspan/Guide.pdf",
+            sourceType: "local-pdf",
+            snippet: "[Page 2] excerpt",
+            score: 0.72,
+            headingPath: "Page 2"
+        )
+        XCTAssertEqual(iCloudLikeHit.localFileURL?.lastPathComponent, "Guide.pdf")
+        XCTAssertEqual(iCloudLikeHit.sourceLabel, "iCloud Drive")
+        XCTAssertEqual(iCloudLikeHit.sourceLocation, "Leafspan")
+    }
 }
