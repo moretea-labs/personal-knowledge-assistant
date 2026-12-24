@@ -224,4 +224,23 @@ final class MarkdownPreviewSoftBreakTests: XCTestCase {
             XCTAssertEqual(sections.count, 1, "Expected single section for CRLF suffix: \(suffix)")
         }
     }
+    func testCRLFIndentedSharedDefinitionsGuardAndKeepSingleDocumentParse() {
+        let threeSpace = "# Title\r\nSee [ref][r].\r\n\r\n   [r]: https://example.com\r\n"
+        XCTAssertTrue(MarkdownPreviewParsing.hasSharedDefinitions(threeSpace))
+
+        let fourSpaceCode = "# Title\r\n    [r]: https://example.com\r\n"
+        XCTAssertFalse(MarkdownPreviewParsing.hasSharedDefinitions(fourSpaceCode))
+
+        let paragraph = String(repeating: "Alpha beta gamma delta. ", count: 40)
+        let largeWithSharedDef = "# Title [ref][r]\r\n\r\n"
+            + Array(repeating: paragraph, count: 12).joined(separator: "\r\n\r\n")
+            + "\r\n\r\n   [r]: https://example.com\r\n"
+        XCTAssertGreaterThanOrEqual(largeWithSharedDef.utf8.count, 8_000)
+
+        let prepared = MarkdownPreviewParsing.preparation(largeWithSharedDef, match: nil)
+        XCTAssertFalse(prepared.sectionedForNavigation)
+        XCTAssertEqual(prepared.sections.count, 1)
+        XCTAssertEqual(prepared.sections.first?.isDocumentTitle, false)
+        XCTAssertEqual(prepared.sections.first?.source.markdown, largeWithSharedDef)
+    }
 }
