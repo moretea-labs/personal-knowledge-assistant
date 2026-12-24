@@ -178,4 +178,121 @@ final class SketchRendererCoreTests: XCTestCase {
         )
         XCTAssertEqual(swatch.previewColor, Color(red: 0.2, green: 0.4, blue: 0.8))
     }
+
+    private func makeBitmapContext(width: Int = 220, height: Int = 140) throws -> (CGContext, UnsafeMutablePointer<UInt8>, Int) {
+        let bytesPerRow = width * 4
+        let byteCount = bytesPerRow * height
+        let buffer = UnsafeMutablePointer<UInt8>.allocate(capacity: byteCount)
+        buffer.initialize(repeating: 0, count: byteCount)
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        guard let context = CGContext(
+            data: buffer,
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bytesPerRow: bytesPerRow,
+            space: colorSpace,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else {
+            buffer.deallocate()
+            throw XCTSkip("Unable to create bitmap CGContext")
+        }
+        return (context, buffer, byteCount)
+    }
+
+    func testCGContextRendererRendersAllShapesAndFillStyles() throws {
+        let pageID = LeafspanInkPageID(rawValue: "page-all-shapes")
+        let fillStyles: [LeafspanCanvasFillStyle] = [.hachure, .crossHatch, .solid]
+
+        for shape in LeafspanCanvasNodeShape.allCases where shape != .text {
+            for fillStyle in fillStyles {
+                let (context, buffer, byteCount) = try makeBitmapContext()
+                defer { buffer.deallocate() }
+
+                let node = LeafspanCanvasNode(
+                    id: "node-\(shape.rawValue)-\(fillStyle.rawValue)",
+                    pageID: pageID,
+                    shape: shape,
+                    title: "Hi",
+                    x: 110,
+                    y: 70,
+                    width: 120,
+                    height: 60,
+                    fillColorHex: fillStyle == .solid ? "#E0F2FE" : nil,
+                    strokeColorHex: "#1E293B",
+                    fillStyle: fillStyle
+                )
+                LeafspanSketchCGContextRenderer.drawDiagram(nodes: [node], connectors: [], in: context)
+                let pixels = UnsafeBufferPointer(start: buffer, count: byteCount)
+                XCTAssertTrue(
+                    pixels.contains { $0 != 0 },
+                    "Expected rendered pixels for shape=\(shape.rawValue), fillStyle=\(fillStyle.rawValue)"
+                )
+            }
+        }
+    }
+
+    func testCGContextRendererConnectorStylesLabelsAndCompactThumbnail() throws {
+        let pageID = LeafspanInkPageID(rawValue: "page-connectors")
+        let from = LeafspanCanvasNode(id: "from", pageID: pageID, shape: .rectangle, title: "A", x: 50, y: 70, width: 80, height: 40)
+        let to = LeafspanCanvasNode(id: "to", pageID: pageID, shape: .rounded, title: "B", x: 170, y: 70, width: 80, height: 40)
+
+        for style in LeafspanCanvasConnectorStyle.allCases {
+            let (fullCtx, fullBuf, byteCount) = try makeBitmapContext(width: 240, height: 140)
+            defer { fullBuf.deallocate() }
+            let conn = LeafspanCanvasConnector(
+                id: "conn-\(style.rawValue)",
+                pageID: pageID,
+                fromNodeID: "from",
+                toNodeID: "to",
+                label: "Step",
+                style: style
+            )
+            LeafspanSketchCGContextRenderer.drawDiagram(nodes: [from, to], connectors: [conn], in: fullCtx)
+            let fullBytes = Array(UnsafeBufferPointer(start: fullBuf, count: byteCount))
+            XCTAssertTrue(fullBytes.contains { $0 != 0 }, "Connector style \(style.rawValue) should draw pixels")
+
+            let (noLabelCtx, noLabelBuf, _) = try makeBitmapContext(width: 240, height: 140)
+            defer { noLabelBuf.deallocate() }
+            let connNoLabel = LeafspanCanvasConnector(
+                id: "conn-\(style.rawValue)",
+                pageID: pageID,
+                fromNodeID: "from",
+                toNodeID: "to",
+                label: nil,
+                style: style
+            )
+            LeafspanSketchCGContextRenderer.drawDiagram(nodes: [from, to], connectors: [connNoLabel], in: noLabelCtx)
+            let noLabelBytes = Array(UnsafeBufferPointer(start: noLabelBuf, count: byteCount))
+            XCTAssertNotEqual(fullBytes, noLabelBytes, "Full mode should draw label pill for style \(style.rawValue)")
+
+            let (compactLabeledCtx, compactLabeledBuf, _) = try makeBitmapContext(width: 240, height: 140)
+            defer { compactLabeledBuf.deallocate() }
+            LeafspanSketchCGContextRenderer.drawDiagram(nodes: [from, to], connectors: [conn], in: compactLabeledCtx, compactThumbnail: true)
+            let compactLabeledBytes = Array(UnsafeBufferPointer(start: compactLabeledBuf, count: byteCount))
+
+            let (compactNoLabelCtx, compactNoLabelBuf, _) = try makeBitmapContext(width: 240, height: 140)
+            defer { compactNoLabelBuf.deallocate() }
+            LeafspanSketchCGContextRenderer.drawDiagram(nodes: [from, to], connectors: [connNoLabel], in: compactNoLabelCtx, compactThumbnail: true)
+            let compactNoLabelBytes = Array(UnsafeBufferPointer(start: compactNoLabelBuf, count: byteCount))
+            XCTAssertEqual(compactLabeledBytes, compactNoLabelBytes, "Compact thumbnail mode must skip connector labels")
+        }
+    }
+
+    func testCGContextRendererRespectsScaleAndOriginOffset() throws {
+        let pageID = LeafspanInkPageID(rawValue: "page-transform")
+        let node = LeafspanCanvasNode(id: "shifted", pageID: pageID, shape: .ellipse, title: "Moved", x: 50, y: 50, width: 80, height: 40)
+
+        let (ctx, buf, byteCount) = try makeBitmapContext(width: 260, height: 180)
+        defer { buf.deallocate() }
+        LeafspanSketchCGContextRenderer.drawDiagram(
+            nodes: [node],
+            connectors: [],
+            in: ctx,
+            scale: 1.0,
+            originOffset: CGPoint(x: 320, y: 240)
+        )
+        let pixels = UnsafeBufferPointer(start: buf, count: byteCount)
+        XCTAssertTrue(pixels.allSatisfy { $0 == 0 }, "Node translated outside the canvas bounds should not paint pixels")
+    }
 }
