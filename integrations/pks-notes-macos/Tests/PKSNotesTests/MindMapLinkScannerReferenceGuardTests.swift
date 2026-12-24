@@ -99,4 +99,25 @@ final class MindMapLinkScannerReferenceGuardTests: XCTestCase {
             "# Root\r\n- [[old.pdf|Good Label]]\r\n"
         )
     }
+
+    func testCRLFCodeFenceClosesSoLinksAfterFenceAreScannedAndNotMarkedAsCode() {
+        let markdown = [
+            "# Notes",
+            "```markdown",
+            "[Hidden](hidden.md)",
+            "```",
+            "- [Visible](visible.md) and [[Target]]"
+        ].joined(separator: "\r\n") + "\r\n"
+
+        let occurrences = MindMapLinkScanner.linkOccurrences(in: markdown)
+        XCTAssertEqual(occurrences.map(\.link.target), ["Target", "visible.md"])
+
+        let visibleRange = (markdown as NSString).range(of: "[Visible](visible.md)")
+        XCTAssertNotEqual(visibleRange.location, NSNotFound)
+        XCTAssertFalse(MindMapLinkScanner.isInsideCode(in: markdown, at: visibleRange.location))
+
+        let hiddenRange = (markdown as NSString).range(of: "[Hidden](hidden.md)")
+        XCTAssertNotEqual(hiddenRange.location, NSNotFound)
+        XCTAssertTrue(MindMapLinkScanner.isInsideCode(in: markdown, at: hiddenRange.location))
+    }
 }

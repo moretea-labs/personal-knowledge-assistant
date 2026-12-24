@@ -58,7 +58,7 @@ enum MindMapLinkScanner {
         let indent = leadingIndentColumns(in: line)
         guard indent >= baseIndent, indent - baseIndent <= 3 else { return nil }
         let content = droppingIndentationColumns(from: line, count: baseIndent)
-        let trimmed = content.trimmingCharacters(in: .whitespaces)
+        let trimmed = content.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let marker = trimmed.first, marker == "`" || marker == "~" else { return nil }
         let length = trimmed.prefix(while: { $0 == marker }).count
         guard length >= 3 else { return nil }
@@ -70,7 +70,7 @@ enum MindMapLinkScanner {
         let indent = leadingIndentColumns(in: line)
         guard indent >= fence.baseIndent, indent - fence.baseIndent <= 3 else { return false }
         let content = droppingIndentationColumns(from: line, count: fence.baseIndent)
-        let trimmed = content.trimmingCharacters(in: .whitespaces)
+        let trimmed = content.trimmingCharacters(in: .whitespacesAndNewlines)
         guard trimmed.first == fence.marker else { return false }
         let length = trimmed.prefix(while: { $0 == fence.marker }).count
         guard length >= fence.length else { return false }
