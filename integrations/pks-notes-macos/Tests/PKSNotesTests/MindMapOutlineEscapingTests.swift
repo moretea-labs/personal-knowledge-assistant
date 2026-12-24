@@ -41,8 +41,8 @@ final class MindMapOutlineEscapingTests: XCTestCase {
             "1\\. First item"
         )
         XCTAssertEqual(
-            MindMapOutline.escapeInlineText("A\u{2028}B\u{2029}C"),
-            "A B C"
+            MindMapOutline.escapeInlineText("A\u{2028}B\u{2029}C\u{0085}D\u{000B}E\u{000C}F\rG"),
+            "A B C D E F G"
         )
     }
 
@@ -62,11 +62,10 @@ final class MindMapOutlineEscapingTests: XCTestCase {
     }
 
     func testMarkdownLinkLabelNormalizesCRLFAndUnicodeNewlines() {
-        let raw = "Spec\r\n& Notes\u{2028}[v1]\n<draft>\u{2029}End\rNow"
+        let raw = "Spec\r\n& Notes\u{2028}[v1]\n<draft>\u{2029}End\rNow\u{0085}VT\u{000B}FF\u{000C}Ok"
         let escaped = MindMapOutline.escapeMarkdownLinkLabel(raw)
-        XCTAssertEqual(escaped, "Spec &amp; Notes &#91;v1&#93; &lt;draft&gt; End Now")
-        XCTAssertFalse(escaped.contains("\r"))
-        XCTAssertFalse(escaped.contains("\n"))
+        XCTAssertEqual(escaped, "Spec &amp; Notes &#91;v1&#93; &lt;draft&gt; End Now VT FF Ok")
+        XCTAssertFalse(escaped.contains(where: \.isNewline))
         XCTAssertFalse(escaped.contains("  "))
     }
 }

@@ -3742,7 +3742,7 @@ struct MindMapCanvas: View {
         if save {
             guard projectionIsCurrent else { return }
             let trimmedTitle = renameTitle.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !trimmedTitle.isEmpty, !renameTitle.contains("\n"), !renameTitle.contains("\r") else {
+            guard !trimmedTitle.isEmpty, !renameTitle.contains(where: \.isNewline) else {
                 interchangeError = language.text("Enter a nonempty, single-line node title.")
                 return
             }
@@ -3825,8 +3825,7 @@ struct MindMapCanvas: View {
         focusedTitleEditorNodeID = nil
         let trimmedTitle = renameTitle.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedTitle.isEmpty,
-              !renameTitle.contains("\n"),
-              !renameTitle.contains("\r") else { return }
+              !renameTitle.contains(where: \.isNewline) else { return }
         finishRename(save: true, restoresCanvasFocus: false)
     }
 
