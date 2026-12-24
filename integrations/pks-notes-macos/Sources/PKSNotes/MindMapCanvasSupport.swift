@@ -325,11 +325,25 @@ enum MindMapTitleEmphasis {
            !title.hasPrefix("***"), !title.hasSuffix("***") {
             return marker + title + marker
         }
-        if title.hasPrefix(marker), title.hasSuffix(marker),
-           title.count > marker.count * 2 {
+        if isSingleOuterSpan(title, marker: marker) {
             return String(title.dropFirst(marker.count).dropLast(marker.count))
         }
         return marker + title + marker
+    }
+
+    private static func isSingleOuterSpan(_ title: String, marker: String) -> Bool {
+        guard title.hasPrefix(marker), title.hasSuffix(marker),
+              title.count > marker.count * 2 else { return false }
+        let inner = title.dropFirst(marker.count).dropLast(marker.count)
+        if marker == "**" {
+            return !inner.contains("**")
+        }
+        // "***text***" carries bold "**" directly inside the italic "*" pair.
+        if title.hasPrefix("***"), title.hasSuffix("***"), title.count > 6 {
+            let core = title.dropFirst(3).dropLast(3)
+            return !core.contains("*")
+        }
+        return !inner.contains("*")
     }
 
     static func display(_ title: String) -> AttributedString {
@@ -371,7 +385,10 @@ enum MindMapExportBudget {
               size.width.isFinite, size.height.isFinite, scale.isFinite else {
             return false
         }
-        return size.width * size.height * scale * scale <= maxRasterPixels
+        let area = size.width * size.height
+        guard area.isFinite, area > 0 else { return false }
+        let pixels = area * scale * scale
+        return pixels.isFinite && pixels <= maxRasterPixels
     }
 }
 

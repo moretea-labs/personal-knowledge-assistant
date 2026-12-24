@@ -132,4 +132,46 @@ final class MindMapCanvasSupportBoundaryTests: XCTestCase {
         XCTAssertNotNil(rolledBack)
         XCTAssertFalse(rolledBack?.contains("New idea") ?? true)
     }
+
+    func testTitleEmphasisToggleDoesNotStripMultiSpanDelimiters() {
+        XCTAssertEqual(MindMapTitleEmphasis.toggle("**a** **b**", marker: "**"), "****a** **b****")
+        XCTAssertEqual(MindMapTitleEmphasis.toggle("*a* *b*", marker: "*"), "**a* *b**")
+        XCTAssertEqual(MindMapTitleEmphasis.toggle("***a*** ***b***", marker: "*"), "****a*** ***b****")
+        XCTAssertEqual(MindMapTitleEmphasis.toggle("***Important***", marker: "*"), "**Important**")
+        XCTAssertEqual(MindMapTitleEmphasis.toggle("***Important***", marker: "**"), "*Important*")
+        XCTAssertEqual(MindMapTitleEmphasis.toggle("**Important**", marker: "**"), "Important")
+        XCTAssertEqual(MindMapTitleEmphasis.toggle("*Important*", marker: "*"), "Important")
+        XCTAssertEqual(MindMapTitleEmphasis.toggle("[ ] ", marker: "**"), "[ ] ")
+    }
+
+    func testExportBudgetRejectsUnderflowAndEnforcesMinimumScale() {
+        let underflow = CGSize(width: 1e-200, height: 1e-200)
+        XCTAssertFalse(MindMapExportBudget.allowsPNG(size: underflow))
+        XCTAssertNil(MindMapExportBudget.recommendedPNGScale(size: underflow))
+
+        // sqrt(20_000_000 / 0.75^2) ≈ 5962.847 per side
+        let tooLargeForMinScale = CGSize(width: 6000, height: 6000)
+        XCTAssertNil(MindMapExportBudget.recommendedPNGScale(size: tooLargeForMinScale))
+        XCTAssertFalse(MindMapExportBudget.allowsPNG(size: tooLargeForMinScale, scale: MindMapExportBudget.minimumPNGScale))
+    }
+
+    func testEditingRevealExpandsCollapsedAncestorsAndOptionallyTarget() {
+        let nodes = [
+            makeNode(id: 0, depth: 0, title: "Root"),
+            makeNode(id: 1, depth: 1, title: "Branch"),
+            makeNode(id: 2, depth: 2, title: "Leaf")
+        ]
+        XCTAssertEqual(
+            MindMapEditingReveal.collapsedIDsToExpand(revealing: 2, includingNode: false, in: nodes, collapsed: [0, 1, 2]),
+            [0, 1]
+        )
+        XCTAssertEqual(
+            MindMapEditingReveal.collapsedIDsToExpand(revealing: 2, includingNode: true, in: nodes, collapsed: [0, 1, 2]),
+            [0, 1, 2]
+        )
+        XCTAssertEqual(
+            MindMapEditingReveal.collapsedIDsToExpand(revealing: 2, includingNode: true, in: nodes, collapsed: []),
+            []
+        )
+    }
 }
