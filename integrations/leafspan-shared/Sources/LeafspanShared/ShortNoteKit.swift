@@ -714,7 +714,11 @@ public enum LeafspanShortNoteStore {
         guard !drafts.isEmpty else { return 0 }
 
         let folder = workspaceRoot.appendingPathComponent(LeafspanShortNoteParser.folderName, isDirectory: true)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        if FileManager.default.fileExists(atPath: folder.path) || isSymbolicLink(at: folder) {
+            _ = try LeafspanPathSecurity.validateContainedURL(folder, in: workspaceRoot, allowSymlinks: false).get()
+        } else {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        }
 
         for draft in drafts {
             let base = LeafspanShortNoteParser.defaultFilename(for: draft.createdAt)

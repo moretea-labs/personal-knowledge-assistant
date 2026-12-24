@@ -1,0 +1,180 @@
+import Foundation
+import Testing
+@testable import LeafspanShared
+
+@Suite("ShortNoteKit Boundary Tests")
+struct ShortNoteKitBoundaryTests {
+    private func makeTempDir(_ label: String) throws -> URL {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("LeafspanShortNoteBoundary-\(label)-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir
+    }
+
+    @Test("isInShortNotesFolder handles backslashes, casing, and rejects partial names")
+    func folderMatchingBoundaries() {
+        #expect(LeafspanShortNoteParser.isInShortNotesFolder(relativePath: "short notes/a.md"))
+        #expect(LeafspanShortNoteParser.isInShortNotesFolder(relativePath: "vault\\SHORT NOTES\\nested\\b.md"))
+        #expect(!LeafspanShortNoteParser.isInShortNotesFolder(relativePath: "My Short Notes Archive/c.md"))
+        #expect(!LeafspanShortNoteParser.isInShortNotesFolder(relativePath: "Notes/short-notes.md"))
+    }
+
+    @Test("parse rejects non-markdown extensions even with short-note frontmatter")
+    func parseRejectsNonMarkdown() {
+        let md = "---\ntype: short-note\n---\n\nHello"
+        #expect(LeafspanShortNoteParser.isShortNote(markdown: md, relativePath: "Short Notes/note.txt") == false)
+        #expect(LeafspanShortNoteParser.parse(markdown: md, relativePath: "Short Notes/note.txt") == nil)
+        #expect(LeafspanShortNoteParser.parse(markdown: md, relativePath: "Inbox/note.markdown") == nil)
+    }
+
+    @Test("Title and preview truncation boundaries and empty-body fallback")
+    func titleAndPreviewBoundaries() {
+        let longTitle = String(repeating: "A", count: 60)
+        let multiLineBody = "\(longTitle)\nline2\nline3\nline4\nline5"
+        let multiParsed = LeafspanShortNoteParser.parse(markdown: multiLineBody, relativePath: "Short Notes/sample.md")
+        #expect(multiParsed != nil)
+        #expect(multiParsed?.title.count == 48)
+        #expect(multiParsed?.title.hasSuffix("…") == true)
+        #expect(multiParsed?.previewText.contains("line4") == true)
+        #expect(multiParsed?.previewText.contains("line5") == false)
+
+        let longSingleLine = String(repeating: "B", count: 260)
+        let longParsed = LeafspanShortNoteParser.parse(markdown: longSingleLine, relativePath: "Short Notes/long.md")
+        #expect(longParsed?.previewText.count == 220)
+        #expect(longParsed?.previewText.hasSuffix("…") == true)
+
+        let emptyParsed = LeafspanShortNoteParser.parse(
+            markdown: "---\ntype: short-note\n---\n\n   \n",
+            relativePath: "Short Notes/fallback-stem.md"
+        )
+        #expect(emptyParsed?.title == "fallback-stem")
+        #expect(emptyParsed?.previewText == "")
+    }
+
+    @Test("updatingPinned adds frontmatter when missing and preserves BOM and CRLF")
+    func updatingPinnedWithoutFrontmatter() {
+        let raw = "\u{FEFF}Plain short note body\r\nSecond line\r\n"
+        let pinned = LeafspanShortNoteParser.updatingPinned(in: raw, isPinned: true)
+        #expect(pinned.hasPrefix("\u{FEFF}---\r\n"))
+        #expect(pinned.contains("type: short-note\r\n"))
+        #expect(pinned.contains("pinned: true\r\n"))
+        #expect(pinned.contains("Plain short note body\r\nSecond line\r\n"))
+
+        let unpinned = LeafspanShortNoteParser.updatingPinned(in: pinned, isPinned: false)
+        #expect(unpinned.hasPrefix("\u{FEFF}---\r\n"))
+        #expect(!unpinned.contains("pinned: true"))
+    }
+
+    @Test("mergeToLongNoteMarkdown skips empty notes, sorts chronologically, and defaults blank title")
+    func mergeBoundaries() {
+        let t1 = Date(timeIntervalSince1970: 1_765_760_000)
+        let t2 = Date(timeIntervalSince1970: 1_765_760_100)
+        let empty = LeafspanShortNote(
+            id: "Short Notes/empty.md",
+            relativePath: "Short Notes/empty.md",
+            title: "Empty",
+            body: "   \n  ",
+            previewText: "",
+            tags: [],
+            isPinned: false,
+            createdAt: t1,
+            modifiedAt: t1
+        )
+        let second = LeafspanShortNote(
+            id: "Short Notes/second.md",
+            relativePath: "Short Notes/second.md",
+            title: "Second",
+            body: "Later note",
+            previewText: "Later note",
+            tags: [],
+            isPinned: false,
+            createdAt: t2,
+            modifiedAt: t2
+        )
+        let first = LeafspanShortNote(
+            id: "Short Notes/first.md",
+            relativePath: "Short Notes/first.md",
+            title: "First",
+            body: "Earlier note",
+            previewText: "Earlier note",
+            tags: [],
+            isPinned: false,
+            createdAt: t1,
+            modifiedAt: t2
+        )
+
+        let merged = LeafspanShortNoteParser.mergeToLongNoteMarkdown(
+            notes: [second, empty, first],
+            title: "   "
+        )
+        #expect(merged.hasPrefix("# Merged Notes\n"))
+        #expect(!merged.hasPrefix("---\n"))
+        let firstIdx = merged.range(of: "Earlier note")?.lowerBound
+        let secondIdx = merged.range(of: "Later note")?.lowerBound
+        #expect(firstIdx != nil && secondIdx != nil && firstIdx! < secondIdx!)
+    }
+
+    @Test("migrateLegacyQuickCaptureIfNeeded rejects symlinked Short Notes folder and preserves legacy file")
+    func migrateRejectsSymlinkedShortNotesFolder() throws {
+        let fm = FileManager.default
+        let base = try makeTempDir("migrate-symlink")
+        let vault = base.appendingPathComponent("Vault", isDirectory: true)
+        let outside = base.appendingPathComponent("Outside", isDirectory: true)
+        try fm.createDirectory(at: vault, withIntermediateDirectories: true)
+        try fm.createDirectory(at: outside, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: base) }
+
+        let linkedFolder = vault.appendingPathComponent("Short Notes", isDirectory: true)
+        try fm.createSymbolicLink(at: linkedFolder, withDestinationURL: outside)
+
+        let legacyURL = vault.appendingPathComponent("Quick Capture.md")
+        try "# Quick Capture\n\n## 2026-12-20 10:00\n\nKeep inside vault\n"
+            .write(to: legacyURL, atomically: true, encoding: .utf8)
+
+        #expect(throws: (any Error).self) {
+            try LeafspanShortNoteStore.migrateLegacyQuickCaptureIfNeeded(workspaceRoot: vault)
+        }
+        #expect(fm.fileExists(atPath: legacyURL.path))
+        let outsideContents = try fm.contentsOfDirectory(atPath: outside.path)
+        #expect(outsideContents.isEmpty)
+    }
+
+    @Test("migrateLegacyQuickCaptureIfNeeded returns 0 and keeps file when no legacy entries match")
+    func migrateNoMatchingEntries() throws {
+        let fm = FileManager.default
+        let vault = try makeTempDir("migrate-empty")
+        defer { try? fm.removeItem(at: vault) }
+
+        let legacyURL = vault.appendingPathComponent("Quick Capture.md")
+        try "# Quick Capture\n\nJust freeform text without legacy headings.\n"
+            .write(to: legacyURL, atomically: true, encoding: .utf8)
+
+        let count = try LeafspanShortNoteStore.migrateLegacyQuickCaptureIfNeeded(workspaceRoot: vault)
+        #expect(count == 0)
+        #expect(fm.fileExists(atPath: legacyURL.path))
+        #expect(!fm.fileExists(atPath: vault.appendingPathComponent("Short Notes").path))
+    }
+
+    @Test("createShortNote rejects symlinked Short Notes folder pointing outside workspace")
+    func createShortNoteRejectsSymlinkedFolder() throws {
+        let fm = FileManager.default
+        let base = try makeTempDir("create-symlink")
+        let vault = base.appendingPathComponent("Vault", isDirectory: true)
+        let outside = base.appendingPathComponent("Outside", isDirectory: true)
+        try fm.createDirectory(at: vault, withIntermediateDirectories: true)
+        try fm.createDirectory(at: outside, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: base) }
+
+        let linkedFolder = vault.appendingPathComponent("Short Notes", isDirectory: true)
+        try fm.createSymbolicLink(at: linkedFolder, withDestinationURL: outside)
+
+        #expect(throws: (any Error).self) {
+            try LeafspanShortNoteStore.createShortNote(
+                body: "Should not escape",
+                workspaceRoot: vault
+            )
+        }
+        let outsideContents = try fm.contentsOfDirectory(atPath: outside.path)
+        #expect(outsideContents.isEmpty)
+    }
+}
