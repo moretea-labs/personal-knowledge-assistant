@@ -49,16 +49,23 @@ public struct LeafspanStorageInventorySnapshot: Codable, Sendable, Equatable {
     /// Strictly excludes `canonicalDocumentsBytes` and user-protected history.
     public var reclaimableBytes: UInt64 {
         cacheBytes
-            .addingReportingOverflow(tempFilesBytes).partialValue
-            .addingReportingOverflow(indexReclaimableBytes).partialValue
+            .saturatingAdding(tempFilesBytes)
+            .saturatingAdding(indexReclaimableBytes)
     }
 
     /// Total non-canonical derived/transient storage footprint.
     public var totalDerivedAndTransientBytes: UInt64 {
         indexBytes
-            .addingReportingOverflow(cacheBytes).partialValue
-            .addingReportingOverflow(historyBytes).partialValue
-            .addingReportingOverflow(tempFilesBytes).partialValue
+            .saturatingAdding(cacheBytes)
+            .saturatingAdding(historyBytes)
+            .saturatingAdding(tempFilesBytes)
+    }
+}
+
+private extension UInt64 {
+    func saturatingAdding(_ rhs: UInt64) -> UInt64 {
+        let (partial, overflow) = addingReportingOverflow(rhs)
+        return overflow ? .max : partial
     }
 }
 
@@ -391,12 +398,12 @@ public enum LeafspanStorageInventoryScanner {
         }
 
         let cacheBytes = directoryBytes(for: cacheDirectories, fileManager: fileManager)
-        historyBytes = historyBytes.addingReportingOverflow(
+        historyBytes = historyBytes.saturatingAdding(
             directoryBytes(for: historyDirectories, fileManager: fileManager)
-        ).partialValue
-        tempBytes = tempBytes.addingReportingOverflow(
+        )
+        tempBytes = tempBytes.saturatingAdding(
             directoryBytes(for: tempDirectories, fileManager: fileManager)
-        ).partialValue
+        )
 
         return LeafspanStorageInventorySnapshot(
             canonicalDocumentsBytes: canonicalBytes,
@@ -449,15 +456,15 @@ public enum LeafspanStorageInventoryScanner {
             let relPath = relativeWorkspacePath(of: url, under: canonicalRoot)
             if hasInternalSegment(".leafspan/attachment-trash/", in: relPath)
                 || (name == "offline-pending.json" && hasInternalSegment(".leafspan/", in: relPath)) {
-                historyBytes = historyBytes.addingReportingOverflow(size).partialValue
+                historyBytes = historyBytes.saturatingAdding(size)
             } else if hasInternalSegment(".leafspan/tmp/", in: relPath) {
-                tempBytes = tempBytes.addingReportingOverflow(size).partialValue
+                tempBytes = tempBytes.saturatingAdding(size)
             } else if hasInternalSegment(".leafspan/", in: relPath) {
-                historyBytes = historyBytes.addingReportingOverflow(size).partialValue
+                historyBytes = historyBytes.saturatingAdding(size)
             } else if tempExtensions.contains(url.pathExtension.lowercased()) || name.hasPrefix(".leafspan-tmp-") {
-                tempBytes = tempBytes.addingReportingOverflow(size).partialValue
+                tempBytes = tempBytes.saturatingAdding(size)
             } else {
-                canonicalBytes = canonicalBytes.addingReportingOverflow(size).partialValue
+                canonicalBytes = canonicalBytes.saturatingAdding(size)
                 canonicalCount += 1
             }
         }
@@ -477,7 +484,7 @@ public enum LeafspanStorageInventoryScanner {
                   let size = attrs[.size] as? NSNumber else {
                 continue
             }
-            indexBytes = indexBytes.addingReportingOverflow(size.uint64Value).partialValue
+            indexBytes = indexBytes.saturatingAdding(size.uint64Value)
         }
         let dbDir = dbURL.deletingLastPathComponent()
         guard !isSymbolicLink(dbDir, fileManager: fileManager),
@@ -493,7 +500,7 @@ public enum LeafspanStorageInventoryScanner {
                 continue
             }
             let size = LeafspanTempAndCacheCleaner.directoryOrFileBytes(item, fileManager: fileManager)
-            tempBytes = tempBytes.addingReportingOverflow(size).partialValue
+            tempBytes = tempBytes.saturatingAdding(size)
         }
     }
 
@@ -518,9 +525,9 @@ public enum LeafspanStorageInventoryScanner {
             guard !isSymbolicLink(standardized, fileManager: fileManager) else { continue }
             let canonical = LeafspanWorkspaceIdentity.canonicalRoot(standardized)
             guard seen.insert(canonical.path).inserted else { continue }
-            total = total.addingReportingOverflow(
+            total = total.saturatingAdding(
                 LeafspanTempAndCacheCleaner.directoryOrFileBytes(canonical, fileManager: fileManager)
-            ).partialValue
+            )
         }
         return total
     }
@@ -547,16 +554,16 @@ public enum LeafspanTempAndCacheCleaner {
         fileManager: FileManager = .default
     ) -> UInt64 {
         var reclaimed: UInt64 = 0
-        reclaimed = reclaimed.addingReportingOverflow(
+        reclaimed = reclaimed.saturatingAdding(
             clearCacheAndTempDirectories(cacheDirectories + tempDirectories, fileManager: fileManager)
-        ).partialValue
-        reclaimed = reclaimed.addingReportingOverflow(
+        )
+        reclaimed = reclaimed.saturatingAdding(
             clearWorkspaceTempFiles(in: workspaceRoots, fileManager: fileManager)
-        ).partialValue
+        )
         if let dbURL = indexDatabaseURL {
-            reclaimed = reclaimed.addingReportingOverflow(
+            reclaimed = reclaimed.saturatingAdding(
                 clearDatabaseTempArtifacts(for: dbURL, fileManager: fileManager)
-            ).partialValue
+            )
         }
         return reclaimed
     }
@@ -577,9 +584,9 @@ public enum LeafspanTempAndCacheCleaner {
                 continue
             }
             for item in items {
-                reclaimed = reclaimed.addingReportingOverflow(
+                reclaimed = reclaimed.saturatingAdding(
                     removeItemAndMeasure(item, fileManager: fileManager)
-                ).partialValue
+                )
             }
         }
         return reclaimed
@@ -599,9 +606,9 @@ public enum LeafspanTempAndCacheCleaner {
                fileManager.fileExists(atPath: tmpDir.path),
                let items = try? fileManager.contentsOfDirectory(at: tmpDir, includingPropertiesForKeys: [.fileSizeKey]) {
                 for item in items {
-                    reclaimed = reclaimed.addingReportingOverflow(
+                    reclaimed = reclaimed.saturatingAdding(
                         removeItemAndMeasure(item, fileManager: fileManager)
-                    ).partialValue
+                    )
                 }
             }
 
@@ -626,9 +633,9 @@ public enum LeafspanTempAndCacheCleaner {
                         continue
                     }
                     if tempExtensions.contains(url.pathExtension.lowercased()) || name.hasPrefix(".leafspan-tmp-") {
-                        reclaimed = reclaimed.addingReportingOverflow(
+                        reclaimed = reclaimed.saturatingAdding(
                             removeItemAndMeasure(url, fileManager: fileManager)
-                        ).partialValue
+                        )
                     }
                 }
             }
@@ -650,9 +657,9 @@ public enum LeafspanTempAndCacheCleaner {
             if itemName.hasPrefix(dbName + ".corrupt-")
                 || itemName.hasPrefix(dbName + ".shadow-")
                 || itemName.hasPrefix(dbName + ".prev-") {
-                reclaimed = reclaimed.addingReportingOverflow(
+                reclaimed = reclaimed.saturatingAdding(
                     removeItemAndMeasure(item, fileManager: fileManager)
-                ).partialValue
+                )
             }
         }
         return reclaimed
@@ -689,7 +696,7 @@ public enum LeafspanTempAndCacheCleaner {
                 guard let values = try? child.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]),
                       values.isSymbolicLink != true,
                       values.isRegularFile == true else { continue }
-                total = total.addingReportingOverflow(UInt64(max(0, values.fileSize ?? 0))).partialValue
+                total = total.saturatingAdding(UInt64(max(0, values.fileSize ?? 0)))
             }
         }
         return total
