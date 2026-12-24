@@ -222,13 +222,26 @@ struct MindMapLayoutSnapshot: Equatable, Sendable {
             // Colorful root branches have distinct colors, so never merge
             // their connections under an arbitrarily colored common trunk.
             if style.usesBranchColors && parent.parentID == nil { continue }
+            guard parent.center.x.isFinite, parent.center.y.isFinite,
+                  parent.size.width.isFinite, parent.size.height.isFinite,
+                  parent.size.width >= 0, parent.size.height >= 0,
+                  children.allSatisfy({
+                      $0.center.x.isFinite && $0.center.y.isFinite
+                          && $0.size.width.isFinite && $0.size.height.isFinite
+                          && $0.size.width >= 0 && $0.size.height >= 0
+                  }) else { continue }
             let parentRight = parent.center.x + parent.size.width / 2
             guard let firstChildLeft = children.map({
                 $0.center.x - $0.size.width / 2
-            }).min(), firstChildLeft - parentRight >= 24 else { continue }
+            }).min(),
+                firstChildLeft.isFinite,
+                parentRight.isFinite,
+                (firstChildLeft - parentRight).isFinite,
+                firstChildLeft - parentRight >= 24 else { continue }
             let spineX = (parentRight + firstChildLeft) / 2
             let top = min(parent.center.y, children.map(\.center.y).min() ?? parent.center.y)
             let bottom = max(parent.center.y, children.map(\.center.y).max() ?? parent.center.y)
+            guard spineX.isFinite, top.isFinite, bottom.isFinite else { continue }
             let branch = branches[parent.id] ?? branches[children[0].id] ?? 0
             bundledSpines[parentID] = spineX
             trunks.append(MindMapConnector(
