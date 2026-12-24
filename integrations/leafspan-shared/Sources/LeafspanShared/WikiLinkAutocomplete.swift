@@ -226,7 +226,7 @@ public enum LeafspanWikiLinkMatcher {
             return Array(
                 filtered
                     .sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
-                    .prefix(limit)
+                    .prefix(max(0, limit))
             )
         }
 
