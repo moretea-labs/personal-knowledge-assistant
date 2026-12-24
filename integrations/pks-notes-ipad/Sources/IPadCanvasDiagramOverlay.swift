@@ -60,7 +60,7 @@ struct IPadCanvasDiagramOverlay: View {
                         )
                     }
 
-                    let nodesByID = Dictionary(uniqueKeysWithValues: nodes.map { ($0.id, $0) })
+                    let nodesByID = Dictionary(nodes.map { ($0.id, $0) }, uniquingKeysWith: { existing, _ in existing })
                     let inkStrokeColor = appearance.theme.ink.opacity(0.86)
                     let lineWidth = max(1.4, min(2.8, 2.0 * zoomScale))
 
@@ -177,7 +177,7 @@ struct IPadCanvasDiagramOverlay: View {
                         .zIndex(isSelected ? 10 : 1)
                 }
 
-                let nodesByID = Dictionary(uniqueKeysWithValues: nodes.map { ($0.id, $0) })
+                let nodesByID = Dictionary(nodes.map { ($0.id, $0) }, uniquingKeysWith: { existing, _ in existing })
                 ForEach(connectors) { connector in
                     if let from = nodesByID[connector.fromNodeID],
                        let to = nodesByID[connector.toNodeID] {
