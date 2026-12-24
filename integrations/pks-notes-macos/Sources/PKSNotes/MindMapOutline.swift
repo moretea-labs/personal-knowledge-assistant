@@ -25,21 +25,24 @@ enum MindMapOutline {
             of: #"&(?=[A-Za-z#][A-Za-z0-9#xX]*;)"#,
             with: "&amp;", options: .regularExpression
         )
-        let startsOrderedList = flattened.range(
-            of: #"^\d{1,9}[.)]\s"#,
+        let orderedDelimiterOffset: Int? = flattened.range(
+            of: #"^\d{1,9}[.)](?=\s)"#,
             options: .regularExpression
-        ) != nil
+        ).flatMap { match in
+            let prefixLength = flattened.distance(from: flattened.startIndex, to: match.upperBound)
+            return prefixLength > 0 ? prefixLength - 1 : nil
+        }
         let markdownPunctuation: Set<Character> = [
             "\\", "`", "*", "_", "{", "}", "[", "]",
             "#", "+", "-", "!", "|", "~"
         ]
         var escaped = ""
-        for character in entitySafe {
+        for (index, character) in entitySafe.enumerated() {
             switch character {
             case "<": escaped += "&lt;"
             case ">": escaped += "&gt;"
             default:
-                let orderedListMarker = startsOrderedList && (character == "." || character == ")")
+                let orderedListMarker = index == orderedDelimiterOffset
                 if markdownPunctuation.contains(character) || orderedListMarker {
                     escaped.append("\\")
                 }
