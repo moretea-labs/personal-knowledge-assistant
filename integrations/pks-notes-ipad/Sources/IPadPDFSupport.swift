@@ -974,7 +974,8 @@ enum IPadPDFActionPillVisibilityPolicy {
         hasSelectedAnnotation: Bool,
         isSearchPresented: Bool,
         isHighlightsPresented: Bool,
-        isOutlinePresented: Bool
+        isOutlinePresented: Bool,
+        isDictationPresented: Bool = false
     ) -> Bool {
         guard isCompact else { return true }
         return isCompactHUDVisible
@@ -984,5 +985,6 @@ enum IPadPDFActionPillVisibilityPolicy {
             || isSearchPresented
             || isHighlightsPresented
             || isOutlinePresented
+            || isDictationPresented
     }
 }

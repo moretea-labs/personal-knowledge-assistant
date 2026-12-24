@@ -191,6 +191,25 @@ final class LeafspanIPadPDFStudyNoteTests: XCTestCase {
         )
     }
 
+    func testActionPillRemainsVisibleInCompactModeWhileDictationIsPresented() {
+        XCTAssertTrue(
+            IPadPDFActionPillVisibilityPolicy.shouldShow(
+                isCompact: true,
+                isCompactHUDVisible: false,
+                isPDFInkMode: false,
+                isRegionExcerptMode: false,
+                hasSelectedAnnotation: false,
+                isSearchPresented: false,
+                isHighlightsPresented: false,
+                isOutlinePresented: false,
+                isDictationPresented: true
+            ),
+            "Compact PDF action pill must stay mounted while the Dictate Summary sheet is presented"
+        )
+        XCTAssertEqual(IPadPDFDictationPresentationPolicy.presentationKind(isCompact: true), .sheet)
+        XCTAssertEqual(IPadPDFDictationPresentationPolicy.presentationKind(isCompact: false), .popover)
+    }
+
     func testActionPillFollowsCompactHUDVisibilityWhenNoModalOrModeIsActive() {
         XCTAssertFalse(
             IPadPDFActionPillVisibilityPolicy.shouldShow(
@@ -201,7 +220,8 @@ final class LeafspanIPadPDFStudyNoteTests: XCTestCase {
                 hasSelectedAnnotation: false,
                 isSearchPresented: false,
                 isHighlightsPresented: false,
-                isOutlinePresented: false
+                isOutlinePresented: false,
+                isDictationPresented: false
             )
         )
         XCTAssertTrue(

@@ -1668,4 +1668,76 @@ final class LeafspanIPadUITests: XCTestCase {
         backButton.tap()
         XCTAssertTrue(libraryItem(app, filename: "Welcome Note.md").waitForExistence(timeout: 8))
     }
+
+    @MainActor
+    func testPDFCompactDictationSheetCancelAndInsertJourney() throws {
+        let interruptionToken = addUIInterruptionMonitor(withDescription: "Speech and Microphone Permissions") { alert in
+            for title in ["Allow", "OK", "Don't Allow", "允许", "好", "不允许"] {
+                let btn = alert.buttons[title].firstMatch
+                if btn.exists {
+                    btn.tap()
+                    return true
+                }
+            }
+            return false
+        }
+        defer { removeUIInterruptionMonitor(interruptionToken) }
+
+        let app = launchApp()
+        let pdfCard = libraryItem(app, filename: "Sample Paper.pdf")
+        XCTAssertTrue(pdfCard.waitForExistence(timeout: 10))
+        pdfCard.tap()
+
+        let dictateButton = app.buttons["leafspan.pdf.dictate"]
+        if !dictateButton.waitForExistence(timeout: 2) {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45)).tap()
+        }
+        XCTAssertTrue(dictateButton.waitForExistence(timeout: 8))
+        dictateButton.tap()
+
+        // Nudge interruption monitor if a system permission alert appears on first Simulator run.
+        app.tap()
+
+        let cancelButton = app.buttons["leafspan.pdf.dictate.cancel"]
+        XCTAssertTrue(cancelButton.waitForExistence(timeout: 8), "Dictate Summary sheet must expose a Cancel button even when transcript is empty")
+        let transcriptView = app.textViews["leafspan.pdf.dictate.transcript"]
+        XCTAssertTrue(transcriptView.waitForExistence(timeout: 5))
+
+        // Dismiss empty sheet via Cancel (handles any first-run Speech/Mic permission prompts).
+        cancelButton.tap()
+        XCTAssertTrue(dictateButton.waitForExistence(timeout: 6), "Cancelling Dictate Summary should return cleanly to PDF pill")
+
+        // Re-open (permissions already settled), type a summary manually, capture clean screenshot, and insert.
+        dictateButton.tap()
+        XCTAssertTrue(cancelButton.waitForExistence(timeout: 6))
+        XCTAssertTrue(transcriptView.waitForExistence(timeout: 6))
+        transcriptView.tap()
+        transcriptView.typeText("Key finding verified from page one.")
+
+        if let shotDir = ProcessInfo.processInfo.environment["LEAFSPAN_UI_SHOT_DIR"], !shotDir.isEmpty {
+            let dirURL = URL(fileURLWithPath: shotDir, isDirectory: true)
+            try FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
+            try XCUIScreen.main.screenshot().pngRepresentation
+                .write(to: dirURL.appendingPathComponent("pdf_dictation_sheet.png"), options: .atomic)
+        }
+
+        let insertButton = app.buttons["leafspan.pdf.dictate.insert"]
+        XCTAssertTrue(insertButton.waitForExistence(timeout: 5))
+        XCTAssertTrue(insertButton.isEnabled)
+        insertButton.tap()
+
+        // Verify dismissal, dismiss Study Note companion drawer if compact opened it, and return to Library.
+        XCTAssertFalse(cancelButton.waitForExistence(timeout: 2))
+        let drawerDone = app.buttons["leafspan.companion.drawer.done"]
+        if drawerDone.waitForExistence(timeout: 4) {
+            drawerDone.tap()
+        }
+        let backButton = app.buttons["leafspan.host.backToLibrary"]
+        if !backButton.waitForExistence(timeout: 2) {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45)).tap()
+        }
+        XCTAssertTrue(backButton.waitForExistence(timeout: 6))
+        backButton.tap()
+        XCTAssertTrue(libraryItem(app, filename: "Sample Paper.pdf").waitForExistence(timeout: 8))
+    }
 }

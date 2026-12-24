@@ -13,6 +13,7 @@ struct IPadPDFActionPill<SearchPopover: View, OutlinePopover: View, HighlightsPo
     let isOutlinePresented: Binding<Bool>
     @Binding var showsPDFSearch: Bool
     @Binding var showsPDFHighlights: Bool
+    @Binding var showsPDFDictation: Bool
     @Binding var highlightRequest: IPadPDFHighlightRequest?
     @Binding var pdfLastMarkupTypeKey: String
     @Binding var pdfLastMarkupColorKey: String
@@ -64,7 +65,10 @@ struct IPadPDFActionPill<SearchPopover: View, OutlinePopover: View, HighlightsPo
                     IPadDictationSummaryButton(
                         theme: theme,
                         compact: true,
+                        isCompactLayout: true,
                         pageNumber: currentPage,
+                        isPresented: $showsPDFDictation,
+                        onPrimaryInteraction: onPrimaryInteraction,
                         onInsertSummary: onDictateSummary
                     )
                     searchButton
@@ -78,6 +82,16 @@ struct IPadPDFActionPill<SearchPopover: View, OutlinePopover: View, HighlightsPo
                 .sheet(isPresented: $showsPDFHighlights, onDismiss: onHighlightsDismiss) {
                     highlightsPopover()
                 }
+                .background {
+                    Color.clear
+                        .sheet(isPresented: $showsPDFDictation) {
+                            IPadPDFDictationSheet(
+                                theme: theme,
+                                pageNumber: currentPage,
+                                onInsertSummary: onDictateSummary
+                            )
+                        }
+                }
             } else {
                 HStack(spacing: 4) {
                     pageNavigationControls
@@ -88,7 +102,10 @@ struct IPadPDFActionPill<SearchPopover: View, OutlinePopover: View, HighlightsPo
                     IPadDictationSummaryButton(
                         theme: theme,
                         compact: true,
+                        isCompactLayout: false,
                         pageNumber: currentPage,
+                        isPresented: $showsPDFDictation,
+                        onPrimaryInteraction: onPrimaryInteraction,
                         onInsertSummary: onDictateSummary
                     )
                     divider
