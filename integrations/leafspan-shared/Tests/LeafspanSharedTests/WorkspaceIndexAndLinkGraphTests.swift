@@ -740,4 +740,49 @@ final class WorkspaceIndexAndLinkGraphTests: XCTestCase {
         let resumeHits = index.search(query: "résumé")
         XCTAssertEqual(resumeHits.map(\.relativePath), ["archive/notes.md", "journal/daily.md"])
     }
+
+    func testSearchScoringMultiTokenTitlePathAndSnippetFallback() {
+        var index = LeafspanWorkspaceIndex(workspaceRootPath: "/tmp/vault")
+        let fp = LeafspanDocumentFingerprint(fileSize: 64, modifiedAt: 30)
+
+        index.upsertMarkdownIfChanged(relativePath: "docs/notes.md", fingerprint: fp) {
+            """
+            ---
+            title: "Résumé"
+            ---
+            Plain overview line
+            Second detail line.
+            """
+        }
+        index.upsertMarkdownIfChanged(relativePath: "planning/q4.md", fingerprint: fp) {
+            """
+            ---
+            title: "Roadmap"
+            ---
+            ## Naïve Plan
+            Milestone tracking details.
+            """
+        }
+
+        // Exact frontmatter title match also hits raw frontmatter in searchableText (120 + 40)
+        let exactTitleHits = index.search(query: "RESUME")
+        XCTAssertEqual(exactTitleHits.map(\.relativePath), ["docs/notes.md"])
+        XCTAssertEqual(exactTitleHits[0].score, 160)
+        XCTAssertNil(exactTitleHits[0].matchedHeading)
+        XCTAssertEqual(exactTitleHits[0].snippet, "--- title: \"Résumé\" --- Plain overview line Second detail line.")
+
+        // Multi-token fallback across path segments falls back to flattened searchableText prefix snippet
+        let pathTokenHits = index.search(query: "DOCS notes")
+        XCTAssertEqual(pathTokenHits.map(\.relativePath), ["docs/notes.md"])
+        XCTAssertEqual(pathTokenHits[0].score, 30)
+        XCTAssertEqual(pathTokenHits[0].snippet, "--- title: \"Résumé\" --- Plain overview line Second detail line.")
+
+        // Multi-token across path + frontmatter title (no body match)
+        let crossFieldHits = index.search(query: "PLANNING roadmap")
+        XCTAssertEqual(crossFieldHits.map(\.relativePath), ["planning/q4.md"])
+        XCTAssertEqual(crossFieldHits[0].score, 30)
+
+        // Whitespace-only query yields no results
+        XCTAssertTrue(index.search(query: "   \n\t ").isEmpty)
+    }
 }
