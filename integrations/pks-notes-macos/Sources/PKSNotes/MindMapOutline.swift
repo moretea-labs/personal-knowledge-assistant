@@ -19,7 +19,8 @@ enum MindMapOutline {
 
     /// Escape plain text before embedding it in Markdown structure.
     static func escapeInlineText(_ text: String) -> String {
-        let flattened = text.components(separatedBy: .newlines)
+        let normalizedNewlines = text.replacingOccurrences(of: "\r\n", with: "\n")
+        let flattened = normalizedNewlines.components(separatedBy: .newlines)
             .joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
         let entitySafe = flattened.replacingOccurrences(
             of: #"&(?=[A-Za-z#][A-Za-z0-9#xX]*;)"#,
