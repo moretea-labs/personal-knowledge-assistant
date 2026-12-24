@@ -193,4 +193,27 @@ struct LiveMarkdownEdgeCaseTests {
         }
         #expect(line4LinksAndWikis.isEmpty)
     }
+
+    @Test("Classifies UTF-8 BOM line-0 fences, indented code, and list-nested code lines accurately")
+    func bomAndLeadingIndentCodeLineClassification() {
+        let bomIndentedCode = "\u{FEFF}    let x = 1\nplain prose"
+        #expect(LeafspanMarkdownBlockClassifier.blockCodeLineFlags(in: bomIndentedCode) == [true, false])
+
+        let bomFence = "\u{FEFF}  ```swift\nlet y = 2\n  ```\noutside\n    indented()"
+        #expect(
+            LeafspanMarkdownBlockClassifier.blockCodeLineFlags(in: bomFence)
+                == [true, true, true, false, true]
+        )
+
+        let listNestedCode = """
+        - item
+          - child
+                nestedCode()
+          - sibling
+        """
+        #expect(
+            LeafspanMarkdownBlockClassifier.blockCodeLineFlags(in: listNestedCode)
+                == [false, false, true, false]
+        )
+    }
 }

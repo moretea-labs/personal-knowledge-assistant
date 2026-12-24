@@ -702,4 +702,42 @@ final class WorkspaceIndexAndLinkGraphTests: XCTestCase {
         XCTAssertEqual(outgoing[3].status, .resolved(targetRelativePath: "notes/Spec.md", anchorExists: true))
         XCTAssertEqual(index.backlinks(to: "C# Notes.md").map(\.sourceRelativePath), ["hub.md"])
     }
+
+    func testSearchScoringHandlesDiacriticsCaseAndMultiTokenAfterFoldedRefactor() {
+        var index = LeafspanWorkspaceIndex(workspaceRootPath: "/tmp/vault")
+        let fp = LeafspanDocumentFingerprint(fileSize: 64, modifiedAt: 20)
+
+        index.upsertMarkdownIfChanged(relativePath: "cafe.md", fingerprint: fp) {
+            "# Café\nNotes about roasting."
+        }
+        index.upsertMarkdownIfChanged(relativePath: "guides/cafe-guide.md", fingerprint: fp) {
+            "# Café Guide\n## Café Hours\nEspresso and pour-over."
+        }
+        index.upsertMarkdownIfChanged(relativePath: "journal/daily.md", fingerprint: fp) {
+            "# Daily\nVisited a cozy café and read a résumé."
+        }
+        index.upsertMarkdownIfChanged(relativePath: "archive/notes.md", fingerprint: fp) {
+            "# Archive\nCold brew notes with separate resume keyword."
+        }
+
+        // Diacritic/case-insensitive exact title vs partial title vs body hits
+        let cafeHits = index.search(query: "CAFE")
+        XCTAssertEqual(
+            cafeHits.map(\.relativePath),
+            ["cafe.md", "guides/cafe-guide.md", "journal/daily.md"]
+        )
+        XCTAssertEqual(cafeHits[0].score, 275) // 120 exact title + 50 path + 65 H1 heading + 40 body
+        XCTAssertEqual(cafeHits[1].score, 235) // 80 partial title + 50 path + 65 H1 heading + 40 body
+        XCTAssertEqual(cafeHits[1].matchedHeading?.text, "Café Guide")
+        XCTAssertEqual(cafeHits[2].score, 40)  // 40 body
+
+        // Multi-token fallback across title/path/body (no contiguous phrase match)
+        let multiHits = index.search(query: "ARCHIVE resume")
+        XCTAssertEqual(multiHits.map(\.relativePath), ["archive/notes.md"])
+        XCTAssertEqual(multiHits[0].score, 30)
+
+        // Diacritic query matches plain ASCII in body
+        let resumeHits = index.search(query: "résumé")
+        XCTAssertEqual(resumeHits.map(\.relativePath), ["archive/notes.md", "journal/daily.md"])
+    }
 }
