@@ -306,4 +306,26 @@ final class OPMLMindMapImportBoundaryTests: XCTestCase {
         """
         XCTAssertEqual(try LeafspanOPMLMindMapImport.markdown(from: Data(opml.utf8)), "# Primary\n")
     }
+
+    func testFlattenOneLineAndEscapeInlineTextNormalizeCRLFAndUnicodeNewlines() throws {
+        XCTAssertEqual(
+            LeafspanMindMapImportSupport.flattenOneLine("Line1\r\nLine2\u{2028}Line3\u{2029}Line4\rLine5"),
+            "Line1 Line2 Line3 Line4 Line5"
+        )
+        XCTAssertEqual(
+            LeafspanMindMapImportSupport.escapeInlineText("1.\u{2028}First item"),
+            "1\\. First item"
+        )
+        XCTAssertEqual(
+            LeafspanMindMapImportSupport.escapeInlineText("1.\r\nFirst item"),
+            "1\\. First item"
+        )
+
+        let opml = "<opml version=\"2.0\"><body><outline text=\"Root\"><outline text=\"1.\u{2028}Item\u{2029}B\r\nC\"/></outline></body></opml>"
+        let markdown = try LeafspanOPMLMindMapImport.markdown(from: Data(opml.utf8))
+        XCTAssertEqual(markdown, "# Root\n- 1\\. Item B C\n")
+        XCTAssertFalse(markdown.contains("\r"))
+        XCTAssertFalse(markdown.contains("\u{2028}"))
+        XCTAssertFalse(markdown.contains("\u{2029}"))
+    }
 }

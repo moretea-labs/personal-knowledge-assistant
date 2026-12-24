@@ -120,7 +120,9 @@ internal enum LeafspanMindMapImportSupport {
     }
 
     static func flattenOneLine(_ text: String) -> String {
-        splitLinesNormalized(text)
+        text
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .components(separatedBy: .newlines)
             .joined(separator: " ")
             .trimmingCharacters(in: .whitespacesAndNewlines)
     }
