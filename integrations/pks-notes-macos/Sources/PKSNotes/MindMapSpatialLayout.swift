@@ -138,10 +138,14 @@ struct MindMapLayoutSnapshot: Equatable, Sendable {
     ) {
         self.placements = placements
         self.size = size
-        let byID = Dictionary(uniqueKeysWithValues: placements.map { ($0.id, $0) })
+        let byID = Dictionary(
+            placements.map { ($0.id, $0) },
+            uniquingKeysWith: { existing, _ in existing }
+        )
         placementsByID = byID
         placementOrderByID = Dictionary(
-            uniqueKeysWithValues: placements.enumerated().map { ($0.element.id, $0.offset) }
+            placements.enumerated().map { ($0.element.id, $0.offset) },
+            uniquingKeysWith: { existing, _ in existing }
         )
         parentIDs = Set(placements.compactMap(\.parentID))
         let branches = MindMapVisualStyle.branchIndices(placements.map(\.node))
@@ -598,7 +602,8 @@ enum MindMapSpatialLayout {
             minimumSize: CGSize(width: 560, height: 320)
         )
         let nodeByID = Dictionary(
-            uniqueKeysWithValues: nodes.map { ($0.id, $0) }
+            nodes.map { ($0.id, $0) },
+            uniquingKeysWith: { existing, _ in existing }
         )
         let placements = geometry.placements.compactMap {
             placement -> MindMapPlacement? in

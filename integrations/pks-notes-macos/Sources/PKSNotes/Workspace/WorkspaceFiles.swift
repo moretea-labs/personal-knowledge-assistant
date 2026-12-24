@@ -471,9 +471,10 @@ enum WorkspaceFiles {
         _ fresh: [NoteItem],
         from previous: [NoteItem]
     ) -> [NoteItem] {
-        let previousByPath = Dictionary(uniqueKeysWithValues: previous.map {
-            ($0.url.standardizedFileURL.path, $0)
-        })
+        let previousByPath = Dictionary(
+            previous.map { ($0.url.standardizedFileURL.path, $0) },
+            uniquingKeysWith: { existing, _ in existing }
+        )
         return fresh.map { item in
             guard item.isFolder,
                   let old = previousByPath[item.url.standardizedFileURL.path],
