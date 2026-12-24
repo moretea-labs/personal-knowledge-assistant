@@ -356,6 +356,146 @@ final class XMindImportBoundaryTests: XCTestCase {
         }
     }
 
+    func testModernJSONLabelsStringAndArrayFilteringAndHrefPercentEncoding() throws {
+        let payload: [[String: Any]] = [[
+            "rootTopic": [
+                "title": "Labels Root",
+                "labels": "  solo label  ",
+                "children": [
+                    "attached": [
+                        [
+                            "title": "Array Labels",
+                            "labels": ["alpha", "   ", "beta"]
+                        ],
+                        [
+                            "title": "Encoded Href",
+                            "href": "https://example.com/doc(1)"
+                        ]
+                    ]
+                ]
+            ]
+        ]]
+        let archive = try writeJSONArchive("labels-href.xmind", payload: payload)
+        let markdown = try LeafspanXMindImport.markdown(from: archive)
+        XCTAssertTrue(markdown.contains("> Labels: solo label\n"))
+        XCTAssertTrue(markdown.contains("> Labels: alpha, beta\n"))
+        XCTAssertTrue(markdown.contains("> [Open link](https://example.com/doc%281%29)\n"))
+    }
+
+    func testModernJSONEmptySheetsMalformedAndMissingRootTopic() throws {
+        let emptySheets = try writeJSONArchive("empty-sheets.xmind", payload: [])
+        XCTAssertThrowsError(try LeafspanXMindImport.markdown(from: emptySheets)) { error in
+            guard case LeafspanXMindImport.Failure.malformed = error else {
+                return XCTFail("Expected malformed for empty sheets, got \(error)")
+            }
+        }
+
+        let missingRoot = try writeJSONArchive("missing-root.xmind", payload: [["title": "No Root"]])
+        XCTAssertThrowsError(try LeafspanXMindImport.markdown(from: missingRoot)) { error in
+            guard case LeafspanXMindImport.Failure.malformed = error else {
+                return XCTFail("Expected malformed for missing rootTopic, got \(error)")
+            }
+        }
+
+        let brokenJSON = tempDir.appendingPathComponent("broken-json.xmind")
+        try makeStoredZip(entries: [("content.json", Data("{not json".utf8))]).write(to: brokenJSON)
+        XCTAssertThrowsError(try LeafspanXMindImport.markdown(from: brokenJSON)) { error in
+            guard case LeafspanXMindImport.Failure.malformed = error else {
+                return XCTFail("Expected malformed for broken JSON, got \(error)")
+            }
+        }
+    }
+
+    func testModernJSONNodeCap10000AllowedAnd10001Rejected() throws {
+        func makeWideJSON(childCount: Int) -> [[String: Any]] {
+            let children: [[String: Any]] = (0..<childCount).map { ["title": "N\($0)"] }
+            return [[
+                "rootTopic": [
+                    "title": "Root",
+                    "children": ["attached": children]
+                ]
+            ]]
+        }
+
+        let allowed = try writeJSONArchive("nodes-10000.xmind", payload: makeWideJSON(childCount: 9_999))
+        let markdown = try LeafspanXMindImport.markdown(from: allowed)
+        XCTAssertTrue(markdown.hasPrefix("# Root\n"))
+        XCTAssertTrue(markdown.contains("- N9998\n"))
+
+        let rejected = try writeJSONArchive("nodes-10001.xmind", payload: makeWideJSON(childCount: 10_000))
+        XCTAssertThrowsError(try LeafspanXMindImport.markdown(from: rejected)) { error in
+            guard case LeafspanXMindImport.Failure.malformed = error else {
+                return XCTFail("Expected malformed for 10001 JSON nodes, got \(error)")
+            }
+        }
+    }
+
+    func testLegacyXMLNotesLabelsHrefAndEmptyTitleHandling() throws {
+        let xml = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <xmap-content xmlns="urn:xmind:xmap:xmlns:content:2.0" xmlns:xlink="http://www.w3.org/1999/xlink">
+          <sheet>
+            <topic xlink:href="https://example.com/legacy(2)">
+              <title>Legacy Rich</title>
+              <notes><plain>Note line 1\nNote line 2</plain></notes>
+              <labels><label>tag1</label><label>   </label><label>tag2</label></labels>
+            </topic>
+          </sheet>
+        </xmap-content>
+        """
+        let richArchive = try writeXMLArchive("legacy-rich.xmind", xml: xml)
+        let markdown = try LeafspanXMindImport.markdown(from: richArchive)
+        XCTAssertTrue(markdown.contains("# Legacy Rich\n"))
+        XCTAssertTrue(markdown.contains("> Note line 1\n"))
+        XCTAssertTrue(markdown.contains("> Note line 2\n"))
+        XCTAssertTrue(markdown.contains("> Labels: tag1, tag2\n"))
+        XCTAssertTrue(markdown.contains("> [Open link](https://example.com/legacy%282%29)\n"))
+
+        let emptyTitleXML = "<xmap-content><sheet><topic><title>   </title></topic></sheet></xmap-content>"
+        let emptyArchive = try writeXMLArchive("legacy-empty-title.xmind", xml: emptyTitleXML)
+        XCTAssertThrowsError(try LeafspanXMindImport.markdown(from: emptyArchive)) { error in
+            guard case LeafspanXMindImport.Failure.malformed = error else {
+                return XCTFail("Expected malformed for empty legacy topic title, got \(error)")
+            }
+        }
+        XCTAssertEqual(try LeafspanXMindImport.markdown(from: emptyArchive, allowEmptyTopicTitle: true), "# \n")
+    }
+
+    func testLegacyXMLRejectsForbiddenDeclarationAndNodeCap10001() throws {
+        let dtdXML = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <!DOCTYPE xmap-content [<!ENTITY boom "x">]>
+        <xmap-content><sheet><topic><title>&boom;</title></topic></sheet></xmap-content>
+        """
+        let dtdArchive = try writeXMLArchive("legacy-dtd.xmind", xml: dtdXML)
+        XCTAssertThrowsError(try LeafspanXMindImport.markdown(from: dtdArchive)) { error in
+            guard case LeafspanXMindImport.Failure.malformed = error else {
+                return XCTFail("Expected malformed for DTD/ENTITY XML, got \(error)")
+            }
+        }
+
+        func makeWideXML(childCount: Int) -> String {
+            var xml = "<xmap-content><sheet><topic><title>Root</title><children><topics type=\"attached\">"
+            for i in 0..<childCount {
+                xml += "<topic><title>C\(i)</title></topic>"
+            }
+            xml += "</topics></children></topic></sheet></xmap-content>"
+            return xml
+        }
+
+        let allowed = try writeXMLArchive("legacy-nodes-10000.xmind", xml: makeWideXML(childCount: 9_999))
+        let markdown = try LeafspanXMindImport.markdown(from: allowed)
+        XCTAssertTrue(markdown.hasPrefix("# Root\n"))
+        XCTAssertTrue(markdown.contains("- C9998\n"))
+
+        let rejected = try writeXMLArchive("legacy-nodes-10001.xmind", xml: makeWideXML(childCount: 10_000))
+        XCTAssertThrowsError(try LeafspanXMindImport.markdown(from: rejected)) { error in
+            guard case LeafspanXMindImport.Failure.tooLarge = error else {
+                return XCTFail("Expected tooLarge for 10001 legacy XML nodes, got \(error)")
+            }
+        }
+    }
+
     func testFailureDescriptionsAreNonEmpty() {
         let failures: [LeafspanXMindImport.Failure] = [
             .unsupported,
