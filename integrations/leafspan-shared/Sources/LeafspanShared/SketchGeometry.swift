@@ -73,9 +73,11 @@ public enum LeafspanSketchGeometry {
         seed: String,
         roughness: CGFloat = 1.0
     ) -> [LeafspanSketchPath] {
-        guard rect.width > 4, rect.height > 4 else { return [] }
+        guard rect.origin.x.isFinite, rect.origin.y.isFinite,
+              rect.width.isFinite, rect.height.isFinite,
+              rect.width > 4, rect.height > 4 else { return [] }
         var rng = SeededRNG(seed: seed)
-        let r = max(0, min(2.0, roughness))
+        let r = roughness.isFinite ? max(0, min(2.0, roughness)) : 1.0
         let maxOffset = max(0.35, min(2.2, min(rect.width, rect.height) * 0.024)) * r
 
         switch shape {
@@ -302,10 +304,15 @@ public enum LeafspanSketchGeometry {
         roughness: CGFloat = 1.0,
         arrowLength: CGFloat = 11.0
     ) -> (curve: LeafspanSketchPath, arrowhead: LeafspanSketchPath, tipAngle: CGFloat) {
+        guard start.x.isFinite, start.y.isFinite,
+              end.x.isFinite, end.y.isFinite else {
+            return (LeafspanSketchPath(ops: []), LeafspanSketchPath(ops: []), 0)
+        }
         var rng = SeededRNG(seed: "conn:" + seed)
         let dist = hypot(end.x - start.x, end.y - start.y)
-        let r = max(0, min(2.0, roughness))
-        guard dist > 2 else {
+        let r = roughness.isFinite ? max(0, min(2.0, roughness)) : 1.0
+        let safeArrowLength = arrowLength.isFinite ? max(0, arrowLength) : 11.0
+        guard dist.isFinite, dist > 2 else {
             return (
                 LeafspanSketchPath(ops: [.move(p(start)), .line(p(end))]),
                 LeafspanSketchPath(ops: []),
@@ -351,12 +358,12 @@ public enum LeafspanSketchGeometry {
 
         let wingAngle: CGFloat = .pi / 6.4
         let leftTip = CGPoint(
-            x: end.x - arrowLength * cos(tipAngle - wingAngle),
-            y: end.y - arrowLength * sin(tipAngle - wingAngle)
+            x: end.x - safeArrowLength * cos(tipAngle - wingAngle),
+            y: end.y - safeArrowLength * sin(tipAngle - wingAngle)
         )
         let rightTip = CGPoint(
-            x: end.x - arrowLength * cos(tipAngle + wingAngle),
-            y: end.y - arrowLength * sin(tipAngle + wingAngle)
+            x: end.x - safeArrowLength * cos(tipAngle + wingAngle),
+            y: end.y - safeArrowLength * sin(tipAngle + wingAngle)
         )
         var headOps: [LeafspanSketchOp] = []
         appendSketchLineOps(from: end, to: leftTip, maxOffset: 0.65 * r, bowing: 0.5 * r, overshoot: 0, into: &headOps, rng: &rng)
@@ -373,7 +380,8 @@ public enum LeafspanSketchGeometry {
         roughness: CGFloat = 1.0,
         arrowLength: CGFloat = 11.0
     ) -> (curve: LeafspanSketchPath, arrowhead: LeafspanSketchPath, tipAngle: CGFloat) {
-        guard waypoints.count >= 2 else {
+        guard waypoints.count >= 2,
+              waypoints.allSatisfy({ $0.x.isFinite && $0.y.isFinite }) else {
             return (LeafspanSketchPath(ops: []), LeafspanSketchPath(ops: []), 0)
         }
         if waypoints.count == 2 {
@@ -393,13 +401,14 @@ public enum LeafspanSketchGeometry {
         let prev = waypoints[waypoints.count - 2]
         let tipAngle = atan2(end.y - prev.y, end.x - prev.x)
         let spread: CGFloat = 0.44
+        let safeArrowLength = arrowLength.isFinite ? max(0, arrowLength) : 11.0
         let leftTip = CGPoint(
-            x: end.x - arrowLength * cos(tipAngle - spread),
-            y: end.y - arrowLength * sin(tipAngle - spread)
+            x: end.x - safeArrowLength * cos(tipAngle - spread),
+            y: end.y - safeArrowLength * sin(tipAngle - spread)
         )
         let rightTip = CGPoint(
-            x: end.x - arrowLength * cos(tipAngle + spread),
-            y: end.y - arrowLength * sin(tipAngle + spread)
+            x: end.x - safeArrowLength * cos(tipAngle + spread),
+            y: end.y - safeArrowLength * sin(tipAngle + spread)
         )
         let arrowOps: [LeafspanSketchOp] = [
             .move(p(leftTip)),
@@ -427,7 +436,7 @@ public enum LeafspanSketchGeometry {
             let v2 = CGPoint(x: next.x - curr.x, y: next.y - curr.y)
             let len1 = hypot(v1.x, v1.y)
             let len2 = hypot(v2.x, v2.y)
-            if len1 < 1 || len2 < 1 {
+            if !len1.isFinite || !len2.isFinite || len1 < 1 || len2 < 1 {
                 ops.append(.line(p(curr)))
                 continue
             }
