@@ -182,4 +182,128 @@ final class OPMLMindMapImportBoundaryTests: XCTestCase {
             XCTAssertFalse((failure.errorDescription ?? "").isEmpty)
         }
     }
+
+    func testNodeCountCap10000Allowed10001ThrowsInvalid() throws {
+        func makeFlatOPML(count: Int) -> Data {
+            var xml = "<opml version=\"2.0\"><body>"
+            xml.reserveCapacity(count * 28 + 48)
+            for i in 0..<count {
+                xml += "<outline text=\"N\(i)\"/>"
+            }
+            xml += "</body></opml>"
+            return Data(xml.utf8)
+        }
+
+        let allowed = try LeafspanOPMLMindMapImport.markdown(from: makeFlatOPML(count: 10_000))
+        XCTAssertTrue(allowed.hasPrefix("# Mind Map\n- N0\n"))
+        XCTAssertTrue(allowed.hasSuffix("- N9999\n"))
+
+        XCTAssertThrowsError(try LeafspanOPMLMindMapImport.markdown(from: makeFlatOPML(count: 10_001))) { error in
+            guard case LeafspanOPMLMindMapImport.Failure.invalid = error else {
+                return XCTFail("Expected Failure.invalid, got \(error)")
+            }
+        }
+    }
+
+    func testRejectsCaseInsensitiveEntityAndDoctypeDeclarations() throws {
+        let entityOnlyUTF8 = "<opml version=\"2.0\"><!entity x \"bad\"><body><outline text=\"X\"/></body></opml>"
+        XCTAssertThrowsError(try LeafspanOPMLMindMapImport.markdown(from: Data(entityOnlyUTF8.utf8))) { error in
+            guard case LeafspanOPMLMindMapImport.Failure.invalid = error else {
+                return XCTFail("Expected Failure.invalid, got \(error)")
+            }
+        }
+
+        let mixedCaseDoctype = "<!DoCtYpE opml><opml version=\"2.0\"><body><outline text=\"X\"/></body></opml>"
+        let utf16LE = try XCTUnwrap(mixedCaseDoctype.data(using: .utf16LittleEndian))
+        XCTAssertThrowsError(try LeafspanOPMLMindMapImport.markdown(from: utf16LE)) { error in
+            guard case LeafspanOPMLMindMapImport.Failure.invalid = error else {
+                return XCTFail("Expected Failure.invalid, got \(error)")
+            }
+        }
+    }
+
+    func testEntityLikeTextAndRemainingMarkdownPunctuationEscaped() throws {
+        let opml = """
+        <opml version="2.0">
+          <body>
+            <outline text="Root">
+              <outline text="A &amp; B &amp;nbsp; &amp;#123; \\ # + - ! { }"/>
+            </outline>
+          </body>
+        </opml>
+        """
+        let markdown = try LeafspanOPMLMindMapImport.markdown(from: Data(opml.utf8))
+        XCTAssertEqual(
+            markdown,
+            "# Root\n- A & B &amp;nbsp; &amp;\\#123; \\\\ \\# \\+ \\- \\! \\{ \\}\n"
+        )
+    }
+
+    func testOrderedListDelimiterNineDigitBoundaryAndNoSpace() throws {
+        let opml = """
+        <opml version="2.0">
+          <body>
+            <outline text="Root">
+              <outline text="999999999. Nine"/>
+              <outline text="1234567890. Ten"/>
+              <outline text="1.NoSpace"/>
+            </outline>
+          </body>
+        </opml>
+        """
+        let markdown = try LeafspanOPMLMindMapImport.markdown(from: Data(opml.utf8))
+        XCTAssertEqual(
+            markdown,
+            """
+            # Root
+            - 999999999\\. Nine
+            - 1234567890. Ten
+            - 1.NoSpace
+
+            """
+        )
+    }
+
+    func testMultilineAttributeFlattenedAndUTF8BOMAccepted() throws {
+        let bom = Data([0xEF, 0xBB, 0xBF])
+        let xml = "<opml version=\"2.0\"><body><outline text=\"Line1&#10;Line2&#13;&#10;Line3\"/></body></opml>"
+        var data = bom
+        data.append(Data(xml.utf8))
+        XCTAssertEqual(try LeafspanOPMLMindMapImport.markdown(from: data), "# Line1 Line2 Line3\n")
+    }
+
+    func testMalformedXMLMissingFileAndMissingAttributesThrowInvalid() {
+        let unclosed = "<opml version=\"2.0\"><body><outline text=\"X\">"
+        XCTAssertThrowsError(try LeafspanOPMLMindMapImport.markdown(from: Data(unclosed.utf8))) { error in
+            guard case LeafspanOPMLMindMapImport.Failure.invalid = error else {
+                return XCTFail("Expected Failure.invalid, got \(error)")
+            }
+        }
+
+        let noAttrs = "<opml version=\"2.0\"><body><outline/></body></opml>"
+        XCTAssertThrowsError(try LeafspanOPMLMindMapImport.markdown(from: Data(noAttrs.utf8))) { error in
+            guard case LeafspanOPMLMindMapImport.Failure.invalid = error else {
+                return XCTFail("Expected Failure.invalid, got \(error)")
+            }
+        }
+
+        let missingURL = tempDir.appendingPathComponent("Missing.opml")
+        XCTAssertThrowsError(try LeafspanOPMLMindMapImport.markdown(from: missingURL)) { error in
+            guard case LeafspanOPMLMindMapImport.Failure.invalid = error else {
+                return XCTFail("Expected Failure.invalid, got \(error)")
+            }
+        }
+    }
+
+    func testTextPrecedenceOverTitleAndTrailingOutlinesIgnored() throws {
+        let opml = """
+        <opml version="2.0">
+          <body>
+            <outline text="Primary" title="Secondary"/>
+          </body>
+          <outline text="AfterBody"/>
+        </opml>
+        """
+        XCTAssertEqual(try LeafspanOPMLMindMapImport.markdown(from: Data(opml.utf8)), "# Primary\n")
+    }
 }
