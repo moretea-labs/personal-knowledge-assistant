@@ -152,6 +152,14 @@ public enum LeafspanWorkspacePathUtilities: Sendable {
         return "\(cleaned).\(originalExt)"
     }
 
+    private static func entryExists(atPath path: String, fileManager: FileManager) -> Bool {
+        if fileManager.fileExists(atPath: path) {
+            return true
+        }
+        // Treat dangling symlinks as occupied so callers never collide with or traverse them.
+        return (try? fileManager.attributesOfItem(atPath: path)) != nil
+    }
+
     /// Generate a collision-free destination URL in `directory`.
     public static func uniqueDestinationURL(
         directory: URL,
@@ -168,7 +176,7 @@ public enum LeafspanWorkspacePathUtilities: Sendable {
         }
         var candidate = makeURL(safeBase)
         var suffix = 2
-        while fileManager.fileExists(atPath: candidate.path) {
+        while entryExists(atPath: candidate.path, fileManager: fileManager) {
             candidate = makeURL("\(safeBase) \(suffix)")
             suffix += 1
         }
@@ -191,7 +199,7 @@ public enum LeafspanWorkspacePathUtilities: Sendable {
         }
         var candidate = makeURL("\(stem) \(copySuffix)")
         var suffix = 2
-        while fileManager.fileExists(atPath: candidate.path) {
+        while entryExists(atPath: candidate.path, fileManager: fileManager) {
             candidate = makeURL("\(stem) \(copySuffix) \(suffix)")
             suffix += 1
         }
