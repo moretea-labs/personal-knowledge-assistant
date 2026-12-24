@@ -24,10 +24,11 @@ public enum LeafspanBoundedZipArchive {
 
     public static func readEntry(_ name: String, from bytes: Data) throws -> Data {
         guard bytes.count <= 64 * 1024 * 1024 else { throw Failure.failedToRead }
+        let normalized = bytes.startIndex == 0 ? bytes : Data(bytes)
 
-        let directory = try locateCentralDirectory(in: bytes)
-        let entry = try findCentralEntry(named: name, in: bytes, directory: directory)
-        let compressed = try extractCompressedPayload(for: entry, in: bytes, centralOffset: directory.offset)
+        let directory = try locateCentralDirectory(in: normalized)
+        let entry = try findCentralEntry(named: name, in: normalized, directory: directory)
+        let compressed = try extractCompressedPayload(for: entry, in: normalized, centralOffset: directory.offset)
         let inflated = try inflatePayload(compressed, entry: entry)
         try verifyCRC32(inflated, expected: entry.crc)
         return inflated

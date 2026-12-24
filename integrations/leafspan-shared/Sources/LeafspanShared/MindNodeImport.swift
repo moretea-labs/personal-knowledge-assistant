@@ -42,14 +42,15 @@ public enum LeafspanMindNodeImport {
         private let fields: [WireField]
 
         public init(_ data: Data, budget: inout Int) throws {
+            let bytes = data.startIndex == 0 ? data : Data(data)
             var result: [WireField] = []
             var offset = 0
 
-            while offset < data.count {
+            while offset < bytes.count {
+                guard budget > 0 else { throw Failure.tooLarge }
                 budget -= 1
-                guard budget >= 0 else { throw Failure.tooLarge }
 
-                let key = try Self.varint(data, offset: &offset)
+                let key = try Self.varint(bytes, offset: &offset)
                 guard key >= 8, key <= UInt64(UInt32.max) else {
                     throw Failure.malformed
                 }
@@ -60,16 +61,16 @@ public enum LeafspanMindNodeImport {
                     result.append(
                         .init(
                             tag: tag,
-                            number: try Self.varint(data, offset: &offset),
+                            number: try Self.varint(bytes, offset: &offset),
                             bytes: nil
                         )
                     )
                 case 1:
-                    guard data.count - offset >= 8 else { throw Failure.malformed }
+                    guard bytes.count - offset >= 8 else { throw Failure.malformed }
                     offset += 8
                 case 2:
-                    let length = try Self.varint(data, offset: &offset)
-                    guard length <= UInt64(data.count - offset) else {
+                    let length = try Self.varint(bytes, offset: &offset)
+                    guard length <= UInt64(bytes.count - offset) else {
                         throw Failure.malformed
                     }
                     let end = offset + Int(length)
@@ -77,12 +78,12 @@ public enum LeafspanMindNodeImport {
                         .init(
                             tag: tag,
                             number: nil,
-                            bytes: data.subdata(in: offset..<end)
+                            bytes: bytes.subdata(in: offset..<end)
                         )
                     )
                     offset = end
                 case 5:
-                    guard data.count - offset >= 4 else { throw Failure.malformed }
+                    guard bytes.count - offset >= 4 else { throw Failure.malformed }
                     offset += 4
                 default:
                     throw Failure.malformed
