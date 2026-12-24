@@ -139,4 +139,40 @@ final class MarkdownPreviewSoftBreakTests: XCTestCase {
             proseStarts.count - 1
         )
     }
+
+    func testLargeCRLFProseWithLeadingTitleAndTrailingBlankLinesChunksCleanly() {
+        let paragraph = String(repeating: "Alpha beta gamma delta. ", count: 40)
+        let crlfWithTitle = "# Leading Title\r\n\r\n"
+            + Array(repeating: paragraph, count: 20).joined(separator: "\r\n\r\n")
+            + "\r\n\r\n"
+        let codeLines = MindMapOutline.blockCodeLineFlags(in: crlfWithTitle)
+        let sections = MarkdownPreviewParsing.previewSections(
+            in: crlfWithTitle,
+            codeLines: codeLines,
+            allowParagraphChunking: true
+        )
+        XCTAssertGreaterThan(sections.count, 1)
+        XCTAssertEqual(sections.first?.heading, "Leading Title")
+        XCTAssertEqual(sections.map(\.markdown).joined(separator: "\n"), crlfWithTitle)
+
+        let prepared = MarkdownPreviewParsing.preparation(
+            crlfWithTitle,
+            match: nil,
+            codeLines: codeLines
+        )
+        XCTAssertTrue(prepared.sectionedForNavigation)
+        XCTAssertEqual(prepared.sections.first?.isDocumentTitle, true)
+        XCTAssertEqual(prepared.sections.first?.source.heading, "Leading Title")
+
+        let startLines = MarkdownOutline.previewSectionStartLines(
+            in: crlfWithTitle,
+            codeLines: codeLines
+        )
+        XCTAssertEqual(startLines.count, sections.count)
+        let expectedLineCount = MindMapOutline.lineStartOffsets(in: crlfWithTitle).count
+        for start in startLines {
+            XCTAssertNotNil(MarkdownOutline.lineRange(in: crlfWithTitle, lineIndex: start))
+            XCTAssertLessThan(start, expectedLineCount)
+        }
+    }
 }
