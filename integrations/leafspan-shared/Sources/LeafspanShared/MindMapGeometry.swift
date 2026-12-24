@@ -38,8 +38,14 @@ public enum LeafspanMindMapTreeLayout {
         rootGap: CGFloat,
         minimumSize: CGSize = CGSize(width: 560, height: 320)
     ) -> LeafspanMindMapLayoutGeometry {
-        guard !nodes.isEmpty else {
-            return .init(placements: [], size: minimumSize)
+        let safeMinSize = CGSize(
+            width: minimumSize.width.isFinite ? max(0, minimumSize.width) : 560,
+            height: minimumSize.height.isFinite ? max(0, minimumSize.height) : 320
+        )
+        guard !nodes.isEmpty,
+              margin.isFinite, columnStride.isFinite,
+              siblingGap.isFinite, rootGap.isFinite else {
+            return .init(placements: [], size: safeMinSize)
         }
 
         let parentByID = LeafspanMindMapProjection.parentByID(in: nodes)
@@ -115,16 +121,18 @@ public enum LeafspanMindMapTreeLayout {
 
         let maxX = placements.map {
             $0.center.x + $0.size.width / 2
-        }.max() ?? minimumSize.width
+        }.max() ?? safeMinSize.width
         let maxY = placements.map {
             $0.center.y + $0.size.height / 2
-        }.max() ?? minimumSize.height
+        }.max() ?? safeMinSize.height
 
+        let resolvedWidth = max(safeMinSize.width, maxX + margin)
+        let resolvedHeight = max(safeMinSize.height, maxY + margin)
         return .init(
             placements: placements,
             size: CGSize(
-                width: max(minimumSize.width, maxX + margin),
-                height: max(minimumSize.height, maxY + margin)
+                width: resolvedWidth.isFinite ? resolvedWidth : safeMinSize.width,
+                height: resolvedHeight.isFinite ? resolvedHeight : safeMinSize.height
             )
         )
     }
@@ -134,7 +142,8 @@ public enum LeafspanMindMapViewportGeometry {
     public static let minimumInitialZoom: CGFloat = 0.68
 
     public static func initialInset(for dimension: CGFloat) -> CGFloat {
-        min(24, max(12, dimension * 0.04))
+        guard dimension.isFinite else { return 12 }
+        return min(24, max(12, dimension * 0.04))
     }
 
     public static func visibleRect(
@@ -154,7 +163,7 @@ public enum LeafspanMindMapViewportGeometry {
         }
 
         let margin = (overscan.isFinite ? max(0, overscan) : 0) / zoom
-        return CGRect(
+        let rect = CGRect(
             x: mapSize.width / 2
                 + (-viewport.width / 2 - offset.width) / zoom - margin,
             y: mapSize.height / 2
@@ -162,6 +171,12 @@ public enum LeafspanMindMapViewportGeometry {
             width: viewport.width / zoom + margin * 2,
             height: viewport.height / zoom + margin * 2
         )
+        guard rect.origin.x.isFinite, rect.origin.y.isFinite,
+              rect.width.isFinite, rect.height.isFinite,
+              rect.maxX.isFinite, rect.maxY.isFinite else {
+            return nil
+        }
+        return rect
     }
 
     public static func mapPoint(
@@ -180,12 +195,16 @@ public enum LeafspanMindMapViewportGeometry {
               zoom > 0, zoom.isFinite else {
             return nil
         }
-        return CGPoint(
+        let mapped = CGPoint(
             x: mapSize.width / 2
                 + (point.x - viewport.width / 2 - offset.width) / zoom,
             y: mapSize.height / 2
                 + (point.y - viewport.height / 2 - offset.height) / zoom
         )
+        guard mapped.x.isFinite, mapped.y.isFinite else {
+            return nil
+        }
+        return mapped
     }
 
     public static func connectorIntersectsViewport(
@@ -397,10 +416,19 @@ public enum LeafspanMindMapViewportGeometry {
         mapSize: CGSize,
         zoom: CGFloat
     ) -> CGSize {
-        CGSize(
+        guard node.x.isFinite, node.y.isFinite,
+              mapSize.width.isFinite, mapSize.height.isFinite,
+              zoom.isFinite, zoom > 0 else {
+            return .zero
+        }
+        let result = CGSize(
             width: (mapSize.width / 2 - node.x) * zoom,
             height: (mapSize.height / 2 - node.y) * zoom
         )
+        guard result.width.isFinite, result.height.isFinite else {
+            return .zero
+        }
+        return result
     }
 
     public static func offsetPreservingAnchor(
@@ -410,16 +438,27 @@ public enum LeafspanMindMapViewportGeometry {
         anchor: CGPoint,
         viewport: CGSize
     ) -> CGSize {
-        guard oldZoom > 0, oldZoom.isFinite, newZoom.isFinite else {
+        guard oldZoom > 0, oldZoom.isFinite,
+              newZoom > 0, newZoom.isFinite,
+              offset.width.isFinite, offset.height.isFinite,
+              anchor.x.isFinite, anchor.y.isFinite,
+              viewport.width.isFinite, viewport.height.isFinite else {
             return offset
         }
         let x = anchor.x - viewport.width / 2
         let y = anchor.y - viewport.height / 2
         let factor = newZoom / oldZoom
-        return CGSize(
+        guard factor.isFinite else {
+            return offset
+        }
+        let result = CGSize(
             width: x - (x - offset.width) * factor,
             height: y - (y - offset.height) * factor
         )
+        guard result.width.isFinite, result.height.isFinite else {
+            return offset
+        }
+        return result
     }
 }
 
