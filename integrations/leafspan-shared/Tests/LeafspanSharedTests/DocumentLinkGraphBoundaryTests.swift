@@ -328,4 +328,117 @@ final class DocumentLinkGraphBoundaryTests: XCTestCase {
             )
         }
     }
+    func testBuildIncomingOnlyBacklinkTraversalAndDirection() {
+        let index = makeIndex([
+            ("source.md", "# Source\n[[center#Details]]\n"),
+            ("center.md", "# Center\n## Details\n")
+        ])
+
+        let graph = LeafspanDocumentLinkGraphBuilder.build(
+            from: index,
+            centeredAt: "center.md"
+        )
+        XCTAssertEqual(Set(graph.nodes.map(\.relativePath)), ["center.md", "source.md"])
+        XCTAssertEqual(graph.edges.count, 1)
+        XCTAssertEqual(graph.edges[0].id, "source.md->center.md")
+        XCTAssertEqual(graph.edges[0].direction, .outgoing)
+        XCTAssertEqual(graph.edges[0].headingAnchors, ["Details"])
+        XCTAssertEqual(graph.centerNode?.incomingCount, 1)
+        XCTAssertEqual(graph.centerNode?.outgoingCount, 0)
+        XCTAssertEqual(graph.nodes.first { $0.relativePath == "source.md" }?.directionFromCenter, .incoming)
+    }
+
+    func testBuildNormalizesExpandedPathsAndReportsCanExpandWhenCapped() {
+        let index = makeIndex([
+            ("a.md", "# A\n[[b]]\n"),
+            ("b.md", "# B\n[[c]] [[d]]\n"),
+            ("c.md", "# C\n"),
+            ("d.md", "# D\n")
+        ])
+
+        let graph = LeafspanDocumentLinkGraphBuilder.build(
+            from: index,
+            centeredAt: "a.md",
+            expandedPaths: ["./b.md"],
+            maxNodes: 3
+        )
+        XCTAssertEqual(graph.nodes.count, 3)
+        let bNode = graph.nodes.first { $0.relativePath == "b.md" }
+        XCTAssertEqual(bNode?.isExpanded, true)
+        XCTAssertEqual(bNode?.canExpand, false)
+
+        let cappedCenter = LeafspanDocumentLinkGraphBuilder.build(
+            from: index,
+            centeredAt: "b.md",
+            maxNodes: 2
+        )
+        XCTAssertEqual(cappedCenter.nodes.count, 2)
+        XCTAssertEqual(cappedCenter.centerNode?.isExpanded, true)
+    }
+
+    func testProposedNoteURLRejectsEncodedTraversalWrappedSchemesAndSymlinkLeaf() throws {
+        let sourceURL = try writeFile("notes/source.md", content: "# Source\n")
+        let outsideDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("OutsideLeaf-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: outsideDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: outsideDir) }
+
+        let outsideFile = outsideDir.appendingPathComponent("secret.md")
+        try Data("# Secret\n".utf8).write(to: outsideFile)
+        let symlinkLeaf = tempDir.appendingPathComponent("notes/symlink-leaf.md")
+        try FileManager.default.createSymbolicLink(at: symlinkLeaf, withDestinationURL: outsideFile)
+
+        let rejected = [
+            "%2e%2e%2f%2e%2e%2foutside.md",
+            "%2E%2E%2F..%2Foutside.md",
+            "[[https://example.com/page]]",
+            "[[mailto:user@example.com]]",
+            "symlink-leaf.md",
+            "/notes/symlink-leaf.md"
+        ]
+        for target in rejected {
+            XCTAssertNil(
+                LeafspanBrokenLinkNoteCreator.proposedNoteURL(
+                    for: target,
+                    relativeTo: sourceURL,
+                    workspaceRoot: tempDir
+                ),
+                "Expected nil for rejected target: \(target.debugDescription)"
+            )
+        }
+    }
+
+    func testProposedNoteURLAllowsInWorkspaceParentRelativeAndUppercaseExtensions() throws {
+        let sourceURL = try writeFile("notes/sub/source.md", content: "# Source\n")
+        let canonicalRoot = LeafspanWorkspaceIdentity.canonicalRoot(tempDir)
+
+        let parentRel = LeafspanBrokenLinkNoteCreator.proposedNoteURL(
+            for: "../sibling",
+            relativeTo: sourceURL,
+            workspaceRoot: tempDir
+        )
+        XCTAssertEqual(parentRel?.path, canonicalRoot.appendingPathComponent("notes/sibling.md").path)
+
+        let upperMD = LeafspanBrokenLinkNoteCreator.proposedNoteURL(
+            for: "UPPER.MD",
+            relativeTo: sourceURL,
+            workspaceRoot: tempDir
+        )
+        XCTAssertEqual(upperMD?.path, canonicalRoot.appendingPathComponent("notes/sub/UPPER.MD").path)
+
+        let upperMarkdown = LeafspanBrokenLinkNoteCreator.proposedNoteURL(
+            for: "Mixed.MarkDown",
+            relativeTo: sourceURL,
+            workspaceRoot: tempDir
+        )
+        XCTAssertEqual(upperMarkdown?.path, canonicalRoot.appendingPathComponent("notes/sub/Mixed.MarkDown").path)
+    }
+
+    func testFailureErrorDescriptionsIncludeTarget() {
+        let invalid = LeafspanBrokenLinkNoteCreator.Failure.invalidTarget("bad:target")
+        XCTAssertTrue(invalid.errorDescription?.contains("bad:target") == true)
+
+        let outside = LeafspanBrokenLinkNoteCreator.Failure.outsideWorkspace("../escape.md")
+        XCTAssertTrue(outside.errorDescription?.contains("../escape.md") == true)
+    }
 }
