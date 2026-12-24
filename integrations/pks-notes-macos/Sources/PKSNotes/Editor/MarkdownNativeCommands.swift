@@ -582,7 +582,12 @@ enum MarkdownSearchMatchLocator {
 
     private static func compactHighlightRange(for snippetRange: NSRange, in nsSource: NSString) -> NSRange {
         let text = nsSource.substring(with: snippetRange)
-        let firstLine = text.split(separator: "\n", omittingEmptySubsequences: true).first.map(String.init) ?? text
+        let firstLine = text.unicodeScalars
+            .split(omittingEmptySubsequences: true) { scalar in
+                scalar == "\n" || scalar == "\r" || scalar == "\u{0085}" || scalar == "\u{2028}" || scalar == "\u{2029}"
+            }
+            .first
+            .map(String.init) ?? text
         let trimmedLine = firstLine.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmedLine.isEmpty,
            let lineRange = findFirst(trimmedLine, in: nsSource, scope: snippetRange) {
