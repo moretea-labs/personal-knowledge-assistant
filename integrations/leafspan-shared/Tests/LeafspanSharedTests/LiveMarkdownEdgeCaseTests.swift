@@ -216,4 +216,33 @@ struct LiveMarkdownEdgeCaseTests {
                 == [false, false, true, false]
         )
     }
+
+    @Test("Classifies BOM list items, indented list-item code, and list-scoped fence closing indentation")
+    func bomListItemAndListScopedFenceIndentBounds() {
+        let bomList = "\u{FEFF}- item\n      codeInList()\noutside"
+        #expect(
+            LeafspanMarkdownBlockClassifier.blockCodeLineFlags(in: bomList)
+                == [false, true, false]
+        )
+
+        let listStartingWithCode = "-     code()\n-    prose"
+        #expect(
+            LeafspanMarkdownBlockClassifier.blockCodeLineFlags(in: listStartingWithCode)
+                == [true, false]
+        )
+
+        let listFenceIndentBounds = """
+        - item
+          ```swift
+        ```
+              ```
+            ```
+        after
+        """
+        // baseIndent is 2; col-0 and col-6 fences do not close; col-4 fence (baseIndent + 2) closes.
+        #expect(
+            LeafspanMarkdownBlockClassifier.blockCodeLineFlags(in: listFenceIndentBounds)
+                == [false, true, true, true, true, false]
+        )
+    }
 }
