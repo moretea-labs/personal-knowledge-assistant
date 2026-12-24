@@ -51,7 +51,7 @@ enum LeafspanMindMapLineSupport {
         in source: String,
         lines: [String]
     ) -> Int {
-        lines.count - (endsWithLineBreak(source) ? 1 : 0)
+        max(0, lines.count - (endsWithLineBreak(source) ? 1 : 0))
     }
 
     /// `"\r\n"` is one grapheme, so `hasSuffix("\n")` misses CRLF line breaks.
@@ -143,7 +143,10 @@ enum LeafspanMindMapLineSupport {
     ) -> Int? {
         guard parsed.indices.contains(position) else { return nil }
         let node = parsed[position]
-        guard let itemLine = lineProvider(node.id),
+        guard node.id >= 0,
+              lineCount >= 0,
+              node.id < lineCount,
+              let itemLine = lineProvider(node.id),
               let contentIndent = listContinuationIndent(in: itemLine) else {
             return nil
         }
@@ -152,14 +155,15 @@ enum LeafspanMindMapLineSupport {
             nodes: parsed,
             lineCount: lineCount
         )
-        guard subtreeEnd > node.id + 1 else { return nil }
+        let (scanStart, scanOverflow) = node.id.addingReportingOverflow(1)
+        guard !scanOverflow, subtreeEnd > scanStart, subtreeEnd <= lineCount else { return nil }
 
         var nestedContentIndents: [Int] = []
         var fence: (marker: Character, length: Int)?
         var sawBlank = false
         var lastContentLine = node.id
         var stopLine: Int?
-        for index in (node.id + 1)..<subtreeEnd {
+        for index in scanStart..<subtreeEnd {
             guard let text = lineProvider(index) else { return nil }
             if let open = fence {
                 if closesFence(text, marker: open.marker, length: open.length) {
@@ -203,7 +207,8 @@ enum LeafspanMindMapLineSupport {
                 lastContentLine = index
                 continue
             }
-            if indent >= container + 4 {
+            let (indentedCodeThreshold, thresholdOverflow) = container.addingReportingOverflow(4)
+            if !thresholdOverflow, indent >= indentedCodeThreshold {
                 lastContentLine = index
                 continue
             }
@@ -538,10 +543,12 @@ enum LeafspanMindMapLineSupport {
     ) -> Bool {
         let lineCount = contentLineCount(in: source, lineStartOffsets: lineStartOffsets)
         guard start >= 0, start <= end, end <= lineCount else { return false }
+        let (fallbackContinuation, fallbackOverflow) = max(0, baseIndent).addingReportingOverflow(2)
+        let safeFallbackContinuation = fallbackOverflow ? Int.max : fallbackContinuation
         let continuationIndent = start > 0
             ? (lineAt(start - 1, in: source, lineStartOffsets: lineStartOffsets)
-                .flatMap(listContinuationIndent(in:)) ?? (baseIndent + 2))
-            : baseIndent + 2
+                .flatMap(listContinuationIndent(in:)) ?? safeFallbackContinuation)
+            : safeFallbackContinuation
         for index in start..<end {
             guard let line = lineAt(index, in: source, lineStartOffsets: lineStartOffsets) else {
                 return false
@@ -567,10 +574,12 @@ enum LeafspanMindMapLineSupport {
               end <= lines.count else {
             return false
         }
+        let (fallbackContinuation, fallbackOverflow) = max(0, baseIndent).addingReportingOverflow(2)
+        let safeFallbackContinuation = fallbackOverflow ? Int.max : fallbackContinuation
         let continuationIndent = start > 0
             ? (listContinuationIndent(in: lines[start - 1])
-                ?? (baseIndent + 2))
-            : baseIndent + 2
+                ?? safeFallbackContinuation)
+            : safeFallbackContinuation
         for line in lines[start..<end] {
             if line.trimmingCharacters(
                 in: .whitespacesAndNewlines
@@ -648,16 +657,19 @@ enum LeafspanMindMapLineSupport {
         let markerWidth = content.prefix(
             while: { !$0.isWhitespace }
         ).count
-        let markerEnd = baseIndent + markerWidth
+        let (markerEnd, endOverflow) = baseIndent.addingReportingOverflow(markerWidth)
+        let safeMarkerEnd = endOverflow ? Int.max : markerEnd
+        let (minContinuation, minOverflow) = safeMarkerEnd.addingReportingOverflow(1)
+        let safeMinContinuation = minOverflow ? Int.max : minContinuation
         let padding = content.dropFirst(markerWidth)
             .prefix(while: {
                 $0 == " " || $0 == "\t"
             })
         return max(
-            markerEnd + 1,
+            safeMinContinuation,
             indentationColumns(
                 in: String(padding),
-                startingAt: markerEnd
+                startingAt: safeMarkerEnd
             )
         )
     }

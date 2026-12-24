@@ -133,4 +133,83 @@ final class MindMapLineSupportBoundaryTests: XCTestCase {
         )
         XCTAssertEqual(LeafspanMindMapLineSupport.shiftSubtreeEndLine(negativeNodeID), lines.count)
     }
+
+    func testContentLineCountNeverReturnsNegative() {
+        XCTAssertEqual(LeafspanMindMapLineSupport.contentLineCount(in: "\n", lines: []), 0)
+        XCTAssertEqual(LeafspanMindMapLineSupport.contentLineCount(in: "", lines: []), 0)
+    }
+
+    func testListItemBlockEndGuardsNegativeAndOverflowNodeID() {
+        let lines = ["- Root", "  - Child"]
+        let negNodes = [LeafspanMindMapNode(id: -1, depth: 0, title: "Neg")]
+        XCTAssertNil(
+            LeafspanMindMapLineSupport.listItemBlockEnd(
+                at: 0,
+                nodes: negNodes,
+                lineCount: lines.count,
+                lineProvider: { LeafspanMindMapLineSupport.lineAt($0, in: lines) }
+            )
+        )
+
+        let maxNodes = [LeafspanMindMapNode(id: Int.max, depth: 0, title: "Max")]
+        XCTAssertNil(
+            LeafspanMindMapLineSupport.listItemBlockEnd(
+                at: 0,
+                nodes: maxNodes,
+                lineCount: Int.max,
+                lineProvider: { _ in "- Max" }
+            )
+        )
+
+        let negLineCount = [LeafspanMindMapNode(id: 0, depth: 0, title: "Root")]
+        XCTAssertNil(
+            LeafspanMindMapLineSupport.listItemBlockEnd(
+                at: 0,
+                nodes: negLineCount,
+                lineCount: -3,
+                lineProvider: { LeafspanMindMapLineSupport.lineAt($0, in: lines) }
+            )
+        )
+    }
+
+    func testHasSafelyIndentedListContentGuardsBaseIndentOverflow() {
+        let lines = ["- Root", "  continuation"]
+        XCTAssertFalse(
+            LeafspanMindMapLineSupport.hasSafelyIndentedListContent(
+                lines,
+                from: 0,
+                to: 1,
+                baseIndent: Int.max
+            )
+        )
+        XCTAssertFalse(
+            LeafspanMindMapLineSupport.hasSafelyIndentedListContent(
+                lines,
+                from: 0,
+                to: 1,
+                baseIndent: Int.max - 1
+            )
+        )
+
+        let source = "- Root\n  continuation"
+        let offsets = LeafspanMindMapProjection.lineStartOffsets(in: source)
+        XCTAssertFalse(
+            LeafspanMindMapLineSupport.hasSafelyIndentedListContent(
+                in: source,
+                lineStartOffsets: offsets,
+                from: 0,
+                to: 1,
+                baseIndent: Int.max
+            )
+        )
+        XCTAssertFalse(
+            LeafspanMindMapLineSupport.hasSafelyIndentedListContent(
+                in: source,
+                lineStartOffsets: offsets,
+                from: 0,
+                to: 1,
+                baseIndent: -5
+            )
+        )
+    }
 }
