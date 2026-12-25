@@ -288,6 +288,7 @@ struct VoiceQuickCaptureHUDView: View {
     @State private var draftText = ""
     @State private var destination: LeafspanVoiceCaptureDestination
     @State private var didStreamToCursor = false
+    @State private var isSaving = false
     @State private var errorMessage: String?
 
     init(
@@ -314,7 +315,11 @@ struct VoiceQuickCaptureHUDView: View {
     }
 
     private var isChinese: Bool { language.resolved == .simplifiedChinese }
-    private var canSave: Bool { !draftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    private var canSave: Bool {
+        !isSaving
+            && !draftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && (destination == .cursorInsert || workspaceRoot != nil)
+    }
 
     private var statusBadgeTitle: String {
         if voiceEngine.isRecording {
@@ -484,6 +489,7 @@ struct VoiceQuickCaptureHUDView: View {
     }
 
     private func saveCapture() {
+        guard !isSaving else { return }
         voiceEngine.stopRecording()
         let cleaned = LeafspanVoiceCaptureFormatting.normalizeTranscript(draftText)
         guard !cleaned.isEmpty else { return }
@@ -506,6 +512,7 @@ struct VoiceQuickCaptureHUDView: View {
                 errorMessage = isChinese ? "请先打开一个工作区。" : "Open a workspace first."
                 return
             }
+            isSaving = true
             Task {
                 do {
                     let url = try await Task.detached(priority: .userInitiated) {
@@ -516,8 +523,10 @@ struct VoiceQuickCaptureHUDView: View {
                             workspaceRoot: root
                         )
                     }.value
+                    isSaving = false
                     onSaved(url)
                 } catch {
+                    isSaving = false
                     errorMessage = error.localizedDescription
                 }
             }

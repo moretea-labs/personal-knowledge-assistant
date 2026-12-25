@@ -179,13 +179,25 @@ final class LiveMarkdownLinkHoverController {
         }
     }
 
-    private func classify(
+    static func presentation(
         url: URL?,
         rawString: String,
         isChineseLocale: Bool
     ) -> (symbol: String, title: String, subtitle: String, tint: NSColor) {
         let kind = LeafspanLinkKind.classify(url: url, rawString: rawString)
         let lowerScheme = url?.scheme?.lowercased() ?? ""
+        if lowerScheme == "mailto" || rawString.lowercased().hasPrefix("mailto:") {
+            let label = isChineseLocale ? "在邮件中打开" : "Open in Mail"
+            let rawAddress = rawString.replacingOccurrences(
+                of: "(?i)^mailto:",
+                with: "",
+                options: .regularExpression
+            )
+            let stripped = rawAddress.components(separatedBy: "?").first ?? rawAddress
+            let decoded = stripped.removingPercentEncoding ?? stripped
+            let detail = decoded.count > 42 ? String(decoded.prefix(39)) + "…" : decoded
+            return ("envelope", label, detail, .linkColor)
+        }
         if kind == .externalWeb {
             let label = isChineseLocale ? "在浏览器中打开" : "Open in browser"
             let host = url?.host.flatMap { $0.isEmpty ? nil : $0 } ?? rawString
@@ -194,8 +206,9 @@ final class LiveMarkdownLinkHoverController {
         }
         if kind == .sameDocumentAnchor {
             let label = isChineseLocale ? "跳转到当前文档章节" : "Jump within this document"
-            let fragment = url?.fragment.map { "#\($0)" } ?? rawString
-            let detail = fragment.count > 42 ? String(fragment.prefix(39)) + "…" : fragment
+            let rawFragment = url?.fragment.map { "#\($0)" } ?? rawString
+            let decodedFragment = rawFragment.removingPercentEncoding ?? rawFragment
+            let detail = decodedFragment.count > 42 ? String(decodedFragment.prefix(39)) + "…" : decodedFragment
             return ("number", label, detail, .controlAccentColor)
         }
         let label = isChineseLocale ? "在 Leafspan 中打开" : "Open in Leafspan"
@@ -204,11 +217,19 @@ final class LiveMarkdownLinkHoverController {
                let url,
                let decoded = LeafspanWikiLinkCodec.decodeTarget(from: url) {
                 if let fragment = decoded.fragment, !fragment.isEmpty {
-                    return "\(decoded.target)#\(fragment)"
+                    let cleanFragment = fragment.removingPercentEncoding ?? fragment
+                    return "\(decoded.target)#\(cleanFragment)"
                 }
                 return decoded.target
             }
-            return url?.lastPathComponent.removingPercentEncoding ?? rawString
+            let baseName = url?.lastPathComponent.removingPercentEncoding
+                ?? rawString.removingPercentEncoding
+                ?? rawString
+            if let fragment = url?.fragment, !fragment.isEmpty {
+                let cleanFragment = fragment.removingPercentEncoding ?? fragment
+                return "\(baseName)#\(cleanFragment)"
+            }
+            return baseName
         }()
         let detail = decodedTarget.count > 42 ? String(decodedTarget.prefix(39)) + "…" : decodedTarget
         return ("doc.text", label, detail, .controlAccentColor)
@@ -222,7 +243,7 @@ final class LiveMarkdownLinkHoverController {
         isChineseLocale: Bool
     ) {
         hide(restoreCursor: false)
-        let info = classify(url: url, rawString: rawString, isChineseLocale: isChineseLocale)
+        let info = Self.presentation(url: url, rawString: rawString, isChineseLocale: isChineseLocale)
 
         let pill = NSVisualEffectView()
         pill.material = .popover
