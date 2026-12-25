@@ -80,6 +80,10 @@ struct IPadDocumentHost: View {
                     initialPresentationMode: currentPresentationMode(for: document),
                     onPresentationModeChange: { updatePresentationMode($0, for: document) },
                     initialPDFPage: foundation.session(for: document).viewport.page,
+                    pendingPDFNavigation: foundation.pendingPDFNavigation(for: document),
+                    onConsumePDFNavigation: { token in
+                        foundation.consumePDFNavigation(token: token, for: document)
+                    },
                     onPDFPageChange: { page in
                         foundation.updateSession(document: document) { $0.viewport.page = page }
                     },
@@ -102,6 +106,10 @@ struct IPadDocumentHost: View {
                     initialPresentationMode: currentPresentationMode(for: companionDocument),
                     onPresentationModeChange: { updatePresentationMode($0, for: companionDocument) },
                     initialPDFPage: foundation.session(for: companionDocument).viewport.page,
+                    pendingPDFNavigation: foundation.pendingPDFNavigation(for: companionDocument),
+                    onConsumePDFNavigation: { token in
+                        foundation.consumePDFNavigation(token: token, for: companionDocument)
+                    },
                     onPDFPageChange: { page in
                         foundation.updateSession(document: companionDocument) { $0.viewport.page = page }
                     },
@@ -124,6 +132,12 @@ struct IPadDocumentHost: View {
                     if let document { updatePresentationMode(mode, for: document) }
                 },
                 initialPDFPage: document.flatMap { foundation.session(for: $0).viewport.page },
+                pendingPDFNavigation: document.flatMap { foundation.pendingPDFNavigation(for: $0) },
+                onConsumePDFNavigation: { token in
+                    if let document {
+                        foundation.consumePDFNavigation(token: token, for: document)
+                    }
+                },
                 onPDFPageChange: { page in
                     if let document {
                         foundation.updateSession(document: document) { $0.viewport.page = page }

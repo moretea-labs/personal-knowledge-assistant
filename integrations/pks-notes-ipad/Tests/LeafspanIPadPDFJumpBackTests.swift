@@ -195,4 +195,84 @@ final class LeafspanIPadPDFJumpBackTests: XCTestCase {
         XCTAssertFalse(invalid.message.isEmpty)
         XCTAssertTrue(invalid.isWarning)
     }
+
+    func testMarkdownLinkResolverEnqueuesPDFNavigationWithAnchorAndSupportsSplitAndMigration() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("leafspan-md-pdf-jump-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+
+        let doc = try makePDFDocument(pages: [
+            "Page one introduction.",
+            "Theorem 2: Every bounded monotone sequence converges."
+        ])
+        let pdfURL = root.appendingPathComponent("Calculus.pdf")
+        XCTAssertTrue(doc.write(to: pdfURL))
+        let noteURL = root.appendingPathComponent("Study.md")
+        try "# Study\n".write(to: noteURL, atomically: true, encoding: .utf8)
+
+        guard let page2 = doc.page(at: 1),
+              let sel = doc.findString("bounded monotone sequence", withOptions: .caseInsensitive).first,
+              let anchor = IPadPDFAnchorHelper.sourceAnchor(for: page2, bounds: sel.bounds(for: page2), pageNumber: 2),
+              let citation = LeafspanPDFPageReference.markdown(for: pdfURL, page: 2, root: root, anchor: anchor) else {
+            return XCTFail("Expected anchored PDF citation")
+        }
+        let urlStart = try XCTUnwrap(citation.range(of: "](")?.upperBound)
+        let rawLink = String(citation[urlStart...].dropLast())
+        let linkURL = try XCTUnwrap(URL(string: rawLink))
+
+        let coordinator = IPadWorkspaceCoordinator()
+        let foundation = IPadWorkspaceFoundationState()
+        let pdfDoc = LeafspanDocument(url: pdfURL, kind: .pdf)
+        let noteDoc = LeafspanDocument(url: noteURL, kind: .markdown)
+        coordinator.documents = [pdfDoc, noteDoc]
+        foundation.bindWorkspace(root: root, documents: [pdfDoc, noteDoc])
+
+        // 1. Standalone Markdown note -> PDF link preserves anchor + enqueues navigation token.
+        XCTAssertTrue(
+            IPadMarkdownLinkResolver.open(
+                link: linkURL,
+                sourceURL: noteURL,
+                workspace: coordinator,
+                foundation: foundation
+            )
+        )
+        XCTAssertEqual(coordinator.selectedDocument?.id, pdfDoc.id)
+        let firstPending = try XCTUnwrap(foundation.pendingPDFNavigation(for: pdfDoc))
+        XCTAssertEqual(firstPending.target.page, 2)
+        XCTAssertEqual(firstPending.target.anchor, anchor)
+        XCTAssertNil(foundation.session(for: pdfDoc).viewport.page)
+
+        // 2. Stale token consumption must not drop a newer navigation request.
+        foundation.activatePrimary(noteDoc)
+        foundation.activateCompanion(pdfDoc)
+        foundation.focusPane(.primary)
+        let pageOnlyLink = try XCTUnwrap(URL(string: "Calculus.pdf#page=1"))
+        XCTAssertTrue(
+            IPadMarkdownLinkResolver.open(
+                link: pageOnlyLink,
+                sourceURL: noteURL,
+                workspace: coordinator,
+                foundation: foundation
+            )
+        )
+        XCTAssertEqual(foundation.interaction.focusedPane, .companion)
+        let secondPending = try XCTUnwrap(foundation.pendingPDFNavigation(for: pdfDoc))
+        XCTAssertGreaterThan(secondPending.token, firstPending.token)
+        XCTAssertEqual(secondPending.target.page, 1)
+        XCTAssertNil(secondPending.target.anchor)
+
+        foundation.consumePDFNavigation(token: firstPending.token, for: pdfDoc)
+        XCTAssertEqual(foundation.pendingPDFNavigation(for: pdfDoc)?.token, secondPending.token)
+
+        // 3. Location migration preserves pending navigation across file moves/renames.
+        let movedPDFURL = root.appendingPathComponent("Calculus Renamed.pdf")
+        let movedPDFDoc = LeafspanDocument(url: movedPDFURL, kind: .pdf)
+        foundation.migrateDocumentLocation(from: pdfURL, to: movedPDFURL)
+        XCTAssertNil(foundation.pendingPDFNavigation(for: pdfDoc))
+        XCTAssertEqual(foundation.pendingPDFNavigation(for: movedPDFDoc)?.token, secondPending.token)
+
+        foundation.consumePDFNavigation(token: secondPending.token, for: movedPDFDoc)
+        XCTAssertNil(foundation.pendingPDFNavigation(for: movedPDFDoc))
+    }
 }

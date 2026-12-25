@@ -122,4 +122,42 @@ final class LeafspanIPadPDFJumpBackUITests: XCTestCase {
         backButton.tap()
         XCTAssertTrue(pdfCard.waitForExistence(timeout: 8), "Back navigation should return cleanly to Library")
     }
+
+    @MainActor
+    func testStandaloneMarkdownNotePDFJumpShowsFeedbackBannerAndSwitchesToCitedPage() throws {
+        let app = XCUIApplication()
+        app.launchArguments += [
+            "-LEAFSPAN_UITEST_WORKSPACE", vaultURL.path,
+            "-ApplePersistenceIgnoreState", "YES"
+        ]
+        app.launch()
+
+        let noteCard = libraryItem(app, filename: "Sample Paper - Notes.md")
+        XCTAssertTrue(noteCard.waitForExistence(timeout: 10), "Seeded Markdown note should appear in Library")
+        noteCard.tap()
+
+        let jumpLink = app.links["Jump to Cited Passage"]
+        XCTAssertTrue(jumpLink.waitForExistence(timeout: 8), "Anchored citation link should render in standalone Markdown note")
+        jumpLink.tap()
+
+        let banner = app.otherElements["leafspan.pdf.jumpBanner"].exists
+            ? app.otherElements["leafspan.pdf.jumpBanner"]
+            : app.staticTexts.matching(
+                NSPredicate(format: "label CONTAINS[cd] %@ OR label CONTAINS[cd] %@", "cited passage", "引用选区")
+            ).firstMatch
+        XCTAssertTrue(banner.waitForExistence(timeout: 6), "Jump arrival banner should appear when jumping from standalone Markdown note")
+        XCTAssertTrue(app.staticTexts["2 / 2"].waitForExistence(timeout: 5), "PDF should navigate to page 2")
+
+        if let shotDir = ProcessInfo.processInfo.environment["LEAFSPAN_UI_SHOT_DIR"], !shotDir.isEmpty {
+            let dirURL = URL(fileURLWithPath: shotDir, isDirectory: true)
+            try FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
+            try XCUIScreen.main.screenshot().pngRepresentation
+                .write(to: dirURL.appendingPathComponent("ipad_standalone_note_pdf_jump_verified.png"), options: .atomic)
+        }
+
+        let backButton = app.buttons["leafspan.host.backToLibrary"]
+        XCTAssertTrue(backButton.waitForExistence(timeout: 5))
+        backButton.tap()
+        XCTAssertTrue(noteCard.waitForExistence(timeout: 8), "Back navigation should return cleanly to Library")
+    }
 }

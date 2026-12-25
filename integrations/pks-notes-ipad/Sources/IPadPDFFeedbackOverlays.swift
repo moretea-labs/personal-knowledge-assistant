@@ -261,12 +261,25 @@ struct IPadPDFJumpArrivalBanner: View {
 
 struct IPadPDFJumpFeedbackModifier: ViewModifier {
     let url: URL
-    let navigationToken: UInt64
-    let resolution: IPadPDFJumpResolution?
+    let loadedDocumentURL: URL?
+    let document: PDFDocument
+    let pendingNavigation: IPadPendingPDFNavigation?
+    @Binding var appliedNavigationToken: UInt64
+    @Binding var currentPage: Int
+    @Binding var focusedSelection: PDFSelection?
+    @Binding var resolution: IPadPDFJumpResolution?
+    @Binding var navigationToken: UInt64
+    let onConsumeNavigation: ((UInt64) -> Void)?
 
     @State private var bannerInfo: (message: String, symbolName: String, isWarning: Bool)?
     @State private var jumpPulseActive = false
     @State private var feedbackTask: Task<Void, Never>?
+    @State private var lastPresentedToken: UInt64 = 0
+
+    private var pendingNavigationTaskID: String {
+        let loadedPath = loadedDocumentURL?.standardizedFileURL.path ?? ""
+        return "\(loadedPath)#\(pendingNavigation?.token ?? 0)"
+    }
 
     func body(content: Content) -> some View {
         content
@@ -284,20 +297,53 @@ struct IPadPDFJumpFeedbackModifier: ViewModifier {
             }
             .animation(.easeOut(duration: 0.22), value: bannerInfo?.message)
             .animation(.easeOut(duration: 0.25), value: jumpPulseActive)
-            .onChange(of: navigationToken) { _, newToken in
-                guard newToken > 0, let resolution else { return }
-                presentFeedback(for: resolution)
+            .task(id: pendingNavigationTaskID) {
+                applyPendingNavigationIfNeeded()
+            }
+            .onAppear {
+                presentFeedbackIfNeeded()
+            }
+            .onChange(of: navigationToken) { _, _ in
+                presentFeedbackIfNeeded()
             }
             .onChange(of: url) { _, _ in
                 feedbackTask?.cancel()
                 feedbackTask = nil
                 bannerInfo = nil
                 jumpPulseActive = false
+                lastPresentedToken = 0
             }
             .onDisappear {
                 feedbackTask?.cancel()
                 feedbackTask = nil
             }
+    }
+
+    private func applyPendingNavigationIfNeeded() {
+        guard let pendingNavigation,
+              loadedDocumentURL?.standardizedFileURL.path == url.standardizedFileURL.path,
+              appliedNavigationToken != pendingNavigation.token else {
+            return
+        }
+        appliedNavigationToken = pendingNavigation.token
+        let resolved = IPadPDFAnchorHelper.resolveNavigationTarget(pendingNavigation.target, in: document)
+        if resolved.resolution != .invalidPage(requestedPage: pendingNavigation.target.page) {
+            currentPage = min(max(1, pendingNavigation.target.page), document.pageCount)
+        }
+        focusedSelection = resolved.selection
+        resolution = resolved.resolution
+        navigationToken &+= 1
+        onConsumeNavigation?(pendingNavigation.token)
+    }
+
+    private func presentFeedbackIfNeeded() {
+        guard navigationToken > 0,
+              navigationToken != lastPresentedToken,
+              let resolution else {
+            return
+        }
+        lastPresentedToken = navigationToken
+        presentFeedback(for: resolution)
     }
 
     private func presentFeedback(for resolution: IPadPDFJumpResolution) {

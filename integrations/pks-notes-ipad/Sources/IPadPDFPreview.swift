@@ -7,6 +7,8 @@ struct PDFFilePreview: View {
     let url: URL
     let workspaceRoot: URL?
     var initialPage: Int? = nil
+    var pendingNavigation: IPadPendingPDFNavigation? = nil
+    var onConsumeNavigation: ((UInt64) -> Void)? = nil
     var onPageChange: ((Int) -> Void)? = nil
     var onStudyModeChange: ((Bool) -> Void)? = nil
     var onCompactHUDVisibilityChange: ((Bool) -> Void)? = nil
@@ -52,6 +54,7 @@ struct PDFFilePreview: View {
     @State private var editingPDFNoteText = ""
     @State private var jumpNavigationToken: UInt64 = 0
     @State private var jumpResolution: IPadPDFJumpResolution?
+    @State private var appliedNavigationToken: UInt64 = 0
     @AppStorage("leafspan.ipad.pdfInkPencilOnly") private var pdfInkPencilOnly = true
     @AppStorage("leafspan.ipad.pdfLastMarkupColor") private var pdfLastMarkupColorKey = "yellow"
     @AppStorage("leafspan.ipad.pdfLastMarkupType") private var pdfLastMarkupTypeKey = "highlight"
@@ -60,13 +63,17 @@ struct PDFFilePreview: View {
         url: URL,
         workspaceRoot: URL?,
         initialPage: Int? = nil,
+        pendingNavigation: IPadPendingPDFNavigation? = nil,
+        onConsumeNavigation: ((UInt64) -> Void)? = nil,
         onPageChange: ((Int) -> Void)? = nil,
         onStudyModeChange: ((Bool) -> Void)? = nil,
         onCompactHUDVisibilityChange: ((Bool) -> Void)? = nil,
         isActive: Bool = true,
         onActivate: (() -> Void)? = nil
     ) {
-        self.url = url; self.workspaceRoot = workspaceRoot; self.initialPage = initialPage; self.onPageChange = onPageChange
+        self.url = url; self.workspaceRoot = workspaceRoot; self.initialPage = initialPage
+        self.pendingNavigation = pendingNavigation; self.onConsumeNavigation = onConsumeNavigation
+        self.onPageChange = onPageChange
         self.onStudyModeChange = onStudyModeChange; self.onCompactHUDVisibilityChange = onCompactHUDVisibilityChange; self.isActive = isActive
         self.onActivate = onActivate
         let cached = IPadPDFDocumentMemoryCache.shared.cachedDocument(for: url)
@@ -154,6 +161,10 @@ struct PDFFilePreview: View {
                 loadedDocumentURL = nil
                 resetAllModals()
                 currentPage = max(1, initialPage ?? 1)
+                focusedSelection = nil
+                jumpResolution = nil
+                jumpNavigationToken = 0
+                appliedNavigationToken = 0
             }
             loadFailed = false
             showsStudyNote = false
@@ -176,9 +187,11 @@ struct PDFFilePreview: View {
                 pdfOutlineItems = loadedResult.outlines
                 annotations.reset(highlights: loadedResult.highlights)
                 searchSession.reset()
-                focusedSelection = nil
-                if let initialPage {
-                    currentPage = min(max(1, initialPage), loaded.pageCount)
+                if jumpNavigationToken == 0 {
+                    focusedSelection = nil
+                    if let initialPage {
+                        currentPage = min(max(1, initialPage), loaded.pageCount)
+                    }
                 }
             } else {
                 document = nil
@@ -286,33 +299,23 @@ struct PDFFilePreview: View {
     }
 
     private func toggleInkMode() {
-        withAnimation(.spring(response: 0.24, dampingFraction: 0.85)) {
-            isPDFInkMode.toggle()
-            if isPDFInkMode {
-                isRegionExcerptMode = false
-                annotations.selectedAnnotation = nil
-            }
-        }
-        annotations.showStatus(
-            isPDFInkMode
-                ? String(localized: "PDF Ink Mode · Draw directly on page")
-                : String(localized: "PDF Ink Mode off")
-        )
+        setOverlayMode(ink: !isPDFInkMode, excerpt: false, toggledInk: true)
+    }
+    private func toggleRegionExcerptMode() {
+        setOverlayMode(ink: false, excerpt: !isRegionExcerptMode, toggledInk: false)
     }
 
-    private func toggleRegionExcerptMode() {
+    private func setOverlayMode(ink: Bool, excerpt: Bool, toggledInk: Bool) {
         withAnimation(.spring(response: 0.24, dampingFraction: 0.85)) {
-            isRegionExcerptMode.toggle()
-            if isRegionExcerptMode {
-                isPDFInkMode = false
-                annotations.selectedAnnotation = nil
-            }
+            isPDFInkMode = ink
+            isRegionExcerptMode = excerpt
+            if ink || excerpt { annotations.selectedAnnotation = nil }
         }
-        annotations.showStatus(
-            isRegionExcerptMode
-                ? String(localized: "Box Excerpt · Drag around a formula or problem")
-                : String(localized: "Box Excerpt off")
-        )
+        if toggledInk {
+            annotations.showStatus(ink ? String(localized: "PDF Ink Mode · Draw directly on page") : String(localized: "PDF Ink Mode off"))
+        } else {
+            annotations.showStatus(excerpt ? String(localized: "Box Excerpt · Drag around a formula or problem") : String(localized: "Box Excerpt off"))
+        }
     }
 
     @ViewBuilder
@@ -359,7 +362,20 @@ struct PDFFilePreview: View {
                     .colorInvert(if: effectivePDFDarkComfort)
                     .opacity(effectivePDFDarkComfort ? 0.90 : 1.0)
                     .background(appearance.theme.canvas)
-                    .modifier(IPadPDFJumpFeedbackModifier(url: url, navigationToken: jumpNavigationToken, resolution: jumpResolution))
+                    .modifier(
+                        IPadPDFJumpFeedbackModifier(
+                            url: url,
+                            loadedDocumentURL: loadedDocumentURL,
+                            document: document,
+                            pendingNavigation: pendingNavigation,
+                            appliedNavigationToken: $appliedNavigationToken,
+                            currentPage: $currentPage,
+                            focusedSelection: $focusedSelection,
+                            resolution: $jumpResolution,
+                            navigationToken: $jumpNavigationToken,
+                            onConsumeNavigation: onConsumeNavigation
+                        )
+                    )
                     .simultaneousGesture(
                         TapGesture().onEnded {
                             activatePDFPane()
@@ -552,22 +568,18 @@ struct PDFFilePreview: View {
 
     private func openStudyNoteLink(_ link: URL) -> Bool {
         guard let jump = IPadPDFAnchorHelper.resolveStudyNoteJump(
-            for: link,
-            pdfURL: url,
-            studyNoteURL: studyNoteURL,
-            workspaceRoot: workspaceRoot,
-            workspace: workspace,
-            document: document
+            for: link, pdfURL: url, studyNoteURL: studyNoteURL,
+            workspaceRoot: workspaceRoot, workspace: workspace, document: document
         ) else { return false }
         studyPane = .primary
         foundation.activatePrimary(workspace.document(at: url))
-        if jump.resolution != .invalidPage(requestedPage: jump.page) {
-            currentPage = jump.page
-        }
-        focusedSelection = jump.selection
-        jumpResolution = jump.resolution
-        jumpNavigationToken &+= 1
+        applyJump(page: jump.page, selection: jump.selection, resolution: jump.resolution)
         return true
+    }
+
+    private func applyJump(page: Int, selection: PDFSelection?, resolution: IPadPDFJumpResolution) {
+        if resolution != .invalidPage(requestedPage: page) { currentPage = page }
+        focusedSelection = selection; jumpResolution = resolution; jumpNavigationToken &+= 1
     }
 
     private var isMarkdownStudyNote: Bool {
@@ -753,8 +765,7 @@ struct PDFFilePreview: View {
             onCopyAll: copyAllHighlightsAsMarkdown,
             onSelectCitedRegion: { region in
                 guard let jump = IPadPDFAnchorHelper.jumpResolution(for: region, in: doc) else { return }
-                if jump.resolution != .invalidPage(requestedPage: jump.page) { currentPage = jump.page }
-                focusedSelection = jump.selection; jumpResolution = jump.resolution; jumpNavigationToken &+= 1
+                applyJump(page: jump.page, selection: jump.selection, resolution: jump.resolution)
             },
             onOpenCitingNote: { region in
                 if let studyNoteURL, IPadPDFDocumentHelpers.sameFile(studyNoteURL, region.sourceNote) {

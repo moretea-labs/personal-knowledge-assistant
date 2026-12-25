@@ -230,9 +230,7 @@ enum IPadMarkdownLinkResolver {
             return false
         }
         if match.kind == .pdf, let nav = LeafspanPDFNavigationTarget(url: link) {
-            foundation.updateSession(document: match) { session in
-                session.viewport.page = max(1, nav.page)
-            }
+            foundation.enqueuePDFNavigation(target: nav, for: match)
         } else if match.kind == .handwritten,
                   let page = leafnotePageNumber(from: link) {
             foundation.updateSession(document: match) { session in

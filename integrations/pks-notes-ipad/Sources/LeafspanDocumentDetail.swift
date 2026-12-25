@@ -10,6 +10,8 @@ struct LeafspanDocumentDetail: View {
     var initialPresentationMode: LeafspanDocumentPresentationMode? = nil
     var onPresentationModeChange: ((LeafspanDocumentPresentationMode) -> Void)? = nil
     var initialPDFPage: Int? = nil
+    var pendingPDFNavigation: IPadPendingPDFNavigation? = nil
+    var onConsumePDFNavigation: ((UInt64) -> Void)? = nil
     var onPDFPageChange: ((Int) -> Void)? = nil
     var onStudyModeChange: ((Bool) -> Void)? = nil
     var onCompactHUDVisibilityChange: ((Bool) -> Void)? = nil
@@ -33,6 +35,8 @@ struct LeafspanDocumentDetail: View {
                         url: document.url,
                         workspaceRoot: workspaceRoot,
                         initialPage: initialPDFPage,
+                        pendingNavigation: pendingPDFNavigation,
+                        onConsumeNavigation: onConsumePDFNavigation,
                         onPageChange: onPDFPageChange,
                         onStudyModeChange: onStudyModeChange,
                         onCompactHUDVisibilityChange: onCompactHUDVisibilityChange,

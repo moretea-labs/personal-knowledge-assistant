@@ -2,17 +2,25 @@ import Foundation
 import LeafspanShared
 import SwiftUI
 
+struct IPadPendingPDFNavigation: Equatable, Sendable {
+    let token: UInt64
+    let documentID: String
+    let target: LeafspanPDFNavigationTarget
+}
+
 @MainActor
 final class IPadWorkspaceFoundationState: ObservableObject {
     @Published private(set) var interaction = LeafspanWorkspaceInteractionState()
     @Published private(set) var sessions: [String: LeafspanDocumentSessionState] = [:]
     @Published private(set) var isCompanionBoundToPrimaryStudyNote = false
+    @Published private(set) var pendingPDFNavigationByDocumentID: [String: IPadPendingPDFNavigation] = [:]
 
     private var workspaceRoot: URL?
     private var workspaceNamespace: String?
     private var knownDocuments: [String: LeafspanDocument] = [:]
     private var pendingRestoration: PersistedWorkspaceContext?
     private var persistTask: Task<Void, Never>?
+    private var nextPDFNavigationToken: UInt64 = 0
 
     var isContentFocused: Bool {
         interaction.layout == .focus || interaction.navigation == .hidden
@@ -223,6 +231,27 @@ final class IPadWorkspaceFoundationState: ObservableObject {
             ?? LeafspanDocumentSessionState(documentID: document.id, kind: document.kind)
     }
 
+    func enqueuePDFNavigation(
+        target: LeafspanPDFNavigationTarget,
+        for document: LeafspanDocument
+    ) {
+        nextPDFNavigationToken &+= 1
+        pendingPDFNavigationByDocumentID[document.id] = IPadPendingPDFNavigation(
+            token: nextPDFNavigationToken,
+            documentID: document.id,
+            target: target
+        )
+    }
+
+    func pendingPDFNavigation(for document: LeafspanDocument) -> IPadPendingPDFNavigation? {
+        pendingPDFNavigationByDocumentID[document.id]
+    }
+
+    func consumePDFNavigation(token: UInt64, for document: LeafspanDocument) {
+        guard pendingPDFNavigationByDocumentID[document.id]?.token == token else { return }
+        pendingPDFNavigationByDocumentID.removeValue(forKey: document.id)
+    }
+
     func migrateDocumentLocation(from oldURL: URL, to newURL: URL?) {
         let oldPath = oldURL.standardizedFileURL.path
         let oldPrefix = oldPath.hasSuffix("/") ? oldPath : oldPath + "/"
@@ -256,6 +285,17 @@ final class IPadWorkspaceFoundationState: ObservableObject {
             }
         }
         sessions = nextSessions
+
+        var nextPendingPDF: [String: IPadPendingPDFNavigation] = [:]
+        for (key, value) in pendingPDFNavigationByDocumentID {
+            guard let nextID = mappedID(key) else { continue }
+            nextPendingPDF[nextID] = IPadPendingPDFNavigation(
+                token: value.token,
+                documentID: nextID,
+                target: value.target
+            )
+        }
+        pendingPDFNavigationByDocumentID = nextPendingPDF
 
         if let primaryID = interaction.primaryDocumentID {
             interaction.primaryDocumentID = mappedID(primaryID)
@@ -301,6 +341,7 @@ final class IPadWorkspaceFoundationState: ObservableObject {
         knownDocuments = [:]
         pendingRestoration = nil
         sessions = [:]
+        pendingPDFNavigationByDocumentID = [:]
         isCompanionBoundToPrimaryStudyNote = false
         interaction = LeafspanWorkspaceInteractionState()
     }
@@ -332,6 +373,17 @@ final class IPadWorkspaceFoundationState: ObservableObject {
             nextSessions[id] = liveSession
         }
         sessions = nextSessions
+
+        var nextPendingPDF: [String: IPadPendingPDFNavigation] = [:]
+        for (key, value) in pendingPDFNavigationByDocumentID {
+            guard let nextID = mappedID(key) else { continue }
+            nextPendingPDF[nextID] = IPadPendingPDFNavigation(
+                token: value.token,
+                documentID: nextID,
+                target: value.target
+            )
+        }
+        pendingPDFNavigationByDocumentID = nextPendingPDF
 
         if let livePrimaryID, let livePrimary = knownDocuments[livePrimaryID] {
             let liveCompanion = liveCompanionID
