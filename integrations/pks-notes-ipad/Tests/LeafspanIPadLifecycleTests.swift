@@ -2997,4 +2997,35 @@ final class LeafspanIPadLifecycleTests: XCTestCase {
         XCTAssertTrue(coordinator.hasCompletedFullScan)
         XCTAssertEqual(coordinator.selectedDocument?.id, loadedB.id)
     }
+
+    func testSettingsFeatureGuideFollowUpPlannerTransitionsAndConsumesOnce() {
+        var pending: IPadSettingsFeatureGuideFollowUp? = nil
+        XCTAssertNil(
+            IPadSettingsFeatureGuideFollowUpPlanner.consumeFollowUp(&pending, hasWorkspaceRoot: true)
+        )
+
+        pending = .createStarterGuide
+        XCTAssertEqual(
+            IPadSettingsFeatureGuideFollowUpPlanner.consumeFollowUp(&pending, hasWorkspaceRoot: true),
+            .createStarterGuideAndDismissSettings
+        )
+        XCTAssertNil(pending)
+        XCTAssertNil(
+            IPadSettingsFeatureGuideFollowUpPlanner.consumeFollowUp(&pending, hasWorkspaceRoot: true)
+        )
+
+        pending = .createStarterGuide
+        XCTAssertEqual(
+            IPadSettingsFeatureGuideFollowUpPlanner.consumeFollowUp(&pending, hasWorkspaceRoot: false),
+            .dismissSettingsAndOpenWorkspacePicker
+        )
+        XCTAssertNil(pending)
+
+        pending = .showProPaywall
+        XCTAssertEqual(
+            IPadSettingsFeatureGuideFollowUpPlanner.consumeFollowUp(&pending, hasWorkspaceRoot: false),
+            .presentProPaywall
+        )
+        XCTAssertNil(pending)
+    }
 }

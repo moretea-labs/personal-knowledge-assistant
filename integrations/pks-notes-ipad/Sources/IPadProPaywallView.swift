@@ -40,6 +40,7 @@ struct IPadProPaywallView: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button(String(localized: "Close")) { dismiss() }
+                        .accessibilityIdentifier("leafspan.featureGuide.close")
                 }
             }
             .task { await purchases.start() }
@@ -422,6 +423,7 @@ struct IPadFeatureGuideView: View {
                             .font(.subheadline.weight(.medium))
                     }
                     .buttonStyle(.bordered)
+                    .accessibilityIdentifier("leafspan.featureGuide.createStarterGuide")
 
                     Spacer()
 
@@ -437,6 +439,7 @@ struct IPadFeatureGuideView: View {
                     }
                     .buttonStyle(.borderedProminent)
                     .tint(appearance.theme.accent)
+                    .accessibilityIdentifier("leafspan.featureGuide.proCTA")
                 }
                 .padding(.horizontal, 20)
                 .padding(.vertical, 12)
@@ -450,6 +453,7 @@ struct IPadFeatureGuideView: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button(String(localized: "Close")) { dismiss() }
+                        .accessibilityIdentifier("leafspan.featureGuide.close")
                 }
             }
         }

@@ -2490,4 +2490,78 @@ final class LeafspanIPadUITests: XCTestCase {
         XCTAssertTrue(closePaywall.waitForExistence(timeout: 4))
         closePaywall.tap()
     }
+
+    @MainActor
+    func testSettingsFeatureGuideCreateStarterGuideDismissesSettingsAndOpensWelcomeNote() throws {
+        let app = XCUIApplication()
+        app.launchArguments += [
+            "-LEAFSPAN_UITEST_WORKSPACE", vaultURL.path,
+            "-AppleLanguages", "(en)",
+            "-AppleLocale", "en_US",
+            "-ApplePersistenceIgnoreState", "YES"
+        ]
+        app.launch()
+
+        let shotDir = ProcessInfo.processInfo.environment["LEAFSPAN_UI_SHOT_DIR"]
+        func saveShot(_ name: String) throws {
+            guard let shotDir, !shotDir.isEmpty else { return }
+            let dirURL = URL(fileURLWithPath: shotDir, isDirectory: true)
+            try FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
+            try XCUIScreen.main.screenshot().pngRepresentation
+                .write(to: dirURL.appendingPathComponent(name), options: .atomic)
+        }
+
+        let settingsBtn = app.buttons["Settings"]
+        if settingsBtn.waitForExistence(timeout: 4) {
+            settingsBtn.tap()
+        } else {
+            let moreBtn = app.buttons["More"]
+            XCTAssertTrue(moreBtn.waitForExistence(timeout: 5))
+            moreBtn.tap()
+            let menuSettings = app.buttons["Settings"]
+            XCTAssertTrue(menuSettings.waitForExistence(timeout: 5))
+            menuSettings.tap()
+        }
+
+        let doneSettings = app.buttons["leafspan.settings.done"]
+        XCTAssertTrue(doneSettings.waitForExistence(timeout: 5))
+
+        let featureGuideBtn = app.buttons["leafspan.settings.featureGuide"]
+        let settingsScrollContainer = app.collectionViews.firstMatch.exists
+            ? app.collectionViews.firstMatch
+            : app.tables.firstMatch
+        for _ in 0..<6 where !featureGuideBtn.exists {
+            if settingsScrollContainer.exists {
+                settingsScrollContainer.swipeUp()
+            } else {
+                app.swipeUp()
+            }
+        }
+        XCTAssertTrue(featureGuideBtn.waitForExistence(timeout: 6))
+        try saveShot("01_settings_before_feature_guide.png")
+        featureGuideBtn.tap()
+
+        let createStarterBtn = app.buttons["leafspan.featureGuide.createStarterGuide"]
+        XCTAssertTrue(createStarterBtn.waitForExistence(timeout: 6))
+        try saveShot("02_feature_guide_sheet.png")
+        createStarterBtn.tap()
+
+        let dismissedExpectation = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "exists == false"),
+            object: doneSettings
+        )
+        XCTAssertEqual(
+            XCTWaiter.wait(for: [dismissedExpectation], timeout: 6),
+            .completed,
+            "Creating Starter Guide from Settings -> Feature Guide must also dismiss the Settings sheet"
+        )
+
+        let welcomeTitle = app.staticTexts["01-Welcome & Core Workflows"]
+        let welcomeFallback = app.navigationBars.staticTexts["01-Welcome & Core Workflows"]
+        XCTAssertTrue(
+            welcomeTitle.waitForExistence(timeout: 6) || welcomeFallback.waitForExistence(timeout: 2),
+            "Workspace must open the newly created Starter Guide welcome note after Settings dismisses"
+        )
+        try saveShot("03_starter_guide_opened.png")
+    }
 }
