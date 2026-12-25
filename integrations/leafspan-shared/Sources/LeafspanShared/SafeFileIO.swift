@@ -197,6 +197,180 @@ public enum LeafspanSafeFileWriter: Sendable {
     }
 
     private static func isSymbolicLink(at url: URL, fileManager: FileManager) -> Bool {
+        LeafspanSafeFileCopier.isSymbolicLink(at: url, fileManager: fileManager)
+    }
+}
+
+public enum LeafspanSafeCopyError: Error, Equatable, LocalizedError, Sendable {
+    case symlinkNotAllowed(String)
+    case cloudPlaceholderNotDownloaded(String)
+    case destinationAlreadyExists(String)
+
+    public var errorDescription: String? {
+        switch self {
+        case .symlinkNotAllowed(let name):
+            return "Symbolic links cannot be copied into the workspace: \(name)"
+        case .cloudPlaceholderNotDownloaded:
+            return "This file is stored in iCloud and has not finished downloading."
+        case .destinationAlreadyExists(let name):
+            return "A file named '\(name)' already exists at the destination."
+        }
+    }
+}
+
+/// Copies regular files and package bundles (e.g. `.leafnote`) into a workspace
+/// while rejecting symbolic links, guarding against evicted iCloud placeholders,
+/// and using `NSFileCoordinator` when either side resides on a cloud volume.
+public enum LeafspanSafeFileCopier: Sendable {
+    public static func importDestinationURL(
+        for sourceURL: URL,
+        in directory: URL,
+        fallbackTitle: String = "Untitled Note",
+        fileManager: FileManager = .default
+    ) -> URL {
+        let rawExt = sourceURL.pathExtension.trimmingCharacters(in: .whitespacesAndNewlines)
+        let safeExt = rawExt.isEmpty
+            ? nil
+            : LeafspanWorkspacePathUtilities.sanitizedPathComponent(rawExt, fallback: "")
+        let rawStem = sourceURL.deletingPathExtension().lastPathComponent
+        let safeBase = LeafspanWorkspacePathUtilities.sanitizedPathComponent(
+            rawStem,
+            fallback: fallbackTitle
+        )
+        return LeafspanWorkspacePathUtilities.uniqueDestinationURL(
+            directory: directory,
+            baseName: safeBase,
+            pathExtension: (safeExt?.isEmpty == false) ? safeExt : nil,
+            fileManager: fileManager
+        )
+    }
+
+    public static func copyItemSafely(
+        from sourceURL: URL,
+        to destinationURL: URL,
+        workspaceRoot: URL?,
+        fileManager: FileManager = .default
+    ) throws {
+        let source = sourceURL.standardizedFileURL
+        let destination = destinationURL.standardizedFileURL
+
+        if isSymbolicLink(at: source, fileManager: fileManager) {
+            throw LeafspanSafeCopyError.symlinkNotAllowed(source.lastPathComponent)
+        }
+
+        let destinationParent = destination.deletingLastPathComponent()
+        if let workspaceRoot {
+            _ = try LeafspanPathSecurity.validateContainedURL(
+                destinationParent,
+                in: workspaceRoot,
+                allowSymlinks: false,
+                fileManager: fileManager
+            ).get()
+        } else if isSymbolicLink(at: destinationParent, fileManager: fileManager) {
+            throw LeafspanSafeCopyError.symlinkNotAllowed(destinationParent.lastPathComponent)
+        }
+
+        guard !destinationOccupied(at: destination, fileManager: fileManager) else {
+            throw LeafspanSafeCopyError.destinationAlreadyExists(destination.lastPathComponent)
+        }
+
+        try validateSourceTree(at: source, fileManager: fileManager)
+
+        if !fileManager.fileExists(atPath: destinationParent.path) {
+            try fileManager.createDirectory(at: destinationParent, withIntermediateDirectories: true)
+        }
+
+        let needsCoordination = LeafspanCloudFileInspector.isCloudBackedURL(source, fileManager: fileManager)
+            || LeafspanCloudFileInspector.isCloudBackedURL(destination, fileManager: fileManager)
+        guard needsCoordination else {
+            try fileManager.copyItem(at: source, to: destination)
+            return
+        }
+
+        var coordinationError: NSError?
+        var copyError: Error?
+        let coordinator = NSFileCoordinator(filePresenter: nil)
+        coordinator.coordinate(
+            readingItemAt: source,
+            options: [],
+            writingItemAt: destination,
+            options: .forReplacing,
+            error: &coordinationError
+        ) { coordinatedSource, coordinatedDestination in
+            do {
+                try validateSourceTree(at: coordinatedSource, fileManager: fileManager)
+                try fileManager.copyItem(at: coordinatedSource, to: coordinatedDestination)
+            } catch {
+                copyError = error
+            }
+        }
+        if let copyError {
+            throw copyError
+        }
+        if let coordinationError {
+            throw coordinationError
+        }
+    }
+
+    private static func validateSourceTree(at source: URL, fileManager: FileManager) throws {
+        if isSymbolicLink(at: source, fileManager: fileManager) {
+            throw LeafspanSafeCopyError.symlinkNotAllowed(source.lastPathComponent)
+        }
+
+        let placeholder = LeafspanCloudFileInspector.hiddenICloudPlaceholderURL(for: source)
+        let sourceExists = fileManager.fileExists(atPath: source.path)
+        if !sourceExists && (fileManager.fileExists(atPath: placeholder.path) || LeafspanCloudFileInspector.isDataless(source)) {
+            try? fileManager.startDownloadingUbiquitousItem(at: source)
+            throw LeafspanSafeCopyError.cloudPlaceholderNotDownloaded(source.lastPathComponent)
+        }
+
+        guard sourceExists else {
+            throw CocoaError(.fileReadNoSuchFile, userInfo: [NSFilePathErrorKey: source.path])
+        }
+
+        if LeafspanCloudFileInspector.isDataless(source) {
+            try? fileManager.startDownloadingUbiquitousItem(at: source)
+            throw LeafspanSafeCopyError.cloudPlaceholderNotDownloaded(source.lastPathComponent)
+        }
+
+        var isDirectory: ObjCBool = false
+        guard fileManager.fileExists(atPath: source.path, isDirectory: &isDirectory), isDirectory.boolValue else {
+            return
+        }
+
+        // Inspect bundle contents without skipping hidden files so `.icloud` stubs or
+        // nested symlinks inside `.leafnote`/`.mindnode` packages are caught before copying.
+        guard let enumerator = fileManager.enumerator(
+            at: source,
+            includingPropertiesForKeys: [.isSymbolicLinkKey],
+            options: []
+        ) else {
+            return
+        }
+        for case let entryURL as URL in enumerator {
+            if isSymbolicLink(at: entryURL, fileManager: fileManager) {
+                throw LeafspanSafeCopyError.symlinkNotAllowed(entryURL.lastPathComponent)
+            }
+            if LeafspanCloudFileInspector.isDataless(entryURL) {
+                try? fileManager.startDownloadingUbiquitousItem(at: entryURL)
+                throw LeafspanSafeCopyError.cloudPlaceholderNotDownloaded(source.lastPathComponent)
+            }
+        }
+    }
+
+    private static func destinationOccupied(at url: URL, fileManager: FileManager) -> Bool {
+        if fileManager.fileExists(atPath: url.path) {
+            return true
+        }
+        if (try? fileManager.attributesOfItem(atPath: url.path)) != nil {
+            return true
+        }
+        let placeholder = LeafspanCloudFileInspector.hiddenICloudPlaceholderURL(for: url)
+        return fileManager.fileExists(atPath: placeholder.path)
+            || (try? fileManager.attributesOfItem(atPath: placeholder.path)) != nil
+    }
+
+    static func isSymbolicLink(at url: URL, fileManager: FileManager) -> Bool {
         if let values = try? url.resourceValues(forKeys: [.isSymbolicLinkKey]),
            values.isSymbolicLink == true {
             return true

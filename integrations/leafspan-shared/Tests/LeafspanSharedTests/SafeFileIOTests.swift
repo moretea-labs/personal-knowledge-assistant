@@ -659,4 +659,83 @@ final class SafeFileIOTests: XCTestCase {
         XCTAssertNotEqual(first.lastPathComponent, second.lastPathComponent)
     }
 
+    func testCopyItemSafelyRejectsSymlinksEvictedPlaceholdersAndEscapingDestinations() throws {
+        let workspace = tempRoot.appendingPathComponent("Workspace", isDirectory: true)
+        let external = tempRoot.appendingPathComponent("External", isDirectory: true)
+        try fm.createDirectory(at: workspace, withIntermediateDirectories: true)
+        try fm.createDirectory(at: external, withIntermediateDirectories: true)
+
+        let secret = external.appendingPathComponent("secret.md")
+        try Data("secret".utf8).write(to: secret)
+
+        // 1. Symlink source file is rejected.
+        let symlinkSource = external.appendingPathComponent("linked.md")
+        try fm.createSymbolicLink(at: symlinkSource, withDestinationURL: secret)
+        let dest1 = workspace.appendingPathComponent("linked.md")
+        XCTAssertThrowsError(
+            try LeafspanSafeFileCopier.copyItemSafely(from: symlinkSource, to: dest1, workspaceRoot: workspace, fileManager: fm)
+        ) { error in
+            XCTAssertEqual(error as? LeafspanSafeCopyError, .symlinkNotAllowed("linked.md"))
+        }
+        XCTAssertFalse(fm.fileExists(atPath: dest1.path))
+
+        // 2. Package containing a nested symlink is rejected without partial copy.
+        let pkgWithSymlink = external.appendingPathComponent("Sketch.leafnote", isDirectory: true)
+        try fm.createDirectory(at: pkgWithSymlink, withIntermediateDirectories: true)
+        try Data("{}".utf8).write(to: pkgWithSymlink.appendingPathComponent("manifest.json"))
+        try fm.createSymbolicLink(at: pkgWithSymlink.appendingPathComponent("escape.txt"), withDestinationURL: secret)
+        let destPkg = workspace.appendingPathComponent("Sketch.leafnote", isDirectory: true)
+        XCTAssertThrowsError(
+            try LeafspanSafeFileCopier.copyItemSafely(from: pkgWithSymlink, to: destPkg, workspaceRoot: workspace, fileManager: fm)
+        ) { error in
+            XCTAssertEqual(error as? LeafspanSafeCopyError, .symlinkNotAllowed("escape.txt"))
+        }
+        XCTAssertFalse(fm.fileExists(atPath: destPkg.path))
+
+        // 3. Evicted hidden `.icloud` placeholder source is rejected.
+        let evictedSource = external.appendingPathComponent("CloudNote.md")
+        let placeholder = LeafspanCloudFileInspector.hiddenICloudPlaceholderURL(for: evictedSource)
+        try Data("stub".utf8).write(to: placeholder)
+        let destCloud = workspace.appendingPathComponent("CloudNote.md")
+        XCTAssertThrowsError(
+            try LeafspanSafeFileCopier.copyItemSafely(from: evictedSource, to: destCloud, workspaceRoot: workspace, fileManager: fm)
+        ) { error in
+            XCTAssertEqual(error as? LeafspanSafeCopyError, .cloudPlaceholderNotDownloaded("CloudNote.md"))
+        }
+        XCTAssertFalse(fm.fileExists(atPath: destCloud.path))
+
+        // 4. Destination escaping workspace root or traversing a symlinked folder is rejected.
+        let validSource = external.appendingPathComponent("Good.md")
+        try Data("# Good\n".utf8).write(to: validSource)
+        let escapingDest = external.appendingPathComponent("Outside.md")
+        XCTAssertThrowsError(
+            try LeafspanSafeFileCopier.copyItemSafely(from: validSource, to: escapingDest, workspaceRoot: workspace, fileManager: fm)
+        ) { error in
+            guard case .escapesWorkspaceRoot = error as? LeafspanPathSecurityError else {
+                return XCTFail("Expected escapesWorkspaceRoot, got \(error)")
+            }
+        }
+        let realSubdir = workspace.appendingPathComponent("RealSubdir", isDirectory: true)
+        try fm.createDirectory(at: realSubdir, withIntermediateDirectories: true)
+        let symlinkSubdir = workspace.appendingPathComponent("LinkedDir", isDirectory: true)
+        try fm.createSymbolicLink(at: symlinkSubdir, withDestinationURL: realSubdir)
+        XCTAssertThrowsError(
+            try LeafspanSafeFileCopier.copyItemSafely(
+                from: validSource,
+                to: symlinkSubdir.appendingPathComponent("Good.md"),
+                workspaceRoot: workspace,
+                fileManager: fm
+            )
+        ) { error in
+            guard case .symlinkDetected = error as? LeafspanPathSecurityError else {
+                return XCTFail("Expected symlinkDetected, got \(error)")
+            }
+        }
+
+        // 5. Valid file copies cleanly inside workspace.
+        let validDest = workspace.appendingPathComponent("Good.md")
+        try LeafspanSafeFileCopier.copyItemSafely(from: validSource, to: validDest, workspaceRoot: workspace, fileManager: fm)
+        XCTAssertEqual(try String(contentsOf: validDest, encoding: .utf8), "# Good\n")
+    }
+
 }

@@ -849,9 +849,11 @@ final class IPadWorkspaceCoordinator: ObservableObject {
         )
         do {
             IPadWorkspaceSaveLifecycle.clearDeletionFences(at: destination)
-            try FileManager.default.copyItem(at: document.url, to: destination)
+            try LeafspanSafeFileCopier.copyItemSafely(from: document.url, to: destination, workspaceRoot: root)
             let duplicated = LeafspanDocument(url: destination, kind: document.kind, modifiedAt: Date())
             applyLocalInsert(duplicated)
+        } catch LeafspanSafeCopyError.cloudPlaceholderNotDownloaded {
+            errorMessage = String(localized: "This file is stored in iCloud and has not finished downloading.")
         } catch {
             errorMessage = error.localizedDescription
         }
@@ -1134,23 +1136,21 @@ final class IPadWorkspaceCoordinator: ObservableObject {
             return nil
         }
 
-        let base = sourceURL.deletingPathExtension().lastPathComponent
-        let ext = sourceURL.pathExtension
-        var destination = dir.appendingPathComponent(sourceURL.lastPathComponent)
-        var suffix = 2
-        while FileManager.default.fileExists(atPath: destination.path) {
-            let name = ext.isEmpty ? "\(base) \(suffix)" : "\(base) \(suffix).\(ext)"
-            destination = dir.appendingPathComponent(name)
-            suffix += 1
-        }
-
+        let destination = LeafspanSafeFileCopier.importDestinationURL(
+            for: sourceURL,
+            in: dir,
+            fallbackTitle: String(localized: "Untitled Note")
+        )
         do {
             IPadWorkspaceSaveLifecycle.clearDeletionFences(at: destination)
-            try FileManager.default.copyItem(at: sourceURL, to: destination)
+            try LeafspanSafeFileCopier.copyItemSafely(from: sourceURL, to: destination, workspaceRoot: root)
             let imported = LeafspanDocument(url: destination, kind: kind, modifiedAt: Date())
             applyLocalInsert(imported)
             selectedDocument = imported
             return imported
+        } catch LeafspanSafeCopyError.cloudPlaceholderNotDownloaded {
+            errorMessage = String(localized: "This file is stored in iCloud and has not finished downloading.")
+            return nil
         } catch {
             errorMessage = error.localizedDescription
             return nil

@@ -157,7 +157,14 @@ public enum LeafspanWorkspacePathUtilities: Sendable {
             return true
         }
         // Treat dangling symlinks as occupied so callers never collide with or traverse them.
-        return (try? fileManager.attributesOfItem(atPath: path)) != nil
+        if (try? fileManager.attributesOfItem(atPath: path)) != nil {
+            return true
+        }
+        // Treat evicted iCloud placeholders (`.Name.ext.icloud`) as occupied so new,
+        // duplicated, or imported items never collide with unmaterialized cloud files.
+        let placeholder = LeafspanCloudFileInspector.hiddenICloudPlaceholderURL(for: URL(fileURLWithPath: path))
+        return fileManager.fileExists(atPath: placeholder.path)
+            || (try? fileManager.attributesOfItem(atPath: placeholder.path)) != nil
     }
 
     /// Generate a collision-free destination URL in `directory`.
@@ -191,7 +198,10 @@ public enum LeafspanWorkspacePathUtilities: Sendable {
     ) -> URL {
         let dir = sourceURL.deletingLastPathComponent()
         let ext = sourceURL.pathExtension
-        let stem = sourceURL.deletingPathExtension().lastPathComponent
+        let stem = sanitizedPathComponent(
+            sourceURL.deletingPathExtension().lastPathComponent,
+            fallback: "Untitled"
+        )
         func makeURL(_ name: String) -> URL {
             ext.isEmpty
                 ? dir.appendingPathComponent(name)

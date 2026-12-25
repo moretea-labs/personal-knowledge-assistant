@@ -136,4 +136,41 @@ final class WorkspacePathUtilitiesBoundaryTests: XCTestCase {
             siblingNote.standardizedFileURL.path
         )
     }
+
+    func testUniqueDestinationAndDuplicateSkipHiddenICloudPlaceholders() throws {
+        let fm = FileManager.default
+        let dir = try makeTempDir("icloud-slot")
+        defer { try? fm.removeItem(at: dir) }
+
+        let evictedNotePlaceholder = dir.appendingPathComponent(".Draft.md.icloud")
+        try Data("stub".utf8).write(to: evictedNotePlaceholder)
+        let noteCandidate = LeafspanWorkspacePathUtilities.uniqueDestinationURL(
+            directory: dir,
+            baseName: "Draft",
+            pathExtension: "md",
+            fileManager: fm
+        )
+        XCTAssertEqual(noteCandidate.lastPathComponent, "Draft 2.md")
+
+        let evictedFolderPlaceholder = dir.appendingPathComponent(".Projects.icloud")
+        try Data("stub".utf8).write(to: evictedFolderPlaceholder)
+        let folderCandidate = LeafspanWorkspacePathUtilities.uniqueDestinationURL(
+            directory: dir,
+            baseName: "Projects",
+            pathExtension: nil,
+            fileManager: fm
+        )
+        XCTAssertEqual(folderCandidate.lastPathComponent, "Projects 2")
+
+        let source = dir.appendingPathComponent("Spec.md")
+        try Data("spec".utf8).write(to: source)
+        let evictedDupPlaceholder = dir.appendingPathComponent(".Spec Copy.md.icloud")
+        try Data("stub".utf8).write(to: evictedDupPlaceholder)
+        let dupCandidate = LeafspanWorkspacePathUtilities.uniqueDuplicateURL(
+            for: source,
+            copySuffix: "Copy",
+            fileManager: fm
+        )
+        XCTAssertEqual(dupCandidate.lastPathComponent, "Spec Copy 2.md")
+    }
 }

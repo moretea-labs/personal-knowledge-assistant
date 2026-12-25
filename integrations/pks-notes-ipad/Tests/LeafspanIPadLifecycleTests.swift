@@ -2842,4 +2842,66 @@ final class LeafspanIPadLifecycleTests: XCTestCase {
         )
         XCTAssertEqual(fallbackToInstant.map(\.uri), [freshInstantHit.uri])
     }
+
+    @MainActor
+    func testImportAndDuplicateRejectSymlinksAndEvictedPlaceholdersAndAvoidCollisions() async throws {
+        let fm = FileManager.default
+        let externalDir = fm.temporaryDirectory
+            .appendingPathComponent("leafspan-ipad-import-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: externalDir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: externalDir) }
+
+        let coordinator = IPadWorkspaceCoordinator()
+        coordinator.openWorkspaceForUITest(tempWorkspace)
+        await waitUntilScanned(coordinator)
+
+        // 1. Import sanitizes filename and skips hidden evicted `.icloud` placeholder slots.
+        let evictedSlot = tempWorkspace.appendingPathComponent(".Report-2026.md.icloud")
+        try Data("stub".utf8).write(to: evictedSlot)
+        let sourceWithColon = externalDir.appendingPathComponent("Report:2026.md")
+        try "# Imported\n".write(to: sourceWithColon, atomically: true, encoding: .utf8)
+
+        let imported = coordinator.importDocument(from: sourceWithColon, inDirectory: tempWorkspace)
+        XCTAssertEqual(imported?.url.lastPathComponent, "Report-2026 2.md")
+        XCTAssertEqual(coordinator.selectedDocument?.id, imported?.id)
+        XCTAssertNil(coordinator.errorMessage)
+
+        // 2. Import rejects symlinked source file without creating a symlink inside workspace.
+        let secretOutside = externalDir.appendingPathComponent("secret.md")
+        try "secret".write(to: secretOutside, atomically: true, encoding: .utf8)
+        let symlinkSource = externalDir.appendingPathComponent("LinkedNote.md")
+        try fm.createSymbolicLink(at: symlinkSource, withDestinationURL: secretOutside)
+
+        let rejectedSymlink = coordinator.importDocument(from: symlinkSource, inDirectory: tempWorkspace)
+        XCTAssertNil(rejectedSymlink)
+        XCTAssertNotNil(coordinator.errorMessage)
+        XCTAssertFalse(fm.fileExists(atPath: tempWorkspace.appendingPathComponent("LinkedNote.md").path))
+
+        // 3. Import rejects evicted `.icloud` placeholder source with localized iCloud message.
+        coordinator.errorMessage = nil
+        let evictedExternal = externalDir.appendingPathComponent("Remote.md")
+        try Data("stub".utf8).write(to: LeafspanCloudFileInspector.hiddenICloudPlaceholderURL(for: evictedExternal))
+        let rejectedCloud = coordinator.importDocument(from: evictedExternal, inDirectory: tempWorkspace)
+        XCTAssertNil(rejectedCloud)
+        XCTAssertEqual(
+            coordinator.errorMessage,
+            String(localized: "This file is stored in iCloud and has not finished downloading.")
+        )
+
+        // 4. Duplicate avoids evicted `.icloud` copy slot and rejects symlinked document.
+        coordinator.errorMessage = nil
+        let baseNote = try XCTUnwrap(imported)
+        let evictedDupSlot = tempWorkspace.appendingPathComponent(".Report-2026 2 Copy.md.icloud")
+        try Data("stub".utf8).write(to: evictedDupSlot)
+        coordinator.duplicateDocument(baseNote)
+        XCTAssertNil(coordinator.errorMessage)
+        let expectedDupURL = tempWorkspace.appendingPathComponent("Report-2026 2 Copy 2.md")
+        XCTAssertTrue(fm.fileExists(atPath: expectedDupURL.path))
+
+        let workspaceSymlink = tempWorkspace.appendingPathComponent("Sneaky.md")
+        try fm.createSymbolicLink(at: workspaceSymlink, withDestinationURL: secretOutside)
+        coordinator.duplicateDocument(LeafspanDocument(url: workspaceSymlink, kind: .markdown))
+        XCTAssertNotNil(coordinator.errorMessage)
+        XCTAssertFalse(fm.fileExists(atPath: tempWorkspace.appendingPathComponent("Sneaky Copy.md").path))
+    }
 }

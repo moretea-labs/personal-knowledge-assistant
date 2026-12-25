@@ -390,10 +390,12 @@ struct LeafspanIPadRootView: View {
                     allowedContentTypes: [.item],
                     allowsMultipleSelection: false
                 ) { result in
+                    let targetDirectory = newFolderParentURL
+                    newFolderParentURL = nil
                     switch result {
                     case .success(let urls):
                         if let url = urls.first {
-                            workspace.importDocument(from: url, inDirectory: newFolderParentURL)
+                            workspace.importDocument(from: url, inDirectory: targetDirectory)
                         }
                     case .failure(let error):
                         workspace.errorMessage = error.localizedDescription
