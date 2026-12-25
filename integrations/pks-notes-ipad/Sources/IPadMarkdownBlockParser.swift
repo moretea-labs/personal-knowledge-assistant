@@ -58,6 +58,7 @@ struct IPadMarkdownBlock: Identifiable {
         case codeBlock(language: String, code: String)
         case listItem(marker: String, text: String, indentLevel: Int, taskChecked: Bool?, taskIndex: Int?)
         case table(headers: [String], rows: [[String]])
+        case image(alt: String, path: String)
         case leafnoteEmbed(target: String, caption: String?, pageAnchor: String?)
         case thematicBreak
     }
@@ -144,6 +145,10 @@ enum IPadMarkdownBlockParser {
         if let embed = parseLeafnoteEmbed(trimmed) {
             index += 1
             return IPadMarkdownBlock(id: "\(baseID)-leafnote-\(blockIndex)", kind: embed)
+        }
+        if let imageBlock = parseImageBlock(trimmed) {
+            index += 1
+            return IPadMarkdownBlock(id: "\(baseID)-img-\(blockIndex)", kind: imageBlock)
         }
         if trimmed == "---" || trimmed == "***" || trimmed == "___" {
             index += 1
@@ -310,6 +315,7 @@ enum IPadMarkdownBlockParser {
         }
         return LeafspanMarkdownParser.heading(in: line) != nil
             || parseLeafnoteEmbed(trimmed) != nil
+            || parseImageBlock(trimmed) != nil
             || isListLine(line)
     }
 
@@ -347,6 +353,100 @@ enum IPadMarkdownBlockParser {
             }
         }
         return nil
+    }
+
+    private static func parseImageBlock(_ trimmed: String) -> IPadMarkdownBlock.Kind? {
+        if trimmed.hasPrefix("![[") && trimmed.hasSuffix("]]") {
+            let inner = String(trimmed.dropFirst(3).dropLast(2)).trimmingCharacters(in: .whitespaces)
+            let pipeParts = inner.split(separator: "|", maxSplits: 1).map(String.init)
+            let pathPart = pipeParts[0].split(separator: "#", maxSplits: 1).first.map(String.init) ?? pipeParts[0]
+            let target = pathPart.trimmingCharacters(in: .whitespaces)
+            let ext = (target as NSString).pathExtension.lowercased()
+            guard !target.isEmpty,
+                  ext != "leafnote",
+                  IPadLocalImageResolver.supportedExtensions.contains(ext) else {
+                return nil
+            }
+            let caption = pipeParts.count > 1 ? pipeParts[1].trimmingCharacters(in: .whitespaces) : ""
+            return .image(alt: caption, path: target)
+        }
+
+        guard trimmed.hasPrefix("![") else { return nil }
+        var idx = trimmed.index(trimmed.startIndex, offsetBy: 2)
+        var alt = ""
+        var foundClosingBracket = false
+        while idx < trimmed.endIndex {
+            let ch = trimmed[idx]
+            if ch == "\\" {
+                let next = trimmed.index(after: idx)
+                if next < trimmed.endIndex {
+                    alt.append(trimmed[next])
+                    idx = trimmed.index(after: next)
+                    continue
+                }
+            }
+            if ch == "]" {
+                foundClosingBracket = true
+                idx = trimmed.index(after: idx)
+                break
+            }
+            if ch == "[" {
+                return nil
+            }
+            alt.append(ch)
+            idx = trimmed.index(after: idx)
+        }
+        guard foundClosingBracket, idx < trimmed.endIndex, trimmed[idx] == "(" else {
+            return nil
+        }
+
+        idx = trimmed.index(after: idx)
+        var depth = 1
+        var rawInside = ""
+        while idx < trimmed.endIndex {
+            let ch = trimmed[idx]
+            if ch == "\\" {
+                let next = trimmed.index(after: idx)
+                if next < trimmed.endIndex {
+                    rawInside.append(trimmed[next])
+                    idx = trimmed.index(after: next)
+                    continue
+                }
+            }
+            if ch == "(" {
+                depth += 1
+            } else if ch == ")" {
+                depth -= 1
+                if depth == 0 {
+                    idx = trimmed.index(after: idx)
+                    break
+                }
+            }
+            rawInside.append(ch)
+            idx = trimmed.index(after: idx)
+        }
+        guard depth == 0,
+              trimmed[idx...].trimmingCharacters(in: .whitespaces).isEmpty else {
+            return nil
+        }
+
+        let cleaned = stripImageDestinationTitle(rawInside)
+        guard !cleaned.isEmpty,
+              (cleaned as NSString).pathExtension.lowercased() != "leafnote" else {
+            return nil
+        }
+        return .image(alt: alt.trimmingCharacters(in: .whitespaces), path: cleaned)
+    }
+
+    private static func stripImageDestinationTitle(_ rawInside: String) -> String {
+        var dest = rawInside.trimmingCharacters(in: .whitespaces)
+        if let titleRange = dest.range(of: #"(\s+(?:"[^"]*"|'[^']*'))$"#, options: .regularExpression) {
+            dest = String(dest[..<titleRange.lowerBound]).trimmingCharacters(in: .whitespaces)
+        }
+        if dest.hasPrefix("<"), dest.hasSuffix(">"), dest.count >= 2 {
+            dest = String(dest.dropFirst().dropLast()).trimmingCharacters(in: .whitespaces)
+        }
+        return dest
     }
 
     private static func isTableSeparator(_ line: String) -> Bool {

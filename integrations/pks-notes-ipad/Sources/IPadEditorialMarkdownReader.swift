@@ -361,6 +361,14 @@ struct IPadEditorialMarkdownReader: View {
         case .table(let headers, let rows):
             IPadMarkdownTableCard(headers: headers, rows: rows)
 
+        case .image(let alt, let path):
+            IPadEditorialImageCard(
+                alt: alt,
+                path: path,
+                sourceURL: sourceURL,
+                workspaceRoot: workspace.root
+            )
+
         case .leafnoteEmbed(let target, let caption, let pageAnchor):
             let pageIndex = IPadMarkdownLinkResolver.leafnotePageIndex(fromAnchor: pageAnchor)
             IPadInlineLeafnoteCard(

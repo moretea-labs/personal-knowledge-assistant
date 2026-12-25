@@ -680,31 +680,6 @@ private struct IPadLiveWebRichBlockCard: View {
     }
 }
 
-private enum IPadLiveImageThumbnailCache {
-    static let cache: NSCache<NSString, UIImage> = {
-        let c = NSCache<NSString, UIImage>()
-        c.countLimit = 32
-        c.totalCostLimit = 32 * 1024 * 1024
-        NotificationCenter.default.addObserver(
-            forName: UIApplication.didReceiveMemoryWarningNotification,
-            object: nil,
-            queue: nil
-        ) { [weak c] _ in
-            c?.removeAllObjects()
-        }
-        return c
-    }()
-
-    static func image(for key: String) -> UIImage? {
-        cache.object(forKey: key as NSString)
-    }
-
-    static func store(_ image: UIImage, for key: String) {
-        let cost = max(1, Int(image.size.width * image.scale * image.size.height * image.scale * 4))
-        cache.setObject(image, forKey: key as NSString, cost: cost)
-    }
-}
-
 private struct IPadLiveImageThumbnailView: View {
     let alt: String
     let path: String
@@ -751,45 +726,21 @@ private struct IPadLiveImageThumbnailView: View {
         .task(id: loadKey) {
             localImage = nil
             remoteURL = nil
-            if let url = URL(string: path), let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" {
-                remoteURL = url
+            if let remote = IPadLocalImageResolver.remoteURL(from: path) {
+                remoteURL = remote
                 return
             }
             isLoading = true
             let targetPath = path
-            let noteDir = currentNoteURL?.deletingLastPathComponent()
+            let note = currentNoteURL
             let root = workspaceRoot
             let decodedImage: UIImage? = await Task.detached(priority: .utility) {
-                var candidateURL: URL?
-                if let url = URL(string: targetPath), url.isFileURL {
-                    candidateURL = url
-                } else {
-                    let decoded = targetPath.removingPercentEncoding ?? targetPath
-                    if let noteDir {
-                        let c = noteDir.appendingPathComponent(decoded).standardizedFileURL
-                        if FileManager.default.fileExists(atPath: c.path) { candidateURL = c }
-                    }
-                    if candidateURL == nil, let root {
-                        let c = root.appendingPathComponent(decoded).standardizedFileURL
-                        if FileManager.default.fileExists(atPath: c.path) { candidateURL = c }
-                    }
-                }
-                guard let fileURL = candidateURL else { return nil }
-                let attrs = try? fileURL.resourceValues(forKeys: [.ubiquitousItemDownloadingStatusKey, .contentModificationDateKey, .fileSizeKey])
-                if attrs?.ubiquitousItemDownloadingStatus == .notDownloaded {
-                    return nil
-                }
-                let mtimeMs = Int64(((attrs?.contentModificationDate?.timeIntervalSince1970 ?? 0) * 1000).rounded())
-                let size = attrs?.fileSize ?? 0
-                let thumbKey = "\(fileURL.path)#\(mtimeMs)#\(size)"
-                if let cached = IPadLiveImageThumbnailCache.image(for: thumbKey) {
-                    return cached
-                }
-                guard let downsampled = IPadCoordinatedFileReader.loadDownsampledImage(from: fileURL, maxPixelSize: 1600) else {
-                    return nil
-                }
-                IPadLiveImageThumbnailCache.store(downsampled, for: thumbKey)
-                return downsampled
+                IPadLocalImageResolver.loadDownsampledImage(
+                    path: targetPath,
+                    noteURL: note,
+                    workspaceRoot: root,
+                    maxPixelSize: 1_600
+                )
             }.value
             guard !Task.isCancelled else { return }
             localImage = decodedImage
