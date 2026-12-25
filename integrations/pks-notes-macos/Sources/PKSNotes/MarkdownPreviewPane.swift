@@ -912,23 +912,22 @@ struct MarkdownPreviewPane: View {
         let raw = url.relativeString.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !raw.isEmpty else { return nil }
 
-        if let scheme = url.scheme?.lowercased(), ["http", "https"].contains(scheme) {
+        switch LeafspanLinkKind.classify(url: url, rawString: raw) {
+        case .externalWeb:
             return .web
-        }
-        guard url.scheme == nil || url.isFileURL else { return nil }
-
-        if raw.hasPrefix("#") {
+        case .sameDocumentAnchor:
             return .currentDocument
+        case .internalWorkspace:
+            guard url.scheme == nil || url.isFileURL else { return nil }
+            if let selected = model.selected,
+               let root = model.root,
+               let resolved = WorkspaceFiles.resolveLinkedTarget(raw, from: selected, in: root),
+               resolved.standardizedFileURL.resolvingSymlinksInPath()
+                == selected.standardizedFileURL.resolvingSymlinksInPath() {
+                return .currentDocument
+            }
+            return .leafspanDocument
         }
-
-        if let selected = model.selected,
-           let root = model.root,
-           let resolved = WorkspaceFiles.resolveLinkedTarget(raw, from: selected, in: root),
-           resolved.standardizedFileURL.resolvingSymlinksInPath()
-            == selected.standardizedFileURL.resolvingSymlinksInPath() {
-            return .currentDocument
-        }
-        return .leafspanDocument
     }
 
     private func isInteractiveMarkdownURL(_ url: URL) -> Bool {
@@ -964,7 +963,7 @@ struct MarkdownPreviewPane: View {
                 )
                 return .handled
             }
-            return ["http", "https"].contains(url.scheme?.lowercased() ?? "")
+            return LeafspanLinkKind.classify(url: url, rawString: url.absoluteString) == .externalWeb
                 ? .systemAction : .discarded
         }
         ScrollViewReader { scroll in
@@ -1051,7 +1050,7 @@ struct MarkdownPreviewPane: View {
                 headingLocationStore.reset()
             }
             .onChange(of: renderedRevision) { _, _ in
-                if !live {
+                if !live, !(activeSnapshot?.scrollHeadings.isEmpty == true && activeSnapshot?.sectionedForNavigation == false) {
                     headingLocationStore.reset()
                 }
                 jumpToNavigation(scroll)
@@ -1142,7 +1141,7 @@ struct MarkdownPreviewPane: View {
                let partial = await MarkdownPreviewProgressiveHead.prepare(
                    rawSource: rawSource, identity: documentID, revision: documentRevision
                ), !Task.isCancelled {
-                cache = partial; renderedRevision &+= 1
+                cache = partial
             }
             guard !Task.isCancelled else { return }
 
@@ -1343,7 +1342,7 @@ extension Theme {
                     .markdownTextStyle { FontWeight(.semibold); FontSize(.em(0.67)) }
             }
             .paragraph { configuration in
-                configuration.label
+                MarkdownStyledLinkBlockView(configuration.content, fallback: configuration.label, theme: theme, bodySize: bodySize)
                     .fixedSize(horizontal: false, vertical: true)
                     .relativeLineSpacing(.em(lineHeight))
                     .markdownMargin(top: .zero, bottom: .em(type.paragraphSpacing))
@@ -1390,23 +1389,12 @@ extension Theme {
                     .markdownMargin(top: .em(type.listSpacing))
             }
             .table { configuration in
-                ScrollView(.horizontal) {
-                    configuration.label
-                        .fixedSize(horizontal: false, vertical: true)
-                        .markdownTableBorderStyle(.init(color: theme.ink.opacity(0.14)))
-                        .markdownTableBackgroundStyle(.alternatingRows(theme.canvas, theme.codeBackground))
-                }
-                .scrollIndicators(.automatic)
-                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                .markdownMargin(top: .rem(0.4), bottom: .rem(type.paragraphSpacing))
+                LeafspanExpandableTableBlock(configuration: configuration, theme: theme)
+                    .markdownMargin(top: .rem(0.4), bottom: .rem(type.paragraphSpacing))
             }
             .tableCell { configuration in
-                configuration.label
-                    .markdownTextStyle {
-                        if configuration.row == 0 {
-                            FontWeight(.semibold)
-                        }
-                    }
+                MarkdownStyledLinkBlockView(configuration.content, fallback: configuration.label, theme: theme, bodySize: bodySize, isHeader: configuration.row == 0)
+                    .markdownTextStyle { if configuration.row == 0 { FontWeight(.semibold) } }
                     .relativePadding(.horizontal, length: .em(0.68))
                     .relativePadding(.vertical, length: .em(0.4))
             }

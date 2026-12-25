@@ -559,7 +559,13 @@ final class PDFAnnotationAndCitationTests: XCTestCase {
         store.delete(id: tempC.id, for: paperB, in: root)
         store.updateNote(id: addedB.id, for: paperB, in: root, note: "Final persisted note")
 
-        try await Task.sleep(for: .milliseconds(200))
+        for _ in 0..<60 {
+            if let diskText = try? String(contentsOf: sidecarURL, encoding: .utf8),
+               diskText.contains("Final persisted note") {
+                break
+            }
+            try await Task.sleep(for: .milliseconds(25))
+        }
         let reloaded = PDFAnnotationStore()
         reloaded.load(for: root)
         for _ in 0..<80 where reloaded.annotations(for: paperA, in: root).isEmpty {

@@ -1794,6 +1794,8 @@ struct LeafnoteCanvasView: View {
                 RoundedRectangle(cornerRadius: LeafspanRawTokens.Radius.compactControl, style: .continuous)
                     .fill(Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.055))
             )
+            .fixedSize(horizontal: true, vertical: false)
+            .layoutPriority(1)
 
             LeafspanToolbarGroupDivider()
 
@@ -1858,6 +1860,8 @@ struct LeafnoteCanvasView: View {
         Button(action: action) {
             Text(title)
                 .font(.system(size: 11.5, weight: active ? .semibold : .medium))
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
                 .foregroundStyle(active ? .primary : .secondary)
                 .padding(.horizontal, 9)
                 .frame(height: LeafspanRawTokens.HorizontalRhythm.controlHeight - 4)
@@ -1872,6 +1876,7 @@ struct LeafnoteCanvasView: View {
                 )
         }
         .buttonStyle(.plain)
+        .fixedSize(horizontal: true, vertical: false)
     }
 
     // MARK: - Hidden Keyboard Shortcuts
@@ -2114,24 +2119,11 @@ struct LeafnoteCanvasView: View {
                 ) {
                     let mid = route.labelPoint
                     let isSelected = selectedConnectorID == conn.id
+                    let hasLabel = !(conn.label?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
                     let popoverAnchor = (connectorPopoverID == conn.id ? connectorPopoverAnchor : nil) ?? mid
-                    Button {
+                    LeafnoteCanvasConnectorHandle(hasLabel: hasLabel, isSelected: isSelected) {
                         openConnectorEditor(for: conn, at: mid)
-                    } label: {
-                        Circle()
-                            .fill(isSelected ? Color.accentColor : Color.accentColor.opacity(0.18))
-                            .frame(width: 18, height: 18)
-                            .overlay(
-                                Image(systemName: "slider.horizontal.3")
-                                    .font(.system(size: 8, weight: .semibold))
-                                    .foregroundStyle(isSelected ? Color.white : Color.accentColor)
-                            )
-                            .overlay(
-                                Circle()
-                                    .strokeBorder(Color.accentColor.opacity(0.65), lineWidth: 1)
-                            )
                     }
-                    .buttonStyle(.plain)
                     .help(language.text("Edit, reverse, or delete connector"))
                     .accessibilityLabel(language.text("Edit, reverse, or delete connector"))
                     .accessibilityIdentifier("leafspan.canvas.connector.edit.\(conn.id)")

@@ -113,7 +113,7 @@ struct LeafspanDiagramSurface: View {
                     )
                 } label: {
                     Label(
-                        isChinese ? "转为交互式流程图画布" : "Convert to Interactive Canvas",
+                        isChinese ? "生成可拖拽白板并嵌入 (.leafnote)" : "Create Draggable Whiteboard & Embed (.leafnote)",
                         systemImage: "arrow.triangle.swap"
                     )
                 }
@@ -195,7 +195,7 @@ struct LeafspanDiagramSurface: View {
     }
 }
 
-private struct LeafspanDiagramSourceView: View {
+struct LeafspanDiagramSourceView: View {
     let source: String
     let theme: NotesTheme
 
@@ -278,6 +278,38 @@ struct LeafspanDiagramExpandedView: View {
             }
 
             HStack(spacing: 5) {
+                if !showingSource {
+                    HStack(spacing: 2) {
+                        Button {
+                            rendererController.zoomOut()
+                        } label: {
+                            expandedControlIcon("minus.magnifyingglass")
+                        }
+                        .buttonStyle(.plain)
+                        .keyboardShortcut("-", modifiers: [])
+                        .help(isChinese ? "缩小 (-)" : "Zoom out (-)")
+
+                        Button {
+                            rendererController.fitDiagramToViewport()
+                        } label: {
+                            expandedControlIcon("arrow.down.right.and.arrow.up.left")
+                        }
+                        .buttonStyle(.plain)
+                        .keyboardShortcut("0", modifiers: [])
+                        .help(isChinese ? "居中适配窗口 (0)" : "Fit to window (0)")
+
+                        Button {
+                            rendererController.zoomIn()
+                        } label: {
+                            expandedControlIcon("plus.magnifyingglass")
+                        }
+                        .buttonStyle(.plain)
+                        .keyboardShortcut("=", modifiers: [])
+                        .help(isChinese ? "放大 (+)" : "Zoom in (+)")
+                    }
+                    .padding(.trailing, 4)
+                }
+
                 Menu {
                     Button {
                         withAnimation(.easeOut(duration: 0.14)) {
@@ -454,9 +486,22 @@ final class LeafspanRichWebBlockController: ObservableObject {
 
     func resetZoom() {
         guard let webView else { return }
-        let center = NSPoint(x: webView.bounds.midX, y: webView.bounds.midY)
-        webView.setMagnification(1, centeredAt: center)
-        webView.evaluateJavaScript("window.scrollTo(0, 0)")
+        webView.evaluateJavaScript("""
+            (() => {
+              if (window.__leafspanCanvas) {
+                window.__leafspanCanvas.resetZoom();
+                return true;
+              }
+              return false;
+            })()
+            """) { [weak webView] value, _ in
+                guard let webView, (value as? Bool) != true else { return }
+                DispatchQueue.main.async {
+                    let center = NSPoint(x: webView.bounds.midX, y: webView.bounds.midY)
+                    webView.setMagnification(1, centeredAt: center)
+                    webView.evaluateJavaScript("window.scrollTo(0, 0)")
+                }
+            }
     }
 
     func zoomIn() {
@@ -471,15 +516,20 @@ final class LeafspanRichWebBlockController: ObservableObject {
         guard let webView else { return }
         webView.evaluateJavaScript("""
             (() => {
+              if (window.__leafspanCanvas) {
+                window.__leafspanCanvas.fitToViewport();
+                return { handled: true };
+              }
               const svg = document.querySelector('#root svg');
               if (!svg) return null;
               const box = svg.getBoundingClientRect();
-              return { width: box.width, height: box.height };
+              return { handled: false, width: box.width, height: box.height };
             })()
             """) { [weak webView] value, _ in
                 guard let webView,
-                      let metrics = value as? [String: Any],
-                      let width = metrics["width"] as? Double,
+                      let metrics = value as? [String: Any] else { return }
+                if (metrics["handled"] as? Bool) == true { return }
+                guard let width = metrics["width"] as? Double,
                       let height = metrics["height"] as? Double,
                       width > 1,
                       height > 1 else { return }
@@ -498,9 +548,23 @@ final class LeafspanRichWebBlockController: ObservableObject {
 
     private func adjustZoom(multiplier: CGFloat) {
         guard let webView else { return }
-        let next = min(3, max(0.35, webView.magnification * multiplier))
-        let center = NSPoint(x: webView.bounds.midX, y: webView.bounds.midY)
-        webView.setMagnification(next, centeredAt: center)
+        let action = multiplier >= 1 ? "zoomIn" : "zoomOut"
+        webView.evaluateJavaScript("""
+            (() => {
+              if (window.__leafspanCanvas) {
+                window.__leafspanCanvas.\(action)();
+                return true;
+              }
+              return false;
+            })()
+            """) { [weak webView] value, _ in
+                guard let webView, (value as? Bool) != true else { return }
+                DispatchQueue.main.async {
+                    let next = min(3, max(0.35, webView.magnification * multiplier))
+                    let center = NSPoint(x: webView.bounds.midX, y: webView.bounds.midY)
+                    webView.setMagnification(next, centeredAt: center)
+                }
+            }
     }
 
     func copyRenderedImage() {
@@ -582,6 +646,9 @@ final class LeafspanRichWebBlockController: ObservableObject {
 
         webView.evaluateJavaScript("""
             (() => {
+              if (window.__leafspanCanvas && window.__leafspanCanvas.getContentRect) {
+                return window.__leafspanCanvas.getContentRect();
+              }
               const svg = document.querySelector('#root svg');
               if (!svg) return null;
               const rect = svg.getBoundingClientRect();

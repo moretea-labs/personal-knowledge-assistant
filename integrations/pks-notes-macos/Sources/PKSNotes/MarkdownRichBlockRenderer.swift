@@ -42,7 +42,9 @@ struct LeafspanRichWebBlockView: View {
     var controller: LeafspanRichWebBlockController? = nil
 
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.notesLanguage) private var language
     @State private var renderedHeight: CGFloat? = nil
+    @State private var isReadyToMountWebView = false
 
     private struct PaletteHex: Sendable {
         let ink: String
@@ -92,24 +94,77 @@ struct LeafspanRichWebBlockView: View {
             canvasHex: canvasHex,
             source: source
         )
+        let cachedHeight = LeafspanRichBlockHeightCache.height(for: renderKey)
         let resolvedHeight = renderedHeight
-            ?? LeafspanRichBlockHeightCache.height(for: renderKey)
+            ?? cachedHeight
             ?? Self.estimatedFallbackHeight(kind: kind, source: source)
+        let frameHeight = viewportHeight ?? max(kind == .math ? 56 : 110, resolvedHeight)
+        let mountImmediately = interactionMode == .interactive
 
-        RichWebBlockRepresentable(
-            kind: kind,
-            source: source,
-            isDark: colorScheme == .dark,
-            inkHex: inkHex,
-            accentHex: accentHex,
-            bgHex: bgHex,
-            canvasHex: canvasHex,
-            interactionMode: interactionMode,
-            controller: controller,
-            renderKey: renderKey,
-            renderedHeight: $renderedHeight
-        )
-        .frame(height: viewportHeight ?? max(kind == .math ? 56 : 110, resolvedHeight))
+        Group {
+            if mountImmediately || isReadyToMountWebView {
+                RichWebBlockRepresentable(
+                    kind: kind,
+                    source: source,
+                    isDark: isDark,
+                    inkHex: inkHex,
+                    accentHex: accentHex,
+                    bgHex: bgHex,
+                    canvasHex: canvasHex,
+                    interactionMode: interactionMode,
+                    controller: controller,
+                    renderKey: renderKey,
+                    renderedHeight: $renderedHeight
+                )
+            } else {
+                placeholderView
+            }
+        }
+        .frame(height: frameHeight)
+        .task(id: renderKey) {
+            if mountImmediately {
+                isReadyToMountWebView = true
+                return
+            }
+            if isReadyToMountWebView {
+                return
+            }
+            let dwellMs = cachedHeight != nil ? 60 : 120
+            do {
+                try await Task.sleep(for: .milliseconds(dwellMs))
+            } catch {
+                return
+            }
+            guard !Task.isCancelled else { return }
+            let acquired = await MacRichBlockLoadQueue.shared.acquire()
+            guard acquired, !Task.isCancelled else {
+                if acquired {
+                    MacRichBlockLoadQueue.shared.release()
+                }
+                return
+            }
+            isReadyToMountWebView = true
+            MacRichBlockLoadQueue.shared.scheduleRelease(afterMilliseconds: 450)
+        }
+    }
+
+    private var placeholderView: some View {
+        let isChinese = language.resolved == .simplifiedChinese
+        return RoundedRectangle(cornerRadius: 8, style: .continuous)
+            .fill(theme.codeBackground.opacity(0.65))
+            .overlay {
+                HStack(spacing: 6) {
+                    Image(systemName: kind == .math ? "function" : "flowchart")
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(theme.ink.opacity(0.42))
+                    Text(kind == .math
+                         ? (isChinese ? "公式" : "Formula")
+                         : (isChinese ? "图表" : "Diagram"))
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(theme.ink.opacity(0.42))
+                }
+            }
+            .accessibilityHidden(true)
     }
 
     /// Estimate a reasonable placeholder height before WKWebView reports its measured SVG size,
@@ -162,6 +217,54 @@ final class WeakMacRichScriptMessageProxy: NSObject, WKScriptMessageHandler {
 
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
         target?.userContentController(userContentController, didReceive: message)
+    }
+}
+
+/// Bounded `@MainActor` concurrency gate limiting simultaneous WKWebView instantiations
+/// and Mermaid/KaTeX JS compilations while scrolling long documents.
+@MainActor
+final class MacRichBlockLoadQueue {
+    static let shared = MacRichBlockLoadQueue()
+    static let maxConcurrent = 2
+
+    private var activeCount = 0
+    private var waiters: [(id: UUID, continuation: CheckedContinuation<Bool, Never>)] = []
+
+    func acquire() async -> Bool {
+        if Task.isCancelled { return false }
+        if activeCount < Self.maxConcurrent {
+            activeCount += 1
+            return true
+        }
+        let token = UUID()
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                waiters.append((id: token, continuation: continuation))
+            }
+        } onCancel: {
+            Task { @MainActor [weak self] in
+                guard let self,
+                      let idx = self.waiters.firstIndex(where: { $0.id == token }) else { return }
+                let waiter = self.waiters.remove(at: idx)
+                waiter.continuation.resume(returning: false)
+            }
+        }
+    }
+
+    func scheduleRelease(afterMilliseconds delayMs: Int) {
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(delayMs))
+            self?.release()
+        }
+    }
+
+    func release() {
+        while !waiters.isEmpty {
+            let next = waiters.removeFirst()
+            next.continuation.resume(returning: true)
+            return
+        }
+        activeCount = max(0, activeCount - 1)
     }
 }
 

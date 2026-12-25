@@ -1,6 +1,42 @@
 import AppKit
 import LeafspanShared
 
+enum LiveMarkdownBulletGeometry {
+    static func bulletDotRect(
+        firstLineRect: NSRect,
+        origin: NSPoint,
+        padding: CGFloat,
+        level: Int,
+        contentLineHeight: CGFloat? = nil
+    ) -> NSRect {
+        let clampedLevel = max(0, level)
+        let size: CGFloat = clampedLevel >= 2 ? 4.8 : 5.4
+        let cx = origin.x + padding + 12.0 + CGFloat(clampedLevel) * 18.0
+        let visibleHeight = contentLineHeight.map { min(firstLineRect.height, max(size, $0)) } ?? firstLineRect.height
+        let cy = origin.y + firstLineRect.minY + visibleHeight * 0.52
+        return NSRect(x: cx - size / 2, y: cy - size / 2, width: size, height: size)
+    }
+
+    static func contentLineHeight(
+        after attrRange: NSRange,
+        in textStorage: NSTextStorage,
+        nsText: NSString
+    ) -> CGFloat? {
+        var sampleIdx = NSMaxRange(attrRange)
+        while sampleIdx < textStorage.length {
+            let ch = nsText.character(at: sampleIdx)
+            if ch == 10 || ch == 13 { break }
+            if ch != 32 && ch != 9,
+               let font = textStorage.attribute(.font, at: sampleIdx, effectiveRange: nil) as? NSFont,
+               font.pointSize >= 1.0 {
+                return ceil(font.ascender - font.descender + font.leading)
+            }
+            sampleIdx += 1
+        }
+        return nil
+    }
+}
+
 private final class CodeBlockCopyButton: NSButton {
     var codeBody: String = ""
     var blockRange: NSRange = NSRange(location: 0, length: 0)
@@ -40,6 +76,7 @@ final class LiveMarkdownNSTextView: NSTextView {
     private var lastLayoutChineseLocale: Bool = false
     private var codeButtonsDirty: Bool = true
     private let copyButtonScrollTracker = LiveMarkdownCopyButtonScrollTracker()
+    private let linkHoverController = LiveMarkdownLinkHoverController()
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
@@ -48,6 +85,7 @@ final class LiveMarkdownNSTextView: NSTextView {
             onDidMoveToWindow?()
         } else {
             copyButtonScrollTracker.detach()
+            linkHoverController.hide()
         }
     }
 
@@ -451,25 +489,24 @@ final class LiveMarkdownNSTextView: NSTextView {
     private func drawBulletMarkers(in rect: NSRect, visibleCharRange: NSRange) {
         guard let textStorage, let layoutManager, let textContainer, textStorage.length > 0 else { return }
         let origin = textContainerOrigin
+        let padding = textContainer.lineFragmentPadding
+        let nsText = textStorage.string as NSString
 
         textStorage.enumerateAttribute(.leafspanBulletMarker, in: visibleCharRange, options: []) { value, attrRange, _ in
             guard let marker = value as? LiveMarkdownBulletMarker, attrRange.length > 0 else { return }
             let glyphRange = layoutManager.glyphRange(forCharacterRange: attrRange, actualCharacterRange: nil)
-            guard glyphRange.length > 0 else { return }
-            let bounding = layoutManager.boundingRect(forGlyphRange: glyphRange, in: textContainer)
-            guard bounding.height > 0 else { return }
-            let hitRect = NSRect(
-                x: origin.x + bounding.minX - 4,
-                y: origin.y + bounding.minY - 2,
-                width: max(16, bounding.width + 8),
-                height: bounding.height + 4
+            guard glyphRange.length > 0, glyphRange.location < layoutManager.numberOfGlyphs else { return }
+            let firstLineRect = layoutManager.lineFragmentRect(forGlyphAt: glyphRange.location, effectiveRange: nil)
+            guard firstLineRect.height > 0 else { return }
+            let lineHeight = LiveMarkdownBulletGeometry.contentLineHeight(after: attrRange, in: textStorage, nsText: nsText)
+            let dotRect = LiveMarkdownBulletGeometry.bulletDotRect(
+                firstLineRect: firstLineRect,
+                origin: origin,
+                padding: padding,
+                level: marker.level,
+                contentLineHeight: lineHeight
             )
-            guard hitRect.intersects(rect) else { return }
-
-            let cx = origin.x + bounding.minX + 5.0
-            let cy = origin.y + bounding.minY + bounding.height * 0.52
-            let size: CGFloat = marker.level >= 2 ? 4.8 : 5.4
-            let dotRect = NSRect(x: cx - size / 2, y: cy - size / 2, width: size, height: size)
+            guard dotRect.insetBy(dx: -4, dy: -4).intersects(rect) else { return }
             if marker.level == 0 {
                 marker.color.withAlphaComponent(0.88).setFill()
                 NSBezierPath(ovalIn: dotRect).fill()
@@ -647,6 +684,10 @@ final class LiveMarkdownNSTextView: NSTextView {
         }
         super.mouseDown(with: event)
     }
+
+    override func updateTrackingAreas() { super.updateTrackingAreas(); linkHoverController.installTrackingArea(on: self) }
+    override func mouseMoved(with event: NSEvent) { linkHoverController.update(in: self, event: event, isChineseLocale: isChineseLocale); super.mouseMoved(with: event) }
+    override func mouseExited(with event: NSEvent) { linkHoverController.hide(); super.mouseExited(with: event) }
 
     override func doCommand(by selector: Selector) {
         if !hasMarkedText() {

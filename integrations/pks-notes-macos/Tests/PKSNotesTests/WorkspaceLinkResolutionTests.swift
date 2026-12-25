@@ -208,6 +208,79 @@ final class WorkspaceLinkResolutionTests: XCTestCase {
         ))
     }
 
+    func testLocalMarkdownImageProviderResolvesCrossFolderAssetsExcerptAndRejectsSymlinks() throws {
+        let base = FileManager.default.temporaryDirectory
+            .appendingPathComponent("Leafspan-Img-Resolve-\(UUID().uuidString)", isDirectory: true)
+        let root = base.appendingPathComponent("Workspace", isDirectory: true)
+        let note = root.appendingPathComponent("Drafts/Summary.md")
+        let excerpt = root.appendingPathComponent("Reading/assets/excerpt-1.png")
+        let decoy = root.appendingPathComponent("Other/excerpt-1.png")
+        let outside = base.appendingPathComponent("secret.png")
+        let symlinkExcerpt = root.appendingPathComponent("Reading/assets/evil.png")
+        let directSymlink = root.appendingPathComponent("Drafts/assets/escape.png")
+        try write("# Summary", to: note)
+        try write("png-bytes", to: excerpt)
+        try write("decoy-bytes", to: decoy)
+        try write("secret-bytes", to: outside)
+        try FileManager.default.createSymbolicLink(at: symlinkExcerpt, withDestinationURL: outside)
+        try FileManager.default.createDirectory(at: directSymlink.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(at: directSymlink, withDestinationURL: outside)
+        defer { try? FileManager.default.removeItem(at: base) }
+
+        let resolved = LocalMarkdownImageProvider.resolveLocalAttachment(
+            URL(string: "assets/excerpt-1.png")!,
+            from: note,
+            in: root
+        )
+        XCTAssertEqual(
+            resolved?.resolvingSymlinksInPath().standardizedFileURL.path,
+            excerpt.resolvingSymlinksInPath().standardizedFileURL.path
+        )
+
+        let dotRelative = LocalMarkdownImageProvider.resolveLocalAttachment(
+            URL(string: "./assets/excerpt-1.png")!,
+            from: note,
+            in: root
+        )
+        XCTAssertEqual(
+            dotRelative?.resolvingSymlinksInPath().standardizedFileURL.path,
+            excerpt.resolvingSymlinksInPath().standardizedFileURL.path
+        )
+
+        let parentRelative = LocalMarkdownImageProvider.resolveLocalAttachment(
+            URL(string: "../OtherFolder/assets/excerpt-1.png")!,
+            from: note,
+            in: root
+        )
+        XCTAssertEqual(
+            parentRelative?.resolvingSymlinksInPath().standardizedFileURL.path,
+            excerpt.resolvingSymlinksInPath().standardizedFileURL.path
+        )
+
+        // A dangling symlink at the direct path must be rejected rather than falling through.
+        let danglingDirect = root.appendingPathComponent("Drafts/assets/excerpt-1.png")
+        try FileManager.default.createSymbolicLink(
+            at: danglingDirect,
+            withDestinationURL: base.appendingPathComponent("nonexistent-target.png")
+        )
+        XCTAssertNil(LocalMarkdownImageProvider.resolveLocalAttachment(
+            URL(string: "assets/excerpt-1.png")!,
+            from: note,
+            in: root
+        ))
+
+        XCTAssertNil(LocalMarkdownImageProvider.resolveLocalAttachment(
+            URL(string: "assets/evil.png")!,
+            from: note,
+            in: root
+        ))
+        XCTAssertNil(LocalMarkdownImageProvider.resolveLocalAttachment(
+            URL(string: "assets/escape.png")!,
+            from: note,
+            in: root
+        ))
+    }
+
     private func makeWorkspace() throws -> URL {
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent("Leafspan-Link-Resolution-\(UUID().uuidString)", isDirectory: true)

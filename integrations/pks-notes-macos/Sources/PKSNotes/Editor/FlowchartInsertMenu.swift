@@ -171,7 +171,7 @@ struct LeafspanFlowchartBridgeModifier: ViewModifier {
         content
             .environment(\.openInSecondarySplitPane, onOpenInSplitPane)
             .sheet(isPresented: $showsProPaywall) {
-                ProSettingsView()
+                ProSettingsView(highlightedFeature: .whiteboardStudio)
                     .environmentObject(purchases)
                     .environment(\.notesLanguage, language)
             }
@@ -188,11 +188,20 @@ struct LeafspanFlowchartBridgeModifier: ViewModifier {
                     return
                 }
                 let isChinese = language.resolved == .simplifiedChinese
-                let dir = model.selected?.deletingLastPathComponent() ?? root
-                let stem = model.selected?.deletingPathExtension().lastPathComponent
+                let sourceNoteURL = model.selected
+                let dir = sourceNoteURL?.deletingLastPathComponent() ?? root
+                let stem = sourceNoteURL?.deletingPathExtension().lastPathComponent
                 let title = (stem?.isEmpty == false)
                     ? (isChinese ? "\(stem!) 流程图" : "\(stem!) Flowchart")
                     : (isChinese ? "流程图画布" : "Flowchart Canvas")
+                if sourceNoteURL != nil,
+                   let existingEmbed = Self.existingEmbeddedLeafnote(afterMermaid: mermaidSource, in: model.draft, directory: dir) {
+                    model.message = isChinese
+                        ? "已打开当前图表关联的白板「\(existingEmbed.lastPathComponent)」（未重复创建）"
+                        : "Opened linked whiteboard \"\(existingEmbed.lastPathComponent)\" (no duplicate created)."
+                    onOpenInSplitPane(existingEmbed)
+                    return
+                }
                 Task { @MainActor in
                     do {
                         let created = try await LeafspanMermaidToLeafnoteConverter.createLeafnotePackage(
@@ -201,12 +210,119 @@ struct LeafspanFlowchartBridgeModifier: ViewModifier {
                             in: dir,
                             chinese: isChinese
                         )
+                        let embed = LeafspanCrossDocumentLinkBuilder.wikilink(for: created)
+                        var embedded = false
+                        if let sourceNoteURL,
+                           model.selected?.standardizedFileURL == sourceNoteURL.standardizedFileURL {
+                            let updated = Self.insertingEmbed(embed, afterMermaid: mermaidSource, in: model.draft)
+                            if updated != model.draft {
+                                model.draft = updated
+                                embedded = true
+                            }
+                        }
                         model.refresh()
+                        model.message = isChinese
+                            ? (embedded
+                                ? "已在同目录生成「\(created.lastPathComponent)」并嵌入当前笔记（原 Mermaid 已保留）"
+                                : "已在同目录生成「\(created.lastPathComponent)」（原 Mermaid 已保留）")
+                            : (embedded
+                                ? "Created \"\(created.lastPathComponent)\" and embedded it in this note (original Mermaid kept)."
+                                : "Created \"\(created.lastPathComponent)\" in the same folder (original Mermaid kept).")
                         onOpenInSplitPane(created)
                     } catch {
                         model.message = error.localizedDescription
                     }
                 }
             }
+    }
+
+    private static func mermaidClosingLineEnd(
+        for mermaidSource: String,
+        in markdown: String
+    ) -> String.Index? {
+        let targetLines = mermaidSource
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .split(separator: "\n", omittingEmptySubsequences: false)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+        guard !targetLines.isEmpty else { return nil }
+
+        var lineRanges: [(start: String.Index, end: String.Index, trimmed: String)] = []
+        var idx = markdown.startIndex
+        while idx < markdown.endIndex {
+            let lineEnd = markdown[idx...].firstIndex(of: "\n") ?? markdown.endIndex
+            let rawLine = markdown[idx..<lineEnd].replacingOccurrences(of: "\r", with: "")
+            lineRanges.append((idx, lineEnd, rawLine.trimmingCharacters(in: .whitespaces)))
+            if lineEnd == markdown.endIndex { break }
+            idx = markdown.index(after: lineEnd)
+        }
+
+        for i in lineRanges.indices {
+            guard lineRanges[i].trimmed == targetLines[0] else { continue }
+            var matched = true
+            var cursor = i
+            for targetLine in targetLines {
+                while cursor < lineRanges.count && lineRanges[cursor].trimmed.isEmpty {
+                    cursor += 1
+                }
+                guard cursor < lineRanges.count, lineRanges[cursor].trimmed == targetLine else {
+                    matched = false
+                    break
+                }
+                cursor += 1
+            }
+            if matched {
+                while cursor < lineRanges.count {
+                    let t = lineRanges[cursor].trimmed
+                    if t.hasPrefix("```") || t.hasPrefix("~~~") {
+                        return lineRanges[cursor].end
+                    }
+                    cursor += 1
+                }
+            }
+        }
+        return nil
+    }
+
+    private static func existingEmbeddedLeafnote(
+        afterMermaid mermaidSource: String,
+        in markdown: String,
+        directory: URL
+    ) -> URL? {
+        guard let closeEnd = mermaidClosingLineEnd(for: mermaidSource, in: markdown) else { return nil }
+        let trailing = markdown[closeEnd...]
+            .split(separator: "\n", omittingEmptySubsequences: false)
+            .prefix(4)
+        for rawLine in trailing {
+            let line = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !line.isEmpty else { continue }
+            guard line.hasPrefix("![["), let endIdx = line.range(of: "]]") else { break }
+            let inner = String(line[line.index(line.startIndex, offsetBy: 3)..<endIdx.lowerBound])
+            let targetPart = inner.split(separator: "|", maxSplits: 1).first.map(String.init) ?? inner
+            let filePart = targetPart.split(separator: "#", maxSplits: 1).first.map(String.init) ?? targetPart
+            let trimmedFile = filePart.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard trimmedFile.lowercased().hasSuffix(".leafnote") else { break }
+            let candidate = directory.appendingPathComponent(trimmedFile)
+            if FileManager.default.fileExists(atPath: candidate.path) {
+                return candidate
+            }
+            break
+        }
+        return nil
+    }
+
+    private static func insertingEmbed(
+        _ embed: String,
+        afterMermaid mermaidSource: String,
+        in markdown: String
+    ) -> String {
+        if markdown.contains(embed) { return markdown }
+        if let lineEnd = mermaidClosingLineEnd(for: mermaidSource, in: markdown) {
+            var next = markdown
+            next.insert(contentsOf: "\n\n\(embed)\n", at: lineEnd)
+            return next
+        }
+        let separator = markdown.hasSuffix("\n") ? "\n" : "\n\n"
+        return "\(markdown)\(separator)\(embed)\n"
     }
 }

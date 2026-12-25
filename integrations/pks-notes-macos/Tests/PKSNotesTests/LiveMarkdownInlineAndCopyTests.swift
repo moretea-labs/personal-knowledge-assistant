@@ -2305,4 +2305,78 @@ final class LiveMarkdownInlineAndCopyTests: XCTestCase {
         XCTAssertTrue(controller.applyFindRequestIfNeeded(sequence: 4, currentDocumentIdentity: "note-a"))
         XCTAssertEqual(controller.lastHandledFindSequence, 4)
     }
+
+    func testUnfocusedBulletHangingIndentAlignsWithWrappedLinesAndClearsBulletDot() {
+        let source = "- 划词高亮与批注：长内容自动换行对齐测试\n  - 嵌套列表项"
+        let storage = NSTextStorage(string: source)
+        let theme = LeafspanLiveMarkdownTheme(
+            bodyFontSize: 15,
+            lineSpacing: 4,
+            useSerifFont: false,
+            inkColor: .labelColor,
+            mutedInkColor: .secondaryLabelColor,
+            syntaxRevealColor: .tertiaryLabelColor,
+            accentColor: .controlAccentColor,
+            linkColor: .linkColor,
+            codeBackgroundColor: .textBackgroundColor,
+            codeTextColor: .labelColor,
+            highlightBackgroundColor: .systemYellow
+        )
+        MacLiveMarkdownStyler.applyLiveStyling(
+            to: storage,
+            selection: NSRange(location: 0, length: 0),
+            theme: theme,
+            isFocused: false
+        )
+
+        let topStyle = storage.attribute(.paragraphStyle, at: 0, effectiveRange: nil) as? NSParagraphStyle
+        XCTAssertNotNil(topStyle)
+        XCTAssertEqual(topStyle?.firstLineHeadIndent, topStyle?.headIndent)
+        let contentStart = topStyle?.firstLineHeadIndent ?? 0
+        let hiddenPrefixFont = storage.attribute(.font, at: 0, effectiveRange: nil) as? NSFont
+        XCTAssertLessThan(hiddenPrefixFont?.pointSize ?? 99, 1.0)
+
+        let dotRect = LiveMarkdownBulletGeometry.bulletDotRect(
+            firstLineRect: NSRect(x: 0, y: 0, width: 400, height: 22),
+            origin: .zero,
+            padding: 5,
+            level: 0,
+            contentLineHeight: 19
+        )
+        let clearance = (5 + contentStart) - dotRect.maxX
+        XCTAssertGreaterThanOrEqual(clearance, 6.0, "Bullet dot must maintain >= 6pt breathing room before first glyph")
+    }
+
+    func testWikiLinkOnlyDocumentEnablesInlineCodePillsDecorationFlag() {
+        let theme = LeafspanLiveMarkdownTheme(
+            bodyFontSize: 15,
+            lineSpacing: 4,
+            useSerifFont: false,
+            inkColor: .labelColor,
+            mutedInkColor: .secondaryLabelColor,
+            syntaxRevealColor: .tertiaryLabelColor,
+            accentColor: .controlAccentColor,
+            linkColor: .linkColor,
+            codeBackgroundColor: .textBackgroundColor,
+            codeTextColor: .labelColor,
+            highlightBackgroundColor: .systemYellow
+        )
+        let wikiStorage = NSTextStorage(string: "返回总览：[[01-欢迎与核心工作流]]")
+        let wikiResult = MacLiveMarkdownStyler.applyLiveStyling(
+            to: wikiStorage,
+            selection: NSRange(location: 0, length: 0),
+            theme: theme,
+            isFocused: false
+        )
+        XCTAssertTrue(wikiResult?.presentDecorations.contains(.inlineCodePills) == true)
+
+        let internalLinkStorage = NSTextStorage(string: "查看 [学习笔记](study-note.md)")
+        let internalResult = MacLiveMarkdownStyler.applyLiveStyling(
+            to: internalLinkStorage,
+            selection: NSRange(location: 0, length: 0),
+            theme: theme,
+            isFocused: false
+        )
+        XCTAssertTrue(internalResult?.presentDecorations.contains(.inlineCodePills) == true)
+    }
 }

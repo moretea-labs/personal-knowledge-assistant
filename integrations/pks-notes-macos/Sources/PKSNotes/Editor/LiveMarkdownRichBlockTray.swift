@@ -137,6 +137,10 @@ struct MacLiveInlineRichBlockCard: View {
 
                 Spacer(minLength: 8)
 
+                if !isEditingSource {
+                    LiveRichBlockExpandButton(kind: block.kind, rawSource: rawSource, currentNoteURL: currentNoteURL, workspaceRoot: workspaceRoot, theme: theme, isChinese: isChinese)
+                }
+
                 if !isEditingSource, case .table(let table) = block.kind {
                     Button {
                         onEditTable(table)
@@ -357,23 +361,19 @@ enum MacLiveInlineTableFormatter {
         if let cached = cellCache.object(forKey: cacheKey) {
             return cached.attributed
         }
+        let normalized = MarkdownPreviewLinkRenderer.normalizeLinkDestinations(in: trimmed)
         let options = AttributedString.MarkdownParsingOptions(
             allowsExtendedAttributes: true,
             interpretedSyntax: .inlineOnlyPreservingWhitespace
         )
-        var result = (try? AttributedString(markdown: trimmed, options: options))
+        var result = (try? AttributedString(markdown: normalized, options: options))
             ?? AttributedString(LeafspanLiveMarkdownTable.displayCellText(trimmed))
-        for run in result.runs {
-            let range = run.range
-            if let intent = run.inlinePresentationIntent, intent.contains(.code) {
-                result[range].font = .system(size: 12, weight: isHeader ? .semibold : .regular, design: .monospaced)
-                result[range].backgroundColor = theme.codeBackground.opacity(0.95)
-            }
-            if run.link != nil {
-                result[range].foregroundColor = theme.linkColor
-                result[range].underlineStyle = .single
-            }
-        }
+        MarkdownPreviewLinkRenderer.applyLinkStyles(
+            to: &result,
+            theme: theme,
+            codeFontSize: 12,
+            isHeader: isHeader
+        )
         cellCache.setObject(CellCacheBox(result), forKey: cacheKey)
         return result
     }
@@ -610,22 +610,24 @@ private struct LiveImageThumbnailView: View {
             }
             isLoading = true
             let targetPath = path
-            let noteDir = currentNoteURL?.deletingLastPathComponent()
+            let noteURL = currentNoteURL
             let root = workspaceRoot
             let resolved: (url: URL, metadata: LocalAttachmentImageMetadata)? = await Task.detached(priority: .utility) {
-                var candidateURL: URL?
-                if let url = URL(string: targetPath), url.isFileURL {
-                    candidateURL = url
+                let candidateURL: URL?
+                if let root, let noteURL {
+                    let attachmentURL: URL?
+                    if let url = URL(string: targetPath), url.isFileURL {
+                        attachmentURL = url
+                    } else if let encoded = targetPath.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) {
+                        attachmentURL = URL(string: encoded)
+                    } else {
+                        attachmentURL = URL(string: targetPath)
+                    }
+                    candidateURL = attachmentURL.flatMap {
+                        LocalMarkdownImageProvider.resolveLocalAttachment($0, from: noteURL, in: root)
+                    }
                 } else {
-                    let decoded = targetPath.removingPercentEncoding ?? targetPath
-                    if let noteDir {
-                        let c = noteDir.appendingPathComponent(decoded).standardizedFileURL
-                        if FileManager.default.fileExists(atPath: c.path) { candidateURL = c }
-                    }
-                    if candidateURL == nil, let root {
-                        let c = root.appendingPathComponent(decoded).standardizedFileURL
-                        if FileManager.default.fileExists(atPath: c.path) { candidateURL = c }
-                    }
+                    candidateURL = nil
                 }
                 guard let fileURL = candidateURL else { return nil }
                 if let vals = try? fileURL.resourceValues(forKeys: [.ubiquitousItemDownloadingStatusKey]),

@@ -11,6 +11,7 @@ struct LeafspanCodeBlockView: View {
     let codeCorner: CGFloat
 
     @Environment(\.notesLanguage) private var language
+    @Environment(\.leafspanRichBlockExpand) private var expandRichBlock
     @State private var copied = false
     @State private var showingSource = false
 
@@ -51,21 +52,7 @@ struct LeafspanCodeBlockView: View {
                 Spacer(minLength: 8)
 
                 if richKind == .math, LeafspanRichRenderAssets.directoryURL != nil {
-                    Button {
-                        withAnimation(.easeOut(duration: 0.14)) {
-                            showingSource.toggle()
-                        }
-                    } label: {
-                        Text(showingSource
-                             ? (isChinese ? "公式" : "Math")
-                             : (isChinese ? "源码" : "Source"))
-                            .font(.system(size: 10.5, weight: .medium))
-                            .foregroundStyle(theme.ink.opacity(0.65))
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 3)
-                            .background(theme.ink.opacity(0.05), in: Capsule())
-                    }
-                    .buttonStyle(.plain)
+                    mathHeaderControls(isChinese: isChinese)
                 }
 
                 Button {
@@ -129,5 +116,42 @@ struct LeafspanCodeBlockView: View {
                 .strokeBorder(theme.ink.opacity(0.09), lineWidth: 0.5)
                 .allowsHitTesting(false)
         }
+    }
+
+    @ViewBuilder
+    private func mathHeaderControls(isChinese: Bool) -> some View {
+        if !showingSource {
+            Button {
+                expandRichBlock(.math(source: configuration.content))
+            } label: {
+                Image(systemName: "arrow.up.left.and.arrow.down.right")
+                    .symbolRenderingMode(.monochrome)
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundStyle(theme.ink.opacity(0.65))
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 3)
+                    .background(theme.ink.opacity(0.05), in: Capsule())
+            }
+            .buttonStyle(.plain)
+            .help(isChinese ? "在内容区展开公式" : "Expand formula")
+            .accessibilityLabel(isChinese ? "在内容区展开公式" : "Expand formula")
+            .accessibilityIdentifier("leafspan.math.expand")
+        }
+
+        Button {
+            withAnimation(.easeOut(duration: 0.14)) {
+                showingSource.toggle()
+            }
+        } label: {
+            Text(showingSource
+                 ? (isChinese ? "公式" : "Math")
+                 : (isChinese ? "源码" : "Source"))
+                .font(.system(size: 10.5, weight: .medium))
+                .foregroundStyle(theme.ink.opacity(0.65))
+                .padding(.horizontal, 7)
+                .padding(.vertical, 3)
+                .background(theme.ink.opacity(0.05), in: Capsule())
+        }
+        .buttonStyle(.plain)
     }
 }

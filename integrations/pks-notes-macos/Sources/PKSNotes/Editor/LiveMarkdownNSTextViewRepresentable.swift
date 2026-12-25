@@ -325,14 +325,7 @@ struct LiveMarkdownNSTextViewRepresentable: NSViewRepresentable {
         }
 
         func textView(_ textView: NSTextView, clickedOnLink link: Any, at charIndex: Int) -> Bool {
-            if let url = link as? URL, let handler = parent.onOpenLink {
-                if url.scheme == LeafspanWikiLinkCodec.scheme,
-                   let relativeURL = LeafspanWikiLinkCodec.relativeURL(fromWikiLink: url) {
-                    return handler(relativeURL)
-                }
-                return handler(url)
-            }
-            return false
+            LiveMarkdownLinkClickHandler.handle(link: link, onOpenLink: parent.onOpenLink)
         }
 
         func restyleIfNeeded(_ textView: LiveMarkdownNSTextView, isFocusedOverride: Bool? = nil) {
