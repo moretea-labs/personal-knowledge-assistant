@@ -5624,6 +5624,10 @@ struct NotesWindow: View {
                             root: model.root, selectedURL: model.selected, theme: theme,
                             onOpenFile: { searchFieldFocused = false; openFromSidebar($0) },
                             onPrefetchFile: { model.prefetchFile($0) },
+                            onTogglePin: { try await WorkspaceShortNoteCoordinator.shared.togglePin(at: $0, model: model, secondarySession: secondarySession) },
+                            onPromoteToLongNote: { try await WorkspaceShortNoteCoordinator.shared.promoteToLongNote(at: $0, model: model, secondarySession: secondarySession) },
+                            onDeleteShortNote: { await WorkspaceShortNoteCoordinator.shared.deleteShortNote(at: $0, model: model, secondarySession: secondarySession) },
+                            onPrepareReadShortNotes: { try await WorkspaceShortNoteCoordinator.shared.prepareForRead(urls: $0, model: model, secondarySession: secondarySession) },
                             onWorkspaceMutated: { model.refresh() }, onShowMessage: { model.message = $0 }
                         )
                     case .tags:

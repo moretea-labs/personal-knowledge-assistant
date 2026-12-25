@@ -2536,6 +2536,26 @@ final class NotesModel: ObservableObject {
         message = nil
     }
 
+    private func evictNoteCache(at url: URL) {
+        let std = url.standardizedFileURL.path, raw = url.path
+        noteCache.removeValue(forKey: std); noteCache.removeValue(forKey: raw); noteCacheOrder.removeAll { $0 == std || $0 == raw }
+    }
+    func reloadUnmodifiedNoteIfOpen(at url: URL) {
+        let target = url.standardizedFileURL; evictNoteCache(at: target)
+        guard selected?.standardizedFileURL == target, !isDirty, requestedNote == nil else { return }
+        loadNote(target, preservePDFPreview: previewPDF != nil, reportFailure: false)
+    }
+    func setShortNoteOperationInProgress(_ url: URL?) { fileOperationInProgress = url }
+    func applyShortNotePromotion(from oldURL: URL, to newURL: URL, wasActive: Bool) {
+        if wasActive { clearActiveSurfaceForRemovedNote() }
+        let indexPatched = applyPathMutation(.init(oldURL: oldURL, newURL: newURL)); evictNoteCache(at: oldURL); evictNoteCache(at: newURL)
+        scheduleFilesystemMutationRefresh(parentFolders: [oldURL.deletingLastPathComponent(), newURL.deletingLastPathComponent()], globalIndexHandled: indexPatched)
+    }
+    private func clearActiveSurfaceForRemovedNote() {
+        cancelNoteLoad(); previewTask?.cancel(); persistenceCoordinator.cancelAutoSave(); if autoSavePending { autoSavePending = false }
+        selected = nil; previewPDF = nil; previewImage = nil; previewLeafnote = nil; previewLeafnotePage = nil; draft = ""; baseline = ""; savedFileStamp = nil; externalTitle = nil; externalBody = nil; previewSource = nil; activeMatch = nil
+    }
+
     private func cacheNote(_ url: URL, content: String, stamp: WorkspaceFileStamp, textEncoding: LeafspanTextEncodingKind, lineEnding: LeafspanLineEnding) {
         let key = url.path
         noteCache[key] = CachedNote(content: content, stamp: stamp, textEncoding: textEncoding, lineEnding: lineEnding)
@@ -3471,22 +3491,7 @@ final class NotesModel: ObservableObject {
             var destination: NSURL?
             try FileManager.default.trashItem(at: target, resultingItemURL: &destination)
             if affectsCurrent || isInside(requestedNote, item: target) {
-                cancelNoteLoad()
-                previewTask?.cancel()
-                persistenceCoordinator.cancelAutoSave()
-                if autoSavePending { autoSavePending = false }
-                selected = nil
-                previewPDF = nil
-                previewImage = nil
-                previewLeafnote = nil
-                previewLeafnotePage = nil
-                draft = ""
-                baseline = ""
-                savedFileStamp = nil
-                externalTitle = nil
-                externalBody = nil
-                previewSource = nil
-                activeMatch = nil
+                clearActiveSurfaceForRemovedNote()
             }
             let indexPatched = applyPathRemoval(.init(url: target))
             LeafspanWorkspaceSearchCache.shared.invalidate(path: target.standardizedFileURL.path)

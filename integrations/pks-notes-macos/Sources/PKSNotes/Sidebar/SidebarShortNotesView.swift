@@ -12,6 +12,10 @@ struct SidebarShortNotesView: View {
     let theme: NotesTheme
     let onOpenFile: (URL) -> Void
     let onPrefetchFile: (URL) -> Void
+    var onTogglePin: ((URL) async throws -> Bool)? = nil
+    var onPromoteToLongNote: ((URL) async throws -> URL)? = nil
+    var onDeleteShortNote: ((URL) async -> Bool)? = nil
+    var onPrepareReadShortNotes: (([URL]) async throws -> Void)? = nil
     let onWorkspaceMutated: () -> Void
     let onShowMessage: (String) -> Void
 
@@ -426,9 +430,14 @@ struct SidebarShortNotesView: View {
         let url = entry.url
         Task {
             do {
-                let pinned = try await Task.detached(priority: .userInitiated) {
-                    try LeafspanShortNoteStore.togglePin(at: url)
-                }.value
+                let pinned: Bool
+                if let onTogglePin {
+                    pinned = try await onTogglePin(url)
+                } else {
+                    pinned = try await Task.detached(priority: .userInitiated) {
+                        try LeafspanShortNoteStore.togglePin(at: url)
+                    }.value
+                }
                 reloadNonce &+= 1
                 onShowMessage(pinned ? (isChinese ? "已置顶" : "Pinned") : (isChinese ? "已取消置顶" : "Unpinned"))
             } catch {
@@ -442,11 +451,20 @@ struct SidebarShortNotesView: View {
         let url = entry.url
         Task {
             do {
-                let newURL = try await Task.detached(priority: .userInitiated) {
-                    try LeafspanShortNoteStore.promoteToLongNote(at: url, workspaceRoot: root)
-                }.value
+                let newURL: URL
+                let handledByCoordinator = onPromoteToLongNote != nil
+                if let onPromoteToLongNote {
+                    newURL = try await onPromoteToLongNote(url)
+                } else {
+                    newURL = try await Task.detached(priority: .userInitiated) {
+                        try LeafspanShortNoteStore.promoteToLongNote(at: url, workspaceRoot: root)
+                    }.value
+                }
+                mergeSelection.remove(url.standardizedFileURL)
                 reloadNonce &+= 1
-                onWorkspaceMutated()
+                if !handledByCoordinator {
+                    onWorkspaceMutated()
+                }
                 onOpenFile(newURL)
                 onShowMessage(isChinese ? "已转为长笔记" : "Promoted to Long Note")
             } catch {
@@ -464,6 +482,9 @@ struct SidebarShortNotesView: View {
         let defaultTitle = isChinese ? "短笔记汇编" : "Short Notes Synthesis"
         Task {
             do {
+                if let onPrepareReadShortNotes {
+                    try await onPrepareReadShortNotes(selectedURLs)
+                }
                 let mergedURL = try await Task.detached(priority: .userInitiated) {
                     try LeafspanShortNoteStore.mergeToLongNote(
                         urls: selectedURLs,
@@ -487,6 +508,13 @@ struct SidebarShortNotesView: View {
     private func deleteShortNote(_ entry: LeafspanShortNoteStore.Entry) {
         let url = entry.url
         Task {
+            if let onDeleteShortNote {
+                guard await onDeleteShortNote(url) else { return }
+                mergeSelection.remove(url.standardizedFileURL)
+                reloadNonce &+= 1
+                onShowMessage(isChinese ? "已移至废纸篓" : "Moved to Trash")
+                return
+            }
             do {
                 try await Task.detached(priority: .userInitiated) {
                     try FileManager.default.trashItem(at: url, resultingItemURL: nil)
