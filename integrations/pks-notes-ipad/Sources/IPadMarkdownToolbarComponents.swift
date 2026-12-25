@@ -219,16 +219,33 @@ struct IPadMarkdownOutlineSheet: View {
 
 /// Resolves internal `leafspan-wikilink://` and relative file links for iOS Markdown previews.
 enum IPadMarkdownLinkResolver {
-    /// Resolves a same-document `#anchor` link to the matching `LeafspanMarkdownHeading.id`
-    /// using the shared `LeafspanWorkspaceIndexParser.headingSlug` normalization contract.
+    /// Extracts a percent-decoded, non-empty `#fragment` from a Markdown or WikiLink URL.
+    static func decodedFragment(from link: URL) -> String? {
+        let raw: String?
+        if link.scheme?.lowercased() == LeafspanWikiLinkCodec.scheme {
+            raw = LeafspanWikiLinkCodec.decodeTarget(from: link)?.fragment
+        } else {
+            let direct = link.fragment
+            if let direct, !direct.isEmpty {
+                raw = direct
+            } else if let hashIndex = link.relativeString.firstIndex(of: "#") {
+                raw = String(link.relativeString[link.relativeString.index(after: hashIndex)...])
+            } else {
+                raw = nil
+            }
+        }
+        guard let raw else { return nil }
+        let decoded = (raw.removingPercentEncoding ?? raw)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return decoded.isEmpty ? nil : decoded
+    }
+
+    /// Matches a decoded `#fragment` string against `LeafspanMarkdownHeading.id`
+    /// using the shared `LeafspanWorkspaceIndexParser.headingSlug` contract.
     static func matchingHeadingID(
-        forAnchorURL link: URL,
+        forFragment rawFragment: String,
         in headings: [LeafspanMarkdownHeading]
     ) -> Int? {
-        guard LeafspanLinkKind.classify(url: link, rawString: link.relativeString) == .sameDocumentAnchor else {
-            return nil
-        }
-        let rawFragment = link.fragment ?? String(link.relativeString.drop(while: { $0 != "#" }).dropFirst())
         let decoded = (rawFragment.removingPercentEncoding ?? rawFragment)
             .trimmingCharacters(in: .whitespacesAndNewlines)
         guard !decoded.isEmpty else { return nil }
@@ -238,6 +255,83 @@ enum IPadMarkdownLinkResolver {
         let wantedSlug = LeafspanWorkspaceIndexParser.headingSlug(decoded)
         guard !wantedSlug.isEmpty else { return nil }
         return headings.first(where: { LeafspanWorkspaceIndexParser.headingSlug($0.title) == wantedSlug })?.id
+    }
+
+    /// Resolves a same-document `#anchor` link to the matching `LeafspanMarkdownHeading.id`
+    /// using the shared `LeafspanWorkspaceIndexParser.headingSlug` normalization contract.
+    static func matchingHeadingID(
+        forAnchorURL link: URL,
+        in headings: [LeafspanMarkdownHeading]
+    ) -> Int? {
+        guard LeafspanLinkKind.classify(url: link, rawString: link.relativeString) == .sameDocumentAnchor,
+              let fragment = decodedFragment(from: link) else {
+            return nil
+        }
+        return matchingHeadingID(forFragment: fragment, in: headings)
+    }
+
+    enum LinkOpenDisposition: Equatable {
+        case handled
+        case systemAction
+        case discarded
+
+        var openURLResult: OpenURLAction.Result {
+            switch self {
+            case .handled: .handled
+            case .systemAction: .systemAction
+            case .discarded: .discarded
+            }
+        }
+    }
+
+    static func linkOpenDisposition(
+        for link: URL,
+        onOpenLink: ((URL) -> Bool)?,
+        openInternal: (URL) -> Bool
+    ) -> LinkOpenDisposition {
+        if onOpenLink?(link) == true || openInternal(link) {
+            return .handled
+        }
+        return LeafspanLinkKind.classify(url: link, rawString: link.absoluteString) == .externalWeb
+            ? .systemAction
+            : .discarded
+    }
+
+    static func openURLActionResult(
+        for link: URL,
+        onOpenLink: ((URL) -> Bool)?,
+        openInternal: (URL) -> Bool
+    ) -> OpenURLAction.Result {
+        linkOpenDisposition(for: link, onOpenLink: onOpenLink, openInternal: openInternal).openURLResult
+    }
+
+    @MainActor
+    static func applyPendingAnchor(
+        _ pending: IPadPendingMarkdownAnchor?,
+        loadedURL: URL?,
+        documentURL: URL,
+        loadFailed: Bool,
+        draft: String,
+        cachedHeadings: [LeafspanMarkdownHeading],
+        mode: IPadMarkdownMode,
+        isLivePreviewEngine: Bool,
+        setMode: (IPadMarkdownMode) -> Void,
+        scrollToHeading: (Int) -> Void,
+        consumeToken: ((UInt64) -> Void)?
+    ) {
+        guard let pending,
+              !loadFailed,
+              loadedURL?.standardizedFileURL == documentURL.standardizedFileURL else {
+            return
+        }
+        if mode == .mindMap {
+            setMode(isLivePreviewEngine ? .edit : .read)
+        }
+        let pool = cachedHeadings.isEmpty ? LeafspanMarkdownParser.headings(in: draft) : cachedHeadings
+        if let headingID = matchingHeadingID(forFragment: pending.fragment, in: pool) {
+            scrollToHeading(headingID)
+        }
+        consumeToken?(pending.token)
     }
 
     @MainActor
@@ -250,12 +344,20 @@ enum IPadMarkdownLinkResolver {
         foundation: IPadWorkspaceFoundationState,
         scrollToHeading: (Int) -> Void
     ) -> Bool {
-        if let headingID = matchingHeadingID(
-            forAnchorURL: link,
-            in: cachedHeadings.isEmpty ? LeafspanMarkdownParser.headings(in: draft) : cachedHeadings
-        ) {
+        let headingPool = cachedHeadings.isEmpty ? LeafspanMarkdownParser.headings(in: draft) : cachedHeadings
+        if let headingID = matchingHeadingID(forAnchorURL: link, in: headingPool) {
             scrollToHeading(headingID)
             return true
+        }
+        if let match = resolve(link: link, sourceURL: sourceURL, workspace: workspace),
+           match.kind == .markdown,
+           match.url.standardizedFileURL == sourceURL.standardizedFileURL,
+           let fragment = decodedFragment(from: link) {
+            if let headingID = matchingHeadingID(forFragment: fragment, in: headingPool) {
+                scrollToHeading(headingID)
+                return true
+            }
+            return false
         }
         return open(link: link, sourceURL: sourceURL, workspace: workspace, foundation: foundation)
     }
@@ -277,6 +379,9 @@ enum IPadMarkdownLinkResolver {
             foundation.updateSession(document: match) { session in
                 session.viewport.page = page
             }
+        } else if match.kind == .markdown,
+                  let fragment = decodedFragment(from: link) {
+            foundation.enqueueMarkdownAnchor(fragment: fragment, for: match)
         }
         if foundation.isSplit, foundation.interaction.companionDocumentID == match.id {
             foundation.focusPane(.companion)

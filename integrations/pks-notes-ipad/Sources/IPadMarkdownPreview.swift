@@ -9,6 +9,8 @@ struct MarkdownFilePreview: View {
     var onOpenLink: ((URL) -> Bool)? = nil
     var initialPresentationMode: LeafspanDocumentPresentationMode? = nil
     var onPresentationModeChange: ((LeafspanDocumentPresentationMode) -> Void)? = nil
+    var pendingMarkdownAnchor: IPadPendingMarkdownAnchor? = nil
+    var onConsumeMarkdownAnchor: ((UInt64) -> Void)? = nil
     var isActive: Bool = true
     var onActivate: (() -> Void)? = nil
 
@@ -71,6 +73,8 @@ struct MarkdownFilePreview: View {
         onOpenLink: ((URL) -> Bool)? = nil,
         initialPresentationMode: LeafspanDocumentPresentationMode? = nil,
         onPresentationModeChange: ((LeafspanDocumentPresentationMode) -> Void)? = nil,
+        pendingMarkdownAnchor: IPadPendingMarkdownAnchor? = nil,
+        onConsumeMarkdownAnchor: ((UInt64) -> Void)? = nil,
         isActive: Bool = true,
         onActivate: (() -> Void)? = nil
     ) {
@@ -80,6 +84,8 @@ struct MarkdownFilePreview: View {
         self.onOpenLink = onOpenLink
         self.initialPresentationMode = initialPresentationMode
         self.onPresentationModeChange = onPresentationModeChange
+        self.pendingMarkdownAnchor = pendingMarkdownAnchor
+        self.onConsumeMarkdownAnchor = onConsumeMarkdownAnchor
         self.isActive = isActive
         self.onActivate = onActivate
         if let cached = IPadMarkdownMemoryCache.shared.cachedFast(for: url) {
@@ -195,6 +201,7 @@ struct MarkdownFilePreview: View {
                 loadedURL = url
                 isLoadingDocument = false
                 applyPendingReference()
+                applyPendingMarkdownAnchorIfNeeded()
             } catch {
                 guard !Task.isCancelled else { return }
                 document = LeafspanMarkdownDocumentState()
@@ -205,6 +212,10 @@ struct MarkdownFilePreview: View {
         }
         .onChange(of: insertionRequest?.wrappedValue) { _, _ in
             applyPendingReference()
+        }
+        .onAppear { applyPendingMarkdownAnchorIfNeeded() }
+        .onChange(of: pendingMarkdownAnchor?.token) { _, _ in
+            applyPendingMarkdownAnchorIfNeeded()
         }
         .safeAreaInset(edge: .top, spacing: 0) {
             if presentation == .studyNote {
@@ -668,13 +679,11 @@ struct MarkdownFilePreview: View {
         .environment(
             \.openURL,
             OpenURLAction { link in
-                if onOpenLink?(link) == true {
-                    return .handled
-                }
-                if openInternalNoteLink(link) {
-                    return .handled
-                }
-                return .systemAction
+                IPadMarkdownLinkResolver.openURLActionResult(
+                    for: link,
+                    onOpenLink: onOpenLink,
+                    openInternal: openInternalNoteLink
+                )
             }
         )
         .overlay {
@@ -755,6 +764,16 @@ struct MarkdownFilePreview: View {
     }
 
 
+
+    private func applyPendingMarkdownAnchorIfNeeded() {
+        IPadMarkdownLinkResolver.applyPendingAnchor(
+            pendingMarkdownAnchor, loadedURL: loadedURL, documentURL: url,
+            loadFailed: loadFailed, draft: document.draft, cachedHeadings: cachedHeadings,
+            mode: mode, isLivePreviewEngine: isLivePreviewEngine,
+            setMode: setMode, scrollToHeading: { scrollToHeadingID = $0 },
+            consumeToken: onConsumeMarkdownAnchor
+        )
+    }
 
     private func applyPendingReference() {
         guard loadedURL == url, !loadFailed,

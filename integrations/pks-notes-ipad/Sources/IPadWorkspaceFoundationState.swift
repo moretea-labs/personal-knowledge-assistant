@@ -8,12 +8,19 @@ struct IPadPendingPDFNavigation: Equatable, Sendable {
     let target: LeafspanPDFNavigationTarget
 }
 
+struct IPadPendingMarkdownAnchor: Equatable, Sendable {
+    let token: UInt64
+    let documentID: String
+    let fragment: String
+}
+
 @MainActor
 final class IPadWorkspaceFoundationState: ObservableObject {
     @Published private(set) var interaction = LeafspanWorkspaceInteractionState()
     @Published private(set) var sessions: [String: LeafspanDocumentSessionState] = [:]
     @Published private(set) var isCompanionBoundToPrimaryStudyNote = false
     @Published private(set) var pendingPDFNavigationByDocumentID: [String: IPadPendingPDFNavigation] = [:]
+    @Published private(set) var pendingMarkdownAnchorByDocumentID: [String: IPadPendingMarkdownAnchor] = [:]
 
     private var workspaceRoot: URL?
     private var workspaceNamespace: String?
@@ -21,6 +28,7 @@ final class IPadWorkspaceFoundationState: ObservableObject {
     private var pendingRestoration: PersistedWorkspaceContext?
     private var persistTask: Task<Void, Never>?
     private var nextPDFNavigationToken: UInt64 = 0
+    private var nextMarkdownAnchorToken: UInt64 = 0
 
     var isContentFocused: Bool {
         interaction.layout == .focus || interaction.navigation == .hidden
@@ -51,6 +59,8 @@ final class IPadWorkspaceFoundationState: ObservableObject {
             workspaceRoot = root.standardizedFileURL
             workspaceNamespace = namespace
             sessions = [:]
+            pendingPDFNavigationByDocumentID = [:]
+            pendingMarkdownAnchorByDocumentID = [:]
             interaction = LeafspanWorkspaceInteractionState()
             pendingRestoration = loadPersistedContext(namespace: namespace)
         } else {
@@ -252,6 +262,29 @@ final class IPadWorkspaceFoundationState: ObservableObject {
         pendingPDFNavigationByDocumentID.removeValue(forKey: document.id)
     }
 
+    func enqueueMarkdownAnchor(
+        fragment: String,
+        for document: LeafspanDocument
+    ) {
+        let trimmed = fragment.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        nextMarkdownAnchorToken &+= 1
+        pendingMarkdownAnchorByDocumentID[document.id] = IPadPendingMarkdownAnchor(
+            token: nextMarkdownAnchorToken,
+            documentID: document.id,
+            fragment: trimmed
+        )
+    }
+
+    func pendingMarkdownAnchor(for document: LeafspanDocument) -> IPadPendingMarkdownAnchor? {
+        pendingMarkdownAnchorByDocumentID[document.id]
+    }
+
+    func consumeMarkdownAnchor(token: UInt64, for document: LeafspanDocument) {
+        guard pendingMarkdownAnchorByDocumentID[document.id]?.token == token else { return }
+        pendingMarkdownAnchorByDocumentID.removeValue(forKey: document.id)
+    }
+
     func migrateDocumentLocation(from oldURL: URL, to newURL: URL?) {
         let oldPath = oldURL.standardizedFileURL.path
         let oldPrefix = oldPath.hasSuffix("/") ? oldPath : oldPath + "/"
@@ -296,6 +329,17 @@ final class IPadWorkspaceFoundationState: ObservableObject {
             )
         }
         pendingPDFNavigationByDocumentID = nextPendingPDF
+
+        var nextPendingMarkdown: [String: IPadPendingMarkdownAnchor] = [:]
+        for (key, value) in pendingMarkdownAnchorByDocumentID {
+            guard let nextID = mappedID(key) else { continue }
+            nextPendingMarkdown[nextID] = IPadPendingMarkdownAnchor(
+                token: value.token,
+                documentID: nextID,
+                fragment: value.fragment
+            )
+        }
+        pendingMarkdownAnchorByDocumentID = nextPendingMarkdown
 
         if let primaryID = interaction.primaryDocumentID {
             interaction.primaryDocumentID = mappedID(primaryID)
@@ -342,6 +386,7 @@ final class IPadWorkspaceFoundationState: ObservableObject {
         pendingRestoration = nil
         sessions = [:]
         pendingPDFNavigationByDocumentID = [:]
+        pendingMarkdownAnchorByDocumentID = [:]
         isCompanionBoundToPrimaryStudyNote = false
         interaction = LeafspanWorkspaceInteractionState()
     }
@@ -374,6 +419,9 @@ final class IPadWorkspaceFoundationState: ObservableObject {
         }
         sessions = nextSessions
         pendingPDFNavigationByDocumentID = pendingPDFNavigationByDocumentID.filter {
+            knownDocuments[$0.key] != nil
+        }
+        pendingMarkdownAnchorByDocumentID = pendingMarkdownAnchorByDocumentID.filter {
             knownDocuments[$0.key] != nil
         }
 

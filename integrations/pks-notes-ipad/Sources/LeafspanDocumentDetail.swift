@@ -9,6 +9,8 @@ struct LeafspanDocumentDetail: View {
     let workspaceRoot: URL?
     var initialPresentationMode: LeafspanDocumentPresentationMode? = nil
     var onPresentationModeChange: ((LeafspanDocumentPresentationMode) -> Void)? = nil
+    var pendingMarkdownAnchor: IPadPendingMarkdownAnchor? = nil
+    var onConsumeMarkdownAnchor: ((UInt64) -> Void)? = nil
     var initialPDFPage: Int? = nil
     var pendingPDFNavigation: IPadPendingPDFNavigation? = nil
     var onConsumePDFNavigation: ((UInt64) -> Void)? = nil
@@ -27,6 +29,8 @@ struct LeafspanDocumentDetail: View {
                         url: document.url,
                         initialPresentationMode: initialPresentationMode,
                         onPresentationModeChange: onPresentationModeChange,
+                        pendingMarkdownAnchor: pendingMarkdownAnchor,
+                        onConsumeMarkdownAnchor: onConsumeMarkdownAnchor,
                         isActive: isActive,
                         onActivate: onActivate
                     )

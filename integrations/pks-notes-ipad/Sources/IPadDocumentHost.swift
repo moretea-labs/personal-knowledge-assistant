@@ -79,6 +79,10 @@ struct IPadDocumentHost: View {
                     workspaceRoot: workspaceRoot,
                     initialPresentationMode: currentPresentationMode(for: document),
                     onPresentationModeChange: { updatePresentationMode($0, for: document) },
+                    pendingMarkdownAnchor: foundation.pendingMarkdownAnchor(for: document),
+                    onConsumeMarkdownAnchor: { token in
+                        foundation.consumeMarkdownAnchor(token: token, for: document)
+                    },
                     initialPDFPage: foundation.session(for: document).viewport.page,
                     pendingPDFNavigation: foundation.pendingPDFNavigation(for: document),
                     onConsumePDFNavigation: { token in
@@ -105,6 +109,10 @@ struct IPadDocumentHost: View {
                     workspaceRoot: workspaceRoot,
                     initialPresentationMode: currentPresentationMode(for: companionDocument),
                     onPresentationModeChange: { updatePresentationMode($0, for: companionDocument) },
+                    pendingMarkdownAnchor: foundation.pendingMarkdownAnchor(for: companionDocument),
+                    onConsumeMarkdownAnchor: { token in
+                        foundation.consumeMarkdownAnchor(token: token, for: companionDocument)
+                    },
                     initialPDFPage: foundation.session(for: companionDocument).viewport.page,
                     pendingPDFNavigation: foundation.pendingPDFNavigation(for: companionDocument),
                     onConsumePDFNavigation: { token in
@@ -130,6 +138,12 @@ struct IPadDocumentHost: View {
                 initialPresentationMode: document.flatMap { currentPresentationMode(for: $0) },
                 onPresentationModeChange: { mode in
                     if let document { updatePresentationMode(mode, for: document) }
+                },
+                pendingMarkdownAnchor: document.flatMap { foundation.pendingMarkdownAnchor(for: $0) },
+                onConsumeMarkdownAnchor: { token in
+                    if let document {
+                        foundation.consumeMarkdownAnchor(token: token, for: document)
+                    }
                 },
                 initialPDFPage: document.flatMap { foundation.session(for: $0).viewport.page },
                 pendingPDFNavigation: document.flatMap { foundation.pendingPDFNavigation(for: $0) },
