@@ -680,5 +680,37 @@ final class PDFAnnotationAndCitationTests: XCTestCase {
         let page2Annotations = document.page(at: 1)?.annotations ?? []
         XCTAssertEqual(page2Annotations.count, 2)
         XCTAssertTrue(page2Annotations.allSatisfy { $0.userName == "leafspan-cited:cited-1" })
+
+        XCTAssertTrue(
+            MacPDFJumpFeedbackRecovery.shouldPresentOnInvalidPageCleared(
+                newInvalidRequestedPage: nil,
+                hasPendingJump: true,
+                requestedPage: 2,
+                requestedAnchor: nil
+            )
+        )
+        XCTAssertFalse(
+            MacPDFJumpFeedbackRecovery.shouldPresentOnInvalidPageCleared(
+                newInvalidRequestedPage: 99,
+                hasPendingJump: true,
+                requestedPage: 2,
+                requestedAnchor: nil
+            )
+        )
+        XCTAssertFalse(
+            MacPDFJumpFeedbackRecovery.shouldPresentOnInvalidPageCleared(
+                newInvalidRequestedPage: nil,
+                hasPendingJump: false,
+                requestedPage: 2,
+                requestedAnchor: nil
+            )
+        )
+
+        let coordinator = StandaloneSecondaryPDFView.Coordinator()
+        coordinator.recordNavigation(sequence: 1, page: 1, anchor: nil)
+        coordinator.recordNavigation(sequence: 2, page: 2, anchor: anchor)
+        XCTAssertEqual(coordinator.lastNavigationSequence, 2)
+        XCTAssertEqual(coordinator.pendingRequestedPage, 2)
+        XCTAssertEqual(coordinator.pendingRequestedAnchor, anchor)
     }
 }

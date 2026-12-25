@@ -107,6 +107,19 @@ enum MacPDFJumpArrivalMessage {
     }
 }
 
+enum MacPDFJumpFeedbackRecovery {
+    static func shouldPresentOnInvalidPageCleared(
+        newInvalidRequestedPage: Int?,
+        hasPendingJump: Bool,
+        requestedPage: Int?,
+        requestedAnchor: PDFSourceAnchor?
+    ) -> Bool {
+        newInvalidRequestedPage == nil
+            && hasPendingJump
+            && (requestedAnchor != nil || requestedPage != nil)
+    }
+}
+
 struct MacPDFJumpFeedbackModifier: ViewModifier {
     let url: URL
     let navigationSequence: UInt64
@@ -120,6 +133,7 @@ struct MacPDFJumpFeedbackModifier: ViewModifier {
     @State private var jumpArrivalMessage: String?
     @State private var jumpPulseActive = false
     @State private var jumpFeedbackTask: Task<Void, Never>?
+    @State private var hasPendingJump = false
 
     func body(content: Content) -> some View {
         content
@@ -136,23 +150,35 @@ struct MacPDFJumpFeedbackModifier: ViewModifier {
             .animation(.easeOut(duration: 0.25), value: jumpPulseActive)
             .onAppear {
                 if requestedAnchor != nil || requestedPage != nil {
+                    hasPendingJump = true
                     presentFeedback()
                 }
             }
             .onChange(of: navigationSequence) { _, _ in
                 if requestedAnchor != nil || requestedPage != nil {
+                    hasPendingJump = true
                     presentFeedback()
                 }
             }
             .onChange(of: url) { _, _ in
                 if requestedAnchor != nil || requestedPage != nil {
+                    hasPendingJump = true
                     presentFeedback()
                 } else {
                     clearFeedback()
                 }
             }
-            .onChange(of: invalidRequestedPage) { _, _ in
-                refreshFeedbackIfVisible()
+            .onChange(of: invalidRequestedPage) { _, newValue in
+                if MacPDFJumpFeedbackRecovery.shouldPresentOnInvalidPageCleared(
+                    newInvalidRequestedPage: newValue,
+                    hasPendingJump: hasPendingJump,
+                    requestedPage: requestedPage,
+                    requestedAnchor: requestedAnchor
+                ) {
+                    presentFeedback()
+                } else {
+                    refreshFeedbackIfVisible()
+                }
             }
             .onChange(of: invalidRequestedSelection) { _, _ in
                 refreshFeedbackIfVisible()
@@ -167,6 +193,7 @@ struct MacPDFJumpFeedbackModifier: ViewModifier {
         jumpFeedbackTask = nil
         jumpArrivalMessage = nil
         jumpPulseActive = false
+        hasPendingJump = false
     }
 
     private func refreshFeedbackIfVisible() {
@@ -199,8 +226,11 @@ struct MacPDFJumpFeedbackModifier: ViewModifier {
             citedPageCounts: citedPageCounts,
             isChinese: isChinese
         ) else {
+            jumpArrivalMessage = nil
+            jumpPulseActive = false
             return
         }
+        hasPendingJump = false
         jumpArrivalMessage = message
         jumpPulseActive = true
         jumpFeedbackTask = Task { @MainActor in
@@ -210,6 +240,71 @@ struct MacPDFJumpFeedbackModifier: ViewModifier {
             try? await Task.sleep(for: .milliseconds(3200))
             guard !Task.isCancelled else { return }
             jumpArrivalMessage = nil
+        }
+    }
+}
+
+@MainActor
+enum MacPDFOverlaySyncCoordinator {
+    static func sync(
+        pdf: URL?,
+        root: URL?,
+        controller: PDFReaderController,
+        annotationStore: PDFAnnotationStore,
+        cachedBacklinks: [NoteBacklink]?,
+        workspaceFiles: [NoteItem],
+        isStillCurrent: @escaping @MainActor () -> Bool
+    ) -> Task<Void, Never>? {
+        guard let pdf else {
+            controller.syncOverlayAnnotations(highlights: [], citedRegions: [])
+            return nil
+        }
+        let targetPDF = pdf.standardizedFileURL
+        let stdRoot = root?.standardizedFileURL
+        annotationStore.syncEmbeddedAnnotations(
+            from: controller.document,
+            for: targetPDF,
+            in: stdRoot
+        )
+        let highlights = annotationStore.annotations(for: targetPDF, in: stdRoot)
+        controller.syncOverlayAnnotations(
+            highlights: highlights,
+            citedRegions: []
+        )
+        guard let stdRoot else { return nil }
+        if let cachedBacklinks, cachedBacklinks.isEmpty, workspaceFiles.isEmpty {
+            return nil
+        }
+        return Task { @MainActor in
+            let extractTask = Task.detached(priority: .userInitiated) { () -> [PDFCitedRegion] in
+                let backlinks: [NoteBacklink]
+                if let cachedBacklinks {
+                    backlinks = cachedBacklinks
+                } else {
+                    backlinks = WorkspaceBacklinks.scan(
+                        target: targetPDF,
+                        root: stdRoot,
+                        files: workspaceFiles
+                    ).backlinks
+                }
+                guard !Task.isCancelled, !backlinks.isEmpty else { return [] }
+                return PDFCitationReferenceComposer.extractCitedRegions(
+                    for: targetPDF,
+                    in: stdRoot,
+                    backlinks: backlinks
+                )
+            }
+            let citedRegions = await withTaskCancellationHandler {
+                await extractTask.value
+            } onCancel: {
+                extractTask.cancel()
+            }
+            guard !Task.isCancelled, isStillCurrent() else { return }
+            let latestHighlights = annotationStore.annotations(for: targetPDF, in: stdRoot)
+            controller.syncOverlayAnnotations(
+                highlights: latestHighlights,
+                citedRegions: citedRegions
+            )
         }
     }
 }

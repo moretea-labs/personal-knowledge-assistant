@@ -544,6 +544,7 @@ struct NotesWindow: View {
     @State private var studyNoteDropTargeted = false
     @State private var pdfCaptureTask: Task<Void, Never>?
     @State private var pdfOverlaySyncTask: Task<Void, Never>?
+    @State private var secondaryPDFOverlaySyncTask: Task<Void, Never>?
     @State private var mindMapImportTask: Task<Void, Never>?
     @State private var loadedPDFDocument: PDFDocument?
     @State private var loadedPDFLoadFailure: PDFDocumentLoadFailure?
@@ -1066,18 +1067,27 @@ struct NotesWindow: View {
         .onChange(of: model.root) { _, newRoot in
             pdfAnnotationStore.load(for: newRoot)
             syncPDFOverlays()
+            syncSecondaryPDFOverlays()
         }
         .onChange(of: pdfAnnotationStore.annotationsByPDF) { _, _ in
             syncPDFOverlays()
+            syncSecondaryPDFOverlays()
         }
         .onReceive(model.relationshipState.$backlinks) { _ in
             syncPDFOverlays()
+            syncSecondaryPDFOverlays()
         }
         .onChange(of: loadedPDFURL) { _, _ in
             syncPDFOverlays()
         }
         .onChange(of: pdfReaderController.pageCount) { _, _ in
             syncPDFOverlays()
+        }
+        .onChange(of: secondaryPane?.fileURL?.standardizedFileURL) { _, _ in
+            syncSecondaryPDFOverlays()
+        }
+        .onChange(of: secondaryPDFReaderController.pageCount) { _, _ in
+            syncSecondaryPDFOverlays()
         }
         .onChange(of: model.previewPDF) { _, pdf in
             if pdf == nil {
@@ -7780,55 +7790,38 @@ struct NotesWindow: View {
     @MainActor
     private func syncPDFOverlays() {
         pdfOverlaySyncTask?.cancel()
-        pdfOverlaySyncTask = nil
-        guard let pdf = model.previewPDF else {
-            pdfReaderController.syncOverlayAnnotations(highlights: [], citedRegions: [])
-            return
-        }
-        let targetPDF = pdf.standardizedFileURL
+        let targetPDF = model.previewPDF?.standardizedFileURL
         let root = model.root?.standardizedFileURL
-        pdfAnnotationStore.syncEmbeddedAnnotations(
-            from: pdfReaderController.document,
-            for: targetPDF,
-            in: root
-        )
-        let highlights = pdfAnnotationStore.annotations(for: targetPDF, in: root)
-        let backlinks = model.backlinks
-        guard let root, !backlinks.isEmpty else {
-            pdfReaderController.syncOverlayAnnotations(
-                highlights: highlights,
-                citedRegions: []
-            )
-            return
+        pdfOverlaySyncTask = MacPDFOverlaySyncCoordinator.sync(
+            pdf: targetPDF,
+            root: root,
+            controller: pdfReaderController,
+            annotationStore: pdfAnnotationStore,
+            cachedBacklinks: model.backlinks,
+            workspaceFiles: []
+        ) {
+            model.previewPDF?.standardizedFileURL == targetPDF && model.root?.standardizedFileURL == root
         }
-        // Apply in-memory highlights immediately without waiting on disk backlink scans,
-        // then extract cited regions off @MainActor so PDF switching never blocks UI.
-        pdfReaderController.syncOverlayAnnotations(
-            highlights: highlights,
-            citedRegions: []
-        )
-        pdfOverlaySyncTask = Task { @MainActor in
-            let extractTask = Task.detached(priority: .userInitiated) {
-                PDFCitationReferenceComposer.extractCitedRegions(
-                    for: targetPDF,
-                    in: root,
-                    backlinks: backlinks
-                )
+    }
+
+    @MainActor
+    private func syncSecondaryPDFOverlays() {
+        secondaryPDFOverlaySyncTask?.cancel()
+        let targetPDF: URL? = if case .pdf(let pdf) = secondaryPane { pdf.standardizedFileURL } else { nil }
+        let root = model.root?.standardizedFileURL
+        let cached = (inspectedDocumentURL?.standardizedFileURL == targetPDF && !model.backlinks.isEmpty) ? model.backlinks : nil
+        secondaryPDFOverlaySyncTask = MacPDFOverlaySyncCoordinator.sync(
+            pdf: targetPDF,
+            root: root,
+            controller: secondaryPDFReaderController,
+            annotationStore: pdfAnnotationStore,
+            cachedBacklinks: cached,
+            workspaceFiles: allOpenableWorkspaceItems
+        ) {
+            if case .pdf(let current) = secondaryPane {
+                return current.standardizedFileURL == targetPDF && model.root?.standardizedFileURL == root
             }
-            let citedRegions = await withTaskCancellationHandler {
-                await extractTask.value
-            } onCancel: {
-                extractTask.cancel()
-            }
-            guard !Task.isCancelled,
-                  model.previewPDF?.standardizedFileURL == targetPDF,
-                  model.root?.standardizedFileURL == root else { return }
-            let latestHighlights = pdfAnnotationStore.annotations(for: targetPDF, in: root)
-            pdfReaderController.syncOverlayAnnotations(
-                highlights: latestHighlights,
-                citedRegions: citedRegions
-            )
-            pdfOverlaySyncTask = nil
+            return false
         }
     }
 
