@@ -305,6 +305,7 @@ struct MacLiveInlineRichBlockCard: View {
             .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
         case .table(let table):
             MacLiveInlineTableView(table: table, theme: theme)
+                .equatable()
                 .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -339,10 +340,26 @@ struct MacLiveInlineRichBlockCard: View {
 }
 
 enum MacLiveInlineTableFormatter {
+    private final class CellCacheBox: NSObject {
+        let attributed: AttributedString
+        init(_ attributed: AttributedString) { self.attributed = attributed }
+    }
+
+    private static let cellCache: NSCache<NSString, CellCacheBox> = {
+        let cache = NSCache<NSString, CellCacheBox>()
+        cache.countLimit = 512
+        return cache
+    }()
+
     /// Renders inline Markdown (`**bold**`, `*italic*`, `` `code` ``, `~~strike~~`, `[link](url)`) inside GFM table cells.
+    /// Results are bounded-cached so scrolling or sibling edits never re-parse every cell on the main thread.
     static func attributedCell(_ raw: String, isHeader: Bool, theme: NotesTheme) -> AttributedString {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return AttributedString("") }
+        let cacheKey = "\(theme.rawValue)|\(isHeader ? "h" : "b")|\(trimmed)" as NSString
+        if let cached = cellCache.object(forKey: cacheKey) {
+            return cached.attributed
+        }
         let options = AttributedString.MarkdownParsingOptions(
             allowsExtendedAttributes: true,
             interpretedSyntax: .inlineOnlyPreservingWhitespace
@@ -360,6 +377,7 @@ enum MacLiveInlineTableFormatter {
                 result[range].underlineStyle = .single
             }
         }
+        cellCache.setObject(CellCacheBox(result), forKey: cacheKey)
         return result
     }
 
@@ -457,9 +475,13 @@ private struct ProportionalTableRowLayout: Layout {
     }
 }
 
-private struct MacLiveInlineTableView: View {
+private struct MacLiveInlineTableView: View, Equatable {
     let table: LeafspanLiveMarkdownTable
     let theme: NotesTheme
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.table == rhs.table && lhs.theme == rhs.theme
+    }
 
     private func alignment(for column: Int) -> Alignment {
         guard table.alignments.indices.contains(column) else { return .leading }
@@ -593,7 +615,7 @@ private struct LiveImageThumbnailView: View {
             let targetPath = path
             let noteDir = currentNoteURL?.deletingLastPathComponent()
             let root = workspaceRoot
-            let decodedImage: NSImage? = await Task.detached(priority: .utility) {
+            let resolved: (url: URL, metadata: LocalAttachmentImageMetadata)? = await Task.detached(priority: .utility) {
                 var candidateURL: URL?
                 if let url = URL(string: targetPath), url.isFileURL {
                     candidateURL = url
@@ -613,10 +635,51 @@ private struct LiveImageThumbnailView: View {
                    vals.ubiquitousItemDownloadingStatus == .notDownloaded {
                     return nil
                 }
-                return NSImage(contentsOfFile: fileURL.path)
+                guard let metadata = LocalAttachmentImageMetadata.inspect(fileURL) else { return nil }
+                return (fileURL, metadata)
             }.value
             guard !Task.isCancelled else { return }
-            localImage = decodedImage
+            guard let resolved else {
+                isLoading = false
+                return
+            }
+
+            if let cached = LocalAttachmentImageCache.image(for: resolved.metadata.cacheKey) {
+                localImage = cached
+                isLoading = false
+                return
+            }
+
+            if let raster = await Task.detached(priority: .utility, operation: {
+                LocalAttachmentImageDecoder.decodeStatic(resolved.url)
+            }).value {
+                guard !Task.isCancelled else { return }
+                let decoded = NSImage(cgImage: raster.image, size: .zero)
+                LocalAttachmentImageCache.store(
+                    decoded,
+                    key: resolved.metadata.cacheKey,
+                    cost: raster.cost
+                )
+                localImage = decoded
+                isLoading = false
+                return
+            }
+
+            // Fallback for animated GIFs or exotic formats: load mapped data off-main and cache.
+            let loadedImage: NSImage? = await Task.detached(priority: .utility) {
+                guard let data = try? Data(contentsOf: resolved.url, options: .mappedIfSafe),
+                      data.count == resolved.metadata.byteCount else { return nil }
+                return NSImage(data: data)
+            }.value
+            guard !Task.isCancelled else { return }
+            if let loadedImage {
+                LocalAttachmentImageCache.store(
+                    loadedImage,
+                    key: resolved.metadata.cacheKey,
+                    cost: resolved.metadata.byteCount
+                )
+            }
+            localImage = loadedImage
             isLoading = false
         }
     }

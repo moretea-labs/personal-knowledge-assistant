@@ -39,11 +39,26 @@ final class LiveMarkdownNSTextView: NSTextView {
     private var lastLayoutCopiedRange: NSRange?
     private var lastLayoutChineseLocale: Bool = false
     private var codeButtonsDirty: Bool = true
+    private let copyButtonScrollTracker = LiveMarkdownCopyButtonScrollTracker()
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         if window != nil {
+            updateCopyButtonScrollObserver()
             onDidMoveToWindow?()
+        } else {
+            copyButtonScrollTracker.detach()
+        }
+    }
+
+    private func updateCopyButtonScrollObserver() {
+        copyButtonScrollTracker.update(
+            clipView: window != nil ? enclosingScrollView?.contentView : nil,
+            active: !cachedCodeBlocks.isEmpty
+        ) { [weak self] in
+            guard let self else { return }
+            self.codeButtonsDirty = true
+            self.repositionCodeBlockCopyButtons()
         }
     }
 
@@ -186,6 +201,7 @@ final class LiveMarkdownNSTextView: NSTextView {
             cachedCodeBlocks = LiveMarkdownCodeBlockExtractor.extract(from: current)
             codeButtonsDirty = true
         }
+        updateCopyButtonScrollObserver()
         repositionCodeBlockCopyButtons()
     }
 
@@ -219,21 +235,32 @@ final class LiveMarkdownNSTextView: NSTextView {
         lastLayoutChineseLocale = isChineseLocale
         codeButtonsDirty = false
 
+        let visibleCharFilter = LiveMarkdownGlyphGeometry.nearVisibleCharacterRange(
+            in: self,
+            textStorage: textStorage,
+            layoutManager: layoutManager,
+            textContainer: textContainer
+        )
+
         var validBlocks: [(LiveMarkdownFencedCodeBlock, NSRect)] = []
         let totalLen = textStorage.length
         for block in cachedCodeBlocks {
             guard block.fullRange.location >= 0,
                   NSMaxRange(block.fullRange) <= totalLen,
                   block.fullRange.length > 0 else { continue }
+            if let filter = visibleCharFilter {
+                if filter.length == 0 { continue }
+                if NSMaxRange(block.fullRange) < filter.location { continue }
+                if block.fullRange.location > NSMaxRange(filter) { break }
+            }
             let glyphRange = layoutManager.glyphRange(forCharacterRange: block.fullRange, actualCharacterRange: nil)
-            guard glyphRange.length > 0 else { continue }
-            let bounding = layoutManager.boundingRect(forGlyphRange: glyphRange, in: textContainer)
-            guard bounding.height > 12 else { continue }
+            guard let span = LiveMarkdownGlyphGeometry.verticalSpan(forGlyphRange: glyphRange, in: layoutManager),
+                  (span.maxY - span.minY) > 12 else { continue }
             let cardRect = NSRect(
                 x: origin.x + padding,
-                y: origin.y + bounding.minY - 4,
+                y: origin.y + span.minY - 4,
                 width: cardWidth,
-                height: bounding.height + 8
+                height: (span.maxY - span.minY) + 8
             )
             validBlocks.append((block, cardRect))
         }
@@ -353,14 +380,12 @@ final class LiveMarkdownNSTextView: NSTextView {
             guard effective.length > 0, NSMaxRange(effective) > lastDrawnEnd else { return }
             lastDrawnEnd = NSMaxRange(effective)
             let glyphRange = layoutManager.glyphRange(forCharacterRange: effective, actualCharacterRange: nil)
-            guard glyphRange.length > 0 else { return }
-            let bounding = layoutManager.boundingRect(forGlyphRange: glyphRange, in: textContainer)
-            guard bounding.height > 0 else { return }
+            guard let span = LiveMarkdownGlyphGeometry.verticalSpan(forGlyphRange: glyphRange, in: layoutManager) else { return }
             let cardRect = NSRect(
                 x: origin.x + padding,
-                y: origin.y + bounding.minY - 4,
+                y: origin.y + span.minY - 4,
                 width: cardWidth,
-                height: bounding.height + 8
+                height: (span.maxY - span.minY) + 8
             )
             guard cardRect.intersects(rect) else { return }
             let path = NSBezierPath(roundedRect: cardRect, xRadius: 8, yRadius: 8)
@@ -507,11 +532,9 @@ final class LiveMarkdownNSTextView: NSTextView {
             guard effective.length > 0, NSMaxRange(effective) > lastDrawnEnd else { return }
             lastDrawnEnd = NSMaxRange(effective)
             let glyphRange = layoutManager.glyphRange(forCharacterRange: effective, actualCharacterRange: nil)
-            guard glyphRange.length > 0 else { return }
-            let bounding = layoutManager.boundingRect(forGlyphRange: glyphRange, in: textContainer)
-            guard bounding.height > 0 else { return }
-            let yMin = origin.y + bounding.minY + 1
-            let height = max(10, bounding.height - 2)
+            guard let span = LiveMarkdownGlyphGeometry.verticalSpan(forGlyphRange: glyphRange, in: layoutManager) else { return }
+            let yMin = origin.y + span.minY + 1
+            let height = max(10, (span.maxY - span.minY) - 2)
             bar.color.setFill()
             for level in 0..<max(1, bar.depth) {
                 let barRect = NSRect(
@@ -536,9 +559,8 @@ final class LiveMarkdownNSTextView: NSTextView {
         textStorage.enumerateAttribute(.leafspanHorizontalRule, in: visibleCharRange, options: []) { value, attrRange, _ in
             guard let color = value as? NSColor, attrRange.length > 0 else { return }
             let glyphRange = layoutManager.glyphRange(forCharacterRange: attrRange, actualCharacterRange: nil)
-            guard glyphRange.length > 0 else { return }
-            let bounding = layoutManager.boundingRect(forGlyphRange: glyphRange, in: textContainer)
-            let y = floor(origin.y + bounding.midY) + 0.5
+            guard let span = LiveMarkdownGlyphGeometry.verticalSpan(forGlyphRange: glyphRange, in: layoutManager) else { return }
+            let y = floor(origin.y + (span.minY + span.maxY) * 0.5) + 0.5
             let ruleRect = NSRect(x: origin.x + padding, y: y, width: width, height: 1)
             guard ruleRect.insetBy(dx: 0, dy: -2).intersects(rect) else { return }
             color.setFill()

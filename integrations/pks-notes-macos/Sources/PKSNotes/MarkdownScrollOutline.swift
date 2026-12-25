@@ -234,6 +234,58 @@ final class MarkdownHeadingLocationStore: ObservableObject {
     private var contentOriginY: CGFloat = 0
     private var viewportHeight: CGFloat = 0
     private var scrollGate = MarkdownOutlineScrollGate()
+    private weak var observedClipView: NSClipView?
+    private var scrollObserver: NSObjectProtocol?
+
+    deinit {
+        if let scrollObserver {
+            NotificationCenter.default.removeObserver(scrollObserver)
+        }
+    }
+
+    /// Observes AppKit `NSClipView` bounds changes directly instead of running a
+    /// SwiftUI `GeometryReader` + `PreferenceKey` inside `ScrollView` on every 120Hz frame.
+    func attachScrollView(_ scrollView: NSScrollView) {
+        let clipView = scrollView.contentView
+        guard observedClipView !== clipView else { return }
+        detachScrollView()
+        observedClipView = clipView
+        clipView.postsBoundsChangedNotifications = true
+        scrollObserver = NotificationCenter.default.addObserver(
+            forName: NSView.boundsDidChangeNotification,
+            object: clipView,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.syncFromClipView()
+            }
+        }
+        syncFromClipView()
+    }
+
+    func detachScrollView() {
+        if let scrollObserver {
+            NotificationCenter.default.removeObserver(scrollObserver)
+            self.scrollObserver = nil
+        }
+        observedClipView = nil
+    }
+
+    private func syncFromClipView() {
+        guard !headings.isEmpty, let clipView = observedClipView else { return }
+        let bounds = clipView.bounds
+        let rawOriginY: CGFloat
+        if clipView.isFlipped {
+            rawOriginY = -bounds.origin.y
+        } else {
+            let docHeight = clipView.documentRect.height
+            let scrolledDown = max(0, docHeight - bounds.height - bounds.origin.y)
+            rawOriginY = -scrolledDown
+        }
+        // Quantize to 48pt buckets to eliminate unnecessary active-heading recomputation.
+        let quantized = (rawOriginY / 48).rounded() * 48
+        updateContentOrigin(quantized, viewportHeight: bounds.height)
+    }
 
     func configure(
         headings: [MarkdownOutlineHeading],

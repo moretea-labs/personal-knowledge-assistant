@@ -151,7 +151,7 @@ enum MacLiveMarkdownStyler {
 
         let source = textStorage.string
         let nsText = source as NSString
-        let doc = LeafspanLiveMarkdownEngine.parse(
+        let doc = LiveMarkdownParsedDocumentCache.parse(
             source,
             externalReferenceDefinitions: externalReferenceDefinitions
         )

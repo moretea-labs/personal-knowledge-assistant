@@ -132,7 +132,7 @@ enum LocalAttachmentImageDecoder {
 }
 
 @MainActor
-private enum LocalAttachmentImageCache {
+enum LocalAttachmentImageCache {
     static let images: NSCache<NSString, NSImage> = {
         let cache = NSCache<NSString, NSImage>()
         cache.countLimit = 24

@@ -106,6 +106,11 @@ struct LiveMarkdownNSTextViewRepresentable: NSViewRepresentable {
             if noteChanged { textView.applyNoteSwitchText(text) } else { textView.applyExternalTextPreservingUndo(text, selection: textView.selectedRange()) }
             context.coordinator.isProgrammaticUpdate = false
             context.coordinator.restyle(textView)
+            if noteChanged {
+                scrollView.contentView.scroll(to: .zero)
+                scrollView.reflectScrolledClipView(scrollView.contentView)
+                onConfigureTextView?(textView, scrollView)
+            }
         } else if !textView.hasMarkedText() {
             context.coordinator.restyleIfThemeChanged(textView)
         }
