@@ -24,6 +24,7 @@ final class NotesModel: ObservableObject {
     @Published private(set) var globalFileIndexReady = false
     @Published private(set) var globalFileIndexRevision: UInt64 = 0
     @Published private(set) var loadingNote = false
+    @Published private(set) var loadingNoteFromCloud = false
     @Published private(set) var selected: URL? {
         didSet { publishDocumentContentState() }
     }
@@ -2382,9 +2383,8 @@ final class NotesModel: ObservableObject {
         loadIdentity = nil
         pendingMatch = nil
         pendingMatchQuery = nil
-        if loadingNote {
-            loadingNote = false
-        }
+        if loadingNote { loadingNote = false }
+        if loadingNoteFromCloud { loadingNoteFromCloud = false }
     }
 
     /// Warm exactly one strongly signalled local target (for example a hovered row).
@@ -2434,7 +2434,7 @@ final class NotesModel: ObservableObject {
         requestedNote = url
         let identity = UUID()
         loadIdentity = identity
-        loadingNote = true
+        loadingNote = true; loadingNoteFromCloud = WorkspaceFiles.isDataless(url)
         message = nil
 
         // Warmup never owns content. An actual click cancels any remaining debounce
@@ -2517,7 +2517,9 @@ final class NotesModel: ObservableObject {
             activeMatch = nil
             if !matchedQuery.isEmpty { matchedQuery = "" }
         }
+        let wasCloud = loadingNoteFromCloud
         cancelNoteLoad()
+        if wasCloud { files = WorkspaceFiles.clearingCloudOnly(in: files, for: url) }
         if let root {
             NoteNavigationStore.recordLastOpened(url, in: root)
             recentNotes = NoteNavigationStore.recordRecent(url, in: root)

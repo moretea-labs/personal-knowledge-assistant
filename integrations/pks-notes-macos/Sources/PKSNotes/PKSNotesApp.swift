@@ -1259,8 +1259,8 @@ struct NotesWindow: View {
                 if model.loadingNote, let requested = model.requestedNote {
                     ProgressView()
                         .controlSize(.small)
-                        .help("\(language.text("Opening note…")) \(requested.deletingPathExtension().lastPathComponent)")
-                        .accessibilityLabel(language.text("Opening note…"))
+                        .help("\(model.loadingNoteFromCloud ? (language.resolved == .simplifiedChinese ? "正在从云端下载…" : "Downloading from cloud…") : language.text("Opening note…")) \(requested.deletingPathExtension().lastPathComponent)")
+                        .accessibilityLabel(model.loadingNoteFromCloud ? (language.resolved == .simplifiedChinese ? "正在从云端下载…" : "Downloading from cloud…") : language.text("Opening note…"))
                         .accessibilityIdentifier("pks-note-open-progress")
                 } else if let path = model.fileOperationInProgress {
                     ProgressView()
@@ -4310,7 +4310,7 @@ struct NotesWindow: View {
                     }
                     Text(row.item.name)
                         .font(.system(size: 12.5, weight: isSelected ? .medium : .regular))
-                        .foregroundStyle(.primary)
+                        .foregroundStyle(row.item.isCloudOnly && !isSelected ? Color.secondary : Color.primary)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .lineLimit(1)
                         .frame(height: NotesGeometry.treeRowHeight)
@@ -4320,7 +4320,15 @@ struct NotesWindow: View {
             }
             .buttonStyle(.plain)
 
-
+            if row.item.isCloudOnly && !isHovered && !(model.loadingNote && model.requestedNote?.standardizedFileURL == row.item.url.standardizedFileURL) {
+                Image(systemName: "icloud.and.arrow.down")
+                    .font(.system(size: 10.5, weight: .regular))
+                    .foregroundStyle(.tertiary)
+                    .padding(.trailing, 5)
+                    .help(language.resolved == .simplifiedChinese ? "尚未下载到本地，点击后将先从云端下载。" : "Not downloaded locally yet. Clicking will download from cloud first.")
+                    .accessibilityLabel(language.resolved == .simplifiedChinese ? "尚未下载到本地，点击后将先从云端下载。" : "Not downloaded locally yet. Clicking will download from cloud first.")
+                    .accessibilityIdentifier("pks-note-cloud-only-\(row.item.name)")
+            }
 
             if isHovered && canSplitOpen && !isSecondaryOpen {
                 Button {
@@ -6856,7 +6864,7 @@ struct NotesWindow: View {
                 && model.externalBody == nil {
                 VStack(spacing: 12) {
                     ProgressView().controlSize(.small)
-                    Text(language.text("Opening note…"))
+                    Text(model.loadingNoteFromCloud ? (language.resolved == .simplifiedChinese ? "正在从云端下载…" : "Downloading from cloud…") : language.text("Opening note…"))
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                 }
@@ -6973,7 +6981,7 @@ struct NotesWindow: View {
             if let opening = model.openingNoteName, model.selected != nil {
                 HStack(spacing: 7) {
                     ProgressView().controlSize(.mini)
-                    Text("\(language.text("Opening note…")) \(opening)")
+                    Text("\(model.loadingNoteFromCloud ? (language.resolved == .simplifiedChinese ? "正在从云端下载…" : "Downloading from cloud…") : language.text("Opening note…")) \(opening)")
                         .font(.caption)
                         .lineLimit(1)
                 }

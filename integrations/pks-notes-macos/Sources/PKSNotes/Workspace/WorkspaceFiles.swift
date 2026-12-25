@@ -22,10 +22,12 @@ struct NoteItem: Identifiable, Hashable, Sendable {
     let url: URL
     let children: [NoteItem]?
     let knownHasChildren: Bool
+    let isCloudOnly: Bool
 
-    init(url: URL, children: [NoteItem]?, hasChildren: Bool? = nil) {
+    init(url: URL, children: [NoteItem]?, hasChildren: Bool? = nil, isCloudOnly: Bool = false) {
         self.url = url
         self.children = children
+        self.isCloudOnly = isCloudOnly
         if let hasChildren {
             self.knownHasChildren = hasChildren
         } else if let children {
@@ -419,13 +421,13 @@ enum WorkspaceFiles {
             switch entry.kind {
             case .directory:
                 if isOpaqueDocumentPackage(entry.url) {
-                    return NoteItem(url: entry.url, children: nil)
+                    return NoteItem(url: entry.url, children: nil, isCloudOnly: isDataless(entry.url))
                 }
                 let children = recursive ? tree(in: entry.url, recursive: true) : []
                 let hasChildren = recursive ? !children.isEmpty : hasVisibleEntries(in: entry.url)
                 return NoteItem(url: entry.url, children: children, hasChildren: hasChildren)
             case .regular:
-                return NoteItem(url: entry.url, children: nil)
+                return NoteItem(url: entry.url, children: nil, isCloudOnly: isDataless(entry.url))
             }
         }.sorted { a, b in
             if a.isFolder != b.isFolder { return a.isFolder }
@@ -459,7 +461,7 @@ enum WorkspaceFiles {
     static func flatFiles(in root: URL) -> [NoteItem] {
         var result: [NoteItem] = []
         visitFlatFiles(in: root) { url in
-            result.append(NoteItem(url: url, children: nil))
+            result.append(NoteItem(url: url, children: nil, isCloudOnly: isDataless(url)))
         }
         return result
     }
@@ -483,6 +485,34 @@ enum WorkspaceFiles {
                 url: item.url,
                 children: loaded,
                 hasChildren: loaded.isEmpty ? item.knownHasChildren : true
+            )
+        }
+    }
+
+    /// Clear the cloud-only flag on one document after it has been downloaded locally,
+    /// without triggering a recursive directory rescan.
+    static func clearingCloudOnly(in items: [NoteItem], for url: URL) -> [NoteItem] {
+        let target = url.standardizedFileURL.path
+        return items.map { item in
+            let itemPath = item.url.standardizedFileURL.path
+            if itemPath == target {
+                guard item.isCloudOnly else { return item }
+                return NoteItem(
+                    url: item.url,
+                    children: item.children,
+                    hasChildren: item.knownHasChildren,
+                    isCloudOnly: false
+                )
+            }
+            guard target.hasPrefix(itemPath + "/"), let current = item.children else {
+                return item
+            }
+            let updated = clearingCloudOnly(in: current, for: url)
+            return NoteItem(
+                url: item.url,
+                children: updated,
+                hasChildren: item.knownHasChildren,
+                isCloudOnly: item.isCloudOnly
             )
         }
     }
