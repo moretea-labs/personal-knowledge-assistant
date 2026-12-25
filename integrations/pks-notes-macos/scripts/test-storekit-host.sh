@@ -13,9 +13,13 @@ cd "$root/StoreKitTestHost"
 # StoreKit flows. Apple Development / Distribution signing belongs to the
 # separate App Store Sandbox and release gates.
 xcodebuild \
+  -jobs 4 \
   -project PKSNotesStoreKitHost.xcodeproj \
   -scheme PKSNotesStoreKitHost \
   -destination "platform=macOS,arch=arm64" \
   -derivedDataPath "$derived" \
+  SDK_STAT_CACHE_ENABLE=NO \
+  COMPILATION_CACHE_ENABLE_CACHING=NO \
+  OTHER_SWIFT_FLAGS='$(inherited) -j 1' \
   test \
   -only-testing:PKSNotesStoreKitHostTests/ProPurchaseHostTests
