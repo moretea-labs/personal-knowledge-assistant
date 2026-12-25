@@ -509,3 +509,50 @@ struct IPadDeepLinkBridgeModifier: ViewModifier {
             }
     }
 }
+
+enum IPadWorkspaceRefreshSelectionPolicy {
+    struct Request: Sendable {
+        let explicitTargetPath: String?
+        let baselineRevision: UInt64
+
+        init(targetURL: URL?, baselineRevision: UInt64) {
+            self.explicitTargetPath = targetURL?.standardizedFileURL.path
+            self.baselineRevision = baselineRevision
+        }
+
+        func resolvedTarget(
+            currentSelection: LeafspanDocument?,
+            currentRevision: UInt64,
+            availableByPath: [String: LeafspanDocument]
+        ) -> LeafspanDocument? {
+            IPadWorkspaceRefreshSelectionPolicy.resolvedTargetSelection(
+                explicitTargetPath: explicitTargetPath,
+                baselineRevision: baselineRevision,
+                currentSelection: currentSelection,
+                currentRevision: currentRevision,
+                availableByPath: availableByPath
+            )
+        }
+    }
+
+    /// Resolves whether a two-phase workspace scan should apply a requested target selection
+    /// without clobbering navigation the user performed while the scan was in flight.
+    static func resolvedTargetSelection(
+        explicitTargetPath: String?,
+        baselineRevision: UInt64,
+        currentSelection: LeafspanDocument?,
+        currentRevision: UInt64,
+        availableByPath: [String: LeafspanDocument]
+    ) -> LeafspanDocument? {
+        guard let explicitTargetPath,
+              let matched = availableByPath[explicitTargetPath] else {
+            return nil
+        }
+        let userDidNotNavigateAway = (currentRevision == baselineRevision)
+        let alreadyOnExplicitTarget = (currentSelection?.id == matched.id)
+        guard userDidNotNavigateAway || alreadyOnExplicitTarget else {
+            return nil
+        }
+        return currentSelection?.id == matched.id ? nil : matched
+    }
+}

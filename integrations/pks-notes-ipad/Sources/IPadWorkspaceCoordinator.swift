@@ -8,12 +8,14 @@ final class IPadWorkspaceCoordinator: ObservableObject {
     @Published private(set) var openTabs: [LeafspanDocument] = []
     @Published var selectedDocument: LeafspanDocument? {
         didSet {
+            selectionRevision &+= 1
             if let doc = selectedDocument, doc.kind.opensInsideLeafspan {
                 recordOpenTab(doc)
                 recordRecentDocument(doc)
             }
         }
     }
+    private var selectionRevision: UInt64 = 0
     @Published private(set) var recentPaths: [String] = UserDefaults.standard.stringArray(forKey: "leafspan.ipad.recentDocuments") ?? []
     @Published var errorMessage: String?
     @Published private(set) var reauthorizationRequiredPath: String?
@@ -240,34 +242,20 @@ final class IPadWorkspaceCoordinator: ObservableObject {
         hasCompletedFullScan = false
 
         let currentRoot = root
-        let preferredPath = targetURL?.standardizedFileURL.path
-            ?? selectedDocument?.url.standardizedFileURL.path
+        let refreshRequest = IPadWorkspaceRefreshSelectionPolicy.Request(targetURL: targetURL, baselineRevision: selectionRevision)
         if documents.isEmpty { isLoadingWorkspace = true }
 
         scanTask = Task { [weak self] in
             // Phase 1: Instant top-level scan so sidebar populates immediately even in large iCloud vaults.
-            let shallowWorker = Task.detached(priority: .userInitiated) { () -> Result<WorkspaceSummary, Error> in
-                do {
-                    let topLevel = try IPadCoordinatedFileReader.scanWorkspace(root: currentRoot, recursive: false)
-                    return .success(Self.summarize(topLevel))
-                } catch {
-                    return .failure(error)
-                }
-            }
-            let shallowOutcome = await withTaskCancellationHandler {
-                await shallowWorker.value
-            } onCancel: {
-                shallowWorker.cancel()
-            }
-
+            let shallowOutcome = await Self.scanSummary(root: currentRoot, recursive: false, priority: .userInitiated)
             guard let self, !Task.isCancelled, self.root == currentRoot else { return }
 
             switch shallowOutcome {
             case .success(let summary):
                 if self.documents.isEmpty {
                     self.applySummary(summary)
-                    if let preferredPath, self.selectedDocument == nil {
-                        self.selectedDocument = summary.byPath[preferredPath]
+                    if let target = refreshRequest.resolvedTarget(currentSelection: self.selectedDocument, currentRevision: self.selectionRevision, availableByPath: summary.byPath) {
+                        self.selectedDocument = target
                     }
                 }
                 self.isLoadingWorkspace = false
@@ -278,27 +266,22 @@ final class IPadWorkspaceCoordinator: ObservableObject {
             }
 
             // Phase 2: Full recursive tree scan in background.
-            let fullWorker = Task.detached(priority: .utility) { () -> Result<WorkspaceSummary, Error> in
-                do {
-                    let scanned = try IPadCoordinatedFileReader.scanWorkspace(root: currentRoot, recursive: true)
-                    return .success(Self.summarize(scanned))
-                } catch {
-                    return .failure(error)
-                }
-            }
-            let fullOutcome = await withTaskCancellationHandler {
-                await fullWorker.value
-            } onCancel: {
-                fullWorker.cancel()
-            }
-
+            let fullOutcome = await Self.scanSummary(root: currentRoot, recursive: true, priority: .utility)
             guard !Task.isCancelled, self.root == currentRoot else { return }
 
             self.hasCompletedFullScan = true
             if case .success(let summary) = fullOutcome {
-                self.applyFullScanSummary(summary, currentRoot: currentRoot, preferredPath: preferredPath)
+                self.applyFullScanSummary(summary, currentRoot: currentRoot, refreshRequest: refreshRequest)
             }
         }
+    }
+
+    private static func scanSummary(root: URL, recursive: Bool, priority: TaskPriority) async -> Result<WorkspaceSummary, Error> {
+        let worker = Task.detached(priority: priority) { () -> Result<WorkspaceSummary, Error> in
+            do { return .success(Self.summarize(try IPadCoordinatedFileReader.scanWorkspace(root: root, recursive: recursive))) }
+            catch { return .failure(error) }
+        }
+        return await withTaskCancellationHandler { await worker.value } onCancel: { worker.cancel() }
     }
 
     private func clearWorkspaceDerivedState() {
@@ -341,7 +324,7 @@ final class IPadWorkspaceCoordinator: ObservableObject {
     private func applyFullScanSummary(
         _ summary: WorkspaceSummary,
         currentRoot: URL,
-        preferredPath: String?
+        refreshRequest: IPadWorkspaceRefreshSelectionPolicy.Request
     ) {
         let scanned = summary.scanned
         let currentRootPath = currentRoot.standardizedFileURL.path
@@ -356,10 +339,8 @@ final class IPadWorkspaceCoordinator: ObservableObject {
         }
 
         applySummary(summary)
-        if let preferredPath,
-           let matched = summary.byPath[preferredPath],
-           selectedDocument?.id != matched.id {
-            selectedDocument = matched
+        if let target = refreshRequest.resolvedTarget(currentSelection: selectedDocument, currentRevision: selectionRevision, availableByPath: summary.byPath) {
+            selectedDocument = target
         }
 
         let existingEntries = searchEntries

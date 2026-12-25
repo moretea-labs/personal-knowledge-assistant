@@ -2904,4 +2904,95 @@ final class LeafspanIPadLifecycleTests: XCTestCase {
         XCTAssertNotNil(coordinator.errorMessage)
         XCTAssertFalse(fm.fileExists(atPath: tempWorkspace.appendingPathComponent("Sneaky Copy.md").path))
     }
+
+    @MainActor
+    func testRefreshSelectionPolicyProtectsLiveNavigationAcrossTwoPhaseScan() async throws {
+        let noteAURL = tempWorkspace.appendingPathComponent("NoteA.md")
+        let noteBURL = tempWorkspace.appendingPathComponent("NoteB.md")
+        let deepDir = tempWorkspace.appendingPathComponent("Subfolder", isDirectory: true)
+        let deepURL = deepDir.appendingPathComponent("Deep.md")
+        try FileManager.default.createDirectory(at: deepDir, withIntermediateDirectories: true)
+        try "# Note A\n".write(to: noteAURL, atomically: true, encoding: .utf8)
+        try "# Note B\n".write(to: noteBURL, atomically: true, encoding: .utf8)
+        try "# Deep\n".write(to: deepURL, atomically: true, encoding: .utf8)
+
+        let noteA = LeafspanDocument(url: noteAURL, kind: .markdown)
+        let noteB = LeafspanDocument(url: noteBURL, kind: .markdown)
+        let deep = LeafspanDocument(url: deepURL, kind: .markdown)
+        let byPath = [noteA.id: noteA, noteB.id: noteB, deep.id: deep]
+
+        // 1. Pure policy: nil explicit target never switches selection even if user changed selection.
+        XCTAssertNil(
+            IPadWorkspaceRefreshSelectionPolicy.resolvedTargetSelection(
+                explicitTargetPath: nil,
+                baselineRevision: 1,
+                currentSelection: nil,
+                currentRevision: 2,
+                availableByPath: byPath
+            )
+        )
+        XCTAssertNil(
+            IPadWorkspaceRefreshSelectionPolicy.resolvedTargetSelection(
+                explicitTargetPath: deep.id,
+                baselineRevision: 1,
+                currentSelection: noteB,
+                currentRevision: 2,
+                availableByPath: byPath
+            )
+        )
+        XCTAssertEqual(
+            IPadWorkspaceRefreshSelectionPolicy.resolvedTargetSelection(
+                explicitTargetPath: deep.id,
+                baselineRevision: 1,
+                currentSelection: nil,
+                currentRevision: 1,
+                availableByPath: byPath
+            )?.id,
+            deep.id
+        )
+
+        // 2. Integration: returning to Library during background refresh() stays at Library (nil).
+        let waitFullScan: (IPadWorkspaceCoordinator) async -> Void = { target in
+            for _ in 0..<80 {
+                if target.hasCompletedFullScan { return }
+                try? await Task.sleep(for: .milliseconds(25))
+            }
+        }
+        let coordinator = IPadWorkspaceCoordinator()
+        coordinator.openWorkspaceForUITest(tempWorkspace)
+        await waitFullScan(coordinator)
+        XCTAssertTrue(coordinator.hasCompletedFullScan)
+
+        let loadedA = try XCTUnwrap(coordinator.document(at: noteAURL))
+        let loadedB = try XCTUnwrap(coordinator.document(at: noteBURL))
+        coordinator.selectedDocument = loadedA
+        coordinator.refresh()
+        coordinator.selectedDocument = nil
+        await waitFullScan(coordinator)
+        XCTAssertTrue(coordinator.hasCompletedFullScan)
+        XCTAssertNil(coordinator.selectedDocument, "Background refresh must not reopen NoteA after user returned to Library")
+
+        // 3. Integration: switching to NoteB during background refresh() stays on NoteB.
+        coordinator.selectedDocument = loadedA
+        coordinator.refresh()
+        coordinator.selectedDocument = loadedB
+        await waitFullScan(coordinator)
+        XCTAssertTrue(coordinator.hasCompletedFullScan)
+        XCTAssertEqual(coordinator.selectedDocument?.id, loadedB.id)
+
+        // 4. Integration: explicit refresh(selecting: deepURL) selects deep note when user stayed put.
+        coordinator.selectedDocument = nil
+        coordinator.refresh(selecting: deepURL)
+        await waitFullScan(coordinator)
+        XCTAssertTrue(coordinator.hasCompletedFullScan)
+        XCTAssertEqual(coordinator.selectedDocument?.id, deep.id)
+
+        // 5. Integration: explicit refresh(selecting: deepURL) does not override later user navigation.
+        coordinator.selectedDocument = nil
+        coordinator.refresh(selecting: deepURL)
+        coordinator.selectedDocument = loadedB
+        await waitFullScan(coordinator)
+        XCTAssertTrue(coordinator.hasCompletedFullScan)
+        XCTAssertEqual(coordinator.selectedDocument?.id, loadedB.id)
+    }
 }
