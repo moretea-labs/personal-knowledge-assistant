@@ -62,6 +62,15 @@ struct IPadLibraryHubView: View {
         return folderStack.last
     }
 
+    private var isShortNotesFeedActive: Bool {
+        IPadLibraryFeedControlsPolicy.isShortNotesFeedActive(
+            section: selectedSection,
+            selectedTag: selectedTag,
+            currentFolder: currentFolder,
+            isSearchActive: isSearchActive
+        )
+    }
+
     private var listCacheKey: String {
         let folderKey = currentFolder?.id ?? ""
         let tagKey = selectedTag ?? ""
@@ -212,7 +221,7 @@ struct IPadLibraryHubView: View {
         if section == .recent || sortOrder == .name {
             cachedDisplayedItems = base
         } else if base.count <= 80 {
-            cachedDisplayedItems = Self.sortDocuments(base, by: sortOrder, modificationDates: workspace.modificationDates)
+            cachedDisplayedItems = IPadLibraryDocumentSorter.sort(base, by: sortOrder, modificationDates: workspace.modificationDates)
         }
     }
 
@@ -229,7 +238,7 @@ struct IPadLibraryHubView: View {
         if sortOrder == .name {
             cachedDisplayedItems = base
         } else if base.count <= 80 {
-            cachedDisplayedItems = Self.sortDocuments(base, by: sortOrder, modificationDates: workspace.modificationDates)
+            cachedDisplayedItems = IPadLibraryDocumentSorter.sort(base, by: sortOrder, modificationDates: workspace.modificationDates)
         }
     }
 
@@ -242,43 +251,14 @@ struct IPadLibraryHubView: View {
         let order = sortOrder
         let mtimes = workspace.modificationDates
         if base.count <= 80 {
-            cachedDisplayedItems = Self.sortDocuments(base, by: order, modificationDates: mtimes)
+            cachedDisplayedItems = IPadLibraryDocumentSorter.sort(base, by: order, modificationDates: mtimes)
             return
         }
         let sorted = await Task.detached(priority: .userInitiated) {
-            Self.sortDocuments(base, by: order, modificationDates: mtimes)
+            IPadLibraryDocumentSorter.sort(base, by: order, modificationDates: mtimes)
         }.value
         if !Task.isCancelled {
             cachedDisplayedItems = sorted
-        }
-    }
-
-    private nonisolated static func sortDocuments(
-        _ base: [LeafspanDocument],
-        by order: IPadLibrarySortOrder,
-        modificationDates: [String: Date]
-    ) -> [LeafspanDocument] {
-        switch order {
-        case .name:
-            return base
-        case .type:
-            return base.sorted { lhs, rhs in
-                if lhs.kind == .folder, rhs.kind != .folder { return true }
-                if lhs.kind != .folder, rhs.kind == .folder { return false }
-                let lTag = IPadLibraryFormatters.kindBadgeLabel(for: lhs.kind)
-                let rTag = IPadLibraryFormatters.kindBadgeLabel(for: rhs.kind)
-                if lTag != rTag { return lTag < rTag }
-                return lhs.name.localizedStandardCompare(rhs.name) == .orderedAscending
-            }
-        case .modified:
-            return base.sorted { lhs, rhs in
-                if lhs.kind == .folder, rhs.kind != .folder { return true }
-                if lhs.kind != .folder, rhs.kind == .folder { return false }
-                let lDate = lhs.modifiedAt ?? modificationDates[lhs.id] ?? .distantPast
-                let rDate = rhs.modifiedAt ?? modificationDates[rhs.id] ?? .distantPast
-                if lDate != rDate { return lDate > rDate }
-                return lhs.name.localizedStandardCompare(rhs.name) == .orderedAscending
-            }
         }
     }
 
@@ -377,6 +357,10 @@ struct IPadLibraryHubView: View {
             searchVisibleLimit = 20
             if isSelecting { exitSelectionMode() }
         }
+        .onChange(of: navigationScopeKey) { _, _ in
+            visibleLimit = initialBatchSize
+            if isSelecting { exitSelectionMode() }
+        }
         .onChange(of: cachedDisplayedItems) { _, items in
             if !selectedDocumentIDs.isEmpty {
                 selectedDocumentIDs.formIntersection(Set(items.map(\.id)))
@@ -435,9 +419,12 @@ struct IPadLibraryHubView: View {
 
             if isSearchActive {
                 searchResultsShelf
-            } else if selectedSection == .shortNotes && selectedTag == nil && currentFolder == nil {
+            } else if isShortNotesFeedActive {
                 IPadShortNotesFeedView(
                     isCompact: isCompact,
+                    isBatchSelecting: isSelecting,
+                    selectedDocumentIDs: selectedDocumentIDs,
+                    onToggleBatchSelection: { toggleSelection(for: $0) },
                     onOpenDocument: onOpenDocument,
                     onQuickCapture: { voice in
                         quickCapturePresentation = QuickCapturePresentation(initialVoiceMode: voice)
@@ -510,8 +497,6 @@ struct IPadLibraryHubView: View {
                         workspace.refresh()
                     }
                     .onChange(of: navigationScopeKey) { _, _ in
-                        visibleLimit = initialBatchSize
-                        if isSelecting { exitSelectionMode() }
                         proxy.scrollTo("shelf-top-anchor", anchor: .top)
                     }
                 }
@@ -571,9 +556,16 @@ struct IPadLibraryHubView: View {
                 Spacer(minLength: 10)
                 shelfSearchField
                     .frame(width: 220, height: 36)
-                sortMenuButton(size: 36)
-                displayModeButton(size: 36)
-                if !isSearchActive && !cachedDisplayedItems.isEmpty {
+                if IPadLibraryFeedControlsPolicy.showsSortAndDisplayModeControls(
+                    isShortNotesFeedActive: isShortNotesFeedActive
+                ) {
+                    sortMenuButton(size: 36)
+                    displayModeButton(size: 36)
+                }
+                if IPadLibraryFeedControlsPolicy.showsSelectModeControl(
+                    isSearchActive: isSearchActive,
+                    displayedItemsCount: cachedDisplayedItems.count
+                ) {
                     selectModeButton(size: 36)
                 }
                 newDocumentMenu(size: 36)
@@ -652,7 +644,7 @@ struct IPadLibraryHubView: View {
     }
 
     private func selectModeButton(size: CGFloat) -> some View {
-        Button {
+        IPadLibrarySelectModeButton(size: size, isCompact: isCompact, isSelecting: isSelecting) {
             withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
                 if isSelecting {
                     isSelecting = false
@@ -661,26 +653,7 @@ struct IPadLibraryHubView: View {
                     isSelecting = true
                 }
             }
-        } label: {
-            if isSelecting {
-                Text(String(localized: "Done"))
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(appearance.theme.accent)
-                    .padding(.horizontal, isCompact ? 10 : 14)
-                    .frame(height: size)
-                    .background(Capsule(style: .continuous).fill(appearance.theme.selectionFill))
-                    .overlay(Capsule(style: .continuous).strokeBorder(appearance.theme.accent.opacity(0.35), lineWidth: 0.75))
-            } else {
-                Image(systemName: "checkmark.circle")
-                    .font(.system(size: 14.5, weight: .medium))
-                    .foregroundStyle(appearance.theme.ink)
-                    .frame(width: size, height: size)
-                    .background(Circle().fill(appearance.theme.surface))
-                    .overlay(Circle().strokeBorder(appearance.theme.hairline, lineWidth: 0.75))
-            }
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel(isSelecting ? String(localized: "Done") : String(localized: "Select"))
     }
 
     private func newDocumentMenu(size: CGFloat) -> some View {
@@ -702,20 +675,26 @@ struct IPadLibraryHubView: View {
     }
 
     private func compactMoreMenu(size: CGFloat) -> some View {
-        IPadLibraryCompactMoreMenu(
+        let showSortDisplay = IPadLibraryFeedControlsPolicy.showsSortAndDisplayModeControls(
+            isShortNotesFeedActive: isShortNotesFeedActive
+        )
+        return IPadLibraryCompactMoreMenu(
             size: size,
             showsAppearancePopover: $showsAppearancePopover,
             sortOrder: sortOrder,
-            onSelectSortOrder: { sortOrderRaw = $0.rawValue },
+            onSelectSortOrder: showSortDisplay ? { sortOrderRaw = $0.rawValue } : nil,
             displayMode: displayMode,
-            onToggleDisplayMode: {
+            onToggleDisplayMode: showSortDisplay ? {
                 withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
                     displayModeRaw = displayMode == .grid
                         ? IPadLibraryDisplayMode.list.rawValue
                         : IPadLibraryDisplayMode.grid.rawValue
                 }
-            },
-            canSelectItems: !isSearchActive && !cachedDisplayedItems.isEmpty,
+            } : nil,
+            canSelectItems: IPadLibraryFeedControlsPolicy.showsSelectModeControl(
+                isSearchActive: isSearchActive,
+                displayedItemsCount: cachedDisplayedItems.count
+            ),
             isSelecting: isSelecting,
             onToggleSelectMode: {
                 withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {

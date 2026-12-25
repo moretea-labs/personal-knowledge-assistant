@@ -1,11 +1,60 @@
 import LeafspanShared
 import SwiftUI
 
+enum IPadLibraryFeedControlsPolicy {
+    enum ShortNoteTapBehavior: Equatable {
+        case toggleBatchSelection
+        case toggleMergeSelection
+        case openDocument
+    }
+
+    static func isShortNotesFeedActive(
+        section: IPadLibrarySection,
+        selectedTag: String?,
+        currentFolder: LeafspanDocument?,
+        isSearchActive: Bool
+    ) -> Bool {
+        !isSearchActive && section == .shortNotes && selectedTag == nil && currentFolder == nil
+    }
+
+    static func showsSortAndDisplayModeControls(isShortNotesFeedActive: Bool) -> Bool {
+        !isShortNotesFeedActive
+    }
+
+    static func showsSelectModeControl(isSearchActive: Bool, displayedItemsCount: Int) -> Bool {
+        !isSearchActive && displayedItemsCount > 0
+    }
+
+    static func tapBehavior(
+        isBatchSelecting: Bool,
+        isMergeSelecting: Bool
+    ) -> ShortNoteTapBehavior {
+        if isBatchSelecting {
+            return .toggleBatchSelection
+        }
+        if isMergeSelecting {
+            return .toggleMergeSelection
+        }
+        return .openDocument
+    }
+
+    static func allowsMergeSelectionContextMenu(isBatchSelecting: Bool) -> Bool {
+        !isBatchSelecting
+    }
+
+    static func shouldClearMergeSelection(isBatchSelecting: Bool) -> Bool {
+        isBatchSelecting
+    }
+}
+
 struct IPadShortNotesFeedView: View {
     @EnvironmentObject private var workspace: IPadWorkspaceCoordinator
     @EnvironmentObject private var appearance: IPadAppearanceStore
 
     let isCompact: Bool
+    var isBatchSelecting: Bool = false
+    var selectedDocumentIDs: Set<String> = []
+    var onToggleBatchSelection: ((LeafspanDocument) -> Void)? = nil
     let onOpenDocument: (LeafspanDocument) -> Void
     let onQuickCapture: (_ voice: Bool) -> Void
     let onShowToast: (String) -> Void
@@ -45,10 +94,16 @@ struct IPadShortNotesFeedView: View {
                 }
                 .padding(.horizontal, isCompact ? 16 : 24)
                 .padding(.top, 14)
-                .padding(.bottom, isCompact ? 88 : 24)
+                .padding(.bottom, (isCompact || isBatchSelecting) ? 88 : 24)
             }
         }
         .background(appearance.theme.canvas)
+        .onChange(of: isBatchSelecting) { _, selecting in
+            if IPadLibraryFeedControlsPolicy.shouldClearMergeSelection(isBatchSelecting: selecting) {
+                isSelectingForMerge = false
+                mergeSelection.removeAll()
+            }
+        }
         .task(id: workspace.root) {
             let root = workspace.root
             let hasLegacy = await Task.detached(priority: .utility) {
@@ -188,21 +243,30 @@ struct IPadShortNotesFeedView: View {
 
     private func shortNoteCard(_ note: LeafspanShortNote) -> some View {
         let doc = documentForNote(note)
-        let isSelectedForMerge = doc.map { mergeSelection.contains($0.url.standardizedFileURL) } ?? false
+        let isSelectedForBatch = isBatchSelecting && (doc.map { selectedDocumentIDs.contains($0.id) } ?? false)
+        let isSelectedForMerge = !isBatchSelecting && (doc.map { mergeSelection.contains($0.url.standardizedFileURL) } ?? false)
+        let showSelectionIndicator = isBatchSelecting || isSelectingForMerge
+        let isSelected = isBatchSelecting ? isSelectedForBatch : isSelectedForMerge
         return Button {
             guard let doc else { return }
-            if isSelectingForMerge {
+            switch IPadLibraryFeedControlsPolicy.tapBehavior(
+                isBatchSelecting: isBatchSelecting,
+                isMergeSelecting: isSelectingForMerge
+            ) {
+            case .toggleBatchSelection:
+                onToggleBatchSelection?(doc)
+            case .toggleMergeSelection:
                 toggleMergeSelection(doc.url)
-            } else {
+            case .openDocument:
                 onOpenDocument(doc)
             }
         } label: {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(alignment: .top, spacing: 8) {
-                    if isSelectingForMerge {
-                        Image(systemName: isSelectedForMerge ? "checkmark.circle.fill" : "circle")
+                    if showSelectionIndicator {
+                        Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
                             .font(.system(size: 18))
-                            .foregroundStyle(isSelectedForMerge ? appearance.theme.accent : appearance.theme.mutedInk)
+                            .foregroundStyle(isSelected ? appearance.theme.accent : appearance.theme.mutedInk)
                             .padding(.top, 1)
                     }
                     Text(note.previewText.isEmpty ? note.title : note.previewText)
@@ -248,10 +312,11 @@ struct IPadShortNotesFeedView: View {
             .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(appearance.theme.surface))
             .overlay(
                 RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .strokeBorder((isSelectedForMerge || note.isPinned) ? appearance.theme.accent.opacity(isSelectedForMerge ? 0.65 : 0.35) : appearance.theme.hairline, lineWidth: isSelectedForMerge ? 1.25 : 0.75)
+                    .strokeBorder((isSelected || note.isPinned) ? appearance.theme.accent.opacity(isSelected ? 0.65 : 0.35) : appearance.theme.hairline, lineWidth: isSelected ? 1.25 : 0.75)
             )
         }
         .buttonStyle(.plain)
+        .accessibilityIdentifier("leafspan.shortNotes.card.\(doc?.url.lastPathComponent ?? note.id)")
         .contextMenu {
             if let doc {
                 shortNoteContextMenu(note: note, doc: doc)
@@ -292,13 +357,15 @@ struct IPadShortNotesFeedView: View {
             Label(String(localized: "Promote to Long Note"), systemImage: "arrow.up.doc")
         }
 
-        Button {
-            withAnimation(.easeInOut(duration: 0.15)) {
-                isSelectingForMerge = true
-                toggleMergeSelection(doc.url)
+        if IPadLibraryFeedControlsPolicy.allowsMergeSelectionContextMenu(isBatchSelecting: isBatchSelecting) {
+            Button {
+                withAnimation(.easeInOut(duration: 0.15)) {
+                    isSelectingForMerge = true
+                    toggleMergeSelection(doc.url)
+                }
+            } label: {
+                Label(String(localized: "Select to Merge"), systemImage: "doc.on.doc")
             }
-        } label: {
-            Label(String(localized: "Select to Merge"), systemImage: "doc.on.doc")
         }
 
         Divider()

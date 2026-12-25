@@ -575,3 +575,67 @@ struct IPadLibraryPaginationFooter: View {
         .padding(.bottom, 26)
     }
 }
+
+struct IPadLibrarySelectModeButton: View {
+    @EnvironmentObject private var appearance: IPadAppearanceStore
+
+    let size: CGFloat
+    let isCompact: Bool
+    let isSelecting: Bool
+    let onToggle: () -> Void
+
+    var body: some View {
+        Button(action: onToggle) {
+            if isSelecting {
+                Text(String(localized: "Done"))
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(appearance.theme.accent)
+                    .padding(.horizontal, isCompact ? 10 : 14)
+                    .frame(height: size)
+                    .background(Capsule(style: .continuous).fill(appearance.theme.selectionFill))
+                    .overlay(Capsule(style: .continuous).strokeBorder(appearance.theme.accent.opacity(0.35), lineWidth: 0.75))
+            } else {
+                Image(systemName: "checkmark.circle")
+                    .font(.system(size: 14.5, weight: .medium))
+                    .foregroundStyle(appearance.theme.ink)
+                    .frame(width: size, height: size)
+                    .background(Circle().fill(appearance.theme.surface))
+                    .overlay(Circle().strokeBorder(appearance.theme.hairline, lineWidth: 0.75))
+            }
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(isSelecting ? String(localized: "Done") : String(localized: "Select"))
+        .accessibilityIdentifier("leafspan.library.selectMode")
+    }
+}
+
+enum IPadLibraryDocumentSorter {
+    nonisolated static func sort(
+        _ base: [LeafspanDocument],
+        by order: IPadLibrarySortOrder,
+        modificationDates: [String: Date]
+    ) -> [LeafspanDocument] {
+        switch order {
+        case .name:
+            return base
+        case .type:
+            return base.sorted { lhs, rhs in
+                if lhs.kind == .folder, rhs.kind != .folder { return true }
+                if lhs.kind != .folder, rhs.kind == .folder { return false }
+                let lTag = IPadLibraryFormatters.kindBadgeLabel(for: lhs.kind)
+                let rTag = IPadLibraryFormatters.kindBadgeLabel(for: rhs.kind)
+                if lTag != rTag { return lTag < rTag }
+                return lhs.name.localizedStandardCompare(rhs.name) == .orderedAscending
+            }
+        case .modified:
+            return base.sorted { lhs, rhs in
+                if lhs.kind == .folder, rhs.kind != .folder { return true }
+                if lhs.kind != .folder, rhs.kind == .folder { return false }
+                let lDate = lhs.modifiedAt ?? modificationDates[lhs.id] ?? .distantPast
+                let rDate = rhs.modifiedAt ?? modificationDates[rhs.id] ?? .distantPast
+                if lDate != rDate { return lDate > rDate }
+                return lhs.name.localizedStandardCompare(rhs.name) == .orderedAscending
+            }
+        }
+    }
+}

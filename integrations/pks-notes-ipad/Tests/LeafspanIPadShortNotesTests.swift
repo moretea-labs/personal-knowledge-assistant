@@ -825,4 +825,79 @@ final class LeafspanIPadShortNotesTests: XCTestCase {
         XCTAssertTrue(mergedText.contains("First pending edit"))
         XCTAssertTrue(mergedText.contains("Second original"))
     }
+
+    func testShortNotesFeedHeaderControlsAndSelectionPolicy() {
+        let dummyFolder = LeafspanDocument(
+            url: tempWorkspace.appendingPathComponent("Projects", isDirectory: true),
+            kind: .folder
+        )
+
+        XCTAssertTrue(
+            IPadLibraryFeedControlsPolicy.isShortNotesFeedActive(
+                section: .shortNotes,
+                selectedTag: nil,
+                currentFolder: nil,
+                isSearchActive: false
+            )
+        )
+        XCTAssertFalse(
+            IPadLibraryFeedControlsPolicy.isShortNotesFeedActive(
+                section: .shortNotes,
+                selectedTag: "inbox",
+                currentFolder: nil,
+                isSearchActive: false
+            )
+        )
+        XCTAssertFalse(
+            IPadLibraryFeedControlsPolicy.isShortNotesFeedActive(
+                section: .shortNotes,
+                selectedTag: nil,
+                currentFolder: dummyFolder,
+                isSearchActive: false
+            )
+        )
+        XCTAssertFalse(
+            IPadLibraryFeedControlsPolicy.isShortNotesFeedActive(
+                section: .shortNotes,
+                selectedTag: nil,
+                currentFolder: nil,
+                isSearchActive: true
+            )
+        )
+        XCTAssertFalse(
+            IPadLibraryFeedControlsPolicy.isShortNotesFeedActive(
+                section: .all,
+                selectedTag: nil,
+                currentFolder: nil,
+                isSearchActive: false
+            )
+        )
+
+        XCTAssertFalse(IPadLibraryFeedControlsPolicy.showsSortAndDisplayModeControls(isShortNotesFeedActive: true))
+        XCTAssertTrue(IPadLibraryFeedControlsPolicy.showsSortAndDisplayModeControls(isShortNotesFeedActive: false))
+        XCTAssertFalse(IPadLibraryFeedControlsPolicy.showsSelectModeControl(isSearchActive: false, displayedItemsCount: 0))
+        XCTAssertFalse(IPadLibraryFeedControlsPolicy.showsSelectModeControl(isSearchActive: true, displayedItemsCount: 3))
+        XCTAssertTrue(IPadLibraryFeedControlsPolicy.showsSelectModeControl(isSearchActive: false, displayedItemsCount: 2))
+
+        XCTAssertEqual(
+            IPadLibraryFeedControlsPolicy.tapBehavior(isBatchSelecting: true, isMergeSelecting: false),
+            .toggleBatchSelection
+        )
+        XCTAssertEqual(
+            IPadLibraryFeedControlsPolicy.tapBehavior(isBatchSelecting: true, isMergeSelecting: true),
+            .toggleBatchSelection
+        )
+        XCTAssertEqual(
+            IPadLibraryFeedControlsPolicy.tapBehavior(isBatchSelecting: false, isMergeSelecting: true),
+            .toggleMergeSelection
+        )
+        XCTAssertEqual(
+            IPadLibraryFeedControlsPolicy.tapBehavior(isBatchSelecting: false, isMergeSelecting: false),
+            .openDocument
+        )
+        XCTAssertFalse(IPadLibraryFeedControlsPolicy.allowsMergeSelectionContextMenu(isBatchSelecting: true))
+        XCTAssertTrue(IPadLibraryFeedControlsPolicy.allowsMergeSelectionContextMenu(isBatchSelecting: false))
+        XCTAssertTrue(IPadLibraryFeedControlsPolicy.shouldClearMergeSelection(isBatchSelecting: true))
+        XCTAssertFalse(IPadLibraryFeedControlsPolicy.shouldClearMergeSelection(isBatchSelecting: false))
+    }
 }
