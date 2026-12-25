@@ -145,11 +145,43 @@ struct MacPDFJumpFeedbackModifier: ViewModifier {
                 }
             }
             .onChange(of: url) { _, _ in
-                jumpFeedbackTask?.cancel()
-                jumpFeedbackTask = nil
-                jumpArrivalMessage = nil
-                jumpPulseActive = false
+                clearFeedback()
             }
+            .onChange(of: invalidRequestedPage) { _, _ in
+                refreshFeedbackIfVisible()
+            }
+            .onChange(of: invalidRequestedSelection) { _, _ in
+                refreshFeedbackIfVisible()
+            }
+            .onChange(of: citedPageCounts[requestedAnchor?.page ?? requestedPage ?? -1] ?? 0) { _, _ in
+                refreshFeedbackIfVisible()
+            }
+    }
+
+    private func clearFeedback() {
+        jumpFeedbackTask?.cancel()
+        jumpFeedbackTask = nil
+        jumpArrivalMessage = nil
+        jumpPulseActive = false
+    }
+
+    private func refreshFeedbackIfVisible() {
+        guard jumpArrivalMessage != nil else { return }
+        let isChinese = language.resolved == .simplifiedChinese
+        guard let resolved = MacPDFJumpArrivalMessage.resolve(
+            requestedPage: requestedPage,
+            requestedAnchor: requestedAnchor,
+            invalidRequestedSelection: invalidRequestedSelection,
+            invalidRequestedPage: invalidRequestedPage,
+            citedPageCounts: citedPageCounts,
+            isChinese: isChinese
+        ) else {
+            clearFeedback()
+            return
+        }
+        if jumpArrivalMessage != resolved {
+            jumpArrivalMessage = resolved
+        }
     }
 
     private func presentFeedback() {

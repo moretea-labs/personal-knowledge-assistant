@@ -640,6 +640,27 @@ final class PDFAnnotationAndCitationTests: XCTestCase {
                 isChinese: true
             )
         )
+        XCTAssertEqual(
+            MacPDFJumpArrivalMessage.resolve(
+                requestedPage: 2,
+                requestedAnchor: anchor,
+                invalidRequestedSelection: true,
+                invalidRequestedPage: nil,
+                citedPageCounts: [2: 2],
+                isChinese: true
+            ),
+            "已跳转至第 2 页 · 本页 2 处引用"
+        )
+        XCTAssertNil(
+            MacPDFJumpArrivalMessage.resolve(
+                requestedPage: 2,
+                requestedAnchor: anchor,
+                invalidRequestedSelection: true,
+                invalidRequestedPage: 2,
+                citedPageCounts: [2: 2],
+                isChinese: false
+            )
+        )
 
         let document = PDFDocument()
         let page1 = PDFPage()
