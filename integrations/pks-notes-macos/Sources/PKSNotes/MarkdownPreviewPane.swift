@@ -851,13 +851,34 @@ struct MarkdownPreviewPane: View {
         let renderEnabled: Bool
     }
 
+    private struct CachedPreviewEntry {
+        let snapshot: MarkdownPreviewSnapshot
+        let sourceLength: Int
+        let sourceHash: Int
+    }
+
+    private static let snapshotLRULimit = 8
+
     @State private var renderedRevision = 0
     @State private var preparedAnchorSequence: UInt64?
     @State private var lastAnchorJumpSequence: UInt64?
     @State private var headingLocationStore = MarkdownHeadingLocationStore()
+    @State private var snapshotLRU: [String: CachedPreviewEntry] = [:]
+    @State private var snapshotLRUOrder: [String] = []
 
-    private var scrollHeadings: [MarkdownOutlineHeading] { cache?.scrollHeadings ?? [] }
-    private var headingTitles: [Int: String] { cache?.headingTitles ?? [:] }
+    private var activeSnapshot: MarkdownPreviewSnapshot? {
+        if let cache, cache.canDisplay(identity: identity, matchID: model.activeMatch?.id) {
+            return cache
+        }
+        if let entry = snapshotLRU[identity],
+           entry.snapshot.canDisplay(identity: identity, matchID: model.activeMatch?.id) {
+            return entry.snapshot
+        }
+        return nil
+    }
+
+    private var scrollHeadings: [MarkdownOutlineHeading] { activeSnapshot?.scrollHeadings ?? [] }
+    private var headingTitles: [Int: String] { activeSnapshot?.headingTitles ?? [:] }
 
     private var anchorRequest: MarkdownAnchorRequest? {
         guard let request = model.markdownAnchorRequest,
@@ -867,17 +888,12 @@ struct MarkdownPreviewPane: View {
     }
 
     private var rendered: [ParsedMarkdownSection] {
-        guard let cache,
-              cache.canDisplay(identity: identity, matchID: model.activeMatch?.id)
-        else { return [] }
-        return cache.sections
+        activeSnapshot?.sections ?? []
     }
 
     private var isPreparingReplacement: Bool {
-        guard let cache,
-              cache.canDisplay(identity: identity, matchID: model.activeMatch?.id)
-        else { return false }
-        return cache.revision != revision
+        guard let snapshot = activeSnapshot else { return false }
+        return snapshot.revision != revision
     }
 
     private func linkPresentation(for url: URL) -> MarkdownHoverLinkPresentation? {
@@ -972,8 +988,8 @@ struct MarkdownPreviewPane: View {
                                 let rawMinY = contentGeometry.frame(
                                     in: .named("markdown-reading-viewport")
                                 ).minY
-                                // Quantize to 24pt buckets to avoid high-frequency preference churn during smooth scrolling.
-                                let quantizedMinY = (rawMinY / 24).rounded() * 24
+                                // Quantize to 48pt buckets to cut preference churn during smooth scrolling.
+                                let quantizedMinY = (rawMinY / 48).rounded() * 48
                                 Color.clear.preference(
                                     key: MarkdownContentOriginKey.self,
                                     value: quantizedMinY
@@ -1085,13 +1101,48 @@ struct MarkdownPreviewPane: View {
                 catch { return }
             }
             guard !Task.isCancelled else { return }
-            let input = MarkdownMathPreprocessor.transformForPreview(PDFCitationReferenceComposer.compactPDFLinksForPreview(in: source))
+            let rawSource = source
+            let sourceLength = rawSource.utf8.count
+            let sourceHash = rawSource.hashValue
             let documentID = identity
             let documentRevision = revision
+
+            // Fast path: reuse parsed snapshot from bounded multi-document LRU when switching back.
+            if let lruEntry = snapshotLRU[documentID],
+               lruEntry.sourceLength == sourceLength,
+               lruEntry.sourceHash == sourceHash,
+               lruEntry.snapshot.matchID == matchID,
+               (anchor == nil || lruEntry.snapshot.sectionedForNavigation) {
+                let reused = MarkdownPreviewSnapshot(
+                    identity: documentID,
+                    revision: documentRevision,
+                    matchID: matchID,
+                    sections: lruEntry.snapshot.sections,
+                    sectionedForNavigation: lruEntry.snapshot.sectionedForNavigation,
+                    scrollHeadings: lruEntry.snapshot.scrollHeadings,
+                    headingTitles: lruEntry.snapshot.headingTitles
+                )
+                snapshotLRUOrder.removeAll { $0 == documentID }
+                snapshotLRUOrder.append(documentID)
+                snapshotLRU[documentID] = CachedPreviewEntry(
+                    snapshot: reused,
+                    sourceLength: sourceLength,
+                    sourceHash: sourceHash
+                )
+                preparedAnchorSequence = anchor?.sequence
+                cache = reused
+                renderedRevision &+= 1
+                return
+            }
+
             let reusableSections: [ParsedMarkdownSection] = (cache?.identity == documentID)
                 ? (cache?.sections ?? [])
-                : []
+                : (snapshotLRU[documentID]?.snapshot.sections ?? [])
             let parser = Task.detached(priority: .userInitiated) { () -> (MarkdownPreviewPreparation, [MarkdownOutlineHeading], [Int: String])? in
+                guard !Task.isCancelled else { return nil }
+                let compacted = PDFCitationReferenceComposer.compactPDFLinksForPreview(in: rawSource)
+                guard !Task.isCancelled else { return nil }
+                let input = MarkdownMathPreprocessor.transformForPreview(compacted)
                 guard !Task.isCancelled else { return nil }
                 // Fenced/indented code recognition is the expensive structural scan used by
                 // preview splitting and outline extraction. Compute it once per revision.
@@ -1115,8 +1166,7 @@ struct MarkdownPreviewPane: View {
             }
             guard !Task.isCancelled,
                   let (preparation, headings, titles) = parsed else { return }
-            preparedAnchorSequence = anchor?.sequence
-            cache = MarkdownPreviewSnapshot(
+            let snapshot = MarkdownPreviewSnapshot(
                 identity: documentID,
                 revision: documentRevision,
                 matchID: matchID,
@@ -1125,6 +1175,19 @@ struct MarkdownPreviewPane: View {
                 scrollHeadings: headings,
                 headingTitles: titles
             )
+            snapshotLRUOrder.removeAll { $0 == documentID }
+            snapshotLRUOrder.append(documentID)
+            snapshotLRU[documentID] = CachedPreviewEntry(
+                snapshot: snapshot,
+                sourceLength: sourceLength,
+                sourceHash: sourceHash
+            )
+            while snapshotLRUOrder.count > Self.snapshotLRULimit {
+                let evicted = snapshotLRUOrder.removeFirst()
+                snapshotLRU.removeValue(forKey: evicted)
+            }
+            preparedAnchorSequence = anchor?.sequence
+            cache = snapshot
             renderedRevision &+= 1
         }
     }
