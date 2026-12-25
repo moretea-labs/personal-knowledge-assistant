@@ -117,4 +117,75 @@ final class LeafspanIPadPDFCitedRegionsTests: XCTestCase {
         let page2Tags = reloaded.page(at: 1)?.annotations.compactMap(\.userName) ?? []
         XCTAssertFalse(page2Tags.contains { $0.hasPrefix(LeafspanPDFAnnotationInterop.citedRegionPrefix) })
     }
+
+    func testRemoveMarkupAnnotationsPreservesTransientCitedAndSidecarOverlays() throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("leafspan-cited-remove-guard-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: dir) }
+
+        let pdfURL = dir.appendingPathComponent("Paper.pdf")
+        let doc = try makePDF(at: pdfURL, pages: ["Intro", "Cited passage on page two."])
+        guard let page2 = doc.page(at: 1),
+              let sel = doc.findString("Cited passage", withOptions: .caseInsensitive).first,
+              let anchor = IPadPDFAnchorHelper.sourceAnchor(for: page2, bounds: sel.bounds(for: page2), pageNumber: 2) else {
+            return XCTFail("Expected selection anchor")
+        }
+
+        let region = LeafspanPDFCitedRegion(
+            id: "note:3",
+            sourceNote: dir.appendingPathComponent("Notes.md"),
+            sourceTitle: "Notes",
+            lineIndex: 3,
+            anchor: anchor
+        )
+        IPadPDFCitedOverlayRenderer.sync(citedRegions: [region], in: doc)
+
+        let sidecarOverlay = PDFAnnotation(bounds: sel.bounds(for: page2), forType: .underline, withProperties: nil)
+        sidecarOverlay.userName = "\(LeafspanPDFAnnotationInterop.sidecarOverlayPrefix)side-1"
+        page2.addAnnotation(sidecarOverlay)
+
+        // Removing markup over a selection containing only transient overlays must leave them intact.
+        let removedWithoutUserMarkup = IPadPDFCitedOverlayRenderer.removeUserMarkupAnnotations(in: sel)
+        XCTAssertTrue(removedWithoutUserMarkup.isEmpty)
+        XCTAssertTrue(page2.annotations.contains { ($0.userName ?? "").hasPrefix(LeafspanPDFAnnotationInterop.citedRegionPrefix) })
+        XCTAssertTrue(page2.annotations.contains { $0 === sidecarOverlay })
+
+        // Adding a real user highlight on the same cited passage and removing must only remove the user highlight.
+        let userHighlight = PDFAnnotation(bounds: sel.bounds(for: page2), forType: .highlight, withProperties: nil)
+        userHighlight.color = .systemYellow.withAlphaComponent(0.45)
+        page2.addAnnotation(userHighlight)
+
+        let removed = IPadPDFCitedOverlayRenderer.removeUserMarkupAnnotations(in: sel)
+        XCTAssertEqual(removed.count, 1)
+        XCTAssertTrue(removed.first?.1 === userHighlight)
+        XCTAssertFalse(page2.annotations.contains { $0 === userHighlight })
+        XCTAssertTrue(page2.annotations.contains { ($0.userName ?? "").hasPrefix(LeafspanPDFAnnotationInterop.citedRegionPrefix) })
+        XCTAssertTrue(page2.annotations.contains { $0 === sidecarOverlay })
+    }
+
+    func testClearInkPreservesTransientOverlayAnnotations() throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("leafspan-cited-clear-ink-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: dir) }
+
+        let pdfURL = dir.appendingPathComponent("Paper.pdf")
+        let doc = try makePDF(at: pdfURL, pages: ["Page one"])
+        guard let page1 = doc.page(at: 0) else {
+            return XCTFail("Expected page 1")
+        }
+
+        let userInk = PDFAnnotation(bounds: CGRect(x: 40, y: 40, width: 60, height: 20), forType: .ink, withProperties: nil)
+        let transientInk = PDFAnnotation(bounds: CGRect(x: 40, y: 80, width: 60, height: 20), forType: .ink, withProperties: nil)
+        transientInk.userName = "\(LeafspanPDFAnnotationInterop.sidecarOverlayPrefix)ink-1"
+        page1.addAnnotation(userInk)
+        page1.addAnnotation(transientInk)
+
+        let cleared = IPadPDFDocumentHelpers.clearInk(onPage: 1, in: doc)
+        XCTAssertEqual(cleared.count, 1)
+        XCTAssertTrue(cleared.first?.1 === userInk)
+        XCTAssertFalse(page1.annotations.contains { $0 === userInk })
+        XCTAssertTrue(page1.annotations.contains { $0 === transientInk })
+    }
 }

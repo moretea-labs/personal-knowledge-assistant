@@ -185,21 +185,7 @@ struct PDFKitReader: UIViewRepresentable {
     }
 
     private func removeMarkupAnnotations(in selection: PDFSelection) -> [(PDFPage, PDFAnnotation)] {
-        var removed: [(PDFPage, PDFAnnotation)] = []
-        var seen = Set<ObjectIdentifier>()
-        for line in selection.selectionsByLine() {
-            for page in line.pages {
-                let selRect = line.bounds(for: page).insetBy(dx: -2, dy: -2)
-                for ann in page.annotations {
-                    guard ann.type == "Highlight" || ann.type == "Underline" || ann.type == "StrikeOut" else { continue }
-                    if ann.bounds.intersects(selRect), seen.insert(ObjectIdentifier(ann)).inserted {
-                        page.removeAnnotation(ann)
-                        removed.append((page, ann))
-                    }
-                }
-            }
-        }
-        return removed
+        IPadPDFCitedOverlayRenderer.removeUserMarkupAnnotations(in: selection)
     }
 
     static func dismantleUIView(_ uiView: PDFView, coordinator: Coordinator) {
@@ -450,7 +436,7 @@ struct PDFKitReader: UIViewRepresentable {
                         guard let page = pdfView.page(for: inPDF, nearest: false) else { continue }
                         let pagePt = pdfView.convert(inPDF, to: page)
                         let hitRect = CGRect(x: pagePt.x - 12, y: pagePt.y - 12, width: 24, height: 24)
-                        for ann in page.annotations where ann.type == "Ink" {
+                        for ann in page.annotations where ann.type == "Ink" && !IPadPDFDocumentHelpers.isTransientOverlayAnnotation(ann) {
                             guard ann.bounds.intersects(hitRect),
                                   seen.insert(ObjectIdentifier(ann)).inserted else { continue }
                             if Self.inkAnnotation(ann, hitsPoint: pagePt, tolerance: 14) {

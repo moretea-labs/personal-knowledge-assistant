@@ -871,7 +871,7 @@ extension IPadPDFDocumentHelpers {
     static func clearInk(onPage currentPage: Int, in doc: PDFDocument) -> [(PDFPage, PDFAnnotation)] {
         let index = min(max(0, currentPage - 1), max(0, doc.pageCount - 1))
         guard let page = doc.page(at: index) else { return [] }
-        let inks = page.annotations.filter { $0.type == "Ink" }
+        let inks = page.annotations.filter { $0.type == "Ink" && !isTransientOverlayAnnotation($0) }
         var removed: [(PDFPage, PDFAnnotation)] = []
         for ann in inks {
             page.removeAnnotation(ann)

@@ -65,6 +65,25 @@ enum IPadPDFCitedOverlayRenderer {
         }
         return pageCounts
     }
+
+    static func removeUserMarkupAnnotations(in selection: PDFSelection) -> [(PDFPage, PDFAnnotation)] {
+        var removed: [(PDFPage, PDFAnnotation)] = []
+        var seen = Set<ObjectIdentifier>()
+        for line in selection.selectionsByLine() {
+            for page in line.pages {
+                let selRect = line.bounds(for: page).insetBy(dx: -2, dy: -2)
+                for ann in page.annotations {
+                    guard !IPadPDFDocumentHelpers.isTransientOverlayAnnotation(ann),
+                          ann.type == "Highlight" || ann.type == "Underline" || ann.type == "StrikeOut" else { continue }
+                    if ann.bounds.intersects(selRect), seen.insert(ObjectIdentifier(ann)).inserted {
+                        page.removeAnnotation(ann)
+                        removed.append((page, ann))
+                    }
+                }
+            }
+        }
+        return removed
+    }
 }
 
 enum IPadPDFJumpResolution: Equatable {
