@@ -1,6 +1,48 @@
 import LeafspanShared
 import SwiftUI
 
+struct SidebarShortNotesMutationGate: Equatable {
+    private(set) var isSavingInline = false
+    private(set) var isMerging = false
+    private(set) var isMigratingLegacy = false
+    private(set) var inFlightItemURLs: Set<URL> = []
+
+    mutating func beginInlineSave() -> Bool {
+        guard !isSavingInline else { return false }
+        isSavingInline = true
+        return true
+    }
+
+    mutating func endInlineSave() { isSavingInline = false }
+
+    mutating func beginMerge() -> Bool {
+        guard !isMerging else { return false }
+        isMerging = true
+        return true
+    }
+
+    mutating func endMerge() { isMerging = false }
+
+    mutating func beginLegacyMigration() -> Bool {
+        guard !isMigratingLegacy else { return false }
+        isMigratingLegacy = true
+        return true
+    }
+
+    mutating func endLegacyMigration() { isMigratingLegacy = false }
+
+    mutating func beginItemMutation(_ url: URL) -> Bool {
+        let key = url.standardizedFileURL
+        guard !inFlightItemURLs.contains(key) else { return false }
+        inFlightItemURLs.insert(key)
+        return true
+    }
+
+    mutating func endItemMutation(_ url: URL) {
+        inFlightItemURLs.remove(url.standardizedFileURL)
+    }
+}
+
 /// Self-contained macOS sidebar stream for Short Notes:
 /// instant inline capture, tag filtering, pin/promote, and multi-note merge into a long Markdown note.
 struct SidebarShortNotesView: View {
@@ -27,6 +69,7 @@ struct SidebarShortNotesView: View {
     @State private var isSelectingForMerge = false
     @State private var reloadNonce = 0
     @State private var showsLegacyMigrationBanner = false
+    @State private var mutationGate = SidebarShortNotesMutationGate()
 
     private static let relativeDateFormatterChinese: RelativeDateTimeFormatter = {
         let f = RelativeDateTimeFormatter()
@@ -179,7 +222,7 @@ struct SidebarShortNotesView: View {
                         )
                 }
                 .buttonStyle(.plain)
-                .disabled(root == nil || composerText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .disabled(root == nil || mutationGate.isSavingInline || composerText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 .keyboardShortcut(.return, modifiers: .command)
                 .accessibilityIdentifier("leafspan.shortNotes.capture")
             }
@@ -198,7 +241,7 @@ struct SidebarShortNotesView: View {
             }
             .buttonStyle(.borderedProminent)
             .controlSize(.mini)
-            .disabled(mergeSelection.count < 2)
+            .disabled(mergeSelection.count < 2 || mutationGate.isMerging)
             .accessibilityIdentifier("leafspan.shortNotes.mergeConfirm")
         }
         .padding(.horizontal, 10)
@@ -221,6 +264,7 @@ struct SidebarShortNotesView: View {
             }
             .buttonStyle(.bordered)
             .controlSize(.mini)
+            .disabled(mutationGate.isMigratingLegacy)
             .accessibilityIdentifier("leafspan.shortNotes.migrateLegacy")
         }
         .padding(.horizontal, 10)
@@ -405,9 +449,10 @@ struct SidebarShortNotesView: View {
 
     private func saveInlineShortNote() {
         let trimmed = composerText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let root, !trimmed.isEmpty else { return }
+        guard let root, !trimmed.isEmpty, mutationGate.beginInlineSave() else { return }
         composerText = ""
         Task {
+            defer { mutationGate.endInlineSave() }
             do {
                 _ = try await Task.detached(priority: .userInitiated) {
                     try LeafspanShortNoteStore.createShortNote(
@@ -420,7 +465,9 @@ struct SidebarShortNotesView: View {
                 onWorkspaceMutated()
                 onShowMessage(isChinese ? "已保存短笔记" : "Saved Short Note")
             } catch {
-                composerText = trimmed
+                if composerText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    composerText = trimmed
+                }
                 onShowMessage(error.localizedDescription)
             }
         }
@@ -428,7 +475,9 @@ struct SidebarShortNotesView: View {
 
     private func togglePin(_ entry: LeafspanShortNoteStore.Entry) {
         let url = entry.url
+        guard mutationGate.beginItemMutation(url) else { return }
         Task {
+            defer { mutationGate.endItemMutation(url) }
             do {
                 let pinned: Bool
                 if let onTogglePin {
@@ -449,7 +498,9 @@ struct SidebarShortNotesView: View {
     private func promoteToLongNote(_ entry: LeafspanShortNoteStore.Entry) {
         guard let root else { return }
         let url = entry.url
+        guard mutationGate.beginItemMutation(url) else { return }
         Task {
+            defer { mutationGate.endItemMutation(url) }
             do {
                 let newURL: URL
                 let handledByCoordinator = onPromoteToLongNote != nil
@@ -478,9 +529,10 @@ struct SidebarShortNotesView: View {
         let selectedURLs = entries
             .map(\.url)
             .filter { mergeSelection.contains($0.standardizedFileURL) }
-        guard selectedURLs.count >= 2 else { return }
+        guard selectedURLs.count >= 2, mutationGate.beginMerge() else { return }
         let defaultTitle = isChinese ? "短笔记汇编" : "Short Notes Synthesis"
         Task {
+            defer { mutationGate.endMerge() }
             do {
                 if let onPrepareReadShortNotes {
                     try await onPrepareReadShortNotes(selectedURLs)
@@ -507,7 +559,9 @@ struct SidebarShortNotesView: View {
 
     private func deleteShortNote(_ entry: LeafspanShortNoteStore.Entry) {
         let url = entry.url
+        guard mutationGate.beginItemMutation(url) else { return }
         Task {
+            defer { mutationGate.endItemMutation(url) }
             if let onDeleteShortNote {
                 guard await onDeleteShortNote(url) else { return }
                 mergeSelection.remove(url.standardizedFileURL)
@@ -530,8 +584,9 @@ struct SidebarShortNotesView: View {
     }
 
     private func migrateLegacyQuickCapture() {
-        guard let root else { return }
+        guard let root, mutationGate.beginLegacyMigration() else { return }
         Task {
+            defer { mutationGate.endLegacyMigration() }
             do {
                 let count = try await Task.detached(priority: .userInitiated) {
                     try LeafspanShortNoteStore.migrateLegacyQuickCaptureIfNeeded(workspaceRoot: root)
