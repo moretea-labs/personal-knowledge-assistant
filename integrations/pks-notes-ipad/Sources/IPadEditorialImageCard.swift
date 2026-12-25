@@ -1,3 +1,4 @@
+import Darwin
 import LeafspanShared
 import SwiftUI
 import UIKit
@@ -12,6 +13,12 @@ enum IPadLocalImageResolver {
         cache.countLimit = 128
         return cache
     }()
+
+    private enum DirectFileResolution {
+        case found(URL)
+        case blocked
+        case missing
+    }
 
     static func remoteURL(from path: String) -> URL? {
         let trimmed = path.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -36,11 +43,10 @@ enum IPadLocalImageResolver {
 
         if let url = URL(string: trimmed), let scheme = url.scheme?.lowercased(), !scheme.isEmpty {
             guard url.isFileURL else { return nil }
-            if let canonicalRoot {
-                return validatedRegularFile(url, insideCanonicalRoot: canonicalRoot)
-            }
-            if let canonicalNoteDir {
-                return validatedRegularFile(url, insideCanonicalRoot: canonicalNoteDir)
+            let containmentRoot = canonicalRoot ?? canonicalNoteDir
+            guard let containmentRoot else { return nil }
+            if case .found(let resolved) = resolveDirectFile(url, insideCanonicalRoot: containmentRoot) {
+                return resolved
             }
             return nil
         }
@@ -50,58 +56,95 @@ enum IPadLocalImageResolver {
 
         if !decoded.hasPrefix("/"), let noteDir = noteURL?.deletingLastPathComponent() {
             let candidate = noteDir.appendingPathComponent(decoded)
-            if let canonicalRoot {
-                if let valid = validatedRegularFile(candidate, insideCanonicalRoot: canonicalRoot) {
+            if let containmentRoot = canonicalRoot ?? canonicalNoteDir {
+                switch resolveDirectFile(candidate, insideCanonicalRoot: containmentRoot) {
+                case .found(let valid):
                     return valid
-                }
-            } else if let canonicalNoteDir {
-                if let valid = validatedRegularFile(candidate, insideCanonicalRoot: canonicalNoteDir) {
-                    return valid
+                case .blocked:
+                    return nil
+                case .missing:
+                    break
                 }
             }
         }
 
         guard let canonicalRoot else { return nil }
         let rootRelative = decoded.hasPrefix("/") ? String(decoded.dropFirst()) : decoded
-        if !rootRelative.isEmpty {
+        let rootSegments = rootRelative.split(separator: "/").map(String.init)
+        if !rootRelative.isEmpty, !rootSegments.contains("..") {
             let rootCandidate = canonicalRoot.appendingPathComponent(rootRelative)
-            if let valid = validatedRegularFile(rootCandidate, insideCanonicalRoot: canonicalRoot) {
+            switch resolveDirectFile(rootCandidate, insideCanonicalRoot: canonicalRoot) {
+            case .found(let valid):
                 return valid
+            case .blocked:
+                return nil
+            case .missing:
+                break
             }
         }
 
-        // Cross-folder fallback for `assets/...` excerpts and `![[image.png]]` embeds.
+        return resolveCrossFolderAsset(rootRelative: rootRelative, insideCanonicalRoot: canonicalRoot)
+    }
+
+    private static func resolveCrossFolderAsset(
+        rootRelative: String,
+        insideCanonicalRoot canonicalRoot: URL
+    ) -> URL? {
+        // Cross-folder fallback for `assets/...` / `../<folder>/assets/...` excerpts and `![[image.png]]` embeds.
         let normalizedRel = rootRelative.hasPrefix("./") ? String(rootRelative.dropFirst(2)) : rootRelative
-        let fileName = (normalizedRel as NSString).lastPathComponent
+        let relComponents = normalizedRel.split(separator: "/").map(String.init)
+        let fileName = relComponents.last ?? ""
         let ext = (fileName as NSString).pathExtension.lowercased()
-        let isAssetsRelative = normalizedRel.hasPrefix("assets/")
-        let isBareFilename = !normalizedRel.contains("/")
+        let isAssetsRelative = relComponents.count >= 2
+            && relComponents[relComponents.count - 2].caseInsensitiveCompare("assets") == .orderedSame
+        let isBareFilename = relComponents.count == 1 && !normalizedRel.contains("/")
         guard (isAssetsRelative || isBareFilename),
               !fileName.isEmpty,
               supportedExtensions.contains(ext) else {
             return nil
         }
 
-        let cacheKey = "\(canonicalRoot.path)|\(fileName.lowercased())" as NSString
+        let scopeTag = isAssetsRelative ? "assets" : "bare"
+        let cacheKey = "\(canonicalRoot.path)|\(scopeTag)|\(fileName.lowercased())" as NSString
         if let cachedPath = resolvedAssetCache.object(forKey: cacheKey) as String?,
-           let valid = validatedRegularFile(URL(fileURLWithPath: cachedPath), insideCanonicalRoot: canonicalRoot) {
+           case .found(let valid) = resolveDirectFile(URL(fileURLWithPath: cachedPath), insideCanonicalRoot: canonicalRoot),
+           !isAssetsRelative || valid.deletingLastPathComponent().lastPathComponent.caseInsensitiveCompare("assets") == .orderedSame {
             return valid
         }
         resolvedAssetCache.removeObject(forKey: cacheKey)
 
+        return scanWorkspaceAsset(
+            fileName: fileName,
+            requireAssetsParent: isAssetsRelative,
+            cacheKey: cacheKey,
+            insideCanonicalRoot: canonicalRoot
+        )
+    }
+
+    private static func scanWorkspaceAsset(
+        fileName: String,
+        requireAssetsParent: Bool,
+        cacheKey: NSString,
+        insideCanonicalRoot canonicalRoot: URL
+    ) -> URL? {
         guard let enumerator = FileManager.default.enumerator(
             at: canonicalRoot,
-            includingPropertiesForKeys: [.isDirectoryKey],
+            includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey],
             options: [.skipsHiddenFiles, .skipsPackageDescendants]
         ) else {
             return nil
         }
         var inspected = 0
+        let maxInspected = 4_000
         for case let candidate as URL in enumerator {
             inspected += 1
-            if inspected > 600 { break }
-            if candidate.lastPathComponent.caseInsensitiveCompare(fileName) == .orderedSame,
-               let valid = validatedRegularFile(candidate, insideCanonicalRoot: canonicalRoot) {
+            if inspected > maxInspected { break }
+            guard candidate.lastPathComponent.caseInsensitiveCompare(fileName) == .orderedSame else { continue }
+            if requireAssetsParent,
+               candidate.deletingLastPathComponent().lastPathComponent.caseInsensitiveCompare("assets") != .orderedSame {
+                continue
+            }
+            if case .found(let valid) = resolveDirectFile(candidate, insideCanonicalRoot: canonicalRoot) {
                 resolvedAssetCache.setObject(valid.path as NSString, forKey: cacheKey)
                 return valid
             }
@@ -139,20 +182,30 @@ enum IPadLocalImageResolver {
         return loaded
     }
 
-    private static func validatedRegularFile(
+    private static func resolveDirectFile(
         _ candidate: URL,
         insideCanonicalRoot canonicalRoot: URL
-    ) -> URL? {
-        let resolved = candidate.standardizedFileURL.resolvingSymlinksInPath().standardizedFileURL
-        let rootPath = canonicalRoot.path
-        let rootPrefix = rootPath == "/" ? "/" : rootPath + "/"
-        guard resolved.path.hasPrefix(rootPrefix) else { return nil }
-        var isDirectory: ObjCBool = false
-        guard FileManager.default.fileExists(atPath: resolved.path, isDirectory: &isDirectory),
-              !isDirectory.boolValue else {
-            return nil
+    ) -> DirectFileResolution {
+        switch LeafspanPathSecurity.validateContainedURL(
+            candidate,
+            in: canonicalRoot,
+            allowSymlinks: false
+        ) {
+        case .failure(.symlinkDetected), .failure(.escapesWorkspaceRoot):
+            return .blocked
+        case .failure:
+            return .missing
+        case .success(let validated):
+            var isDirectory: ObjCBool = false
+            if FileManager.default.fileExists(atPath: validated.path, isDirectory: &isDirectory) {
+                return isDirectory.boolValue ? .blocked : .found(validated)
+            }
+            var statBuf = Darwin.stat()
+            if candidate.standardizedFileURL.path.withCString({ Darwin.lstat($0, &statBuf) }) == 0 {
+                return .blocked
+            }
+            return .missing
         }
-        return resolved
     }
 }
 

@@ -137,6 +137,96 @@ final class LeafspanIPadImageEmbedTests: XCTestCase {
                 workspaceRoot: root
             )
         )
+
+        // Dangling symlink (even when an asset with the same name exists elsewhere) must be rejected.
+        let shadowedAsset = papersAssets.appendingPathComponent("dangling-target.png")
+        try png.write(to: shadowedAsset)
+        let danglingSymlink = draftsDir.appendingPathComponent("dangling-target.png")
+        try FileManager.default.createSymbolicLink(
+            at: danglingSymlink,
+            withDestinationURL: outside.appendingPathComponent("missing.png")
+        )
+        XCTAssertNil(
+            IPadLocalImageResolver.resolveLocalURL(
+                path: "dangling-target.png",
+                noteURL: noteInDrafts,
+                workspaceRoot: root
+            )
+        )
+
+        // Internal symlink inside workspace must also be rejected (allowSymlinks: false).
+        let internalSymlink = draftsDir.appendingPathComponent("internal-link.png")
+        try FileManager.default.createSymbolicLink(at: internalSymlink, withDestinationURL: excerptURL)
+        XCTAssertNil(
+            IPadLocalImageResolver.resolveLocalURL(
+                path: "internal-link.png",
+                noteURL: noteInDrafts,
+                workspaceRoot: root
+            )
+        )
+    }
+
+    func testLocalImageResolverSupportsCrossFolderRelativeAssetsAndScopesCacheByAssetsFolder() throws {
+        let root = try makeTempWorkspace()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let papersAssets = root.appendingPathComponent("Archive/Papers/assets", isDirectory: true)
+        let nestedNotes = root.appendingPathComponent("Notes/Reading", isDirectory: true)
+        try FileManager.default.createDirectory(at: papersAssets, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: nestedNotes, withIntermediateDirectories: true)
+
+        let png = makeTinyPNGData()
+        let excerptURL = papersAssets.appendingPathComponent("Paper 1-p4-123.png")
+        let looseImageURL = nestedNotes.appendingPathComponent("shared.png")
+        let assetsSharedURL = papersAssets.appendingPathComponent("shared.png")
+        try png.write(to: excerptURL)
+        try png.write(to: looseImageURL)
+        try png.write(to: assetsSharedURL)
+
+        let noteInSubfolder = nestedNotes.appendingPathComponent("Study.md")
+        try "# Study".write(to: noteInSubfolder, atomically: true, encoding: .utf8)
+
+        // Cross-folder ../<folder>/assets/... with percent-encoded space resolves to Archive/Papers/assets/.
+        let crossFolderResolved = IPadLocalImageResolver.resolveLocalURL(
+            path: "../Papers/assets/Paper%201-p4-123.png",
+            noteURL: noteInSubfolder,
+            workspaceRoot: root
+        )
+        XCTAssertEqual(
+            crossFolderResolved?.standardizedFileURL.resolvingSymlinksInPath().path,
+            excerptURL.standardizedFileURL.resolvingSymlinksInPath().path
+        )
+
+        // Folder-prefixed <folder>/assets/... resolves even if nested under Archive/.
+        let prefixedResolved = IPadLocalImageResolver.resolveLocalURL(
+            path: "Papers/assets/Paper 1-p4-123.png",
+            noteURL: noteInSubfolder,
+            workspaceRoot: root
+        )
+        XCTAssertEqual(
+            prefixedResolved?.standardizedFileURL.resolvingSymlinksInPath().path,
+            excerptURL.standardizedFileURL.resolvingSymlinksInPath().path
+        )
+
+        // assets/ scope prefers assets/shared.png and does not collide with bare shared.png in cache.
+        let bareResolved = IPadLocalImageResolver.resolveLocalURL(
+            path: "shared.png",
+            noteURL: noteInSubfolder,
+            workspaceRoot: root
+        )
+        let assetsResolved = IPadLocalImageResolver.resolveLocalURL(
+            path: "assets/shared.png",
+            noteURL: noteInSubfolder,
+            workspaceRoot: root
+        )
+        XCTAssertEqual(
+            bareResolved?.standardizedFileURL.resolvingSymlinksInPath().path,
+            looseImageURL.standardizedFileURL.resolvingSymlinksInPath().path
+        )
+        XCTAssertEqual(
+            assetsResolved?.standardizedFileURL.resolvingSymlinksInPath().path,
+            assetsSharedURL.standardizedFileURL.resolvingSymlinksInPath().path
+        )
     }
 
     func testEditorialReaderPreparedContentPreservesImageBlocks() {
