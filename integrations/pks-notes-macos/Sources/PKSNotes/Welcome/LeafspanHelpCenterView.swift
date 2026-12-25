@@ -70,6 +70,8 @@ struct LeafspanHelpCenterView: View {
 
     let hasWorkspace: Bool
     let onCreateStarterGuide: () -> Void
+    var proUnlocked: Bool = false
+    var onShowProPaywall: ((LeafspanProFeature?) -> Void)? = nil
 
     @State private var selectedTab: Tab = .shortcuts
     @State private var searchQuery = ""
@@ -86,7 +88,8 @@ struct LeafspanHelpCenterView: View {
                 icon: "command",
                 items: [
                     ShortcutEntry(title: isChinese ? "快速打开文件" : "Quick Open", keys: "⌘P", detail: nil),
-                    ShortcutEntry(title: isChinese ? "全局搜索" : "Search Workspace", keys: "⌘⇧F", detail: nil),
+                    ShortcutEntry(title: isChinese ? "搜索工作区" : "Search Workspace", keys: "⌘⇧F", detail: nil),
+                    ShortcutEntry(title: isChinese ? "全局搜索（系统级）" : "Global Search (System-Wide)", keys: "⌃⌥P", detail: isChinese ? "在「设置 → 搜索」中开启，随时搜索笔记、PDF 与本机应用" : "Enable in Settings → Search to search notes, PDFs, and apps anywhere"),
                     ShortcutEntry(title: isChinese ? "新建笔记" : "New Note", keys: "⌘N", detail: nil),
                     ShortcutEntry(title: isChinese ? "新建文件夹" : "New Folder", keys: "⇧⌘N", detail: nil),
                     ShortcutEntry(title: isChinese ? "新建思维导图" : "New Mind Map", keys: "⌥⌘N", detail: nil),
@@ -239,6 +242,24 @@ struct LeafspanHelpCenterView: View {
                     .padding(.bottom, 6)
 
                     ScrollView {
+                        if filteredGroups.isEmpty {
+                            VStack(spacing: 10) {
+                                Image(systemName: "magnifyingglass")
+                                    .font(.system(size: 24, weight: .light))
+                                    .foregroundStyle(.tertiary)
+                                Text(isChinese ? "未找到匹配的快捷键" : "No matching shortcuts")
+                                    .font(.system(size: 13, weight: .medium))
+                                    .foregroundStyle(.secondary)
+                                Button(isChinese ? "清空筛选词" : "Clear Filter") {
+                                    searchQuery = ""
+                                }
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
+                            }
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 64)
+                            .accessibilityIdentifier("pks-help-center-empty-search")
+                        } else {
                         VStack(alignment: .leading, spacing: 16) {
                             ForEach(filteredGroups) { group in
                                 VStack(alignment: .leading, spacing: 6) {
@@ -295,6 +316,7 @@ struct LeafspanHelpCenterView: View {
                         }
                         .padding(.horizontal, 20)
                         .padding(.vertical, 10)
+                        }
                     }
                 }
             } else {
@@ -322,7 +344,7 @@ struct LeafspanHelpCenterView: View {
                                                 .padding(.vertical, 1.5)
                                                 .background(Color.accentColor.opacity(0.14), in: Capsule())
                                         }
-                                        if card.isPro {
+                                        if card.isPro && !proUnlocked {
                                             LeafspanProBadge(compact: true)
                                         }
                                     }
@@ -367,6 +389,18 @@ struct LeafspanHelpCenterView: View {
                 )
 
                 Spacer()
+
+                if let onShowProPaywall, !proUnlocked {
+                    Button {
+                        dismiss()
+                        onShowProPaywall(nil)
+                    } label: {
+                        Label(language.text("Leafspan Pro"), systemImage: "sparkles")
+                            .font(.system(size: 12, weight: .semibold))
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .accessibilityIdentifier("pks-help-center-pro")
+                }
 
                 Button(language.text("Done")) {
                     dismiss()

@@ -509,7 +509,7 @@ struct NotesWindow: View {
     @AppStorage("PKSNotesLineAdjustment") private var lineAdjustment = 0.0
     @AppStorage("PKSNotesWidthAdjustment") private var widthAdjustment = 0.0
     @State private var previewCache: MarkdownPreviewSnapshot?
-    @State private var expandedDiagramSource: String?
+    @State private var expandedRichBlock: LeafspanExpandedRichBlock?
     @State private var outlineHeadings: [MarkdownOutlineHeading] = []
     @State private var outlineSemanticKey: MarkdownSemanticSnapshot.Key?
     @State private var outgoingLinkPresentations: [RelationshipLinkPresentation] = []
@@ -533,6 +533,7 @@ struct NotesWindow: View {
         LeafspanMarkdownEditorEngineMode.restored(from: editorEngineModeRaw) == .livePreview
     }
     @State private var showingProUpsell = false
+    @State private var proUpsellFeature: LeafspanProFeature?
     @State private var quickOpenQuery = ""
     @State private var quickOpenIndex = 0
     @State private var quickOpenFallbackRescanRequested = false
@@ -611,7 +612,7 @@ struct NotesWindow: View {
                 if ProAccess.allows(.mindMap, unlocked: purchases.unlocked) {
                     setMindMapVisible(true)
                 } else {
-                    showingProUpsell = true
+                    presentProPaywall(.mindMap)
                 }
             }
         )
@@ -720,8 +721,8 @@ struct NotesWindow: View {
         .focusedSceneValue(\.leafspanMindMapCommandActive, showingMindMap)
         .toolbarBackground(.hidden, for: .windowToolbar)
         .toolbar { workspaceToolbar }
-        .sheet(isPresented: $showingProUpsell) {
-            ProSettingsView()
+        .sheet(isPresented: $showingProUpsell, onDismiss: { proUpsellFeature = nil }) {
+            ProSettingsView(highlightedFeature: proUpsellFeature)
                 .environmentObject(purchases)
         }
         .onChange(of: purchases.unlocked) { _, unlocked in
@@ -2120,11 +2121,10 @@ struct NotesWindow: View {
         focusEditorAtEnd()
     }
 
+    private func presentProPaywall(_ feature: LeafspanProFeature? = nil) { proUpsellFeature = feature; showingProUpsell = true }
+
     private func beginNewWhiteboard(in folder: URL? = nil) {
-        guard ProAccess.allows(.whiteboardStudio, unlocked: purchases.unlocked) else {
-            showingProUpsell = true
-            return
-        }
+        guard ProAccess.allows(.whiteboardStudio, unlocked: purchases.unlocked) else { presentProPaywall(.whiteboardStudio); return }
         if model.root == nil {
             model.chooseWorkspace()
             guard model.root != nil else { return }
@@ -2137,10 +2137,7 @@ struct NotesWindow: View {
     }
 
     private func beginNewMindMap(in folder: URL? = nil) {
-        guard ProAccess.allows(.mindMap, unlocked: purchases.unlocked) else {
-            showingProUpsell = true
-            return
-        }
+        guard ProAccess.allows(.mindMap, unlocked: purchases.unlocked) else { presentProPaywall(.mindMap); return }
         if model.root == nil {
             model.chooseWorkspace()
             guard model.root != nil else { return }
@@ -2166,10 +2163,7 @@ struct NotesWindow: View {
     }
 
     private func mindMapImportDestination() -> URL? {
-        guard ProAccess.allows(.mindMap, unlocked: purchases.unlocked) else {
-            showingProUpsell = true
-            return nil
-        }
+        guard ProAccess.allows(.mindMap, unlocked: purchases.unlocked) else { presentProPaywall(.mindMap); return nil }
         if model.root == nil {
             model.chooseWorkspace()
             guard model.root != nil else { return nil }
@@ -2607,7 +2601,7 @@ struct NotesWindow: View {
                 if ProAccess.allows(.mindMap, unlocked: purchases.unlocked) {
                     setMindMapVisible(true)
                 } else {
-                    showingProUpsell = true
+                    presentProPaywall(.mindMap)
                 }
             case .outline:
                 toggleOutline()
@@ -5098,7 +5092,7 @@ struct NotesWindow: View {
                     if !ProAccess.allows(.mindMap, unlocked: purchases.unlocked) {
                         Section {
                             Button(language.text("Unlock Pro…"), systemImage: "checkmark.seal") {
-                                showingProUpsell = true
+                                presentProPaywall(nil)
                             }
                         }
                     }
@@ -5365,7 +5359,9 @@ struct NotesWindow: View {
                 .sheet(isPresented: $showingHelpCenter) {
                     LeafspanHelpCenterView(
                         hasWorkspace: model.root != nil,
-                        onCreateStarterGuide: { createStarterGuideInWorkspace() }
+                        onCreateStarterGuide: { createStarterGuideInWorkspace() },
+                        proUnlocked: ProAccess.allows(.mindMap, unlocked: purchases.unlocked),
+                        onShowProPaywall: { feature in presentProPaywall(feature) }
                     )
                     .environment(\.notesLanguage, language)
                 }
@@ -5406,7 +5402,9 @@ struct NotesWindow: View {
                     }
                 },
                 onQuickOpen: openQuickPicker,
-                onOpenHelp: { showingHelpCenter = true }
+                onOpenHelp: { showingHelpCenter = true },
+                showProButton: !ProAccess.allows(.mindMap, unlocked: purchases.unlocked),
+                onOpenPro: { presentProPaywall(nil) }
             )
 
             Rectangle()
@@ -5542,15 +5540,11 @@ struct NotesWindow: View {
                     }
                 Group {
                     if !model.query.isEmpty {
-                        Button {
-                            clearKnowledgeSearch()
-                        } label: {
-                            Image(systemName: "xmark.circle.fill")
-                                .foregroundStyle(.secondary)
+                        HStack(spacing: 4) {
+                            if model.searching { ProgressView().controlSize(.mini) }
+                            Button { clearKnowledgeSearch() } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }
+                                .buttonStyle(.plain).accessibilityLabel(language.text("Clear search")).accessibilityIdentifier("pks-search-clear")
                         }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(language.text("Clear search"))
-                        .accessibilityIdentifier("pks-search-clear")
                     } else if model.searching {
                         ProgressView().controlSize(.mini)
                     } else {
@@ -6810,6 +6804,7 @@ struct NotesWindow: View {
             showingBacklinks: $showingBacklinks,
             showingPDFAnnotations: $showingPDFAnnotations,
             showingProUpsell: $showingProUpsell,
+            onRequestPro: { feature in presentProPaywall(feature) },
             onJumpToOutlineHeading: { jumpToInspectedOutlineHeading($0) },
             onBeginLinkRepair: { beginLinkRepair($0) },
             onOpenBacklinkLocation: { openBacklinkLocation($0, location: $1) },
@@ -6941,14 +6936,14 @@ struct NotesWindow: View {
         }
         .background(theme.canvas)
         .overlay {
-            if let expandedDiagramSource {
-                LeafspanDiagramExpandedView(
-                    source: expandedDiagramSource,
+            if let expandedRichBlock {
+                LeafspanRichBlockExpandedView(
+                    block: expandedRichBlock,
                     theme: theme,
                     isChinese: language.resolved == .simplifiedChinese,
                     onClose: {
                         withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) {
-                            self.expandedDiagramSource = nil
+                            self.expandedRichBlock = nil
                         }
                     }
                 )
@@ -6956,13 +6951,21 @@ struct NotesWindow: View {
                 .background(theme.canvas)
                 .transition(.opacity)
                 .zIndex(30)
-                .accessibilityIdentifier("pks-diagram-content-expanded")
+                .accessibilityIdentifier(expandedRichBlock.accessibilityIdentifier)
+            }
+        }
+        .environment(\.leafspanRichBlockExpand) { block in
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) {
+                expandedRichBlock = block
             }
         }
         .environment(\.leafspanDiagramExpand) { diagramSource in
             withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) {
-                expandedDiagramSource = diagramSource
+                expandedRichBlock = .mermaid(source: diagramSource)
             }
+        }
+        .onChange(of: model.selected) { _, _ in
+            expandedRichBlock = nil
         }
         .dropDestination(for: URL.self) { urls, _ in
             openDroppedDocumentFiles(urls)
@@ -7021,7 +7024,7 @@ struct NotesWindow: View {
                 navigationSequence: model.previewLeafnoteNavigationSequence,
                 isActive: secondaryPane == nil || activePane == .primary,
                 proUnlocked: ProAccess.allows(.whiteboardStudio, unlocked: purchases.unlocked),
-                onRequestPro: { showingProUpsell = true }
+                onRequestPro: { presentProPaywall(.whiteboardStudio) }
             )
         case .transientPDF(let url), .pdfOnly(let url):
             pdfReader(url)
@@ -7125,7 +7128,7 @@ struct NotesWindow: View {
                         widthAdjustment: widthAdjustment,
                         root: model.root,
                         proUnlocked: ProAccess.allows(.whiteboardStudio, unlocked: purchases.unlocked),
-                        onRequestPro: { showingProUpsell = true },
+                        onRequestPro: { presentProPaywall(.whiteboardStudio) },
                         primaryURL: currentPrimaryURL,
                         availableFiles: allOpenableWorkspaceItems,
                         recentFiles: model.recentNotes,
@@ -7335,7 +7338,7 @@ struct NotesWindow: View {
                 navigationSequence: model.previewLeafnoteNavigationSequence,
                 isActive: secondaryPane == nil || activePane == .primary,
                 proUnlocked: ProAccess.allows(.whiteboardStudio, unlocked: purchases.unlocked),
-                onRequestPro: { showingProUpsell = true }
+                onRequestPro: { presentProPaywall(.whiteboardStudio) }
             )
         } else if let image = model.previewImage {
             ImageReaderView(url: image, language: language)
@@ -7829,10 +7832,7 @@ struct NotesWindow: View {
 
     @MainActor
     private func exportCurrentPDFAnnotationsToNote(for targetPDF: URL? = nil) {
-        guard ProAccess.allows(.pdfStudyExport, unlocked: purchases.unlocked) else {
-            showingProUpsell = true
-            return
-        }
+        guard ProAccess.allows(.pdfStudyExport, unlocked: purchases.unlocked) else { presentProPaywall(.pdfStudyExport); return }
         guard let pdf = targetPDF ?? inspectedPDFURL ?? model.previewPDF,
               let root = model.root else { return }
         let isChinese = language.resolved == .simplifiedChinese
@@ -7859,7 +7859,7 @@ struct NotesWindow: View {
     }
 
     private func projectCurrentPDFToMindMap(for targetPDF: URL? = nil) {
-        guard ProAccess.allows(.pdfStudyExport, unlocked: purchases.unlocked) else { showingProUpsell = true; return }
+        guard ProAccess.allows(.pdfStudyExport, unlocked: purchases.unlocked) else { presentProPaywall(.pdfStudyExport); return }
         guard let pdf = targetPDF ?? inspectedPDFURL ?? model.previewPDF, let root = model.root else { return }
         let isChinese = language.resolved == .simplifiedChinese
         let pdfStem = pdf.deletingPathExtension().lastPathComponent
@@ -8172,7 +8172,7 @@ struct NotesWindow: View {
                         if model.openInternalLink(link, relativeTo: model.selected, openResolved: { r, fragment in
                             openURLInPane(r.standardizedFileURL, pane: .primary, fragment: fragment)
                         }) { return true }
-                        return ["http", "https"].contains(link.scheme?.lowercased() ?? "") ? NSWorkspace.shared.open(link) : false
+                        return LeafspanLinkKind.classify(url: link, rawString: link.absoluteString) == .externalWeb ? NSWorkspace.shared.open(link) : false
                     },
                     onConfigureTextView: { tv, sv in
                         NotesGeometry.configureMarkdownEditorTextView(tv)
@@ -8455,10 +8455,7 @@ struct NotesWindow: View {
     }
 
     private func toggleRelationships() {
-        guard ProAccess.allows(.relationships, unlocked: purchases.unlocked) else {
-            showingProUpsell = true
-            return
-        }
+        guard ProAccess.allows(.relationships, unlocked: purchases.unlocked) else { presentProPaywall(.relationships); return }
         showingBacklinks.toggle()
         if showingBacklinks {
             showingOutline = false

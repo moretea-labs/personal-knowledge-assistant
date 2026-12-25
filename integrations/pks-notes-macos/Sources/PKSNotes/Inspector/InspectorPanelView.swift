@@ -1,3 +1,4 @@
+import LeafspanShared
 import SwiftUI
 
 /// Unified persistent right Inspector for Leafspan:
@@ -26,6 +27,7 @@ struct InspectorPanelView: View {
     @Binding var showingBacklinks: Bool
     @Binding var showingPDFAnnotations: Bool
     @Binding var showingProUpsell: Bool
+    var onRequestPro: ((LeafspanProFeature) -> Void)? = nil
 
     let onJumpToOutlineHeading: (MarkdownOutlineHeading) -> Void
     let onBeginLinkRepair: (String) -> Void
@@ -449,7 +451,7 @@ struct InspectorPanelView: View {
                     .contentShape(Capsule())
             }
             .buttonStyle(.plain)
-            .disabled(!hasPrimaryInspectorContent)
+            .disabled(!hasPrimaryInspectorContent && inspectedPDFURL == nil)
 
             if let pdf = inspectedPDFURL {
                 let count = pdfAnnotationStore.annotations(for: pdf, in: model.root).count
@@ -484,19 +486,15 @@ struct InspectorPanelView: View {
                     if !wasShowingBacklinks, onRefreshRelationships == nil {
                         model.loadRelationships()
                     }
-                } else {
-                    showingProUpsell = true
-                }
+                } else if let onRequestPro { onRequestPro(.relationships) } else { showingProUpsell = true }
             } label: {
-                Text(language.text("Links"))
-                    .font(.system(size: 11.5, weight: .medium))
-                    .foregroundStyle(showingBacklinks ? .primary : .secondary)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 4)
-                    .background {
-                        inspectorTabPill(selected: showingBacklinks)
-                    }
-                    .contentShape(Capsule())
+                HStack(spacing: 4) {
+                    Text(language.text("Links")).font(.system(size: 11.5, weight: .medium)).foregroundStyle(showingBacklinks ? .primary : .secondary)
+                    if purchases.shouldShowBadge(for: .relationships) { LeafspanProBadge(compact: true) }
+                }
+                .padding(.horizontal, 10).padding(.vertical, 4)
+                .background { inspectorTabPill(selected: showingBacklinks) }
+                .contentShape(Capsule())
             }
             .buttonStyle(.plain)
         }
@@ -588,7 +586,7 @@ struct InspectorPanelView: View {
             && (relationshipState.loadingBacklinks || relationshipState.loadingRelated)
         return VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {
-                if showingBacklinks && !hasPrimaryInspectorContent {
+                if showingBacklinks && !hasPrimaryInspectorContent && inspectedPDFURL == nil {
                     Text(language.text("Relationships"))
                         .font(.system(size: 12.5, weight: .semibold))
                 } else {

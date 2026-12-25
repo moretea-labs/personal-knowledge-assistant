@@ -12,8 +12,11 @@ struct SidebarIconRailView: View {
     let onSelectTab: (SidebarTab) -> Void
     let onQuickOpen: () -> Void
     let onOpenHelp: () -> Void
+    var showProButton: Bool = false
+    var onOpenPro: (() -> Void)? = nil
 
     @State private var hoveredTab: SidebarTab?
+    @State private var hoveringPro = false
     @State private var hoveringQuickOpen = false
     @State private var hoveringHelp = false
     @State private var hoveringSettings = false
@@ -34,6 +37,33 @@ struct SidebarIconRailView: View {
 
             Spacer(minLength: 12)
             VStack(spacing: 2) {
+                if showProButton, let onOpenPro {
+                    Button(action: onOpenPro) {
+                        LeafspanIcon(
+                            systemName: "sparkles",
+                            size: NotesGeometry.railSymbolSize,
+                            strokeWidth: 1.5
+                        )
+                        .foregroundStyle(Color.accentColor)
+                        .frame(
+                            width: LeafspanRawTokens.Control.railUtilityTarget,
+                            height: LeafspanRawTokens.Control.railUtilityTarget
+                        )
+                        .background(
+                            Color.accentColor.opacity(hoveringPro ? 0.22 : 0.12),
+                            in: Circle()
+                        )
+                        .contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .onHover { hoveringPro = $0 }
+                    .help(language.resolved == .simplifiedChinese
+                          ? "Leafspan Pro · 一次买断解锁三端"
+                          : "Leafspan Pro — One-Time Purchase")
+                    .accessibilityLabel(language.text("Leafspan Pro"))
+                    .accessibilityIdentifier("pks-sidebar-pro")
+                }
+
                 Button(action: onQuickOpen) {
                     railIcon("magnifyingglass", hovered: hoveringQuickOpen, inGlassPill: true)
                 }

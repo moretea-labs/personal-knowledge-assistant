@@ -287,7 +287,7 @@ struct SecondaryNotePaneView: View {
                         lineSpacing: CGFloat(max(0.08, theme.typography.lineSpacing + lineAdjustment) * 9),
                         onOpenTags: nil,
                         onOpenLink: { link in
-                            if ["http", "https"].contains(link.scheme?.lowercased() ?? "") {
+                            if LeafspanLinkKind.classify(url: link, rawString: link.absoluteString) == .externalWeb {
                                 return NSWorkspace.shared.open(link)
                             }
                             if link.relativeString.hasPrefix("#"),

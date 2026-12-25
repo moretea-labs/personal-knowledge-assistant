@@ -19,7 +19,7 @@ struct PKSNotesSettingsView: View {
                 }
                 settingsPaneButton(
                     title: language.text("Pro"),
-                    symbol: "checkmark.seal",
+                    symbol: (purchases.unlocked || ProAccess.isLocalQA) ? "checkmark.seal.fill" : "sparkles",
                     selected: showingPro
                 ) {
                     showingPro = true
@@ -44,7 +44,7 @@ struct PKSNotesSettingsView: View {
                 if showingGlobalSearch {
                     GlobalSearchSettingsView()
                 } else if showingPro {
-                    ProSettingsView()
+                    ProSettingsView(isEmbeddedInSettings: true)
                         .environmentObject(purchases)
                 } else {
                     NotesAppearanceSettings()

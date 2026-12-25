@@ -506,6 +506,7 @@ final class GlobalSearchResults: ObservableObject {
         didSet { scheduleSearch() }
     }
     @Published private(set) var items: [GlobalSearchItem] = []
+    @Published private(set) var unfilteredMatchCount = 0
     @Published private(set) var scope: GlobalSearchScope = .global
     @Published private(set) var directoryScope: URL?
     @Published private(set) var typeFilter: GlobalSearchTypeFilter = .all
@@ -556,6 +557,10 @@ final class GlobalSearchResults: ObservableObject {
             && statusMessage == nil
     }
 
+    var hasHiddenFilteredMatches: Bool {
+        typeFilter != .all && items.isEmpty && unfilteredMatchCount > 0
+    }
+
     private var isWorkspaceScoped: Bool {
         scope == .workspace || directoryScope != nil
     }
@@ -576,6 +581,7 @@ final class GlobalSearchResults: ObservableObject {
         typeFilter = .all
         query = ""
         items = []
+        unfilteredMatchCount = 0
         selectedIndex = 0
         workspaceCoverage = WorkspaceSearch.Coverage()
         librarySearchUnavailable = false
@@ -707,13 +713,46 @@ final class GlobalSearchResults: ObservableObject {
             return GlobalSearchItem.file(hit, url: file)
         }
         let workspaceOnly = isWorkspaceScoped
-        let ok: (GlobalSearchItem) -> Bool = { [filter = typeFilter, unavailablePaths] in filter.includes($0) && !unavailablePaths.contains($0.url.standardizedFileURL.path) }
-        let combined = GlobalSearchRanker.merge(apps: workspaceOnly ? [] : appHits.filter(ok), documents: documents.filter(ok), spotlight: workspaceOnly ? [] : spotlightHits.filter(ok), related: workspaceOnly ? [] : relatedHits.filter(ok), query: query)
-        items = combined
-        if let selectedID, let index = combined.firstIndex(where: { $0.id == selectedID }) {
+        let available: (GlobalSearchItem) -> Bool = { [unavailablePaths] in
+            !unavailablePaths.contains($0.url.standardizedFileURL.path)
+        }
+        let availableApps = workspaceOnly ? [] : appHits.filter(available)
+        let availableDocs = documents.filter(available)
+        let availableSpotlight = workspaceOnly ? [] : spotlightHits.filter(available)
+        let availableRelated = workspaceOnly ? [] : relatedHits.filter(available)
+        if typeFilter == .all {
+            let combined = GlobalSearchRanker.merge(
+                apps: availableApps,
+                documents: availableDocs,
+                spotlight: availableSpotlight,
+                related: availableRelated,
+                query: query
+            )
+            unfilteredMatchCount = combined.count
+            items = combined
+        } else {
+            let allCombined = GlobalSearchRanker.merge(
+                apps: availableApps,
+                documents: availableDocs,
+                spotlight: availableSpotlight,
+                related: availableRelated,
+                query: query
+            )
+            unfilteredMatchCount = allCombined.count
+            let ok: (GlobalSearchItem) -> Bool = { [filter = typeFilter] in filter.includes($0) }
+            let combined = GlobalSearchRanker.merge(
+                apps: availableApps.filter(ok),
+                documents: availableDocs.filter(ok),
+                spotlight: availableSpotlight.filter(ok),
+                related: availableRelated.filter(ok),
+                query: query
+            )
+            items = combined
+        }
+        if let selectedID, let index = items.firstIndex(where: { $0.id == selectedID }) {
             selectedIndex = index
         } else {
-            selectedIndex = max(0, min(selectedIndex, max(0, combined.count - 1)))
+            selectedIndex = max(0, min(selectedIndex, max(0, items.count - 1)))
         }
         if selected?.id != selectedID { prefetchSelectedFile() }
     }
@@ -985,6 +1024,29 @@ final class GlobalSearchController: NSObject, ObservableObject, NSWindowDelegate
         }
     }
 
+    /// Plain Return (main Return or keypad Enter) opens the selected result even
+    /// when focus has moved off the search text field (e.g. after clicking a row).
+    nonisolated static func isPlainReturnKey(keyCode: UInt16, modifiers: NSEvent.ModifierFlags) -> Bool {
+        let mods = modifiers.intersection([.command, .control, .option, .shift, .capsLock])
+        guard mods.isEmpty else { return false }
+        return Int(keyCode) == kVK_Return || Int(keyCode) == kVK_ANSI_KeypadEnter
+    }
+
+    /// ⌘⇧C copies the selected item's filesystem path without hijacking ⌘C in the search field.
+    nonisolated static func isCopyPathShortcut(
+        characters: String?,
+        keyCode: UInt16,
+        modifiers: NSEvent.ModifierFlags
+    ) -> Bool {
+        let mods = modifiers.intersection([.command, .control, .option, .shift, .capsLock])
+        guard mods == [.command, .shift] else { return false }
+        if let characters = characters?.lowercased(), !characters.isEmpty,
+           characters.unicodeScalars.allSatisfy({ $0.isASCII }) {
+            return characters == "c"
+        }
+        return Int(keyCode) == kVK_ANSI_C
+    }
+
     /// ⌘↵ (main Return or keypad Enter) reveals the selection in Finder.
     nonisolated static func isRevealShortcut(keyCode: UInt16, modifiers: NSEvent.ModifierFlags) -> Bool {
         let mods = modifiers.intersection([.command, .control, .option, .shift, .capsLock])
@@ -1061,6 +1123,26 @@ final class GlobalSearchController: NSObject, ObservableObject, NSWindowDelegate
         report(status == noErr ? .enabled(binding.label) : .registrationConflict)
     }
 
+    /// Applies a built-in shortcut preset (including single-modifier `⌥Space`),
+    /// rolling back to the previous shortcut if registration conflicts.
+    func applyPresetShortcut(_ preset: GlobalSearchShortcut) -> Bool {
+        let defaults = UserDefaults.standard
+        let previous = defaults.string(forKey: GlobalSearchPreferences.shortcutKey)
+        defaults.set(preset.rawValue, forKey: GlobalSearchPreferences.shortcutKey)
+        configure()
+        guard hotKey != nil else {
+            if let previous {
+                defaults.set(previous, forKey: GlobalSearchPreferences.shortcutKey)
+            } else {
+                defaults.removeObject(forKey: GlobalSearchPreferences.shortcutKey)
+            }
+            configure()
+            report(.registrationConflict)
+            return false
+        }
+        return true
+    }
+
     /// A failed registration must not replace the last working global shortcut.
     func applyRecordedShortcut(_ binding: GlobalSearchKeyBinding) -> Bool {
         let defaults = UserDefaults.standard
@@ -1129,6 +1211,22 @@ final class GlobalSearchController: NSObject, ObservableObject, NSWindowDelegate
             if Self.isRevealShortcut(keyCode: event.keyCode, modifiers: event.modifierFlags),
                let selected = self.results.selected {
                 self.reveal(selected)
+                return nil
+            }
+            // Plain Return opens the selected item even if focus moved off the search input.
+            if Self.isPlainReturnKey(keyCode: event.keyCode, modifiers: event.modifierFlags),
+               let selected = self.results.selected {
+                self.open(selected)
+                return nil
+            }
+            // ⌘⇧C copies the selected item's path.
+            if Self.isCopyPathShortcut(
+                characters: event.charactersIgnoringModifiers,
+                keyCode: event.keyCode,
+                modifiers: event.modifierFlags
+               ),
+               let selected = self.results.selected {
+                self.copyPath(selected)
                 return nil
             }
             // ⌘Y opens Quick Look preview for the selected item when supported.
@@ -1300,6 +1398,18 @@ final class GlobalSearchController: NSObject, ObservableObject, NSWindowDelegate
     func copyPath(_ item: GlobalSearchItem) {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(item.url.path, forType: .string)
+    }
+
+    func createNote(named title: String) {
+        let cleaned = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleaned.isEmpty,
+              let delegate = NSApplication.shared.delegate as? PKSNotesAppDelegate,
+              let model = delegate.notesModel,
+              model.root != nil else { return }
+        let targetDir = results.directoryScope
+        dismiss()
+        delegate.showMainWindow()
+        _ = model.newNote(named: cleaned, in: targetDir)
     }
 }
 
@@ -1943,8 +2053,36 @@ private struct GlobalSearchPalette: View {
             .padding(.horizontal, 48)
             .accessibilityElement(children: .combine)
             .accessibilityIdentifier("leafspan-global-search-unavailable")
+        } else if results.hasHiddenFilteredMatches {
+            VStack(spacing: 9) {
+                Image(systemName: "line.3.horizontal.decrease.circle")
+                    .font(.system(size: 24, weight: .light))
+                    .foregroundStyle(.tertiary)
+                Text(chinese
+                     ? "「\(results.typeFilter.title(chinese: true))」中无匹配"
+                     : "No matches in \(results.typeFilter.title(chinese: false))")
+                    .font(.system(size: 13.5, weight: .medium))
+                    .foregroundStyle(.secondary)
+                Text(chinese
+                     ? "全部类型下共有 \(results.unfilteredMatchCount) 个相关结果"
+                     : "\(results.unfilteredMatchCount) matches available in All Types")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.tertiary)
+                Button {
+                    results.setTypeFilter(.all)
+                    searchFocused = true
+                } label: {
+                    Text(chinese ? "显示全部类型" : "Show All Types")
+                        .font(.system(size: 12, weight: .medium))
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.small)
+                .accessibilityIdentifier("leafspan-global-search-reset-filter")
+            }
+            .frame(maxWidth: .infinity)
+            .accessibilityIdentifier("leafspan-global-search-filtered-empty")
         } else if results.showsNoMatches {
-            VStack(spacing: 7) {
+            VStack(spacing: 9) {
                 Image(systemName: "doc.text.magnifyingglass")
                     .font(.system(size: 24, weight: .light))
                     .foregroundStyle(.tertiary)
@@ -1954,9 +2092,22 @@ private struct GlobalSearchPalette: View {
                 Text(chinese ? "尝试更短的关键词，或按 ⌘1 / ⌘2 切换搜索范围" : "Try a shorter query or press ⌘1 / ⌘2 to switch scope")
                     .font(.system(size: 11.5))
                     .foregroundStyle(.tertiary)
+                if results.hasActiveWorkspace, !trimmedQuery.isEmpty {
+                    Button {
+                        GlobalSearchController.shared.createNote(named: trimmedQuery)
+                    } label: {
+                        Label(
+                            chinese ? "新建笔记「\(trimmedQuery)」" : "Create Note “\(trimmedQuery)”",
+                            systemImage: "doc.badge.plus"
+                        )
+                        .font(.system(size: 12, weight: .medium))
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .accessibilityIdentifier("leafspan-global-search-create-note")
+                }
             }
             .frame(maxWidth: .infinity)
-            .accessibilityElement(children: .combine)
             .accessibilityIdentifier("leafspan-global-search-no-results")
         }
     }
@@ -1969,7 +2120,7 @@ private struct GlobalSearchPalette: View {
         let selected = results.selectedIndex == index
         let hovered = hoveredID == item.id && !selected
         return Button {
-            results.select(item)
+            results.select(item); searchFocused = true
         } label: {
             HStack(alignment: .top, spacing: 10) {
                 Image(nsImage: GlobalSearchIconCache.icon(for: item))
@@ -2140,424 +2291,6 @@ private struct GlobalSearchPalette: View {
     }
 }
 
-private struct AttachmentPreviewItem: Identifiable, Equatable {
-    let url: URL
-    let title: String
-    let subtitle: String
-    let byteSize: UInt64
-
-    var id: String { url.path }
-}
-
-struct GlobalSearchSettingsView: View {
-    @AppStorage(GlobalSearchPreferences.enabledKey) private var enabled = false
-    @AppStorage(GlobalSearchPreferences.indexedFoldersEnabledKey) private var indexedFoldersEnabled = false
-    @AppStorage(GlobalSearchPreferences.shortcutKey) private var shortcut = GlobalSearchShortcut.defaultChoice.rawValue
-    @EnvironmentObject private var purchases: ProPurchases
-    @ObservedObject private var controller = GlobalSearchController.shared
-    @StateObject private var librarySettings = EmbeddedPKSLibrarySettingsModel()
-    @State private var showingProUpsell = false
-    @State private var previewAttachment: AttachmentPreviewItem?
-    @State private var recording = false
-    @State private var recordingMonitor: Any?
-    @State private var recordingHint: String?
-
-    private var chinese: Bool { AppLanguage.current.resolved == .simplifiedChinese }
-
-    private func integrityLabel(_ status: LeafspanIntegrityStatus) -> String {
-        switch status {
-        case .healthy: return chinese ? "正常" : "Healthy"
-        case .corrupt: return chinese ? "异常" : "Corrupt"
-        case .unavailable: return chinese ? "不可用" : "Unavailable"
-        case .unknown: return chinese ? "未检查" : "Not checked"
-        }
-    }
-
-    var body: some View {
-        Form {
-            Section(chinese ? "搜索资料库" : "Search Library") {
-                Toggle(
-                    chinese ? "搜索额外资料库文件夹" : "Search additional library folders",
-                    isOn: $indexedFoldersEnabled
-                )
-                Text(chinese
-                     ? "当前工作区始终由 Leafspan 本地搜索；这里添加的文件夹使用离线 PKS 索引，不需要后台服务。"
-                     : "The active workspace is always searched locally. Added folders use Leafspan's offline PKS index and require no background service.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-
-                Toggle(
-                    chinese ? "索引额外资料库中的 PDF 正文" : "Index PDF text in additional libraries",
-                    isOn: Binding(
-                        get: { librarySettings.pdfContentIndexingEnabled },
-                        set: { librarySettings.setPDFContentIndexingEnabled($0) }
-                    )
-                )
-                Text(chinese
-                     ? "开启后将离线提取额外资料库中 PDF 的内嵌文本以支持全文搜索（不上传内容，不执行 OCR）；更改后将在下次刷新时生效。"
-                     : "Extracts embedded text from PDFs in additional library folders locally for full-text search (no uploads, no OCR). Applies on next refresh.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-
-                if librarySettings.sources.isEmpty {
-                    Text(chinese ? "尚未添加额外资料库" : "No additional library folders")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                } else {
-                    ForEach(librarySettings.sources) { source in
-                        HStack(spacing: 10) {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(source.name).lineLimit(1)
-                                Text(source.lastKnownPath)
-                                    .font(.caption2)
-                                    .foregroundStyle(.secondary)
-                                    .lineLimit(1)
-                                    .truncationMode(.middle)
-                            }
-                            .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
-                            Spacer(minLength: 4)
-                            if librarySettings.workingSourceID == source.id {
-                                ProgressView().controlSize(.small)
-                            }
-                            Button {
-                                Task { _ = try? await librarySettings.refresh(source) }
-                            } label: {
-                                Image(systemName: "arrow.clockwise")
-                            }
-                            .buttonStyle(.borderless)
-                            .help(chinese ? "刷新索引" : "Refresh Index")
-                            .accessibilityLabel(chinese ? "刷新索引" : "Refresh Index")
-                            .accessibilityIdentifier("leafspan.search.library.refresh.\(source.id)")
-                            .disabled(librarySettings.workingSourceID != nil || librarySettings.isRefreshingAll)
-                            Button(role: .destructive) {
-                                Task { await librarySettings.remove(source) }
-                            } label: {
-                                Image(systemName: "minus.circle")
-                            }
-                            .buttonStyle(.borderless)
-                            .help(chinese ? "移除资料库" : "Remove Library")
-                            .accessibilityLabel(chinese ? "移除资料库" : "Remove Library")
-                            .accessibilityIdentifier("leafspan.search.library.remove.\(source.id)")
-                            .disabled(librarySettings.workingSourceID != nil || librarySettings.isRefreshingAll)
-                        }
-                    }
-                }
-
-                HStack {
-                    Button {
-                        if ProAccess.allows(.indexedLibraries, unlocked: purchases.unlocked) {
-                            chooseLibraryFolder()
-                        } else {
-                            showingProUpsell = true
-                        }
-                    } label: {
-                        HStack(spacing: 5) {
-                            Text(chinese ? "添加文件夹…" : "Add Folder…")
-                            if purchases.shouldShowBadge(for: .indexedLibraries) {
-                                LeafspanProBadge(compact: true)
-                            }
-                        }
-                    }
-                    .disabled(librarySettings.workingSourceID != nil || librarySettings.isRefreshingAll)
-                    Button(chinese ? "全部刷新" : "Refresh All") {
-                        Task { await librarySettings.refreshAll() }
-                    }
-                    .disabled(librarySettings.sources.isEmpty || librarySettings.isRefreshingAll || librarySettings.workingSourceID != nil)
-                    Button(chinese ? "优化索引" : "Optimize Index") {
-                        Task { await librarySettings.optimizeIndexStorage() }
-                    }
-                    .disabled(librarySettings.isRefreshingAll || librarySettings.workingSourceID != nil || librarySettings.isAuditingAttachments)
-                    Button(chinese ? "检查孤立附件" : "Check Orphaned Attachments") {
-                        Task { await librarySettings.auditOrphanedAttachments() }
-                    }
-                    .disabled(librarySettings.sources.isEmpty || librarySettings.isRefreshingAll || librarySettings.workingSourceID != nil || librarySettings.isAuditingAttachments)
-                    if librarySettings.isRefreshingAll || librarySettings.isAuditingAttachments {
-                        ProgressView().controlSize(.small)
-                    }
-                }
-                if librarySettings.indexDatabaseBytes > 0 {
-                    let sizeText = ByteCountFormatter.string(
-                        fromByteCount: Int64(min(librarySettings.indexDatabaseBytes, UInt64(Int64.max))),
-                        countStyle: .file
-                    )
-                    Text(chinese ? "离线派生索引占用：\(sizeText)" : "Offline derived index: \(sizeText)")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                }
-                if !librarySettings.orphanedAttachmentEntries.isEmpty {
-                    VStack(alignment: .leading, spacing: 4) {
-                        ForEach(librarySettings.orphanedAttachmentEntries.prefix(5)) { entry in
-                            let item = entry.attachment
-                            let itemSize = ByteCountFormatter.string(
-                                fromByteCount: Int64(min(item.byteSize, UInt64(Int64.max))),
-                                countStyle: .file
-                            )
-                            HStack(spacing: 6) {
-                                Text("• \(item.relativePath) (\(itemSize))")
-                                    .font(.caption2)
-                                    .foregroundStyle(.secondary)
-                                    .lineLimit(1)
-                                    .truncationMode(.middle)
-                                Spacer(minLength: 4)
-                                Button(chinese ? "预览" : "Preview") {
-                                    previewAttachment = AttachmentPreviewItem(
-                                        url: item.url,
-                                        title: item.url.lastPathComponent,
-                                        subtitle: item.relativePath,
-                                        byteSize: item.byteSize
-                                    )
-                                }
-                                .buttonStyle(.borderless)
-                                .font(.caption2)
-                                Button(chinese ? "移入回收站" : "Move to Trash") {
-                                    Task { await librarySettings.moveOrphanedAttachmentToTrash(entry) }
-                                }
-                                .buttonStyle(.borderless)
-                                .font(.caption2)
-                            }
-                        }
-                        if librarySettings.orphanedAttachmentEntries.count > 5 {
-                            Text(chinese
-                                 ? "另有 \(librarySettings.orphanedAttachmentEntries.count - 5) 个未显示…"
-                                 : "and \(librarySettings.orphanedAttachmentEntries.count - 5) more…")
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                }
-                if !librarySettings.trashedAttachmentEntries.isEmpty {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(chinese ? "附件回收站（可恢复）" : "Attachment Recycle Bin (Recoverable)")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(.secondary)
-                        ForEach(librarySettings.trashedAttachmentEntries.prefix(5)) { entry in
-                            let rec = entry.trashed.record
-                            let itemSize = ByteCountFormatter.string(
-                                fromByteCount: Int64(min(rec.byteSize, UInt64(Int64.max))),
-                                countStyle: .file
-                            )
-                            HStack(spacing: 6) {
-                                Text("• \(rec.originalRelativePath) (\(itemSize))")
-                                    .font(.caption2)
-                                    .foregroundStyle(.secondary)
-                                    .lineLimit(1)
-                                    .truncationMode(.middle)
-                                Spacer(minLength: 4)
-                                Button(chinese ? "预览" : "Preview") {
-                                    previewAttachment = AttachmentPreviewItem(
-                                        url: entry.trashed.trashedFileURL,
-                                        title: rec.fileName,
-                                        subtitle: rec.originalRelativePath,
-                                        byteSize: rec.byteSize
-                                    )
-                                }
-                                .buttonStyle(.borderless)
-                                .font(.caption2)
-                                Button(chinese ? "恢复" : "Restore") {
-                                    Task { await librarySettings.restoreTrashedAttachment(entry) }
-                                }
-                                .buttonStyle(.borderless)
-                                .font(.caption2)
-                            }
-                        }
-                    }
-                }
-                if let status = librarySettings.statusMessage {
-                    Text(status)
-                        .font(.caption)
-                        .foregroundStyle(librarySettings.statusIsError ? Color.red : Color.secondary)
-                }
-            }
-
-            Section(chinese ? "维护与本地诊断" : "Maintenance & Diagnostics") {
-                Toggle(
-                    chinese ? "自动维护（默认开启）" : "Automatic maintenance",
-                    isOn: Binding(
-                        get: { librarySettings.maintenanceStatus.autoMaintenanceEnabled },
-                        set: { librarySettings.setAutoMaintenanceEnabled($0) }
-                    )
-                )
-
-                if let inventory = librarySettings.storageInventory {
-                    let fmt: (UInt64) -> String = { bytes in
-                        ByteCountFormatter.string(
-                            fromByteCount: Int64(min(bytes, UInt64(Int64.max))),
-                            countStyle: .file
-                        )
-                    }
-                    HStack {
-                        Text(chinese ? "原始文档（不纳入清理）" : "Original Documents (Excluded)")
-                        Spacer()
-                        Text("\(fmt(inventory.canonicalDocumentsBytes)) (\(inventory.canonicalDocumentCount))")
-                            .foregroundStyle(.secondary)
-                    }
-                    .font(.caption)
-
-                    HStack {
-                        Text(chinese ? "可清理空间" : "Reclaimable Space")
-                        Spacer()
-                        Text(fmt(inventory.reclaimableBytes))
-                            .foregroundStyle(.secondary)
-                    }
-                    .font(.caption)
-
-                    Text(
-                        chinese
-                            ? "索引 \(fmt(inventory.indexBytes)) · 缓存 \(fmt(inventory.cacheBytes)) · 历史/回收站 \(fmt(inventory.historyBytes)) · 临时 \(fmt(inventory.tempFilesBytes))"
-                            : "Index \(fmt(inventory.indexBytes)) · Caches \(fmt(inventory.cacheBytes)) · History/Trash \(fmt(inventory.historyBytes)) · Temp \(fmt(inventory.tempFilesBytes))"
-                    )
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-                }
-
-                let mStatus = librarySettings.maintenanceStatus
-                let lastSuccessText = mStatus.lastSuccessAt.map {
-                    DateFormatter.localizedString(from: $0, dateStyle: .short, timeStyle: .short)
-                } ?? (chinese ? "尚未执行" : "Never")
-                Text(
-                    chinese
-                        ? "上次成功：\(lastSuccessText) · 延迟待下载：\(mStatus.deferredCount) · 完整性：\(integrityLabel(mStatus.lastIntegrityStatus))"
-                        : "Last success: \(lastSuccessText) · Deferred: \(mStatus.deferredCount) · Integrity: \(integrityLabel(mStatus.lastIntegrityStatus))"
-                )
-                .font(.caption2)
-                .foregroundStyle(.secondary)
-
-                if let err = mStatus.lastErrorSummary, !err.isEmpty {
-                    Text(chinese ? "最近错误：\(err)" : "Last error: \(err)")
-                        .font(.caption2)
-                        .foregroundStyle(.red)
-                }
-
-                HStack(spacing: 8) {
-                    Button(chinese ? "清理缓存" : "Clear Caches") {
-                        Task { await librarySettings.clearRebuildableCaches() }
-                    }
-                    Button(chinese ? "优化索引" : "Optimize") {
-                        Task { await librarySettings.optimizeIndexStorage() }
-                    }
-                    Button(chinese ? "重建索引" : "Rebuild Index") {
-                        Task { await librarySettings.rebuildIndex() }
-                    }
-                    Button(chinese ? "完整性检查" : "Check Integrity") {
-                        Task { await librarySettings.checkIndexIntegrity() }
-                    }
-                }
-                .disabled(librarySettings.isRefreshingAll || librarySettings.workingSourceID != nil || librarySettings.isRunningMaintenance)
-
-                Text(chinese
-                     ? "诊断仅保留在本地，不上传任何文档正文或个人路径。"
-                     : "Diagnostics stay local; no document content or personal paths are uploaded.")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-            }
-
-            Section(chinese ? "快捷键" : "Shortcut") {
-            Toggle(chinese ? "启用全局快捷键" : "Enable global shortcut", isOn: $enabled)
-            HStack {
-                Text(chinese ? "全局快捷键" : "Global shortcut")
-                Spacer()
-                Button(recording
-                       ? (chinese ? "按下快捷键…" : "Press shortcut…")
-                       : GlobalSearchKeyBinding.resolved(shortcut).label) {
-                    if recording { stopRecording() } else { beginRecording() }
-                }
-                .disabled(!enabled)
-                .accessibilityIdentifier("leafspan-global-search-record-shortcut")
-            }
-            if recording {
-                Text(chinese ? "同时按至少两个修饰键和一个键；Esc 取消"
-                             : "Press two modifiers and a key; Esc cancels")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-            if let recordingHint {
-                Text(recordingHint)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-            if enabled {
-                Text(controller.shortcutStatus)
-                    .font(.caption)
-                    .foregroundStyle(controller.shortcutStatusIsError ? Color.red : Color.secondary)
-                    .accessibilityIdentifier("leafspan-global-search-shortcut-status")
-            }
-            Button(chinese ? "打开全局搜索" : "Open Global Search") { controller.present() }
-            }
-        }
-        .formStyle(.grouped)
-        .padding(.top, 12)
-        .onAppear { controller.configure() }
-        .task { await librarySettings.reload() }
-        .task { await librarySettings.reload() }
-        .task { await librarySettings.refreshDiagnostics() }
-        .onDisappear { stopRecording() }
-        .onChange(of: enabled) { _, newValue in
-            if !newValue { stopRecording() }
-            controller.configure()
-        }
-        .sheet(isPresented: $showingProUpsell) {
-            ProSettingsView()
-                .environmentObject(purchases)
-        }
-        .sheet(item: $previewAttachment) { item in
-            AttachmentPreviewSheet(item: item, chinese: chinese)
-        }
-    }
-
-    private func chooseLibraryFolder() {
-        let panel = NSOpenPanel()
-        panel.canChooseDirectories = true
-        panel.canChooseFiles = false
-        panel.allowsMultipleSelection = false
-        panel.canCreateDirectories = false
-        panel.prompt = chinese ? "添加" : "Add"
-        guard panel.runModal() == .OK, let folder = panel.url else { return }
-        let workspace = (NSApplication.shared.delegate as? PKSNotesAppDelegate)?.notesModel?.root
-        Task {
-            let registered = await librarySettings.add(folder: folder, excludingWorkspace: workspace)
-            if registered { indexedFoldersEnabled = true }
-        }
-    }
-
-    private func beginRecording() {
-        stopRecording()
-        recordingHint = nil
-        recording = true
-        recordingMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
-            if event.keyCode == UInt16(kVK_Escape) {
-                stopRecording()
-                return nil
-            }
-            guard let binding = GlobalSearchKeyBinding.captured(event) else {
-                recordingHint = chinese
-                    ? "请使用至少两个修饰键，避免与系统快捷键冲突"
-                    : "Use at least two modifiers to avoid system shortcuts"
-                return nil
-            }
-            let accepted = controller.applyRecordedShortcut(binding)
-            if accepted {
-                shortcut = binding.storedValue
-                recordingHint = nil
-            } else {
-                recordingHint = chinese
-                    ? "快捷键被占用，原快捷键已保留"
-                    : "Shortcut unavailable; previous shortcut retained"
-            }
-            stopRecording()
-            return nil
-        }
-    }
-
-    private func stopRecording() {
-        if let recordingMonitor {
-            NSEvent.removeMonitor(recordingMonitor)
-            self.recordingMonitor = nil
-        }
-        recording = false
-    }
-}
-
-
 @MainActor
 private enum GlobalSearchIconCache {
     private static let baseCostLimit = 16 * 1024 * 1024
@@ -2598,70 +2331,5 @@ private enum GlobalSearchIconCache {
         let cost = max(1024, Int(image.size.width * image.size.height * 4))
         cache.setObject(image, forKey: nsKey, cost: cost)
         return image
-    }
-}
-
-private struct AttachmentPreviewSheet: View {
-    let item: AttachmentPreviewItem
-    let chinese: Bool
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(item.title).font(.headline)
-                    Text(item.subtitle)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                }
-                Spacer()
-                Text(ByteCountFormatter.string(
-                    fromByteCount: Int64(min(item.byteSize, UInt64(Int64.max))),
-                    countStyle: .file
-                ))
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            }
-
-            if let image = NSImage(contentsOf: item.url) {
-                Image(nsImage: image)
-                    .resizable()
-                    .scaledToFit()
-                    .frame(maxWidth: 460, maxHeight: 320)
-                    .frame(maxWidth: .infinity)
-                    .background(Color(nsColor: .windowBackgroundColor))
-                    .clipShape(RoundedRectangle(cornerRadius: 8))
-            } else {
-                HStack(spacing: 10) {
-                    Image(nsImage: NSWorkspace.shared.icon(forFile: item.url.path))
-                        .resizable()
-                        .frame(width: 40, height: 40)
-                    Text(item.url.path)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .textSelection(.enabled)
-                }
-                .padding()
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Color.secondary.opacity(0.08))
-                .clipShape(RoundedRectangle(cornerRadius: 8))
-            }
-
-            HStack {
-                Button(chinese ? "在 Finder 中显示" : "Reveal in Finder") {
-                    NSWorkspace.shared.activateFileViewerSelecting([item.url])
-                }
-                Spacer()
-                Button(chinese ? "关闭" : "Close") {
-                    dismiss()
-                }
-                .keyboardShortcut(.cancelAction)
-            }
-        }
-        .padding(16)
-        .frame(minWidth: 420)
     }
 }

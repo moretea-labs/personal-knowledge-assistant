@@ -36,7 +36,20 @@ final class ProPurchases: ObservableObject {
     @Published private(set) var product: Product?
     @Published private(set) var unlocked = false
     @Published private(set) var busy = false
+    @Published private(set) var isLoadingProduct = false
+    @Published private(set) var hasAttemptedProductLoad = false
     @Published private(set) var message: String?
+
+    var ctaState: LeafspanProCTAState {
+        LeafspanProAccess.ctaState(
+            isLocalQA: ProAccess.isLocalQA,
+            unlocked: unlocked,
+            busy: busy,
+            isLoadingProduct: isLoadingProduct,
+            hasAttemptedProductLoad: hasAttemptedProductLoad,
+            displayPrice: product?.displayPrice
+        )
+    }
 
     private let core: LeafspanProPurchases
     private var coreObserver: AnyCancellable?
@@ -63,6 +76,8 @@ final class ProPurchases: ObservableObject {
         product = core.product
         unlocked = core.unlocked
         busy = core.busy
+        isLoadingProduct = core.isLoadingProduct
+        hasAttemptedProductLoad = core.hasAttemptedProductLoad
         message = core.message
     }
 
@@ -95,6 +110,9 @@ final class ProPurchases: ObservableObject {
 }
 
 struct ProSettingsView: View {
+    var highlightedFeature: LeafspanProFeature? = nil
+    var isEmbeddedInSettings: Bool = false
+
     @EnvironmentObject private var purchases: ProPurchases
     @Environment(\.notesLanguage) private var language
     @Environment(\.dismiss) private var dismiss
@@ -106,60 +124,104 @@ struct ProSettingsView: View {
     var body: some View {
         VStack(spacing: 0) {
             ScrollView {
-                VStack(alignment: .leading, spacing: 18) {
+                VStack(alignment: .leading, spacing: 16) {
+                    if let highlightedFeature {
+                        contextualSpotlightCard(for: highlightedFeature)
+                    }
                     heroHeader
                     trustStrip
                     benefitsSection
                     comparisonSection
                 }
-                .padding(22)
+                .padding(20)
             }
             Divider()
             purchaseFooter
-                .padding(.horizontal, 22)
+                .padding(.horizontal, 20)
                 .padding(.vertical, 14)
                 .background(Color(nsColor: .windowBackgroundColor))
         }
-        .frame(minWidth: 540, maxWidth: 600, minHeight: 580, maxHeight: 680)
+        .frame(
+            minWidth: isEmbeddedInSettings ? nil : 540,
+            maxWidth: isEmbeddedInSettings ? .infinity : 600,
+            minHeight: isEmbeddedInSettings ? nil : 580,
+            maxHeight: isEmbeddedInSettings ? .infinity : 680
+        )
         .task { await purchases.start() }
     }
 
+    private func contextualSpotlightCard(for feature: LeafspanProFeature) -> some View {
+        let pitch = LeafspanProAccess.contextualPitch(for: feature)
+        return HStack(alignment: .top, spacing: 12) {
+            Image(systemName: pitch.symbol)
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(Color.accentColor)
+                .frame(width: 32, height: 32)
+                .background(Color.accentColor.opacity(0.15), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 6) {
+                    Text(pitch.headline(chinese: chinese))
+                        .font(.subheadline.weight(.bold))
+                    LeafspanProBadge(compact: true)
+                }
+                Text(pitch.body(chinese: chinese))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 4)
+        }
+        .padding(13)
+        .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(Color.accentColor.opacity(0.09))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .strokeBorder(Color.accentColor.opacity(0.28), lineWidth: 1)
+        )
+        .accessibilityIdentifier("pks-pro-contextual-spotlight")
+    }
+
     private var heroHeader: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .center, spacing: 10) {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .top, spacing: 10) {
                 Image(systemName: "sparkles")
                     .font(.system(size: 18, weight: .semibold))
                     .foregroundStyle(Color.accentColor)
                     .frame(width: 34, height: 34)
                     .background(Color.accentColor.opacity(0.14), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 8) {
                         Text(language.text("Leafspan Pro"))
-                            .font(.title2.weight(.bold))
+                            .font(.title3.weight(.bold))
                         if purchases.unlocked || ProAccess.isLocalQA {
                             LeafspanProBadge()
                         }
                     }
-                    Text(chinese
-                         ? "一次买断，解锁 Mac、iPad 与 iPhone 三端完整知识工作流"
-                         : "One-time purchase. Unlock the complete knowledge studio across Mac, iPad & iPhone.")
-                        .font(.subheadline)
+                    Text(LeafspanProAccess.heroHeadline(chinese: chinese))
+                        .font(.subheadline.weight(.semibold))
+                    Text(LeafspanProAccess.heroSubheadline(chinese: chinese))
+                        .font(.caption)
                         .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 8)
-                Button { dismiss() } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .font(.system(size: 18))
-                        .foregroundStyle(.secondary)
+                if !isEmbeddedInSettings {
+                    Button { dismiss() } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.system(size: 18))
+                            .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                    .help(language.text("Close"))
+                    .accessibilityLabel(language.text("Close"))
+                    .accessibilityIdentifier("pks-pro-close")
+                    .keyboardShortcut(.cancelAction)
                 }
-                .buttonStyle(.plain)
-                .help(language.text("Close"))
-                .accessibilityLabel(language.text("Close"))
-                .accessibilityIdentifier("pks-pro-close")
-                .keyboardShortcut(.cancelAction)
             }
         }
-        .padding(16)
+        .padding(15)
         .background(
             LinearGradient(
                 colors: [Color.accentColor.opacity(0.10), Color.accentColor.opacity(0.03)],
@@ -194,19 +256,21 @@ struct ProSettingsView: View {
     }
 
     private var benefitsSection: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text(chinese ? "Pro 专属工作流" : "Included in Leafspan Pro")
+        let orderedBenefits = LeafspanProAccess.orderedBenefits(highlighting: highlightedFeature)
+        return VStack(alignment: .leading, spacing: 10) {
+            Text(chinese ? "Pro 专属工作流" : "Everything Included in Pro")
                 .font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(.secondary)
 
-            VStack(alignment: .leading, spacing: 12) {
-                ForEach(LeafspanProAccess.benefits) { benefit in
+            VStack(alignment: .leading, spacing: 10) {
+                ForEach(orderedBenefits) { benefit in
+                    let isHighlighted = benefit.feature == highlightedFeature
                     HStack(alignment: .top, spacing: 11) {
                         Image(systemName: benefit.symbol)
                             .font(.system(size: 14, weight: .semibold))
                             .foregroundStyle(Color.accentColor)
                             .frame(width: 28, height: 28)
-                            .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                            .background(Color.accentColor.opacity(isHighlighted ? 0.20 : 0.12), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
                         VStack(alignment: .leading, spacing: 3) {
                             HStack(spacing: 6) {
                                 Text(benefit.title(chinese: chinese))
@@ -226,6 +290,12 @@ struct ProSettingsView: View {
                                 .fixedSize(horizontal: false, vertical: true)
                         }
                     }
+                    .padding(isHighlighted ? 8 : 0)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(
+                        isHighlighted ? Color.accentColor.opacity(0.07) : Color.clear,
+                        in: RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    )
                 }
             }
             .padding(14)
@@ -278,40 +348,68 @@ struct ProSettingsView: View {
     }
 
     private var purchaseFooter: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 7) {
             HStack(spacing: 12) {
-                if ProAccess.isLocalQA {
+                switch purchases.ctaState {
+                case .localQA:
                     Label(language.text("QA preview — purchases disabled"), systemImage: "hammer.circle")
                         .foregroundStyle(.secondary)
                         .font(.headline)
-                } else if purchases.unlocked {
+                case .unlocked:
                     Label(language.text("Pro unlocked"), systemImage: "checkmark.seal.fill")
                         .foregroundStyle(.green)
                         .font(.headline)
-                } else {
-                    Button {
-                        Task { await purchases.purchase() }
-                    } label: {
+                case .busy:
+                    Button {} label: {
                         HStack(spacing: 6) {
-                            if purchases.busy {
-                                ProgressView().controlSize(.small)
-                            } else if let product = purchases.product {
-                                Text("\(language.text("Unlock Pro")) · \(product.displayPrice)")
-                                    .fontWeight(.semibold)
-                            } else {
-                                Text(language.text("Pro not currently available"))
-                            }
+                            ProgressView().controlSize(.small)
+                            Text(chinese ? "正在处理…" : "Processing…")
+                                .fontWeight(.semibold)
                         }
-                        .padding(.horizontal, 6)
+                        .padding(.horizontal, 8)
                         .padding(.vertical, 3)
                     }
                     .buttonStyle(.borderedProminent)
                     .controlSize(.large)
-                    .disabled(purchases.busy || purchases.product == nil)
+                    .disabled(true)
                     .accessibilityIdentifier("pks-purchase-pro")
-                }
+                case .loadingPrice:
+                    Button {} label: {
+                        HStack(spacing: 6) {
+                            ProgressView().controlSize(.small)
+                            Text(chinese ? "正在加载 App Store 价格…" : "Loading App Store price…")
+                                .fontWeight(.semibold)
+                        }
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.large)
+                    .disabled(true)
+                    .accessibilityIdentifier("pks-purchase-pro")
+                case .ready(let displayPrice):
+                    Button {
+                        Task { await purchases.purchase() }
+                    } label: {
+                        Text("\(language.text("Unlock Pro")) · \(displayPrice)")
+                            .fontWeight(.semibold)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.large)
+                    .accessibilityIdentifier("pks-purchase-pro")
+                case .unavailable:
+                    Button {} label: {
+                        Text(language.text("Pro not currently available"))
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 3)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.large)
+                    .disabled(true)
+                    .accessibilityIdentifier("pks-purchase-pro")
 
-                if !ProAccess.isLocalQA && purchases.product == nil && !purchases.unlocked {
                     Button(language.text("Retry Loading Pro")) {
                         Task { await purchases.loadProduct() }
                     }
@@ -327,6 +425,12 @@ struct ProSettingsView: View {
                     .disabled(purchases.busy)
                     .accessibilityIdentifier("pks-restore-purchases")
                 }
+            }
+
+            if !ProAccess.isLocalQA && !purchases.unlocked {
+                Text(LeafspanProAccess.pricingReassurance(chinese: chinese))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
 
             if let message = purchases.message {

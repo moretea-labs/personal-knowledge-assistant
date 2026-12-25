@@ -20,7 +20,8 @@ struct WelcomeDeskView: View {
     @State private var hoveredRecentPath: String?
 
     var body: some View {
-        // Responsive reading desk: two columns when space allows, single column when narrow.
+        // Responsive reading desk: scrollable vertically and wraps action pills on narrow widths.
+        ScrollView(.vertical, showsIndicators: false) {
         VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .firstTextBaseline, spacing: 12) {
                 Text("Leafspan")
@@ -48,8 +49,14 @@ struct WelcomeDeskView: View {
                     .padding(.bottom, 16)
                 Button(language.text("Choose Workspace…"), action: onChooseWorkspace)
                     .buttonStyle(.borderedProminent)
+                Text(language.resolved == .simplifiedChinese
+                     ? "打开任意本地文件夹后，可一键生成独立「上手指南与富媒体展示厅」示例包，随时可删除。"
+                     : "After opening a folder, generate an isolated Starter Guide & Rich Showcase sample anytime—safe to delete.")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.tertiary)
+                    .padding(.top, 10)
             } else {
-                HStack(spacing: 10) {
+                WelcomeActionFlowLayout(horizontalSpacing: 10, verticalSpacing: 8) {
                     Button(action: onNewNote) {
                         HStack(spacing: 7) {
                             LeafspanIcon(.squarePen, size: 14, strokeWidth: 1.5)
@@ -160,7 +167,7 @@ struct WelcomeDeskView: View {
                     }
                     .pointingHandCursor()
 
-                    if let onCreateStarterGuide {
+                    if !model.recentNotes.isEmpty, let onCreateStarterGuide {
                         Button(action: onCreateStarterGuide) {
                             HStack(spacing: 7) {
                                 LeafspanIcon(.sparkles, size: 14, strokeWidth: 1.5)
@@ -187,7 +194,12 @@ struct WelcomeDeskView: View {
                     }
                 }
                 .foregroundStyle(.primary)
-                .padding(.bottom, 28)
+                .padding(.bottom, model.recentNotes.isEmpty && onCreateStarterGuide != nil ? 16 : 28)
+
+                if model.recentNotes.isEmpty, let onCreateStarterGuide {
+                    starterGuideOnboardingCard(action: onCreateStarterGuide)
+                        .padding(.bottom, 24)
+                }
 
                 ViewThatFits(in: .horizontal) {
                     HStack(alignment: .top, spacing: 36) {
@@ -208,6 +220,9 @@ struct WelcomeDeskView: View {
         .frame(maxWidth: 740, alignment: .leading)
         .padding(.horizontal, 44)
         .padding(.top, 36)
+        .padding(.bottom, 32)
+        .frame(maxWidth: .infinity, alignment: .top)
+        }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
 
@@ -356,6 +371,50 @@ struct WelcomeDeskView: View {
         }
     }
 
+    private func starterGuideOnboardingCard(action: @escaping () -> Void) -> some View {
+        let isChinese = language.resolved == .simplifiedChinese
+        return HStack(alignment: .center, spacing: 14) {
+            Image(systemName: "sparkles.rectangle.stack")
+                .font(.system(size: 20, weight: .medium))
+                .foregroundStyle(theme.brandAccent)
+                .frame(width: 40, height: 40)
+                .background(
+                    theme.brandAccent.opacity(colorScheme == .dark ? 0.18 : 0.12),
+                    in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                )
+            VStack(alignment: .leading, spacing: 3) {
+                Text(isChinese ? "初次使用？先看看上手指南与富媒体展示厅" : "New here? Explore the Starter Guide & Showcase")
+                    .font(.system(size: 13.5, weight: .semibold))
+                    .foregroundStyle(.primary)
+                Text(isChinese
+                     ? "在独立子文件夹中生成示例 PDF、思维导图、.leafnote 白板与完整富媒体排版展示厅（提示框、公式、4 类流程图与表格），熟悉后可随时删除。"
+                     : "Creates an isolated subfolder with a sample PDF, mind map, .leafnote whiteboard, and rich formatting showcase (callouts, math, 4 diagram types & tables)—safe to delete anytime.")
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 10)
+            Button(action: action) {
+                Text(language.text("Create Starter Guide"))
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(theme.brandAccent)
+            .accessibilityIdentifier("pks-welcome-starter-guide-card")
+        }
+        .padding(14)
+        .background(
+            theme.brandAccent.opacity(colorScheme == .dark ? 0.08 : 0.05),
+            in: RoundedRectangle(cornerRadius: 12, style: .continuous)
+        )
+        .overlay {
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .strokeBorder(theme.brandAccent.opacity(0.24), lineWidth: 0.75)
+        }
+    }
+
     private func shortcutHintRow(_ title: String, keys: String) -> some View {
         HStack {
             Text(title)
@@ -371,6 +430,50 @@ struct WelcomeDeskView: View {
                     Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.045),
                     in: RoundedRectangle(cornerRadius: 4, style: .continuous)
                 )
+        }
+    }
+}
+
+private struct WelcomeActionFlowLayout: Layout {
+    var horizontalSpacing: CGFloat = 10
+    var verticalSpacing: CGFloat = 8
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let maxWidth = proposal.width ?? .infinity
+        var x: CGFloat = 0
+        var y: CGFloat = 0
+        var rowHeight: CGFloat = 0
+        var measuredWidth: CGFloat = 0
+
+        for subview in subviews {
+            let size = subview.sizeThatFits(.unspecified)
+            if x > 0 && x + size.width > maxWidth {
+                x = 0
+                y += rowHeight + verticalSpacing
+                rowHeight = 0
+            }
+            measuredWidth = max(measuredWidth, x + size.width)
+            rowHeight = max(rowHeight, size.height)
+            x += size.width + horizontalSpacing
+        }
+        return CGSize(width: min(maxWidth, measuredWidth), height: y + rowHeight)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var x = bounds.minX
+        var y = bounds.minY
+        var rowHeight: CGFloat = 0
+
+        for subview in subviews {
+            let size = subview.sizeThatFits(.unspecified)
+            if x > bounds.minX && x + size.width > bounds.maxX {
+                x = bounds.minX
+                y += rowHeight + verticalSpacing
+                rowHeight = 0
+            }
+            subview.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(size))
+            rowHeight = max(rowHeight, size.height)
+            x += size.width + horizontalSpacing
         }
     }
 }
