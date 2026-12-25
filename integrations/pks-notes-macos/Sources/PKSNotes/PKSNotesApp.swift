@@ -6651,7 +6651,7 @@ struct NotesWindow: View {
         if pane == .secondary && currentPrimaryURL?.standardizedFileURL == std {
             activePane = .primary
             if ext == "pdf", pdfTarget.anchor != nil || pdfTarget.page != nil {
-                pdfReaderController.applyRequestedSource(page: pdfTarget.page, anchor: pdfTarget.anchor)
+                model.openFile(std, pdfPage: pdfTarget.page, pdfAnchor: pdfTarget.anchor)
             } else if let lineIndex {
                 revealMarkdownLineIndex(lineIndex)
             } else if let fragment, ext != "pdf", ext != "leafnote" {
@@ -6662,7 +6662,8 @@ struct NotesWindow: View {
         if pane == .primary && secondaryPane?.fileURL?.standardizedFileURL == std {
             activePane = .secondary
             if ext == "pdf", pdfTarget.anchor != nil || pdfTarget.page != nil {
-                secondaryPDFReaderController.applyRequestedSource(page: pdfTarget.page, anchor: pdfTarget.anchor)
+                let nextSeq = (secondaryPDFNavigation?.sequence ?? 0) &+ 1
+                secondaryPDFNavigation = (url: std, page: pdfTarget.page, anchor: pdfTarget.anchor, sequence: nextSeq)
             } else if let lineIndex {
                 secondaryJumpRequest = SecondaryNoteJumpRequest(lineIndex: lineIndex)
             } else if let fragment,

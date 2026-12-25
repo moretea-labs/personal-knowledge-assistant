@@ -129,7 +129,7 @@ struct MacPDFJumpFeedbackModifier: ViewModifier {
             .overlay(alignment: .top) {
                 MacPDFJumpArrivalBanner(
                     message: jumpArrivalMessage,
-                    hasAnchor: requestedAnchor != nil
+                    hasAnchor: requestedAnchor != nil && !invalidRequestedSelection
                 )
             }
             .animation(.easeOut(duration: 0.22), value: jumpArrivalMessage != nil)
@@ -145,7 +145,11 @@ struct MacPDFJumpFeedbackModifier: ViewModifier {
                 }
             }
             .onChange(of: url) { _, _ in
-                clearFeedback()
+                if requestedAnchor != nil || requestedPage != nil {
+                    presentFeedback()
+                } else {
+                    clearFeedback()
+                }
             }
             .onChange(of: invalidRequestedPage) { _, _ in
                 refreshFeedbackIfVisible()
