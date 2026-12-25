@@ -957,7 +957,8 @@ enum MacLiveMarkdownInlineStyler {
             storage.addAttributes([.font: spanMonoFont, .foregroundColor: theme.codeTextColor, .leafspanInlineCodeBackground: theme.codeBackgroundColor], range: content)
             styleMarker(lead); styleMarker(trail)
         case .inlineMath(let content, let lead, let trail):
-            storage.addAttributes([.font: spanMonoFont, .foregroundColor: theme.accentColor, .leafspanInlineCodeBackground: theme.codeBackgroundColor.withAlphaComponent(0.55)], range: content)
+            let mathFont = LiveMarkdownFontCache.bodyFont(size: baseFontSize, serif: true, bold: preserveBold, italic: true)
+            storage.addAttributes([.font: mathFont, .foregroundColor: theme.inkColor, .leafspanInlineCodeBackground: theme.codeBackgroundColor.withAlphaComponent(0.28)], range: content)
             styleMarker(lead); styleMarker(trail)
         case .image(let alt, _, let lead, let trail):
             if alt.length > 0 {

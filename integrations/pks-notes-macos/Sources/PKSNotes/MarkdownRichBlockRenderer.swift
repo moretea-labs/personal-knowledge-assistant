@@ -236,9 +236,24 @@ final class RichBlockWebView: WKWebView {
         return super.hitTest(point)
     }
 
+    private func enclosingOuterScrollView() -> NSScrollView? {
+        var cursor: NSView? = superview
+        while let current = cursor {
+            if let scroll = current as? NSScrollView {
+                return scroll
+            }
+            cursor = current.superview
+        }
+        return nil
+    }
+
     override func scrollWheel(with event: NSEvent) {
         if passesScrollWheelToNextResponder {
-            nextResponder?.scrollWheel(with: event)
+            if let outer = enclosingOuterScrollView() {
+                outer.scrollWheel(with: event)
+            } else {
+                nextResponder?.scrollWheel(with: event)
+            }
         } else {
             super.scrollWheel(with: event)
         }
