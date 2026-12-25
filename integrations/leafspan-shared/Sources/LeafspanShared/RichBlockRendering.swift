@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 
 public enum LeafspanRichBlockKind: String, Equatable, Sendable {
@@ -148,7 +149,11 @@ public enum LeafspanRichRenderHTML {
     ) -> String {
         switch kind {
         case .math:
-            return mathDocument(source: source, palette: palette)
+            return mathDocument(
+                source: source,
+                palette: palette,
+                interactionMode: interactionMode
+            )
         case .mermaid:
             return mermaidDocument(
                 source: source,
@@ -160,11 +165,60 @@ public enum LeafspanRichRenderHTML {
 
     private static func mathDocument(
         source: String,
-        palette: LeafspanRichRenderPalette
+        palette: LeafspanRichRenderPalette,
+        interactionMode: LeafspanRichBlockInteractionMode = .embedded
     ) -> String {
         let escaped = jsonEscaped(source)
         let fallback = palette.isDark ? LeafspanRichRenderPalette.dark : .light
         let inkHex = sanitizedHexColor(palette.inkHex, fallback: fallback.inkHex)
+        let canvasHex = sanitizedHexColor(palette.canvasHex, fallback: fallback.canvasHex)
+        let interactive = interactionMode == .interactive
+        let bodyBackground = interactive ? canvasHex : "transparent"
+        let overflowX = interactive ? "hidden" : "auto"
+        let bodyCursor = interactive ? "cursor: grab;" : ""
+        let rootCSS = interactive
+            ? """
+            position: fixed;
+            inset: 0;
+            width: 100vw;
+            height: 100vh;
+            overflow: hidden;
+            display: block;
+            padding: 0;
+            background: \(canvasHex);
+            touch-action: none;
+            user-select: none;
+            -webkit-user-select: none;
+            """
+            : """
+            box-sizing: border-box;
+            padding: 14px 18px;
+            width: max-content;
+            min-width: 100%;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            min-height: 28px;
+            """
+        let stageHTML = interactive ? #"<div id="stage"></div>"# : ""
+        let mountTarget = interactive ? "stage" : "root"
+        let interactiveScript = interactive ? interactiveCanvasScript(
+            contentExpression: "stage ? (stage.querySelector('.katex-display') || stage.firstElementChild || stage) : null",
+            preferViewBox: false,
+            minScale: 0.25,
+            minFitScale: 0.35,
+            maxFitScale: 2.2,
+            fitPadding: 112
+        ) : ""
+        let interactiveAfterRender = interactive ? """
+          fitToViewport();
+          hasInitialFit = true;
+          if (document.fonts && document.fonts.ready) {
+            document.fonts.ready.then(() => fitToViewport());
+          }
+          setTimeout(() => fitToViewport(), 90);
+        """ : ""
+        let katexScale = interactive ? "1.45em" : "1.18em"
         return """
         <!doctype html>
         <html>
@@ -175,23 +229,27 @@ public enum LeafspanRichRenderHTML {
         <style>
           html, body {
             margin: 0; padding: 0;
-            background: transparent;
+            width: 100%; height: 100%;
+            background: \(bodyBackground);
             color: \(inkHex);
-            overflow-x: auto; overflow-y: hidden;
+            overflow-x: \(overflowX); overflow-y: hidden;
+            \(bodyCursor)
             font-family: -apple-system, BlinkMacSystemFont, sans-serif;
           }
           #root {
-            box-sizing: border-box;
-            padding: 14px 18px;
+            \(rootCSS)
+          }
+          #stage {
+            position: absolute;
+            left: 0;
+            top: 0;
+            padding: 0;
             width: max-content;
-            min-width: 100%;
-            display: flex;
-            justify-content: center;
-            align-items: center;
-            min-height: 28px;
+            transform-origin: 0 0;
+            will-change: transform;
           }
           .katex-display { margin: 0 !important; }
-          .katex { font-size: 1.18em; color: \(inkHex); }
+          .katex { font-size: \(katexScale); color: \(inkHex); }
           .err {
             font-family: ui-monospace, SFMono-Regular, monospace;
             font-size: 12px;
@@ -201,15 +259,17 @@ public enum LeafspanRichRenderHTML {
         </style>
         </head>
         <body>
-        <div id="root"></div>
+        <div id="root">\(stageHTML)</div>
         <script>
           const expr = \(escaped);
           const root = document.getElementById('root');
+          \(interactiveScript)
+          const mountTarget = document.getElementById('\(mountTarget)') || root;
           try {
             if (typeof katex === 'undefined') {
               throw new Error('KaTeX runtime unavailable');
             }
-            katex.render(expr, root, {
+            katex.render(expr, mountTarget, {
               displayMode: true,
               throwOnError: false,
               strict: false,
@@ -219,17 +279,18 @@ public enum LeafspanRichRenderHTML {
             const err = document.createElement('div');
             err.className = 'err';
             err.textContent = String(e);
-            root.replaceChildren(err);
+            mountTarget.replaceChildren(err);
           }
+          \(interactiveAfterRender)
           function report() {
             const h = Math.ceil(
-              document.getElementById('root').getBoundingClientRect().height
+              mountTarget.getBoundingClientRect().height
             );
             if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.leafspanHeight) {
               window.webkit.messageHandlers.leafspanHeight.postMessage(h);
             }
           }
-          if (typeof ResizeObserver !== 'undefined') {
+          if (!\(interactive ? "true" : "false") && typeof ResizeObserver !== 'undefined') {
             new ResizeObserver(report).observe(root);
           }
           report();
@@ -257,10 +318,57 @@ public enum LeafspanRichRenderHTML {
         let border = palette.isDark ? "#3B4F6B" : "#C5D7EC"
         let edge = palette.isDark ? "#9AA8BE" : "#5F6C7B"
         let interactive = interactionMode == .interactive
-        let overflowY = interactive ? "auto" : "hidden"
+        let overflowY = "hidden"
+        let overflowX = "hidden"
         let svgMaxWidth = interactive ? "none" : "100%"
         let useMaxWidth = interactive ? "false" : "true"
-        let rootPadding = interactive ? "34px 42px" : "18px 14px"
+        let bodyCursor = interactive ? "cursor: grab;" : ""
+        let rootCSS = interactive
+            ? """
+            position: fixed;
+            inset: 0;
+            width: 100vw;
+            height: 100vh;
+            overflow: hidden;
+            display: block;
+            padding: 0;
+            background: \(canvasHex);
+            touch-action: none;
+            user-select: none;
+            -webkit-user-select: none;
+            """
+            : """
+            box-sizing: border-box;
+            padding: 18px 14px;
+            background: \(canvasHex);
+            width: 100%;
+            display: flex;
+            justify-content: center;
+            justify-content: safe center;
+            align-items: flex-start;
+            """
+        let stageHTML = interactive ? #"<div id="stage"></div>"# : ""
+        let interactiveScript = interactive ? interactiveCanvasScript(
+            contentExpression: "stage ? stage.querySelector('svg') : null",
+            preferViewBox: true,
+            minScale: 0.15,
+            minFitScale: 0.2,
+            maxFitScale: 1.5,
+            fitPadding: 96
+        ) : ""
+        let mountTarget = interactive ? "stage" : "root"
+        let interactiveAfterRender = interactive ? """
+              if (rendered) {
+                const vb = (rendered.getAttribute('viewBox') || '').trim().split(/[\\s,]+/).map(Number);
+                if (vb.length === 4 && vb.every(Number.isFinite) && vb[2] > 1 && vb[3] > 1) {
+                  rendered.style.width = `${Math.ceil(vb[2])}px`;
+                  rendered.style.height = `${Math.ceil(vb[3])}px`;
+                }
+              }
+              fitToViewport();
+              hasInitialFit = true;
+              setTimeout(() => fitToViewport(), 80);
+        """ : ""
 
         return """
         <!doctype html>
@@ -271,22 +379,23 @@ public enum LeafspanRichRenderHTML {
         <style>
           html, body {
             margin: 0; padding: 0;
+            width: 100%; height: 100%;
             background: \(canvasHex);
             color: \(inkHex);
-            overflow-x: auto; overflow-y: \(overflowY);
+            overflow-x: \(overflowX); overflow-y: \(overflowY);
+            \(bodyCursor)
             font-family: -apple-system, BlinkMacSystemFont,
               "SF Pro Text", sans-serif;
           }
           #root {
-            box-sizing: border-box;
-            padding: \(rootPadding);
-            background: \(canvasHex);
-            width: max-content;
-            min-width: 100%;
-            display: flex;
-            justify-content: center;
-            justify-content: safe center;
-            align-items: flex-start;
+            \(rootCSS)
+          }
+          #stage {
+            position: absolute;
+            left: 0;
+            top: 0;
+            transform-origin: 0 0;
+            will-change: transform;
           }
           #root svg {
             flex: 0 0 auto;
@@ -305,19 +414,32 @@ public enum LeafspanRichRenderHTML {
         </style>
         </head>
         <body>
-        <div id="root"></div>
+        <div id="root">\(stageHTML)</div>
         <script>
           const src = \(escaped);
           const root = document.getElementById('root');
+          \(interactiveScript)
+          const mountTarget = document.getElementById('\(mountTarget)') || root;
           function report() {
-            const h = Math.ceil(
-              document.getElementById('root').getBoundingClientRect().height
-            );
+            const isInteractive = \(interactive ? "true" : "false");
+            if (isInteractive) {
+              const target = mountTarget.querySelector('svg') || root;
+              const h = Math.ceil(target.getBoundingClientRect().height);
+              if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.leafspanHeight) {
+                window.webkit.messageHandlers.leafspanHeight.postMessage(h);
+              }
+              return;
+            }
+            const svg = mountTarget.querySelector('svg');
+            const rootStyle = getComputedStyle(root);
+            const padY = (parseFloat(rootStyle.paddingTop) || 0) + (parseFloat(rootStyle.paddingBottom) || 0);
+            const svgHeightWithPadding = svg ? (svg.getBoundingClientRect().height + padY) : 0;
+            const h = Math.ceil(Math.max(root.getBoundingClientRect().height, svgHeightWithPadding));
             if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.leafspanHeight) {
               window.webkit.messageHandlers.leafspanHeight.postMessage(h);
             }
           }
-          if (typeof ResizeObserver !== 'undefined') {
+          if (!\(interactive ? "true" : "false") && typeof ResizeObserver !== 'undefined') {
             new ResizeObserver(report).observe(root);
           }
           (async () => {
@@ -368,11 +490,11 @@ public enum LeafspanRichRenderHTML {
                 }
               });
               const { svg, bindFunctions } = await mermaid.render(renderId, src);
-              root.innerHTML = svg;
+              mountTarget.innerHTML = svg;
               if (typeof bindFunctions === 'function') {
-                bindFunctions(root);
+                bindFunctions(mountTarget);
               }
-              const rendered = root.querySelector('svg');
+              const rendered = mountTarget.querySelector('svg');
               if (rendered) {
                 try {
                   const bbox = rendered.getBBox();
@@ -396,13 +518,14 @@ public enum LeafspanRichRenderHTML {
                 rendered.setAttribute('role', 'img');
                 rendered.setAttribute('aria-label', 'Mermaid diagram');
               }
+              \(interactiveAfterRender)
             } catch (e) {
               const orphan = document.getElementById('d' + renderId);
               if (orphan) { orphan.remove(); }
               const err = document.createElement('div');
               err.className = 'err';
               err.textContent = String(e);
-              root.replaceChildren(err);
+              mountTarget.replaceChildren(err);
             }
             report();
             if (document.fonts && document.fonts.ready) {
@@ -427,6 +550,176 @@ public enum LeafspanRichRenderHTML {
         return trimmed
     }
 
+    private static func interactiveCanvasScript(
+        contentExpression: String,
+        preferViewBox: Bool,
+        minScale: Double,
+        minFitScale: Double,
+        maxFitScale: Double,
+        fitPadding: Int
+    ) -> String {
+        let viewBoxBranch = preferViewBox ? """
+            const vb = (el.getAttribute('viewBox') || '').trim().split(/[\\s,]+/).map(Number);
+            if (vb.length === 4 && vb.every(Number.isFinite) && vb[2] > 1 && vb[3] > 1) {
+              contentW = vb[2];
+              contentH = vb[3];
+              return true;
+            }
+        """ : ""
+        return """
+          const stage = document.getElementById('stage');
+          let tx = 0, ty = 0, scale = 1;
+          let contentW = 0, contentH = 0;
+          let dragging = false, lastX = 0, lastY = 0;
+          let pinchActive = false, pinchDist = 0, pinchMidX = 0, pinchMidY = 0;
+          let hasInitialFit = false;
+
+          function applyTransform() {
+            if (!stage) return;
+            stage.style.transform = `translate3d(${tx}px, ${ty}px, 0) scale(${scale})`;
+          }
+
+          function getContentEl() {
+            return \(contentExpression);
+          }
+
+          function measureContent() {
+            const el = getContentEl();
+            if (!el) return false;
+            \(viewBoxBranch)
+            const rect = el.getBoundingClientRect();
+            const unscaledW = rect.width / (scale || 1);
+            const unscaledH = rect.height / (scale || 1);
+            if (unscaledW > 1 && unscaledH > 1) {
+              contentW = unscaledW;
+              contentH = unscaledH;
+              return true;
+            }
+            return false;
+          }
+
+          function centerAtScale(nextScale) {
+            const vw = window.innerWidth || document.documentElement.clientWidth || 1;
+            const vh = window.innerHeight || document.documentElement.clientHeight || 1;
+            scale = Math.min(4, Math.max(\(minScale), nextScale));
+            tx = (vw - contentW * scale) / 2;
+            ty = (vh - contentH * scale) / 2;
+            applyTransform();
+          }
+
+          function fitToViewport() {
+            if (!measureContent()) return;
+            const vw = Math.max(1, (window.innerWidth || document.documentElement.clientWidth || 1) - \(fitPadding));
+            const vh = Math.max(1, (window.innerHeight || document.documentElement.clientHeight || 1) - \(fitPadding));
+            const fit = Math.min(vw / contentW, vh / contentH);
+            centerAtScale(Math.min(\(maxFitScale), Math.max(\(minFitScale), fit)));
+          }
+
+          function resetZoom() {
+            if (!measureContent()) return;
+            centerAtScale(1);
+          }
+
+          function zoomAround(cx, cy, multiplier) {
+            const next = Math.min(4, Math.max(\(minScale), scale * multiplier));
+            const ratio = next / scale;
+            tx = cx - (cx - tx) * ratio;
+            ty = cy - (cy - ty) * ratio;
+            scale = next;
+            applyTransform();
+          }
+
+          window.__leafspanCanvas = {
+            zoomIn() { zoomAround(window.innerWidth / 2, window.innerHeight / 2, 1.2); },
+            zoomOut() { zoomAround(window.innerWidth / 2, window.innerHeight / 2, 1 / 1.2); },
+            resetZoom,
+            fitToViewport,
+            getContentRect() {
+              const el = getContentEl();
+              if (!el) return null;
+              const rect = el.getBoundingClientRect();
+              return { x: rect.left, y: rect.top, width: rect.width, height: rect.height };
+            }
+          };
+
+          root.addEventListener('pointerdown', (e) => {
+            if (!e.isPrimary || pinchActive || e.button !== 0) return;
+            dragging = true;
+            lastX = e.clientX;
+            lastY = e.clientY;
+            document.body.style.cursor = 'grabbing';
+            try { root.setPointerCapture(e.pointerId); } catch (_) {}
+          });
+          root.addEventListener('pointermove', (e) => {
+            if (!dragging || pinchActive || !e.isPrimary) return;
+            tx += e.clientX - lastX;
+            ty += e.clientY - lastY;
+            lastX = e.clientX;
+            lastY = e.clientY;
+            applyTransform();
+          });
+          function endDrag(e) {
+            if (!dragging) return;
+            dragging = false;
+            document.body.style.cursor = 'grab';
+            try { root.releasePointerCapture(e.pointerId); } catch (_) {}
+          }
+          root.addEventListener('pointerup', endDrag);
+          root.addEventListener('pointercancel', endDrag);
+          root.addEventListener('touchstart', (e) => {
+            if (e.touches && e.touches.length === 2) {
+              dragging = false;
+              pinchActive = true;
+              const t0 = e.touches[0], t1 = e.touches[1];
+              pinchDist = Math.hypot(t1.clientX - t0.clientX, t1.clientY - t0.clientY);
+              pinchMidX = (t0.clientX + t1.clientX) / 2;
+              pinchMidY = (t0.clientY + t1.clientY) / 2;
+            }
+          }, { passive: true });
+          root.addEventListener('touchmove', (e) => {
+            if (!pinchActive || !e.touches || e.touches.length !== 2) return;
+            e.preventDefault();
+            const t0 = e.touches[0], t1 = e.touches[1];
+            const nextDist = Math.hypot(t1.clientX - t0.clientX, t1.clientY - t0.clientY);
+            const nextMidX = (t0.clientX + t1.clientX) / 2;
+            const nextMidY = (t0.clientY + t1.clientY) / 2;
+            tx += nextMidX - pinchMidX;
+            ty += nextMidY - pinchMidY;
+            if (pinchDist > 4 && nextDist > 4) {
+              zoomAround(nextMidX, nextMidY, nextDist / pinchDist);
+            } else {
+              applyTransform();
+            }
+            pinchDist = nextDist;
+            pinchMidX = nextMidX;
+            pinchMidY = nextMidY;
+          }, { passive: false });
+          function endTouch(e) {
+            if (!e.touches || e.touches.length < 2) {
+              pinchActive = false;
+              pinchDist = 0;
+            }
+          }
+          root.addEventListener('touchend', endTouch, { passive: true });
+          root.addEventListener('touchcancel', endTouch, { passive: true });
+          root.addEventListener('wheel', (e) => {
+            e.preventDefault();
+            if (e.ctrlKey || e.metaKey) {
+              const factor = Math.exp(-e.deltaY * 0.008);
+              zoomAround(e.clientX, e.clientY, factor);
+            } else {
+              tx -= e.deltaX;
+              ty -= e.deltaY;
+              applyTransform();
+            }
+          }, { passive: false });
+          root.addEventListener('dblclick', () => fitToViewport());
+          window.addEventListener('resize', () => {
+            if (!hasInitialFit) fitToViewport();
+          });
+        """
+    }
+
     private static func jsonEscaped(_ value: String) -> String {
         guard let data = try? JSONSerialization.data(withJSONObject: [value]),
               let raw = String(data: data, encoding: .utf8),
@@ -442,6 +735,44 @@ public enum LeafspanRichRenderHTML {
 }
 
 public enum LeafspanDiagramExport {
+    /// Computes an integral `WKSnapshotConfiguration.rect` from content bounds,
+    /// clamped to `viewportBounds` when non-empty so panned/zoomed canvases crop cleanly.
+    public static func snapshotCropRect(
+        x: Double,
+        y: Double,
+        width: Double,
+        height: Double,
+        padding: CGFloat = 8,
+        viewportBounds: CGRect = .zero
+    ) -> CGRect? {
+        guard x.isFinite, y.isFinite, width.isFinite, height.isFinite,
+              padding.isFinite, padding >= 0,
+              width > 1, height > 1 else {
+            return nil
+        }
+        let raw = CGRect(
+            x: CGFloat(x) - padding,
+            y: CGFloat(y) - padding,
+            width: CGFloat(width) + padding * 2,
+            height: CGFloat(height) + padding * 2
+        )
+        let bounded: CGRect
+        if !viewportBounds.isNull, !viewportBounds.isEmpty,
+           viewportBounds.width > 1, viewportBounds.height > 1 {
+            bounded = raw.intersection(viewportBounds)
+        } else {
+            let maxX = max(0, raw.maxX)
+            let maxY = max(0, raw.maxY)
+            let minX = max(0, raw.minX)
+            let minY = max(0, raw.minY)
+            bounded = CGRect(x: minX, y: minY, width: max(0, maxX - minX), height: max(0, maxY - minY))
+        }
+        guard !bounded.isNull, !bounded.isEmpty else { return nil }
+        let integral = bounded.integral
+        guard integral.width > 1, integral.height > 1 else { return nil }
+        return integral
+    }
+
     public static func selfContainedSVGData(
         svg: String,
         background: String,

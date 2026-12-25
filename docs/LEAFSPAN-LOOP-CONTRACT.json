@@ -414,6 +414,30 @@
         "shared_backlinks_1k_cold": 500.0,
         "shared_backlinks_1k_warm": 150.0
       }
+    },
+    {
+      "id": "shared.link-classification-parity",
+      "platform": "shared",
+      "title": "Shared Link Classification Authority (External / Anchor / Internal Workspace)",
+      "loop_steps": [
+        "classify_external_web",
+        "classify_same_document_anchor",
+        "classify_internal_workspace"
+      ],
+      "source_files": [
+        "integrations/leafspan-shared/Sources/LeafspanShared/PDFNavigation.swift",
+        "integrations/leafspan-shared/Sources/LeafspanShared/StarterGuideKit.swift"
+      ],
+      "required_tests": [
+        {
+          "file": "integrations/leafspan-shared/Tests/LeafspanSharedTests/LinkClassificationTests.swift",
+          "symbols": [
+            "testClassifyURLStringDistinguishesAllThreeKinds",
+            "testClassifyParsedURLMatchesURLStringBehavior"
+          ]
+        }
+      ],
+      "required_accessibility_ids": []
     }
   ]
 }

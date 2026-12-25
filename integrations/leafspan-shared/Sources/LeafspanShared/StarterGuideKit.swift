@@ -25,6 +25,7 @@ public enum LeafspanStarterGuideKit {
         public let studyNoteURL: URL
         public let flowchartURL: URL
         public let shortcutsNoteURL: URL
+        public let showcaseNoteURL: URL?
 
         public init(
             folderURL: URL,
@@ -32,7 +33,8 @@ public enum LeafspanStarterGuideKit {
             samplePDFURL: URL,
             studyNoteURL: URL,
             flowchartURL: URL,
-            shortcutsNoteURL: URL
+            shortcutsNoteURL: URL,
+            showcaseNoteURL: URL? = nil
         ) {
             self.folderURL = folderURL
             self.welcomeNoteURL = welcomeNoteURL
@@ -40,6 +42,7 @@ public enum LeafspanStarterGuideKit {
             self.studyNoteURL = studyNoteURL
             self.flowchartURL = flowchartURL
             self.shortcutsNoteURL = shortcutsNoteURL
+            self.showcaseNoteURL = showcaseNoteURL
         }
     }
 
@@ -88,16 +91,19 @@ public enum LeafspanStarterGuideKit {
         let studyName = isChinese ? "03-PDF阅读学习笔记.md" : "03-PDF Study Notes Sample.md"
         let flowName = isChinese ? "04-产品思考流程.leafnote" : "04-Product Thinking Flow.leafnote"
         let shortcutsName = isChinese ? "05-快捷键与进阶能力.md" : "05-Shortcuts & Advanced Workflows.md"
+        let showcaseName = isChinese ? "06-富媒体排版展示厅.md" : "06-Rich Formatting Showcase.md"
 
         let welcomeURL = folderURL.appendingPathComponent(welcomeName)
         let pdfURL = folderURL.appendingPathComponent(pdfName)
         let studyURL = folderURL.appendingPathComponent(studyName)
         let flowURL = folderURL.appendingPathComponent(flowName, isDirectory: true)
         let shortcutsURL = folderURL.appendingPathComponent(shortcutsName)
+        let showcaseURL = folderURL.appendingPathComponent(showcaseName)
 
         let welcomeStem = welcomeURL.deletingPathExtension().lastPathComponent
         let studyStem = studyURL.deletingPathExtension().lastPathComponent
         let shortcutsStem = shortcutsURL.deletingPathExtension().lastPathComponent
+        let showcaseStem = showcaseURL.deletingPathExtension().lastPathComponent
         let encodedPDFName = encodeRelativeFilename(pdfName)
 
         try welcomeMarkdown(
@@ -106,7 +112,8 @@ public enum LeafspanStarterGuideKit {
             encodedPDFName: encodedPDFName,
             studyStem: studyStem,
             flowFilename: flowName,
-            shortcutsStem: shortcutsStem
+            shortcutsStem: shortcutsStem,
+            showcaseStem: showcaseStem
         ).write(to: welcomeURL, atomically: true, encoding: .utf8)
 
         let pdfData = try generateSamplePDFData(isChinese: isChinese)
@@ -126,6 +133,12 @@ public enum LeafspanStarterGuideKit {
             studyStem: studyStem
         ).write(to: shortcutsURL, atomically: true, encoding: .utf8)
 
+        try showcaseMarkdown(
+            isChinese: isChinese,
+            welcomeStem: welcomeStem,
+            flowFilename: flowName
+        ).write(to: showcaseURL, atomically: true, encoding: .utf8)
+
         let descriptor = starterFlowchartDescriptor(isChinese: isChinese)
         let store = LeafspanInkPackageStore(rootURL: flowURL)
         try await store.createDocument(descriptor)
@@ -136,7 +149,8 @@ public enum LeafspanStarterGuideKit {
             samplePDFURL: pdfURL,
             studyNoteURL: studyURL,
             flowchartURL: flowURL,
-            shortcutsNoteURL: shortcutsURL
+            shortcutsNoteURL: shortcutsURL,
+            showcaseNoteURL: showcaseURL
         )
     }
 
@@ -162,7 +176,8 @@ public enum LeafspanStarterGuideKit {
         encodedPDFName: String,
         studyStem: String,
         flowFilename: String,
-        shortcutsStem: String
+        shortcutsStem: String,
+        showcaseStem: String
     ) -> String {
         if isChinese {
             return """
@@ -189,6 +204,8 @@ public enum LeafspanStarterGuideKit {
             > 证据驱动的精读工作流：每一条笔记都能精准追溯到 PDF 原文页码与选区。[p.1][pdf-1]
 
             ## 3. 富媒体 Markdown：公式、图表与双向链接
+            想一眼看全所有排版能力？直接打开 [[\(showcaseStem)]]（包含 5 种提示框、分段函数公式、4 类 Mermaid 图表、3 语言代码高亮与宽表）。
+
             Leafspan 原生离线渲染数学公式与 Mermaid 图表（无需联网）：
 
             行内公式如 $E = mc^2$，以及块级公式：
@@ -204,7 +221,7 @@ public enum LeafspanStarterGuideKit {
                 B <--> D[无限画布白板]
             ```
 
-            - 在编辑器输入 `/flow`、`/seq`、`/arch`、`/canvas` 或 `/link` 可快速插入流程图模板、交互画布与跨文档双链；在 Mermaid 或公式卡片点击展开即可全屏缩放查看与导出，点击 **转为交互式流程图画布（Pro）** 可一键生成可拖拽 `.leafnote` 白板。
+            - 在编辑器输入 `/flow`、`/seq`、`/arch`、`/canvas` 或 `/link` 可快速插入流程图模板、交互画布与跨文档双链；在 Mermaid 或公式卡片点击展开即可全屏缩放查看与导出，点击 **生成可拖拽白板并嵌入 (.leafnote)（Pro）** 可在同目录生成白板并嵌入当前笔记（原 Mermaid 保留）。
             - 原生支持 **GFM 提示框**、**脚注**[^1] 与 **对齐表格预览**，三端所见即所得一致渲染。
             - 使用 `[[笔记名]]` 建立双向链接，三端均支持图形化管理 YAML 标签，并在检查器查看**反向链接**与**局部知识图谱**。
             - 文件重命名或移动目录时，Leafspan 会自动维护工作区内的双链引用。
@@ -260,6 +277,8 @@ public enum LeafspanStarterGuideKit {
         > Evidence-linked study: every insight in your Markdown notes stays anchored to its exact PDF page and passage.[p.1][pdf-1]
 
         ## 3. Rich Markdown: Math, Diagrams & Backlinks
+        Want to see every formatting capability at a glance? Open [[\(showcaseStem)]] for all 5 callouts, piecewise math, 4 Mermaid diagram types, 3 syntax-highlighted languages, and a wide aligned table.
+
         Leafspan renders KaTeX math and Mermaid diagrams completely offline:
 
         Inline math like $E = mc^2$ and display equations:
@@ -448,6 +467,300 @@ public enum LeafspanStarterGuideKit {
         ## 5. Community Themes & Extra Search Libraries
         - **Community Reading Themes v2**: Customize typography and palettes in Appearance settings, and import/export portable theme packs.
         - **Additional Indexed Libraries (Mac Pro)**: Add extra local folders in Search settings to index them offline with the embedded Rust search engine—no account or server required.
+        """
+    }
+
+    private static func showcaseMarkdown(
+        isChinese: Bool,
+        welcomeStem: String,
+        flowFilename: String
+    ) -> String {
+        if isChinese {
+            return """
+            ---
+            tags:
+              - Leafspan
+              - 排版展示
+              - Markdown
+            ---
+
+            # 富媒体排版展示厅
+
+            返回总览：[[\(welcomeStem)]]
+
+            这篇文档集中展示了 Leafspan 离线原生渲染的全部富媒体元素：语义提示框、行内与块级公式、4 类 Mermaid 图表、多语言代码高亮、宽对齐表格、嵌套任务清单与嵌入式白板卡片。
+
+            ## 1. 五种 GFM 语义提示框
+
+            > [!NOTE]
+            > 用于补充背景说明、术语定义或参考来源。
+
+            > [!TIP]
+            > 输入 `/flow`、`/seq` 或 `/canvas` 可快速插入流程图模板与白板。
+
+            > [!IMPORTANT]
+            > 所有笔记与白板均以纯本地文件保存，无专有数据库锁定。
+
+            > [!WARNING]
+            > 大型 Mermaid 图表支持滚动延迟加载，快速滚动时优先保持文字帧率稳定。
+
+            > [!CAUTION]
+            > 移动或重命名文档请尽量在 Leafspan 内操作，以便自动维护双向链接。
+
+            ## 2. 数学公式（KaTeX 离线渲染）
+
+            行内公式采用斜体衬线排版，例如 $E = mc^2$、$\\alpha + \\beta = \\gamma$ 与 $O(n \\log n)$。
+
+            分段函数块级公式：
+
+            $$
+            f(x) = \\begin{cases}
+            x^2 + 1 & x \\ge 0 \\\\
+            -x + 2 & x < 0
+            \\end{cases}
+            $$
+
+            ## 3. 四类 Mermaid 图表
+
+            ### 流程图（Flowchart）
+
+            ```mermaid
+            flowchart TD
+                A[PDF 精读] --> B{是否沉淀?}
+                B -->|是| C[Markdown 笔记]
+                B -->|待整理| D[语音闪记]
+                C --> E[思维导图]
+                C --> F[.leafnote 白板]
+            ```
+
+            ### 时序图（Sequence Diagram）
+
+            ```mermaid
+            sequenceDiagram
+                participant U as 用户
+                participant E as 编辑器
+                participant P as 预览引擎
+                U->>E: 打开长文档
+                E->>P: 首屏渐进渲染
+                P-->>U: 秒开文字与大纲
+                P->>P: 驻留后按需加载图表
+            ```
+
+            ### 状态图（State Diagram）
+
+            ```mermaid
+            stateDiagram-v2
+                [*] --> 草稿
+                草稿 --> 整理中: 补充双链
+                整理中 --> 已归档: 导出或引用
+                已归档 --> [*]
+            ```
+
+            ### 甘特图（Gantt Chart）
+
+            ```mermaid
+            gantt
+                title 知识项目推进示例
+                dateFormat YYYY-MM-DD
+                section 收集与阅读
+                PDF 文献精读 :a1, 2026-01-01, 5d
+                语音闪记整理 :a2, after a1, 3d
+                section 输出
+                编写专题笔记 :b1, after a2, 4d
+                绘制白板总览 :b2, after b1, 2d
+            ```
+
+            ## 4. 多语言代码语法高亮
+
+            ```swift
+            struct NoteSummary: Identifiable {
+                let id: UUID
+                let title: String
+                let wordCount: Int
+            }
+            ```
+
+            ```sql
+            SELECT folder_name, COUNT(*) AS note_count
+            FROM documents
+            WHERE updated_at >= DATE('now', '-30 days')
+            GROUP BY folder_name
+            ORDER BY note_count DESC;
+            ```
+
+            ```typescript
+            export function formatCitation(file: string, page: number): string {
+              return `[p.${page}](${encodeURIComponent(file)}#page=${page})`;
+            }
+            ```
+
+            ## 5. 对齐宽表格与嵌套清单
+
+            | 模块 | 渲染方式 | 离线可用 | 导出支持 | 适用场景 |
+            | :--- | :---: | :---: | :---: | :--- |
+            | 语义提示框 | 原生解析 | 是 | Markdown | 结论强调、风险提示 |
+            | 数学公式 | KaTeX 离线引擎 | 是 | PDF / PNG | 论文推导、算法分析 |
+            | Mermaid 图表 | 本地 SVG 渲染 | 是 | PNG / 画布 | 架构、时序、排期 |
+            | `.leafnote` 白板 | 矢量画布 | 是 | PNG / PDF | 自由推演、手绘草图 |
+
+            - [x] 检查 YAML Frontmatter 标签渲染
+              - [x] 验证 5 种 GFM 提示框颜色与图标
+              - [x] 验证 4 类 Mermaid 图表与滚动流畅度
+            - [ ] 尝试把任意 Mermaid 图表转为可拖拽白板
+
+            ## 6. 嵌入式白板画布卡片
+
+            ![[\(flowFilename)#page-1|产品思考流程]]
+
+            ## 7. 三类链接样式与悬停对照
+
+            - 外部网络链接：[Leafspan 官网](https://moretea-lab.tech)（实线下划线，悬停提示在浏览器中打开）
+            - 内部文档链接：[[\(welcomeStem)|返回欢迎概览]]（虚线下划线 + 胶囊底色，悬停提示在 Leafspan 中打开）
+            - 当前文档锚点：[回到对齐宽表格](#5-对齐宽表格与嵌套清单)（点线下划线，悬停提示跳转到当前文档章节）
+            """
+        }
+
+        return """
+        ---
+        tags:
+          - Leafspan
+          - Showcase
+          - Markdown
+        ---
+
+        # Rich Formatting Showcase
+
+        Back to overview: [[\(welcomeStem)]]
+
+        This document brings together Leafspan's offline rich Markdown elements in one place: all 5 semantic callouts, inline and piecewise math, 4 Mermaid diagram types, multi-language syntax highlighting, a wide aligned table, nested checklists, and an embedded whiteboard card.
+
+        ## 1. All 5 GFM Semantic Callouts
+
+        > [!NOTE]
+        > Use notes for background context, definitions, or references.
+
+        > [!TIP]
+        > Type `/flow`, `/seq`, or `/canvas` to insert diagrams and whiteboards instantly.
+
+        > [!IMPORTANT]
+        > All notes and canvases live as plain local files with zero database lock-in.
+
+        > [!WARNING]
+        > Heavy Mermaid diagrams defer mounting briefly during fast scrolling to keep text smooth.
+
+        > [!CAUTION]
+        > Rename or move files inside Leafspan whenever possible so backlinks stay updated.
+
+        ## 2. Math (Offline KaTeX)
+
+        Inline math renders with italic serif typography, such as $E = mc^2$, $\\alpha + \\beta = \\gamma$, and $O(n \\log n)$.
+
+        Piecewise display formula:
+
+        $$
+        f(x) = \\begin{cases}
+        x^2 + 1 & x \\ge 0 \\\\
+        -x + 2 & x < 0
+        \\end{cases}
+        $$
+
+        ## 3. Four Mermaid Diagram Types
+
+        ### Flowchart
+
+        ```mermaid
+        flowchart TD
+            A[Read PDF] --> B{Worth keeping?}
+            B -->|Yes| C[Markdown Note]
+            B -->|Later| D[Voice Capture]
+            C --> E[Mind Map]
+            C --> F[.leafnote Canvas]
+        ```
+
+        ### Sequence Diagram
+
+        ```mermaid
+        sequenceDiagram
+            participant U as User
+            participant E as Editor
+            participant P as Preview Engine
+            U->>E: Open long note
+            E->>P: Progressive head render
+            P-->>U: Show text immediately
+            P->>P: Hydrate diagrams on dwell
+        ```
+
+        ### State Diagram
+
+        ```mermaid
+        stateDiagram-v2
+            [*] --> Draft
+            Draft --> Linked: Add wikilinks
+            Linked --> Archived: Cite or export
+            Archived --> [*]
+        ```
+
+        ### Gantt Chart
+
+        ```mermaid
+        gantt
+            title Knowledge Project Timeline
+            dateFormat YYYY-MM-DD
+            section Research
+            PDF reading :a1, 2026-01-01, 5d
+            Voice capture review :a2, after a1, 3d
+            section Synthesis
+            Write synthesis note :b1, after a2, 4d
+            Sketch overview canvas :b2, after b1, 2d
+        ```
+
+        ## 4. Syntax-Highlighted Code Blocks
+
+        ```swift
+        struct NoteSummary: Identifiable {
+            let id: UUID
+            let title: String
+            let wordCount: Int
+        }
+        ```
+
+        ```sql
+        SELECT folder_name, COUNT(*) AS note_count
+        FROM documents
+        WHERE updated_at >= DATE('now', '-30 days')
+        GROUP BY folder_name
+        ORDER BY note_count DESC;
+        ```
+
+        ```typescript
+        export function formatCitation(file: string, page: number): string {
+          return `[p.${page}](${encodeURIComponent(file)}#page=${page})`;
+        }
+        ```
+
+        ## 5. Wide Aligned Table & Nested Checklists
+
+        | Feature | Rendering | Offline | Export | Best For |
+        | :--- | :---: | :---: | :---: | :--- |
+        | Semantic Callouts | Native | Yes | Markdown | Key takeaways, warnings |
+        | Math Formulas | Offline KaTeX | Yes | PDF / PNG | Derivations, complexity |
+        | Mermaid Diagrams | Local SVG | Yes | PNG / Canvas | Architecture, timelines |
+        | `.leafnote` Canvas | Vector whiteboard | Yes | PNG / PDF | Freeform diagramming |
+
+        - [x] Verify YAML frontmatter tags
+          - [x] Check all 5 GFM callout colors and icons
+          - [x] Verify 4 Mermaid diagram types while scrolling
+        - [ ] Try converting any Mermaid diagram into a draggable whiteboard
+
+        ## 6. Embedded Whiteboard Card
+
+        ![[\(flowFilename)#page-1|Product Thinking Flow]]
+
+        ## 7. Link Types & Hover Comparison
+
+        - External web link: [Leafspan Website](https://moretea-lab.tech) (solid underline; hover shows browser action)
+        - Internal workspace link: [[\(welcomeStem)|Back to Welcome Overview]] (dashed underline + pill tint; hover shows open-in-Leafspan action)
+        - Same-document anchor: [Jump to Wide Aligned Table](#5-wide-aligned-table--nested-checklists) (dotted underline; hover shows in-document jump)
         """
     }
 

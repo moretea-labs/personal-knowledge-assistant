@@ -148,6 +148,18 @@ final class RichBlockRenderingTests: XCTestCase {
             palette: .light
         )
         XCTAssertTrue(mathHTML.contains("trust: false"))
+
+        let interactiveMathHTML = LeafspanRichRenderHTML.document(
+            kind: .math,
+            source: "\\sum_{i=1}^n i = \\frac{n(n+1)}{2}",
+            palette: .dark,
+            interactionMode: .interactive
+        )
+        XCTAssertTrue(interactiveMathHTML.contains("trust: false"))
+        XCTAssertTrue(interactiveMathHTML.contains("window.__leafspanCanvas"))
+        XCTAssertTrue(interactiveMathHTML.contains("fitToViewport"))
+        XCTAssertTrue(interactiveMathHTML.contains("getContentRect"))
+        XCTAssertTrue(interactiveMathHTML.contains(#"<div id="stage"></div>"#))
     }
 
     func testSelfContainedSVGExportHandlesTagBoundarySelfClosingAndViewBoxValidation() throws {
@@ -192,5 +204,81 @@ final class RichBlockRenderingTests: XCTestCase {
         )
         let negativeViewBoxOut = try XCTUnwrap(String(data: negativeViewBox, encoding: .utf8))
         XCTAssertTrue(negativeViewBoxOut.contains(##"<rect x="0" y="0" width="100%" height="100%" fill="#FFF" stroke="none"/>"##))
+    }
+
+    func testEmbeddedMermaidHeightReportIncludesRootVerticalPadding() {
+        let embeddedHTML = LeafspanRichRenderHTML.document(
+            kind: .mermaid,
+            source: "flowchart LR\nA --> B\nA --> C",
+            palette: .light,
+            interactionMode: .embedded
+        )
+        XCTAssertTrue(embeddedHTML.contains("const isInteractive = false;"))
+        XCTAssertTrue(embeddedHTML.contains("getComputedStyle(root)"))
+        XCTAssertTrue(embeddedHTML.contains("Math.max(root.getBoundingClientRect().height, svgHeightWithPadding)"))
+        XCTAssertTrue(embeddedHTML.contains("padding: 18px 14px;"))
+    }
+
+    func testEmbeddedMermaidFitsContainerWidthAndInteractiveMathHasZeroStagePadding() {
+        let embeddedMermaid = LeafspanRichRenderHTML.document(
+            kind: .mermaid,
+            source: "flowchart LR\nA --> B --> C --> D",
+            palette: .light,
+            interactionMode: .embedded
+        )
+        XCTAssertTrue(embeddedMermaid.contains("width: 100%;"))
+        XCTAssertFalse(embeddedMermaid.contains("width: max-content;"))
+
+        let interactiveMath = LeafspanRichRenderHTML.document(
+            kind: .math,
+            source: "E = mc^2",
+            palette: .dark,
+            interactionMode: .interactive
+        )
+        XCTAssertTrue(interactiveMath.contains("padding: 0;"))
+        XCTAssertFalse(interactiveMath.contains("padding: 16px 24px;"))
+        XCTAssertTrue(interactiveMath.contains("touchstart"))
+        XCTAssertTrue(interactiveMath.contains("touchmove"))
+        XCTAssertTrue(interactiveMath.contains("pinchActive"))
+
+        let interactiveMermaid = LeafspanRichRenderHTML.document(
+            kind: .mermaid,
+            source: "flowchart LR\nA --> B",
+            palette: .dark,
+            interactionMode: .interactive
+        )
+        XCTAssertTrue(interactiveMermaid.contains("window.__leafspanCanvas"))
+        XCTAssertTrue(interactiveMermaid.contains("touchstart"))
+        XCTAssertTrue(interactiveMermaid.contains("pinchActive"))
+    }
+
+    func testSnapshotCropRectClampsPannedAndZoomedBoundsSafely() {
+        let viewport = CGRect(x: 0, y: 0, width: 800, height: 600)
+
+        let normal = LeafspanDiagramExport.snapshotCropRect(
+            x: 100.4,
+            y: 80.2,
+            width: 300.1,
+            height: 200.4,
+            padding: 8,
+            viewportBounds: viewport
+        )
+        XCTAssertEqual(normal, CGRect(x: 92, y: 72, width: 317, height: 217))
+
+        // Panned partially off-left/top and overflowing right edge must clamp inside viewport.
+        let panned = LeafspanDiagramExport.snapshotCropRect(
+            x: -50,
+            y: -20,
+            width: 900,
+            height: 400,
+            padding: 8,
+            viewportBounds: viewport
+        )
+        XCTAssertEqual(panned, CGRect(x: 0, y: 0, width: 800, height: 388))
+
+        // Completely off-screen or degenerate bounds must fail cleanly instead of producing empty/invalid crop rects.
+        XCTAssertNil(LeafspanDiagramExport.snapshotCropRect(x: -500, y: 10, width: 100, height: 100, padding: 8, viewportBounds: viewport))
+        XCTAssertNil(LeafspanDiagramExport.snapshotCropRect(x: .nan, y: 10, width: 100, height: 100, padding: 8, viewportBounds: viewport))
+        XCTAssertNil(LeafspanDiagramExport.snapshotCropRect(x: 10, y: 10, width: 1, height: 100, padding: 8, viewportBounds: viewport))
     }
 }

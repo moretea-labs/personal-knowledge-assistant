@@ -744,3 +744,169 @@ public enum LeafspanPDFDarkComfortPolicy {
         return next
     }
 }
+
+/// Shared link classification authority across macOS Read Preview, Live Editor, and iPadOS.
+public enum LeafspanLinkKind: Equatable, Sendable {
+    case externalWeb
+    case sameDocumentAnchor
+    case internalWorkspace
+
+    public static func classify(urlString: String) -> LeafspanLinkKind {
+        let trimmed = urlString.trimmingCharacters(in: .whitespacesAndNewlines)
+        let lower = trimmed.lowercased()
+        if lower.hasPrefix("http://") || lower.hasPrefix("https://") || lower.hasPrefix("mailto:") {
+            return .externalWeb
+        }
+        if trimmed.hasPrefix("#") {
+            return .sameDocumentAnchor
+        }
+        return .internalWorkspace
+    }
+
+    public static func classify(url: URL?, rawString: String) -> LeafspanLinkKind {
+        let lowerScheme = url?.scheme?.lowercased() ?? ""
+        if lowerScheme == "http" || lowerScheme == "https" || lowerScheme == "mailto" {
+            return .externalWeb
+        }
+        if rawString.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("#")
+            || (lowerScheme.isEmpty && url?.path.isEmpty == true && url?.fragment != nil) {
+            return .sameDocumentAnchor
+        }
+        return .internalWorkspace
+    }
+}
+
+/// Percent-encodes spaces and non-ASCII characters inside Markdown inline link destinations
+/// (`[label](destination)`) while skipping inline code spans and preserving existing `%XX` escapes,
+/// so Foundation's `AttributedString(markdown:)` reliably preserves CJK `#anchors` and local paths
+/// across both macOS and iPadOS.
+public enum LeafspanMarkdownLinkNormalizer {
+    public static func normalizeLinkDestinations(in markdown: String) -> String {
+        guard markdown.contains("](") else { return markdown }
+        var output = ""
+        output.reserveCapacity(markdown.count + 16)
+        var i = markdown.startIndex
+        var inCodeSpan = false
+        var codeTickCount = 0
+
+        while i < markdown.endIndex {
+            let ch = markdown[i]
+            if ch == "`" {
+                var runEnd = i
+                var count = 0
+                while runEnd < markdown.endIndex, markdown[runEnd] == "`" {
+                    count += 1
+                    runEnd = markdown.index(after: runEnd)
+                }
+                if !inCodeSpan {
+                    inCodeSpan = true
+                    codeTickCount = count
+                } else if count == codeTickCount {
+                    inCodeSpan = false
+                    codeTickCount = 0
+                }
+                output.append(contentsOf: markdown[i..<runEnd])
+                i = runEnd
+                continue
+            }
+
+            if !inCodeSpan, ch == "]" {
+                let next = markdown.index(after: i)
+                if next < markdown.endIndex, markdown[next] == "(" {
+                    output.append("](")
+                    var cursor = markdown.index(after: next)
+                    var depth = 1
+                    let destStart = cursor
+                    while cursor < markdown.endIndex, depth > 0 {
+                        let c = markdown[cursor]
+                        if c == "\\", markdown.index(after: cursor) < markdown.endIndex {
+                            cursor = markdown.index(cursor, offsetBy: 2)
+                            continue
+                        }
+                        if c == "(" {
+                            depth += 1
+                        } else if c == ")" {
+                            depth -= 1
+                            if depth == 0 { break }
+                        }
+                        cursor = markdown.index(after: cursor)
+                    }
+                    if depth == 0 {
+                        let rawInside = String(markdown[destStart..<cursor])
+                        output.append(encodeDestinationWithOptionalTitle(rawInside))
+                        output.append(")")
+                        i = markdown.index(after: cursor)
+                        continue
+                    }
+                }
+            }
+
+            output.append(ch)
+            i = markdown.index(after: i)
+        }
+        return output
+    }
+
+    private static func encodeDestinationWithOptionalTitle(_ rawInside: String) -> String {
+        let trimmed = rawInside.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return rawInside }
+
+        var destination = trimmed
+        var titleSuffix = ""
+        if let quoteRange = trimmed.range(of: #"(\s+["'][^"']*["'])$"#, options: .regularExpression) {
+            destination = String(trimmed[..<quoteRange.lowerBound])
+            titleSuffix = String(trimmed[quoteRange.lowerBound...])
+        }
+
+        let isAngleBracketed = destination.hasPrefix("<") && destination.hasSuffix(">") && destination.count >= 2
+        let core = isAngleBracketed ? String(destination.dropFirst().dropLast()) : destination
+        let encoded = encodeURLDestination(core)
+        let wrapped = isAngleBracketed ? "<\(encoded)>" : encoded
+        return wrapped + titleSuffix
+    }
+
+    private static func encodeURLDestination(_ raw: String) -> String {
+        var result = ""
+        result.reserveCapacity(raw.utf8.count + 8)
+        let bytes = Array(raw.utf8)
+        var idx = 0
+        while idx < bytes.count {
+            let b = bytes[idx]
+            if b == 0x25, idx + 2 < bytes.count,
+               isHexDigit(bytes[idx + 1]), isHexDigit(bytes[idx + 2]) {
+                result.append("%")
+                result.append(Character(UnicodeScalar(bytes[idx + 1])))
+                result.append(Character(UnicodeScalar(bytes[idx + 2])))
+                idx += 3
+                continue
+            }
+            if isURLAllowedASCIIByte(b) {
+                result.append(Character(UnicodeScalar(b)))
+            } else {
+                result.append(String(format: "%%%02X", b))
+            }
+            idx += 1
+        }
+        return result
+    }
+
+    private static func isHexDigit(_ byte: UInt8) -> Bool {
+        (byte >= 0x30 && byte <= 0x39)
+            || (byte >= 0x41 && byte <= 0x46)
+            || (byte >= 0x61 && byte <= 0x66)
+    }
+
+    private static func isURLAllowedASCIIByte(_ byte: UInt8) -> Bool {
+        if (byte >= 0x41 && byte <= 0x5A) || (byte >= 0x61 && byte <= 0x7A) || (byte >= 0x30 && byte <= 0x39) {
+            return true
+        }
+        switch byte {
+        case 0x2D, 0x2E, 0x5F, 0x7E,
+             0x3A, 0x2F, 0x3F, 0x23, 0x5B, 0x5D, 0x40,
+             0x21, 0x24, 0x26, 0x27, 0x28, 0x29, 0x2A, 0x2B, 0x2C, 0x3B, 0x3D:
+            return true
+        default:
+            return false
+        }
+    }
+}

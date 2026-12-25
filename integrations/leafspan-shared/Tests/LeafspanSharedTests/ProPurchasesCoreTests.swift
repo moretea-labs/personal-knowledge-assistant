@@ -177,4 +177,88 @@ final class ProPurchasesCoreTests: XCTestCase {
         XCTAssertTrue(qaStore.allows(.mindMap))
         XCTAssertFalse(qaStore.shouldShowProBadge(for: .mindMap))
     }
+
+    func testContextualPitchAndOrderedBenefitsHighlightTargetFeature() {
+        for feature in LeafspanProFeature.allCases {
+            let pitch = LeafspanProAccess.contextualPitch(for: feature)
+            XCTAssertEqual(pitch.feature, feature)
+            XCTAssertFalse(pitch.headline(chinese: false).isEmpty)
+            XCTAssertFalse(pitch.headline(chinese: true).isEmpty)
+            XCTAssertFalse(pitch.body(chinese: false).isEmpty)
+            XCTAssertFalse(pitch.body(chinese: true).isEmpty)
+
+            let ordered = LeafspanProAccess.orderedBenefits(highlighting: feature)
+            XCTAssertEqual(ordered.count, LeafspanProAccess.benefits.count)
+            XCTAssertEqual(ordered.first?.feature, feature)
+        }
+
+        // International-market-first copy guardrails: no stale v1.4 tags or raw jargon in EN copy.
+        for benefit in LeafspanProAccess.benefits {
+            XCTAssertFalse(benefit.title(chinese: false).contains(".leafnote"))
+            XCTAssertFalse(benefit.detail(chinese: false).contains(".leafnote"))
+            XCTAssertFalse(benefit.title(chinese: false).contains("Mistake"))
+            XCTAssertFalse(benefit.detail(chinese: false).contains("Mistake"))
+            XCTAssertFalse(benefit.badge(chinese: false)?.contains("v1.4") ?? false)
+        }
+        XCTAssertFalse(LeafspanProAccess.heroHeadline(chinese: false).isEmpty)
+        XCTAssertFalse(LeafspanProAccess.heroSubheadline(chinese: false).isEmpty)
+        XCTAssertFalse(LeafspanProAccess.pricingReassurance(chinese: false).isEmpty)
+    }
+
+    func testCTAStatePreventsUnavailableFlashWhileProductLoads() async {
+        // Before loadProduct finishes, CTA must show loading state rather than unavailable error.
+        XCTAssertEqual(
+            LeafspanProAccess.ctaState(
+                isLocalQA: false, unlocked: false, busy: false,
+                isLoadingProduct: false, hasAttemptedProductLoad: false, displayPrice: nil
+            ),
+            .loadingPrice
+        )
+        XCTAssertEqual(
+            LeafspanProAccess.ctaState(
+                isLocalQA: false, unlocked: false, busy: false,
+                isLoadingProduct: true, hasAttemptedProductLoad: true, displayPrice: nil
+            ),
+            .loadingPrice
+        )
+        XCTAssertEqual(
+            LeafspanProAccess.ctaState(
+                isLocalQA: false, unlocked: false, busy: false,
+                isLoadingProduct: false, hasAttemptedProductLoad: true, displayPrice: "$13.99"
+            ),
+            .ready(displayPrice: "$13.99")
+        )
+        XCTAssertEqual(
+            LeafspanProAccess.ctaState(
+                isLocalQA: false, unlocked: false, busy: false,
+                isLoadingProduct: false, hasAttemptedProductLoad: true, displayPrice: nil
+            ),
+            .unavailable
+        )
+        XCTAssertEqual(
+            LeafspanProAccess.ctaState(
+                isLocalQA: false, unlocked: true, busy: false,
+                isLoadingProduct: false, hasAttemptedProductLoad: false, displayPrice: nil
+            ),
+            .unlocked
+        )
+        XCTAssertEqual(
+            LeafspanProAccess.ctaState(
+                isLocalQA: true, unlocked: false, busy: false,
+                isLoadingProduct: false, hasAttemptedProductLoad: false, displayPrice: nil
+            ),
+            .localQA
+        )
+
+        let store = LeafspanProPurchases(
+            isLocalQA: false,
+            backend: makeBackend(fetchProduct: { nil }, checkEntitlement: { false })
+        )
+        XCTAssertEqual(store.ctaState, .loadingPrice)
+        XCTAssertFalse(store.hasAttemptedProductLoad)
+        await store.loadProduct()
+        XCTAssertFalse(store.isLoadingProduct)
+        XCTAssertTrue(store.hasAttemptedProductLoad)
+        XCTAssertEqual(store.ctaState, .unavailable)
+    }
 }
