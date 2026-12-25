@@ -5,12 +5,11 @@ import XCTest
 @testable import LeafspanShared
 
 final class SketchRendererCoreBoundaryTests: XCTestCase {
-    private func makeBitmapContext(width: Int = 160, height: Int = 100) throws -> (CGContext, [UInt8]) {
+    private func makeBitmapContext(width: Int = 160, height: Int = 100) throws -> CGContext {
         let bytesPerRow = width * 4
-        var buffer = [UInt8](repeating: 0, count: bytesPerRow * height)
         let colorSpace = CGColorSpaceCreateDeviceRGB()
-        let context = try XCTUnwrap(CGContext(
-            data: &buffer,
+        return try XCTUnwrap(CGContext(
+            data: nil,
             width: width,
             height: height,
             bitsPerComponent: 8,
@@ -18,7 +17,6 @@ final class SketchRendererCoreBoundaryTests: XCTestCase {
             space: colorSpace,
             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
         ))
-        return (context, buffer)
     }
 
     func testSketchFontClampsNonFiniteAndExtremeSizes() {
@@ -100,7 +98,7 @@ final class SketchRendererCoreBoundaryTests: XCTestCase {
         ]
 
         for (scale, offset) in badTransforms {
-            let (context, _) = try makeBitmapContext()
+            let context = try makeBitmapContext()
             LeafspanSketchCGContextRenderer.drawDiagram(
                 nodes: [node],
                 connectors: [],
@@ -115,12 +113,18 @@ final class SketchRendererCoreBoundaryTests: XCTestCase {
     }
 
     func testCGContextRendererSkipsNonFiniteAndOverflowNodesAndConnectors() throws {
-        let (context, _) = try makeBitmapContext()
+        let context = try makeBitmapContext()
         let pageID = LeafspanInkPageID(rawValue: "page-boundary-nodes")
 
+        // Mutate properties after init because LeafspanCanvasNode.init sanitizes non-finite inputs.
+        var nanNode = LeafspanCanvasNode(id: "nan-x", pageID: pageID, shape: .rectangle, title: "A", x: 40, y: 50, width: 80, height: 44)
+        nanNode.x = .nan
+        var infNode = LeafspanCanvasNode(id: "inf-w", pageID: pageID, shape: .ellipse, title: "B", x: 80, y: 50, width: 80, height: 44)
+        infNode.width = .infinity
+
         let invalidNodes = [
-            LeafspanCanvasNode(id: "nan-x", pageID: pageID, shape: .rectangle, title: "A", x: .nan, y: 50, width: 80, height: 44),
-            LeafspanCanvasNode(id: "inf-w", pageID: pageID, shape: .ellipse, title: "B", x: 80, y: 50, width: .infinity, height: 44),
+            nanNode,
+            infNode,
             LeafspanCanvasNode(id: "overflow-x", pageID: pageID, shape: .diamond, title: "C", x: .greatestFiniteMagnitude, y: 50, width: 80, height: 44),
             LeafspanCanvasNode(id: "overflow-w", pageID: pageID, shape: .rounded, title: "D", x: 80, y: 50, width: .greatestFiniteMagnitude, height: 44),
         ]

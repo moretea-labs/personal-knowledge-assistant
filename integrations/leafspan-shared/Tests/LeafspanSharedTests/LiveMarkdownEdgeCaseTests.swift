@@ -169,7 +169,9 @@ struct LiveMarkdownEdgeCaseTests {
             guard case .wikiLink(_, let target, _, _) = span else { return nil }
             return target
         }
-        #expect(line2WikiLinks.isEmpty)
+        // Escaped `\![[Literal.leafnote]]` exposes `[[Literal.leafnote]]` as a wikilink (not an embed),
+        // while unescaped `![[diagram.png]]` and `![[photo.jpg|Caption]]` must not be hijacked as wikilinks.
+        #expect(line2WikiLinks == ["Literal.leafnote"])
 
         let line3Links = doc.lines[3].inlineSpans.compactMap { span -> (String, String)? in
             guard case .link(let label, let url, _, _) = span else { return nil }
