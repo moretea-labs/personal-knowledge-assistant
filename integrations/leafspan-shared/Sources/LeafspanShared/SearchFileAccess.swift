@@ -79,7 +79,7 @@ enum LeafspanSearchFileAccess {
         return (info.st_flags & UInt32(SF_DATALESS)) != 0
     }
 
-    static func readLocalMarkdown(_ url: URL, maxBytes: Int) -> (text: String, bytes: Int)? {
+    static func readLocalData(_ url: URL, maxBytes: Int) -> Data? {
         guard maxBytes > 0 else { return nil }
         let descriptor = Darwin.open(url.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
         guard descriptor >= 0 else { return nil }
@@ -91,7 +91,44 @@ enum LeafspanSearchFileAccess {
               info.st_flags & UInt32(SF_DATALESS) == 0,
               info.st_size <= maxBytes,
               let data = try? file.read(upToCount: maxBytes + 1),
-              data.count <= maxBytes,
+              data.count <= maxBytes else {
+            return nil
+        }
+        return data
+    }
+
+    static func resolveLeafnoteDescriptorURL(
+        for packageURL: URL,
+        fileManager: FileManager = .default
+    ) -> URL? {
+        let manifestURL = packageURL.appendingPathComponent("manifest.json", isDirectory: false)
+        var info = Darwin.stat()
+        if manifestURL.path.withCString({ Darwin.lstat($0, &info) }) == 0 {
+            return manifestURL
+        }
+        // Evicted canonical manifest.json must not fall back to a stale legacy document.json.
+        if LeafspanCloudFileInspector.hasEvictedPlaceholder(at: manifestURL, fileManager: fileManager) {
+            return nil
+        }
+        return packageURL.appendingPathComponent("document.json", isDirectory: false)
+    }
+
+    static func readLeafnoteDescriptor(
+        _ descriptorURL: URL,
+        maxBytes: Int
+    ) -> (descriptor: LeafspanInkDocumentDescriptor, bytes: Int)? {
+        guard let raw = readLocalData(descriptorURL, maxBytes: maxBytes) else {
+            return nil
+        }
+        let payload = raw.starts(with: [0xEF, 0xBB, 0xBF]) ? Data(raw.dropFirst(3)) : raw
+        guard let decoded = try? JSONDecoder().decode(LeafspanInkDocumentDescriptor.self, from: payload) else {
+            return nil
+        }
+        return (decoded, raw.count)
+    }
+
+    static func readLocalMarkdown(_ url: URL, maxBytes: Int) -> (text: String, bytes: Int)? {
+        guard let data = readLocalData(url, maxBytes: maxBytes),
               case .success(let decoded) = LeafspanTextEncodingPolicy.decode(data) else {
             return nil
         }

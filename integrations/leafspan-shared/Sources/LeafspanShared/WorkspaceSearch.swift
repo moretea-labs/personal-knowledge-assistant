@@ -943,37 +943,14 @@ public enum LeafspanWorkspaceSearch {
     }
 
     private static func resolveLeafnoteDescriptorURL(for packageURL: URL) -> URL? {
-        let manifestURL = packageURL.appendingPathComponent("manifest.json", isDirectory: false)
-        var info = Darwin.stat()
-        if manifestURL.path.withCString({ Darwin.lstat($0, &info) }) == 0 {
-            return manifestURL
-        }
-        // Evicted canonical manifest.json must not fall back to a stale legacy document.json.
-        if LeafspanCloudFileInspector.hasEvictedPlaceholder(at: manifestURL) {
-            return nil
-        }
-        return packageURL.appendingPathComponent("document.json", isDirectory: false)
+        LeafspanSearchFileAccess.resolveLeafnoteDescriptorURL(for: packageURL)
     }
 
     private static func readLeafnoteSearchableText(_ descriptorURL: URL, maxBytes: Int) -> (text: String, bytes: Int)? {
-        guard maxBytes > 0 else { return nil }
-        let descriptor = Darwin.open(descriptorURL.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
-        guard descriptor >= 0 else { return nil }
-        let file = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
-        defer { try? file.close() }
-        var info = stat()
-        guard fstat(descriptor, &info) == 0,
-              info.st_mode & mode_t(S_IFMT) == mode_t(S_IFREG),
-              info.st_flags & UInt32(SF_DATALESS) == 0,
-              info.st_size <= maxBytes,
-              let raw = try? file.read(upToCount: maxBytes + 1), raw.count <= maxBytes else {
+        guard let result = LeafspanSearchFileAccess.readLeafnoteDescriptor(descriptorURL, maxBytes: maxBytes) else {
             return nil
         }
-        let payload = raw.starts(with: [0xEF, 0xBB, 0xBF]) ? Data(raw.dropFirst(3)) : raw
-        guard let decoded = try? JSONDecoder().decode(LeafspanInkDocumentDescriptor.self, from: payload) else {
-            return nil
-        }
-        return (decoded.searchableText, raw.count)
+        return (result.descriptor.searchableText, result.bytes)
     }
 
     private static func readLocalMarkdown(_ url: URL, maxBytes: Int) -> (text: String, bytes: Int)? {

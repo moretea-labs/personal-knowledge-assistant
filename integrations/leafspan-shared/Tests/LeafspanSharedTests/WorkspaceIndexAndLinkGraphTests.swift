@@ -587,6 +587,76 @@ final class WorkspaceIndexAndLinkGraphTests: XCTestCase {
         XCTAssertEqual(index.backlinks(to: "target.md").map(\.sourceRelativePath), ["active.md"])
     }
 
+    func testRebuildHandlesUTF8BOMManifestAndRejectsSymlinkManifestFallback() throws {
+        let tempBase = FileManager.default.temporaryDirectory
+            .appendingPathComponent("leafspan-index-leafnote-bom-\(UUID().uuidString)", isDirectory: true)
+        let root = tempBase.appendingPathComponent("vault", isDirectory: true)
+        let outside = tempBase.appendingPathComponent("outside", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: outside, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempBase) }
+
+        try "# Target\nBody\n".write(to: root.appendingPathComponent("Target.md"), atomically: true, encoding: .utf8)
+
+        let pageID = LeafspanInkPageID(rawValue: "p1")
+        let page = LeafspanInkPageDescriptor(
+            id: pageID,
+            coordinateSpace: LeafspanInkCoordinateSpace(canvasSize: LeafspanInkCanvasSize(width: 400, height: 300))
+        )
+        let staleLegacy = LeafspanInkDocumentDescriptor(
+            pages: [page],
+            layers: [],
+            nodes: [LeafspanCanvasNode(pageID: pageID, title: "stale-fallback-token [[Target]]", x: 0, y: 0)]
+        )
+        let staleData = try JSONEncoder().encode(staleLegacy)
+
+        // 1. Canonical manifest.json with UTF-8 BOM overrides stale document.json and preserves outgoing links.
+        let bomBoard = root.appendingPathComponent("BOMBoard.leafnote", isDirectory: true)
+        try FileManager.default.createDirectory(at: bomBoard, withIntermediateDirectories: true)
+        let canonical = LeafspanInkDocumentDescriptor(
+            pages: [page],
+            layers: [],
+            nodes: [LeafspanCanvasNode(pageID: pageID, title: "Canonical BOM [[Target]]", x: 10, y: 10)],
+            recognizedTextByPage: [pageID.rawValue: "bom-ocr-token"]
+        )
+        let bomManifestData = Data([0xEF, 0xBB, 0xBF]) + (try JSONEncoder().encode(canonical))
+        try bomManifestData.write(to: bomBoard.appendingPathComponent("manifest.json"))
+        try staleData.write(to: bomBoard.appendingPathComponent("document.json"))
+
+        // 2. Dangling symlink manifest.json must NOT fall back to document.json.
+        let danglingBoard = root.appendingPathComponent("DanglingBoard.leafnote", isDirectory: true)
+        try FileManager.default.createDirectory(at: danglingBoard, withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(
+            at: danglingBoard.appendingPathComponent("manifest.json"),
+            withDestinationURL: outside.appendingPathComponent("missing.json")
+        )
+        try staleData.write(to: danglingBoard.appendingPathComponent("document.json"))
+
+        // 3. Live symlink manifest.json pointing outside workspace must NOT read external data or fall back.
+        let outsideDescriptor = LeafspanInkDocumentDescriptor(
+            pages: [page],
+            layers: [],
+            nodes: [LeafspanCanvasNode(pageID: pageID, title: "outside-secret-token [[Target]]", x: 20, y: 20)]
+        )
+        let outsideManifest = outside.appendingPathComponent("secret-manifest.json")
+        try JSONEncoder().encode(outsideDescriptor).write(to: outsideManifest)
+        let liveSymlinkBoard = root.appendingPathComponent("SymlinkBoard.leafnote", isDirectory: true)
+        try FileManager.default.createDirectory(at: liveSymlinkBoard, withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(
+            at: liveSymlinkBoard.appendingPathComponent("manifest.json"),
+            withDestinationURL: outsideManifest
+        )
+        try staleData.write(to: liveSymlinkBoard.appendingPathComponent("document.json"))
+
+        let index = LeafspanWorkspaceIndex.rebuild(workspaceRoot: root)
+        XCTAssertEqual(index.search(query: "bom-ocr-token").map(\.relativePath), ["BOMBoard.leafnote"])
+        XCTAssertTrue(index.search(query: "stale-fallback-token").isEmpty)
+        XCTAssertTrue(index.search(query: "outside-secret-token").isEmpty)
+        XCTAssertEqual(index.backlinks(to: "Target.md").map(\.sourceRelativePath), ["BOMBoard.leafnote"])
+        XCTAssertEqual(index.document(at: "DanglingBoard.leafnote")?.searchableText, "")
+        XCTAssertEqual(index.document(at: "SymlinkBoard.leafnote")?.searchableText, "")
+    }
+
     func testParserHandlesQuotedTitleWithCommentUnclosedParenAndJavascriptLinks() {
         let markdown = """
         ---

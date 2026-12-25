@@ -344,17 +344,11 @@ public struct LeafspanWorkspaceIndex: Equatable, Sendable {
         ) != nil else {
             return
         }
-        let manifestURL = packageURL.appendingPathComponent("manifest.json", isDirectory: false)
-        let documentURL = packageURL.appendingPathComponent("document.json", isDirectory: false)
-        let manifestExists = fileManager.fileExists(atPath: manifestURL.path)
-        if !manifestExists && LeafspanCloudFileInspector.hasEvictedPlaceholder(at: manifestURL, fileManager: fileManager) {
-            let fallbackFP = fileFingerprint(at: packageURL, fileManager: fileManager)
-            index.upsertLeafnoteIfChanged(relativePath: relativePath, fingerprint: fallbackFP) { nil }
-            return
-        }
-        let descriptorURL = manifestExists ? manifestURL : documentURL
-
-        guard let stamp = LeafspanSearchFileAccess.fileStampIfContained(
+        guard let descriptorURL = LeafspanSearchFileAccess.resolveLeafnoteDescriptorURL(
+            for: packageURL,
+            fileManager: fileManager
+        ),
+        let stamp = LeafspanSearchFileAccess.fileStampIfContained(
             descriptorURL,
             inRootPath: rootPath,
             canonicalRootPath: canonicalRootPath
@@ -370,11 +364,7 @@ public struct LeafspanWorkspaceIndex: Equatable, Sendable {
 
         let fp = fingerprint(from: stamp)
         index.upsertLeafnoteIfChanged(relativePath: relativePath, fingerprint: fp) {
-            guard let data = try? Data(contentsOf: descriptorURL, options: [.mappedIfSafe]),
-                  data.count <= maxBytesPerFile else {
-                return nil
-            }
-            return try? JSONDecoder().decode(LeafspanInkDocumentDescriptor.self, from: data)
+            LeafspanSearchFileAccess.readLeafnoteDescriptor(descriptorURL, maxBytes: maxBytesPerFile)?.descriptor
         }
     }
 
