@@ -373,17 +373,9 @@ final class IPadWorkspaceFoundationState: ObservableObject {
             nextSessions[id] = liveSession
         }
         sessions = nextSessions
-
-        var nextPendingPDF: [String: IPadPendingPDFNavigation] = [:]
-        for (key, value) in pendingPDFNavigationByDocumentID {
-            guard let nextID = mappedID(key) else { continue }
-            nextPendingPDF[nextID] = IPadPendingPDFNavigation(
-                token: value.token,
-                documentID: nextID,
-                target: value.target
-            )
+        pendingPDFNavigationByDocumentID = pendingPDFNavigationByDocumentID.filter {
+            knownDocuments[$0.key] != nil
         }
-        pendingPDFNavigationByDocumentID = nextPendingPDF
 
         if let livePrimaryID, let livePrimary = knownDocuments[livePrimaryID] {
             let liveCompanion = liveCompanionID

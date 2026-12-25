@@ -11,6 +11,7 @@ struct LeafspanIPadApp: App {
     @StateObject private var appearance = IPadAppearanceStore()
     @StateObject private var purchases = LeafspanProPurchases(
         isLocalQA: ProcessInfo.processInfo.arguments.contains("-LEAFSPAN_UITEST_WORKSPACE")
+            && !ProcessInfo.processInfo.arguments.contains("-LEAFSPAN_UITEST_FREE_TIER")
     )
 
     init() {

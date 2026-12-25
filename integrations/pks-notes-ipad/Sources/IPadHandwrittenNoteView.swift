@@ -517,7 +517,7 @@ struct IPadHandwrittenNoteView: View {
             .presentationDetents([.medium, .large])
         }
         .sheet(isPresented: $showingProPaywall) {
-            IPadProPaywallView()
+            IPadProPaywallView(highlightedFeature: .whiteboardStudio)
                 .environmentObject(purchases)
                 .environmentObject(appearance)
         }

@@ -549,4 +549,42 @@ final class LeafspanIPadPDFStudyNoteTests: XCTestCase {
             "Line 1 Line 2 Line 3 Line 4"
         )
     }
+
+    func testQuickOpenTypeFilterClassifiesNotesPDFsAndMindMaps() {
+        let noteHit = LeafspanSearchHit(
+            documentId: "n1", chunkId: nil, title: "Notes",
+            uri: "file:///tmp/Notes.md", sourceType: "local", snippet: nil, score: 1, headingPath: nil
+        )
+        let inkHit = LeafspanSearchHit(
+            documentId: "n2", chunkId: nil, title: "Sketch",
+            uri: "file:///tmp/Sketch.leafnote", sourceType: "local", snippet: nil, score: 1, headingPath: nil
+        )
+        let pdfHit = LeafspanSearchHit(
+            documentId: "p1", chunkId: nil, title: "Paper",
+            uri: "file:///tmp/Paper.pdf", sourceType: "local", snippet: nil, score: 1, headingPath: nil
+        )
+        let mindMapHit = LeafspanSearchHit(
+            documentId: "m1", chunkId: nil, title: "Outline",
+            uri: "file:///tmp/Outline.mindnode", sourceType: "local", snippet: nil, score: 1, headingPath: nil
+        )
+        let all = [noteHit, inkHit, pdfHit, mindMapHit]
+        let resolveKind: (LeafspanSearchHit) -> LeafspanDocumentKind? = { hit in
+            switch hit.documentId {
+            case "n1": return .markdown
+            case "n2": return .handwritten
+            case "p1": return .pdf
+            case "m1": return .mindMap
+            default: return nil
+            }
+        }
+
+        XCTAssertEqual(IPadQuickOpenSearchPolicy.filterHits(all, by: .all, resolveKind: resolveKind).map(\.documentId), ["n1", "n2", "p1", "m1"])
+        XCTAssertEqual(IPadQuickOpenSearchPolicy.filterHits(all, by: .notes, resolveKind: resolveKind).map(\.documentId), ["n1", "n2"])
+        XCTAssertEqual(IPadQuickOpenSearchPolicy.filterHits(all, by: .pdfs, resolveKind: resolveKind).map(\.documentId), ["p1"])
+        XCTAssertEqual(IPadQuickOpenSearchPolicy.filterHits(all, by: .mindMaps, resolveKind: resolveKind).map(\.documentId), ["m1"])
+
+        // Fallback extension classification when document kind is unresolved.
+        XCTAssertEqual(IPadQuickOpenSearchPolicy.filterHits(all, by: .pdfs, resolveKind: { _ in nil }).map(\.documentId), ["p1"])
+        XCTAssertEqual(IPadQuickOpenSearchPolicy.filterHits(all, by: .mindMaps, resolveKind: { _ in nil }).map(\.documentId), ["m1"])
+    }
 }

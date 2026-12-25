@@ -219,6 +219,27 @@ struct IPadMarkdownOutlineSheet: View {
 
 /// Resolves internal `leafspan-wikilink://` and relative file links for iOS Markdown previews.
 enum IPadMarkdownLinkResolver {
+    /// Resolves a same-document `#anchor` link to the matching `LeafspanMarkdownHeading.id`
+    /// using the shared `LeafspanWorkspaceIndexParser.headingSlug` normalization contract.
+    static func matchingHeadingID(
+        forAnchorURL link: URL,
+        in headings: [LeafspanMarkdownHeading]
+    ) -> Int? {
+        guard LeafspanLinkKind.classify(url: link, rawString: link.relativeString) == .sameDocumentAnchor else {
+            return nil
+        }
+        let rawFragment = link.fragment ?? String(link.relativeString.drop(while: { $0 != "#" }).dropFirst())
+        let decoded = (rawFragment.removingPercentEncoding ?? rawFragment)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !decoded.isEmpty else { return nil }
+        if let exact = headings.first(where: { $0.title.localizedCaseInsensitiveCompare(decoded) == .orderedSame }) {
+            return exact.id
+        }
+        let wantedSlug = LeafspanWorkspaceIndexParser.headingSlug(decoded)
+        guard !wantedSlug.isEmpty else { return nil }
+        return headings.first(where: { LeafspanWorkspaceIndexParser.headingSlug($0.title) == wantedSlug })?.id
+    }
+
     @MainActor
     static func open(
         link: URL,

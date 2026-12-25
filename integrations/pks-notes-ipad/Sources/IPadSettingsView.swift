@@ -45,6 +45,9 @@ struct IPadSettingsView: View {
     var body: some View {
         NavigationStack {
             List {
+                if !isProActive {
+                    proSpotlightSection
+                }
                 appearanceSection
                 markdownEditorSection
                 communityThemesSection
@@ -135,6 +138,42 @@ struct IPadSettingsView: View {
     private func handleCreateStarterGuideFromFeatureGuide() {
         showingFeatureGuide = false
         Task { _ = await workspace.createStarterGuide() }
+    }
+
+    @ViewBuilder
+    private var proSpotlightSection: some View {
+        Section {
+            Button {
+                showingProPaywall = true
+            } label: {
+                HStack(spacing: 12) {
+                    Image(systemName: "sparkles")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(appearance.theme.accent)
+                        .frame(width: 34, height: 34)
+                        .background(appearance.theme.accent.opacity(0.14), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                    VStack(alignment: .leading, spacing: 3) {
+                        HStack(spacing: 6) {
+                            Text(String(localized: "Leafspan Pro"))
+                                .font(.subheadline.weight(.bold))
+                                .foregroundStyle(appearance.theme.ink)
+                            LeafspanProBadge(compact: true)
+                        }
+                        Text(LeafspanProAccess.pricingReassurance(chinese: chinese))
+                            .font(.caption)
+                            .foregroundStyle(appearance.theme.secondaryInk)
+                            .lineLimit(2)
+                    }
+                    Spacer(minLength: 4)
+                    Image(systemName: "chevron.right")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(appearance.theme.mutedInk)
+                }
+                .padding(.vertical, 4)
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("leafspan.settings.proBanner")
+        }
     }
 
     @ViewBuilder

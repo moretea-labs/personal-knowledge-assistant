@@ -292,110 +292,10 @@ struct IPadRichBlockExpandedView: View {
                 )
 
                 HStack(spacing: 4) {
-                    Menu {
-                        Button {
-                            showingSource.toggle()
-                        } label: {
-                            Label(
-                                showingSource
-                                    ? String(localized: "Show Diagram")
-                                    : String(localized: "Show Source"),
-                                systemImage: showingSource
-                                    ? "point.3.connected.trianglepath.dotted"
-                                    : "chevron.left.forwardslash.chevron.right"
-                            )
-                        }
-                        .accessibilityIdentifier("leafspan.richBlock.expanded.toggleSource")
-
-                        Button {
-                            platform.copyText(block.source)
-                        } label: {
-                            Label(
-                                String(localized: "Copy as Code"),
-                                systemImage: "doc.on.doc"
-                            )
-                        }
-                        .accessibilityIdentifier("leafspan.richBlock.expanded.copyCode")
-
-                        if !showingSource && block.kind == .mermaid {
-                            Divider()
-
-                            Button {
-                                copyRenderedImage()
-                            } label: {
-                                Label(
-                                    String(localized: "Copy Image"),
-                                    systemImage: "photo.on.rectangle"
-                                )
-                            }
-                            .accessibilityIdentifier("leafspan.richBlock.expanded.copyImage")
-
-                            Button {
-                                exportPNG()
-                            } label: {
-                                Label(
-                                    String(localized: "Export PNG"),
-                                    systemImage: "square.and.arrow.down"
-                                )
-                            }
-                            .accessibilityIdentifier("leafspan.richBlock.expanded.exportPNG")
-
-                            Button {
-                                exportSVG()
-                            } label: {
-                                Label(
-                                    String(localized: "Export SVG"),
-                                    systemImage: "curlybraces.square"
-                                )
-                            }
-                            .accessibilityIdentifier("leafspan.richBlock.expanded.exportSVG")
-
-                            Divider()
-
-                            Button {
-                                controller.zoomOut()
-                            } label: {
-                                Label(
-                                    String(localized: "Zoom Out"),
-                                    systemImage: "minus.magnifyingglass"
-                                )
-                            }
-                            .accessibilityIdentifier("leafspan.richBlock.expanded.zoomOut")
-
-                            Button {
-                                controller.zoomIn()
-                            } label: {
-                                Label(
-                                    String(localized: "Zoom In"),
-                                    systemImage: "plus.magnifyingglass"
-                                )
-                            }
-                            .accessibilityIdentifier("leafspan.richBlock.expanded.zoomIn")
-
-                            Button {
-                                controller.fitDiagramToViewport()
-                            } label: {
-                                Label(
-                                    String(localized: "Fit to Window"),
-                                    systemImage: "arrow.down.right.and.arrow.up.left"
-                                )
-                            }
-                            .accessibilityIdentifier("leafspan.richBlock.expanded.fit")
-
-                            Button {
-                                controller.resetZoom()
-                            } label: {
-                                Label(
-                                    String(localized: "Actual Size"),
-                                    systemImage: "1.magnifyingglass"
-                                )
-                            }
-                            .accessibilityIdentifier("leafspan.richBlock.expanded.actualSize")
-                        }
-                    } label: {
-                        expandedControlIcon("ellipsis")
+                    if !showingSource {
+                        zoomControlPill
                     }
-
+                    expandedActionsMenu
                     Button(action: onClose) {
                         expandedControlIcon("xmark")
                     }
@@ -407,7 +307,7 @@ struct IPadRichBlockExpandedView: View {
                 .padding(.trailing, 8)
             }
         }
-        .background(Color(uiColor: .systemBackground))
+        .background(palette.isDark ? Color(red: 17 / 255, green: 19 / 255, blue: 24 / 255) : Color.white)
         .alert(
             String(localized: "Action Failed"),
             isPresented: errorBinding
@@ -420,6 +320,86 @@ struct IPadRichBlockExpandedView: View {
         }
     }
 
+    private var zoomControlPill: some View {
+        HStack(spacing: 2) {
+            Button { controller.zoomOut() } label: {
+                expandedControlIcon("minus.magnifyingglass")
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(String(localized: "Zoom Out"))
+            .accessibilityIdentifier("leafspan.richBlock.expanded.zoomOut")
+
+            Button { controller.fitDiagramToViewport() } label: {
+                expandedControlIcon("arrow.down.right.and.arrow.up.left")
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(String(localized: "Fit to Window"))
+            .accessibilityIdentifier("leafspan.richBlock.expanded.fit")
+
+            Button { controller.zoomIn() } label: {
+                expandedControlIcon("plus.magnifyingglass")
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(String(localized: "Zoom In"))
+            .accessibilityIdentifier("leafspan.richBlock.expanded.zoomIn")
+        }
+    }
+
+    private var expandedActionsMenu: some View {
+        Menu {
+            Button {
+                showingSource.toggle()
+            } label: {
+                Label(
+                    showingSource
+                        ? String(localized: "Show Diagram")
+                        : String(localized: "Show Source"),
+                    systemImage: showingSource
+                        ? "point.3.connected.trianglepath.dotted"
+                        : "chevron.left.forwardslash.chevron.right"
+                )
+            }
+            .accessibilityIdentifier("leafspan.richBlock.expanded.toggleSource")
+
+            Button {
+                platform.copyText(block.source)
+            } label: {
+                Label(
+                    String(localized: "Copy as Code"),
+                    systemImage: "doc.on.doc"
+                )
+            }
+            .accessibilityIdentifier("leafspan.richBlock.expanded.copyCode")
+
+            if !showingSource {
+                Divider()
+                if block.kind == .mermaid {
+                    Button { copyRenderedImage() } label: {
+                        Label(String(localized: "Copy Image"), systemImage: "photo.on.rectangle")
+                    }
+                    .accessibilityIdentifier("leafspan.richBlock.expanded.copyImage")
+
+                    Button { exportPNG() } label: {
+                        Label(String(localized: "Export PNG"), systemImage: "square.and.arrow.down")
+                    }
+                    .accessibilityIdentifier("leafspan.richBlock.expanded.exportPNG")
+
+                    Button { exportSVG() } label: {
+                        Label(String(localized: "Export SVG"), systemImage: "curlybraces.square")
+                    }
+                    .accessibilityIdentifier("leafspan.richBlock.expanded.exportSVG")
+                }
+
+                Button { controller.resetZoom() } label: {
+                    Label(String(localized: "Actual Size"), systemImage: "1.magnifyingglass")
+                }
+                .accessibilityIdentifier("leafspan.richBlock.expanded.actualSize")
+            }
+        } label: {
+            expandedControlIcon("ellipsis")
+        }
+    }
+
     private func expandedControlIcon(_ systemName: String) -> some View {
         Image(systemName: systemName)
             .symbolRenderingMode(.monochrome)
@@ -429,7 +409,8 @@ struct IPadRichBlockExpandedView: View {
                 width: LeafspanDesignMetrics.minimumInteractiveTarget,
                 height: LeafspanDesignMetrics.minimumInteractiveTarget
             )
-            .contentShape(Rectangle())
+            .background(.ultraThinMaterial, in: Circle())
+            .contentShape(Circle())
     }
 
     private var palette: LeafspanRichRenderPalette {
@@ -497,10 +478,59 @@ final class IPadRichWebBlockController: NSObject, ObservableObject {
         }
     }
 
+    static func canvasActionScript(for action: String) -> String {
+        """
+        (() => {
+          if (window.__leafspanCanvas && typeof window.__leafspanCanvas.\(action) === 'function') {
+            window.__leafspanCanvas.\(action)();
+            return true;
+          }
+          return false;
+        })()
+        """
+    }
+
+    static let contentRectScript = """
+    (() => {
+      if (window.__leafspanCanvas && window.__leafspanCanvas.getContentRect) {
+        return window.__leafspanCanvas.getContentRect();
+      }
+      const el = document.querySelector('#root svg') || document.querySelector('#root .katex-display');
+      if (!el) return null;
+      const rect = el.getBoundingClientRect();
+      return {
+        x: rect.left + window.scrollX,
+        y: rect.top + window.scrollY,
+        width: rect.width,
+        height: rect.height
+      };
+    })()
+    """
+
+    static let svgPayloadScript = """
+    (() => {
+      const svg = document.querySelector('#root svg');
+      if (!svg) return null;
+      const bodyStyle = getComputedStyle(document.body);
+      return {
+        svg: svg.outerHTML,
+        background: bodyStyle.backgroundColor || '#ffffff',
+        ink: bodyStyle.color || '#22262C'
+      };
+    })()
+    """
+
     func resetZoom() {
         guard let webView else { return }
-        webView.pageZoom = 1
-        webView.scrollView.setContentOffset(.zero, animated: false)
+        webView.evaluateJavaScript(Self.canvasActionScript(for: "resetZoom")) { [weak webView] value, _ in
+            guard let webView else { return }
+            DispatchQueue.main.async {
+                webView.pageZoom = 1
+                if (value as? Bool) != true {
+                    webView.scrollView.setContentOffset(.zero, animated: false)
+                }
+            }
+        }
     }
 
     func zoomIn() {
@@ -513,33 +543,29 @@ final class IPadRichWebBlockController: NSObject, ObservableObject {
 
     func fitDiagramToViewport() {
         guard let webView else { return }
-        webView.evaluateJavaScript(
-            """
-            (() => {
-              const svg = document.querySelector('#root svg');
-              if (!svg) return null;
-              const box = svg.getBoundingClientRect();
-              return { width: box.width, height: box.height };
-            })()
-            """
-        ) { [weak webView] value, _ in
-            guard let webView,
-                  let metrics = value as? [String: Any],
-                  let width = metrics["width"] as? Double,
-                  let height = metrics["height"] as? Double,
-                  width > 1,
-                  height > 1 else {
+        webView.evaluateJavaScript(Self.canvasActionScript(for: "fitToViewport")) { [weak webView] value, _ in
+            guard let webView else { return }
+            if (value as? Bool) == true {
+                DispatchQueue.main.async {
+                    webView.pageZoom = 1
+                }
                 return
             }
-
-            let usableWidth = max(1, webView.bounds.width - 72)
-            let usableHeight = max(1, webView.bounds.height - 72)
-            let scale = min(
-                usableWidth / CGFloat(width),
-                usableHeight / CGFloat(height)
-            )
-            webView.pageZoom = min(1.8, max(0.35, scale))
-            webView.scrollView.setContentOffset(.zero, animated: false)
+            webView.evaluateJavaScript(Self.contentRectScript) { [weak webView] rectValue, _ in
+                guard let webView,
+                      let metrics = rectValue as? [String: Any],
+                      let width = metrics["width"] as? Double,
+                      let height = metrics["height"] as? Double,
+                      width > 1,
+                      height > 1 else {
+                    return
+                }
+                let usableWidth = max(1, webView.bounds.width - 72)
+                let usableHeight = max(1, webView.bounds.height - 72)
+                let scale = min(usableWidth / CGFloat(width), usableHeight / CGFloat(height))
+                webView.pageZoom = min(1.8, max(0.35, scale))
+                webView.scrollView.setContentOffset(.zero, animated: false)
+            }
         }
     }
 
@@ -600,10 +626,13 @@ final class IPadRichWebBlockController: NSObject, ObservableObject {
 
     private func adjustZoom(multiplier: CGFloat) {
         guard let webView else { return }
-        webView.pageZoom = min(
-            3,
-            max(0.35, webView.pageZoom * multiplier)
-        )
+        let action = multiplier >= 1 ? "zoomIn" : "zoomOut"
+        webView.evaluateJavaScript(Self.canvasActionScript(for: action)) { [weak webView] value, _ in
+            guard let webView, (value as? Bool) != true else { return }
+            DispatchQueue.main.async {
+                webView.pageZoom = min(3, max(0.35, webView.pageZoom * multiplier))
+            }
+        }
     }
 
     private func snapshotPNG(
@@ -614,21 +643,11 @@ final class IPadRichWebBlockController: NSObject, ObservableObject {
             return
         }
 
-        webView.evaluateJavaScript(
-            """
-            (() => {
-              const svg = document.querySelector('#root svg');
-              if (!svg) return null;
-              const rect = svg.getBoundingClientRect();
-              return {
-                x: rect.left + window.scrollX,
-                y: rect.top + window.scrollY,
-                width: rect.width,
-                height: rect.height
-              };
-            })()
-            """
-        ) { value, error in
+        webView.evaluateJavaScript(Self.contentRectScript) { [weak webView] value, error in
+            guard let webView else {
+                completion(.failure(IPadDiagramExportError.rendererUnavailable))
+                return
+            }
             if let error {
                 completion(.failure(error))
                 return
@@ -638,24 +657,20 @@ final class IPadRichWebBlockController: NSObject, ObservableObject {
                   let y = metrics["y"] as? Double,
                   let width = metrics["width"] as? Double,
                   let height = metrics["height"] as? Double,
-                  width > 1,
-                  height > 1 else {
-                completion(
-                    .failure(
-                        IPadDiagramExportError.diagramBoundsUnavailable
-                    )
-                )
+                  let cropRect = LeafspanDiagramExport.snapshotCropRect(
+                    x: x,
+                    y: y,
+                    width: width,
+                    height: height,
+                    padding: 8,
+                    viewportBounds: webView.bounds
+                  ) else {
+                completion(.failure(IPadDiagramExportError.diagramBoundsUnavailable))
                 return
             }
 
-            let padding: CGFloat = 8
             let configuration = WKSnapshotConfiguration()
-            configuration.rect = CGRect(
-                x: max(0, CGFloat(x) - padding),
-                y: max(0, CGFloat(y) - padding),
-                width: CGFloat(width) + padding * 2,
-                height: CGFloat(height) + padding * 2
-            ).integral
+            configuration.rect = cropRect
             configuration.afterScreenUpdates = true
 
             webView.takeSnapshot(with: configuration) { image, snapshotError in
@@ -682,37 +697,30 @@ final class IPadRichWebBlockController: NSObject, ObservableObject {
             return
         }
 
-        webView.evaluateJavaScript(
-            "document.querySelector('#root svg') ? document.querySelector('#root svg').outerHTML : ''"
-        ) { value, error in
+        webView.evaluateJavaScript(Self.svgPayloadScript) { value, error in
             if let error {
                 completion(.failure(error))
                 return
             }
-            guard let svg = value as? String, !svg.isEmpty else {
+            guard let payload = value as? [String: Any],
+                  let svg = payload["svg"] as? String,
+                  !svg.isEmpty else {
                 completion(.failure(IPadDiagramExportError.svgUnavailable))
                 return
             }
-
-            webView.evaluateJavaScript(
-                "getComputedStyle(document.body).backgroundColor || '#ffffff'"
-            ) { backgroundValue, backgroundError in
-                if let backgroundError {
-                    completion(.failure(backgroundError))
-                    return
-                }
-                let background = (backgroundValue as? String)
-                    .flatMap { $0.isEmpty ? nil : $0 }
-                    ?? "#ffffff"
-                guard let data = LeafspanDiagramExport.selfContainedSVGData(
-                    svg: svg,
-                    background: background
-                ) else {
-                    completion(.failure(IPadDiagramExportError.svgUnavailable))
-                    return
-                }
-                completion(.success(data))
+            let background = (payload["background"] as? String)
+                .flatMap { $0.isEmpty ? nil : $0 } ?? "#ffffff"
+            let ink = (payload["ink"] as? String)
+                .flatMap { $0.isEmpty ? nil : $0 } ?? "#22262C"
+            guard let data = LeafspanDiagramExport.selfContainedSVGData(
+                svg: svg,
+                background: background,
+                inkColor: ink
+            ) else {
+                completion(.failure(IPadDiagramExportError.svgUnavailable))
+                return
             }
+            completion(.success(data))
         }
     }
 

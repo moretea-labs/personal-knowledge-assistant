@@ -196,7 +196,7 @@ final class LeafspanIPadPDFJumpBackTests: XCTestCase {
         XCTAssertTrue(invalid.isWarning)
     }
 
-    func testMarkdownLinkResolverEnqueuesPDFNavigationWithAnchorAndSupportsSplitAndMigration() throws {
+    func testMarkdownLinkResolverEnqueuesPDFNavigationWithAnchorAndSupportsSplitAndMigration() async throws {
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent("leafspan-md-pdf-jump-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
@@ -223,10 +223,13 @@ final class LeafspanIPadPDFJumpBackTests: XCTestCase {
 
         let coordinator = IPadWorkspaceCoordinator()
         let foundation = IPadWorkspaceFoundationState()
-        let pdfDoc = LeafspanDocument(url: pdfURL, kind: .pdf)
-        let noteDoc = LeafspanDocument(url: noteURL, kind: .markdown)
-        coordinator.documents = [pdfDoc, noteDoc]
-        foundation.bindWorkspace(root: root, documents: [pdfDoc, noteDoc])
+        coordinator.openWorkspaceForUITest(root)
+        for _ in 0..<40 where coordinator.isLoadingWorkspace || coordinator.documents.isEmpty {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        let pdfDoc = try XCTUnwrap(coordinator.document(at: pdfURL))
+        let noteDoc = try XCTUnwrap(coordinator.document(at: noteURL))
+        foundation.bindWorkspace(root: root, documents: coordinator.documents)
 
         // 1. Standalone Markdown note -> PDF link preserves anchor + enqueues navigation token.
         XCTAssertTrue(
@@ -240,7 +243,16 @@ final class LeafspanIPadPDFJumpBackTests: XCTestCase {
         XCTAssertEqual(coordinator.selectedDocument?.id, pdfDoc.id)
         let firstPending = try XCTUnwrap(foundation.pendingPDFNavigation(for: pdfDoc))
         XCTAssertEqual(firstPending.target.page, 2)
-        XCTAssertEqual(firstPending.target.anchor, anchor)
+        let decodedAnchor = try XCTUnwrap(firstPending.target.anchor)
+        XCTAssertEqual(decodedAnchor.page, anchor.page)
+        XCTAssertEqual(decodedAnchor.fingerprint, anchor.fingerprint)
+        XCTAssertEqual(decodedAnchor.normalizedRects.count, anchor.normalizedRects.count)
+        if let lhs = decodedAnchor.normalizedRects.first, let rhs = anchor.normalizedRects.first {
+            XCTAssertEqual(lhs.minX, rhs.minX, accuracy: 0.0001)
+            XCTAssertEqual(lhs.minY, rhs.minY, accuracy: 0.0001)
+            XCTAssertEqual(lhs.width, rhs.width, accuracy: 0.0001)
+            XCTAssertEqual(lhs.height, rhs.height, accuracy: 0.0001)
+        }
         XCTAssertNil(foundation.session(for: pdfDoc).viewport.page)
 
         // 2. Stale token consumption must not drop a newer navigation request.

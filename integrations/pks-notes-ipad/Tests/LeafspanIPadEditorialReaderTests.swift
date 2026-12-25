@@ -730,4 +730,43 @@ final class LeafspanIPadEditorialReaderTests: XCTestCase {
         let external = try XCTUnwrap(URL(string: "https://example.com"))
         XCTAssertFalse(IPadMarkdownLinkResolver.open(link: external, sourceURL: projectIndex, workspace: workspace, foundation: foundation))
     }
+
+    func testEditorialInlineFormatterPreservesCJKAnchorAndDifferentiatesThreeLinkKinds() throws {
+        let line = "外链 [官网](https://moretea-lab.tech) · 锚点 [表格](#5-对齐宽表格与嵌套清单) · 双链 [[01-欢迎与核心工作流|欢迎]]"
+        let attributed = IPadEditorialInlineFormatter.buildInlineAttributed(line, accentColor: .blue)
+        var kinds: Set<LeafspanLinkKind> = []
+        var sawAnchorBackground = false
+        var sawInternalBackground = false
+        for run in attributed.runs {
+            guard let url = run.link else { continue }
+            let kind = LeafspanLinkKind.classify(url: url, rawString: url.absoluteString)
+            kinds.insert(kind)
+            XCTAssertNotNil(run.underlineStyle)
+            if kind == .sameDocumentAnchor {
+                sawAnchorBackground = (run.backgroundColor != nil)
+            }
+            if kind == .internalWorkspace {
+                sawInternalBackground = (run.backgroundColor != nil)
+            }
+        }
+        XCTAssertEqual(kinds, [.externalWeb, .sameDocumentAnchor, .internalWorkspace])
+        XCTAssertFalse(sawAnchorBackground)
+        XCTAssertTrue(sawInternalBackground)
+
+        let headings = LeafspanMarkdownParser.headings(in: "# Title\n\n## 5. 对齐宽表格与嵌套清单\n\n## 6. Wide Aligned Table & Nested Checklists\n")
+        let zhAnchor = try XCTUnwrap(URL(string: "#5-%E5%AF%B9%E9%BD%90%E5%AE%BD%E8%A1%A8%E6%A0%BC%E4%B8%8E%E5%B5%8C%E5%A5%97%E6%B8%85%E5%8D%95"))
+        let enAnchor = try XCTUnwrap(URL(string: "#6-wide-aligned-table--nested-checklists"))
+        XCTAssertEqual(IPadMarkdownLinkResolver.matchingHeadingID(forAnchorURL: zhAnchor, in: headings), headings[1].id)
+        XCTAssertEqual(IPadMarkdownLinkResolver.matchingHeadingID(forAnchorURL: enAnchor, in: headings), headings[2].id)
+    }
+
+    func testRichWebBlockControllerUsesInteractiveCanvasContractForZoomCropAndSVGInk() {
+        for action in ["zoomIn", "zoomOut", "fitToViewport", "resetZoom"] {
+            let script = IPadRichWebBlockController.canvasActionScript(for: action)
+            XCTAssertTrue(script.contains("window.__leafspanCanvas.\(action)"))
+        }
+        XCTAssertTrue(IPadRichWebBlockController.contentRectScript.contains("window.__leafspanCanvas.getContentRect"))
+        XCTAssertTrue(IPadRichWebBlockController.contentRectScript.contains(".katex-display"))
+        XCTAssertTrue(IPadRichWebBlockController.svgPayloadScript.contains("bodyStyle.color"))
+    }
 }

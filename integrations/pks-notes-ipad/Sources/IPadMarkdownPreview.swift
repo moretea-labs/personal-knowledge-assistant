@@ -711,7 +711,14 @@ struct MarkdownFilePreview: View {
     }
 
     private func openInternalNoteLink(_ link: URL) -> Bool {
-        IPadMarkdownLinkResolver.open(
+        if let headingID = IPadMarkdownLinkResolver.matchingHeadingID(
+            forAnchorURL: link,
+            in: cachedHeadings.isEmpty ? LeafspanMarkdownParser.headings(in: document.draft) : cachedHeadings
+        ) {
+            scrollToHeadingID = headingID
+            return true
+        }
+        return IPadMarkdownLinkResolver.open(
             link: link,
             sourceURL: url,
             workspace: workspace,

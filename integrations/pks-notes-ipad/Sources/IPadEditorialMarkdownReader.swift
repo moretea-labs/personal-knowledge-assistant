@@ -460,11 +460,11 @@ struct IPadEditorialMarkdownReader: View {
     }
 
     private func inlineAttributed(_ source: String) -> AttributedString {
-        Self.buildInlineAttributed(source)
+        Self.buildInlineAttributed(source, accentColor: appearance.theme.accent)
     }
 
-    static func buildInlineAttributed(_ source: String) -> AttributedString {
-        IPadEditorialInlineFormatter.buildInlineAttributed(source)
+    static func buildInlineAttributed(_ source: String, accentColor: Color? = nil) -> AttributedString {
+        IPadEditorialInlineFormatter.buildInlineAttributed(source, accentColor: accentColor)
     }
 }
 
@@ -551,7 +551,7 @@ private struct IPadMarkdownTableCard: View {
             Grid(alignment: .leading, horizontalSpacing: 0, verticalSpacing: 0) {
                 GridRow {
                     ForEach(Array(headers.enumerated()), id: \.offset) { _, header in
-                        Text(IPadEditorialMarkdownReader.buildInlineAttributed(header))
+                        Text(IPadEditorialMarkdownReader.buildInlineAttributed(header, accentColor: appearance.theme.accent))
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(appearance.theme.ink)
                             .textSelection(.enabled)
@@ -570,7 +570,7 @@ private struct IPadMarkdownTableCard: View {
                     GridRow {
                         ForEach(0..<headers.count, id: \.self) { colIndex in
                             let value = colIndex < row.count ? row[colIndex] : ""
-                            Text(IPadEditorialMarkdownReader.buildInlineAttributed(value))
+                            Text(IPadEditorialMarkdownReader.buildInlineAttributed(value, accentColor: appearance.theme.accent))
                                 .font(.subheadline)
                                 .foregroundStyle(appearance.theme.ink)
                                 .textSelection(.enabled)

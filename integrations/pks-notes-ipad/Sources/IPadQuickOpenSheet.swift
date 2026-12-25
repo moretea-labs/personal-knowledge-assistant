@@ -54,7 +54,60 @@ enum IPadQuickOpenSplitPolicy {
     }
 }
 
+enum IPadQuickOpenTypeFilter: String, CaseIterable, Identifiable, Equatable {
+    case all
+    case notes
+    case pdfs
+    case mindMaps
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .all: String(localized: "All")
+        case .notes: String(localized: "Notes")
+        case .pdfs: String(localized: "PDFs")
+        case .mindMaps: String(localized: "Mind Maps")
+        }
+    }
+
+    func includes(hit: LeafspanSearchHit, resolvedKind: LeafspanDocumentKind?) -> Bool {
+        let fallbackExt: String = {
+            if let ext = hit.localFileURL?.pathExtension, !ext.isEmpty { return ext.lowercased() }
+            if let url = URL(string: hit.uri), !url.pathExtension.isEmpty { return url.pathExtension.lowercased() }
+            return URL(fileURLWithPath: hit.uri).pathExtension.lowercased()
+        }()
+        switch self {
+        case .all:
+            return true
+        case .notes:
+            if let resolvedKind {
+                return resolvedKind == .markdown || resolvedKind == .handwritten
+            }
+            return ["md", "markdown", "leafnote"].contains(fallbackExt)
+        case .pdfs:
+            if let resolvedKind {
+                return resolvedKind == .pdf
+            }
+            return fallbackExt == "pdf"
+        case .mindMaps:
+            if let resolvedKind {
+                return resolvedKind == .mindMap
+            }
+            return ["mindnode", "xmind", "opml"].contains(fallbackExt)
+        }
+    }
+}
+
 enum IPadQuickOpenSearchPolicy {
+    static func filterHits(
+        _ hits: [LeafspanSearchHit],
+        by filter: IPadQuickOpenTypeFilter,
+        resolveKind: (LeafspanSearchHit) -> LeafspanDocumentKind?
+    ) -> [LeafspanSearchHit] {
+        guard filter != .all else { return hits }
+        return hits.filter { filter.includes(hit: $0, resolvedKind: resolveKind($0)) }
+    }
     static func resolvedEntries(
         indexedEntries: [LeafspanSearchEntry],
         fallbackDocuments: [LeafspanDocument]
@@ -95,6 +148,7 @@ struct IPadQuickOpenSheet: View {
 
     @State private var query = ""
     @State private var results: [LeafspanSearchHit] = []
+    @State private var typeFilter: IPadQuickOpenTypeFilter = .all
     @State private var visibleLimit = 20
     @State private var isSearching = false
     @State private var searchTask: Task<Void, Never>?
@@ -102,6 +156,13 @@ struct IPadQuickOpenSheet: View {
 
     private var trimmedQuery: String {
         query.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private var filteredResults: [LeafspanSearchHit] {
+        IPadQuickOpenSearchPolicy.filterHits(results, by: typeFilter) { hit in
+            (workspace.document(withID: hit.uri)
+                ?? hit.localFileURL.flatMap { workspace.document(at: $0) })?.kind
+        }
     }
 
     var body: some View {
@@ -147,7 +208,11 @@ struct IPadQuickOpenSheet: View {
                 .clipShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
                 .padding(.horizontal, 18)
                 .padding(.top, 14)
-                .padding(.bottom, 12)
+                .padding(.bottom, trimmedQuery.isEmpty ? 12 : 8)
+
+                if !trimmedQuery.isEmpty {
+                    typeFilterBar
+                }
 
                 Rectangle()
                     .fill(appearance.theme.hairline)
@@ -161,7 +226,30 @@ struct IPadQuickOpenSheet: View {
                         ProgressView()
                         Spacer()
                     }
-                } else if results.isEmpty {
+                } else if filteredResults.isEmpty && !results.isEmpty && typeFilter != .all {
+                    VStack(spacing: 12) {
+                        Spacer()
+                        Image(systemName: "line.3.horizontal.decrease.circle")
+                            .font(.system(size: 28, weight: .light))
+                            .foregroundStyle(appearance.theme.mutedInk)
+                        Text(String(localized: "No Results"))
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(appearance.theme.ink)
+                        Button {
+                            typeFilter = .all
+                        } label: {
+                            Text(String(localized: "All Types"))
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(Color.white)
+                                .padding(.horizontal, 16)
+                                .padding(.vertical, 9)
+                                .background(Capsule(style: .continuous).fill(appearance.theme.accent))
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("leafspan.quickOpen.resetFilter")
+                        Spacer()
+                    }
+                } else if filteredResults.isEmpty {
                     VStack(spacing: 12) {
                         Spacer()
                         Image(systemName: "magnifyingglass")
@@ -281,8 +369,38 @@ struct IPadQuickOpenSheet: View {
         }
     }
 
+    private var typeFilterBar: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(IPadQuickOpenTypeFilter.allCases) { filter in
+                    let selected = typeFilter == filter
+                    Button {
+                        typeFilter = filter
+                        visibleLimit = 20
+                    } label: {
+                        Text(filter.title)
+                            .font(.caption.weight(selected ? .semibold : .medium))
+                            .foregroundStyle(selected ? Color.white : appearance.theme.secondaryInk)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 6)
+                            .background(
+                                Capsule(style: .continuous)
+                                    .fill(selected ? appearance.theme.accent : appearance.theme.surface)
+                            )
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(selected ? .isSelected : [])
+                    .accessibilityIdentifier("leafspan.quickOpen.filter.\(filter.rawValue)")
+                }
+            }
+            .padding(.horizontal, 18)
+            .padding(.bottom, 10)
+        }
+    }
+
     private var searchHitsList: some View {
-        let slice = results.prefix(visibleLimit)
+        let currentHits = filteredResults
+        let slice = currentHits.prefix(visibleLimit)
         let prefetchIdx = max(0, slice.count - 4)
         return ScrollView {
             LazyVStack(alignment: .leading, spacing: 6) {
@@ -338,8 +456,8 @@ struct IPadQuickOpenSheet: View {
                     )
                     .hoverEffect(.highlight)
                     .onAppear {
-                        if idx >= prefetchIdx && visibleLimit < results.count {
-                            visibleLimit = min(results.count, visibleLimit + 20)
+                        if idx >= prefetchIdx && visibleLimit < currentHits.count {
+                            visibleLimit = min(currentHits.count, visibleLimit + 20)
                         }
                     }
                 }
@@ -354,6 +472,7 @@ struct IPadQuickOpenSheet: View {
         let cleaned = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleaned.isEmpty, let root = workspace.root else {
             results = []
+            typeFilter = .all
             isSearching = false
             return
         }
@@ -461,7 +580,7 @@ struct IPadQuickOpenSheet: View {
     }
 
     private func openTopMatch() {
-        if let first = results.first {
+        if let first = filteredResults.first {
             openSearchHitWithPDFPage(first)
             dismiss()
         } else if trimmedQuery.isEmpty, let first = workspace.recentDocuments.first {

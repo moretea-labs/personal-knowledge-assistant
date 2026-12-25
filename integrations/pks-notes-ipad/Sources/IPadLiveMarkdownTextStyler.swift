@@ -729,7 +729,12 @@ enum IPadLiveMarkdownStyler {
             storage.addAttributes([.font: spanMonoFont, .foregroundColor: theme.codeTextColor, .leafspanIPadInlineCodeBackground: theme.codeBackgroundColor], range: content)
             styleMarker(lead); styleMarker(trail)
         case .inlineMath(let content, let lead, let trail):
-            storage.addAttributes([.font: spanMonoFont, .foregroundColor: theme.accentColor, .backgroundColor: theme.codeBackgroundColor.withAlphaComponent(0.55)], range: content)
+            let mathFont = IPadLiveMarkdownFontCache.makeBodyFont(size: baseFontSize, serif: true, bold: preserveBold, italic: true)
+            storage.addAttributes([
+                .font: mathFont,
+                .foregroundColor: theme.inkColor,
+                .leafspanIPadInlineCodeBackground: theme.codeBackgroundColor.withAlphaComponent(0.28)
+            ], range: content)
             styleMarker(lead); styleMarker(trail)
         case .image(let alt, _, let lead, let trail):
             if alt.length > 0 {
@@ -744,14 +749,18 @@ enum IPadLiveMarkdownStyler {
                 storage.addAttributes([.font: monoFont, .foregroundColor: isActiveLine ? theme.syntaxRevealColor : theme.mutedInkColor], range: trail)
             }
         case .link(let label, let urlString, let lead, let trail):
-            var attrs: [NSAttributedString.Key: Any] = [.foregroundColor: theme.linkColor, .underlineStyle: NSUnderlineStyle.single.rawValue]
+            var attrs = Self.linkAttributes(forURLString: urlString, theme: theme)
             if let url = LeafspanWikiLinkCodec.linkURL(for: urlString) {
                 attrs[.link] = url
             }
             storage.addAttributes(attrs, range: label)
             styleMarker(lead); styleMarker(trail)
         case .wikiLink(let label, let target, let lead, let trail):
-            var attrs: [NSAttributedString.Key: Any] = [.foregroundColor: theme.linkColor, .underlineStyle: NSUnderlineStyle.single.rawValue]
+            var attrs: [NSAttributedString.Key: Any] = [
+                .foregroundColor: theme.accentColor,
+                .underlineStyle: NSUnderlineStyle.single.rawValue | NSUnderlineStyle.patternDash.rawValue,
+                .leafspanIPadInlineCodeBackground: theme.accentColor.withAlphaComponent(0.08)
+            ]
             if let url = LeafspanWikiLinkCodec.wikiLinkURL(for: target) {
                 attrs[.link] = url
             }
@@ -765,6 +774,30 @@ enum IPadLiveMarkdownStyler {
                 .baselineOffset: 4
             ], range: label)
             styleMarker(lead); styleMarker(trail)
+        }
+    }
+
+    static func linkAttributes(
+        forURLString urlString: String,
+        theme: IPadLiveMarkdownTheme
+    ) -> [NSAttributedString.Key: Any] {
+        switch LeafspanLinkKind.classify(urlString: urlString) {
+        case .externalWeb:
+            return [
+                .foregroundColor: theme.linkColor,
+                .underlineStyle: NSUnderlineStyle.single.rawValue
+            ]
+        case .sameDocumentAnchor:
+            return [
+                .foregroundColor: theme.accentColor.withAlphaComponent(0.9),
+                .underlineStyle: NSUnderlineStyle.single.rawValue | NSUnderlineStyle.patternDot.rawValue
+            ]
+        case .internalWorkspace:
+            return [
+                .foregroundColor: theme.accentColor,
+                .underlineStyle: NSUnderlineStyle.single.rawValue | NSUnderlineStyle.patternDash.rawValue,
+                .leafspanIPadInlineCodeBackground: theme.accentColor.withAlphaComponent(0.08)
+            ]
         }
     }
 }

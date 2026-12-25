@@ -69,6 +69,7 @@ struct LeafspanIPadRootView: View {
     @State private var newFolderParentURL: URL?
     @State private var showsAppearancePopover = false
     @State private var showingProPaywall = false
+    @State private var proPaywallFeature: LeafspanProFeature?
     @State private var deletingDocument: LeafspanDocument?
     @State private var pendingQuickOpenFollowUp: IPadQuickOpenFollowUp?
     @State private var pendingInitialDocumentURL: URL?
@@ -213,10 +214,7 @@ struct LeafspanIPadRootView: View {
                         }
                     },
                     onCreateMindMap: { parentURL in
-                        guard purchases.allows(.mindMap) else {
-                            showingProPaywall = true
-                            return
-                        }
+                        guard purchases.allows(.mindMap) else { proPaywallFeature = .mindMap; showingProPaywall = true; return }
                         textPromptInput = ""
                         activeTextPrompt = .newMindMap(parentURL: parentURL)
                     },
@@ -240,16 +238,14 @@ struct LeafspanIPadRootView: View {
                     onDeleteDocument: { doc in
                         deletingDocument = doc
                     },
-                    onShowProPaywall: {
-                        showingProPaywall = true
-                    }
+                    onShowProPaywall: { proPaywallFeature = nil; showingProPaywall = true }
                 )
                 .transition(.opacity)
             }
         }
         .preferredColorScheme(appearance.preferredColorScheme)
-        .sheet(isPresented: $showingProPaywall) {
-            IPadProPaywallView()
+        .sheet(isPresented: $showingProPaywall, onDismiss: { proPaywallFeature = nil }) {
+            IPadProPaywallView(highlightedFeature: proPaywallFeature)
                 .environmentObject(purchases)
                 .environmentObject(appearance)
         }

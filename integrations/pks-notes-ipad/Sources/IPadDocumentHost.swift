@@ -307,7 +307,7 @@ struct IPadDocumentHost: View {
     private func withInspectorAndPaywallSheets<Content: View>(_ content: Content) -> some View {
         content
             .sheet(isPresented: $showingProPaywall) {
-                IPadProPaywallView()
+                IPadProPaywallView(highlightedFeature: .relationships)
                     .environmentObject(purchases)
                     .environmentObject(appearance)
             }

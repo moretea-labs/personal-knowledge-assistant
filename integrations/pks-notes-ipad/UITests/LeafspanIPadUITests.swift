@@ -2387,4 +2387,107 @@ final class LeafspanIPadUITests: XCTestCase {
         }
         XCTAssertTrue(libraryItem(app, filename: "Sample Paper.pdf").waitForExistence(timeout: 8))
     }
+
+    @MainActor
+    func testSearchQuickOpenFiltersAndContextualProPaywallJourney() throws {
+        let app = XCUIApplication()
+        app.launchArguments += [
+            "-LEAFSPAN_UITEST_WORKSPACE", vaultURL.path,
+            "-LEAFSPAN_UITEST_FREE_TIER",
+            "-AppleLanguages", "(en)",
+            "-AppleLocale", "en_US",
+            "-ApplePersistenceIgnoreState", "YES"
+        ]
+        app.launch()
+
+        let shotDir = ProcessInfo.processInfo.environment["LEAFSPAN_UI_SHOT_DIR"]
+        func saveShot(_ name: String) throws {
+            guard let shotDir, !shotDir.isEmpty else { return }
+            let dirURL = URL(fileURLWithPath: shotDir, isDirectory: true)
+            try FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
+            try XCUIScreen.main.screenshot().pngRepresentation
+                .write(to: dirURL.appendingPathComponent(name), options: .atomic)
+        }
+
+        // 1. Open Quick Open and test Type Filter pills + filtered-empty recovery.
+        let searchToggle = app.buttons["leafspan.library.searchToggle"]
+        let quickOpenTrigger = searchToggle.waitForExistence(timeout: 6)
+            ? searchToggle
+            : app.buttons["leafspan.library.quickOpen"]
+        XCTAssertTrue(quickOpenTrigger.waitForExistence(timeout: 6))
+        quickOpenTrigger.tap()
+
+        let quickOpenField = app.textFields["leafspan.quickOpen.searchField"]
+        XCTAssertTrue(quickOpenField.waitForExistence(timeout: 5))
+        quickOpenField.tap()
+        quickOpenField.typeText("Sample")
+
+        let pdfFilter = app.buttons["leafspan.quickOpen.filter.pdfs"]
+        XCTAssertTrue(pdfFilter.waitForExistence(timeout: 5))
+        pdfFilter.tap()
+        let pdfHit = app.buttons.matching(NSPredicate(format: "label CONTAINS[cd] %@", "Sample Paper")).firstMatch
+        XCTAssertTrue(pdfHit.waitForExistence(timeout: 5))
+        try saveShot("01_quick_open_filters.png")
+
+        let mindMapFilter = app.buttons["leafspan.quickOpen.filter.mindMaps"]
+        XCTAssertTrue(mindMapFilter.waitForExistence(timeout: 4))
+        mindMapFilter.tap()
+        let resetFilter = app.buttons["leafspan.quickOpen.resetFilter"]
+        XCTAssertTrue(resetFilter.waitForExistence(timeout: 5), "Filtered empty state should show one-click reset button")
+        resetFilter.tap()
+        XCTAssertTrue(pdfHit.waitForExistence(timeout: 5))
+
+        let closeQuickOpen = app.buttons["leafspan.quickOpen.close"]
+        XCTAssertTrue(closeQuickOpen.waitForExistence(timeout: 4))
+        closeQuickOpen.tap()
+
+        // 2. Open Settings and verify top Leafspan Pro Banner + Paywall.
+        let settingsBtn = app.buttons["Settings"]
+        if settingsBtn.waitForExistence(timeout: 3) {
+            settingsBtn.tap()
+        } else {
+            let moreBtn = app.buttons["More"]
+            XCTAssertTrue(moreBtn.waitForExistence(timeout: 5))
+            moreBtn.tap()
+            let menuSettings = app.buttons["Settings"]
+            XCTAssertTrue(menuSettings.waitForExistence(timeout: 5))
+            menuSettings.tap()
+        }
+
+        let proBanner = app.buttons["leafspan.settings.proBanner"]
+        XCTAssertTrue(proBanner.waitForExistence(timeout: 6), "Free-tier Settings should display top Pro banner")
+        try saveShot("02_settings_pro_banner.png")
+        proBanner.tap()
+
+        let purchaseBtn = app.buttons["leafspan.ipad.pro.purchase"]
+        XCTAssertTrue(purchaseBtn.waitForExistence(timeout: 6))
+        XCTAssertTrue(app.buttons["leafspan.ipad.pro.restore"].exists)
+        try saveShot("03_pro_paywall_general.png")
+
+        let closePaywall = app.navigationBars.buttons["Close"]
+        XCTAssertTrue(closePaywall.waitForExistence(timeout: 4))
+        closePaywall.tap()
+
+        let doneSettings = app.buttons["leafspan.settings.done"]
+        XCTAssertTrue(doneSettings.waitForExistence(timeout: 5))
+        doneSettings.tap()
+
+        // 3. Trigger contextual Mind Map Pro paywall from New Menu.
+        let newMenu = app.buttons["leafspan.library.newMenu"]
+        XCTAssertTrue(newMenu.waitForExistence(timeout: 5))
+        newMenu.tap()
+        let newMindMap = app.buttons["leafspan.library.newMindMap"]
+        XCTAssertTrue(newMindMap.waitForExistence(timeout: 5))
+        newMindMap.tap()
+
+        let spotlight = app.otherElements["leafspan.ipad.pro.contextualSpotlight"]
+        let spotlightText = app.staticTexts["Unlock Editable Mind Maps"]
+        XCTAssertTrue(
+            spotlight.waitForExistence(timeout: 6) || spotlightText.waitForExistence(timeout: 2),
+            "Tapping New Mind Map while Free must open contextual Mind Map spotlight paywall"
+        )
+        try saveShot("04_pro_paywall_contextual_mindmap.png")
+        XCTAssertTrue(closePaywall.waitForExistence(timeout: 4))
+        closePaywall.tap()
+    }
 }

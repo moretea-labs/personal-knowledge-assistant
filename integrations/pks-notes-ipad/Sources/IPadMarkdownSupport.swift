@@ -471,7 +471,7 @@ struct IPadMarkdownV14SheetsModifier: ViewModifier {
     func body(content: Content) -> some View {
         content
             .sheet(isPresented: $showsProPaywall) {
-                IPadProPaywallView()
+                IPadProPaywallView(highlightedFeature: .whiteboardStudio)
                     .environmentObject(purchases)
                     .environmentObject(appearance)
             }
