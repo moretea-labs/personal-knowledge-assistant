@@ -285,9 +285,9 @@ struct IPadPDFHighlightItem: Identifiable {
                 if ann.type == "Text" {
                     excerpt = (noteText?.isEmpty == false) ? noteText! : String(localized: "Note")
                 } else {
-                    let rawText = page.selection(for: ann.bounds)?.string?
-                        .replacingOccurrences(of: "\n", with: " ")
-                        .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                    let rawText = IPadPDFDocumentHelpers.normalizedSingleLineExcerpt(
+                        page.selection(for: ann.bounds)?.string
+                    )
                     excerpt = rawText.isEmpty ? String(localized: "Highlighted passage") : rawText
                 }
                 items.append(IPadPDFHighlightItem(
@@ -442,6 +442,13 @@ enum IPadPDFDocumentHelpers {
             .standardizedFileURL.path
     }
 
+    static func normalizedSingleLineExcerpt(_ rawText: String?) -> String {
+        guard let rawText else { return "" }
+        return LeafspanPreviewCodeFence.splitLinesNormalized(rawText)
+            .joined(separator: " ")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
     static func formattedCitation(
         url: URL,
         workspaceRoot: URL?,
@@ -455,7 +462,11 @@ enum IPadPDFDocumentHelpers {
             ref = "p.\(pageNumber)"
         }
         let cleaned = excerpt?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        return cleaned.isEmpty ? ref : "> \(cleaned)\n\(ref)"
+        guard !cleaned.isEmpty else { return ref }
+        let quoted = LeafspanPreviewCodeFence.splitLinesNormalized(cleaned)
+            .map { "> \($0)" }
+            .joined(separator: "\n")
+        return "\(quoted)\n\(ref)"
     }
 
     static func highlightsMarkdown(
@@ -463,16 +474,14 @@ enum IPadPDFDocumentHelpers {
         url: URL,
         workspaceRoot: URL?
     ) -> String {
-        let lines = highlights.map { item -> String in
-            let ref: String
-            if let workspaceRoot {
-                ref = LeafspanPDFPageReference.markdown(for: url, page: item.pageNumber, root: workspaceRoot) ?? "p.\(item.pageNumber)"
-            } else {
-                ref = "p.\(item.pageNumber)"
-            }
-            return "> \(item.excerpt)\n\(ref)"
-        }
-        return lines.joined(separator: "\n\n")
+        highlights.map { item in
+            formattedCitation(
+                url: url,
+                workspaceRoot: workspaceRoot,
+                excerpt: item.excerpt,
+                pageNumber: item.pageNumber
+            )
+        }.joined(separator: "\n\n")
     }
 
     static func createStudyNote(for pdfURL: URL) throws -> URL {
@@ -829,14 +838,12 @@ extension IPadPDFDocumentHelpers {
 
 extension IPadPDFDocumentHelpers {
     static func formatQuoteBlock(excerpt: String, pdfURL: URL, pageNumber: Int, workspaceRoot: URL?) -> String {
-        let ref: String
-        if let workspaceRoot {
-            ref = LeafspanPDFPageReference.markdown(for: pdfURL, page: pageNumber, root: workspaceRoot) ?? "p.\(pageNumber)"
-        } else {
-            ref = "p.\(pageNumber)"
-        }
-        let cleaned = excerpt.trimmingCharacters(in: .whitespacesAndNewlines)
-        return cleaned.isEmpty ? ref : "> \(cleaned)\n\(ref)"
+        formattedCitation(
+            url: pdfURL,
+            workspaceRoot: workspaceRoot,
+            excerpt: excerpt,
+            pageNumber: pageNumber
+        )
     }
 
     static func persistPDFDocument(_ doc: PDFDocument, to targetURL: URL) async -> Bool {

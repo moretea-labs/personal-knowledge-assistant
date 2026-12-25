@@ -469,4 +469,84 @@ final class LeafspanIPadPDFStudyNoteTests: XCTestCase {
         } catch is LeafspanPathSecurityError {}
         XCTAssertFalse(FileManager.default.fileExists(atPath: outsideTarget.path))
     }
+
+    func testPDFFormatQuoteCitationAndHighlightsNormalizeMultilineCRLFAndEmptyExcerpts() throws {
+        let root = try makeTempDir()
+        let outside = try makeTempDir()
+        let pdfURL = root.appendingPathComponent("Lecture Notes.pdf")
+        try Data("%PDF-1.4\n".utf8).write(to: pdfURL)
+        let outsidePDF = outside.appendingPathComponent("External.pdf")
+        try Data("%PDF-1.4\n".utf8).write(to: outsidePDF)
+
+        // 1. Nil or whitespace-only excerpt produces only the page reference (no empty `> `).
+        XCTAssertEqual(
+            IPadPDFDocumentHelpers.formattedCitation(url: pdfURL, workspaceRoot: root, excerpt: nil, pageNumber: 3),
+            "[Lecture Notes.pdf · p. 3](/Lecture%20Notes.pdf#page=3)"
+        )
+        XCTAssertEqual(
+            IPadPDFDocumentHelpers.formatQuoteBlock(excerpt: "  \r\n\t ", pdfURL: pdfURL, pageNumber: 3, workspaceRoot: root),
+            "[Lecture Notes.pdf · p. 3](/Lecture%20Notes.pdf#page=3)"
+        )
+
+        // 2. Multiline CRLF/CR quotes prefix every line with `> ` and leak no `\r`.
+        let multiline = "  First line\r\nSecond line\r\rThird line  "
+        let expectedMultiline = "> First line\n> Second line\n> \n> Third line\n[Lecture Notes.pdf · p. 4](/Lecture%20Notes.pdf#page=4)"
+        XCTAssertEqual(
+            IPadPDFDocumentHelpers.formattedCitation(url: pdfURL, workspaceRoot: root, excerpt: multiline, pageNumber: 4),
+            expectedMultiline
+        )
+        XCTAssertEqual(
+            IPadPDFDocumentHelpers.formatQuoteBlock(excerpt: multiline, pdfURL: pdfURL, pageNumber: 4, workspaceRoot: root),
+            expectedMultiline
+        )
+
+        // 3. Outside-workspace or nil-root falls back safely to `p.N` while preserving multiline blockquotes.
+        XCTAssertEqual(
+            IPadPDFDocumentHelpers.formattedCitation(url: outsidePDF, workspaceRoot: root, excerpt: "Line A\r\nLine B", pageNumber: 2),
+            "> Line A\n> Line B\np.2"
+        )
+        XCTAssertEqual(
+            IPadPDFDocumentHelpers.formatQuoteBlock(excerpt: "Line A\nLine B", pdfURL: pdfURL, pageNumber: 2, workspaceRoot: nil),
+            "> Line A\n> Line B\np.2"
+        )
+
+        // 4. highlightsMarkdown handles multiline excerpts and empty excerpts consistently.
+        let page = PDFPage()
+        let ann1 = PDFAnnotation(bounds: CGRect(x: 10, y: 10, width: 40, height: 12), forType: .highlight, withProperties: nil)
+        let ann2 = PDFAnnotation(bounds: CGRect(x: 10, y: 30, width: 40, height: 12), forType: .text, withProperties: nil)
+        let items = [
+            IPadPDFHighlightItem(
+                id: "h1",
+                pageNumber: 1,
+                excerpt: "Alpha\r\nBeta",
+                noteContents: nil,
+                typeSymbolName: "highlighter",
+                color: .yellow,
+                page: page,
+                annotation: ann1
+            ),
+            IPadPDFHighlightItem(
+                id: "h2",
+                pageNumber: 5,
+                excerpt: "   \n ",
+                noteContents: nil,
+                typeSymbolName: "note.text",
+                color: .yellow,
+                page: page,
+                annotation: ann2
+            )
+        ]
+        let combined = IPadPDFDocumentHelpers.highlightsMarkdown(highlights: items, url: pdfURL, workspaceRoot: root)
+        XCTAssertEqual(
+            combined,
+            "> Alpha\n> Beta\n[Lecture Notes.pdf · p. 1](/Lecture%20Notes.pdf#page=1)\n\n[Lecture Notes.pdf · p. 5](/Lecture%20Notes.pdf#page=5)"
+        )
+        XCTAssertFalse(combined.contains("\r"))
+
+        // 5. normalizedSingleLineExcerpt collapses CRLF/CR/LF to single spaces cleanly.
+        XCTAssertEqual(
+            IPadPDFDocumentHelpers.normalizedSingleLineExcerpt("  Line 1\r\nLine 2\rLine 3\nLine 4  "),
+            "Line 1 Line 2 Line 3 Line 4"
+        )
+    }
 }

@@ -587,9 +587,9 @@ struct PDFKitReader: UIViewRepresentable {
                 if ann.type == "Text" {
                     excerpt = ann.contents ?? ""
                 } else {
-                    excerpt = page.selection(for: ann.bounds)?.string?
-                        .replacingOccurrences(of: "\n", with: " ")
-                        .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                    excerpt = IPadPDFDocumentHelpers.normalizedSingleLineExcerpt(
+                        page.selection(for: ann.bounds)?.string
+                    )
                 }
                 onSelectAnnotation?(IPadSelectedPDFAnnotation(page: page, annotation: ann, excerpt: excerpt))
             } else {
