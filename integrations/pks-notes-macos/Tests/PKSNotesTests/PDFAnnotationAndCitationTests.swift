@@ -578,4 +578,86 @@ final class PDFAnnotationAndCitationTests: XCTestCase {
         XCTAssertEqual(reloadedB.first?.note, "Final persisted note")
         XCTAssertEqual(reloadedB.first?.color, .green)
     }
+
+    func testMacPDFJumpArrivalMessageAndCitedAnnotationRendererCoverage() throws {
+        let anchor = try XCTUnwrap(PDFSourceAnchor(
+            page: 2,
+            normalizedRects: [CGRect(x: 0.1, y: 0.2, width: 0.5, height: 0.05)],
+            fingerprint: "0123456789abcdef"
+        ))
+
+        XCTAssertEqual(
+            MacPDFJumpArrivalMessage.resolve(
+                requestedPage: 2,
+                requestedAnchor: anchor,
+                invalidRequestedSelection: false,
+                invalidRequestedPage: nil,
+                citedPageCounts: [2: 1],
+                isChinese: true
+            ),
+            "已定位至第 2 页引用选区"
+        )
+        XCTAssertEqual(
+            MacPDFJumpArrivalMessage.resolve(
+                requestedPage: 2,
+                requestedAnchor: anchor,
+                invalidRequestedSelection: false,
+                invalidRequestedPage: nil,
+                citedPageCounts: [2: 1],
+                isChinese: false
+            ),
+            "Jumped to cited passage · p. 2"
+        )
+        XCTAssertEqual(
+            MacPDFJumpArrivalMessage.resolve(
+                requestedPage: 2,
+                requestedAnchor: nil,
+                invalidRequestedSelection: false,
+                invalidRequestedPage: nil,
+                citedPageCounts: [2: 3],
+                isChinese: true
+            ),
+            "已跳转至第 2 页 · 本页 3 处引用"
+        )
+        XCTAssertEqual(
+            MacPDFJumpArrivalMessage.resolve(
+                requestedPage: 1,
+                requestedAnchor: nil,
+                invalidRequestedSelection: false,
+                invalidRequestedPage: nil,
+                citedPageCounts: [:],
+                isChinese: false
+            ),
+            "Jumped to p. 1"
+        )
+        XCTAssertNil(
+            MacPDFJumpArrivalMessage.resolve(
+                requestedPage: 99,
+                requestedAnchor: nil,
+                invalidRequestedSelection: false,
+                invalidRequestedPage: 99,
+                citedPageCounts: [:],
+                isChinese: true
+            )
+        )
+
+        let document = PDFDocument()
+        let page1 = PDFPage()
+        let page2 = PDFPage()
+        document.insert(page1, at: 0)
+        document.insert(page2, at: 1)
+
+        let region = PDFCitedRegion(
+            id: "cited-1",
+            sourceNote: URL(fileURLWithPath: "/tmp/note.md"),
+            sourceTitle: "Study Note",
+            lineIndex: 1,
+            anchor: anchor
+        )
+        let counts = MacPDFCitedAnnotationRenderer.render(citedRegions: [region], in: document)
+        XCTAssertEqual(counts, [2: 1])
+        let page2Annotations = document.page(at: 1)?.annotations ?? []
+        XCTAssertEqual(page2Annotations.count, 2)
+        XCTAssertTrue(page2Annotations.allSatisfy { $0.userName == "leafspan-cited:cited-1" })
+    }
 }

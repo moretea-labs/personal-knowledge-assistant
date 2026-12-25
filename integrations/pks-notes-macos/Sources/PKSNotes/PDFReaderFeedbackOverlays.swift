@@ -71,8 +71,39 @@ struct MacPDFJumpArrivalBanner: View {
             .padding(.top, 12)
             .allowsHitTesting(false)
             .transition(.opacity.combined(with: .move(edge: .top)))
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel(message)
             .accessibilityIdentifier("pks-pdf-jump-banner")
         }
+    }
+}
+
+enum MacPDFJumpArrivalMessage {
+    static func resolve(
+        requestedPage: Int?,
+        requestedAnchor: PDFSourceAnchor?,
+        invalidRequestedSelection: Bool,
+        invalidRequestedPage: Int?,
+        citedPageCounts: [Int: Int],
+        isChinese: Bool
+    ) -> String? {
+        let targetPage = requestedAnchor?.page ?? requestedPage
+        guard let targetPage else { return nil }
+        let citedOnPage = citedPageCounts[targetPage] ?? 0
+        if requestedAnchor != nil && !invalidRequestedSelection {
+            return isChinese
+                ? "已定位至第 \(targetPage) 页引用选区"
+                : "Jumped to cited passage · p. \(targetPage)"
+        }
+        guard invalidRequestedPage == nil else { return nil }
+        if citedOnPage > 0 {
+            return isChinese
+                ? "已跳转至第 \(targetPage) 页 · 本页 \(citedOnPage) 处引用"
+                : "Jumped to p. \(targetPage) · \(citedOnPage) cited"
+        }
+        return isChinese
+            ? "已跳转至第 \(targetPage) 页"
+            : "Jumped to p. \(targetPage)"
     }
 }
 
@@ -123,33 +154,24 @@ struct MacPDFJumpFeedbackModifier: ViewModifier {
 
     private func presentFeedback() {
         jumpFeedbackTask?.cancel()
-        let targetPage = requestedAnchor?.page ?? requestedPage
-        guard let targetPage else { return }
         let isChinese = language.resolved == .simplifiedChinese
-        let citedOnPage = citedPageCounts[targetPage] ?? 0
-        if requestedAnchor != nil && !invalidRequestedSelection {
-            jumpArrivalMessage = isChinese
-                ? "已定位至第 \(targetPage) 页引用选区"
-                : "Jumped to cited passage · p. \(targetPage)"
-        } else if invalidRequestedPage == nil {
-            if citedOnPage > 0 {
-                jumpArrivalMessage = isChinese
-                    ? "已跳转至第 \(targetPage) 页 · 本页 \(citedOnPage) 处引用"
-                    : "Jumped to p. \(targetPage) · \(citedOnPage) cited"
-            } else {
-                jumpArrivalMessage = isChinese
-                    ? "已跳转至第 \(targetPage) 页"
-                    : "Jumped to p. \(targetPage)"
-            }
-        } else {
+        guard let message = MacPDFJumpArrivalMessage.resolve(
+            requestedPage: requestedPage,
+            requestedAnchor: requestedAnchor,
+            invalidRequestedSelection: invalidRequestedSelection,
+            invalidRequestedPage: invalidRequestedPage,
+            citedPageCounts: citedPageCounts,
+            isChinese: isChinese
+        ) else {
             return
         }
+        jumpArrivalMessage = message
         jumpPulseActive = true
         jumpFeedbackTask = Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(900))
             guard !Task.isCancelled else { return }
             jumpPulseActive = false
-            try? await Task.sleep(for: .milliseconds(2100))
+            try? await Task.sleep(for: .milliseconds(3200))
             guard !Task.isCancelled else { return }
             jumpArrivalMessage = nil
         }

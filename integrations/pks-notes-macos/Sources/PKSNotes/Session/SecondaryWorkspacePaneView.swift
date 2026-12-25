@@ -331,6 +331,18 @@ struct SecondaryWorkspacePaneView: View {
                 navigationSequence: pdfNavigationSequence,
                 onActivate: onActivate
             )
+            .modifier(
+                MacPDFJumpFeedbackModifier(
+                    url: url,
+                    navigationSequence: UInt64(max(0, pdfNavigationSequence)),
+                    requestedPage: pdfRequestedPage,
+                    requestedAnchor: pdfRequestedAnchor,
+                    invalidRequestedSelection: pdfReaderController?.invalidRequestedSelection ?? false,
+                    invalidRequestedPage: pdfReaderController?.invalidRequestedPage,
+                    citedPageCounts: pdfReaderController?.citedPageCounts ?? [:],
+                    language: language
+                )
+            )
             .id(url.standardizedFileURL)
         case .image(let url):
             ImageReaderView(url: url, language: language)
