@@ -164,6 +164,17 @@ final class LeafspanIPadEditorialReaderTests: XCTestCase {
         )
     }
 
+    func testExpandedRichBlockPresentsInBothReadAndSplitModesAndResetsAcrossModes() {
+        let block = IPadExpandedRichBlock(kind: .mermaid, source: "graph TD\nA-->B")
+
+        XCTAssertTrue(IPadMarkdownSplitTransition.shouldPresentExpandedRichBlock(block, mode: .read))
+        XCTAssertTrue(IPadMarkdownSplitTransition.shouldPresentExpandedRichBlock(block, mode: .split))
+        XCTAssertFalse(IPadMarkdownSplitTransition.shouldPresentExpandedRichBlock(block, mode: .edit))
+        XCTAssertFalse(IPadMarkdownSplitTransition.shouldPresentExpandedRichBlock(block, mode: .mindMap))
+        XCTAssertFalse(IPadMarkdownSplitTransition.shouldPresentExpandedRichBlock(nil, mode: .read))
+        XCTAssertFalse(IPadMarkdownSplitTransition.shouldPresentExpandedRichBlock(nil, mode: .split))
+    }
+
     func testDocumentInfoLoadsHandwrittenManifestAndLegacyPackagesAndResolvesSymlinkPaths() async throws {
         let tempRoot = FileManager.default.temporaryDirectory
             .appendingPathComponent("leafspan-docinfo-\(UUID().uuidString)", isDirectory: true)

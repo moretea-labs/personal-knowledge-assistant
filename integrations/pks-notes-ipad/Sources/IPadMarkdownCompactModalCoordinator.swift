@@ -209,3 +209,28 @@ enum IPadMarkdownPreviewActionRouter {
         return IPadMarkdownSnippetHelper.EditOutput(updated: updated, nextSelectionBox: endSelection)
     }
 }
+
+struct IPadExpandedRichBlockOverlayModifier: ViewModifier {
+    @Binding var expandedRichBlock: IPadExpandedRichBlock?
+    let mode: IPadMarkdownMode
+    let noteURL: URL
+
+    func body(content: Content) -> some View {
+        content
+            .overlay {
+                if IPadMarkdownSplitTransition.shouldPresentExpandedRichBlock(expandedRichBlock, mode: mode),
+                   let expandedRichBlock {
+                    IPadRichBlockExpandedView(
+                        block: expandedRichBlock,
+                        onClose: {
+                            self.expandedRichBlock = nil
+                        }
+                    )
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+            }
+            .onChange(of: noteURL.standardizedFileURL) { _, _ in
+                expandedRichBlock = nil
+            }
+    }
+}

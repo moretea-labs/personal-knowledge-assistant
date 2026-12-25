@@ -44,6 +44,14 @@ enum IPadMarkdownSplitTransition {
         }
         return currentMode
     }
+
+    static func shouldPresentExpandedRichBlock(
+        _ expanded: IPadExpandedRichBlock?,
+        mode: IPadMarkdownMode
+    ) -> Bool {
+        guard expanded != nil else { return false }
+        return mode == .read || mode == .split
+    }
 }
 
 struct IPadAdaptiveMarkdownTextEditor: View {
