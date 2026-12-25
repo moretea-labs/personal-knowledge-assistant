@@ -2434,7 +2434,7 @@ final class NotesModel: ObservableObject {
         requestedNote = url
         let identity = UUID()
         loadIdentity = identity
-        loadingNote = true; loadingNoteFromCloud = WorkspaceFiles.isDataless(url)
+        loadingNote = true; loadingNoteFromCloud = noteCache[url.path] == nil && WorkspaceFiles.isKnownCloudOnly(url, in: files)
         message = nil
 
         // Warmup never owns content. An actual click cancels any remaining debounce

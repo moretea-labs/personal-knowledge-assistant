@@ -517,6 +517,19 @@ enum WorkspaceFiles {
         }
     }
 
+    /// Check the cached sidebar tree for a known cloud-only flag without doing filesystem I/O.
+    static func isKnownCloudOnly(_ url: URL, in items: [NoteItem]) -> Bool {
+        let target = url.standardizedFileURL.path
+        for item in items {
+            let itemPath = item.url.standardizedFileURL.path
+            if itemPath == target { return item.isCloudOnly }
+            if target.hasPrefix(itemPath + "/"), let current = item.children {
+                return isKnownCloudOnly(url, in: current)
+            }
+        }
+        return false
+    }
+
     /// Replace one loaded folder while preserving every other loaded subtree and
     /// any already-loaded descendants whose direct directory path still exists.
     static func replacingChildren(

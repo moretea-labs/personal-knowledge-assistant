@@ -4321,16 +4321,6 @@ struct NotesWindow: View {
             }
             .buttonStyle(.plain)
 
-            if row.item.isCloudOnly && !isHovered && !(model.loadingNote && model.requestedNote?.standardizedFileURL == row.item.url.standardizedFileURL) {
-                Image(systemName: "icloud.and.arrow.down")
-                    .font(.system(size: 10.5, weight: .regular))
-                    .foregroundStyle(.tertiary)
-                    .padding(.trailing, 5)
-                    .help(language.resolved == .simplifiedChinese ? "尚未下载到本地，点击后将先从云端下载。" : "Not downloaded locally yet. Clicking will download from cloud first.")
-                    .accessibilityLabel(language.resolved == .simplifiedChinese ? "尚未下载到本地，点击后将先从云端下载。" : "Not downloaded locally yet. Clicking will download from cloud first.")
-                    .accessibilityIdentifier("pks-note-cloud-only-\(row.item.name)")
-            }
-
             if isHovered && canSplitOpen && !isSecondaryOpen {
                 Button {
                     openInSplitPane(row.item.url)
@@ -4347,6 +4337,16 @@ struct NotesWindow: View {
                 .buttonStyle(.plain)
                 .help(language.text("Open in Split Pane"))
                 .padding(.trailing, 4)
+            } else if row.item.isCloudOnly && !(model.loadingNote && model.requestedNote?.standardizedFileURL == row.item.url.standardizedFileURL) {
+                Image(systemName: "icloud.and.arrow.down")
+                    .font(.system(size: 10.5, weight: .regular))
+                    .foregroundStyle(.tertiary)
+                    .frame(width: 20, height: 20)
+                    .padding(.trailing, 4)
+                    .allowsHitTesting(false)
+                    .help(language.resolved == .simplifiedChinese ? "尚未下载到本地，点击后将先从云端下载。" : "Not downloaded locally yet. Clicking will download from cloud first.")
+                    .accessibilityLabel(language.resolved == .simplifiedChinese ? "尚未下载到本地，点击后将先从云端下载。" : "Not downloaded locally yet. Clicking will download from cloud first.")
+                    .accessibilityIdentifier("pks-note-cloud-only-\(row.item.name)")
             }
         }
         .draggable(row.item.url)
@@ -7268,20 +7268,22 @@ struct NotesWindow: View {
                     .accessibilityIdentifier("pks-markdown-edit-pane")
                     .zIndex(effectiveMode == .read ? 0 : 1)
 
-                renderedNote(live: split, renderEnabled: effectiveMode != .edit)
-                    .frame(width: trailingWidth, height: totalHeight)
-                    .background(theme.canvas)
-                    .overlay {
-                        if split {
-                            theme.splitPreviewWash
-                                .allowsHitTesting(false)
+                if !isLivePreviewEngine {
+                    renderedNote(live: split, renderEnabled: effectiveMode != .edit)
+                        .frame(width: trailingWidth, height: totalHeight)
+                        .background(theme.canvas)
+                        .overlay {
+                            if split {
+                                theme.splitPreviewWash
+                                    .allowsHitTesting(false)
+                            }
                         }
-                    }
-                    .opacity(effectiveMode == .edit ? 0 : 1)
-                    .allowsHitTesting(effectiveMode != .edit)
-                    .accessibilityHidden(effectiveMode == .edit)
-                    .accessibilityIdentifier("pks-markdown-read-pane")
-                    .zIndex(effectiveMode == .edit ? 0 : 1)
+                        .opacity(effectiveMode == .edit ? 0 : 1)
+                        .allowsHitTesting(effectiveMode != .edit)
+                        .accessibilityHidden(effectiveMode == .edit)
+                        .accessibilityIdentifier("pks-markdown-read-pane")
+                        .zIndex(effectiveMode == .edit ? 0 : 1)
+                }
             }
             .frame(width: totalWidth, height: totalHeight, alignment: .topLeading)
             .overlay(alignment: .leading) {
@@ -7301,10 +7303,11 @@ struct NotesWindow: View {
         }
         .background(theme.canvas)
         .accessibilityIdentifier("pks-markdown-document-host")
-        // Mode changes stay inside one host. A different document gets one
-        // fresh editor/preview subtree so AppKit selection, scroll and undo
-        // presentation state can never bleed across file identities.
-        .id(model.documentIdentity)
+        // In Live Preview mode, LiveMarkdownTextEditor + LiveMarkdownNSTextViewRepresentable
+        // handle document identity switches in-place (clearing IME/Undo/selection and resetting
+        // scroll), reusing the mounted NSScrollView/NSTextView for instant switching.
+        // Classic mode keeps per-document isolation so TextEditor undo/scroll never bleed.
+        .id(isLivePreviewEngine ? "live-preview-host" : model.documentIdentity)
     }
 
     private func syncSplitScrollEnabled() {

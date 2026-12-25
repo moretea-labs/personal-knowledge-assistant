@@ -292,11 +292,12 @@ enum MarkdownPreviewParsing {
         guard !isCancelled() else { return cancelled }
         let hasSharedDefinitions = hasSharedDefinitions(text, codeLines: codeLines)
         guard !isCancelled() else { return cancelled }
-        let lazySections = text.utf8.count >= 8_000 && !hasSharedDefinitions
-        let shouldSplit = match != nil || anchorFragment != nil || lazySections
+        let allowParagraphChunking = text.utf8.count >= 8_000 && !hasSharedDefinitions
+        let lazyHeadingSections = text.utf8.count >= 2_400 && !hasSharedDefinitions
+        let shouldSplit = match != nil || anchorFragment != nil || allowParagraphChunking || lazyHeadingSections
         let parts: [MarkdownSection]
         if shouldSplit {
-            parts = lazySections
+            parts = allowParagraphChunking
                 ? previewSections(
                     in: text,
                     codeLines: codeLines,
@@ -652,6 +653,25 @@ private final class MarkdownLinkHoverTrackingNSView: NSView {
                 }
             }
         )
+        // Also pause accessibility hit-testing during discrete mouse-wheel scrolling
+        // (which does not always post willStartLiveScrollNotification on macOS).
+        scrollObservers.append(
+            center.addObserver(
+                forName: NSView.boundsDidChangeNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] note in
+                MainActor.assumeIsolated {
+                    guard let self,
+                          let clipView = note.object as? NSClipView,
+                          clipView.window === self.window else { return }
+                    self.lastLiveScrollEndTime = ProcessInfo.processInfo.systemUptime
+                    if self.hoveredURL != nil {
+                        self.clearHover()
+                    }
+                }
+            }
+        )
     }
 
     override var isFlipped: Bool { true }
@@ -851,30 +871,22 @@ struct MarkdownPreviewPane: View {
         let renderEnabled: Bool
     }
 
-    private struct CachedPreviewEntry {
-        let snapshot: MarkdownPreviewSnapshot
-        let sourceLength: Int
-        let sourceHash: Int
-    }
-
-    private static let snapshotLRULimit = 8
-
     @State private var renderedRevision = 0
     @State private var preparedAnchorSequence: UInt64?
     @State private var lastAnchorJumpSequence: UInt64?
     @State private var headingLocationStore = MarkdownHeadingLocationStore()
-    @State private var snapshotLRU: [String: CachedPreviewEntry] = [:]
-    @State private var snapshotLRUOrder: [String] = []
 
     private var activeSnapshot: MarkdownPreviewSnapshot? {
-        if let cache, cache.canDisplay(identity: identity, matchID: model.activeMatch?.id) {
+        let matchID = model.activeMatch?.id
+        if let cache, cache.canDisplay(identity: identity, matchID: matchID) {
             return cache
         }
-        if let entry = snapshotLRU[identity],
-           entry.snapshot.canDisplay(identity: identity, matchID: model.activeMatch?.id) {
-            return entry.snapshot
-        }
-        return nil
+        return MarkdownPreviewSnapshotStore.shared.snapshot(
+            for: identity,
+            sourceLength: source.utf8.count,
+            sourceHash: source.hashValue,
+            matchID: matchID
+        )
     }
 
     private var scrollHeadings: [MarkdownOutlineHeading] { activeSnapshot?.scrollHeadings ?? [] }
@@ -931,7 +943,12 @@ struct MarkdownPreviewPane: View {
             preferredWidth: theme.typography.pageWidth + widthAdjustment,
             horizontalInset: horizontalInset
         )
-        let trackedHeadingLevels = Set(scrollHeadings.map(\.level))
+        let snapshot = activeSnapshot
+        let snapshotSections = snapshot?.sections ?? []
+        let snapshotHeadings = snapshot?.scrollHeadings ?? []
+        let snapshotTitles = snapshot?.headingTitles ?? [:]
+        let snapshotPreparing = snapshot.map { $0.revision != revision } ?? false
+        let trackedHeadingLevels = Set(snapshotHeadings.map(\.level))
         let bodyFont = Font.system(
             size: theme.typography.bodySize + fontAdjustment,
             design: theme.typography.design
@@ -952,18 +969,18 @@ struct MarkdownPreviewPane: View {
         }
         ScrollViewReader { scroll in
             ScrollView {
-                if rendered.isEmpty {
+                if snapshotSections.isEmpty {
                     ProgressView(language.text("Preparing Markdown preview…"))
                         .frame(maxWidth: .infinity, minHeight: 180)
                 } else {
                     LazyVStack(alignment: .leading, spacing: 4) {
-                        if isPreparingReplacement {
+                        if snapshotPreparing {
                             ProgressView()
                                 .controlSize(.small)
                                 .frame(maxWidth: .infinity, alignment: .trailing)
                                 .accessibilityIdentifier("pks-markdown-preview-updating")
                         }
-                        ForEach(rendered) { part in
+                        ForEach(snapshotSections) { part in
                             MarkdownPreviewSectionRow(
                                 part: part,
                                 theme: theme,
@@ -983,23 +1000,9 @@ struct MarkdownPreviewPane: View {
                     .scrollTargetLayout()
                     .coordinateSpace(.named("markdown-reading-content"))
                     .background {
-                        if !scrollHeadings.isEmpty {
-                            GeometryReader { contentGeometry in
-                                let rawMinY = contentGeometry.frame(
-                                    in: .named("markdown-reading-viewport")
-                                ).minY
-                                // Quantize to 48pt buckets to cut preference churn during smooth scrolling.
-                                let quantizedMinY = (rawMinY / 48).rounded() * 48
-                                Color.clear.preference(
-                                    key: MarkdownContentOriginKey.self,
-                                    value: quantizedMinY
-                                )
-                            }
-                        }
-                    }
-                    .background {
                         EnclosingScrollViewProbe { scrollView in
                             LeafspanScrollChrome.apply(to: scrollView)
+                            headingLocationStore.attachScrollView(scrollView)
                             onAttachScrollView?(scrollView)
                         }
                         .frame(width: 0, height: 0)
@@ -1007,14 +1010,14 @@ struct MarkdownPreviewPane: View {
                     .frame(maxWidth: contentWidth, alignment: .topLeading)
                     .frame(maxWidth: .infinity, alignment: .top)
                     .padding(.leading, horizontalInset)
-                    .padding(.trailing, max(horizontalInset, scrollHeadings.isEmpty ? 24 : 38))
+                    .padding(.trailing, max(horizontalInset, snapshotHeadings.isEmpty ? 24 : 38))
                     .padding(.vertical, NotesGeometry.documentInset)
                     .simultaneousGesture(TapGesture(count: 2).onEnded { onDoubleClick() })
                 }
             }
             .modifier(ReadingPositionRestoration(
                 identity: identity, history: model.navigationHistory,
-                ready: !rendered.isEmpty,
+                ready: !snapshotSections.isEmpty,
                 hasExplicitTarget: model.activeMatch != nil
                     || model.markdownAnchorRequest?.note.standardizedFileURL.path == identity,
                 enabled: !live
@@ -1023,15 +1026,12 @@ struct MarkdownPreviewPane: View {
             .onPreferenceChange(MarkdownHeadingLocationsKey.self) { newLocations in
                 headingLocationStore.replace(with: newLocations)
             }
-            .onPreferenceChange(MarkdownContentOriginKey.self) { contentOriginY in
-                headingLocationStore.updateContentOrigin(
-                    contentOriginY ?? 0,
-                    viewportHeight: geometry.size.height
-                )
+            .onDisappear {
+                headingLocationStore.detachScrollView()
             }
             .overlay {
-                if showsScrollOutlineRail, !rendered.isEmpty, !scrollHeadings.isEmpty {
-                    MarkdownPreviewScrollOutline(headings: scrollHeadings, titles: headingTitles,
+                if showsScrollOutlineRail, !snapshotSections.isEmpty, !snapshotHeadings.isEmpty {
+                    MarkdownPreviewScrollOutline(headings: snapshotHeadings, titles: snapshotTitles,
                                                   headingLocationStore: headingLocationStore,
                                                   ink: theme.ink,
                                                   viewportHeight: geometry.size.height) { heading, targetID in
@@ -1043,7 +1043,7 @@ struct MarkdownPreviewPane: View {
                             model.requestMarkdownHeadingNavigation(heading)
                         }
                     }
-                    .disabled(isPreparingReplacement)
+                    .disabled(snapshotPreparing)
                 }
             }
             .onAppear { jumpToNavigation(scroll) }
@@ -1107,25 +1107,25 @@ struct MarkdownPreviewPane: View {
             let documentID = identity
             let documentRevision = revision
 
-            // Fast path: reuse parsed snapshot from bounded multi-document LRU when switching back.
-            if let lruEntry = snapshotLRU[documentID],
-               lruEntry.sourceLength == sourceLength,
-               lruEntry.sourceHash == sourceHash,
-               lruEntry.snapshot.matchID == matchID,
-               (anchor == nil || lruEntry.snapshot.sectionedForNavigation) {
+            // Fast path: reuse parsed snapshot from process-wide bounded LRU when switching back.
+            if let cachedSnapshot = MarkdownPreviewSnapshotStore.shared.snapshot(
+                for: documentID,
+                sourceLength: sourceLength,
+                sourceHash: sourceHash,
+                matchID: matchID,
+                requiresSectionedNavigation: anchor != nil
+            ) {
                 let reused = MarkdownPreviewSnapshot(
                     identity: documentID,
                     revision: documentRevision,
                     matchID: matchID,
-                    sections: lruEntry.snapshot.sections,
-                    sectionedForNavigation: lruEntry.snapshot.sectionedForNavigation,
-                    scrollHeadings: lruEntry.snapshot.scrollHeadings,
-                    headingTitles: lruEntry.snapshot.headingTitles
+                    sections: cachedSnapshot.sections,
+                    sectionedForNavigation: cachedSnapshot.sectionedForNavigation,
+                    scrollHeadings: cachedSnapshot.scrollHeadings,
+                    headingTitles: cachedSnapshot.headingTitles
                 )
-                snapshotLRUOrder.removeAll { $0 == documentID }
-                snapshotLRUOrder.append(documentID)
-                snapshotLRU[documentID] = CachedPreviewEntry(
-                    snapshot: reused,
+                MarkdownPreviewSnapshotStore.shared.store(
+                    reused,
                     sourceLength: sourceLength,
                     sourceHash: sourceHash
                 )
@@ -1137,7 +1137,7 @@ struct MarkdownPreviewPane: View {
 
             let reusableSections: [ParsedMarkdownSection] = (cache?.identity == documentID)
                 ? (cache?.sections ?? [])
-                : (snapshotLRU[documentID]?.snapshot.sections ?? [])
+                : MarkdownPreviewSnapshotStore.shared.reusableSections(for: documentID)
             let parser = Task.detached(priority: .userInitiated) { () -> (MarkdownPreviewPreparation, [MarkdownOutlineHeading], [Int: String])? in
                 guard !Task.isCancelled else { return nil }
                 let compacted = PDFCitationReferenceComposer.compactPDFLinksForPreview(in: rawSource)
@@ -1175,17 +1175,11 @@ struct MarkdownPreviewPane: View {
                 scrollHeadings: headings,
                 headingTitles: titles
             )
-            snapshotLRUOrder.removeAll { $0 == documentID }
-            snapshotLRUOrder.append(documentID)
-            snapshotLRU[documentID] = CachedPreviewEntry(
-                snapshot: snapshot,
+            MarkdownPreviewSnapshotStore.shared.store(
+                snapshot,
                 sourceLength: sourceLength,
                 sourceHash: sourceHash
             )
-            while snapshotLRUOrder.count > Self.snapshotLRULimit {
-                let evicted = snapshotLRUOrder.removeFirst()
-                snapshotLRU.removeValue(forKey: evicted)
-            }
             preparedAnchorSequence = anchor?.sequence
             cache = snapshot
             renderedRevision &+= 1
