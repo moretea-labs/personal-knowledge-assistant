@@ -169,11 +169,18 @@ public final class LeafspanCostLRU<Key: Hashable & Sendable, Value: Sendable>: @
             currentCostBytes = 0
             return
         }
-        activeMaxCostBytes = baseMaxCostBytes == 0 ? 0 : max(1, Int(Double(baseMaxCostBytes) * clamped))
-        activeMaxCount = baseMaxCount == 0
-            ? 0
-            : (baseMaxCount == Int.max ? Int.max : max(1, Int(Double(baseMaxCount) * clamped)))
+        activeMaxCostBytes = Self.scaledBudget(baseMaxCostBytes, fraction: clamped)
+        activeMaxCount = Self.scaledBudget(baseMaxCount, fraction: clamped)
         evictIfNeeded(targetCostBytes: activeMaxCostBytes, targetCount: activeMaxCount)
+    }
+
+    private static func scaledBudget(_ base: Int, fraction: Double) -> Int {
+        guard base > 0 else { return 0 }
+        if fraction >= 1.0 { return base }
+        let scaled = Double(base) * fraction
+        guard scaled.isFinite, scaled >= 1.0 else { return 1 }
+        if scaled >= Double(Int.max) { return base }
+        return min(base, Int(scaled))
     }
 
     public func metrics() -> LeafspanCacheMetrics {

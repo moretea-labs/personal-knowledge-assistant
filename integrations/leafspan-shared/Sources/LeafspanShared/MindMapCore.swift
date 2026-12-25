@@ -477,7 +477,7 @@ public enum LeafspanMindMapProjection {
         let indent = leadingIndentColumns(in: line)
         guard indent >= safeBaseIndent, indent - safeBaseIndent <= 3 else { return nil }
         let content = droppingIndentationColumns(from: line, count: safeBaseIndent)
-        let trimmed = content.trimmingCharacters(in: .whitespaces)
+        let trimmed = content.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let marker = trimmed.first,
               marker == "\u{0060}" || marker == "~" else {
             return nil
@@ -501,7 +501,7 @@ public enum LeafspanMindMapProjection {
             return false
         }
         let content = droppingIndentationColumns(from: line, count: safeBaseIndent)
-        let trimmed = content.trimmingCharacters(in: .whitespaces)
+        let trimmed = content.trimmingCharacters(in: .whitespacesAndNewlines)
         guard trimmed.first == fence.marker else { return false }
         let length = trimmed.prefix(while: { $0 == fence.marker }).count
         guard length >= fence.length else { return false }
@@ -781,12 +781,13 @@ public enum LeafspanMindMapProjection {
                 return nil
             }
             let line = lines[index]
-            let normalized = isBlank(line)
+            let raw = isBlank(line)
                 ? ""
                 : droppingIndentationColumns(
                     from: line,
                     count: commonIndent ?? 0
                 )
+            let normalized = raw.hasSuffix("\r") ? String(raw.dropLast()) : raw
             hasher.combine(normalized)
         }
         return hasher.finalize()

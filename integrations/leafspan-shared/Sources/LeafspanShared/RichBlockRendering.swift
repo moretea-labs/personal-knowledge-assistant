@@ -482,7 +482,7 @@ public enum LeafspanDiagramExport {
         var height = "100%"
 
         if let range = opening.range(
-            of: #"viewBox\s*=\s*["']([^"']+)["']"#,
+            of: #"\sviewBox\s*=\s*["']([^"']+)["']"#,
             options: [.regularExpression, .caseInsensitive]
         ) {
             let attribute = String(opening[range])
@@ -499,7 +499,10 @@ public enum LeafspanDiagramExport {
                     }
                     .map(String.init)
                 if parts.count == 4,
-                   parts.allSatisfy({ Double($0)?.isFinite == true }) {
+                   let vx = Double(parts[0]), vx.isFinite,
+                   let vy = Double(parts[1]), vy.isFinite,
+                   let vw = Double(parts[2]), vw.isFinite, vw >= 0,
+                   let vh = Double(parts[3]), vh.isFinite, vh >= 0 {
                     x = parts[0]
                     y = parts[1]
                     width = parts[2]

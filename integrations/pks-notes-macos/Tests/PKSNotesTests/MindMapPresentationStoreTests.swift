@@ -95,4 +95,161 @@ final class MindMapPresentationStoreTests: XCTestCase {
         XCTAssertNil(store.snapshot(for: "/tmp/leafspan-test/note-0.md"))
         XCTAssertNotNil(store.snapshot(for: "/tmp/leafspan-test/note-48.md"))
     }
+
+    func testSnapshotRefreshesRecencyBeforeEviction() {
+        let store = MindMapPresentationStore()
+        for index in 0..<48 {
+            store.save(
+                identity: "/tmp/leafspan-test/lru-\(index).md",
+                revision: UInt64(index),
+                zoom: 1.0,
+                viewportOffset: .zero,
+                collapsedNodeIDs: []
+            )
+        }
+
+        // Touch the oldest entry so it becomes most recently used.
+        XCTAssertNotNil(store.snapshot(for: "/tmp/leafspan-test/lru-0.md"))
+
+        store.save(
+            identity: "/tmp/leafspan-test/lru-48.md",
+            revision: 48,
+            zoom: 1.0,
+            viewportOffset: .zero,
+            collapsedNodeIDs: []
+        )
+
+        XCTAssertNotNil(store.snapshot(for: "/tmp/leafspan-test/lru-0.md"))
+        XCTAssertNil(store.snapshot(for: "/tmp/leafspan-test/lru-1.md"))
+        XCTAssertNotNil(store.snapshot(for: "/tmp/leafspan-test/lru-48.md"))
+    }
+
+    func testRemovePathClearsExactAndNestedEntriesWithoutTouchingSiblingsOrDrafts() {
+        let store = MindMapPresentationStore()
+        let folder = URL(fileURLWithPath: "/tmp/leafspan-test/folder")
+        let exact = "/tmp/leafspan-test/folder"
+        let nested = "/tmp/leafspan-test/folder/sub/note.md"
+        let siblingPrefix = "/tmp/leafspan-test/folder-copy/note.md"
+        let draft = "draft:unsaved-map"
+
+        for identity in [exact, nested, siblingPrefix, draft] {
+            store.save(
+                identity: identity,
+                revision: 1,
+                zoom: 1.5,
+                viewportOffset: CGSize(width: 12, height: -8),
+                collapsedNodeIDs: [2]
+            )
+        }
+
+        store.removePath(folder)
+
+        XCTAssertNil(store.snapshot(for: exact))
+        XCTAssertNil(store.snapshot(for: nested))
+        XCTAssertNotNil(store.snapshot(for: siblingPrefix))
+        XCTAssertNotNil(store.snapshot(for: draft))
+    }
+
+    func testReplacePathRebasesEntriesAndDeduplicatesRecency() {
+        let store = MindMapPresentationStore()
+        let oldFolder = URL(fileURLWithPath: "/tmp/leafspan-test/old")
+        let newFolder = URL(fileURLWithPath: "/tmp/leafspan-test/new")
+        let movedNote = "/tmp/leafspan-test/old/a.md"
+        let collidingDest = "/tmp/leafspan-test/new/a.md"
+        let staleDest = "/tmp/leafspan-test/new/stale.md"
+        let sibling = "/tmp/leafspan-test/old-sibling/b.md"
+        let draft = "draft:map-1"
+
+        store.save(
+            identity: movedNote,
+            revision: 10,
+            zoom: 1.75,
+            viewportOffset: CGSize(width: 30, height: 40),
+            collapsedNodeIDs: [7]
+        )
+        store.save(
+            identity: collidingDest,
+            revision: 1,
+            zoom: 0.75,
+            viewportOffset: .zero,
+            collapsedNodeIDs: []
+        )
+        store.save(
+            identity: staleDest,
+            revision: 2,
+            zoom: 0.5,
+            viewportOffset: .zero,
+            collapsedNodeIDs: []
+        )
+        store.save(
+            identity: sibling,
+            revision: 3,
+            zoom: 1.0,
+            viewportOffset: .zero,
+            collapsedNodeIDs: []
+        )
+        store.save(
+            identity: draft,
+            revision: 4,
+            zoom: 1.2,
+            viewportOffset: .zero,
+            collapsedNodeIDs: [1]
+        )
+
+        store.replacePath(oldFolder, with: newFolder)
+
+        XCTAssertNil(store.snapshot(for: movedNote))
+        XCTAssertNil(store.snapshot(for: staleDest))
+        XCTAssertEqual(
+            store.snapshot(for: collidingDest),
+            MindMapPresentationStore.Snapshot(
+                revision: 10,
+                zoom: 1.75,
+                viewportOffset: CGSize(width: 30, height: 40),
+                collapsedNodeIDs: [7]
+            )
+        )
+        XCTAssertNotNil(store.snapshot(for: sibling))
+        XCTAssertNotNil(store.snapshot(for: draft))
+
+        // Fill remaining capacity to confirm deduplicated recency did not leave ghost keys.
+        for index in 0..<45 {
+            store.save(
+                identity: "/tmp/leafspan-test/filler-\(index).md",
+                revision: UInt64(index),
+                zoom: 1.0,
+                viewportOffset: .zero,
+                collapsedNodeIDs: []
+            )
+        }
+        // Exactly 3 entries survived replacePath (new/a.md, old-sibling/b.md, draft:map-1) + 45 fillers = 48.
+        XCTAssertNotNil(store.snapshot(for: collidingDest))
+        XCTAssertNotNil(store.snapshot(for: sibling))
+        XCTAssertNotNil(store.snapshot(for: draft))
+    }
+
+    func testEmptyAndDraftIdentitiesAreHandledSafely() {
+        let store = MindMapPresentationStore()
+        store.save(
+            identity: "   \n\t ",
+            revision: 1,
+            zoom: 1.0,
+            viewportOffset: .zero,
+            collapsedNodeIDs: []
+        )
+        XCTAssertNil(store.snapshot(for: ""))
+        XCTAssertNil(store.snapshot(for: "   "))
+
+        store.save(
+            identity: "  draft:abc/../raw  ",
+            revision: 5,
+            zoom: 2.0,
+            viewportOffset: CGSize(width: -15, height: 25),
+            collapsedNodeIDs: [4, 9]
+        )
+        XCTAssertEqual(
+            store.snapshot(for: "draft:abc/../raw")?.revision,
+            5
+        )
+    }
 }

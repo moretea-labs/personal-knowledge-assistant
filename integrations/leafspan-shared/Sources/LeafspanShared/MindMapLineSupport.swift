@@ -240,7 +240,7 @@ enum LeafspanMindMapLineSupport {
     static func openingFence(
         in line: String
     ) -> (marker: Character, length: Int)? {
-        let trimmed = line.trimmingCharacters(in: .whitespaces)
+        let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let marker = trimmed.first,
               marker == "\u{0060}" || marker == "~" else {
             return nil
@@ -258,7 +258,7 @@ enum LeafspanMindMapLineSupport {
         marker: Character,
         length: Int
     ) -> Bool {
-        let trimmed = line.trimmingCharacters(in: .whitespaces)
+        let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
         guard trimmed.first == marker else { return false }
         let count = trimmed.prefix(while: { $0 == marker }).count
         guard count >= length else { return false }

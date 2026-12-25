@@ -633,7 +633,7 @@ final class IPadShelfThumbnailCache: @unchecked Sendable {
         let raw = IPadCoordinatedFileReader.decodePrefixText(from: data)
         var lines: [String] = []
         var inFrontmatter = false
-        for (idx, rawLine) in raw.split(separator: "\n", omittingEmptySubsequences: false).enumerated() {
+        for (idx, rawLine) in raw.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).enumerated() {
             let trimmed = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
             if idx == 0 && trimmed == "---" {
                 inFrontmatter = true

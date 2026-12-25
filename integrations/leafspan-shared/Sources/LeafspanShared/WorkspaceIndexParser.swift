@@ -185,8 +185,12 @@ public enum LeafspanWorkspaceIndexParser {
             guard let text = descriptor.recognizedTextByPage[pageKey]?.trimmingCharacters(in: .whitespacesAndNewlines),
                   !text.isEmpty else { continue }
             textSegments.append(text)
-            for line in text.split(separator: "\n", omittingEmptySubsequences: true) {
-                extractLinks(from: String(line), lineNumber: virtualLine, sourceKind: .leafnoteReference, into: &links)
+            let normalizedText = text
+                .replacingOccurrences(of: "\r\n", with: "\n")
+                .replacingOccurrences(of: "\r", with: "\n")
+            for rawLine in normalizedText.utf8.split(separator: 0x0A, omittingEmptySubsequences: true) {
+                let line = String(decoding: rawLine, as: UTF8.self)
+                extractLinks(from: line, lineNumber: virtualLine, sourceKind: .leafnoteReference, into: &links)
                 virtualLine += 1
             }
         }

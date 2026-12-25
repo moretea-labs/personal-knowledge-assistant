@@ -58,27 +58,12 @@ public enum LeafspanMindMapTreeLayout {
             nodes.map { ($0.id, $0) },
             uniquingKeysWith: { _, latest in latest }
         )
-
-        func nodeSize(_ node: LeafspanMindMapNode) -> CGSize {
-            guard let raw = nodeSizes[node.id] else { return .zero }
-            return CGSize(
-                width: raw.width.isFinite ? max(0, raw.width) : 0,
-                height: raw.height.isFinite ? max(0, raw.height) : 0
-            )
-        }
-
-        var subtreeHeights: [Int: CGFloat] = [:]
-        subtreeHeights.reserveCapacity(nodes.count)
-        for node in nodes.reversed() {
-            let children = childrenByID[node.id] ?? []
-            let childrenHeight = children.reduce(CGFloat.zero) {
-                $0 + (subtreeHeights[$1] ?? 0)
-            } + siblingGap * CGFloat(max(0, children.count - 1))
-            subtreeHeights[node.id] = max(
-                nodeSize(node).height,
-                childrenHeight
-            )
-        }
+        let subtreeHeights = computeSubtreeHeights(
+            nodes: nodes,
+            childrenByID: childrenByID,
+            nodeSizes: nodeSizes,
+            siblingGap: siblingGap
+        )
 
         let roots = nodes.filter { parentByID[$0.id] == nil }
         var placements: [LeafspanMindMapPlacementGeometry] = []
@@ -88,14 +73,14 @@ public enum LeafspanMindMapTreeLayout {
 
         for root in roots {
             pending.append((id: root.id, top: top))
-            top += (subtreeHeights[root.id] ?? nodeSize(root).height) + rootGap
+            top += (subtreeHeights[root.id] ?? sanitizedNodeSize(for: root.id, in: nodeSizes).height) + rootGap
         }
         pending.reverse()
 
         while let frame = pending.popLast() {
             guard let node = nodeByID[frame.id] else { continue }
             let children = childrenByID[node.id] ?? []
-            let ownSize = nodeSize(node)
+            let ownSize = sanitizedNodeSize(for: node.id, in: nodeSizes)
             let height = subtreeHeights[node.id] ?? ownSize.height
             let childrenHeight = children.reduce(CGFloat.zero) {
                 $0 + (subtreeHeights[$1] ?? 0)
@@ -143,6 +128,35 @@ public enum LeafspanMindMapTreeLayout {
                 height: resolvedHeight.isFinite ? resolvedHeight : safeMinSize.height
             )
         )
+    }
+
+    private static func sanitizedNodeSize(for nodeID: Int, in nodeSizes: [Int: CGSize]) -> CGSize {
+        guard let raw = nodeSizes[nodeID] else { return .zero }
+        return CGSize(
+            width: raw.width.isFinite ? max(0, raw.width) : 0,
+            height: raw.height.isFinite ? max(0, raw.height) : 0
+        )
+    }
+
+    private static func computeSubtreeHeights(
+        nodes: [LeafspanMindMapNode],
+        childrenByID: [Int: [Int]],
+        nodeSizes: [Int: CGSize],
+        siblingGap: CGFloat
+    ) -> [Int: CGFloat] {
+        var subtreeHeights: [Int: CGFloat] = [:]
+        subtreeHeights.reserveCapacity(nodes.count)
+        for node in nodes.reversed() {
+            let children = childrenByID[node.id] ?? []
+            let childrenHeight = children.reduce(CGFloat.zero) {
+                $0 + (subtreeHeights[$1] ?? 0)
+            } + siblingGap * CGFloat(max(0, children.count - 1))
+            subtreeHeights[node.id] = max(
+                sanitizedNodeSize(for: node.id, in: nodeSizes).height,
+                childrenHeight
+            )
+        }
+        return subtreeHeights
     }
 }
 

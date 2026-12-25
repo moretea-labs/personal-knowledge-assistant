@@ -120,8 +120,9 @@ public enum LeafspanMarkdownBlockClassifier {
         listIndentStack: inout [(contentIndent: Int, depth: Int)],
         into result: inout [StructuralNode]
     ) {
-        guard let marker = listMarker(in: strippedLeading), !listItemStartsWithIndentedCode(line) else { return }
-        let title = strippedLeading.dropFirst(marker.markdownPrefix.count).drop(while: { $0 == " " || $0 == "\t" })
+        guard listMarker(in: strippedLeading) != nil, !listItemStartsWithIndentedCode(line) else { return }
+        let markerWidth = strippedLeading.prefix(while: { $0 != " " && $0 != "\t" }).count
+        let title = strippedLeading.dropFirst(markerWidth).drop(while: { $0 == " " || $0 == "\t" || $0 == "\r" })
         guard !title.isEmpty else { return }
         popListIndentStack(for: indent, stack: &listIndentStack)
         let depth = listIndentStack.last.map { $0.depth + 1 } ?? headingDepth

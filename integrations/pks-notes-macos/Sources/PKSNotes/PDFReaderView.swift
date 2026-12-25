@@ -216,9 +216,9 @@ enum PDFReadingPositionStore {
                 let rhs = lastReadAt(in: previousValues[$1])
                 return lhs == rhs ? $0 > $1 : lhs > rhs
             }.prefix(maxEntries)
-            values = Dictionary(uniqueKeysWithValues: keep.compactMap { existingKey in
+            values = Dictionary(keep.compactMap { existingKey in
                 previousValues[existingKey].map { (existingKey, $0) }
-            })
+            }, uniquingKeysWith: { _, latest in latest })
         }
         defaults.set(values, forKey: defaultsKey)
     }

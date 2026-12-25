@@ -1425,6 +1425,21 @@ final class LeafspanIPadLifecycleTests: XCTestCase {
         XCTAssertNotNil(cache.cachedImage(for: otherImageURL))
     }
 
+    func testShelfThumbnailExcerptStripsFrontmatterAndSplitsLinesOnCRLF() async throws {
+        let cache = IPadShelfThumbnailCache.shared
+        cache.clearMemoryCaches()
+        defer { cache.clearMemoryCaches() }
+
+        let noteURL = tempWorkspace.appendingPathComponent("CRLFExcerptNote.md")
+        let content = "---\r\ntitle: Secret Frontmatter\r\ntags: [hidden]\r\n---\r\n# Heading Line\r\nSecond line content.\r\nThird line content."
+        try content.write(to: noteURL, atomically: true, encoding: .utf8)
+
+        let doc = LeafspanDocument(url: noteURL, kind: .markdown)
+        let excerpt = await cache.loadMarkdownExcerpt(for: doc)
+
+        XCTAssertEqual(excerpt, "Heading Line\nSecond line content.\nThird line content.")
+    }
+
     func testBrokenLinkNoteCreationAndSelectDocumentAcrossSymlinkedWorkspace() async throws {
         let symlinkRoot = FileManager.default.temporaryDirectory
             .appendingPathComponent("LeafspanLinkGraphSymlink-\(UUID().uuidString)", isDirectory: true)

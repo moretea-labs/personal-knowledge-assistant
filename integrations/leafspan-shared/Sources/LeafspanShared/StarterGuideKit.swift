@@ -62,13 +62,26 @@ public enum LeafspanStarterGuideKit {
         let isChinese = language == .simplifiedChinese
         let baseFolderName = isChinese ? "Leafspan 上手指南" : "Leafspan Starter Guide"
 
+        try fm.createDirectory(at: root, withIntermediateDirectories: true)
+
         var folderURL = root.appendingPathComponent(baseFolderName, isDirectory: true)
         var suffix = 2
-        while entryExists(atPath: folderURL.path, fileManager: fm) {
-            folderURL = root.appendingPathComponent("\(baseFolderName) \(suffix)", isDirectory: true)
-            suffix += 1
+        while true {
+            if entryExists(atPath: folderURL.path, fileManager: fm) {
+                folderURL = root.appendingPathComponent("\(baseFolderName) \(suffix)", isDirectory: true)
+                suffix += 1
+                continue
+            }
+            do {
+                try fm.createDirectory(at: folderURL, withIntermediateDirectories: false)
+                break
+            } catch let error as NSError
+                where (error.domain == NSCocoaErrorDomain && error.code == NSFileWriteFileExistsError)
+                || (error.domain == NSPOSIXErrorDomain && error.code == Int(EEXIST)) {
+                folderURL = root.appendingPathComponent("\(baseFolderName) \(suffix)", isDirectory: true)
+                suffix += 1
+            }
         }
-        try fm.createDirectory(at: folderURL, withIntermediateDirectories: true)
 
         let welcomeName = isChinese ? "01-欢迎与核心工作流.md" : "01-Welcome & Core Workflows.md"
         let pdfName = isChinese ? "02-PDF批注与引文样本.pdf" : "02-PDF Annotation & Citation Sample.pdf"
@@ -283,7 +296,9 @@ public enum LeafspanStarterGuideKit {
 
         - [x] Switch this guide into Mind Map view
         - [ ] Open `\(pdfFilename)`, add a highlight, and quote it into [[\(studyStem)]]
-        - [ ] Open `\(flowFilename)` and switch the whole-diagram visual theme
+        - [ ] Open `\(flowFilename)` and switch the whole-diagram visual theme, or tap the embedded canvas card below:
+
+        ![[\(flowFilename)#page-1|Product Thinking Flow]]
 
         > Tip: This starter folder is completely self-contained. Delete it anytime when you are done exploring.
 

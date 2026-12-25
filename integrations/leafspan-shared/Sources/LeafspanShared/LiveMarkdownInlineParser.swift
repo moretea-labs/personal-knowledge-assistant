@@ -619,7 +619,7 @@ enum LiveMarkdownInlineParser {
         guard let wikiRegex = Self.wikiLinkRegex else { return }
         for m in wikiRegex.matches(in: content, range: searchRange) {
             let full = m.range, targetRange = m.range(at: 1), aliasRange = m.range(at: 2)
-            let isPrecededByBang = full.location > 0 && ns.character(at: full.location - 1) == 33
+            let isPrecededByBang = full.location > 0 && ns.character(at: full.location - 1) == 33 && !escaped.contains(full.location - 1)
             let hasEscapedPipe = aliasRange.location != NSNotFound && escaped.contains(NSMaxRange(targetRange))
             guard !isPrecededByBang,
                   !escaped.contains(full.location),

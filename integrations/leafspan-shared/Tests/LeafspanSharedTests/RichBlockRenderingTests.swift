@@ -174,5 +174,23 @@ final class RichBlockRenderingTests: XCTestCase {
         )
         let badViewBoxOut = try XCTUnwrap(String(data: badViewBox, encoding: .utf8))
         XCTAssertTrue(badViewBoxOut.contains(##"<rect x="0" y="0" width="100%" height="100%" fill="#FFF" stroke="none"/>"##))
+
+        let prefixedViewBox = try XCTUnwrap(
+            LeafspanDiagramExport.selfContainedSVGData(
+                svg: #"<svg data-viewBox="5 10 100 50"></svg>"#,
+                background: "#FFF"
+            )
+        )
+        let prefixedViewBoxOut = try XCTUnwrap(String(data: prefixedViewBox, encoding: .utf8))
+        XCTAssertTrue(prefixedViewBoxOut.contains(##"<rect x="0" y="0" width="100%" height="100%" fill="#FFF" stroke="none"/>"##))
+
+        let negativeViewBox = try XCTUnwrap(
+            LeafspanDiagramExport.selfContainedSVGData(
+                svg: #"<svg viewBox="0 0 -10 20"></svg>"#,
+                background: "#FFF"
+            )
+        )
+        let negativeViewBoxOut = try XCTUnwrap(String(data: negativeViewBox, encoding: .utf8))
+        XCTAssertTrue(negativeViewBoxOut.contains(##"<rect x="0" y="0" width="100%" height="100%" fill="#FFF" stroke="none"/>"##))
     }
 }

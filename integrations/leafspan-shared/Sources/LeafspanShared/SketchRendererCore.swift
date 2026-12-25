@@ -214,10 +214,22 @@ public struct LeafspanSketchHachureShape: Shape {
     }
 }
 
+private func isValidShapeRect(_ rect: CGRect) -> Bool {
+    rect.origin.x.isFinite
+        && rect.origin.y.isFinite
+        && rect.size.width.isFinite
+        && rect.size.height.isFinite
+        && rect.maxX.isFinite
+        && rect.maxY.isFinite
+        && rect.size.width > 0
+        && rect.size.height > 0
+}
+
 public struct LeafspanDiamondShape: Shape {
     public init() {}
 
     public func path(in rect: CGRect) -> Path {
+        guard isValidShapeRect(rect) else { return Path() }
         var path = Path()
         path.move(to: CGPoint(x: rect.midX, y: rect.minY))
         path.addLine(to: CGPoint(x: rect.maxX, y: rect.midY))
@@ -232,6 +244,7 @@ public struct LeafspanParallelogramShape: Shape {
     public init() {}
 
     public func path(in rect: CGRect) -> Path {
+        guard isValidShapeRect(rect) else { return Path() }
         let slant = min(22, rect.width * 0.16)
         var path = Path()
         path.move(to: CGPoint(x: rect.minX + slant, y: rect.minY))
@@ -247,6 +260,7 @@ public struct LeafspanHexagonShape: Shape {
     public init() {}
 
     public func path(in rect: CGRect) -> Path {
+        guard isValidShapeRect(rect) else { return Path() }
         let notch = min(20, rect.width * 0.15)
         var path = Path()
         path.move(to: CGPoint(x: rect.minX + notch, y: rect.minY))
@@ -264,6 +278,7 @@ public struct LeafspanDatabaseShape: Shape {
     public init() {}
 
     public func path(in rect: CGRect) -> Path {
+        guard isValidShapeRect(rect) else { return Path() }
         let ry = min(11, rect.height * 0.16)
         var path = Path()
         path.move(to: CGPoint(x: rect.minX, y: rect.minY + ry))
@@ -287,6 +302,7 @@ public struct LeafspanDocumentShape: Shape {
     public init() {}
 
     public func path(in rect: CGRect) -> Path {
+        guard isValidShapeRect(rect) else { return Path() }
         let wave = min(10, rect.height * 0.16)
         let r = min(8, rect.width * 0.08)
         var path = Path()
@@ -379,9 +395,15 @@ public enum LeafspanSketchCGContextRenderer {
             width: max(18, CGFloat(to.width) * transform.scale),
             height: max(12, CGFloat(to.height) * transform.scale)
         )
+        guard c1.x.isFinite, c1.y.isFinite,
+              c2.x.isFinite, c2.y.isFinite,
+              s1.width.isFinite, s1.height.isFinite,
+              s2.width.isFinite, s2.height.isFinite else { return }
 
         let start = LeafspanDiagramLayoutEngine.edgeAnchor(center: c1, size: s1, shape: from.shape, toward: c2)
         let end = LeafspanDiagramLayoutEngine.edgeAnchor(center: c2, size: s2, shape: to.shape, toward: c1)
+        guard start.x.isFinite, start.y.isFinite,
+              end.x.isFinite, end.y.isFinite else { return }
         let sketch = LeafspanSketchGeometry.connectorSketch(
             from: start,
             to: end,
@@ -431,15 +453,19 @@ public enum LeafspanSketchCGContextRenderer {
         in context: CGContext,
         palette: DiagramRenderPalette
     ) {
-        let mid = CGPoint(x: (start.x + end.x) / 2, y: (start.y + end.y) / 2)
+        let mid = CGPoint(x: start.x + (end.x - start.x) / 2, y: start.y + (end.y - start.y) / 2)
+        guard mid.x.isFinite, mid.y.isFinite else { return }
         let labelFont = LeafspanSketchFont.ctFont(for: fontFamily, size: 12.5, bold: false)
         let textSize = LeafspanSketchFont.measureText(rawLabel, font: labelFont, maxWidth: 200)
+        guard textSize.width.isFinite, textSize.height.isFinite else { return }
         let pillRect = CGRect(
             x: mid.x - textSize.width / 2 - 7,
             y: mid.y - textSize.height / 2 - 3,
             width: textSize.width + 14,
             height: textSize.height + 6
         )
+        guard pillRect.origin.x.isFinite, pillRect.origin.y.isFinite,
+              pillRect.maxX.isFinite, pillRect.maxY.isFinite else { return }
         let pillPath = CGPath(roundedRect: pillRect, cornerWidth: 8, cornerHeight: 8, transform: nil)
         context.saveGState()
         context.setFillColor(palette.whiteColor.copy(alpha: 0.95) ?? palette.whiteColor)
@@ -472,6 +498,11 @@ public enum LeafspanSketchCGContextRenderer {
         let w = max(transform.compactThumbnail ? 22 : 60, CGFloat(node.width) * transform.scale)
         let h = max(transform.compactThumbnail ? 14 : 36, CGFloat(node.height) * transform.scale)
         let rect = CGRect(x: center.x - w / 2, y: center.y - h / 2, width: w, height: h)
+        guard center.x.isFinite, center.y.isFinite,
+              w.isFinite, h.isFinite,
+              rect.origin.x.isFinite, rect.origin.y.isFinite,
+              rect.maxX.isFinite, rect.maxY.isFinite,
+              rect.width > 0, rect.height > 0 else { return }
         let customFill = cgColor(fromHex: node.fillColorHex)
         let customStroke = cgColor(fromHex: node.strokeColorHex)
         let strokeColor = customStroke ?? (node.shape == .sticky ? palette.stickyDefaultStroke : palette.defaultInk)

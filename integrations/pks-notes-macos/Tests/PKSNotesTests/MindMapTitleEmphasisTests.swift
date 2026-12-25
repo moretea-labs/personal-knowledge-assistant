@@ -48,4 +48,55 @@ final class MindMapTitleEmphasisTests: XCTestCase {
             to: MindMapTitleEmphasis.toggle(changedTitle, marker: "**")
         ), markdown)
     }
+
+    func testToggleIgnoresUnsupportedMarkersEmptyTitlesAndMarkerOnlyInputs() {
+        XCTAssertEqual(MindMapTitleEmphasis.toggle("", marker: "**"), "")
+        XCTAssertEqual(MindMapTitleEmphasis.toggle("", marker: "*"), "")
+
+        for marker in ["", "_", "***", "~~", " "] {
+            XCTAssertEqual(MindMapTitleEmphasis.toggle("Topic", marker: marker), "Topic")
+            XCTAssertEqual(MindMapTitleEmphasis.toggle("[ ] Task", marker: marker), "[ ] Task")
+        }
+
+        XCTAssertEqual(MindMapTitleEmphasis.toggle("[ ]", marker: "**"), "[ ]")
+        XCTAssertEqual(MindMapTitleEmphasis.toggle("[x]", marker: "*"), "[x]")
+        XCTAssertEqual(MindMapTitleEmphasis.toggle("*", marker: "*"), "***")
+        XCTAssertEqual(MindMapTitleEmphasis.toggle("**", marker: "**"), "******")
+        XCTAssertEqual(MindMapTitleEmphasis.toggle("***", marker: "*"), "*****")
+    }
+
+    func testTogglePreservesMultipleInlineEmphasisSpans() {
+        XCTAssertEqual(MindMapTitleEmphasis.toggle("**Alpha** **Beta**", marker: "**"),
+                       "****Alpha** **Beta****")
+        XCTAssertEqual(MindMapTitleEmphasis.toggle("**Alpha** **Beta**", marker: "*"),
+                       "***Alpha** **Beta***")
+        XCTAssertEqual(MindMapTitleEmphasis.toggle("*Alpha* *Beta*", marker: "*"),
+                       "**Alpha* *Beta**")
+    }
+
+    func testToggleMultiLevelNestedTaskMarkersPreservesOuterCheckbox() {
+        XCTAssertEqual(MindMapTitleEmphasis.toggle("[ ] [ ] [x] Deep task", marker: "**"),
+                       "[ ] **[ ] [x] Deep task**")
+        XCTAssertEqual(MindMapTitleEmphasis.toggle("[ ] **[ ] [x] Deep task**", marker: "**"),
+                       "[ ] [ ] [x] Deep task")
+        XCTAssertEqual(MindMapTitleEmphasis.toggle("[x] [ ] [ ] Subtask", marker: "*"),
+                       "[x] *[ ] [ ] Subtask*")
+        XCTAssertEqual(
+            String(MindMapOverviewFormatting.displayTitle(for: "[x] **Bold** and *italic*").characters),
+            "Bold and italic"
+        )
+    }
+
+    func testDisplayHandlesEscapedMarkersInlineCodeStrikethroughAndEntities() {
+        XCTAssertEqual(String(MindMapTitleEmphasis.display("\\*literal\\*").characters),
+                       "*literal*")
+        XCTAssertEqual(String(MindMapTitleEmphasis.display("`*code*`").characters),
+                       "*code*")
+        XCTAssertEqual(String(MindMapTitleEmphasis.display("~~done~~").characters),
+                       "done")
+        XCTAssertEqual(String(MindMapTitleEmphasis.display("A &amp; B").characters),
+                       "A & B")
+        XCTAssertEqual(String(MindMapTitleEmphasis.display("Plain (title) 123").characters),
+                       "Plain (title) 123")
+    }
 }

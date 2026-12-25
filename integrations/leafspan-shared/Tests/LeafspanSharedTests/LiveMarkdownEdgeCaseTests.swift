@@ -359,4 +359,19 @@ struct LiveMarkdownEdgeCaseTests {
                 == [false, false, true, false, true, false]
         )
     }
+
+    @Test("Treats empty leading-zero ordered list markers and CRLF variants as non-container items")
+    func emptyLeadingZeroOrderedListDoesNotOpenContinuationContext() {
+        let emptyLeadingZero = "001. \n    indentedCode()\n002. \r\n    moreCode()\n"
+        #expect(
+            LeafspanMarkdownBlockClassifier.blockCodeLineFlags(in: emptyLeadingZero)
+                == [false, true, false, true, false]
+        )
+
+        let validLeadingZero = "001. item\n     notCodeUnderMarker\n         codeUnderMarker\n"
+        #expect(
+            LeafspanMarkdownBlockClassifier.blockCodeLineFlags(in: validLeadingZero)
+                == [false, false, true, false]
+        )
+    }
 }

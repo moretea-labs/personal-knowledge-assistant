@@ -265,4 +265,109 @@ final class InkPackageStoreBoundaryTests: XCTestCase {
             XCTAssertFalse((failure.errorDescription ?? "").isEmpty, "Missing errorDescription for \(failure)")
         }
     }
+
+    func testSavePayloadAndPreviewRejectEvictedCloudPlaceholder() async throws {
+        let tempRoot = try makeTempRoot()
+        defer { try? FileManager.default.removeItem(at: tempRoot) }
+
+        let packageURL = tempRoot.appendingPathComponent("Evicted.leafnote", isDirectory: true)
+        let layersDir = packageURL.appendingPathComponent("layers", isDirectory: true)
+        let previewsDir = packageURL.appendingPathComponent("previews", isDirectory: true)
+        try FileManager.default.createDirectory(at: layersDir, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: previewsDir, withIntermediateDirectories: true)
+
+        let page = makePage("page-evicted")
+        let layer = makeLayer("layer-evicted", pageID: "page-evicted")
+        let layerBase = Data(layer.id.rawValue.utf8)
+            .base64EncodedString()
+            .replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: "+", with: "-")
+            .replacingOccurrences(of: "=", with: "")
+        let pageBase = Data(page.id.rawValue.utf8)
+            .base64EncodedString()
+            .replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: "+", with: "-")
+            .replacingOccurrences(of: "=", with: "")
+
+        let layerPlaceholder = layersDir.appendingPathComponent(".\(layerBase).ink.icloud")
+        let previewPlaceholder = previewsDir.appendingPathComponent(".\(pageBase).png.icloud")
+        try Data().write(to: layerPlaceholder)
+        try Data().write(to: previewPlaceholder)
+
+        let store = LeafspanInkPackageStore(rootURL: packageURL)
+        await assertFailure(.cloudPlaceholderEvicted) {
+            try await store.savePayload(Data([0x01]), for: layer)
+        }
+        await assertFailure(.cloudPlaceholderEvicted) {
+            try await store.savePreview(Data([0x02]), pageID: page.id, format: .png)
+        }
+
+        // Neither payload nor preview file should have been created over the evicted placeholder.
+        XCTAssertFalse(FileManager.default.fileExists(atPath: layersDir.appendingPathComponent("\(layerBase).ink").path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: previewsDir.appendingPathComponent("\(pageBase).png").path))
+    }
+
+    func testSymlinkPackageRootManifestAndPayloadRejected() async throws {
+        let tempRoot = try makeTempRoot()
+        defer { try? FileManager.default.removeItem(at: tempRoot) }
+
+        let realDir = tempRoot.appendingPathComponent("real.leafnote", isDirectory: true)
+        try FileManager.default.createDirectory(at: realDir, withIntermediateDirectories: true)
+        let symlinkRoot = tempRoot.appendingPathComponent("link.leafnote", isDirectory: true)
+        try FileManager.default.createSymbolicLink(at: symlinkRoot, withDestinationURL: realDir)
+
+        let page = makePage("page-1")
+        let layer = makeLayer("layer-1", pageID: "page-1")
+        let doc = LeafspanInkDocumentDescriptor(pages: [page], layers: [layer])
+
+        let symlinkStore = LeafspanInkPackageStore(rootURL: symlinkRoot)
+        do {
+            try await symlinkStore.saveDocument(doc)
+            XCTFail("Expected symlinked package root to be rejected")
+        } catch let error as LeafspanPathSecurityError {
+            if case .symlinkDetected = error {
+                // expected
+            } else {
+                XCTFail("Expected symlinkDetected, got \(error)")
+            }
+        }
+
+        // Symlinked manifest.json and dangling payload symlink inside a valid package root must be rejected.
+        let packageURL = tempRoot.appendingPathComponent("Valid.leafnote", isDirectory: true)
+        let layersDir = packageURL.appendingPathComponent("layers", isDirectory: true)
+        try FileManager.default.createDirectory(at: layersDir, withIntermediateDirectories: true)
+        let externalFile = tempRoot.appendingPathComponent("external.json")
+        try Data("{}".utf8).write(to: externalFile)
+        try FileManager.default.createSymbolicLink(
+            at: packageURL.appendingPathComponent("manifest.json"),
+            withDestinationURL: externalFile
+        )
+
+        let layerBase = Data(layer.id.rawValue.utf8)
+            .base64EncodedString()
+            .replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: "+", with: "-")
+            .replacingOccurrences(of: "=", with: "")
+        let danglingTarget = tempRoot.appendingPathComponent("does-not-exist.ink")
+        try FileManager.default.createSymbolicLink(
+            at: layersDir.appendingPathComponent("\(layerBase).ink"),
+            withDestinationURL: danglingTarget
+        )
+
+        let store = LeafspanInkPackageStore(rootURL: packageURL)
+        do {
+            _ = try await store.loadDocument()
+            XCTFail("Expected symlinked manifest.json to be rejected")
+        } catch is LeafspanPathSecurityError {}
+
+        do {
+            try await store.savePayload(Data([0xAA]), for: layer)
+            XCTFail("Expected dangling payload symlink to be rejected")
+        } catch is LeafspanPathSecurityError {}
+
+        do {
+            try await store.deletePayload(for: layer)
+            XCTFail("Expected deletePayload on dangling symlink to be rejected")
+        } catch is LeafspanPathSecurityError {}
+    }
 }

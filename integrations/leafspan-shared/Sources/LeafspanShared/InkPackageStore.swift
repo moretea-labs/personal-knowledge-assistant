@@ -238,19 +238,31 @@ public actor LeafspanInkPackageStore: LeafspanInkLayerStore {
     }
 
     private func saveContainedData(_ data: Data, to candidateURL: URL) throws {
-        try ensurePackageDirectories()
         let url = try validatedContainedURL(candidateURL)
+        if !fileManager.fileExists(atPath: url.path),
+           LeafspanCloudFileInspector.hasEvictedPlaceholder(at: url, fileManager: fileManager) {
+            throw Failure.cloudPlaceholderEvicted
+        }
+        try ensurePackageDirectories()
         try LeafspanCoordinatedFileIO.coordinatedWrite(data, to: url, fileManager: fileManager)
     }
 
     private func coordinatedDelete(at url: URL) throws {
+        let packageRoot = try validatedPackageRoot()
+        let fm = fileManager
         var coordinationError: NSError?
         var deleteError: Error?
         let coordinator = NSFileCoordinator(filePresenter: nil)
         coordinator.coordinate(writingItemAt: url, options: .forDeleting, error: &coordinationError) { coordinatedURL in
             do {
-                if fileManager.fileExists(atPath: coordinatedURL.path) {
-                    try fileManager.removeItem(at: coordinatedURL)
+                _ = try LeafspanPathSecurity.validateContainedURL(
+                    coordinatedURL,
+                    in: packageRoot,
+                    allowSymlinks: false,
+                    fileManager: fm
+                ).get()
+                if fm.fileExists(atPath: coordinatedURL.path) {
+                    try fm.removeItem(at: coordinatedURL)
                 }
             } catch {
                 deleteError = error

@@ -98,5 +98,95 @@ final class StarterGuideKitBoundaryTests: XCTestCase {
         XCTAssertEqual(doc.layers.count, 1)
         XCTAssertEqual(doc.nodes.count, 5)
         XCTAssertEqual(doc.connectors.count, 4)
+
+        let welcomeText = try String(contentsOf: result.welcomeNoteURL, encoding: .utf8)
+        XCTAssertTrue(welcomeText.contains("[pdf-1]: 02-PDF%20Annotation%20&%20Citation%20Sample.pdf#page=1"))
+        XCTAssertTrue(welcomeText.contains("![[04-Product Thinking Flow.leafnote#page-1|Product Thinking Flow]]"))
+        XCTAssertTrue(welcomeText.contains("[[03-PDF Study Notes Sample]]"))
+        XCTAssertTrue(welcomeText.contains("[[05-Shortcuts & Advanced Workflows]]"))
+        XCTAssertTrue(welcomeText.contains("[^1]:"))
+
+        let studyText = try String(contentsOf: result.studyNoteURL, encoding: .utf8)
+        XCTAssertTrue(studyText.contains("[pdf-1]: 02-PDF%20Annotation%20&%20Citation%20Sample.pdf#page=1"))
+        XCTAssertTrue(studyText.contains("[pdf-2]: 02-PDF%20Annotation%20&%20Citation%20Sample.pdf#page=2"))
+    }
+
+    func testCreateStarterGuideChineseIntegrityAndPDFPages() async throws {
+        let root = try makeTempRoot("content-integrity-zh")
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let result = try await LeafspanStarterGuideKit.createStarterGuide(in: root, language: .simplifiedChinese)
+        XCTAssertEqual(result.folderURL.lastPathComponent, "Leafspan 上手指南")
+
+        let pdfData = try Data(contentsOf: result.samplePDFURL)
+        let provider = try XCTUnwrap(CGDataProvider(data: pdfData as CFData))
+        let pdfDoc = try XCTUnwrap(CGPDFDocument(provider))
+        XCTAssertEqual(pdfDoc.numberOfPages, 2)
+
+        let encodedPDF = try XCTUnwrap(
+            "02-PDF批注与引文样本.pdf".addingPercentEncoding(withAllowedCharacters: CharacterSet.urlPathAllowed.subtracting(CharacterSet(charactersIn: "#?%")))
+        )
+        let welcomeText = try String(contentsOf: result.welcomeNoteURL, encoding: .utf8)
+        XCTAssertTrue(welcomeText.contains("[pdf-1]: \(encodedPDF)#page=1"))
+        XCTAssertTrue(welcomeText.contains("![[04-产品思考流程.leafnote#page-1|产品思考流程]]"))
+        XCTAssertTrue(welcomeText.contains("[[03-PDF阅读学习笔记]]"))
+        XCTAssertTrue(welcomeText.contains("[[05-快捷键与进阶能力]]"))
+        XCTAssertTrue(welcomeText.contains("[^1]:"))
+
+        let studyText = try String(contentsOf: result.studyNoteURL, encoding: .utf8)
+        XCTAssertTrue(studyText.contains("[pdf-1]: \(encodedPDF)#page=1"))
+        XCTAssertTrue(studyText.contains("[pdf-2]: \(encodedPDF)#page=2"))
+
+        let shortcutsText = try String(contentsOf: result.shortcutsNoteURL, encoding: .utf8)
+        XCTAssertTrue(shortcutsText.contains("[[01-欢迎与核心工作流]]"))
+        XCTAssertTrue(shortcutsText.contains("[[03-PDF阅读学习笔记]]"))
+
+        let flow = try await LeafspanInkPackageStore(rootURL: result.flowchartURL).loadDocument()
+        let doc = try XCTUnwrap(flow)
+        XCTAssertEqual(doc.pages.count, 1)
+        XCTAssertEqual(doc.layers.count, 1)
+        XCTAssertEqual(doc.nodes.count, 5)
+        XCTAssertEqual(doc.connectors.count, 4)
+    }
+
+    func testCreateStarterGuideConcurrentCallsAllocateDistinctFolders() async throws {
+        let root = try makeTempRoot("concurrent")
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let results = try await withThrowingTaskGroup(of: LeafspanStarterGuideKit.Result.self) { group in
+            for _ in 0..<4 {
+                group.addTask {
+                    try await LeafspanStarterGuideKit.createStarterGuide(in: root, language: .english)
+                }
+            }
+            var collected: [LeafspanStarterGuideKit.Result] = []
+            for try await item in group {
+                collected.append(item)
+            }
+            return collected
+        }
+
+        let uniqueFolders = Set(results.map(\.folderURL.lastPathComponent))
+        XCTAssertEqual(uniqueFolders.count, 4)
+        for item in results {
+            XCTAssertTrue(FileManager.default.fileExists(atPath: item.welcomeNoteURL.path))
+            XCTAssertTrue(FileManager.default.fileExists(atPath: item.samplePDFURL.path))
+            XCTAssertTrue(FileManager.default.fileExists(atPath: item.studyNoteURL.path))
+            XCTAssertTrue(FileManager.default.fileExists(atPath: item.flowchartURL.path))
+            XCTAssertTrue(FileManager.default.fileExists(atPath: item.shortcutsNoteURL.path))
+        }
+    }
+
+    func testCreateStarterGuideCreatesMissingRootDirectory() async throws {
+        let parent = try makeTempRoot("missing-root-parent")
+        defer { try? FileManager.default.removeItem(at: parent) }
+
+        let nestedRoot = parent.appendingPathComponent("deep/nested/workspace", isDirectory: true)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: nestedRoot.path))
+
+        let result = try await LeafspanStarterGuideKit.createStarterGuide(in: nestedRoot, language: .english)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: result.folderURL.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: result.welcomeNoteURL.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: result.samplePDFURL.path))
     }
 }

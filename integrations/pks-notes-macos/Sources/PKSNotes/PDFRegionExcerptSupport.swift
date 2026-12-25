@@ -57,11 +57,17 @@ enum MacPDFRegionExcerptRenderer {
         let pageRect = pdfView.convert(viewRect, to: page)
         let cropBounds = pageRect.intersection(page.bounds(for: .cropBox))
         let displayRect = cropBounds.applying(page.transform(for: .cropBox)).standardized
-        guard displayRect.width >= 8, displayRect.height >= 8 else { return nil }
+        guard displayRect.width.isFinite,
+              displayRect.height.isFinite,
+              displayRect.width >= 8,
+              displayRect.height >= 8 else { return nil }
 
         let scale: CGFloat = 2.0
-        let pixelW = max(1, Int((displayRect.width * scale).rounded()))
-        let pixelH = max(1, Int((displayRect.height * scale).rounded()))
+        let rawW = (displayRect.width * scale).rounded()
+        let rawH = (displayRect.height * scale).rounded()
+        guard rawW.isFinite, rawH.isFinite else { return nil }
+        let pixelW = max(1, Int(min(8192, rawW)))
+        let pixelH = max(1, Int(min(8192, rawH)))
         guard let rep = NSBitmapImageRep(
             bitmapDataPlanes: nil,
             pixelsWide: pixelW,

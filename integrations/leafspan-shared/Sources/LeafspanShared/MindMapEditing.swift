@@ -80,6 +80,15 @@ public enum LeafspanMindMapEditing {
     /// Adds a sibling using a previously validated Markdown projection when supplied.
     /// The cached nodes and offsets must have been produced from this exact source.
     /// The edited result is parsed once to confirm the new node's parent.
+    private static func validatedSingleLineTitle(_ rawTitle: String) -> String? {
+        guard !rawTitle.contains("\n"),
+              !rawTitle.contains("\r") else {
+            return nil
+        }
+        let trimmed = rawTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
+    }
+
     public static func addSiblingWithOutcome(
         in source: String,
         nodeID: Int,
@@ -87,6 +96,7 @@ public enum LeafspanMindMapEditing {
         cachedNodes: [LeafspanMindMapNode]? = nil,
         cachedLineStartOffsets: [Int]? = nil
     ) -> (source: String, nodeID: Int)? {
+        guard let normalizedTitle = validatedSingleLineTitle(title) else { return nil }
         let parsed = cachedNodes ?? LeafspanMindMapProjection.nodes(in: source)
         let offsets = cachedLineStartOffsets ?? LeafspanMindMapProjection.lineStartOffsets(in: source)
         guard let position = parsed.firstIndex(where: { $0.id == nodeID }),
@@ -104,7 +114,7 @@ public enum LeafspanMindMapEditing {
         let insertion: Int
         if let marker = LeafspanMindMapLineSupport.listMarker(in: line) {
             let indent = LeafspanMindMapLineSupport.leadingIndentColumns(in: line)
-            insertedLine = String(repeating: " ", count: max(0, indent)) + marker.newItemPrefix + title
+            insertedLine = String(repeating: " ", count: max(0, indent)) + marker.newItemPrefix + normalizedTitle
             // Stay inside the list: a paragraph or code block that follows the item
             // after a blank line closes the list, so a sibling written after it would
             // attach to the section instead of the item's parent.
@@ -117,7 +127,7 @@ public enum LeafspanMindMapEditing {
         } else {
             guard let level = LeafspanMindMapLineSupport.headingLevel(in: line) else { return nil }
             let leading = String(LeafspanMindMapLineSupport.strippingLeadingBOM(line).content.prefix(while: \.isWhitespace))
-            insertedLine = leading + String(repeating: "#", count: level) + " " + title
+            insertedLine = leading + String(repeating: "#", count: level) + " " + normalizedTitle
             insertion = subtreeEnd
         }
         guard let updated = LeafspanMindMapLineSupport.insertingLine(
@@ -156,6 +166,7 @@ public enum LeafspanMindMapEditing {
         cachedNodes: [LeafspanMindMapNode]? = nil,
         cachedLineStartOffsets: [Int]? = nil
     ) -> (source: String, nodeID: Int)? {
+        guard let normalizedTitle = validatedSingleLineTitle(title) else { return nil }
         let parsed = cachedNodes ?? LeafspanMindMapProjection.nodes(in: source)
         let offsets = cachedLineStartOffsets ?? LeafspanMindMapProjection.lineStartOffsets(in: source)
         guard let position = parsed.firstIndex(where: { $0.id == parentID }),
@@ -222,7 +233,7 @@ public enum LeafspanMindMapEditing {
             childLeading = String(repeating: " ", count: max(0, childIndent))
         }
         let childPrefix = parentMarker?.newItemPrefix ?? "- "
-        let insertedLine = childLeading + childPrefix + title
+        let insertedLine = childLeading + childPrefix + normalizedTitle
         guard let updated = LeafspanMindMapLineSupport.insertingLine(
             insertedLine,
             at: insertion,
@@ -248,10 +259,7 @@ public enum LeafspanMindMapEditing {
         cachedNodes: [LeafspanMindMapNode]? = nil,
         cachedLineStartOffsets: [Int]? = nil
     ) -> String? {
-        let title = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !title.isEmpty,
-              !title.contains("\n"),
-              !title.contains("\r") else {
+        guard let title = validatedSingleLineTitle(name) else {
             return nil
         }
         let parsed = cachedNodes ?? LeafspanMindMapProjection.nodes(in: source)

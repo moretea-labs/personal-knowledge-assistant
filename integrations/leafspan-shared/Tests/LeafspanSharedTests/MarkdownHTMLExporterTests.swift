@@ -345,4 +345,55 @@ final class MarkdownHTMLExporterTests: XCTestCase {
         XCTAssertTrue(darkHTML.contains("--ink: #E6E8EC;"))
         XCTAssertTrue(darkHTML.contains("--accent: #1A2B3C;"))
     }
+
+    func testTrimsWhitespaceInResolvedImageURLsAndAcceptsValidHexLengths() {
+        let theme = LeafspanCommunityTheme(
+            id: "hex-lengths-test",
+            name: "Hex Lengths Test",
+            colors: .init(
+                canvas: .init(light: "  #0F8  ", dark: "#11223344"),
+                ink: .init(light: "#1234", dark: "#E6E8EC"),
+                codeBackground: .init(light: "#F6F8FA", dark: "#1B1F27"),
+                link: .init(light: "#2E7DE9", dark: "#7AA2F7")
+            ),
+            typography: .init(),
+            blocks: .init()
+        )
+        let md = """
+        ![Remote](<  https://example.com/trimmed.png  >)
+        ![InlineData](<  data:image/png;base64,iVBORw0KGgo=  >)
+        ![RefRemote][padded-ref]
+
+        [padded-ref]: <  HTTPS://example.com/ref.png  >
+        """
+        let noteURL = URL(fileURLWithPath: "/tmp/LeafspanVault/Notes/Study.md")
+        let lightHTML = LeafspanMarkdownHTMLExporter.renderHTML(
+            markdown: md,
+            options: LeafspanMarkdownExportOptions(
+                title: "Trimmed URLs Light",
+                theme: theme,
+                isDark: false,
+                documentBaseURL: noteURL,
+                inlineRichAssets: false
+            )
+        )
+        XCTAssertTrue(lightHTML.contains("--bg: #0F8;"))
+        XCTAssertTrue(lightHTML.contains("--ink: #1234;"))
+        XCTAssertTrue(lightHTML.contains("<img src=\"https://example.com/trimmed.png\" alt=\"Remote\">"))
+        XCTAssertTrue(lightHTML.contains("<img src=\"data:image/png;base64,iVBORw0KGgo=\" alt=\"InlineData\">"))
+        XCTAssertTrue(lightHTML.contains("<img src=\"HTTPS://example.com/ref.png\" alt=\"RefRemote\">"))
+        XCTAssertFalse(lightHTML.contains("file:///tmp/LeafspanVault/Notes/%20%20"))
+
+        let darkHTML = LeafspanMarkdownHTMLExporter.renderHTML(
+            markdown: md,
+            options: LeafspanMarkdownExportOptions(
+                title: "Trimmed URLs Dark",
+                theme: theme,
+                isDark: true,
+                documentBaseURL: noteURL,
+                inlineRichAssets: false
+            )
+        )
+        XCTAssertTrue(darkHTML.contains("--bg: #11223344;"))
+    }
 }

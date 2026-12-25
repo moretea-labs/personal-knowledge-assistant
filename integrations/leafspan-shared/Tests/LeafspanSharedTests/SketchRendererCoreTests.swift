@@ -485,8 +485,10 @@ final class SketchRendererCoreTests: XCTestCase {
     func testCGContextRendererSkipsNonFiniteOrNonPositiveTransformsAndNodes() throws {
         let pageID = LeafspanInkPageID(rawValue: "page-nonfinite")
         let validNode = LeafspanCanvasNode(id: "ok", pageID: pageID, shape: .rectangle, title: "OK", x: 110, y: 70, width: 100, height: 50)
-        let badNode = LeafspanCanvasNode(id: "bad", pageID: pageID, shape: .rectangle, title: "Bad", x: .nan, y: 70, width: 100, height: 50)
-        let infSizeNode = LeafspanCanvasNode(id: "inf", pageID: pageID, shape: .ellipse, title: "Inf", x: 110, y: 70, width: .infinity, height: 50)
+        var badNode = LeafspanCanvasNode(id: "bad", pageID: pageID, shape: .rectangle, title: "Bad", x: 110, y: 70, width: 100, height: 50)
+        badNode.x = .nan
+        var infSizeNode = LeafspanCanvasNode(id: "inf", pageID: pageID, shape: .ellipse, title: "Inf", x: 110, y: 70, width: 100, height: 50)
+        infSizeNode.width = .infinity
         let connToBad = LeafspanCanvasConnector(id: "c-bad", pageID: pageID, fromNodeID: "ok", toNodeID: "bad", style: .straight)
 
         let invalidTransforms: [(CGFloat, CGPoint)] = [

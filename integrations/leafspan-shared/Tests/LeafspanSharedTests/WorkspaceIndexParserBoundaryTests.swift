@@ -445,4 +445,23 @@ final class WorkspaceIndexParserBoundaryTests: XCTestCase {
         XCTAssertEqual(parsed.searchableText, "[[First]]\n😀")
         XCTAssertEqual(parsed.searchableText.utf8.count, 14)
     }
+
+    func testParseLeafnoteOCRTextSplitsCRLFAndCRLinesForVirtualLineNumbers() {
+        let pageID = LeafspanInkPageID(rawValue: "page-1")
+        let layerID = LeafspanInkLayerID(rawValue: "layer-1")
+        let pageSize = LeafspanInkCanvasSize(width: 840, height: 1188)
+        var desc = LeafspanInkDocumentDescriptor(
+            pages: [LeafspanInkPageDescriptor(id: pageID, coordinateSpace: .init(canvasSize: pageSize))],
+            layers: [LeafspanInkLayerDescriptor(id: layerID, pageID: pageID)]
+        )
+        desc.recognizedTextByPage = [
+            "p1": "First line\r\nSecond [[TargetA]]\rThird [[TargetB]]"
+        ]
+        let parsed = LeafspanWorkspaceIndexParser.parseLeafnote(
+            descriptor: desc,
+            fallbackTitle: "CRLF OCR"
+        )
+        XCTAssertEqual(parsed.outgoingLinks.map(\.targetPathComponent), ["TargetA", "TargetB"])
+        XCTAssertEqual(parsed.outgoingLinks.map(\.lineNumber), [2, 3])
+    }
 }

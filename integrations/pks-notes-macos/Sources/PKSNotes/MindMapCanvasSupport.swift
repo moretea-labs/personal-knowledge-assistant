@@ -317,8 +317,12 @@ enum MindMapTitleEmphasis {
         // wraps only its label, or the checkbox ceases to be valid Markdown.
         if let task = MindMapTaskNode.parse(title) {
             guard !task.title.isEmpty else { return title }
-            return String(title.prefix(3)) + " " + toggle(task.title, marker: marker)
+            return String(title.prefix(3)) + " " + togglePlainTitle(task.title, marker: marker)
         }
+        return togglePlainTitle(title, marker: marker)
+    }
+
+    private static func togglePlainTitle(_ title: String, marker: String) -> String {
         // Applying italic to an already bold title adds italic; a single
         // asterisk must not strip half of the existing double-asterisk pair.
         if marker == "*", title.hasPrefix("**"), title.hasSuffix("**"),
@@ -375,7 +379,11 @@ enum MindMapExportBudget {
         let area = size.width * size.height
         guard area.isFinite, area > 0 else { return nil }
         let budgetScale = sqrt(maxRasterPixels / area)
-        let scale = min(pngScale, budgetScale)
+        var scale = min(pngScale, budgetScale)
+        guard scale.isFinite else { return nil }
+        while scale >= minimumPNGScale, !allowsPNG(size: size, scale: scale) {
+            scale = scale.nextDown
+        }
         guard scale.isFinite, scale >= minimumPNGScale else { return nil }
         return scale
     }

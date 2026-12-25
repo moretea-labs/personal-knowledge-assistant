@@ -92,4 +92,26 @@ final class MindMapEditingBoundaryTests: XCTestCase {
         let source = "# Root\n- A\n- B\n"
         XCTAssertNil(LeafspanMindMapEditing.moveNodeSubtreeWithOutcome(in: source, nodeID: 1, asChildOf: 1))
     }
+
+    func testAddSiblingAndAddChildRejectEmptyAndMultilineTitlesAndTrimWhitespace() {
+        let source = "# Root\n## Section\n- Item\n"
+        let invalidTitles = ["", "   \t  ", "Line 1\nLine 2", "Line 1\rLine 2", "Trailing\n", "\rLeading"]
+
+        for badTitle in invalidTitles {
+            XCTAssertNil(LeafspanMindMapEditing.addSiblingWithOutcome(in: source, nodeID: 1, title: badTitle))
+            XCTAssertNil(LeafspanMindMapEditing.addSiblingWithOutcome(in: source, nodeID: 2, title: badTitle))
+            XCTAssertNil(LeafspanMindMapEditing.addChildWithOutcome(in: source, parentID: 1, title: badTitle))
+            XCTAssertNil(LeafspanMindMapEditing.addChildWithOutcome(in: source, parentID: 2, title: badTitle))
+            XCTAssertNil(LeafspanMindMapEditing.rename(in: source, nodeID: 2, to: badTitle))
+        }
+
+        let trimmedSibling = LeafspanMindMapEditing.addSiblingWithOutcome(in: source, nodeID: 2, title: "  Next  ")
+        XCTAssertEqual(trimmedSibling?.source, "# Root\n## Section\n- Item\n- Next\n")
+
+        let trimmedHeadingSibling = LeafspanMindMapEditing.addSiblingWithOutcome(in: source, nodeID: 1, title: "  Part 2  ")
+        XCTAssertEqual(trimmedHeadingSibling?.source, "# Root\n## Section\n- Item\n## Part 2\n")
+
+        let trimmedChild = LeafspanMindMapEditing.addChildWithOutcome(in: source, parentID: 2, title: "  Sub  ")
+        XCTAssertEqual(trimmedChild?.source, "# Root\n## Section\n- Item\n  - Sub\n")
+    }
 }

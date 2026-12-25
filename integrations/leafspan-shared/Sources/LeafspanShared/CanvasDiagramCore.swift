@@ -348,8 +348,68 @@ public enum LeafspanDiagramLayoutEngine {
         let pageNodes = descriptor.nodes.filter { $0.pageID == pageID }
         guard pageNodes.count >= 2 else { return 0 }
 
+        let (rowsByLevel, incomingParents) = assignVerticalLevels(
+            pageNodes: pageNodes,
+            connectors: descriptor.connectors,
+            pageID: pageID
+        )
+        let sortedLevels = rowsByLevel.keys.sorted()
+
+        let hGap = 56.0
+        let vGap = 72.0
+        let finiteXs = pageNodes.map(\.x).filter(\.isFinite)
+        let finiteYs = pageNodes.map(\.y).filter(\.isFinite)
+        let safeCanvasWidth = (canvasSize.width.isFinite && canvasSize.width > 0) ? Double(canvasSize.width) : 840.0
+        let rawCenterX = isInfinite
+            ? (finiteXs.isEmpty ? 420.0 : (finiteXs.reduce(0, +) / Double(finiteXs.count)))
+            : safeCanvasWidth / 2
+        let centerX = rawCenterX.isFinite ? rawCenterX : (safeCanvasWidth / 2)
+        var cursorY = isInfinite ? (finiteYs.min() ?? 240.0) : 140.0
+
+        // Track assigned X per node so downstream rows sort by parent barycenter (minimizing edge crossings)
+        var assignedX: [String: Double] = [:]
+
+        for level in sortedLevels {
+            guard let rawRow = rowsByLevel[level], !rawRow.isEmpty else { continue }
+            let row = sortedVerticalRow(
+                rawRow,
+                centerX: centerX,
+                incomingParents: incomingParents,
+                assignedX: assignedX
+            )
+
+            let safeWidths = row.map { $0.width.isFinite ? max(0, $0.width) : 164.0 }
+            let safeHeights = row.map { $0.height.isFinite ? max(0, $0.height) : 60.0 }
+            let totalW = safeWidths.reduce(0, +) + hGap * Double(max(0, row.count - 1))
+            let maxH = safeHeights.max() ?? 60.0
+            // Shift the whole row start instead of clamping individual nodes so nodes NEVER overlap
+            var cursorX = isInfinite ? (centerX - totalW / 2) : max(24.0, centerX - totalW / 2)
+            for (rowIndex, node) in row.enumerated() {
+                let nodeW = safeWidths[rowIndex]
+                let targetX = cursorX + nodeW / 2
+                let targetY = cursorY + maxH / 2
+                if targetX.isFinite, targetY.isFinite,
+                   let idx = descriptor.nodes.firstIndex(where: { $0.id == node.id }) {
+                    descriptor.nodes[idx].x = targetX
+                    descriptor.nodes[idx].y = targetY
+                }
+                if targetX.isFinite {
+                    assignedX[node.id] = targetX
+                }
+                cursorX += nodeW + hGap
+            }
+            cursorY += maxH + vGap
+        }
+        return pageNodes.count
+    }
+
+    private static func assignVerticalLevels(
+        pageNodes: [LeafspanCanvasNode],
+        connectors: [LeafspanCanvasConnector],
+        pageID: LeafspanInkPageID
+    ) -> (rowsByLevel: [Int: [LeafspanCanvasNode]], incomingParents: [String: [String]]) {
         let nodeIDs = Set(pageNodes.map(\.id))
-        let pageConns = descriptor.connectors.filter {
+        let pageConns = connectors.filter {
             $0.pageID == pageID && nodeIDs.contains($0.fromNodeID) && nodeIDs.contains($0.toNodeID) && $0.fromNodeID != $0.toNodeID
         }
         var incomingCount: [String: Int] = Dictionary(
@@ -401,68 +461,34 @@ public enum LeafspanDiagramLayoutEngine {
             levelOf[node.id] = maxLevel
         }
 
-        // Group into contiguous non-empty rows
         var rowsByLevel: [Int: [LeafspanCanvasNode]] = [:]
         for node in pageNodes {
             rowsByLevel[levelOf[node.id] ?? 0, default: []].append(node)
         }
-        let sortedLevels = rowsByLevel.keys.sorted()
+        return (rowsByLevel, incomingParents)
+    }
 
-        let hGap = 56.0
-        let vGap = 72.0
-        let finiteXs = pageNodes.map(\.x).filter(\.isFinite)
-        let finiteYs = pageNodes.map(\.y).filter(\.isFinite)
-        let safeCanvasWidth = (canvasSize.width.isFinite && canvasSize.width > 0) ? Double(canvasSize.width) : 840.0
-        let rawCenterX = isInfinite
-            ? (finiteXs.isEmpty ? 420.0 : (finiteXs.reduce(0, +) / Double(finiteXs.count)))
-            : safeCanvasWidth / 2
-        let centerX = rawCenterX.isFinite ? rawCenterX : (safeCanvasWidth / 2)
-        var cursorY = isInfinite ? (finiteYs.min() ?? 240.0) : 140.0
-
-        // Track assigned X per node so downstream rows sort by parent barycenter (minimizing edge crossings)
-        var assignedX: [String: Double] = [:]
-
-        for level in sortedLevels {
-            guard var row = rowsByLevel[level], !row.isEmpty else { continue }
-            row.sort { lhs, rhs in
-                let lhsX = lhs.x.isFinite ? lhs.x : centerX
-                let rhsX = rhs.x.isFinite ? rhs.x : centerX
-                let lhsParents = (incomingParents[lhs.id] ?? []).compactMap { assignedX[$0] }
-                let rhsParents = (incomingParents[rhs.id] ?? []).compactMap { assignedX[$0] }
-                let lhsBary = lhsParents.isEmpty ? lhsX : (lhsParents.reduce(0, +) / Double(lhsParents.count))
-                let rhsBary = rhsParents.isEmpty ? rhsX : (rhsParents.reduce(0, +) / Double(rhsParents.count))
-                if abs(lhsBary - rhsBary) > 0.5 {
-                    return lhsBary < rhsBary
-                }
-                if abs(lhsX - rhsX) > 0.5 {
-                    return lhsX < rhsX
-                }
-                return lhs.id < rhs.id
+    private static func sortedVerticalRow(
+        _ row: [LeafspanCanvasNode],
+        centerX: Double,
+        incomingParents: [String: [String]],
+        assignedX: [String: Double]
+    ) -> [LeafspanCanvasNode] {
+        row.sorted { lhs, rhs in
+            let lhsX = lhs.x.isFinite ? lhs.x : centerX
+            let rhsX = rhs.x.isFinite ? rhs.x : centerX
+            let lhsParents = (incomingParents[lhs.id] ?? []).compactMap { assignedX[$0] }
+            let rhsParents = (incomingParents[rhs.id] ?? []).compactMap { assignedX[$0] }
+            let lhsBary = lhsParents.isEmpty ? lhsX : (lhsParents.reduce(0, +) / Double(lhsParents.count))
+            let rhsBary = rhsParents.isEmpty ? rhsX : (rhsParents.reduce(0, +) / Double(rhsParents.count))
+            if abs(lhsBary - rhsBary) > 0.5 {
+                return lhsBary < rhsBary
             }
-
-            let safeWidths = row.map { $0.width.isFinite ? max(0, $0.width) : 164.0 }
-            let safeHeights = row.map { $0.height.isFinite ? max(0, $0.height) : 60.0 }
-            let totalW = safeWidths.reduce(0, +) + hGap * Double(max(0, row.count - 1))
-            let maxH = safeHeights.max() ?? 60.0
-            // Shift the whole row start instead of clamping individual nodes so nodes NEVER overlap
-            var cursorX = isInfinite ? (centerX - totalW / 2) : max(24.0, centerX - totalW / 2)
-            for (rowIndex, node) in row.enumerated() {
-                let nodeW = safeWidths[rowIndex]
-                let targetX = cursorX + nodeW / 2
-                let targetY = cursorY + maxH / 2
-                if targetX.isFinite, targetY.isFinite,
-                   let idx = descriptor.nodes.firstIndex(where: { $0.id == node.id }) {
-                    descriptor.nodes[idx].x = targetX
-                    descriptor.nodes[idx].y = targetY
-                }
-                if targetX.isFinite {
-                    assignedX[node.id] = targetX
-                }
-                cursorX += nodeW + hGap
+            if abs(lhsX - rhsX) > 0.5 {
+                return lhsX < rhsX
             }
-            cursorY += maxH + vGap
+            return lhs.id < rhs.id
         }
-        return pageNodes.count
     }
 
     public static func alignCenterX(

@@ -170,18 +170,7 @@ public enum LeafspanPDFMindMapProjector {
 
         var lines: [String] = []
         if options.includeFrontmatter {
-            lines.append("---")
-            lines.append("type: mindmap")
-            lines.append("source: \(yamlScalar(pdfLinkPath))")
-            let cleanTags = options.tags
-                .map(sanitizeSingleLine)
-                .filter { !$0.isEmpty }
-            if !cleanTags.isEmpty {
-                let tagList = cleanTags.map(yamlScalar).joined(separator: ", ")
-                lines.append("tags: [\(tagList)]")
-            }
-            lines.append("---")
-            lines.append("")
+            appendFrontmatter(pdfLinkPath: pdfLinkPath, options: options, into: &lines)
         }
 
         lines.append("# \(escapeInlineText(cleanTitle))")
@@ -189,77 +178,20 @@ public enum LeafspanPDFMindMapProjector {
         let outlineCount = countNodes(in: activeOutline)
 
         if !activeOutline.isEmpty {
-            // Assign each annotation to the deepest outline node whose page <= annotation.page.
-            let flattened = flattenOutlineWithPaths(activeOutline)
-            var annotationsByNodePath: [[Int]: [LeafspanPDFStudyRecord]] = [:]
-            var unassignedAnnotations: [LeafspanPDFStudyRecord] = []
-
-            for record in activeAnnotations {
-                if let targetPath = bestOutlinePath(forPage: record.page, in: flattened) {
-                    annotationsByNodePath[targetPath, default: []].append(record)
-                } else {
-                    unassignedAnnotations.append(record)
-                }
-            }
-
-            func emitOutline(_ items: [LeafspanPDFOutlineItem], depth: Int, parentPath: [Int]) {
-                let indent = String(repeating: "  ", count: depth)
-                for (index, item) in items.enumerated() {
-                    let currentPath = parentPath + [index]
-                    let escapedTitle = escapeInlineText(item.title)
-                    if let page = item.page, page > 0 {
-                        lines.append("\(indent)- \(escapedTitle) ([p. \(page)](\(encodedTarget)#page=\(page)))")
-                    } else {
-                        lines.append("\(indent)- \(escapedTitle)")
-                    }
-
-                    if let attached = annotationsByNodePath[currentPath], !attached.isEmpty {
-                        for record in attached {
-                            emitAnnotation(record, depth: depth + 1, encodedTarget: encodedTarget, maxQuoteLength: options.maxQuoteLength, into: &lines)
-                        }
-                    }
-
-                    if !item.children.isEmpty {
-                        emitOutline(item.children, depth: depth + 1, parentPath: currentPath)
-                    }
-                }
-            }
-
-            emitOutline(activeOutline, depth: 0, parentPath: [])
-
-            if !unassignedAnnotations.isEmpty {
-                lines.append("- Highlights & Notes")
-                for record in unassignedAnnotations {
-                    emitAnnotation(record, depth: 1, encodedTarget: encodedTarget, maxQuoteLength: options.maxQuoteLength, into: &lines)
-                }
-            }
+            appendOutlineSection(
+                outline: activeOutline,
+                annotations: activeAnnotations,
+                encodedTarget: encodedTarget,
+                maxQuoteLength: options.maxQuoteLength,
+                into: &lines
+            )
         } else if !activeAnnotations.isEmpty {
-            // No PDF outline: group valid-page annotations cleanly by page and isolate invalid pages.
-            var pagesOrder: [Int] = []
-            var byPage: [Int: [LeafspanPDFStudyRecord]] = [:]
-            var unpagedAnnotations: [LeafspanPDFStudyRecord] = []
-            for record in activeAnnotations {
-                guard record.page > 0 else {
-                    unpagedAnnotations.append(record)
-                    continue
-                }
-                if byPage[record.page] == nil {
-                    pagesOrder.append(record.page)
-                }
-                byPage[record.page, default: []].append(record)
-            }
-            for page in pagesOrder {
-                lines.append("- [Page \(page)](\(encodedTarget)#page=\(page))")
-                for record in byPage[page] ?? [] {
-                    emitAnnotation(record, depth: 1, encodedTarget: encodedTarget, maxQuoteLength: options.maxQuoteLength, into: &lines)
-                }
-            }
-            if !unpagedAnnotations.isEmpty {
-                lines.append("- Highlights & Notes")
-                for record in unpagedAnnotations {
-                    emitAnnotation(record, depth: 1, encodedTarget: encodedTarget, maxQuoteLength: options.maxQuoteLength, into: &lines)
-                }
-            }
+            appendPageGroupedAnnotations(
+                activeAnnotations,
+                encodedTarget: encodedTarget,
+                maxQuoteLength: options.maxQuoteLength,
+                into: &lines
+            )
         } else {
             // Neither outline nor annotations: emit a clean starter skeleton linked to page 1.
             lines.append("- Source ([Page 1](\(encodedTarget)#page=1))")
@@ -274,6 +206,112 @@ public enum LeafspanPDFMindMapProjector {
             outlineNodeCount: outlineCount,
             annotationCount: activeAnnotations.count
         )
+    }
+
+    private static func appendFrontmatter(
+        pdfLinkPath: String,
+        options: LeafspanPDFMindMapProjectionOptions,
+        into lines: inout [String]
+    ) {
+        lines.append("---")
+        lines.append("type: mindmap")
+        lines.append("source: \(yamlScalar(pdfLinkPath))")
+        let cleanTags = options.tags
+            .map(sanitizeSingleLine)
+            .filter { !$0.isEmpty }
+        if !cleanTags.isEmpty {
+            let tagList = cleanTags.map(yamlScalar).joined(separator: ", ")
+            lines.append("tags: [\(tagList)]")
+        }
+        lines.append("---")
+        lines.append("")
+    }
+
+    private static func appendOutlineSection(
+        outline: [LeafspanPDFOutlineItem],
+        annotations: [LeafspanPDFStudyRecord],
+        encodedTarget: String,
+        maxQuoteLength: Int,
+        into lines: inout [String]
+    ) {
+        // Assign each annotation to the deepest outline node whose page <= annotation.page.
+        let flattened = flattenOutlineWithPaths(outline)
+        var annotationsByNodePath: [[Int]: [LeafspanPDFStudyRecord]] = [:]
+        var unassignedAnnotations: [LeafspanPDFStudyRecord] = []
+
+        for record in annotations {
+            if let targetPath = bestOutlinePath(forPage: record.page, in: flattened) {
+                annotationsByNodePath[targetPath, default: []].append(record)
+            } else {
+                unassignedAnnotations.append(record)
+            }
+        }
+
+        func emitOutline(_ items: [LeafspanPDFOutlineItem], depth: Int, parentPath: [Int]) {
+            let indent = String(repeating: "  ", count: depth)
+            for (index, item) in items.enumerated() {
+                let currentPath = parentPath + [index]
+                let escapedTitle = escapeInlineText(item.title)
+                if let page = item.page, page > 0 {
+                    lines.append("\(indent)- \(escapedTitle) ([p. \(page)](\(encodedTarget)#page=\(page)))")
+                } else {
+                    lines.append("\(indent)- \(escapedTitle)")
+                }
+
+                if let attached = annotationsByNodePath[currentPath], !attached.isEmpty {
+                    for record in attached {
+                        emitAnnotation(record, depth: depth + 1, encodedTarget: encodedTarget, maxQuoteLength: maxQuoteLength, into: &lines)
+                    }
+                }
+
+                if !item.children.isEmpty {
+                    emitOutline(item.children, depth: depth + 1, parentPath: currentPath)
+                }
+            }
+        }
+
+        emitOutline(outline, depth: 0, parentPath: [])
+
+        if !unassignedAnnotations.isEmpty {
+            lines.append("- Highlights & Notes")
+            for record in unassignedAnnotations {
+                emitAnnotation(record, depth: 1, encodedTarget: encodedTarget, maxQuoteLength: maxQuoteLength, into: &lines)
+            }
+        }
+    }
+
+    private static func appendPageGroupedAnnotations(
+        _ annotations: [LeafspanPDFStudyRecord],
+        encodedTarget: String,
+        maxQuoteLength: Int,
+        into lines: inout [String]
+    ) {
+        // No PDF outline: group valid-page annotations cleanly by page and isolate invalid pages.
+        var pagesOrder: [Int] = []
+        var byPage: [Int: [LeafspanPDFStudyRecord]] = [:]
+        var unpagedAnnotations: [LeafspanPDFStudyRecord] = []
+        for record in annotations {
+            guard record.page > 0 else {
+                unpagedAnnotations.append(record)
+                continue
+            }
+            if byPage[record.page] == nil {
+                pagesOrder.append(record.page)
+            }
+            byPage[record.page, default: []].append(record)
+        }
+        for page in pagesOrder {
+            lines.append("- [Page \(page)](\(encodedTarget)#page=\(page))")
+            for record in byPage[page] ?? [] {
+                emitAnnotation(record, depth: 1, encodedTarget: encodedTarget, maxQuoteLength: maxQuoteLength, into: &lines)
+            }
+        }
+        if !unpagedAnnotations.isEmpty {
+            lines.append("- Highlights & Notes")
+            for record in unpagedAnnotations {
+                emitAnnotation(record, depth: 1, encodedTarget: encodedTarget, maxQuoteLength: maxQuoteLength, into: &lines)
+            }
+        }
     }
 
     // MARK: - Helpers

@@ -186,4 +186,68 @@ final class MindMapCoreBoundaryTests: XCTestCase {
             XCTAssertEqual(nodes.map(\.depth), [0, 1, 2])
         }
     }
+
+    func testCRLFAndLFProduceIdenticalNodesAndBodyFingerprints() {
+        let lines = [
+            "# Root",
+            "Body line 1",
+            "  Body line 2",
+            "```markdown",
+            "# Heading inside CRLF fence",
+            "```",
+            "- Child A",
+            "  Attached note",
+            "- Child B",
+            "  Attached note"
+        ]
+        let lf = lines.joined(separator: "\n") + "\n"
+        let crlf = lines.joined(separator: "\r\n") + "\r\n"
+
+        let lfNodes = LeafspanMindMapProjection.nodes(in: lf)
+        let crlfNodes = LeafspanMindMapProjection.nodes(in: crlf)
+
+        XCTAssertEqual(crlfNodes.map(\.title), ["Root", "Child A", "Child B"])
+        XCTAssertEqual(crlfNodes, lfNodes)
+    }
+
+    func testCRLFBodyFingerprintDisambiguatesDuplicateTitlesAcrossLineEndings() {
+        let lf = [
+            "# Root",
+            "- Details",
+            "  alpha",
+            "- Details",
+            "  beta"
+        ].joined(separator: "\n")
+        let crlfReordered = [
+            "# Root",
+            "- Details",
+            "  beta",
+            "- Details",
+            "  alpha"
+        ].joined(separator: "\r\n") + "\r\n"
+
+        let oldNodes = LeafspanMindMapProjection.nodes(in: lf)
+        let newNodes = LeafspanMindMapProjection.nodes(in: crlfReordered)
+        let map = LeafspanMindMapProjection.lineIndexMap(from: oldNodes, to: newNodes)
+
+        XCTAssertEqual(map[0], 0)
+        XCTAssertEqual(map[1], 3)
+        XCTAssertEqual(map[3], 1)
+    }
+
+    func testMindMapLineSupportCRLFCodeFenceGuardsHeadings() {
+        let markdown = [
+            "# Root",
+            "```swift",
+            "## Fake heading inside fence",
+            "```",
+            "## Real heading"
+        ].joined(separator: "\r\n") + "\r\n"
+        let lines = markdown.components(separatedBy: "\n")
+
+        XCTAssertNotNil(LeafspanMindMapLineSupport.openingFence(in: lines[1]))
+        XCTAssertTrue(LeafspanMindMapLineSupport.closesFence(lines[3], marker: "`", length: 3))
+        XCTAssertFalse(LeafspanMindMapLineSupport.closesFence(lines[3], marker: "~", length: 3))
+        XCTAssertFalse(LeafspanMindMapLineSupport.closesFence(lines[3], marker: "`", length: 4))
+    }
 }

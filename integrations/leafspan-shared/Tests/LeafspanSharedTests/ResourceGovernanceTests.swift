@@ -94,6 +94,30 @@ final class ResourceGovernanceTests: XCTestCase {
         XCTAssertEqual(cache.metrics().maxCostBytes, 0)
     }
 
+    func testCostLRUTrimNearIntMaxDoesNotTrapOnDoubleRounding() {
+        let nearMaxCost = Int.max - 100
+        let nearMaxCount = Int.max - 100
+        let cache = LeafspanCostLRU<String, String>(maxCostBytes: nearMaxCost, maxCount: nearMaxCount)
+        cache.insert("item", forKey: "k", costBytes: 64)
+
+        // Double(Int.max - 100) rounds up to 2^63; Int(...) would trap without the guard.
+        cache.trim(toFraction: 1.0)
+        XCTAssertEqual(cache.metrics().maxCostBytes, nearMaxCost)
+        XCTAssertEqual(cache.metrics().maxCount, nearMaxCount)
+        XCTAssertEqual(cache.value(forKey: "k"), "item")
+
+        cache.trim(toFraction: 0.9999999999999999)
+        XCTAssertGreaterThan(cache.metrics().maxCostBytes, 0)
+        XCTAssertLessThanOrEqual(cache.metrics().maxCostBytes, nearMaxCost)
+        XCTAssertGreaterThan(cache.metrics().maxCount, 0)
+        XCTAssertLessThanOrEqual(cache.metrics().maxCount, nearMaxCount)
+
+        let exactMaxCache = LeafspanCostLRU<String, String>(maxCostBytes: Int.max, maxCount: Int.max)
+        exactMaxCache.trim(toFraction: 1.0)
+        XCTAssertEqual(exactMaxCache.metrics().maxCostBytes, Int.max)
+        XCTAssertEqual(exactMaxCache.metrics().maxCount, Int.max)
+    }
+
     func testSystemPressureSnapshotBudgetProfileMatrix() {
         let normal = LeafspanSystemPressureSnapshot().budgetProfile
         XCTAssertEqual(normal.cacheScaleFactor, 1.0)

@@ -262,4 +262,35 @@ final class MindMapCanvasSupportBoundaryTests: XCTestCase {
             0
         )
     }
+
+    func testTitleEmphasisTogglePreservesNestedTaskMarkerInsideTaskLabel() {
+        XCTAssertEqual(MindMapTitleEmphasis.toggle("[ ] [x] Review PR", marker: "**"), "[ ] **[x] Review PR**")
+        XCTAssertEqual(MindMapTitleEmphasis.toggle("[x] [ ] Follow up", marker: "*"), "[x] *[ ] Follow up*")
+        XCTAssertEqual(MindMapTitleEmphasis.toggle("[ ] **[x] Review PR**", marker: "**"), "[ ] [x] Review PR")
+        XCTAssertEqual(MindMapTitleEmphasis.toggle("[ ] ***[x] Done***", marker: "*"), "[ ] **[x] Done**")
+    }
+
+    func testExportBudgetRecommendedScaleAlwaysSatisfiesAllowsPNG() {
+        let sizes: [CGSize] = [
+            CGSize(width: 2236, height: 2236),
+            CGSize(width: 3000, height: 3000),
+            CGSize(width: 4472, height: 4472),
+            CGSize(width: 5163, height: 5163),
+            CGSize(width: 5962, height: 5962),
+            CGSize(width: 1234.5, height: 9876.5)
+        ]
+
+        for size in sizes {
+            guard let scale = MindMapExportBudget.recommendedPNGScale(size: size) else {
+                XCTFail("Expected recommended scale for \(size)")
+                continue
+            }
+            XCTAssertGreaterThanOrEqual(scale, MindMapExportBudget.minimumPNGScale)
+            XCTAssertLessThanOrEqual(scale, MindMapExportBudget.pngScale)
+            XCTAssertTrue(
+                MindMapExportBudget.allowsPNG(size: size, scale: scale),
+                "Recommended scale \(scale) exceeded pixel budget for \(size)"
+            )
+        }
+    }
 }
