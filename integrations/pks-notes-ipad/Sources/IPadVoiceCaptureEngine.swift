@@ -3,6 +3,78 @@ import SwiftUI
 
 typealias IPadVoiceCaptureEngine = LeafspanVoiceCaptureEngine
 
+enum IPadVoiceCaptureSubmissionGate {
+    static func beginSubmission(
+        isSubmitting: inout Bool,
+        text: String
+    ) -> Bool {
+        guard !isSubmitting else { return false }
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return false
+        }
+        isSubmitting = true
+        return true
+    }
+}
+
+struct IPadHoldVoiceCaptureGate: Equatable {
+    private(set) var isRecording = false
+    private(set) var isCancelling = false
+    private(set) var isFinalizing = false
+    var transcript = ""
+
+    var canArmPress: Bool {
+        !isRecording && !isFinalizing
+    }
+
+    mutating func beginHold() -> Bool {
+        guard !isRecording, !isFinalizing else { return false }
+        isRecording = true
+        isCancelling = false
+        transcript = ""
+        return true
+    }
+
+    mutating func updateCancelling(_ cancelling: Bool) -> Bool {
+        guard isRecording, isCancelling != cancelling else { return false }
+        isCancelling = cancelling
+        return true
+    }
+
+    enum FinishAction: Equatable {
+        case none
+        case cancelled
+        case finalize
+    }
+
+    mutating func beginFinish(cancelled: Bool) -> FinishAction {
+        guard isRecording else { return .none }
+        isRecording = false
+        isCancelling = false
+        if cancelled {
+            transcript = ""
+            isFinalizing = false
+            return .cancelled
+        }
+        isFinalizing = true
+        return .finalize
+    }
+
+    mutating func completeFinish() -> String {
+        let captured = transcript.trimmingCharacters(in: .whitespacesAndNewlines)
+        transcript = ""
+        isFinalizing = false
+        return captured
+    }
+
+    mutating func reset() {
+        isRecording = false
+        isCancelling = false
+        isFinalizing = false
+        transcript = ""
+    }
+}
+
 enum IPadPDFDictationPresentationKind: Equatable {
     case sheet
     case popover
@@ -66,6 +138,7 @@ struct IPadPDFDictationSheet: View {
 
     @Environment(\.dismiss) private var dismiss
     @State private var transcript = ""
+    @State private var isSubmitting = false
     @StateObject private var engine = LeafspanVoiceCaptureEngine()
 
     var body: some View {
@@ -99,6 +172,7 @@ struct IPadPDFDictationSheet: View {
                     }
                     .buttonStyle(.borderedProminent)
                     .tint(engine.isRecording ? .red : (engine.isPaused ? .orange : theme.accent))
+                    .disabled(isSubmitting)
                     .accessibilityIdentifier("leafspan.pdf.dictate.record")
                 }
 
@@ -131,12 +205,16 @@ struct IPadPDFDictationSheet: View {
                         engine.stopRecording()
                         transcript = ""
                     }
-                    .disabled(transcript.isEmpty && !engine.isRecording)
+                    .disabled(isSubmitting || (transcript.isEmpty && !engine.isRecording))
                     .accessibilityIdentifier("leafspan.pdf.dictate.clear")
 
                     Spacer()
 
                     Button(String(localized: "Insert Summary")) {
+                        guard IPadVoiceCaptureSubmissionGate.beginSubmission(
+                            isSubmitting: &isSubmitting,
+                            text: transcript
+                        ) else { return }
                         engine.stopRecording()
                         let isChinese = Locale.preferredLanguages.first?.lowercased().hasPrefix("zh") == true
                         let formatted = LeafspanVoiceCaptureFormatting.formatDictationSummary(
@@ -153,7 +231,7 @@ struct IPadPDFDictationSheet: View {
                     }
                     .buttonStyle(.borderedProminent)
                     .tint(theme.accent)
-                    .disabled(transcript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .disabled(isSubmitting || transcript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     .accessibilityIdentifier("leafspan.pdf.dictate.insert")
                 }
             }

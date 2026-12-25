@@ -942,4 +942,55 @@ final class LeafspanIPadShortNotesTests: XCTestCase {
             XCTAssertEqual(coordinator.shortNotes.first?.isPinned, true)
         }
     }
+
+    func testVoiceCaptureSubmissionGateAndHoldGatePreventDoubleSubmitAndFlushReentry() {
+        // 1. Submission gate blocks whitespace-only input and duplicate submissions.
+        var isSubmitting = false
+        XCTAssertFalse(
+            IPadVoiceCaptureSubmissionGate.beginSubmission(isSubmitting: &isSubmitting, text: "   \n\t ")
+        )
+        XCTAssertFalse(isSubmitting)
+        XCTAssertTrue(
+            IPadVoiceCaptureSubmissionGate.beginSubmission(isSubmitting: &isSubmitting, text: "Captured insight")
+        )
+        XCTAssertTrue(isSubmitting)
+        XCTAssertFalse(
+            IPadVoiceCaptureSubmissionGate.beginSubmission(isSubmitting: &isSubmitting, text: "Captured insight")
+        )
+
+        // 2. Hold-to-talk gate blocks re-entry during grace-period flush and preserves transcript.
+        var holdGate = IPadHoldVoiceCaptureGate()
+        XCTAssertTrue(holdGate.canArmPress)
+        XCTAssertTrue(holdGate.beginHold())
+        XCTAssertFalse(holdGate.canArmPress)
+        XCTAssertFalse(holdGate.beginHold())
+
+        holdGate.transcript = "  Spoken flash note  "
+        XCTAssertTrue(holdGate.updateCancelling(true))
+        XCTAssertFalse(holdGate.updateCancelling(true))
+        XCTAssertTrue(holdGate.updateCancelling(false))
+
+        XCTAssertEqual(holdGate.beginFinish(cancelled: false), .finalize)
+        XCTAssertFalse(holdGate.isRecording)
+        XCTAssertTrue(holdGate.isFinalizing)
+        XCTAssertFalse(holdGate.canArmPress)
+        XCTAssertFalse(holdGate.beginHold())
+        XCTAssertEqual(holdGate.beginFinish(cancelled: false), .none)
+
+        // Trailing final flush updates arrive while finalizing and are preserved until completeFinish().
+        holdGate.transcript = "  Spoken flash note with trailing word.  "
+        XCTAssertEqual(holdGate.completeFinish(), "Spoken flash note with trailing word.")
+        XCTAssertFalse(holdGate.isFinalizing)
+        XCTAssertTrue(holdGate.canArmPress)
+        XCTAssertEqual(holdGate.transcript, "")
+
+        // 3. Cancelled hold clears transcript immediately and returns to ready state.
+        XCTAssertTrue(holdGate.beginHold())
+        holdGate.transcript = "Discard me"
+        XCTAssertEqual(holdGate.beginFinish(cancelled: true), .cancelled)
+        XCTAssertFalse(holdGate.isRecording)
+        XCTAssertFalse(holdGate.isFinalizing)
+        XCTAssertTrue(holdGate.canArmPress)
+        XCTAssertEqual(holdGate.transcript, "")
+    }
 }

@@ -16,11 +16,12 @@ struct IPadQuickCaptureSheet: View {
     @State private var selectedTags: Set<String> = []
     @State private var showsTagPicker = false
     @State private var usedVoice = false
+    @State private var isSaving = false
     @State private var voiceStartTask: Task<Void, Never>?
     @FocusState private var bodyFocused: Bool
 
     private var canSave: Bool {
-        !bodyText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        !isSaving && !bodyText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     var body: some View {
@@ -242,6 +243,10 @@ struct IPadQuickCaptureSheet: View {
     }
 
     private func saveAndDismiss(openAfterSave: Bool) {
+        guard IPadVoiceCaptureSubmissionGate.beginSubmission(
+            isSubmitting: &isSaving,
+            text: bodyText
+        ) else { return }
         voiceStartTask?.cancel()
         voiceStartTask = nil
         voiceEngine.stopRecording()
@@ -269,14 +274,14 @@ struct IPadLibraryQuickCaptureFAB: View {
 
     @StateObject private var holdVoiceEngine = IPadVoiceCaptureEngine()
     @State private var isPressingMic = false
-    @State private var isHoldRecordingActive = false
-    @State private var isCancellingHold = false
-    @State private var holdTranscript = ""
+    @State private var holdGate = IPadHoldVoiceCaptureGate()
     @State private var holdArmTask: Task<Void, Never>?
+    @State private var holdStartTask: Task<Void, Never>?
+    @State private var holdFinishTask: Task<Void, Never>?
 
     var body: some View {
         VStack(alignment: .trailing, spacing: 10) {
-            if isHoldRecordingActive {
+            if holdGate.isRecording {
                 holdRecordingHUD
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
@@ -323,33 +328,40 @@ struct IPadLibraryQuickCaptureFAB: View {
         }
         .padding(.trailing, 16)
         .padding(.bottom, 16)
-        .animation(.easeOut(duration: 0.16), value: isHoldRecordingActive)
+        .animation(.easeOut(duration: 0.16), value: holdGate.isRecording)
         .onDisappear {
+            isPressingMic = false
             holdArmTask?.cancel()
             holdArmTask = nil
+            holdStartTask?.cancel()
+            holdStartTask = nil
+            holdFinishTask?.cancel()
+            holdFinishTask = nil
+            holdGate.reset()
             holdVoiceEngine.stopRecording()
         }
     }
 
     private var voiceMicButton: some View {
-        Image(systemName: isHoldRecordingActive ? (isCancellingHold ? "xmark" : "waveform") : "mic.fill")
+        Image(systemName: holdGate.isRecording ? (holdGate.isCancelling ? "xmark" : "waveform") : "mic.fill")
             .font(.system(size: 16, weight: .semibold))
-            .foregroundStyle(isHoldRecordingActive ? Color.white : appearance.theme.accent)
-            .frame(width: isHoldRecordingActive ? 52 : 44, height: isHoldRecordingActive ? 52 : 44)
+            .foregroundStyle(holdGate.isRecording ? Color.white : appearance.theme.accent)
+            .frame(width: holdGate.isRecording ? 52 : 44, height: holdGate.isRecording ? 52 : 44)
             .background(
                 Circle()
-                    .fill(isHoldRecordingActive ? (isCancellingHold ? Color.red : appearance.theme.accent) : appearance.theme.surface)
-                    .shadow(color: Color.black.opacity(isHoldRecordingActive ? 0.22 : 0.12), radius: isHoldRecordingActive ? 12 : 8, y: 3)
+                    .fill(holdGate.isRecording ? (holdGate.isCancelling ? Color.red : appearance.theme.accent) : appearance.theme.surface)
+                    .shadow(color: Color.black.opacity(holdGate.isRecording ? 0.22 : 0.12), radius: holdGate.isRecording ? 12 : 8, y: 3)
             )
             .overlay(
                 Circle()
-                    .strokeBorder(isHoldRecordingActive ? Color.white.opacity(0.35) : appearance.theme.hairline, lineWidth: 0.75)
+                    .strokeBorder(holdGate.isRecording ? Color.white.opacity(0.35) : appearance.theme.hairline, lineWidth: 0.75)
             )
             .contentShape(Circle())
             .gesture(
                 DragGesture(minimumDistance: 0)
                     .onChanged { value in
                         if !isPressingMic {
+                            guard holdGate.canArmPress else { return }
                             isPressingMic = true
                             holdArmTask?.cancel()
                             holdArmTask = Task { @MainActor in
@@ -358,23 +370,23 @@ struct IPadLibraryQuickCaptureFAB: View {
                                 startHoldVoiceCapture()
                             }
                         }
-                        if isHoldRecordingActive {
+                        if holdGate.isRecording {
                             let shouldCancel = value.translation.height < -60
-                            if shouldCancel != isCancellingHold {
-                                isCancellingHold = shouldCancel
+                            if holdGate.updateCancelling(shouldCancel) {
                                 UIImpactFeedbackGenerator(style: .light).impactOccurred()
                             }
                         }
                     }
                     .onEnded { _ in
-                        let wasHold = isHoldRecordingActive
-                        let cancelled = isCancellingHold
+                        guard isPressingMic else { return }
+                        let wasHold = holdGate.isRecording
+                        let cancelled = holdGate.isCancelling
                         isPressingMic = false
                         holdArmTask?.cancel()
                         holdArmTask = nil
                         if wasHold {
                             finishHoldVoiceCapture(cancelled: cancelled)
-                        } else {
+                        } else if holdGate.canArmPress {
                             onVoiceNote()
                         }
                     }
@@ -385,17 +397,17 @@ struct IPadLibraryQuickCaptureFAB: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
                 Circle()
-                    .fill(isCancellingHold ? Color.orange : Color.red)
+                    .fill(holdGate.isCancelling ? Color.orange : Color.red)
                     .frame(width: 8, height: 8)
                 Text(
-                    isCancellingHold
+                    holdGate.isCancelling
                         ? String(localized: "Release to cancel")
                         : String(localized: "Release to save · Slide up to cancel")
                 )
                 .font(.caption.weight(.semibold))
-                .foregroundStyle(isCancellingHold ? Color.red : appearance.theme.ink)
+                .foregroundStyle(holdGate.isCancelling ? Color.red : appearance.theme.ink)
                 Spacer(minLength: 8)
-                if holdVoiceEngine.isRecording && !isCancellingHold {
+                if holdVoiceEngine.isRecording && !holdGate.isCancelling {
                     HStack(spacing: 2.5) {
                         ForEach(0..<8, id: \.self) { idx in
                             let scale = max(0.25, min(1.0, holdVoiceEngine.audioLevel * CGFloat(1.1 - Double(idx % 3) * 0.2)))
@@ -407,12 +419,12 @@ struct IPadLibraryQuickCaptureFAB: View {
                 }
             }
             Text(
-                holdTranscript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                holdGate.transcript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                     ? String(localized: "Listening… speak now")
-                    : holdTranscript
+                    : holdGate.transcript
             )
             .font(.subheadline)
-            .foregroundStyle(holdTranscript.isEmpty ? appearance.theme.mutedInk : appearance.theme.ink)
+            .foregroundStyle(holdGate.transcript.isEmpty ? appearance.theme.mutedInk : appearance.theme.ink)
             .lineLimit(3)
         }
         .padding(.horizontal, 14)
@@ -425,42 +437,47 @@ struct IPadLibraryQuickCaptureFAB: View {
         )
         .overlay(
             RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .strokeBorder(isCancellingHold ? Color.red.opacity(0.45) : appearance.theme.hairline, lineWidth: 0.75)
+                .strokeBorder(holdGate.isCancelling ? Color.red.opacity(0.45) : appearance.theme.hairline, lineWidth: 0.75)
         )
     }
 
     @MainActor
     private func startHoldVoiceCapture() {
-        guard !isHoldRecordingActive else { return }
-        isHoldRecordingActive = true
-        isCancellingHold = false
-        holdTranscript = ""
+        guard holdGate.beginHold() else { return }
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-        Task { @MainActor in
+        holdStartTask?.cancel()
+        holdStartTask = Task { @MainActor in
             await holdVoiceEngine.startRecording(existingText: "") { updated in
-                holdTranscript = updated
+                holdGate.transcript = updated
             }
         }
     }
 
     @MainActor
     private func finishHoldVoiceCapture(cancelled: Bool) {
-        isHoldRecordingActive = false
-        isCancellingHold = false
-        if cancelled {
-            holdVoiceEngine.stopRecording()
-            holdTranscript = ""
+        switch holdGate.beginFinish(cancelled: cancelled) {
+        case .none:
             return
-        }
-        Task { @MainActor in
-            await holdVoiceEngine.finishRecording(gracePeriodMs: 320)
-            let captured = holdTranscript.trimmingCharacters(in: .whitespacesAndNewlines)
-            holdTranscript = ""
-            UIImpactFeedbackGenerator(style: .light).impactOccurred()
-            if let onHoldVoiceCaptured {
-                onHoldVoiceCaptured(captured)
-            } else if !captured.isEmpty {
-                onVoiceNote()
+        case .cancelled:
+            holdStartTask?.cancel()
+            holdStartTask = nil
+            holdVoiceEngine.stopRecording()
+            return
+        case .finalize:
+            holdStartTask?.cancel()
+            holdStartTask = nil
+            holdFinishTask?.cancel()
+            holdFinishTask = Task { @MainActor in
+                await holdVoiceEngine.finishRecording(gracePeriodMs: 320)
+                guard !Task.isCancelled else { return }
+                let captured = holdGate.completeFinish()
+                holdFinishTask = nil
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                if let onHoldVoiceCaptured {
+                    onHoldVoiceCaptured(captured)
+                } else if !captured.isEmpty {
+                    onVoiceNote()
+                }
             }
         }
     }
