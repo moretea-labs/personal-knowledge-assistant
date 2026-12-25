@@ -128,7 +128,7 @@ public enum LeafspanStarterGuideKit {
 
         let descriptor = starterFlowchartDescriptor(isChinese: isChinese)
         let store = LeafspanInkPackageStore(rootURL: flowURL)
-        try await store.saveDocument(descriptor)
+        try await store.createDocument(descriptor)
 
         return Result(
             folderURL: folderURL,

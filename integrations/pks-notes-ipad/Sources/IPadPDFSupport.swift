@@ -569,6 +569,11 @@ enum IPadPDFDocumentHelpers {
         let directory = pdfURL.deletingLastPathComponent()
         let title = pdfURL.deletingPathExtension().lastPathComponent
         let noteURL = directory.appendingPathComponent(title + " - Notes.leafnote")
+        let isSymlink = (try? noteURL.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) == true
+            || (try? FileManager.default.attributesOfItem(atPath: noteURL.path)[.type] as? FileAttributeType) == .typeSymbolicLink
+        guard !isSymlink else {
+            throw LeafspanPathSecurityError.symlinkDetected(noteURL.path)
+        }
         if !FileManager.default.fileExists(atPath: noteURL.path) {
             let pageID = LeafspanInkPageID(rawValue: "page-1")
             let descriptor = LeafspanInkDocumentDescriptor(
@@ -591,7 +596,7 @@ enum IPadPDFDocumentHelpers {
                 ]
             )
             let packageStore = LeafspanInkPackageStore(rootURL: noteURL)
-            try await packageStore.saveDocument(descriptor)
+            try await packageStore.createDocument(descriptor)
         }
         return noteURL
     }

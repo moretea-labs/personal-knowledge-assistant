@@ -439,4 +439,34 @@ final class LeafspanIPadPDFStudyNoteTests: XCTestCase {
             )
         )
     }
+
+    func testCreateHandwrittenStudyNoteSeedsLayerIntegrityAndRejectsSymlink() async throws {
+        let dir = try makeTempDir()
+        let pdfURL = dir.appendingPathComponent("Lecture.pdf")
+        try Data("%PDF-1.4\n".utf8).write(to: pdfURL)
+
+        let createdURL = try await IPadPDFDocumentHelpers.createHandwrittenStudyNote(for: pdfURL)
+        XCTAssertEqual(createdURL.lastPathComponent, "Lecture - Notes.leafnote")
+
+        let store = LeafspanInkPackageStore(rootURL: createdURL)
+        let loaded = try await store.loadDocument()
+        XCTAssertNotNil(loaded)
+        let report = try await store.verifyPackageIntegrity()
+        XCTAssertTrue(report.isComplete)
+        XCTAssertTrue(report.missingLayerIDs.isEmpty)
+
+        // Symlinked target (including dangling) must be rejected without touching target.
+        let symlinkDir = try makeTempDir()
+        let symlinkPDF = symlinkDir.appendingPathComponent("Paper.pdf")
+        try Data("%PDF-1.4\n".utf8).write(to: symlinkPDF)
+        let outsideTarget = symlinkDir.appendingPathComponent("Outside.leafnote", isDirectory: true)
+        let symlinkNote = symlinkDir.appendingPathComponent("Paper - Notes.leafnote")
+        try FileManager.default.createSymbolicLink(at: symlinkNote, withDestinationURL: outsideTarget)
+
+        do {
+            _ = try await IPadPDFDocumentHelpers.createHandwrittenStudyNote(for: symlinkPDF)
+            XCTFail("Expected createHandwrittenStudyNote to reject symlinked package target")
+        } catch is LeafspanPathSecurityError {}
+        XCTAssertFalse(FileManager.default.fileExists(atPath: outsideTarget.path))
+    }
 }

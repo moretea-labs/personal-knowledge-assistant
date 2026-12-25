@@ -42,13 +42,17 @@ final class MermaidToLeafnoteConverterTests: XCTestCase {
             chinese: false
         )
         XCTAssertEqual(created.lastPathComponent, "Release Flow.leafnote")
-        let loadedOptional = try await LeafspanInkPackageStore(rootURL: created).loadDocument()
+        let store = LeafspanInkPackageStore(rootURL: created)
+        let loadedOptional = try await store.loadDocument()
         let loaded = try XCTUnwrap(loadedOptional)
         XCTAssertEqual(loaded.canvasMode, .infinite)
         XCTAssertEqual(loaded.paperPreset, .infinite)
         XCTAssertEqual(loaded.orientation, .landscape)
         XCTAssertEqual(loaded.nodes.count, 2)
         XCTAssertEqual(loaded.connectors.count, 1)
+        let integrity = try await store.verifyPackageIntegrity()
+        XCTAssertTrue(integrity.isComplete)
+        XCTAssertTrue(integrity.missingLayerIDs.isEmpty)
     }
 
     func testParsesStarterGuideBidirectionalEdgesWithoutCorruptingNodeTokens() {

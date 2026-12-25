@@ -107,6 +107,17 @@ public actor LeafspanInkPackageStore: LeafspanInkLayerStore {
         try LeafspanCoordinatedFileIO.coordinatedWrite(data, to: manifest, fileManager: fileManager)
     }
 
+    /// Saves a new document descriptor and seeds empty payload files for every
+    /// declared layer so package integrity verification passes immediately.
+    public func createDocument(
+        _ descriptor: LeafspanInkDocumentDescriptor
+    ) async throws {
+        try saveDocument(descriptor)
+        for layer in descriptor.layers {
+            try await savePayload(Data(), for: layer)
+        }
+    }
+
     public func loadPayload(
         for layer: LeafspanInkLayerDescriptor
     ) async throws -> Data? {

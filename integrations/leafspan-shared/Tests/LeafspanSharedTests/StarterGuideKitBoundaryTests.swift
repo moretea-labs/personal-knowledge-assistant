@@ -92,12 +92,16 @@ final class StarterGuideKitBoundaryTests: XCTestCase {
         XCTAssertTrue(shortcutsText.contains("[[01-Welcome & Core Workflows]]"))
         XCTAssertTrue(shortcutsText.contains("[[03-PDF Study Notes Sample]]"))
 
-        let flow = try await LeafspanInkPackageStore(rootURL: result.flowchartURL).loadDocument()
+        let flowStore = LeafspanInkPackageStore(rootURL: result.flowchartURL)
+        let flow = try await flowStore.loadDocument()
         let doc = try XCTUnwrap(flow)
         XCTAssertEqual(doc.pages.count, 1)
         XCTAssertEqual(doc.layers.count, 1)
         XCTAssertEqual(doc.nodes.count, 5)
         XCTAssertEqual(doc.connectors.count, 4)
+        let flowIntegrity = try await flowStore.verifyPackageIntegrity()
+        XCTAssertTrue(flowIntegrity.isComplete)
+        XCTAssertTrue(flowIntegrity.missingLayerIDs.isEmpty)
 
         let welcomeText = try String(contentsOf: result.welcomeNoteURL, encoding: .utf8)
         XCTAssertTrue(welcomeText.contains("[pdf-1]: 02-PDF%20Annotation%20&%20Citation%20Sample.pdf#page=1"))
@@ -141,12 +145,16 @@ final class StarterGuideKitBoundaryTests: XCTestCase {
         XCTAssertTrue(shortcutsText.contains("[[01-欢迎与核心工作流]]"))
         XCTAssertTrue(shortcutsText.contains("[[03-PDF阅读学习笔记]]"))
 
-        let flow = try await LeafspanInkPackageStore(rootURL: result.flowchartURL).loadDocument()
+        let flowStore = LeafspanInkPackageStore(rootURL: result.flowchartURL)
+        let flow = try await flowStore.loadDocument()
         let doc = try XCTUnwrap(flow)
         XCTAssertEqual(doc.pages.count, 1)
         XCTAssertEqual(doc.layers.count, 1)
         XCTAssertEqual(doc.nodes.count, 5)
         XCTAssertEqual(doc.connectors.count, 4)
+        let flowIntegrity = try await flowStore.verifyPackageIntegrity()
+        XCTAssertTrue(flowIntegrity.isComplete)
+        XCTAssertTrue(flowIntegrity.missingLayerIDs.isEmpty)
     }
 
     func testCreateStarterGuideConcurrentCallsAllocateDistinctFolders() async throws {

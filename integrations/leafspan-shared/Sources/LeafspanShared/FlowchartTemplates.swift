@@ -215,7 +215,7 @@ public enum LeafspanCrossDocumentLinkBuilder {
         )
 
         let store = LeafspanInkPackageStore(rootURL: candidate)
-        try await store.saveDocument(descriptor)
+        try await store.createDocument(descriptor)
         return candidate
     }
 

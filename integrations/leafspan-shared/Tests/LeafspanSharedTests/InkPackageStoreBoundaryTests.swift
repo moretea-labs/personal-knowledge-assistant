@@ -370,4 +370,25 @@ final class InkPackageStoreBoundaryTests: XCTestCase {
             XCTFail("Expected deletePayload on dangling symlink to be rejected")
         } catch is LeafspanPathSecurityError {}
     }
+
+    func testCreateDocumentSeedsLayerPayloadsForImmediateIntegrity() async throws {
+        let tempRoot = try makeTempRoot()
+        defer { try? FileManager.default.removeItem(at: tempRoot) }
+
+        let packageURL = tempRoot.appendingPathComponent("Created.leafnote", isDirectory: true)
+        let store = LeafspanInkPackageStore(rootURL: packageURL)
+        let page = makePage("page-1")
+        let layer = makeLayer("layer-1", pageID: "page-1")
+        let doc = LeafspanInkDocumentDescriptor(pages: [page], layers: [layer])
+
+        try await store.createDocument(doc)
+        let report = try await store.verifyPackageIntegrity()
+        XCTAssertTrue(report.manifestPresent)
+        XCTAssertTrue(report.missingLayerIDs.isEmpty)
+        XCTAssertTrue(report.evictedLayerIDs.isEmpty)
+        XCTAssertFalse(report.hasUnresolvedConflicts)
+        XCTAssertTrue(report.isComplete)
+        let payload = try await store.loadPayload(for: layer)
+        XCTAssertEqual(payload, Data())
+    }
 }
