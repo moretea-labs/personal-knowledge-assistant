@@ -61,6 +61,43 @@ enum IPadLibraryFeedControlsPolicy {
     }
 }
 
+struct IPadShortNotesMutationGate: Equatable {
+    private(set) var isMerging = false
+    private(set) var isMigratingLegacy = false
+    private(set) var inFlightItemURLs: Set<URL> = []
+
+    mutating func beginMerge() -> Bool {
+        guard !isMerging else { return false }
+        isMerging = true
+        return true
+    }
+
+    mutating func endMerge() { isMerging = false }
+
+    mutating func beginLegacyMigration() -> Bool {
+        guard !isMigratingLegacy else { return false }
+        isMigratingLegacy = true
+        return true
+    }
+
+    mutating func endLegacyMigration() { isMigratingLegacy = false }
+
+    mutating func beginItemMutation(_ url: URL) -> Bool {
+        let key = url.standardizedFileURL
+        guard !inFlightItemURLs.contains(key) else { return false }
+        inFlightItemURLs.insert(key)
+        return true
+    }
+
+    mutating func endItemMutation(_ url: URL) {
+        inFlightItemURLs.remove(url.standardizedFileURL)
+    }
+
+    func isItemInFlight(_ url: URL) -> Bool {
+        inFlightItemURLs.contains(url.standardizedFileURL)
+    }
+}
+
 struct IPadShortNotesFeedView: View {
     @EnvironmentObject private var workspace: IPadWorkspaceCoordinator
     @EnvironmentObject private var appearance: IPadAppearanceStore
@@ -76,6 +113,7 @@ struct IPadShortNotesFeedView: View {
     @State private var isSelectingForMerge = false
     @State private var mergeSelection: Set<URL> = []
     @State private var showsLegacyMigrationBanner = false
+    @State private var mutationGate = IPadShortNotesMutationGate()
 
     private static let dateFormatter: RelativeDateTimeFormatter = {
         let f = RelativeDateTimeFormatter()
@@ -153,8 +191,9 @@ struct IPadShortNotesFeedView: View {
             }
             Spacer(minLength: 8)
             Button(String(localized: "Migrate")) {
-                guard let root = workspace.root else { return }
+                guard let root = workspace.root, mutationGate.beginLegacyMigration() else { return }
                 Task {
+                    defer { mutationGate.endLegacyMigration() }
                     do {
                         let count = try await Task.detached(priority: .userInitiated) {
                             try IPadShortNoteService.migrateLegacyQuickCaptureIfNeeded(workspaceRoot: root)
@@ -171,6 +210,7 @@ struct IPadShortNotesFeedView: View {
             }
             .buttonStyle(.borderedProminent)
             .controlSize(.small)
+            .disabled(mutationGate.isMigratingLegacy)
             .accessibilityIdentifier("leafspan.shortNotes.migrateLegacy")
         }
         .padding(14)
@@ -247,7 +287,7 @@ struct IPadShortNotesFeedView: View {
             }
             .buttonStyle(.borderedProminent)
             .controlSize(.small)
-            .disabled(mergeSelection.count < 2)
+            .disabled(mergeSelection.count < 2 || mutationGate.isMerging)
             .accessibilityIdentifier("leafspan.shortNotes.mergeConfirm")
         }
         .padding(12)
@@ -340,9 +380,12 @@ struct IPadShortNotesFeedView: View {
 
     @ViewBuilder
     private func shortNoteContextMenu(note: LeafspanShortNote, doc: LeafspanDocument) -> some View {
+        let isItemBusy = mutationGate.isItemInFlight(doc.url)
         Button {
             let url = doc.url
+            guard mutationGate.beginItemMutation(url) else { return }
             Task {
+                defer { mutationGate.endItemMutation(url) }
                 do {
                     let pinned = try await IPadShortNoteService.togglePinSerialized(at: url)
                     workspace.refreshShortNotes()
@@ -357,19 +400,24 @@ struct IPadShortNotesFeedView: View {
                 systemImage: note.isPinned ? "pin.slash" : "pin"
             )
         }
+        .disabled(isItemBusy)
 
         Button {
+            let url = doc.url
+            guard mutationGate.beginItemMutation(url) else { return }
             Task {
+                defer { mutationGate.endItemMutation(url) }
                 guard let promotedDoc = await workspace.promoteShortNote(doc, selectImmediately: false) else {
                     return
                 }
-                mergeSelection.remove(doc.url.standardizedFileURL)
+                mergeSelection.remove(url.standardizedFileURL)
                 onShowToast(String(localized: "Promoted to Long Note"))
                 onOpenDocument(promotedDoc)
             }
         } label: {
             Label(String(localized: "Promote to Long Note"), systemImage: "arrow.up.doc")
         }
+        .disabled(isItemBusy)
 
         if IPadLibraryFeedControlsPolicy.allowsMergeSelectionContextMenu(isBatchSelecting: isBatchSelecting) {
             Button {
@@ -385,13 +433,17 @@ struct IPadShortNotesFeedView: View {
         Divider()
 
         Button(role: .destructive) {
+            let url = doc.url
+            guard mutationGate.beginItemMutation(url) else { return }
+            defer { mutationGate.endItemMutation(url) }
             if workspace.deleteDocument(doc) {
-                mergeSelection.remove(doc.url.standardizedFileURL)
+                mergeSelection.remove(url.standardizedFileURL)
                 onShowToast(String(localized: "Deleted Short Note"))
             }
         } label: {
             Label(String(localized: "Delete"), systemImage: "trash")
         }
+        .disabled(isItemBusy)
     }
 
     private func toggleMergeSelection(_ url: URL) {
@@ -408,9 +460,10 @@ struct IPadShortNotesFeedView: View {
         let orderedURLs = workspace.shortNotes
             .compactMap { documentForNote($0)?.url }
             .filter { mergeSelection.contains($0.standardizedFileURL) }
-        guard orderedURLs.count >= 2 else { return }
+        guard orderedURLs.count >= 2, mutationGate.beginMerge() else { return }
         let title = String(localized: "Short Notes Synthesis")
         Task {
+            defer { mutationGate.endMerge() }
             do {
                 let mergedURL = try await IPadShortNoteService.mergeToLongNoteSerialized(
                     urls: orderedURLs,

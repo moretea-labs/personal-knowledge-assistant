@@ -993,4 +993,36 @@ final class LeafspanIPadShortNotesTests: XCTestCase {
         XCTAssertTrue(holdGate.canArmPress)
         XCTAssertEqual(holdGate.transcript, "")
     }
+
+    func testShortNotesMutationGatePreventsDoubleSubmitAndCrossActionRaces() {
+        var gate = IPadShortNotesMutationGate()
+
+        XCTAssertTrue(gate.beginMerge())
+        XCTAssertFalse(gate.beginMerge())
+        gate.endMerge()
+        XCTAssertTrue(gate.beginMerge())
+        gate.endMerge()
+
+        XCTAssertTrue(gate.beginLegacyMigration())
+        XCTAssertFalse(gate.beginLegacyMigration())
+        gate.endLegacyMigration()
+        XCTAssertTrue(gate.beginLegacyMigration())
+        gate.endLegacyMigration()
+
+        let noteA = URL(fileURLWithPath: "/tmp/vault/Short Notes/note-a.md")
+        let noteADot = URL(fileURLWithPath: "/tmp/vault/Short Notes/./note-a.md")
+        let noteB = URL(fileURLWithPath: "/tmp/vault/Short Notes/note-b.md")
+
+        XCTAssertFalse(gate.isItemInFlight(noteA))
+        XCTAssertTrue(gate.beginItemMutation(noteA))
+        XCTAssertTrue(gate.isItemInFlight(noteADot))
+        XCTAssertFalse(gate.beginItemMutation(noteADot))
+        XCTAssertTrue(gate.beginItemMutation(noteB))
+
+        gate.endItemMutation(noteADot)
+        XCTAssertFalse(gate.isItemInFlight(noteA))
+        XCTAssertTrue(gate.isItemInFlight(noteB))
+        gate.endItemMutation(noteB)
+        XCTAssertFalse(gate.isItemInFlight(noteB))
+    }
 }
