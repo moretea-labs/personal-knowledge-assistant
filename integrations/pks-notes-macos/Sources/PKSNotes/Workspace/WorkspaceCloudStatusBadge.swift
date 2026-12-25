@@ -301,45 +301,98 @@ struct WorkspaceCloudStatusBadgeView: View {
 /// Context-menu helpers for proactively downloading cloud-only files or folders locally.
 @MainActor
 enum WorkspaceCloudDownloadActions {
-    static func countCloudOnlyDescendants(of folder: URL, in items: [NoteItem]) -> Int {
+    enum FolderCloudDownloadPlan: Equatable, Sendable {
+        case hidden
+        case knownCount(Int)
+        case atLeastCount(Int)
+        case unscanned
+    }
+
+    nonisolated static func folderCloudDownloadPlan(
+        of folder: URL,
+        in items: [NoteItem],
+        isCloudBacked: () -> Bool
+    ) -> FolderCloudDownloadPlan {
         let target = folder.standardizedFileURL.path
         func find(_ list: [NoteItem]) -> NoteItem? {
             for item in list {
                 let p = item.url.standardizedFileURL.path
                 if p == target { return item }
-                if target.hasPrefix(p + "/"), let children = item.children, let found = find(children) {
+                let prefix = p.hasSuffix("/") ? p : p + "/"
+                if target.hasPrefix(prefix), let children = item.children, let found = find(children) {
                     return found
                 }
             }
             return nil
         }
-        guard let node = find(items) else { return 0 }
-        func count(_ list: [NoteItem]) -> Int {
-            list.reduce(0) { sum, item in
+        guard let node = find(items), node.isFolder else { return .hidden }
+        var cloudOnlyCount = 0
+        var hasUnloadedSubfolders = false
+
+        func inspectFolder(_ folderNode: NoteItem) {
+            let children = folderNode.children ?? []
+            if folderNode.knownHasChildren && children.isEmpty {
+                hasUnloadedSubfolders = true
+                return
+            }
+            for item in children {
                 if item.isFolder {
-                    return sum + count(item.children ?? [])
+                    inspectFolder(item)
+                } else if item.isCloudOnly {
+                    cloudOnlyCount += 1
                 }
-                return sum + (item.isCloudOnly ? 1 : 0)
             }
         }
-        return count(node.children ?? [])
+
+        inspectFolder(node)
+        if cloudOnlyCount > 0 {
+            return hasUnloadedSubfolders ? .atLeastCount(cloudOnlyCount) : .knownCount(cloudOnlyCount)
+        }
+        if hasUnloadedSubfolders && isCloudBacked() {
+            return .unscanned
+        }
+        return .hidden
+    }
+
+    nonisolated static func folderMenuTitle(
+        for plan: FolderCloudDownloadPlan,
+        language: AppLanguage
+    ) -> String? {
+        let zh = language.resolved == .simplifiedChinese
+        switch plan {
+        case .hidden:
+            return nil
+        case .knownCount(let count):
+            return zh ? "下载此文件夹到本地 (\(count))" : "Download Folder Locally (\(count))"
+        case .atLeastCount(let count):
+            return zh ? "下载此文件夹到本地 (\(count)+)" : "Download Folder Locally (\(count)+)"
+        case .unscanned:
+            return zh ? "下载此文件夹到本地" : "Download Folder Locally"
+        }
+    }
+
+    nonisolated static func countCloudOnlyDescendants(of folder: URL, in items: [NoteItem]) -> Int {
+        switch folderCloudDownloadPlan(of: folder, in: items, isCloudBacked: { false }) {
+        case .knownCount(let count), .atLeastCount(let count):
+            return count
+        case .hidden, .unscanned:
+            return 0
+        }
     }
 
     static func downloadFile(_ url: URL, model: NotesModel, language: AppLanguage) {
         let zh = language.resolved == .simplifiedChinese
         let name = url.deletingPathExtension().lastPathComponent
         model.message = zh ? "正在从云端下载：\(name)…" : "Downloading from cloud: \(name)…"
-        Task.detached(priority: .userInitiated) { [weak model] in
+        Task { [weak model] in
             do {
-                try await WorkspaceFiles.hydrateUbiquitousItemIfNeeded(url, timeout: .seconds(30))
-                await MainActor.run {
-                    model?.markFilesDownloaded([url])
-                    model?.message = zh ? "已下载到本地：\(name)" : "Downloaded locally: \(name)"
-                }
+                try await Task.detached(priority: .userInitiated) {
+                    try await WorkspaceFiles.hydrateUbiquitousItemIfNeeded(url, timeout: .seconds(30))
+                }.value
+                model?.markFilesDownloaded([url])
+                model?.message = zh ? "已下载到本地：\(name)" : "Downloaded locally: \(name)"
             } catch {
-                await MainActor.run {
-                    model?.message = zh ? "云端下载失败：\(name)" : "Cloud download failed: \(name)"
-                }
+                model?.message = zh ? "云端下载失败：\(name)" : "Cloud download failed: \(name)"
             }
         }
     }
@@ -348,62 +401,61 @@ enum WorkspaceCloudDownloadActions {
         let zh = language.resolved == .simplifiedChinese
         let folderName = folder.lastPathComponent
         model.message = zh ? "正在扫描云端文件：\(folderName)…" : "Scanning cloud files: \(folderName)…"
-        Task.detached(priority: .utility) { [weak model] in
-            var pending: [URL] = []
-            WorkspaceFiles.visitFlatFiles(in: folder) { fileURL in
-                if WorkspaceFiles.isDataless(fileURL) {
-                    pending.append(fileURL)
+        let onBatchDownloaded: @MainActor @Sendable ([URL]) -> Void = { [weak model] batch in
+            model?.markFilesDownloaded(batch)
+        }
+        Task { [weak model] in
+            let pending: [URL] = await Task.detached(priority: .utility) {
+                var found: [URL] = []
+                WorkspaceFiles.visitFlatFiles(in: folder) { fileURL in
+                    if WorkspaceFiles.isDataless(fileURL) {
+                        found.append(fileURL)
+                    }
                 }
-            }
+                return found
+            }.value
             guard !pending.isEmpty else {
-                await MainActor.run {
-                    model?.message = zh ? "文件夹已全部在本地：\(folderName)" : "Folder already local: \(folderName)"
-                }
+                model?.message = zh ? "文件夹已全部在本地：\(folderName)" : "Folder already local: \(folderName)"
                 return
             }
-            await MainActor.run {
-                model?.message = zh
-                    ? "正在从云端下载 \(pending.count) 个文件（\(folderName)）…"
-                    : "Downloading \(pending.count) cloud file(s) from \(folderName)…"
-            }
-            let fm = FileManager.default
-            for fileURL in pending {
-                try? fm.startDownloadingUbiquitousItem(at: fileURL)
-            }
-            let clock = ContinuousClock()
-            let deadline = clock.now.advanced(by: .seconds(45))
-            var remaining = pending
-            var completed: [URL] = []
-            while !remaining.isEmpty && clock.now < deadline {
-                try? await Task.sleep(for: .milliseconds(250))
-                var newlyDone: [URL] = []
-                remaining = remaining.filter { fileURL in
-                    if !WorkspaceFiles.isDataless(fileURL) {
-                        newlyDone.append(fileURL)
-                        return false
-                    }
-                    return true
-                }
-                if !newlyDone.isEmpty {
-                    completed.append(contentsOf: newlyDone)
-                    let batch = newlyDone
-                    await MainActor.run {
-                        model?.markFilesDownloaded(batch)
-                    }
-                }
-            }
-            let doneCount = completed.count
             let totalCount = pending.count
-            await MainActor.run {
-                if remaining.isEmpty {
-                    model?.message = zh
-                        ? "已下载 \(doneCount) 个文件到本地（\(folderName)）"
-                        : "Downloaded \(doneCount) file(s) locally (\(folderName))"
-                } else {
-                    model?.message = zh
-                        ? "已完成 \(doneCount)/\(totalCount) 个文件，其余仍在后台下载"
-                        : "Downloaded \(doneCount)/\(totalCount); remaining files continue in background"
+            model?.message = zh
+                ? "正在从云端下载 \(totalCount) 个文件（\(folderName)）…"
+                : "Downloading \(totalCount) cloud file(s) from \(folderName)…"
+            let result = await Task.detached(priority: .utility) { () -> (completedCount: Int, remainingCount: Int) in
+                let fm = FileManager.default
+                for fileURL in pending {
+                    try? fm.startDownloadingUbiquitousItem(at: fileURL)
                 }
+                let clock = ContinuousClock()
+                let deadline = clock.now.advanced(by: .seconds(45))
+                var remaining = pending
+                var completedCount = 0
+                while !remaining.isEmpty && clock.now < deadline {
+                    try? await Task.sleep(for: .milliseconds(250))
+                    var newlyDone: [URL] = []
+                    remaining = remaining.filter { fileURL in
+                        if !WorkspaceFiles.isDataless(fileURL) {
+                            newlyDone.append(fileURL)
+                            return false
+                        }
+                        return true
+                    }
+                    if !newlyDone.isEmpty {
+                        completedCount += newlyDone.count
+                        await onBatchDownloaded(newlyDone)
+                    }
+                }
+                return (completedCount, remaining.count)
+            }.value
+            if result.remainingCount == 0 {
+                model?.message = zh
+                    ? "已下载 \(result.completedCount) 个文件到本地（\(folderName)）"
+                    : "Downloaded \(result.completedCount) file(s) locally (\(folderName))"
+            } else {
+                model?.message = zh
+                    ? "已完成 \(result.completedCount)/\(totalCount) 个文件，其余仍在后台下载"
+                    : "Downloaded \(result.completedCount)/\(totalCount); remaining files continue in background"
             }
         }
     }
@@ -415,14 +467,13 @@ struct WorkspaceCloudFolderDownloadMenuItem: View {
     let language: AppLanguage
 
     var body: some View {
-        let count = WorkspaceCloudDownloadActions.countCloudOnlyDescendants(of: url, in: model.files)
-        if count > 0 {
-            Button(
-                language.resolved == .simplifiedChinese
-                    ? "下载此文件夹到本地 (\(count))"
-                    : "Download Folder Locally (\(count))",
-                systemImage: "icloud.and.arrow.down"
-            ) {
+        let plan = WorkspaceCloudDownloadActions.folderCloudDownloadPlan(
+            of: url,
+            in: model.files,
+            isCloudBacked: { LeafspanCloudFileInspector.isCloudBackedURL(url) }
+        )
+        if let title = WorkspaceCloudDownloadActions.folderMenuTitle(for: plan, language: language) {
+            Button(title, systemImage: "icloud.and.arrow.down") {
                 WorkspaceCloudDownloadActions.downloadFolder(url, model: model, language: language)
             }
             .accessibilityIdentifier("pks-download-folder-\(url.lastPathComponent)")
