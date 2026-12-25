@@ -642,6 +642,7 @@ struct InspectorPanelView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(theme.canvas)
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("pks-auxiliary-list-panel")
     }
 
@@ -748,7 +749,7 @@ struct InspectorPanelView: View {
 
         if filtered.isEmpty && visibleCitedRegions.isEmpty {
             VStack(alignment: .leading, spacing: 6) {
-                Text(allItems.isEmpty
+                Text(selectedAnnotationColorFilter == nil
                      ? (isChinese ? "暂无 PDF 批注" : "No PDF highlights yet")
                      : (isChinese ? "该颜色下暂无批注" : "No highlights in this color"))
                     .font(.subheadline.weight(.medium))

@@ -673,14 +673,20 @@ public enum LeafspanWikiLinkCodec {
 
     /// Parses a Markdown `[label](url)` destination while preserving `#fragment` on relative paths with spaces.
     public static func linkURL(for raw: String) -> URL? {
-        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        var trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.hasPrefix("<"), trimmed.hasSuffix(">"), trimmed.count >= 2 {
+            trimmed = String(trimmed.dropFirst().dropLast()).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
         guard !trimmed.isEmpty else { return nil }
-        if let direct = URL(string: trimmed) {
+        let hasSchemePrefix = trimmed.range(of: #"^[a-zA-Z][a-zA-Z0-9+.-]*:"#, options: .regularExpression) != nil
+        if hasSchemePrefix, let direct = URL(string: trimmed) {
             return direct
         }
-        let hasSchemePrefix = trimmed.range(of: #"^[a-zA-Z][a-zA-Z0-9+.-]*:"#, options: .regularExpression) != nil
-        if !hasSchemePrefix, let encoded = encodeTarget(trimmed), let url = URL(string: encoded) {
-            return url
+        if !hasSchemePrefix {
+            let normalized = trimmed.removingPercentEncoding ?? trimmed
+            if let encoded = encodeTarget(normalized), let url = URL(string: encoded) {
+                return url
+            }
         }
         if let hashIndex = trimmed.firstIndex(of: "#") {
             let base = String(trimmed[..<hashIndex])

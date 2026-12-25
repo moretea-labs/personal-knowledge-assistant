@@ -7237,6 +7237,7 @@ struct NotesWindow: View {
                     }
                 }
             }
+            .accessibilityElement(children: .contain)
             .accessibilityIdentifier("pks-study-workspace")
         }
     }

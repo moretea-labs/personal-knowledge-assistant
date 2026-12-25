@@ -1500,6 +1500,7 @@ struct NativePDFPreview: View {
 
             if let onToggleAnnotations {
                 let isChinese = language.resolved == .simplifiedChinese
+                let totalMarks = annotationCount + controller.citedRegionCount
                 Button {
                     onToggleAnnotations()
                 } label: {
@@ -1511,7 +1512,6 @@ struct NativePDFPreview: View {
                             Text(isChinese ? "批注" : "Notes")
                                 .font(.caption.weight(.medium))
                         }
-                        let totalMarks = annotationCount + controller.citedRegionCount
                         if totalMarks > 0 {
                             Text("\(totalMarks)")
                                 .font(.system(size: 10, weight: .semibold).monospacedDigit())
@@ -1534,6 +1534,7 @@ struct NativePDFPreview: View {
                 }
                 .buttonStyle(.plain)
                 .help(isChinese ? "查看并管理此 PDF 的高亮、批注与关联笔记引用" : "View highlights, notes & linked note citations for this PDF")
+                .accessibilityLabel(totalMarks > 0 ? (isChinese ? "批注 (\(totalMarks))" : "Notes (\(totalMarks))") : (isChinese ? "批注" : "Notes"))
                 .accessibilityIdentifier("pks-pdf-toggle-annotations")
             }
         }

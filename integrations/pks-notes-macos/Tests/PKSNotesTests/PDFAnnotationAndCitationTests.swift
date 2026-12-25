@@ -836,4 +836,63 @@ final class PDFAnnotationAndCitationTests: XCTestCase {
         XCTAssertEqual(regions.count, 3)
         XCTAssertEqual(regions.map { $0.anchor.page }, [1, 2, 3])
     }
+
+    @MainActor
+    func testBacklinksAndNavigationSupportAngleBracketAndMixedEncodedCJKPDFLinks() throws {
+        let root = try makeTempWorkspace()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let folder = root.appendingPathComponent("Leafspan 上手指南", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let pdfURL = folder.appendingPathComponent("02-PDF批注样本.pdf")
+        try Data("%PDF-1.4\n".utf8).write(to: pdfURL)
+
+        let anchor1 = try XCTUnwrap(PDFSourceAnchor(
+            page: 1,
+            normalizedRects: [CGRect(x: 0.1, y: 0.68, width: 0.8, height: 0.12)],
+            fingerprint: "1111222233334444"
+        ))
+        let anchor2 = try XCTUnwrap(PDFSourceAnchor(
+            page: 2,
+            normalizedRects: [CGRect(x: 0.1, y: 0.72, width: 0.8, height: 0.10)],
+            fingerprint: "5555666677778888"
+        ))
+
+        let angleOnlyNote = root.appendingPathComponent("AngleOnly.md")
+        try "- [第1页](<Leafspan 上手指南/02-PDF批注样本.pdf#\(anchor1.fragment)>)\n".write(
+            to: angleOnlyNote,
+            atomically: true,
+            encoding: .utf8
+        )
+
+        let mixedNote = root.appendingPathComponent("MixedEncoded.md")
+        let mixedTarget = "Leafspan%20上手指南/02-PDF%E6%89%B9%E6%B3%A8%E6%A0%B7%E6%9C%AC.pdf#\(anchor2.fragment)"
+        try "- [第2页](\(mixedTarget))\n".write(
+            to: mixedNote,
+            atomically: true,
+            encoding: .utf8
+        )
+
+        let items = [NoteItem(url: angleOnlyNote, children: nil), NoteItem(url: mixedNote, children: nil)]
+        let backlinks = WorkspaceBacklinks.scan(target: pdfURL, root: root, files: items).backlinks
+        XCTAssertEqual(Set(backlinks.map { $0.source.lastPathComponent }), ["AngleOnly.md", "MixedEncoded.md"])
+
+        let regions = PDFCitationReferenceComposer.extractCitedRegions(for: pdfURL, in: root, backlinks: backlinks)
+        XCTAssertEqual(Set(regions.map { $0.anchor.page }), [1, 2])
+
+        let angleLinkURL = try XCTUnwrap(WorkspaceRelationshipCoordinator.encodedLinkURL(
+            from: "<Leafspan 上手指南/02-PDF批注样本.pdf#\(anchor1.fragment)>"
+        ))
+        XCTAssertEqual(
+            WorkspaceFiles.resolve(angleLinkURL, from: angleOnlyNote, in: root)?.standardizedFileURL.resolvingSymlinksInPath(),
+            pdfURL.standardizedFileURL.resolvingSymlinksInPath()
+        )
+
+        let mixedLinkURL = try XCTUnwrap(WorkspaceRelationshipCoordinator.encodedLinkURL(from: mixedTarget))
+        XCTAssertEqual(
+            WorkspaceFiles.resolve(mixedLinkURL, from: mixedNote, in: root)?.standardizedFileURL.resolvingSymlinksInPath(),
+            pdfURL.standardizedFileURL.resolvingSymlinksInPath()
+        )
+        XCTAssertEqual(PDFPageReference.anchor(from: mixedLinkURL)?.page, 2)
+    }
 }

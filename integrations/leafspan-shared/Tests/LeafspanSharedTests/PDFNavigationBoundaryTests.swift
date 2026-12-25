@@ -287,6 +287,21 @@ struct PDFNavigationBoundaryTests {
         let spaced = try #require(LeafspanWikiLinkCodec.linkURL(for: "Folder/My Doc.pdf#page=3"))
         #expect(spaced.fragment == "page=3")
         #expect(spaced.relativeString == "Folder/My%20Doc.pdf#page=3")
+
+        // CommonMark angle-bracket destinations with spaces & CJK strip <> cleanly.
+        let angleBracket = try #require(
+            LeafspanWikiLinkCodec.linkURL(for: "<Leafspan 上手指南/02-PDF批注与引文样本.pdf#page=1&rects=0.10,0.68,0.80,0.12&fp=1111222233334444>")
+        )
+        #expect(angleBracket.fragment == "page=1&rects=0.10,0.68,0.80,0.12&fp=1111222233334444")
+        #expect(angleBracket.path.removingPercentEncoding == "Leafspan 上手指南/02-PDF批注与引文样本.pdf")
+
+        // Mixed percent-encoded spaces + raw CJK characters do not double-encode %20 -> %2520.
+        let mixedEncoded = try #require(
+            LeafspanWikiLinkCodec.linkURL(for: "Leafspan%20上手指南/02-PDF批注与引文样本.pdf#page=2&rects=0.10,0.72,0.80,0.10&fp=5555666677778888")
+        )
+        #expect(!mixedEncoded.relativeString.contains("%2520"))
+        #expect(mixedEncoded.path.removingPercentEncoding == "Leafspan 上手指南/02-PDF批注与引文样本.pdf")
+        #expect(mixedEncoded.fragment == "page=2&rects=0.10,0.72,0.80,0.10&fp=5555666677778888")
     }
 
     @Test("PDFDarkComfortPolicy resolves auto-dark and sessionOverride without mutating manual preference")

@@ -149,15 +149,18 @@ public enum LeafspanPDFCitedRegionScanner {
         if trimmed.hasPrefix("<"), trimmed.hasSuffix(">"), trimmed.count >= 2 {
             trimmed = String(trimmed.dropFirst().dropLast()).trimmingCharacters(in: .whitespacesAndNewlines)
         }
-        if let direct = URL(string: trimmed) {
+        guard !trimmed.isEmpty else { return nil }
+        if trimmed.contains("://"), let direct = URL(string: trimmed) {
             return direct
         }
         guard let hashIndex = trimmed.firstIndex(of: "#") else {
-            return trimmed.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed).flatMap(URL.init(string:))
+            let normalized = trimmed.removingPercentEncoding ?? trimmed
+            return normalized.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed).flatMap(URL.init(string:))
         }
         let pathPart = String(trimmed[..<hashIndex])
         let fragmentPart = String(trimmed[trimmed.index(after: hashIndex)...])
-        guard let encodedPath = pathPart.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) else {
+        let normalizedPath = pathPart.removingPercentEncoding ?? pathPart
+        guard let encodedPath = normalizedPath.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) else {
             return nil
         }
         return URL(string: "\(encodedPath)#\(fragmentPart)")

@@ -158,4 +158,33 @@ struct PDFCitedRegionsTests {
         )
         #expect(regions.map(\.anchor.page) == [1, 2, 3])
     }
+
+    @Test("Avoids double percent-encoding mixed encoded and raw CJK PDF paths")
+    func supportsPartiallyPercentEncodedCJKPDFPaths() throws {
+        let root = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let folder = root.appendingPathComponent("Leafspan 上手指南", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let pdfURL = folder.appendingPathComponent("02-PDF批注样本.pdf")
+        try Data("%PDF-1.4\n".utf8).write(to: pdfURL)
+
+        let anchor = try #require(LeafspanPDFSourceAnchor(
+            page: 2,
+            normalizedRects: [CGRect(x: 0.1, y: 0.7, width: 0.8, height: 0.1)],
+            fingerprint: "deadbeef12345678"
+        ))
+
+        let noteURL = root.appendingPathComponent("Walkthrough.md")
+        let markdown = "- Mixed link: [p.2](Leafspan%20上手指南/02-PDF%E6%89%B9%E6%B3%A8%E6%A0%B7%E6%9C%AC.pdf#\(anchor.fragment))\n"
+        try markdown.write(to: noteURL, atomically: true, encoding: .utf8)
+
+        let regions = LeafspanPDFCitedRegionScanner.extractCitedRegions(
+            for: pdfURL,
+            in: root,
+            noteSources: [(url: noteURL, title: "Walkthrough")]
+        )
+        #expect(regions.count == 1)
+        #expect(regions.first?.anchor.page == 2)
+    }
 }
