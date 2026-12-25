@@ -1134,6 +1134,7 @@ struct NotesWindow: View {
         }
         .onChange(of: model.selected) { oldNote, note in selectedNoteChanged(from: oldNote, to: note) }
         .modifier(SearchMatchJumpModifier(model: model, isLivePreviewEngine: isLivePreviewEngine, showingMindMap: showingMindMap, editorFocused: $editorFocused, liveEditorJumpRequest: $liveEditorJumpRequest, pendingMarkdownReveal: $pendingMarkdownReveal, applyPendingReveal: applyPendingMarkdownReveal))
+        .modifier(MarkdownAnchorEditorJumpModifier(model: model, isLivePreviewEngine: isLivePreviewEngine, readingMode: mode, showingMindMap: showingMindMap, language: language, liveEditorJumpRequest: $liveEditorJumpRequest))
         .onChange(of: model.anonymousDraftID) { oldID, newID in
             guard let activeID = activeAnonymousMindMapID,
                   oldID == activeID,

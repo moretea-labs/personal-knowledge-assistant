@@ -2379,4 +2379,172 @@ final class LiveMarkdownInlineAndCopyTests: XCTestCase {
         )
         XCTAssertTrue(internalResult?.presentDecorations.contains(.inlineCodePills) == true)
     }
+
+    func testAnchorJumpPolicyResolvesSameDocAndCrossDocFragmentsInLiveAndClassicEditors() throws {
+        let noteURL = URL(fileURLWithPath: "/tmp/vault/06-Showcase.md")
+        let otherURL = URL(fileURLWithPath: "/tmp/vault/01-Welcome.md")
+        let source = """
+        # Showcase
+
+        Intro
+
+        ## 5. 对齐宽表格与嵌套清单
+
+        | A | B |
+        |---|---|
+        | 1 | 2 |
+
+        ## 5. Wide Aligned Table & Nested Checklists
+
+        Done.
+        """
+        let headings = MarkdownOutline.headings(in: source)
+        let zhHeading = try XCTUnwrap(headings.first { $0.title == "5. 对齐宽表格与嵌套清单" })
+        let enHeading = try XCTUnwrap(headings.first { $0.title == "5. Wide Aligned Table & Nested Checklists" })
+
+        // 1. Live Preview same-doc CJK anchor link resolves without stealing focus.
+        let zhReq = LeafspanMarkdownAnchorRequest(note: noteURL, fragment: "5-对齐宽表格与嵌套清单", sectionID: nil, sequence: 1)
+        let zhDecision = LiveMarkdownAnchorJumpPolicy.evaluate(
+            request: zhReq,
+            lastHandledSequence: 0,
+            selectedNote: noteURL,
+            documentIdentity: noteURL.path,
+            draft: source,
+            isLoadingNote: false,
+            hasExternalBody: false,
+            showingMindMap: false,
+            isLivePreviewEngine: true,
+            readingMode: .read,
+            nextJumpSequence: 10
+        )
+        XCTAssertEqual(
+            zhDecision,
+            .jump(
+                LiveMarkdownJumpRequest(
+                    utf16Offset: zhHeading.utf16Offset,
+                    length: 0,
+                    claimFocus: false,
+                    noteURL: noteURL.standardizedFileURL,
+                    documentIdentity: noteURL.path,
+                    sequence: 10
+                ),
+                sequence: 1
+            )
+        )
+
+        // 2. Cross-doc load defers while loadingNote == true, then resolves EN slug once loaded.
+        let enReq = LeafspanMarkdownAnchorRequest(note: noteURL, fragment: "5-wide-aligned-table--nested-checklists", sectionID: nil, sequence: 2)
+        let loadingDecision = LiveMarkdownAnchorJumpPolicy.evaluate(
+            request: enReq,
+            lastHandledSequence: 1,
+            selectedNote: otherURL,
+            documentIdentity: otherURL.path,
+            draft: "",
+            isLoadingNote: true,
+            hasExternalBody: false,
+            showingMindMap: false,
+            isLivePreviewEngine: true,
+            readingMode: .edit,
+            nextJumpSequence: 11
+        )
+        XCTAssertEqual(loadingDecision, .deferUntilReady)
+
+        let loadedDecision = LiveMarkdownAnchorJumpPolicy.evaluate(
+            request: enReq,
+            lastHandledSequence: 1,
+            selectedNote: noteURL,
+            documentIdentity: noteURL.path,
+            draft: source,
+            isLoadingNote: false,
+            hasExternalBody: false,
+            showingMindMap: false,
+            isLivePreviewEngine: false,
+            readingMode: .edit,
+            nextJumpSequence: 11
+        )
+        XCTAssertEqual(
+            loadedDecision,
+            .jump(
+                LiveMarkdownJumpRequest(
+                    utf16Offset: enHeading.utf16Offset,
+                    length: 0,
+                    claimFocus: false,
+                    noteURL: noteURL.standardizedFileURL,
+                    documentIdentity: noteURL.path,
+                    sequence: 11
+                ),
+                sequence: 2
+            )
+        )
+
+        // 3. Classic .read mode and outline sectionID requests consume without jumping editor.
+        XCTAssertEqual(
+            LiveMarkdownAnchorJumpPolicy.evaluate(
+                request: enReq,
+                lastHandledSequence: 1,
+                selectedNote: noteURL,
+                documentIdentity: noteURL.path,
+                draft: source,
+                isLoadingNote: false,
+                hasExternalBody: false,
+                showingMindMap: false,
+                isLivePreviewEngine: false,
+                readingMode: .read,
+                nextJumpSequence: 12
+            ),
+            .consumeWithoutJump(sequence: 2)
+        )
+        let outlineReq = LeafspanMarkdownAnchorRequest(note: noteURL, fragment: "Showcase", sectionID: 0, sequence: 3)
+        XCTAssertEqual(
+            LiveMarkdownAnchorJumpPolicy.evaluate(
+                request: outlineReq,
+                lastHandledSequence: 2,
+                selectedNote: noteURL,
+                documentIdentity: noteURL.path,
+                draft: source,
+                isLoadingNote: false,
+                hasExternalBody: false,
+                showingMindMap: false,
+                isLivePreviewEngine: true,
+                readingMode: .edit,
+                nextJumpSequence: 12
+            ),
+            .consumeWithoutJump(sequence: 3)
+        )
+
+        // 4. Unmatched anchor returns .missingHeading and duplicate sequence defers cleanly.
+        let missingReq = LeafspanMarkdownAnchorRequest(note: noteURL, fragment: "nonexistent-section", sectionID: nil, sequence: 4)
+        XCTAssertEqual(
+            LiveMarkdownAnchorJumpPolicy.evaluate(
+                request: missingReq,
+                lastHandledSequence: 3,
+                selectedNote: noteURL,
+                documentIdentity: noteURL.path,
+                draft: source,
+                isLoadingNote: false,
+                hasExternalBody: false,
+                showingMindMap: false,
+                isLivePreviewEngine: true,
+                readingMode: .edit,
+                nextJumpSequence: 12
+            ),
+            .missingHeading(sequence: 4)
+        )
+        XCTAssertEqual(
+            LiveMarkdownAnchorJumpPolicy.evaluate(
+                request: missingReq,
+                lastHandledSequence: 4,
+                selectedNote: noteURL,
+                documentIdentity: noteURL.path,
+                draft: source,
+                isLoadingNote: false,
+                hasExternalBody: false,
+                showingMindMap: false,
+                isLivePreviewEngine: true,
+                readingMode: .edit,
+                nextJumpSequence: 12
+            ),
+            .deferUntilReady
+        )
+    }
 }

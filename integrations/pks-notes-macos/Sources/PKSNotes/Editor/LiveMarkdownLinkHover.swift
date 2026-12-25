@@ -1,5 +1,6 @@
 import AppKit
 import LeafspanShared
+import SwiftUI
 
 enum LiveMarkdownLinkStyleHelper {
     static func attributes(
@@ -285,5 +286,112 @@ final class LiveMarkdownLinkHoverController {
         pill.frame = NSRect(origin: NSPoint(x: x, y: y), size: pillSize)
         textView.addSubview(pill)
         pillView = pill
+    }
+}
+
+enum LiveMarkdownAnchorJumpDecision: Equatable {
+    case deferUntilReady
+    case consumeWithoutJump(sequence: UInt64)
+    case jump(LiveMarkdownJumpRequest, sequence: UInt64)
+    case missingHeading(sequence: UInt64)
+}
+
+/// Resolves `model.markdownAnchorRequest` for the primary Markdown editor (Live Preview & Classic Source)
+/// so same-document `#anchor` clicks and cross-document `[[Note#Heading]]` jumps scroll the editor
+/// even when Read Preview is not mounted.
+enum LiveMarkdownAnchorJumpPolicy {
+    static func evaluate(
+        request: LeafspanMarkdownAnchorRequest?,
+        lastHandledSequence: UInt64,
+        selectedNote: URL?,
+        documentIdentity: String,
+        draft: String,
+        isLoadingNote: Bool,
+        hasExternalBody: Bool,
+        showingMindMap: Bool,
+        isLivePreviewEngine: Bool,
+        readingMode: ReadingMode,
+        nextJumpSequence: UInt64
+    ) -> LiveMarkdownAnchorJumpDecision {
+        guard let request, request.sequence != lastHandledSequence else {
+            return .deferUntilReady
+        }
+        guard !isLoadingNote, let selectedNote else {
+            return .deferUntilReady
+        }
+        let stdSelected = selectedNote.standardizedFileURL
+        guard request.note.standardizedFileURL == stdSelected else {
+            return .deferUntilReady
+        }
+        let effectiveMode: ReadingMode = isLivePreviewEngine ? .edit : readingMode
+        guard !hasExternalBody,
+              !showingMindMap,
+              request.sectionID == nil,
+              effectiveMode == .edit || effectiveMode == .split else {
+            return .consumeWithoutJump(sequence: request.sequence)
+        }
+        guard let matched = MarkdownOutline.heading(matchingFragment: request.fragment, in: draft) else {
+            return .missingHeading(sequence: request.sequence)
+        }
+        return .jump(
+            LiveMarkdownJumpRequest(
+                utf16Offset: matched.utf16Offset,
+                length: 0,
+                claimFocus: false,
+                noteURL: stdSelected,
+                documentIdentity: documentIdentity,
+                sequence: nextJumpSequence
+            ),
+            sequence: request.sequence
+        )
+    }
+}
+
+struct MarkdownAnchorEditorJumpModifier: ViewModifier {
+    @ObservedObject var model: NotesModel
+    let isLivePreviewEngine: Bool
+    let readingMode: ReadingMode
+    let showingMindMap: Bool
+    let language: AppLanguage
+    @Binding var liveEditorJumpRequest: LiveMarkdownJumpRequest?
+
+    @State private var lastHandledAnchorSequence: UInt64 = 0
+
+    func body(content: Content) -> some View {
+        content
+            .onAppear { applyIfNeeded() }
+            .onChange(of: model.markdownAnchorRequest?.sequence) { _, _ in applyIfNeeded() }
+            .onChange(of: model.loadingNote) { _, isLoading in
+                if !isLoading { applyIfNeeded() }
+            }
+    }
+
+    private func applyIfNeeded() {
+        let decision = LiveMarkdownAnchorJumpPolicy.evaluate(
+            request: model.markdownAnchorRequest,
+            lastHandledSequence: lastHandledAnchorSequence,
+            selectedNote: model.selected,
+            documentIdentity: model.documentIdentity,
+            draft: model.draft,
+            isLoadingNote: model.loadingNote,
+            hasExternalBody: model.externalBody != nil,
+            showingMindMap: showingMindMap,
+            isLivePreviewEngine: isLivePreviewEngine,
+            readingMode: readingMode,
+            nextJumpSequence: (liveEditorJumpRequest?.sequence ?? 0) &+ 1
+        )
+        switch decision {
+        case .deferUntilReady:
+            break
+        case .consumeWithoutJump(let sequence):
+            lastHandledAnchorSequence = sequence
+        case .jump(let jump, let sequence):
+            lastHandledAnchorSequence = sequence
+            model.message = nil
+            liveEditorJumpRequest = jump
+        case .missingHeading(let sequence):
+            lastHandledAnchorSequence = sequence
+            model.message = language.text("Heading not found in linked note.")
+        }
     }
 }
