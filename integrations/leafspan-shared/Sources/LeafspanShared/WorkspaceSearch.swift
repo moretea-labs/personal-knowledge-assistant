@@ -55,6 +55,8 @@ public final class LeafspanWorkspaceSearchCache: @unchecked Sendable {
         lock.unlock()
     }
 
+    private static let leafnoteDescriptorFilenames = ["manifest.json", "document.json"]
+
     public func invalidate(path: String) {
         let stdURL = URL(fileURLWithPath: path).standardizedFileURL
         let stdPath = stdURL.path
@@ -64,9 +66,11 @@ public final class LeafspanWorkspaceSearchCache: @unchecked Sendable {
             if let removed = entries.removeValue(forKey: candidate) {
                 currentTotalBytes = max(0, currentTotalBytes - removed.bytes)
             }
-            let leafnoteDescriptor = candidate + "/document.json"
-            if let removed = entries.removeValue(forKey: leafnoteDescriptor) {
-                currentTotalBytes = max(0, currentTotalBytes - removed.bytes)
+            for filename in Self.leafnoteDescriptorFilenames {
+                let leafnoteDescriptor = candidate == "/" ? "/\(filename)" : "\(candidate)/\(filename)"
+                if let removed = entries.removeValue(forKey: leafnoteDescriptor) {
+                    currentTotalBytes = max(0, currentTotalBytes - removed.bytes)
+                }
             }
         }
         lock.unlock()
@@ -108,9 +112,12 @@ public final class LeafspanWorkspaceSearchCache: @unchecked Sendable {
         defer { lock.unlock() }
         var removedCount = 0
         for key in Array(entries.keys) where prefixes.contains(where: { key.hasPrefix($0) }) {
-            let isDocumentAlive = expandedValidPaths.contains(key)
-                || (key.hasSuffix("/document.json")
-                    && expandedValidPaths.contains(String(key.dropLast("/document.json".count))))
+            let isLeafnoteDescriptorAlive = Self.leafnoteDescriptorFilenames.contains { filename in
+                let suffix = "/\(filename)"
+                return key.hasSuffix(suffix)
+                    && expandedValidPaths.contains(String(key.dropLast(suffix.count)))
+            }
+            let isDocumentAlive = expandedValidPaths.contains(key) || isLeafnoteDescriptorAlive
             if !isDocumentAlive, let removed = entries.removeValue(forKey: key) {
                 currentTotalBytes = max(0, currentTotalBytes - removed.bytes)
                 removedCount += 1
@@ -509,19 +516,16 @@ public enum LeafspanWorkspaceSearch {
             return draft
         }
         if isLeafnote {
-            let descriptorURL = item.url.appendingPathComponent("document.json", isDirectory: false)
             if state.attemptedFiles >= limits.files || state.remainingBytes <= 0 {
                 state.coverage.limited = true
                 state.coverage.skippedFiles += 1
                 return nil
             }
-            guard let descriptorStamp = LeafspanSearchFileAccess.fileStampIfContained(
-                descriptorURL, inRootPath: prepared.rootPath, canonicalRootPath: prepared.canonicalRootPath
-            ) else {
-                state.coverage.skippedFiles += 1
-                return nil
-            }
-            if descriptorStamp.isDataless {
+            guard let descriptorURL = resolveLeafnoteDescriptorURL(for: item.url),
+                  let descriptorStamp = LeafspanSearchFileAccess.fileStampIfContained(
+                    descriptorURL, inRootPath: prepared.rootPath, canonicalRootPath: prepared.canonicalRootPath
+                  ),
+                  !descriptorStamp.isDataless else {
                 state.coverage.skippedFiles += 1
                 return nil
             }
@@ -936,6 +940,19 @@ public enum LeafspanWorkspaceSearch {
         let end = text.index(start, offsetBy: 240, limitedBy: text.endIndex) ?? text.endIndex
         return (start > text.startIndex ? "…" : "") + String(text[start..<end])
             + (end < text.endIndex ? "…" : "")
+    }
+
+    private static func resolveLeafnoteDescriptorURL(for packageURL: URL) -> URL? {
+        let manifestURL = packageURL.appendingPathComponent("manifest.json", isDirectory: false)
+        var info = Darwin.stat()
+        if manifestURL.path.withCString({ Darwin.lstat($0, &info) }) == 0 {
+            return manifestURL
+        }
+        // Evicted canonical manifest.json must not fall back to a stale legacy document.json.
+        if LeafspanCloudFileInspector.hasEvictedPlaceholder(at: manifestURL) {
+            return nil
+        }
+        return packageURL.appendingPathComponent("document.json", isDirectory: false)
     }
 
     private static func readLeafnoteSearchableText(_ descriptorURL: URL, maxBytes: Int) -> (text: String, bytes: Int)? {
