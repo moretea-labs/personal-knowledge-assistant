@@ -92,7 +92,9 @@ struct LeafspanRichWebBlockView: View {
             canvasHex: canvasHex,
             source: source
         )
-        let resolvedHeight = renderedHeight ?? LeafspanRichBlockHeightCache.height(for: renderKey) ?? 110
+        let resolvedHeight = renderedHeight
+            ?? LeafspanRichBlockHeightCache.height(for: renderKey)
+            ?? Self.estimatedFallbackHeight(kind: kind, source: source)
 
         RichWebBlockRepresentable(
             kind: kind,
@@ -108,6 +110,16 @@ struct LeafspanRichWebBlockView: View {
             renderedHeight: $renderedHeight
         )
         .frame(height: viewportHeight ?? max(kind == .math ? 56 : 110, resolvedHeight))
+    }
+
+    /// Estimate a reasonable placeholder height before WKWebView reports its measured SVG size,
+    /// reducing layout jumps when uncached diagrams or multi-line math blocks hydrate asynchronously.
+    static func estimatedFallbackHeight(kind: LeafspanRichBlockKind, source: String) -> CGFloat {
+        let lineCount = max(1, source.split(separator: "\n", omittingEmptySubsequences: false).count)
+        if kind == .math {
+            return min(240, max(56, CGFloat(36 + lineCount * 22)))
+        }
+        return min(520, max(160, CGFloat(120 + lineCount * 22)))
     }
 
     private static func stableRenderKey(

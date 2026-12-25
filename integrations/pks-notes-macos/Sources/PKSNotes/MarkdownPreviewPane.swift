@@ -1138,6 +1138,14 @@ struct MarkdownPreviewPane: View {
             let reusableSections: [ParsedMarkdownSection] = (cache?.identity == documentID)
                 ? (cache?.sections ?? [])
                 : MarkdownPreviewSnapshotStore.shared.reusableSections(for: documentID)
+            if match == nil, anchor == nil, cache?.identity != documentID,
+               let partial = await MarkdownPreviewProgressiveHead.prepare(
+                   rawSource: rawSource, identity: documentID, revision: documentRevision
+               ), !Task.isCancelled {
+                cache = partial; renderedRevision &+= 1
+            }
+            guard !Task.isCancelled else { return }
+
             let parser = Task.detached(priority: .userInitiated) { () -> (MarkdownPreviewPreparation, [MarkdownOutlineHeading], [Int: String])? in
                 guard !Task.isCancelled else { return nil }
                 let compacted = PDFCitationReferenceComposer.compactPDFLinksForPreview(in: rawSource)

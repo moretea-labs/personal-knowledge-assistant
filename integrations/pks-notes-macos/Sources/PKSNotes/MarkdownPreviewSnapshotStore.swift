@@ -93,3 +93,63 @@ final class MarkdownPreviewSnapshotStore {
         }
     }
 }
+
+
+enum MarkdownPreviewProgressiveHead {
+    static let minimumSourceBytes = 8_000
+    static let targetSliceBytes = 2_400
+
+    /// Return an initial above-the-fold slice for long uncached documents so the title and
+    /// first screen of prose can appear immediately while the full parse completes in the background.
+    static func leadingSlice(
+        in text: String,
+        codeLines suppliedCodeLines: [Bool]? = nil,
+        targetBytes: Int = targetSliceBytes
+    ) -> String? {
+        guard text.utf8.count >= minimumSourceBytes else { return nil }
+        let lines = text.split(separator: "\n", omittingEmptySubsequences: false)
+        let codeLines = suppliedCodeLines ?? MindMapOutline.blockCodeLineFlags(in: text)
+        guard lines.count > 16 else { return nil }
+        var bytes = 0
+        var endIndex = 0
+        for (idx, line) in lines.enumerated() {
+            bytes += line.utf8.count + 1
+            let insideCode = idx < codeLines.count && codeLines[idx]
+            if bytes >= targetBytes, !insideCode, line.trimmingCharacters(in: .whitespaces).isEmpty {
+                endIndex = idx
+                break
+            }
+        }
+        guard endIndex >= 3, endIndex + 1 < lines.count else { return nil }
+        return lines[...endIndex].joined(separator: "\n")
+    }
+
+    static func prepare(
+        rawSource: String,
+        identity: String,
+        revision: UInt64
+    ) async -> MarkdownPreviewSnapshot? {
+        guard let headSlice = leadingSlice(in: rawSource) else { return nil }
+        let task = Task.detached(priority: .userInitiated) { () -> MarkdownPreviewPreparation? in
+            guard !Task.isCancelled else { return nil }
+            let compacted = PDFCitationReferenceComposer.compactPDFLinksForPreview(in: headSlice)
+            let input = MarkdownMathPreprocessor.transformForPreview(compacted)
+            let codeLines = MindMapOutline.blockCodeLineFlags(in: input)
+            return Task.isCancelled
+                ? nil
+                : MarkdownPreviewParsing.preparation(input, match: nil, anchorFragment: nil, codeLines: codeLines)
+        }
+        guard let headPrep = await task.value, !Task.isCancelled, !headPrep.sections.isEmpty else {
+            return nil
+        }
+        return MarkdownPreviewSnapshot(
+            identity: identity,
+            revision: revision,
+            matchID: nil,
+            sections: headPrep.sections,
+            sectionedForNavigation: false,
+            scrollHeadings: [],
+            headingTitles: [:]
+        )
+    }
+}
