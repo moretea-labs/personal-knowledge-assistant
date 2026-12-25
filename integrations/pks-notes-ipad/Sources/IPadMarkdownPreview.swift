@@ -125,18 +125,12 @@ struct MarkdownFilePreview: View {
                 }
             } else if mode == .edit {
                 editorSurface
-            } else if let expandedRichBlock {
-                IPadRichBlockExpandedView(
-                    block: expandedRichBlock,
-                    onClose: {
-                        self.expandedRichBlock = nil
-                    }
-                )
             } else {
                 readerSurface
             }
         }
         .background(appearance.theme.canvas)
+        .modifier(IPadExpandedRichBlockOverlayModifier(expandedRichBlock: $expandedRichBlock, mode: mode, noteURL: url))
         .overlay {
             IPadMarkdownLoadOverlay(
                 isLoading: isLoadingDocument,
@@ -711,32 +705,16 @@ struct MarkdownFilePreview: View {
     }
 
     private func openInternalNoteLink(_ link: URL) -> Bool {
-        if let headingID = IPadMarkdownLinkResolver.matchingHeadingID(
-            forAnchorURL: link,
-            in: cachedHeadings.isEmpty ? LeafspanMarkdownParser.headings(in: document.draft) : cachedHeadings
-        ) {
-            scrollToHeadingID = headingID
-            return true
-        }
-        return IPadMarkdownLinkResolver.open(
-            link: link,
-            sourceURL: url,
-            workspace: workspace,
-            foundation: foundation
+        IPadMarkdownLinkResolver.openOrScrollToAnchor(
+            link: link, sourceURL: url, draft: document.draft, cachedHeadings: cachedHeadings,
+            workspace: workspace, foundation: foundation, scrollToHeading: { scrollToHeadingID = $0 }
         )
     }
 
     private var documentCommandActions: IPadDocumentCommandActions {
-        commandTarget.save = save
-        commandTarget.toggleEditing = toggleEditingMode
-        commandTarget.toggleSplit = toggleSplitMode
-        commandTarget.toggleMindMap = toggleMindMapMode
-        return IPadDocumentCommandActions(
-            target: commandTarget,
-            canSave: document.isDirty && !loadFailed,
-            isSplitActive: mode == .split,
-            isLivePreview: isLivePreviewEngine
-        )
+        commandTarget.save = save; commandTarget.toggleEditing = toggleEditingMode
+        commandTarget.toggleSplit = toggleSplitMode; commandTarget.toggleMindMap = toggleMindMapMode
+        return IPadDocumentCommandActions(target: commandTarget, canSave: document.isDirty && !loadFailed, isSplitActive: mode == .split, isLivePreview: isLivePreviewEngine)
     }
 
     private func dismissKeyboard() {
@@ -745,22 +723,14 @@ struct MarkdownFilePreview: View {
 
     private func setMode(_ newMode: IPadMarkdownMode) {
         guard !loadFailed else { return }
-        let resolved = IPadMarkdownSplitTransition.resolvedMode(
-            requested: newMode,
-            isLivePreviewEngine: isLivePreviewEngine
-        )
+        let resolved = IPadMarkdownSplitTransition.resolvedMode(requested: newMode, isLivePreviewEngine: isLivePreviewEngine)
         if resolved != .edit && resolved != .split { dismissKeyboard() }
-        onActivate?()
-        expandedRichBlock = nil
-        mode = resolved
+        onActivate?(); expandedRichBlock = nil; mode = resolved
         onPresentationModeChange?(resolved.sharedMode)
     }
 
     private func toggleEditingMode() {
-        guard !isLivePreviewEngine else {
-            if mode == .mindMap || mode == .split { setMode(.edit) }
-            return
-        }
+        guard !isLivePreviewEngine else { if mode == .mindMap || mode == .split { setMode(.edit) }; return }
         setMode(mode == .edit ? .read : .edit)
     }
 
@@ -769,9 +739,7 @@ struct MarkdownFilePreview: View {
         setMode(IPadMarkdownSplitTransition.toggledSplitMode(currentMode: mode, isLivePreviewEngine: isLivePreviewEngine))
     }
 
-    private func toggleMindMapMode() {
-        setMode(mode == .mindMap ? (isLivePreviewEngine ? .edit : .read) : .mindMap)
-    }
+    private func toggleMindMapMode() { setMode(mode == .mindMap ? (isLivePreviewEngine ? .edit : .read) : .mindMap) }
 
     private func configureMindMapUndoTarget() {
         mindMapUndoTarget.apply = { transaction in

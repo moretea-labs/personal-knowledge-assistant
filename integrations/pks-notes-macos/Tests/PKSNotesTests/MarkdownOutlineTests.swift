@@ -364,4 +364,64 @@ final class MarkdownOutlineTests: XCTestCase {
             XCTAssertNotNil(MarkdownOutline.lineRange(in: crlfLarge, lineIndex: startLine))
         }
     }
+
+    func testEffectiveAuxiliaryPresentationFallsBackToSheetWhenNarrow() {
+        XCTAssertEqual(
+            NotesGeometry.effectiveAuxiliaryPresentation(
+                preference: "pane",
+                availableWidth: 800,
+                minimumMainWidth: 640
+            ),
+            "sheet",
+            "Narrow windows that present the inspector as a modal sheet must report sheet presentation so heading/link/annotation jumps auto-dismiss."
+        )
+        XCTAssertEqual(
+            NotesGeometry.effectiveAuxiliaryPresentation(
+                preference: "pane",
+                availableWidth: 1200,
+                minimumMainWidth: 640
+            ),
+            "pane"
+        )
+        XCTAssertEqual(
+            NotesGeometry.effectiveAuxiliaryPresentation(
+                preference: "sheet",
+                availableWidth: 1600,
+                minimumMainWidth: 640
+            ),
+            "sheet"
+        )
+    }
+
+    func testMenuBarKeyboardShortcutsHaveNoCommandCollisions() throws {
+        let appURL = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .appendingPathComponent("Sources/PKSNotes/PKSNotesApp.swift")
+        let source = try String(contentsOf: appURL, encoding: .utf8)
+        let lines = source.components(separatedBy: .newlines)
+        guard let commandsStart = lines.firstIndex(where: { $0.contains(".commands {") }),
+              let commandsEnd = lines[commandsStart...].firstIndex(where: { $0.contains("private struct SearchStateInvalidationHost") }) else {
+            return XCTFail("Could not locate .commands block in PKSNotesApp.swift")
+        }
+
+        let regex = try NSRegularExpression(pattern: #"\.keyboardShortcut\(([^)]+)\)"#)
+        var seen: [String: Int] = [:]
+        for idx in commandsStart..<commandsEnd {
+            let line = lines[idx]
+            let range = NSRange(line.startIndex..., in: line)
+            for match in regex.matches(in: line, range: range) {
+                guard let cap = Range(match.range(at: 1), in: line) else { continue }
+                let normalized = line[cap].replacingOccurrences(of: " ", with: "")
+                if let firstLine = seen[normalized] {
+                    XCTFail("Duplicate menu keyboard shortcut \(normalized) at lines \(firstLine + 1) and \(idx + 1)")
+                } else {
+                    seen[normalized] = idx
+                }
+            }
+        }
+        XCTAssertNotNil(seen[#""p",modifiers:.command"#], "Quick Open must own Cmd+P")
+        XCTAssertNotNil(seen[#""v",modifiers:[.command,.shift]"#], "Paste as Plain Text must own Cmd+Shift+V")
+    }
 }

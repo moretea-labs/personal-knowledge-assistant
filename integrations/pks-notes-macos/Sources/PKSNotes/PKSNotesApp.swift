@@ -146,7 +146,7 @@ struct PKSNotesApp: App {
                     NotificationCenter.default.post(name: NotesMenuEvent.newWhiteboard, object: nil)
                 }
                 .keyboardShortcut("w", modifiers: [.command, .option])
-                Button(language.resolved == .simplifiedChinese ? "语音听写 / 闪记" : "Voice Dictation & Capture") { NotificationCenter.default.post(name: NotesMenuEvent.voiceQuickCapture, object: nil) }.keyboardShortcut("v", modifiers: [.command, .shift])
+                Button(language.resolved == .simplifiedChinese ? "语音听写 / 闪记" : "Voice Dictation & Capture") { NotificationCenter.default.post(name: NotesMenuEvent.voiceQuickCapture, object: nil) }.keyboardShortcut("v", modifiers: [.command, .option])
                 Menu(language.text("Import Mind Map")) {
                     Button(language.text("Import XMind File…")) {
                         NotificationCenter.default.post(name: NotesMenuEvent.importXMind, object: nil)
@@ -215,7 +215,7 @@ struct PKSNotesApp: App {
                 Button(language.text("Print…")) {
                     NotificationCenter.default.post(name: NotesMenuEvent.printMarkdown, object: nil)
                 }
-                .keyboardShortcut("p", modifiers: .command)
+                .keyboardShortcut("p", modifiers: [.command, .option])
                 .disabled(
                     !(
                         (model.activePaneIsSecondary && model.secondaryPaneHasMarkdown)
@@ -5271,11 +5271,12 @@ struct NotesWindow: View {
         } detail: {
             GeometryReader { geometry in
                 let auxiliaryMinimumMainWidth = currentSurface.auxiliaryMinimumMainWidth
-                let inlineAuxiliary = auxiliaryListPresentation != "sheet"
-                    && NotesGeometry.fitsInlineAuxiliary(
-                        availableWidth: geometry.size.width,
-                        minimumMainWidth: auxiliaryMinimumMainWidth
-                    )
+                let effectiveAuxiliaryPresentation = NotesGeometry.effectiveAuxiliaryPresentation(
+                    preference: auxiliaryListPresentation,
+                    availableWidth: geometry.size.width,
+                    minimumMainWidth: auxiliaryMinimumMainWidth
+                )
+                let inlineAuxiliary = effectiveAuxiliaryPresentation != "sheet"
 
                 HStack(spacing: NotesGeometry.workspacePanelGap) {
                     DocumentContentInvalidationHost(state: model.documentContentState) {
@@ -5308,7 +5309,7 @@ struct NotesWindow: View {
 
                     if model.externalBody == nil
                         && inlineAuxiliary && (showingOutline || showingBacklinks || (showingPDFAnnotations && model.previewPDF != nil)) {
-                        auxiliaryListPanel
+                        auxiliaryListPanel(presentedAsSheet: false)
                             .frame(width: NotesGeometry.auxiliaryPanelWidth)
                             .background(theme.canvas)
                             .clipShape(RoundedRectangle(
@@ -5369,12 +5370,12 @@ struct NotesWindow: View {
                 .sheet(isPresented: Binding(
                     get: {
                         model.externalBody == nil
-                            && (auxiliaryListPresentation == "sheet" || !inlineAuxiliary)
+                            && !inlineAuxiliary
                             && (showingOutline || showingBacklinks || (showingPDFAnnotations && model.previewPDF != nil))
                     },
                     set: { if !$0 { showingOutline = false; showingBacklinks = false; showingPDFAnnotations = false } }
                 )) {
-                    auxiliaryListPanel.frame(width: 550, height: 610)
+                    auxiliaryListPanel(presentedAsSheet: true).frame(width: 550, height: 610)
                 }
             }
         }
@@ -6718,12 +6719,10 @@ struct NotesWindow: View {
             : effectiveInspectedPane
 
         if let resolved = model.resolveLocalKnowledgeLinkURL(link.target, relativeTo: inspectedDocumentURL) {
-            if auxiliaryListPresentation == "sheet" { showingBacklinks = false }
             openURLInPane(resolved, pane: targetPane, fragment: WorkspaceFiles.knowledgeFragment(in: link.target))
             return
         }
 
-        if auxiliaryListPresentation == "sheet" { showingBacklinks = false }
         _ = model.openKnowledgeLink(
             link.target,
             relativeTo: inspectedDocumentURL,
@@ -6750,7 +6749,6 @@ struct NotesWindow: View {
             activePane = .primary
             return
         }
-        if auxiliaryListPresentation == "sheet" { showingBacklinks = false }
         openURLInPane(source, pane: targetPane, lineIndex: location.lineIndex)
     }
 
@@ -6759,11 +6757,9 @@ struct NotesWindow: View {
             let targetPane: WorkbenchSlot = inOppositePane
                 ? (effectiveInspectedPane == .primary ? .secondary : .primary)
                 : effectiveInspectedPane
-            if auxiliaryListPresentation == "sheet" { showingBacklinks = false }
             openURLInPane(localURL, pane: targetPane)
             return
         }
-        if auxiliaryListPresentation == "sheet" { showingBacklinks = false }
         model.openResult(hit)
     }
 
@@ -6788,7 +6784,7 @@ struct NotesWindow: View {
         )
     }
 
-    private var auxiliaryListPanel: some View {
+    private func auxiliaryListPanel(presentedAsSheet: Bool) -> some View {
         let activePDFController = inspectedIsSecondary ? secondaryPDFReaderController : pdfReaderController
         return InspectorPanelView(
             relationshipState: model.relationshipState,
@@ -6800,7 +6796,7 @@ struct NotesWindow: View {
             showingMindMap: showingMindMap && !inspectedIsSecondary,
             mindMapSelectionLine: mindMapSelectionLine,
             hasPrimaryInspectorContent: hasPrimaryInspectorContent,
-            auxiliaryListPresentation: auxiliaryListPresentation,
+            auxiliaryListPresentation: presentedAsSheet ? "sheet" : "pane",
             showingOutline: $showingOutline,
             showingBacklinks: $showingBacklinks,
             showingPDFAnnotations: $showingPDFAnnotations,
@@ -6808,12 +6804,10 @@ struct NotesWindow: View {
             onRequestPro: { feature in presentProPaywall(feature) },
             onJumpToOutlineHeading: { jumpToInspectedOutlineHeading($0) },
             onBeginLinkRepair: { beginLinkRepair($0) },
-            onOpenBacklinkLocation: { openBacklinkLocation($0, location: $1) },
+            onOpenBacklinkLocation: { openBacklinkLocation($0, location: $1); if presentedAsSheet { showingBacklinks = false } },
             onBeginMindMapLink: { beginMindMapLink(nodeID: $0, section: $1) },
-            onRevealMarkdownLine: { revealMarkdownLine($0) },
-            onJumpToPDFAnnotation: { annotation in
-                activePDFController.jumpToAnnotation(annotation)
-            },
+            onRevealMarkdownLine: { revealMarkdownLine($0); if presentedAsSheet { showingOutline = false; showingBacklinks = false } },
+            onJumpToPDFAnnotation: { activePDFController.jumpToAnnotation($0); if presentedAsSheet { showingPDFAnnotations = false } },
             onExportPDFAnnotations: {
                 exportCurrentPDFAnnotationsToNote()
             },
@@ -6845,15 +6839,9 @@ struct NotesWindow: View {
                     inspectorPinnedPane = effectiveInspectedPane
                 }
             },
-            onOpenOutgoingLink: { presentation, inOppositePane in
-                openInspectedOutgoingLink(presentation, inOppositePane: inOppositePane)
-            },
-            onOpenBacklinkLocationInPane: { backlink, location, inOppositePane in
-                openInspectedBacklinkLocation(backlink, location: location, inOppositePane: inOppositePane)
-            },
-            onOpenRelatedHit: { hit, inOppositePane in
-                openInspectedRelatedHit(hit, inOppositePane: inOppositePane)
-            },
+            onOpenOutgoingLink: { openInspectedOutgoingLink($0, inOppositePane: $1); if presentedAsSheet { showingBacklinks = false } },
+            onOpenBacklinkLocationInPane: { openInspectedBacklinkLocation($0, location: $1, inOppositePane: $2); if presentedAsSheet { showingBacklinks = false } },
+            onOpenRelatedHit: { openInspectedRelatedHit($0, inOppositePane: $1); if presentedAsSheet { showingBacklinks = false } },
             onRefreshRelationships: {
                 refreshInspectedRelationships()
             },

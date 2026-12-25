@@ -241,6 +241,26 @@ enum IPadMarkdownLinkResolver {
     }
 
     @MainActor
+    static func openOrScrollToAnchor(
+        link: URL,
+        sourceURL: URL,
+        draft: String,
+        cachedHeadings: [LeafspanMarkdownHeading],
+        workspace: IPadWorkspaceCoordinator,
+        foundation: IPadWorkspaceFoundationState,
+        scrollToHeading: (Int) -> Void
+    ) -> Bool {
+        if let headingID = matchingHeadingID(
+            forAnchorURL: link,
+            in: cachedHeadings.isEmpty ? LeafspanMarkdownParser.headings(in: draft) : cachedHeadings
+        ) {
+            scrollToHeading(headingID)
+            return true
+        }
+        return open(link: link, sourceURL: sourceURL, workspace: workspace, foundation: foundation)
+    }
+
+    @MainActor
     static func open(
         link: URL,
         sourceURL: URL,

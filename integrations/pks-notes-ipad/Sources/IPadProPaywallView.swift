@@ -71,6 +71,7 @@ struct IPadProPaywallView: View {
         .padding(14)
         .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(appearance.theme.accent.opacity(0.10)))
         .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(appearance.theme.accent.opacity(0.28), lineWidth: 1))
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("leafspan.ipad.pro.contextualSpotlight")
     }
 

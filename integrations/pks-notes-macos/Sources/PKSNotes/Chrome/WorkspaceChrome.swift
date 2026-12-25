@@ -128,6 +128,20 @@ enum NotesGeometry {
             + workspacePanelInset * 2 + workspacePanelGap
     }
 
+    static func effectiveAuxiliaryPresentation(
+        preference: String,
+        availableWidth: CGFloat,
+        minimumMainWidth: CGFloat
+    ) -> String {
+        if preference == "sheet" || !fitsInlineAuxiliary(
+            availableWidth: availableWidth,
+            minimumMainWidth: minimumMainWidth
+        ) {
+            return "sheet"
+        }
+        return "pane"
+    }
+
     static func workspaceTitle(_ root: URL?, language: AppLanguage) -> String {
         guard let root else { return language.text("Choose Workspace…") }
         let name = root.lastPathComponent
