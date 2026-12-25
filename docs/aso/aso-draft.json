@@ -1,0 +1,33 @@
+{
+  "appID": "6831932674",
+  "bundleID": "com.moretea.pks.notes",
+  "status": "ready-for-asc-v1.5-upload",
+  "version": "1.5",
+  "notes": "Aligned with release/1.5 iOS/iPadOS + macOS capabilities. Ready to sync to App Store Connect.",
+  "localizations": {
+    "en-US": {
+      "name": "Leafspan: PDF Notes & Markup",
+      "subtitle": "Local Markdown & Mind Maps",
+      "keywords": "notebook,annotate,handwriting,pencil,reader,highlight,study,outline,sketch,wiki,backlinks,offline",
+      "promotionalText": "Own your notes as plain Markdown. Annotate PDFs, sketch with Apple Pencil, visualize outlines as mind maps, and unlock Pro once with no subscription."
+    },
+    "zh-Hans": {
+      "name": "Leafspan - PDF批注与阅读笔记",
+      "subtitle": "Markdown 编辑器与思维导图",
+      "keywords": "笔记本,手写,手写笔,无纸化,手账,论文,文献,摘录,高亮,双链,大纲,脑图,白板,知识库,考研,复习,读书,写作,本地,离线",
+      "promotionalText": "笔记始终是你自己的 Markdown 文件。支持 PDF 批注、手写笔记、思维导图与双链知识库，一次性买断无订阅。"
+    },
+    "zh-Hant": {
+      "name": "Leafspan - PDF批註與閱讀筆記",
+      "subtitle": "Markdown 編輯器與心智圖",
+      "keywords": "筆記本,手寫,手寫筆,無紙化,手帳,論文,文獻,摘錄,螢光筆,雙鏈,大綱,腦圖,白板,知識庫,考試,複習,讀書,寫作,本機,離線",
+      "promotionalText": "筆記始終屬於你自己的 Markdown 檔案。支援 PDF 批註、手寫筆記、心智圖與雙鏈知識庫，一次性買斷無訂閱。"
+    },
+    "ja": {
+      "name": "Leafspan: PDF注釈とノート",
+      "subtitle": "ローカルMarkdown・マインドマップ",
+      "keywords": "手書き,ノート,メモ,ApplePencil,論文,勉強,読書,アウトライン,思考整理,知識管理,オフライン,PDF,図解,日記,カード",
+      "promotionalText": "ノートを標準Markdownで手元に保管。PDF注釈、手書きメモ、マインドマップ、双方向リンクを買い切りProで利用可能。"
+    }
+  }
+}
