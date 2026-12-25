@@ -635,3 +635,7 @@
 "Ink Black" = "墨黑色";
 "Bold Stroke" = "粗笔触";
 "Image unavailable" = "图片不可用";
+"Jumped to cited passage · p. %d" = "已定位至第 %d 页引用选区";
+"Cited passage moved · p. %d" = "引用选区已变动，已跳转第 %d 页";
+"Jumped to p. %d" = "已跳转至第 %d 页";
+"Page %d is out of range" = "第 %d 页超出范围";

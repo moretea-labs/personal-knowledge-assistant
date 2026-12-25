@@ -172,7 +172,7 @@ struct IPadPDFHighlightsSheet: View {
 
     let highlights: [IPadPDFHighlightItem]
     let theme: IPadActiveTheme
-    let formatCitation: (String?, Int) -> String
+    let formatCitation: (IPadPDFHighlightItem) -> String
     let onSelectHighlight: (IPadPDFHighlightItem) -> Void
     let onEditNote: (IPadPDFHighlightItem) -> Void
     let onQuoteToNote: (IPadPDFHighlightItem) -> Void
@@ -281,7 +281,7 @@ struct IPadPDFHighlightsSheet: View {
                     .frame(width: 28, height: 30)
             }
             .buttonStyle(.plain)
-            .draggable(formatCitation(item.excerpt, item.pageNumber))
+            .draggable(formatCitation(item))
             .accessibilityLabel(String(localized: "Quote to Note"))
             .accessibilityIdentifier("leafspan.pdf.highlights.quoteToNote")
 

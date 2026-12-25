@@ -50,6 +50,8 @@ struct PDFFilePreview: View {
     @State private var pdfInkWidthTier = 0
     @State private var editingPDFNoteTarget: IPadPDFNoteDraft?
     @State private var editingPDFNoteText = ""
+    @State private var jumpNavigationToken: UInt64 = 0
+    @State private var jumpResolution: IPadPDFJumpResolution?
     @AppStorage("leafspan.ipad.pdfInkPencilOnly") private var pdfInkPencilOnly = true
     @AppStorage("leafspan.ipad.pdfLastMarkupColor") private var pdfLastMarkupColorKey = "yellow"
     @AppStorage("leafspan.ipad.pdfLastMarkupType") private var pdfLastMarkupTypeKey = "highlight"
@@ -353,6 +355,7 @@ struct PDFFilePreview: View {
                     .colorInvert(if: effectivePDFDarkComfort)
                     .opacity(effectivePDFDarkComfort ? 0.90 : 1.0)
                     .background(appearance.theme.canvas)
+                    .modifier(IPadPDFJumpFeedbackModifier(url: url, navigationToken: jumpNavigationToken, resolution: jumpResolution))
                     .simultaneousGesture(
                         TapGesture().onEnded {
                             activatePDFPane()
@@ -377,13 +380,13 @@ struct PDFFilePreview: View {
                         isPDFPaneActive: isPDFPaneActive,
                         currentPage: currentPage,
                         theme: appearance.theme,
-                        formatCitation: { formattedPDFCitation(excerpt: $0, pageNumber: $1) },
+                        formatCitation: { formattedPDFCitation(excerpt: $0, pageNumber: $1, anchor: $2) },
                         onSave: savePDFAnnotations,
                         onEditNote: { draft, text in
                             editingPDFNoteText = text
                             editingPDFNoteTarget = draft
                         },
-                        onQuoteToNote: { sendPDFQuoteToNote(excerpt: $0, pageNumber: $1) },
+                        onQuoteToNote: { sendPDFQuoteToNote(excerpt: $0, pageNumber: $1, anchor: $2) },
                         onCopyExcerpt: { platform.copyText($0) }
                     )
 
@@ -538,17 +541,22 @@ struct PDFFilePreview: View {
     }
 
     private func openStudyNoteLink(_ link: URL) -> Bool {
-        guard let targetPage = IPadPDFDocumentHelpers.matchingStudyNotePDFPage(
+        guard let jump = IPadPDFAnchorHelper.resolveStudyNoteJump(
             for: link,
             pdfURL: url,
             studyNoteURL: studyNoteURL,
             workspaceRoot: workspaceRoot,
-            workspace: workspace
+            workspace: workspace,
+            document: document
         ) else { return false }
-        let pageCount = document?.pageCount ?? targetPage
-        currentPage = min(max(1, targetPage), max(1, pageCount))
         studyPane = .primary
         foundation.activatePrimary(workspace.document(at: url))
+        if jump.resolution != .invalidPage(requestedPage: jump.page) {
+            currentPage = jump.page
+        }
+        focusedSelection = jump.selection
+        jumpResolution = jump.resolution
+        jumpNavigationToken &+= 1
         return true
     }
 
@@ -740,48 +748,20 @@ struct PDFFilePreview: View {
     }
 
     private func pdfHighlightsPopover(for doc: PDFDocument) -> some View {
-        IPadPDFHighlightsSheet(
-            highlights: annotations.highlights, theme: appearance.theme,
-            formatCitation: { formattedPDFCitation(excerpt: $0, pageNumber: $1) },
-            onSelectHighlight: { item in
-                highlightsFollowUp.cancelPending()
-                currentPage = item.pageNumber
-                annotations.selectedAnnotation = IPadSelectedPDFAnnotation(page: item.page, annotation: item.annotation, excerpt: item.excerpt)
-                showsPDFHighlights = false
-            },
-            onEditNote: { item in
-                highlightsFollowUp.requestNoteEdit(
-                    for: item, isCompact: horizontalSizeClass == .compact,
-                    dismissHighlights: { showsPDFHighlights = false },
-                    presentNoteEditor: { draft, text in editingPDFNoteText = text; editingPDFNoteTarget = draft }
-                )
-            },
-            onQuoteToNote: { item in
-                highlightsFollowUp.requestDeferredAction(
-                    isCompact: horizontalSizeClass == .compact,
-                    dismissHighlights: { showsPDFHighlights = false },
-                    perform: { sendPDFQuoteToNote(excerpt: item.excerpt, pageNumber: item.pageNumber) }
-                )
-            },
-            onDeleteHighlight: { item in
-                annotations.removeAnnotation(page: item.page, annotation: item.annotation, in: doc, onSave: savePDFAnnotations)
-            },
-            onCopyAll: {
-                highlightsFollowUp.requestDeferredAction(
-                    isCompact: horizontalSizeClass == .compact,
-                    dismissHighlights: { showsPDFHighlights = false },
-                    perform: { copyAllHighlightsAsMarkdown() }
-                )
-            }
+        IPadPDFHighlightsPopoverContent(
+            document: doc, pdfURL: url, workspaceRoot: workspaceRoot,
+            annotations: annotations, highlightsFollowUp: highlightsFollowUp,
+            currentPage: $currentPage, showsPDFHighlights: $showsPDFHighlights,
+            isCompact: horizontalSizeClass == .compact, theme: appearance.theme,
+            onPresentNoteEditor: { editingPDFNoteText = $1; editingPDFNoteTarget = $0 },
+            onSave: savePDFAnnotations,
+            onQuoteToNote: { sendPDFQuoteToNote(excerpt: $0, pageNumber: $1, anchor: $2) },
+            onCopyAll: copyAllHighlightsAsMarkdown
         )
     }
 
     private func copyAllHighlightsAsMarkdown() {
-        let combined = IPadPDFDocumentHelpers.highlightsMarkdown(
-            highlights: annotations.highlights,
-            url: url,
-            workspaceRoot: workspaceRoot
-        )
+        let combined = IPadPDFDocumentHelpers.highlightsMarkdown(highlights: annotations.highlights, url: url, workspaceRoot: workspaceRoot)
         if showsStudyNote, isMarkdownStudyNote {
             studyPane = .companion
             enqueueStudyNoteInsertion(combined)
@@ -792,17 +772,12 @@ struct PDFFilePreview: View {
         }
     }
 
-    private func formattedPDFCitation(excerpt: String?, pageNumber: Int) -> String {
-        IPadPDFDocumentHelpers.formattedCitation(
-            url: url,
-            workspaceRoot: workspaceRoot,
-            excerpt: excerpt,
-            pageNumber: pageNumber
-        )
+    private func formattedPDFCitation(excerpt: String?, pageNumber: Int, anchor: LeafspanPDFSourceAnchor? = nil) -> String {
+        IPadPDFDocumentHelpers.formattedCitation(url: url, workspaceRoot: workspaceRoot, excerpt: excerpt, pageNumber: pageNumber, anchor: anchor)
     }
 
-    private func sendPDFQuoteToNote(excerpt: String, pageNumber: Int) {
-        let block = IPadPDFDocumentHelpers.formatQuoteBlock(excerpt: excerpt, pdfURL: url, pageNumber: pageNumber, workspaceRoot: workspaceRoot)
+    private func sendPDFQuoteToNote(excerpt: String, pageNumber: Int, anchor: LeafspanPDFSourceAnchor? = nil) {
+        let block = IPadPDFDocumentHelpers.formatQuoteBlock(excerpt: excerpt, pdfURL: url, pageNumber: pageNumber, workspaceRoot: workspaceRoot, anchor: anchor)
         insertOrCopyToStudyNote(
             block,
             existingStatus: String(localized: "Inserted quote into Study Note"),

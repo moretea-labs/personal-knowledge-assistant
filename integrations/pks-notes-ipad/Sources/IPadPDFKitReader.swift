@@ -68,12 +68,20 @@ struct PDFKitReader: UIViewRepresentable {
         )
         if let selection = focusedSelection {
             context.coordinator.pendingTargetPage = nil
-            view.go(to: selection)
-            view.setCurrentSelection(selection, animate: true)
+            context.coordinator.lastPublishedPage = currentPage
             DispatchQueue.main.async {
                 focusedSelection = nil
             }
-            context.coordinator.syncPublishedPageAfterNavigation(from: view)
+            if view.window != nil && view.bounds.width > 1 && view.bounds.height > 1 {
+                view.layoutDocumentView()
+                if let targetPage = selection.pages.first {
+                    view.go(to: targetPage)
+                }
+                view.go(to: selection)
+                view.setCurrentSelection(selection, animate: true)
+            } else {
+                context.coordinator.scheduleDeferredSelectionNavigation(selection, expectedPage: currentPage, in: view)
+            }
         } else if context.coordinator.lastPublishedPage != currentPage || context.coordinator.pendingTargetPage == currentPage,
                   let targetPage = document.page(at: targetIndex) {
             if view.window != nil && view.bounds.width > 1 && view.bounds.height > 1 {
@@ -620,6 +628,40 @@ struct PDFKitReader: UIViewRepresentable {
                         binding.wrappedValue = value
                     }
                 }
+            }
+        }
+
+        func scheduleDeferredSelectionNavigation(
+            _ selection: PDFSelection,
+            expectedPage: Int,
+            in view: PDFView,
+            remainingAttempts: Int = 5
+        ) {
+            pendingTargetPage = expectedPage
+            deferredNavGeneration &+= 1
+            let generation = deferredNavGeneration
+            DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(35)) { [weak self, weak view] in
+                guard let self, let view, self.deferredNavGeneration == generation else { return }
+                guard view.window != nil && view.bounds.width > 1 && view.bounds.height > 1 else {
+                    guard remainingAttempts > 0 else { return }
+                    self.scheduleDeferredSelectionNavigation(
+                        selection,
+                        expectedPage: expectedPage,
+                        in: view,
+                        remainingAttempts: remainingAttempts - 1
+                    )
+                    return
+                }
+                self.isSuppressingPagePublish = true
+                view.layoutDocumentView()
+                if let targetPage = selection.pages.first {
+                    view.go(to: targetPage)
+                }
+                view.go(to: selection)
+                view.setCurrentSelection(selection, animate: true)
+                self.pendingTargetPage = nil
+                self.lastPublishedPage = expectedPage
+                self.isSuppressingPagePublish = false
             }
         }
 

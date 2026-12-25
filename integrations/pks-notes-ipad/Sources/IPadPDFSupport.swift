@@ -404,13 +404,13 @@ enum IPadPDFDocumentHelpers {
     }
 
     @MainActor
-    static func matchingStudyNotePDFPage(
+    static func matchingStudyNotePDFTarget(
         for link: URL,
         pdfURL: URL,
         studyNoteURL: URL?,
         workspaceRoot: URL?,
         workspace: IPadWorkspaceCoordinator
-    ) -> Int? {
+    ) -> LeafspanPDFNavigationTarget? {
         guard let target = LeafspanPDFNavigationTarget(url: link) else {
             return nil
         }
@@ -429,7 +429,24 @@ enum IPadPDFDocumentHelpers {
         guard let linkedPDF, sameFile(linkedPDF, pdfURL) else {
             return nil
         }
-        return target.page
+        return target
+    }
+
+    @MainActor
+    static func matchingStudyNotePDFPage(
+        for link: URL,
+        pdfURL: URL,
+        studyNoteURL: URL?,
+        workspaceRoot: URL?,
+        workspace: IPadWorkspaceCoordinator
+    ) -> Int? {
+        matchingStudyNotePDFTarget(
+            for: link,
+            pdfURL: pdfURL,
+            studyNoteURL: studyNoteURL,
+            workspaceRoot: workspaceRoot,
+            workspace: workspace
+        )?.page
     }
 
     static func sameFile(_ lhs: URL, _ rhs: URL) -> Bool {
@@ -453,11 +470,18 @@ enum IPadPDFDocumentHelpers {
         url: URL,
         workspaceRoot: URL?,
         excerpt: String?,
-        pageNumber: Int
+        pageNumber: Int,
+        anchor: LeafspanPDFSourceAnchor? = nil
     ) -> String {
         let ref: String
         if let workspaceRoot {
-            ref = LeafspanPDFPageReference.markdown(for: url, page: pageNumber, root: workspaceRoot) ?? "p.\(pageNumber)"
+            let validAnchor = (anchor?.page == pageNumber) ? anchor : nil
+            ref = LeafspanPDFPageReference.markdown(
+                for: url,
+                page: pageNumber,
+                root: workspaceRoot,
+                anchor: validAnchor
+            ) ?? "p.\(pageNumber)"
         } else {
             ref = "p.\(pageNumber)"
         }
@@ -475,11 +499,15 @@ enum IPadPDFDocumentHelpers {
         workspaceRoot: URL?
     ) -> String {
         highlights.map { item in
-            formattedCitation(
+            let anchor = item.annotation.type == "Text"
+                ? nil
+                : IPadPDFAnchorHelper.sourceAnchor(for: item.page, bounds: item.annotation.bounds, pageNumber: item.pageNumber)
+            return formattedCitation(
                 url: url,
                 workspaceRoot: workspaceRoot,
                 excerpt: item.excerpt,
-                pageNumber: item.pageNumber
+                pageNumber: item.pageNumber,
+                anchor: anchor
             )
         }.joined(separator: "\n\n")
     }
@@ -837,12 +865,19 @@ extension IPadPDFDocumentHelpers {
 
 
 extension IPadPDFDocumentHelpers {
-    static func formatQuoteBlock(excerpt: String, pdfURL: URL, pageNumber: Int, workspaceRoot: URL?) -> String {
+    static func formatQuoteBlock(
+        excerpt: String,
+        pdfURL: URL,
+        pageNumber: Int,
+        workspaceRoot: URL?,
+        anchor: LeafspanPDFSourceAnchor? = nil
+    ) -> String {
         formattedCitation(
             url: pdfURL,
             workspaceRoot: workspaceRoot,
             excerpt: excerpt,
-            pageNumber: pageNumber
+            pageNumber: pageNumber,
+            anchor: anchor
         )
     }
 
@@ -1000,61 +1035,5 @@ final class IPadPDFHighlightsFollowUpController: ObservableObject {
             pendingDeferredAction = nil
             action()
         }
-    }
-}
-
-enum IPadPDFActionPillVisibilityPolicy {
-    static func shouldShow(
-        isCompact: Bool,
-        isCompactHUDVisible: Bool,
-        isPDFInkMode: Bool,
-        isRegionExcerptMode: Bool,
-        hasSelectedAnnotation: Bool,
-        isSearchPresented: Bool,
-        isHighlightsPresented: Bool,
-        isOutlinePresented: Bool,
-        isDictationPresented: Bool = false
-    ) -> Bool {
-        guard isCompact else { return true }
-        return isCompactHUDVisible
-            || isPDFInkMode
-            || isRegionExcerptMode
-            || hasSelectedAnnotation
-            || isSearchPresented
-            || isHighlightsPresented
-            || isOutlinePresented
-            || isDictationPresented
-    }
-}
-
-enum IPadPDFModalKind: Equatable {
-    case outline
-    case highlights
-    case search
-    case dictation
-}
-
-enum IPadPDFModalCoordinationPolicy {
-    static func clearCompetingModals(
-        for active: IPadPDFModalKind,
-        isOutlinePresented: inout Bool,
-        showsHighlights: inout Bool,
-        showsSearch: inout Bool,
-        showsDictation: inout Bool
-    ) {
-        if active != .outline && isOutlinePresented { isOutlinePresented = false }
-        if active != .highlights && showsHighlights { showsHighlights = false }
-        if active != .search && showsSearch { showsSearch = false }
-        if active != .dictation && showsDictation { showsDictation = false }
-    }
-
-    static func resetAll(
-        showsHighlights: inout Bool,
-        showsSearch: inout Bool,
-        showsDictation: inout Bool
-    ) {
-        showsHighlights = false
-        showsSearch = false
-        showsDictation = false
     }
 }

@@ -635,3 +635,7 @@
 "Ink Black" = "Ink Black";
 "Bold Stroke" = "Bold Stroke";
 "Image unavailable" = "Image unavailable";
+"Jumped to cited passage · p. %d" = "Jumped to cited passage · p. %d";
+"Cited passage moved · p. %d" = "Cited passage moved · p. %d";
+"Jumped to p. %d" = "Jumped to p. %d";
+"Page %d is out of range" = "Page %d is out of range";

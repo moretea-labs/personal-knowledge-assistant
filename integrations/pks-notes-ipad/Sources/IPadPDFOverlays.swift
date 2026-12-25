@@ -1,3 +1,4 @@
+import LeafspanShared
 import PDFKit
 import SwiftUI
 
@@ -469,10 +470,10 @@ struct IPadPDFModeOverlayBar: View {
     let isPDFPaneActive: Bool
     let currentPage: Int
     let theme: IPadActiveTheme
-    let formatCitation: (String?, Int) -> String
+    let formatCitation: (String?, Int, LeafspanPDFSourceAnchor?) -> String
     let onSave: (PDFDocument) -> Void
     let onEditNote: (IPadPDFNoteDraft, String) -> Void
-    let onQuoteToNote: (String, Int) -> Void
+    let onQuoteToNote: (String, Int, LeafspanPDFSourceAnchor?) -> Void
     let onCopyExcerpt: (String) -> Void
 
     var body: some View {
@@ -517,10 +518,13 @@ struct IPadPDFModeOverlayBar: View {
             } else if let active = annotations.selectedAnnotation {
                 let isNote = active.annotation.type == "Text"
                 let pageNumber = max(1, document.index(for: active.page) + 1)
+                let anchor = isNote
+                    ? nil
+                    : IPadPDFAnchorHelper.sourceAnchor(for: active.page, bounds: active.annotation.bounds, pageNumber: pageNumber)
                 IPadPDFSelectedAnnotationBar(
                     active: active,
                     pageNumber: pageNumber,
-                    citationText: formatCitation(active.excerpt, pageNumber),
+                    citationText: formatCitation(active.excerpt, pageNumber, anchor),
                     theme: theme,
                     onChangeColor: { annotations.changeColor(for: active, to: $0, in: document, onSave: onSave) },
                     onChangeWidth: { annotations.changeWidth(for: active, to: $0, in: document, onSave: onSave) },
@@ -534,7 +538,7 @@ struct IPadPDFModeOverlayBar: View {
                             active.annotation.contents ?? ""
                         )
                     },
-                    onQuoteToNote: { onQuoteToNote(active.excerpt, pageNumber) },
+                    onQuoteToNote: { onQuoteToNote(active.excerpt, pageNumber, anchor) },
                     onCopyExcerpt: {
                         onCopyExcerpt(active.excerpt)
                         annotations.showStatus(String(localized: "Copied highlight"))
