@@ -25,6 +25,7 @@ struct IPadLiveMarkdownEditor: View {
 
     @State private var selectionRange = NSRange(location: 0, length: 0)
     @State private var requestedFocusRange: NSRange?
+    @State private var requestedHeadingRange: NSRange?
     @State private var cachedFrontmatter: LeafspanLiveFrontmatterSummary?
     @State private var cachedRichBlocks: [LeafspanLiveRichBlock] = []
     @State private var cachedSegments: [LeafspanLiveDocumentSegment] = []
@@ -178,6 +179,20 @@ struct IPadLiveMarkdownEditor: View {
         }
     }
 
+    private var activeNonFocusingScrollBinding: Binding<NSRange?> {
+        Binding(
+            get: { requestedHeadingRange ?? scrollToRange?.wrappedValue },
+            set: { newValue in
+                if newValue == nil {
+                    requestedHeadingRange = nil
+                    scrollToRange?.wrappedValue = nil
+                } else {
+                    requestedHeadingRange = newValue
+                }
+            }
+        )
+    }
+
     var body: some View {
         let displayState = Self.resolveSegmentedDisplayState(
             for: text,
@@ -195,7 +210,7 @@ struct IPadLiveMarkdownEditor: View {
             if horizontalSizeClass == .compact || displayState.richBlocks.isEmpty {
                 IPadLiveMarkdownUITextViewRepresentable(
                     text: $text, selectionBox: $selectionBox, selectionRange: $selectionRange, requestedFocusRange: $requestedFocusRange,
-                    requestedScrollRange: scrollToRange,
+                    requestedScrollRange: activeNonFocusingScrollBinding,
                     theme: theme, fontSize: fontSize, lineSpacing: lineSpacing, useSerifFont: useSerifFont,
                     onOpenLink: onOpenLink, currentNoteURL: currentNoteURL, undoBridge: undoBridge
                 )
@@ -282,6 +297,10 @@ struct IPadLiveMarkdownEditor: View {
                     .scrollDismissesKeyboard(.interactively)
                     .onAppear {
                         scrollSegmentedTarget(requestedFocusRange, proxy: scrollProxy, activeSegments: activeSegments, anchor: .center)
+                        if let headingRange = requestedHeadingRange {
+                            scrollSegmentedTarget(headingRange, proxy: scrollProxy, activeSegments: activeSegments, anchor: .top, useProportionalAnchor: true)
+                            requestedHeadingRange = nil
+                        }
                         if let pendingScroll = scrollToRange?.wrappedValue {
                             scrollSegmentedTarget(pendingScroll, proxy: scrollProxy, activeSegments: activeSegments, anchor: .bottom)
                             scrollToRange?.wrappedValue = nil
@@ -289,6 +308,11 @@ struct IPadLiveMarkdownEditor: View {
                     }
                     .onChange(of: requestedFocusRange) { _, targetRange in
                         scrollSegmentedTarget(targetRange, proxy: scrollProxy, activeSegments: activeSegments, anchor: .center)
+                    }
+                    .onChange(of: requestedHeadingRange) { _, headingRange in
+                        guard let headingRange else { return }
+                        scrollSegmentedTarget(headingRange, proxy: scrollProxy, activeSegments: activeSegments, anchor: .top, useProportionalAnchor: true)
+                        requestedHeadingRange = nil
                     }
                     .onChange(of: scrollToRange?.wrappedValue) { _, targetRange in
                         guard let targetRange else { return }
@@ -381,6 +405,7 @@ struct IPadLiveMarkdownEditor: View {
             editingBlockIDs.removeAll()
             editingTable = nil
             requestedFocusRange = nil
+            requestedHeadingRange = nil
             selectionRange = NSRange(location: 0, length: 0)
             UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
             refreshDocumentStructure()
@@ -424,12 +449,35 @@ struct IPadLiveMarkdownEditor: View {
         url.scheme == LeafspanWikiLinkCodec.scheme || url.isFileURL || url.scheme == nil
     }
 
+    static func resolvedHeadingJumpRange(
+        for headingID: Int,
+        in headings: [LeafspanMarkdownHeading],
+        fallbackText: String
+    ) -> NSRange? {
+        let pool = headings.isEmpty ? LeafspanMarkdownParser.headings(in: fallbackText) : headings
+        guard let heading = pool.first(where: { $0.id == headingID }) else { return nil }
+        return NSRange(location: heading.utf16Offset, length: 0)
+    }
+
+    static func segmentedScrollAnchor(
+        for targetRange: NSRange,
+        in segment: LeafspanLiveDocumentSegment,
+        defaultAnchor: UnitPoint
+    ) -> UnitPoint {
+        guard case .text(_, let range, _) = segment, range.length > 0 else {
+            return defaultAnchor
+        }
+        let clampedOffset = max(0, min(targetRange.location - range.location, range.length))
+        let relative = Double(clampedOffset) / Double(range.length)
+        return UnitPoint(x: 0.5, y: min(0.92, max(0.06, relative)))
+    }
+
     private func applyPendingHeadingScrollIfNeeded() {
         guard let targetID = scrollToHeadingID?.wrappedValue,
-              let heading = headings.first(where: { $0.id == targetID }) else {
+              let range = Self.resolvedHeadingJumpRange(for: targetID, in: headings, fallbackText: text) else {
             return
         }
-        requestedFocusRange = NSRange(location: heading.utf16Offset, length: 0)
+        requestedHeadingRange = range
         scrollToHeadingID?.wrappedValue = nil
     }
 
@@ -437,7 +485,8 @@ struct IPadLiveMarkdownEditor: View {
         _ targetRange: NSRange?,
         proxy: ScrollViewProxy,
         activeSegments: [LeafspanLiveDocumentSegment],
-        anchor: UnitPoint
+        anchor: UnitPoint,
+        useProportionalAnchor: Bool = false
     ) {
         guard let targetRange else { return }
         let targetLoc = targetRange.location
@@ -449,10 +498,13 @@ struct IPadLiveMarkdownEditor: View {
         }) else {
             return
         }
+        let resolvedAnchor = useProportionalAnchor
+            ? Self.segmentedScrollAnchor(for: targetRange, in: targetEntry.element, defaultAnchor: anchor)
+            : anchor
         let targetID = LeafspanLiveDocumentSegment.stableID(for: targetEntry.element, ordinal: targetEntry.offset)
         DispatchQueue.main.async {
             withAnimation(.easeInOut(duration: 0.2)) {
-                proxy.scrollTo(targetID, anchor: anchor)
+                proxy.scrollTo(targetID, anchor: resolvedAnchor)
             }
         }
     }

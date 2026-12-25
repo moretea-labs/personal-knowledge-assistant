@@ -20,6 +20,30 @@ struct IPadLiveMarkdownUITextViewRepresentable: UIViewRepresentable {
     var currentNoteURL: URL? = nil
     var undoBridge: IPadMarkdownEditorUndoBridge? = nil
 
+    static func makeLiveTheme(
+        theme: IPadActiveTheme,
+        fontSize: CGFloat,
+        lineSpacing: CGFloat,
+        useSerifFont: Bool
+    ) -> IPadLiveMarkdownTheme {
+        let ink = UIColor(theme.ink)
+        let accent = UIColor(theme.accent)
+        let codeBg = UIColor(theme.codeBackground)
+        return IPadLiveMarkdownTheme(
+            bodyFontSize: fontSize,
+            lineSpacing: lineSpacing,
+            useSerifFont: useSerifFont,
+            inkColor: ink,
+            mutedInkColor: ink.withAlphaComponent(0.58),
+            syntaxRevealColor: ink.withAlphaComponent(0.38),
+            accentColor: accent,
+            linkColor: UIColor.link,
+            codeBackgroundColor: codeBg,
+            codeTextColor: ink,
+            highlightBackgroundColor: UIColor.systemYellow.withAlphaComponent(0.28)
+        )
+    }
+
     static func styleSignature(
         themeRawValue: String,
         fontSize: CGFloat,
@@ -569,21 +593,11 @@ struct IPadLiveMarkdownUITextViewRepresentable: UIViewRepresentable {
         }
 
         private func makeLiveTheme() -> IPadLiveMarkdownTheme {
-            let ink = UIColor(parent.theme.ink)
-            let accent = UIColor(parent.theme.accent)
-            let codeBg = UIColor(parent.theme.codeBackground)
-            return IPadLiveMarkdownTheme(
-                bodyFontSize: parent.fontSize,
+            IPadLiveMarkdownUITextViewRepresentable.makeLiveTheme(
+                theme: parent.theme,
+                fontSize: parent.fontSize,
                 lineSpacing: parent.lineSpacing,
-                useSerifFont: parent.useSerifFont,
-                inkColor: ink,
-                mutedInkColor: ink.withAlphaComponent(0.58),
-                syntaxRevealColor: ink.withAlphaComponent(0.38),
-                accentColor: accent,
-                linkColor: accent,
-                codeBackgroundColor: codeBg,
-                codeTextColor: ink,
-                highlightBackgroundColor: UIColor.systemYellow.withAlphaComponent(0.28)
+                useSerifFont: parent.useSerifFont
             )
         }
     }
