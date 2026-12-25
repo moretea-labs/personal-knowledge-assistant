@@ -502,4 +502,74 @@ final class PDFAnnotationAndCitationTests: XCTestCase {
         XCTAssertTrue(exportedOutside.contains("> First\n> Second\n> Third"))
         XCTAssertFalse(exportedOutside.contains("\r"))
     }
+
+    @MainActor
+    func testPDFAnnotationStoreDefersSaveDuringAsyncLoadAndSerializesConsecutiveWrites() async throws {
+        let root = try makeTempWorkspace()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let paperA = root.appendingPathComponent("PaperA.pdf")
+        let paperB = root.appendingPathComponent("PaperB.pdf")
+        try Data("%PDF-1.4\n".utf8).write(to: paperA)
+        try Data("%PDF-1.4\n".utf8).write(to: paperB)
+
+        let existingID = UUID()
+        let sidecarDir = root.appendingPathComponent(".leafspan", isDirectory: true)
+        try FileManager.default.createDirectory(at: sidecarDir, withIntermediateDirectories: true)
+        let sidecarURL = sidecarDir.appendingPathComponent("pdf-annotations.json")
+        let initialJSON = """
+        {
+          "version": 1,
+          "annotations": {
+            "PaperA.pdf": [
+              {
+                "id": "\(existingID.uuidString)",
+                "pdfKey": "PaperA.pdf",
+                "page": 1,
+                "quote": "Persisted A",
+                "note": "Keep me",
+                "color": "yellow",
+                "createdAt": 0
+              }
+            ]
+          }
+        }
+        """
+        try Data(initialJSON.utf8).write(to: sidecarURL)
+
+        let store = PDFAnnotationStore()
+        store.load(for: root)
+
+        // Mutate immediately while async load is still in flight; disk sidecar must not lose PaperA.
+        let addedB = store.add(pdf: paperB, in: root, page: 2, quote: "Added B", note: "Initial", anchor: nil)
+        store.updateNote(id: addedB.id, for: paperB, in: root, note: "Edited in-flight")
+        store.updateColor(id: addedB.id, for: paperB, in: root, color: .green)
+
+        // Yield briefly to let any premature save run if the guard were missing.
+        try await Task.sleep(for: .milliseconds(20))
+        let midDiskText = try String(contentsOf: sidecarURL, encoding: .utf8)
+        XCTAssertTrue(midDiskText.contains(existingID.uuidString))
+
+        for _ in 0..<80 where store.annotations(for: paperA, in: root).isEmpty {
+            try await Task.sleep(for: .milliseconds(25))
+        }
+
+        // Rapid post-load mutations must serialize without an older snapshot overwriting the final state.
+        let tempC = store.add(pdf: paperB, in: root, page: 5, quote: "Transient", note: "", anchor: nil)
+        store.delete(id: tempC.id, for: paperB, in: root)
+        store.updateNote(id: addedB.id, for: paperB, in: root, note: "Final persisted note")
+
+        try await Task.sleep(for: .milliseconds(200))
+        let reloaded = PDFAnnotationStore()
+        reloaded.load(for: root)
+        for _ in 0..<80 where reloaded.annotations(for: paperA, in: root).isEmpty {
+            try await Task.sleep(for: .milliseconds(25))
+        }
+
+        XCTAssertEqual(reloaded.annotations(for: paperA, in: root).map(\.id), [existingID])
+        let reloadedB = reloaded.annotations(for: paperB, in: root)
+        XCTAssertEqual(reloadedB.map(\.id), [addedB.id])
+        XCTAssertEqual(reloadedB.first?.note, "Final persisted note")
+        XCTAssertEqual(reloadedB.first?.color, .green)
+    }
 }

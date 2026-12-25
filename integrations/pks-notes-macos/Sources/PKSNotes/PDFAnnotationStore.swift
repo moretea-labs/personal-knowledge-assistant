@@ -403,11 +403,22 @@ final class PDFAnnotationStore: ObservableObject {
 
     private func scheduleSave(for root: URL?) {
         guard let root else { return }
+        if loadTask != nil {
+            // Defer disk persistence until async load merges existing sidecar entries;
+            // writing early would overwrite persisted annotations with only in-flight edits.
+            hasInFlightMutationDuringLoad = true
+            return
+        }
         let rootURL = root.standardizedFileURL
         let snapshot = annotationsByPDF
         let fileURL = Self.storeURL(for: rootURL)
-        saveTask?.cancel()
+        let previousSave = saveTask
+        previousSave?.cancel()
         saveTask = Task.detached(priority: .utility) {
+            if let previousSave {
+                _ = await previousSave.value
+            }
+            guard !Task.isCancelled else { return }
             do {
                 let dir = fileURL.deletingLastPathComponent()
                 guard case .success(let validatedDir) = LeafspanPathSecurity.validateContainedURL(
@@ -417,7 +428,9 @@ final class PDFAnnotationStore: ObservableObject {
                 ) else {
                     return
                 }
+                guard !Task.isCancelled else { return }
                 try FileManager.default.createDirectory(at: validatedDir, withIntermediateDirectories: true)
+                guard !Task.isCancelled else { return }
                 guard case .success(let validatedFile) = LeafspanPathSecurity.validateContainedURL(
                     fileURL,
                     in: rootURL,
@@ -429,6 +442,7 @@ final class PDFAnnotationStore: ObservableObject {
                 let encoder = JSONEncoder()
                 encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
                 let data = try encoder.encode(envelope)
+                guard !Task.isCancelled else { return }
                 try LeafspanCoordinatedFileIO.coordinatedWrite(data, to: validatedFile)
             } catch {
                 // Non-fatal: annotations remain in memory for the current session.
