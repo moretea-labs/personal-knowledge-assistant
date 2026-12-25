@@ -293,6 +293,7 @@ final class PDFReaderController: ObservableObject {
     @Published private(set) var hasSelectedText = false
     @Published private(set) var citedRegionCount = 0
     @Published private(set) var citedPageCounts: [Int: Int] = [:]
+    @Published private(set) var citedRegions: [PDFCitedRegion] = []
     private var pendingPageSaveTask: Task<Void, Never>?
     private var lastPersistedPageURL: URL?
     private var lastPersistedPageIndex: Int?
@@ -623,6 +624,10 @@ final class PDFReaderController: ObservableObject {
         }
     }
 
+    func jumpToCitedRegion(_ region: PDFCitedRegion) {
+        applyRequestedSource(page: region.anchor.page, anchor: region.anchor)
+    }
+
     func clearCurrentSelection() {
         pdfView?.currentSelection = nil
         syncSelectionStatus()
@@ -678,6 +683,7 @@ final class PDFReaderController: ObservableObject {
         let nextCitedPageCounts = MacPDFCitedAnnotationRenderer.render(citedRegions: citedRegions, in: document)
         if citedRegionCount != citedRegions.count { citedRegionCount = citedRegions.count }
         if citedPageCounts != nextCitedPageCounts { citedPageCounts = nextCitedPageCounts }
+        if self.citedRegions != citedRegions { self.citedRegions = citedRegions }
         if let pdfView {
             pdfView.documentView?.setNeedsDisplay(pdfView.documentView?.bounds ?? .zero)
             pdfView.setNeedsDisplay(pdfView.bounds)

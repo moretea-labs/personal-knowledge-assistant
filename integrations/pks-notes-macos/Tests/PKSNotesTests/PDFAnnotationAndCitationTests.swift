@@ -713,4 +713,49 @@ final class PDFAnnotationAndCitationTests: XCTestCase {
         XCTAssertEqual(coordinator.pendingRequestedPage, 2)
         XCTAssertEqual(coordinator.pendingRequestedAnchor, anchor)
     }
+
+    @MainActor
+    func testPDFReaderControllerPublishesAndClearsCitedRegionsForInspectorPanel() throws {
+        let document = PDFDocument()
+        document.insert(PDFPage(), at: 0)
+        document.insert(PDFPage(), at: 1)
+
+        let controller = PDFReaderController()
+        let pdfView = StudyPDFView()
+        let tempURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("leafspan-cited-inspector-\(UUID().uuidString).pdf")
+        defer { try? FileManager.default.removeItem(at: tempURL) }
+        XCTAssertTrue(document.write(to: tempURL))
+
+        controller.attach(
+            view: pdfView,
+            document: document,
+            url: tempURL,
+            requestedPage: nil,
+            requestedAnchor: nil,
+            navigationSequence: 0
+        )
+
+        let anchor = try XCTUnwrap(PDFSourceAnchor(
+            page: 2,
+            normalizedRects: [CGRect(x: 0.1, y: 0.2, width: 0.5, height: 0.04)],
+            fingerprint: "1122334455667788"
+        ))
+        let region = PDFCitedRegion(
+            id: "cited-inspector-1",
+            sourceNote: URL(fileURLWithPath: "/tmp/reading-notes.md"),
+            sourceTitle: "Reading Notes",
+            lineIndex: 7,
+            anchor: anchor
+        )
+        controller.syncOverlayAnnotations(highlights: [], citedRegions: [region])
+        XCTAssertEqual(controller.citedRegions, [region])
+        XCTAssertEqual(controller.citedRegionCount, 1)
+        XCTAssertEqual(controller.citedPageCounts, [2: 1])
+
+        controller.syncOverlayAnnotations(highlights: [], citedRegions: [])
+        XCTAssertTrue(controller.citedRegions.isEmpty)
+        XCTAssertEqual(controller.citedRegionCount, 0)
+        XCTAssertTrue(controller.citedPageCounts.isEmpty)
+    }
 }

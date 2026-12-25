@@ -35,6 +35,8 @@ struct InspectorPanelView: View {
     let onBeginMindMapLink: (Int, Bool) -> Void
     let onRevealMarkdownLine: (Int) -> Void
     let onJumpToPDFAnnotation: (PDFStudyAnnotation) -> Void
+    var onJumpToCitedRegion: (PDFCitedRegion) -> Void = { _ in }
+    var onOpenCitedRegionSource: (PDFCitedRegion) -> Void = { _ in }
     let onExportPDFAnnotations: () -> Void
     let onProjectPDFToMindMap: () -> Void
 
@@ -454,7 +456,7 @@ struct InspectorPanelView: View {
             .disabled(!hasPrimaryInspectorContent && inspectedPDFURL == nil)
 
             if let pdf = inspectedPDFURL {
-                let count = pdfAnnotationStore.annotations(for: pdf, in: model.root).count
+                let count = pdfAnnotationStore.annotations(for: pdf, in: model.root).count + pdfReaderController.citedRegionCount
                 let isChinese = language.resolved == .simplifiedChinese
                 Button {
                     showingPDFAnnotations = true
@@ -741,11 +743,10 @@ struct InspectorPanelView: View {
     private func pdfAnnotationsListContent(pdf: URL) -> some View {
         let isChinese = language.resolved == .simplifiedChinese
         let allItems = pdfAnnotationStore.annotations(for: pdf, in: model.root)
-        let filtered = selectedAnnotationColorFilter == nil
-            ? allItems
-            : allItems.filter { $0.color == selectedAnnotationColorFilter }
+        let filtered = selectedAnnotationColorFilter == nil ? allItems : allItems.filter { $0.color == selectedAnnotationColorFilter }
+        let visibleCitedRegions = selectedAnnotationColorFilter == nil ? pdfReaderController.citedRegions : []
 
-        if filtered.isEmpty {
+        if filtered.isEmpty && visibleCitedRegions.isEmpty {
             VStack(alignment: .leading, spacing: 6) {
                 Text(allItems.isEmpty
                      ? (isChinese ? "暂无 PDF 批注" : "No PDF highlights yet")
@@ -805,21 +806,19 @@ struct InspectorPanelView: View {
                                     }
                                 }
                                 .padding(10)
-                                .background(
-                                    Color.primary.opacity(isHovered ? (colorScheme == .dark ? 0.08 : 0.05) : (colorScheme == .dark ? 0.04 : 0.025)),
-                                    in: RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                )
+                                .background(Color.primary.opacity(isHovered ? (colorScheme == .dark ? 0.08 : 0.05) : (colorScheme == .dark ? 0.04 : 0.025)), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
                                 .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
-                                .onTapGesture {
-                                    onJumpToPDFAnnotation(item)
-                                }
+                                .onTapGesture { onJumpToPDFAnnotation(item) }
                             }
                         }
+
+                        MacPDFCitedRegionsListView(
+                            citedRegions: visibleCitedRegions, hasHighlightsAbove: !filtered.isEmpty,
+                            isChinese: isChinese, colorScheme: colorScheme,
+                            onJumpToCitedRegion: onJumpToCitedRegion, onOpenCitedRegionSource: onOpenCitedRegionSource
+                        )
                     }
-            .padding(.leading, 10)
-            .padding(.trailing, 18)
-            .padding(.top, 4)
-            .padding(.bottom, 18)
+            .padding(.leading, 10).padding(.trailing, 18).padding(.top, 4).padding(.bottom, 18)
             .accessibilityIdentifier("pks-pdf-annotations-list")
         }
     }

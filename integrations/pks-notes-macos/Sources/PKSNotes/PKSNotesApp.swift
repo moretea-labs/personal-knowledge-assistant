@@ -5318,7 +5318,7 @@ struct NotesWindow: View {
                         )
 
                     if model.externalBody == nil
-                        && inlineAuxiliary && (showingOutline || showingBacklinks || (showingPDFAnnotations && model.previewPDF != nil)) {
+                        && inlineAuxiliary && (showingOutline || showingBacklinks || (showingPDFAnnotations && inspectedPDFURL != nil)) {
                         auxiliaryListPanel(presentedAsSheet: false)
                             .frame(width: NotesGeometry.auxiliaryPanelWidth)
                             .background(theme.canvas)
@@ -5381,7 +5381,7 @@ struct NotesWindow: View {
                     get: {
                         model.externalBody == nil
                             && !inlineAuxiliary
-                            && (showingOutline || showingBacklinks || (showingPDFAnnotations && model.previewPDF != nil))
+                            && (showingOutline || showingBacklinks || (showingPDFAnnotations && inspectedPDFURL != nil))
                     },
                     set: { if !$0 { showingOutline = false; showingBacklinks = false; showingPDFAnnotations = false } }
                 )) {
@@ -6819,6 +6819,8 @@ struct NotesWindow: View {
             onBeginMindMapLink: { beginMindMapLink(nodeID: $0, section: $1) },
             onRevealMarkdownLine: { revealMarkdownLine($0); if presentedAsSheet { showingOutline = false; showingBacklinks = false } },
             onJumpToPDFAnnotation: { activePDFController.jumpToAnnotation($0); if presentedAsSheet { showingPDFAnnotations = false } },
+            onJumpToCitedRegion: { activePDFController.jumpToCitedRegion($0); if presentedAsSheet { showingPDFAnnotations = false } },
+            onOpenCitedRegionSource: { jumpToCitedNoteFromPDF(sourceNote: $0.sourceNote, lineIndex: $0.lineIndex); if presentedAsSheet { showingPDFAnnotations = false } },
             onExportPDFAnnotations: {
                 exportCurrentPDFAnnotationsToNote()
             },
