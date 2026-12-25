@@ -321,7 +321,7 @@ public enum LeafspanPDFPageReference {
         return sections.joined(separator: "\n\n")
     }
 
-    private static func containsWithoutSymlink(
+    fileprivate static func containsWithoutSymlink(
         _ candidate: URL,
         inCanonicalRootPath canonicalRoot: String
     ) -> Bool {
@@ -463,20 +463,38 @@ public enum LeafspanPDFStudyHelper {
         page: Int,
         targetDirectory: URL,
         root: URL,
-        asTask: Bool = false
+        asTask: Bool = false,
+        now: Date = Date()
     ) throws -> String? {
-        // Validate the PDF reference before creating directories or writing files on disk.
-        guard let pageRef = LeafspanPDFPageReference.markdown(for: pdfURL, page: page, root: root) else {
+        // Validate payload, PDF reference, and target directory before creating directories or writing files on disk.
+        guard !pngData.isEmpty,
+              let pageRef = LeafspanPDFPageReference.markdown(for: pdfURL, page: page, root: root) else {
             return nil
         }
-        let assetsDir = targetDirectory.appendingPathComponent("assets", isDirectory: true)
+        let canonicalRoot = root.standardizedFileURL
+            .resolvingSymlinksInPath()
+            .standardizedFileURL
+        let canonicalTarget = targetDirectory.standardizedFileURL
+            .resolvingSymlinksInPath()
+            .standardizedFileURL
+        guard canonicalTarget.path == canonicalRoot.path
+            || LeafspanPDFPageReference.containsWithoutSymlink(canonicalTarget, inCanonicalRootPath: canonicalRoot.path) else {
+            return nil
+        }
+        let assetsDir = canonicalTarget.appendingPathComponent("assets", isDirectory: true)
+        var assetsStat = Darwin.stat()
+        if Darwin.lstat(assetsDir.path, &assetsStat) == 0,
+           (assetsStat.st_mode & mode_t(S_IFMT)) == mode_t(S_IFLNK) {
+            return nil
+        }
         try FileManager.default.createDirectory(at: assetsDir, withIntermediateDirectories: true)
         let allowedChars = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-_"))
         let rawStem = pdfURL.deletingPathExtension().lastPathComponent
         let safeStem = String(rawStem.unicodeScalars.map { allowedChars.contains($0) ? Character($0) : "-" })
             .trimmingCharacters(in: CharacterSet(charactersIn: "-"))
         let stemPrefix = safeStem.isEmpty ? "pdf-excerpt" : safeStem
-        let baseName = "\(stemPrefix)-p\(page)-\(Int(Date().timeIntervalSince1970))"
+        let timestamp = max(0, Int(now.timeIntervalSince1970))
+        let baseName = "\(stemPrefix)-p\(page)-\(timestamp)"
         var filename = "\(baseName).png"
         var fileURL = assetsDir.appendingPathComponent(filename)
         var suffix = 2

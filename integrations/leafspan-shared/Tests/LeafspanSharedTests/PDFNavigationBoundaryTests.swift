@@ -105,6 +105,17 @@ struct PDFNavigationBoundaryTests {
         let punctPDF = root.appendingPathComponent("!!!.pdf")
         try Data("%PDF-1.4\n".utf8).write(to: punctPDF)
 
+        // Empty PNG payload must NOT create assets/ directory.
+        let emptyRejected = try LeafspanPDFStudyHelper.saveRegionExcerptPNG(
+            Data(),
+            pdfURL: punctPDF,
+            page: 2,
+            targetDirectory: targetDir,
+            root: root
+        )
+        #expect(emptyRejected == nil)
+        #expect(!fm.fileExists(atPath: assetsDir.path))
+
         // Invalid page must NOT create assets/ directory.
         let rejected = try LeafspanPDFStudyHelper.saveRegionExcerptPNG(
             Data([0x89, 0x50, 0x4E, 0x47]),
@@ -116,6 +127,22 @@ struct PDFNavigationBoundaryTests {
         #expect(rejected == nil)
         #expect(!fm.fileExists(atPath: assetsDir.path))
 
+        // Target directory outside workspace root must be rejected before creating assets/.
+        let outsideTarget = fm.temporaryDirectory.appendingPathComponent("leafspan-study-outside-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: outsideTarget, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: outsideTarget) }
+        let outsideRejected = try LeafspanPDFStudyHelper.saveRegionExcerptPNG(
+            Data([0x89, 0x50, 0x4E, 0x47]),
+            pdfURL: punctPDF,
+            page: 2,
+            targetDirectory: outsideTarget,
+            root: root
+        )
+        #expect(outsideRejected == nil)
+        #expect(!fm.fileExists(atPath: outsideTarget.appendingPathComponent("assets").path))
+
+        let fixedNow = Date(timeIntervalSince1970: 1_798_187_517)
+
         // First write succeeds with sanitized fallback stem.
         let firstRaw = try LeafspanPDFStudyHelper.saveRegionExcerptPNG(
             Data([0x89, 0x50, 0x4E, 0x47]),
@@ -123,26 +150,43 @@ struct PDFNavigationBoundaryTests {
             page: 2,
             targetDirectory: targetDir,
             root: root,
-            asTask: true
+            asTask: true,
+            now: fixedNow
         )
         let firstMD = try #require(firstRaw)
         #expect(firstMD.hasPrefix("- [ ] [!!!.pdf · p. 2]"))
-        #expect(firstMD.contains("![excerpt](assets/pdf-excerpt-p2-"))
+        #expect(firstMD.contains("![excerpt](assets/pdf-excerpt-p2-1798187517.png)"))
 
-        // Second immediate write collides on timestamp and appends -2 suffix.
+        // Second write with the same timestamp collides and appends -2 suffix deterministically.
         let secondRaw = try LeafspanPDFStudyHelper.saveRegionExcerptPNG(
             Data([0x89, 0x50, 0x4E, 0x47]),
             pdfURL: punctPDF,
             page: 2,
             targetDirectory: targetDir,
             root: root,
-            asTask: false
+            asTask: false,
+            now: fixedNow
         )
         let secondMD = try #require(secondRaw)
         #expect(secondMD.hasPrefix("> [!!!.pdf · p. 2]"))
+        #expect(secondMD.contains("![excerpt](assets/pdf-excerpt-p2-1798187517-2.png)"))
         let savedFiles = try fm.contentsOfDirectory(atPath: assetsDir.path).sorted()
-        #expect(savedFiles.count == 2)
-        #expect(savedFiles.contains(where: { $0.hasSuffix("-2.png") }))
+        #expect(savedFiles == ["pdf-excerpt-p2-1798187517-2.png", "pdf-excerpt-p2-1798187517.png"])
+
+        // Symlinked assets directory pointing outside workspace must be rejected without writing.
+        let symlinkNoteDir = root.appendingPathComponent("symlink-notes", isDirectory: true)
+        try fm.createDirectory(at: symlinkNoteDir, withIntermediateDirectories: true)
+        try fm.createSymbolicLink(at: symlinkNoteDir.appendingPathComponent("assets"), withDestinationURL: outsideTarget)
+        let symlinkRejected = try LeafspanPDFStudyHelper.saveRegionExcerptPNG(
+            Data([0x89, 0x50, 0x4E, 0x47]),
+            pdfURL: punctPDF,
+            page: 2,
+            targetDirectory: symlinkNoteDir,
+            root: root,
+            now: fixedNow
+        )
+        #expect(symlinkRejected == nil)
+        #expect(try fm.contentsOfDirectory(atPath: outsideTarget.path).isEmpty)
     }
 
     @Test("DropLinkFormatter formats workspace links, escapes labels, and skips invalid targets")
