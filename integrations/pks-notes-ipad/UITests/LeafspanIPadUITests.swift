@@ -2010,6 +2010,15 @@ final class LeafspanIPadUITests: XCTestCase {
         XCTAssertTrue(backButton.waitForExistence(timeout: 6))
         backButton.tap()
         XCTAssertTrue(libraryItem(app, filename: "Sample Paper.pdf").waitForExistence(timeout: 8))
+
+        let reopenedNoteCard = libraryItem(app, filename: "Sample Paper.md")
+        XCTAssertTrue(reopenedNoteCard.waitForExistence(timeout: 6))
+        reopenedNoteCard.tap()
+        let reopenedEditor = app.textViews.firstMatch
+        XCTAssertTrue(reopenedEditor.waitForExistence(timeout: 6))
+        expectation(for: NSPredicate(format: "value CONTAINS %@", "Sample Paper.pdf"), evaluatedWith: reopenedEditor)
+        expectation(for: NSPredicate(format: "value CONTAINS %@", "Deferred summary inserted cleanly."), evaluatedWith: reopenedEditor)
+        waitForExpectations(timeout: 6)
     }
 
     @MainActor

@@ -16,6 +16,7 @@ struct IPadLiveMarkdownEditor: View {
     var wikiLinkCandidates: [LeafspanWikiLinkCandidate] = []
     var headings: [LeafspanMarkdownHeading] = []
     var scrollToHeadingID: Binding<Int?>? = nil
+    var scrollToRange: Binding<NSRange?>? = nil
     var undoBridge: IPadMarkdownEditorUndoBridge? = nil
     var onCommitProgrammaticEdit: ((_ before: String, _ after: String) -> Void)? = nil
     var onOpenLeafnote: ((LeafspanDocument, Int) -> Void)? = nil
@@ -194,6 +195,7 @@ struct IPadLiveMarkdownEditor: View {
             if horizontalSizeClass == .compact || displayState.richBlocks.isEmpty {
                 IPadLiveMarkdownUITextViewRepresentable(
                     text: $text, selectionBox: $selectionBox, selectionRange: $selectionRange, requestedFocusRange: $requestedFocusRange,
+                    requestedScrollRange: scrollToRange,
                     theme: theme, fontSize: fontSize, lineSpacing: lineSpacing, useSerifFont: useSerifFont,
                     onOpenLink: onOpenLink, currentNoteURL: currentNoteURL, undoBridge: undoBridge
                 )
@@ -278,18 +280,20 @@ struct IPadLiveMarkdownEditor: View {
                     .padding(.bottom, 24)
                     }
                     .scrollDismissesKeyboard(.interactively)
-                    .onChange(of: requestedFocusRange) { _, targetRange in
-                        guard let targetRange else { return }
-                        let targetLoc = targetRange.location
-                        if let targetEntry = activeSegments.enumerated().first(where: { _, seg in
-                            switch seg {
-                            case .text(_, let range, _): return targetLoc >= range.location && targetLoc <= NSMaxRange(range)
-                            case .rich(let block): return targetLoc >= block.range.location && targetLoc <= NSMaxRange(block.range)
-                            }
-                        }) {
-                            let targetID = LeafspanLiveDocumentSegment.stableID(for: targetEntry.element, ordinal: targetEntry.offset)
-                            withAnimation(.easeInOut(duration: 0.2)) { scrollProxy.scrollTo(targetID, anchor: .center) }
+                    .onAppear {
+                        scrollSegmentedTarget(requestedFocusRange, proxy: scrollProxy, activeSegments: activeSegments, anchor: .center)
+                        if let pendingScroll = scrollToRange?.wrappedValue {
+                            scrollSegmentedTarget(pendingScroll, proxy: scrollProxy, activeSegments: activeSegments, anchor: .bottom)
+                            scrollToRange?.wrappedValue = nil
                         }
+                    }
+                    .onChange(of: requestedFocusRange) { _, targetRange in
+                        scrollSegmentedTarget(targetRange, proxy: scrollProxy, activeSegments: activeSegments, anchor: .center)
+                    }
+                    .onChange(of: scrollToRange?.wrappedValue) { _, targetRange in
+                        guard let targetRange else { return }
+                        scrollSegmentedTarget(targetRange, proxy: scrollProxy, activeSegments: activeSegments, anchor: .bottom)
+                        scrollToRange?.wrappedValue = nil
                     }
                 }
             }
@@ -427,6 +431,30 @@ struct IPadLiveMarkdownEditor: View {
         }
         requestedFocusRange = NSRange(location: heading.utf16Offset, length: 0)
         scrollToHeadingID?.wrappedValue = nil
+    }
+
+    private func scrollSegmentedTarget(
+        _ targetRange: NSRange?,
+        proxy: ScrollViewProxy,
+        activeSegments: [LeafspanLiveDocumentSegment],
+        anchor: UnitPoint
+    ) {
+        guard let targetRange else { return }
+        let targetLoc = targetRange.location
+        guard let targetEntry = activeSegments.enumerated().first(where: { _, seg in
+            switch seg {
+            case .text(_, let range, _): return targetLoc >= range.location && targetLoc <= NSMaxRange(range)
+            case .rich(let block): return targetLoc >= block.range.location && targetLoc <= NSMaxRange(block.range)
+            }
+        }) else {
+            return
+        }
+        let targetID = LeafspanLiveDocumentSegment.stableID(for: targetEntry.element, ordinal: targetEntry.offset)
+        DispatchQueue.main.async {
+            withAnimation(.easeInOut(duration: 0.2)) {
+                proxy.scrollTo(targetID, anchor: anchor)
+            }
+        }
     }
 }
 

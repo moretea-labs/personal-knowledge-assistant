@@ -7,6 +7,7 @@ struct IPadLiveMarkdownUITextViewRepresentable: UIViewRepresentable {
     @Binding var selectionBox: Any?
     @Binding var selectionRange: NSRange
     @Binding var requestedFocusRange: NSRange?
+    var requestedScrollRange: Binding<NSRange?>? = nil
     let theme: IPadActiveTheme
     let fontSize: CGFloat
     let lineSpacing: CGFloat
@@ -100,6 +101,7 @@ struct IPadLiveMarkdownUITextViewRepresentable: UIViewRepresentable {
             undoBridge?.scheduleAttach(to: textView)
         }
         applyRequestedFocusIfNeeded(to: textView, coordinator: context.coordinator, deferResponder: true)
+        applyRequestedScrollIfNeeded(to: textView, coordinator: context.coordinator)
         return textView
     }
 
@@ -155,6 +157,50 @@ struct IPadLiveMarkdownUITextViewRepresentable: UIViewRepresentable {
         }
     }
 
+    private func applyRequestedScrollIfNeeded(
+        to textView: LiveMarkdownUITextView,
+        coordinator: LiveMarkdownTextViewCoordinator,
+        remainingAttempts: Int = 6
+    ) {
+        guard let scrollRange = requestedScrollRange?.wrappedValue, isScrollEnabled else { return }
+        let scheduledNoteURL = currentNoteURL
+        let delay: TimeInterval = (textView.window == nil || textView.bounds.height < 10) ? 0.04 : 0.0
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak coordinator, weak textView] in
+            guard let coordinator, let textView else { return }
+            guard coordinator.parent.currentNoteURL == scheduledNoteURL,
+                  coordinator.parent.requestedScrollRange?.wrappedValue == scrollRange else {
+                return
+            }
+            if textView.window == nil || textView.bounds.height < 10 {
+                if remainingAttempts > 0 {
+                    coordinator.parent.applyRequestedScrollIfNeeded(
+                        to: textView,
+                        coordinator: coordinator,
+                        remainingAttempts: remainingAttempts - 1
+                    )
+                }
+                return
+            }
+            let liveLen = ((textView.text ?? "") as NSString).length
+            guard let live = IPadLiveMarkdownEditor.resolvedDeferredFocusRange(
+                requestedFocus: scrollRange,
+                currentRequestedFocus: coordinator.parent.requestedScrollRange?.wrappedValue,
+                scheduledNoteURL: scheduledNoteURL,
+                currentNoteURL: coordinator.parent.currentNoteURL,
+                textUTF16Length: liveLen,
+                segmentOffset: coordinator.parent.segmentOffset,
+                isScrollEnabled: coordinator.parent.isScrollEnabled
+            ) else { return }
+            textView.layoutIfNeeded()
+            textView.layoutManager.ensureLayout(for: textView.textContainer)
+            let caret = NSRange(location: NSMaxRange(live.local), length: 0)
+            textView.selectedRange = caret
+            textView.scrollRangeToVisible(live.local)
+            coordinator.parent.selectionRange = NSRange(location: NSMaxRange(live.global), length: 0)
+            coordinator.parent.requestedScrollRange?.wrappedValue = nil
+        }
+    }
+
     func updateUIView(_ textView: LiveMarkdownUITextView, context: Context) {
         context.coordinator.parent = self
         textView.tintColor = UIColor(theme.accent)
@@ -201,6 +247,7 @@ struct IPadLiveMarkdownUITextViewRepresentable: UIViewRepresentable {
             undoBridge?.scheduleRefresh(for: textView, isSegmented: true)
         }
         applyRequestedFocusIfNeeded(to: textView, coordinator: context.coordinator, deferResponder: false)
+        applyRequestedScrollIfNeeded(to: textView, coordinator: context.coordinator)
     }
 
     final class LiveMarkdownTextViewCoordinator: NSObject, UITextViewDelegate, UIScribbleInteractionDelegate, UIGestureRecognizerDelegate {

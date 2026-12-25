@@ -380,7 +380,12 @@ enum IPadMarkdownSnippetHelper {
         return (updated, selectionBox)
     }
 
-    static func appendingBlock(_ block: String, to current: String) -> String {
+    struct AppendedBlockResult: Equatable {
+        let updated: String
+        let insertedRange: NSRange
+    }
+
+    static func appendingBlockWithRange(_ block: String, to current: String) -> AppendedBlockResult {
         let separator: String
         if current.isEmpty || current.hasSuffix("\n\n") {
             separator = ""
@@ -389,7 +394,17 @@ enum IPadMarkdownSnippetHelper {
         } else {
             separator = "\n\n"
         }
-        return current + separator + block + "\n"
+        let prefixLength = ((current + separator) as NSString).length
+        let updated = current + separator + block + "\n"
+        let blockLength = (block as NSString).length
+        return AppendedBlockResult(
+            updated: updated,
+            insertedRange: NSRange(location: prefixLength, length: blockLength)
+        )
+    }
+
+    static func appendingBlock(_ block: String, to current: String) -> String {
+        appendingBlockWithRange(block, to: current).updated
     }
 }
 

@@ -378,4 +378,65 @@ final class LeafspanIPadPDFStudyNoteTests: XCTestCase {
         XCTAssertEqual(executed, ["dictate", "regular"])
         XCTAssertFalse(controller.hasPendingAction)
     }
+
+    func testAppendingBlockWithRangeComputesExactUTF16InsertedSpanAcrossSeparators() {
+        let block = "摘要：核心结论 🚀\n[Paper.pdf · p. 2](/Paper.pdf#page=2)"
+        let blockLen = (block as NSString).length
+
+        let emptyResult = IPadMarkdownSnippetHelper.appendingBlockWithRange(block, to: "")
+        XCTAssertEqual(emptyResult.updated, block + "\n")
+        XCTAssertEqual(emptyResult.insertedRange, NSRange(location: 0, length: blockLen))
+
+        let noTrailingNewline = "# Study Note\nExisting line"
+        let noNLResult = IPadMarkdownSnippetHelper.appendingBlockWithRange(block, to: noTrailingNewline)
+        XCTAssertEqual(noNLResult.updated, noTrailingNewline + "\n\n" + block + "\n")
+        XCTAssertEqual(
+            noNLResult.insertedRange,
+            NSRange(location: ((noTrailingNewline + "\n\n") as NSString).length, length: blockLen)
+        )
+        XCTAssertEqual(
+            (noNLResult.updated as NSString).substring(with: noNLResult.insertedRange),
+            block
+        )
+
+        let oneNewline = "# Study Note\n"
+        let oneNLResult = IPadMarkdownSnippetHelper.appendingBlockWithRange(block, to: oneNewline)
+        XCTAssertEqual(oneNLResult.updated, oneNewline + "\n" + block + "\n")
+        XCTAssertEqual(
+            (oneNLResult.updated as NSString).substring(with: oneNLResult.insertedRange),
+            block
+        )
+
+        let twoNewlines = "# Study Note\n\n"
+        let twoNLResult = IPadMarkdownSnippetHelper.appendingBlockWithRange(block, to: twoNewlines)
+        XCTAssertEqual(twoNLResult.updated, twoNewlines + block + "\n")
+        XCTAssertEqual(
+            (twoNLResult.updated as NSString).substring(with: twoNLResult.insertedRange),
+            block
+        )
+
+        let noteA = URL(fileURLWithPath: "/tmp/StudyA.md")
+        let noteB = URL(fileURLWithPath: "/tmp/StudyB.md")
+        let resolved = IPadLiveMarkdownEditor.resolvedDeferredFocusRange(
+            requestedFocus: noNLResult.insertedRange,
+            currentRequestedFocus: noNLResult.insertedRange,
+            scheduledNoteURL: noteA,
+            currentNoteURL: noteA,
+            textUTF16Length: (noNLResult.updated as NSString).length,
+            segmentOffset: 0,
+            isScrollEnabled: true
+        )
+        XCTAssertEqual(resolved?.local, noNLResult.insertedRange)
+        XCTAssertNil(
+            IPadLiveMarkdownEditor.resolvedDeferredFocusRange(
+                requestedFocus: noNLResult.insertedRange,
+                currentRequestedFocus: noNLResult.insertedRange,
+                scheduledNoteURL: noteA,
+                currentNoteURL: noteB,
+                textUTF16Length: (noNLResult.updated as NSString).length,
+                segmentOffset: 0,
+                isScrollEnabled: true
+            )
+        )
+    }
 }

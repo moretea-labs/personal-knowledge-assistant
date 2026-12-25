@@ -61,6 +61,7 @@ struct IPadAdaptiveMarkdownTextEditor: View {
     var wikiLinkCandidates: [LeafspanWikiLinkCandidate] = []
     var headings: [LeafspanMarkdownHeading] = []
     var scrollToHeadingID: Binding<Int?>? = nil
+    var scrollToRange: Binding<NSRange?>? = nil
     var undoBridge: IPadMarkdownEditorUndoBridge? = nil
     var onCommitProgrammaticEdit: ((_ before: String, _ after: String) -> Void)? = nil
     var onOpenLeafnote: ((LeafspanDocument, Int) -> Void)? = nil
@@ -77,7 +78,7 @@ struct IPadAdaptiveMarkdownTextEditor: View {
                 fontSize: appearance.readingScale.bodyPointSize, lineSpacing: appearance.readingScale.lineSpacing,
                 useSerifFont: appearance.fontStyle == .serif, onOpenTags: onOpenTags, onOpenLink: onOpenLink,
                 workspaceRoot: workspaceRoot, currentNoteURL: currentNoteURL, wikiLinkCandidates: wikiLinkCandidates,
-                headings: headings, scrollToHeadingID: scrollToHeadingID, undoBridge: undoBridge,
+                headings: headings, scrollToHeadingID: scrollToHeadingID, scrollToRange: scrollToRange, undoBridge: undoBridge,
                 onCommitProgrammaticEdit: onCommitProgrammaticEdit,
                 onOpenLeafnote: onOpenLeafnote, onSplitLeafnote: onSplitLeafnote
             )

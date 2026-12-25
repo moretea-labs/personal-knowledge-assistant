@@ -48,6 +48,7 @@ struct MarkdownFilePreview: View {
     @State private var showsProPaywall = false
     @State private var mermaidConversionError: String?
     @State private var editorSelectionBox: Any?
+    @State private var scrollToInsertionRange: NSRange?
     @State private var isCitationDropTargeted = false
     @AppStorage(LeafspanMarkdownEditorEngineMode.userDefaultsKey)
     private var editorEngineModeRaw = LeafspanMarkdownEditorEngineMode.livePreview.rawValue
@@ -468,6 +469,7 @@ struct MarkdownFilePreview: View {
             wikiLinkCandidates: workspace.wikiLinkCandidates,
             headings: headings,
             scrollToHeadingID: $scrollToHeadingID,
+            scrollToRange: $scrollToInsertionRange,
             undoBridge: editorUndoBridge,
             onCommitProgrammaticEdit: { before, after in
                 commitProgrammaticDraftEdit(before: before, after: after)
@@ -786,10 +788,14 @@ struct MarkdownFilePreview: View {
               !reference.isEmpty else { return }
 
         let before = document.draft
-        let updated = IPadMarkdownSnippetHelper.appendingBlock(reference, to: before)
-        commitProgrammaticDraftEdit(before: before, after: updated)
+        let appended = IPadMarkdownSnippetHelper.appendingBlockWithRange(reference, to: before)
+        commitProgrammaticDraftEdit(before: before, after: appended.updated)
         insertionRequest.wrappedValue = nil
         setMode(.edit)
+        if #available(iOS 18.0, *) {
+            editorSelectionBox = TextSelection(insertionPoint: appended.updated.endIndex)
+        }
+        scrollToInsertionRange = appended.insertedRange
     }
 
     private func scheduleAutosave() {
