@@ -237,6 +237,8 @@ def render_markdown_report(summary: dict[str, Any]) -> str:
     for stage in summary.get("stages", []):
         exec_str = str(stage["executed_count"]) if stage.get("executed_count") is not None else "-"
         note = stage.get("error") or ""
+        if not note and stage.get("name") == "macos-ui-smoke":
+            note = "headless XCTest smoke (no real macOS GUI)"
         if not note and stage.get("skipped_count"):
             note = f"{stage['skipped_count']} skipped"
         if not note and stage.get("details", {}).get("failed_items"):
@@ -244,6 +246,16 @@ def render_markdown_report(summary: dict[str, Any]) -> str:
         lines.append(
             f"| `{stage['name']}` | **{stage['status'].upper()}** | {stage['duration_sec']} | {exec_str} | {note} |"
         )
+
+    lines.extend([
+        "",
+        "## Uncovered (Requires Real GUI / Visual Smoke)",
+        "",
+        "- macOS `Leafspan.app` window rendering & `WKWebView` Mermaid framing / drag / zoom.",
+        "- Cross-mode visual parity (Read Preview vs Live Editor link styling & hover tooltips).",
+        "- Scroll smoothness during progressive rich-block hydration.",
+        "- Checklist: `docs/LEAFSPAN-VISUAL-SMOKE-CHECKLIST.md` (`06-富媒体排版展示厅.md`, `09-源码索引与自检题.md`).",
+    ])
 
     perf_metrics: list[dict[str, Any]] = []
     for stage in summary.get("stages", []):

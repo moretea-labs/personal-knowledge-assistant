@@ -2,7 +2,7 @@
 
 **Effective date: December 12, 2026**
 
-This policy applies to **Leafspan** for macOS and iPadOS (`com.moretea.pks.notes`).
+This policy applies to **Leafspan** for macOS, iPadOS, and iOS (`com.moretea.pks.notes`).
 
 ## Summary
 
@@ -21,6 +21,12 @@ If you choose a folder in iCloud Drive, synchronization is provided by Apple and
 On macOS, Leafspan can connect to an optional Personal Knowledge System service at `127.0.0.1` on the same Mac for local cross-source search and related-knowledge features. This connection uses the local loopback interface; Leafspan does not send those requests to a developer-operated server. The iPadOS app does not use this Mac-local integration.
 
 The app remains fully usable for its core Markdown, file-management, PDF, whiteboard, and mind-map features when that optional local service is unavailable.
+
+## Voice capture and speech recognition
+
+Voice dictation and voice flash capture are optional, user-initiated features. When you choose to start a recording, Leafspan requests system Microphone and Speech Recognition permissions and uses Apple's Speech framework (preferring on-device recognition when supported by your device and locale) to transcribe speech directly into your local Markdown notes.
+
+The developer does not operate a speech server and never receives, stores, or transmits your audio recordings or transcripts. If Apple's Speech framework falls back to Apple-managed recognition on a device/locale without on-device dictation assets, that processing is governed by Apple's privacy policy.
 
 ## Purchases
 
