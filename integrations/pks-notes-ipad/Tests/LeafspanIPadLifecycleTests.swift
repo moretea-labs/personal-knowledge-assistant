@@ -567,7 +567,9 @@ final class LeafspanIPadLifecycleTests: XCTestCase {
                 foundation: foundation
             )
         )
-        XCTAssertEqual(foundation.session(for: resolvedDoc).viewport.page, 5)
+        let pendingNav = try XCTUnwrap(foundation.pendingPDFNavigation(for: resolvedDoc))
+        XCTAssertEqual(pendingNav.target.page, 5)
+        XCTAssertNil(foundation.session(for: resolvedDoc).viewport.page)
     }
 
     func testLivePreviewInternalLinkFilterAndHeadingOffsetMapping() throws {

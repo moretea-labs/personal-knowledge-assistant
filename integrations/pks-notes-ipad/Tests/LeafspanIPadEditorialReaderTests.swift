@@ -691,13 +691,15 @@ final class LeafspanIPadEditorialReaderTests: XCTestCase {
             try? await Task.sleep(for: .milliseconds(50))
         }
 
-        // 1. Direct file:// URL with fragment resolves cleanly inside workspace and updates PDF page session.
+        // 1. Direct file:// URL with fragment resolves cleanly inside workspace and enqueues PDF navigation without pre-mutating session viewport.
         let foundation = IPadWorkspaceFoundationState()
         let filePDFLink = try XCTUnwrap(URL(string: "\(pdfFile.absoluteString)#page=4"))
         let resolvedPDF = try XCTUnwrap(IPadMarkdownLinkResolver.resolve(link: filePDFLink, sourceURL: projectIndex, workspace: workspace))
         XCTAssertTrue(IPadPDFDocumentHelpers.sameFile(resolvedPDF.url, pdfFile))
         XCTAssertTrue(IPadMarkdownLinkResolver.open(link: filePDFLink, sourceURL: projectIndex, workspace: workspace, foundation: foundation))
-        XCTAssertEqual(foundation.session(for: resolvedPDF).viewport.page, 4)
+        let pendingPDFNav = try XCTUnwrap(foundation.pendingPDFNavigation(for: resolvedPDF))
+        XCTAssertEqual(pendingPDFNav.target.page, 4)
+        XCTAssertNil(foundation.session(for: resolvedPDF).viewport.page)
 
         // Direct file:// URL pointing outside workspace must be rejected.
         XCTAssertNil(IPadMarkdownLinkResolver.resolve(link: outsideFile, sourceURL: projectIndex, workspace: workspace))
