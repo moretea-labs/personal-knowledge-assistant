@@ -348,7 +348,7 @@ public enum LeafspanWorkspaceSearch {
         // transforms are substantially more expensive than literal path checks.
         let queryContainsHan = LeafspanChineseTokenizer.containsHan(query)
         let queryTransliteration = queryTransliterationKey(query)
-        let canMatchPinyin = !queryContainsHan && queryTransliteration.value.count >= 4
+        let canMatchPinyin = queryTransliteration.value.count >= 4
         let rootTransliterationLength = canMatchPinyin
             ? queryTransliterationKey(rootPath).value.count
             : 0
@@ -417,13 +417,20 @@ public enum LeafspanWorkspaceSearch {
         )
         let rawPathTerms = prepared.foldedTerms.allSatisfy { foldedPath.contains($0) }
         let fuzzyPathTerms = matchesFuzzyTerms(in: foldedPath, rawText: path, prepared: prepared)
-        let pathPinyinMatch = prepared.canMatchPinyin && !rawPathTerms
+        let pathPinyinMatch = !rawPathTerms
+            && isPinyinEligible(candidate: path, prepared: prepared)
             && matchesTransliteration(
                 entry.pathTransliterationKey,
                 query: prepared.queryTransliteration,
                 minimumTokenStart: matchedRootTransliterationLength
             )
-        let nameMatch = fuzzyPathTerms || pathPinyinMatch
+        let namePinyinMatch = !rawPathTerms
+            && isPinyinEligible(candidate: entry.item.name, prepared: prepared)
+            && matchesTransliteration(
+                entry.nameTransliterationKey,
+                query: prepared.queryTransliteration
+            )
+        let nameMatch = fuzzyPathTerms || pathPinyinMatch || namePinyinMatch
         var content: String?
         var containmentValidated = false
         let isLeafnote = item.url.pathExtension.lowercased() == "leafnote"
@@ -456,6 +463,7 @@ public enum LeafspanWorkspaceSearch {
             entry: entry,
             rawPathTerms: rawPathTerms,
             fuzzyPathTerms: fuzzyPathTerms,
+            namePinyinMatch: namePinyinMatch,
             pathPinyinMatch: pathPinyinMatch,
             prepared: prepared
         )
@@ -601,10 +609,21 @@ public enum LeafspanWorkspaceSearch {
         return (transliterationMatch != nil, transliterationMatch)
     }
 
+    private static func isPinyinEligible(
+        candidate: String,
+        prepared: PreparedSearchQuery
+    ) -> Bool {
+        guard prepared.canMatchPinyin else { return false }
+        guard prepared.queryContainsHan else { return true }
+        if candidate.utf8.allSatisfy({ $0 < 0x80 }) { return true }
+        return !LeafspanChineseTokenizer.containsHan(candidate)
+    }
+
     private static func rankForMatch(
         entry: LeafspanSearchEntry,
         rawPathTerms: Bool,
         fuzzyPathTerms: Bool,
+        namePinyinMatch: Bool,
         pathPinyinMatch: Bool,
         prepared: PreparedSearchQuery
     ) -> Int {
@@ -613,13 +632,11 @@ public enum LeafspanWorkspaceSearch {
         let fuzzyNameTerms = matchesFuzzyTerms(
             in: entry.foldedName, rawText: entry.item.name, prepared: prepared
         )
-        let namePinyinMatch = prepared.canMatchPinyin
-            && !exactNameMatch && !rawNameTerms && !rawPathTerms
-            && matchesTransliteration(entry.nameTransliterationKey, query: prepared.queryTransliteration)
+        let effectiveNamePinyinMatch = namePinyinMatch && !exactNameMatch && !rawNameTerms && !rawPathTerms
         if exactNameMatch { return 0 }
         if rawNameTerms { return 1 }
         if rawPathTerms { return 2 }
-        if namePinyinMatch { return 3 }
+        if effectiveNamePinyinMatch { return 3 }
         if pathPinyinMatch { return 4 }
         if fuzzyNameTerms { return 5 }
         if fuzzyPathTerms { return 6 }

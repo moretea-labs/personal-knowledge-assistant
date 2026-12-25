@@ -94,16 +94,55 @@ final class SearchFileAccessAndQueryTests: XCTestCase {
 
         let exactURL = root.appendingPathComponent("note-exact.md", isDirectory: false)
         let homophoneURL = root.appendingPathComponent("note-homo.md", isDirectory: false)
+        let homophoneNameURL = root.appendingPathComponent("发不计画.md", isDirectory: false)
         try "我们正在规划发布计划".write(to: exactURL, atomically: true, encoding: .utf8)
         try "我们正在查看发不计画".write(to: homophoneURL, atomically: true, encoding: .utf8)
+        try "无关正文".write(to: homophoneNameURL, atomically: true, encoding: .utf8)
 
         let entries = [
             LeafspanSearchEntry(item: LeafspanSearchDocument(url: exactURL, name: "note-exact.md", isMarkdown: true), insertionOrder: 0),
             LeafspanSearchEntry(item: LeafspanSearchDocument(url: homophoneURL, name: "note-homo.md", isMarkdown: true), insertionOrder: 1),
+            LeafspanSearchEntry(item: LeafspanSearchDocument(url: homophoneNameURL, name: "发不计画.md", isMarkdown: true), insertionOrder: 2),
         ]
 
         let result = LeafspanWorkspaceSearch.search(entries: entries, root: root, query: "发布计划")
         XCTAssertEqual(result.hits.map(\.title), ["note-exact.md"])
+    }
+
+    func testWorkspaceSearchHanQueryFindsRomanizedFilenamesWithoutReadingBinary() throws {
+        let root = try makeTempDirectory(prefix: "leafspan-search-han-romanized")
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let folder = root.appendingPathComponent("吉他谱", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let chinese = folder.appendingPathComponent("夜的钢琴曲五.pdf", isDirectory: false)
+        let romanizedRoot = root.appendingPathComponent("ye-de-gang-qin-qu-five.pdf", isDirectory: false)
+        let romanizedNested = folder.appendingPathComponent("ye-de-gang-qin-qu-nested.pdf", isDirectory: false)
+        let unrelated = root.appendingPathComponent("readme.md", isDirectory: false)
+        try Data([0, 255, 0]).write(to: chinese)
+        try Data([1, 254, 1]).write(to: romanizedRoot)
+        try Data([2, 253, 2]).write(to: romanizedNested)
+        try "Other content".write(to: unrelated, atomically: true, encoding: .utf8)
+
+        let entries = [
+            LeafspanSearchEntry(item: LeafspanSearchDocument(url: chinese, name: "夜的钢琴曲五.pdf", isMarkdown: false), insertionOrder: 0),
+            LeafspanSearchEntry(item: LeafspanSearchDocument(url: romanizedRoot, name: "ye-de-gang-qin-qu-five.pdf", isMarkdown: false), insertionOrder: 1),
+            LeafspanSearchEntry(item: LeafspanSearchDocument(url: romanizedNested, name: "ye-de-gang-qin-qu-nested.pdf", isMarkdown: false), insertionOrder: 2),
+            LeafspanSearchEntry(item: LeafspanSearchDocument(url: unrelated, name: "readme.md", isMarkdown: true), insertionOrder: 3),
+        ]
+
+        let hanResult = LeafspanWorkspaceSearch.search(entries: entries, root: root, query: "夜的钢琴曲")
+        XCTAssertEqual(
+            Set(hanResult.hits.map(\.uri)),
+            Set([chinese.path, romanizedRoot.path, romanizedNested.path])
+        )
+        XCTAssertEqual(hanResult.coverage.readFiles, 1)
+
+        let pinyinResult = LeafspanWorkspaceSearch.search(entries: entries, root: root, query: "ye de gang qin qu")
+        XCTAssertEqual(
+            Set(pinyinResult.hits.map(\.uri)),
+            Set([chinese.path, romanizedRoot.path, romanizedNested.path])
+        )
     }
 
     func testWorkspaceSearchRespectsResultLimitAndZeroLimitWithoutReadingFiles() throws {
