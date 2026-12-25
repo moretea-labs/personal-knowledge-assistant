@@ -18,7 +18,6 @@ struct LeafspanDiagramSurface: View {
     @StateObject private var rendererController = LeafspanRichWebBlockController()
     @Environment(\.leafspanDiagramExpand) private var expandDiagram
     @State private var showingSource = false
-    @State private var isHovering = false
     @State private var copiedSource = false
 
     var body: some View {
@@ -57,13 +56,11 @@ struct LeafspanDiagramSurface: View {
             controls
                 .padding(.top, 4)
                 .padding(.trailing, 4)
-                .opacity(isHovering || showingSource ? 1 : 0.58)
-                .animation(.easeOut(duration: 0.14), value: isHovering)
+                .opacity(showingSource ? 1 : 0.76)
         }
         .frame(maxWidth: .infinity)
         .background(theme.canvas)
         .contentShape(Rectangle())
-        .onHover { isHovering = $0 }
         .task(id: copiedSource) {
             guard copiedSource else { return }
             try? await Task.sleep(for: .milliseconds(1_200))

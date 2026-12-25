@@ -45,6 +45,20 @@ enum IPadLibraryFeedControlsPolicy {
     static func shouldClearMergeSelection(isBatchSelecting: Bool) -> Bool {
         isBatchSelecting
     }
+
+    static func shouldPreserveNativeOrder(
+        section: IPadLibrarySection,
+        selectedTag: String?
+    ) -> Bool {
+        selectedTag == nil && (section == .recent || section == .shortNotes)
+    }
+
+    static func shouldExitSelectionMode(
+        isSelecting: Bool,
+        displayedItemsCount: Int
+    ) -> Bool {
+        isSelecting && displayedItemsCount == 0
+    }
 }
 
 struct IPadShortNotesFeedView: View {

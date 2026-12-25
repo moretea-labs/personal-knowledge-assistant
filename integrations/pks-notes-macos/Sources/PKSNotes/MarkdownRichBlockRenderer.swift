@@ -44,15 +44,48 @@ struct LeafspanRichWebBlockView: View {
     @Environment(\.colorScheme) private var colorScheme
     @State private var renderedHeight: CGFloat? = nil
 
+    private struct PaletteHex: Sendable {
+        let ink: String
+        let accent: String
+        let bg: String
+        let canvas: String
+    }
+
+    private static let paletteLock = NSLock()
+    private nonisolated(unsafe) static var paletteCache: [String: PaletteHex] = [:]
+
+    private static func resolvedPaletteHex(theme: NotesTheme, dark: Bool) -> PaletteHex {
+        let key = "\(theme.rawValue)|\(dark ? "d" : "l")"
+        paletteLock.lock()
+        if let cached = paletteCache[key] {
+            paletteLock.unlock()
+            return cached
+        }
+        paletteLock.unlock()
+
+        let built = PaletteHex(
+            ink: hexString(from: theme.ink, dark: dark, fallback: dark ? "#E6E8EC" : "#22262C"),
+            accent: hexString(from: theme.chromeAccent, dark: dark, fallback: dark ? "#7AA2F7" : "#2E7DE9"),
+            bg: hexString(from: theme.codeBackground, dark: dark, fallback: dark ? "#22252C" : "#F3F5F7"),
+            canvas: hexString(from: theme.canvas, dark: dark, fallback: dark ? "#111318" : "#FFFFFF")
+        )
+        paletteLock.lock()
+        paletteCache[key] = built
+        paletteLock.unlock()
+        return built
+    }
+
     var body: some View {
-        let inkHex = Self.hexString(from: theme.ink, dark: colorScheme == .dark, fallback: colorScheme == .dark ? "#E6E8EC" : "#22262C")
-        let accentHex = Self.hexString(from: theme.chromeAccent, dark: colorScheme == .dark, fallback: colorScheme == .dark ? "#7AA2F7" : "#2E7DE9")
-        let bgHex = Self.hexString(from: theme.codeBackground, dark: colorScheme == .dark, fallback: colorScheme == .dark ? "#22252C" : "#F3F5F7")
-        let canvasHex = Self.hexString(from: theme.canvas, dark: colorScheme == .dark, fallback: colorScheme == .dark ? "#111318" : "#FFFFFF")
+        let isDark = colorScheme == .dark
+        let palette = Self.resolvedPaletteHex(theme: theme, dark: isDark)
+        let inkHex = palette.ink
+        let accentHex = palette.accent
+        let bgHex = palette.bg
+        let canvasHex = palette.canvas
         let renderKey = Self.stableRenderKey(
             kind: kind,
             interactionMode: interactionMode,
-            isDark: colorScheme == .dark,
+            isDark: isDark,
             inkHex: inkHex,
             accentHex: accentHex,
             bgHex: bgHex,
@@ -271,9 +304,11 @@ private struct RichWebBlockRepresentable: NSViewRepresentable {
         }
         webView.allowsMagnification = interactionMode == .interactive
 
-        context.coordinator.controller?.detach(webView)
-        context.coordinator.controller = controller
-        controller?.attach(webView)
+        if context.coordinator.controller !== controller {
+            context.coordinator.controller?.detach(webView)
+            context.coordinator.controller = controller
+            controller?.attach(webView)
+        }
 
         if context.coordinator.lastRenderKey != renderKey {
             loadContent(into: webView, coordinator: context.coordinator)

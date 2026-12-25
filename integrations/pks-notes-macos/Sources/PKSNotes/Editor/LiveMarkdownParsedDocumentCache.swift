@@ -113,6 +113,72 @@ enum LiveMarkdownParsedDocumentCache {
     }
 }
 
+/// Bounded main-actor height cache for inline `LiveMarkdownInlineNSTextViewRepresentable`
+/// segments so `LazyVStack` (used on very long >28-segment documents) knows the exact
+/// height of recycled segments above the viewport when scrolling UP quickly — eliminating
+/// height-estimate jumps and scroll-momentum stalls.
+@MainActor
+enum LiveMarkdownSegmentHeightCache {
+    private static let cache: NSCache<NSString, NSNumber> = {
+        let c = NSCache<NSString, NSNumber>()
+        c.countLimit = 256
+        LeafspanResourceGovernor.shared.registerCache(id: "macos_live_segment_heights") { scale in
+            Task { @MainActor in
+                if scale <= 0 {
+                    LiveMarkdownSegmentHeightCache.cache.removeAllObjects()
+                } else {
+                    LiveMarkdownSegmentHeightCache.cache.countLimit = max(32, Int(Double(256) * scale))
+                }
+            }
+        }
+        return c
+    }()
+
+    static func cacheKey(
+        documentIdentity: String,
+        stableID: String,
+        textLength: Int,
+        textHash: Int
+    ) -> NSString {
+        "\(documentIdentity)|\(stableID)|\(textLength)|\(textHash)" as NSString
+    }
+
+    static func height(
+        documentIdentity: String,
+        stableID: String,
+        text: String
+    ) -> CGFloat? {
+        guard !documentIdentity.isEmpty else { return nil }
+        let key = cacheKey(
+            documentIdentity: documentIdentity,
+            stableID: stableID,
+            textLength: text.utf8.count,
+            textHash: text.hashValue
+        )
+        return cache.object(forKey: key).map { CGFloat($0.doubleValue) }
+    }
+
+    static func store(
+        _ height: CGFloat,
+        documentIdentity: String,
+        stableID: String,
+        text: String
+    ) {
+        guard !documentIdentity.isEmpty, height.isFinite, height >= 24 else { return }
+        let key = cacheKey(
+            documentIdentity: documentIdentity,
+            stableID: stableID,
+            textLength: text.utf8.count,
+            textHash: text.hashValue
+        )
+        cache.setObject(NSNumber(value: Double(height)), forKey: key)
+    }
+
+    static func clear() {
+        cache.removeAllObjects()
+    }
+}
+
 /// Fast TextKit geometry helpers for `LiveMarkdownNSTextView`.
 /// Keeps 120Hz scrolling free of O(lines) `boundingRect(forGlyphRange:in:)` sweeps
 /// and preserves `allowsNonContiguousLayout` when placing code-block copy buttons.
@@ -133,6 +199,9 @@ enum LiveMarkdownGlyphGeometry {
         return (firstLine.minY, lastLine.maxY)
     }
 
+    /// Only filters full-document scrollable text views (`scrollView.documentView === textView`)
+    /// using `textView.visibleRect` in local coordinates. Inline segment text views inside a
+    /// SwiftUI `ScrollView` are bounded slices that must never thrash copy buttons mid-scroll.
     static func nearVisibleCharacterRange(
         in textView: NSTextView,
         textStorage: NSTextStorage,
@@ -140,15 +209,19 @@ enum LiveMarkdownGlyphGeometry {
         textContainer: NSTextContainer,
         overscan: CGFloat = 600
     ) -> NSRange? {
-        guard let scrollView = textView.enclosingScrollView else { return nil }
-        let clipBounds = scrollView.contentView.bounds
-        guard clipBounds.height > 1 else { return nil }
+        guard let scrollView = textView.enclosingScrollView,
+              scrollView.documentView === textView else { return nil }
+        let visible = textView.visibleRect
+        let viewportHeight = visible.height > 1 ? visible.height : scrollView.contentView.bounds.height
+        let viewportWidth = visible.width > 1 ? visible.width : scrollView.contentView.bounds.width
+        let viewportMinY = visible.height > 1 ? visible.minY : scrollView.contentView.bounds.minY
+        guard viewportHeight > 1 else { return nil }
         let origin = textView.textContainerOrigin
         let expandedRect = NSRect(
             x: 0,
-            y: max(0, clipBounds.minY - origin.y - overscan),
-            width: max(clipBounds.width, textContainer.containerSize.width),
-            height: clipBounds.height + overscan * 2
+            y: max(0, viewportMinY - origin.y - overscan),
+            width: max(viewportWidth, textContainer.containerSize.width),
+            height: viewportHeight + overscan * 2
         )
         var glyphRange = layoutManager.glyphRange(
             forBoundingRectWithoutAdditionalLayout: expandedRect,
@@ -157,9 +230,9 @@ enum LiveMarkdownGlyphGeometry {
         if glyphRange.length == 0 {
             let tightRect = NSRect(
                 x: 0,
-                y: max(0, clipBounds.minY - origin.y),
-                width: max(clipBounds.width, textContainer.containerSize.width),
-                height: clipBounds.height + 120
+                y: max(0, viewportMinY - origin.y),
+                width: max(viewportWidth, textContainer.containerSize.width),
+                height: viewportHeight + 120
             )
             glyphRange = layoutManager.glyphRange(forBoundingRect: tightRect, in: textContainer)
         }
@@ -169,60 +242,113 @@ enum LiveMarkdownGlyphGeometry {
     }
 }
 
-/// Throttled AppKit clip-view scroll observer that notifies `LiveMarkdownNSTextView`
-/// only when visible code-block copy buttons may have entered or left the viewport.
+/// Deferred AppKit scroll observer for full-document `LiveMarkdownNSTextView` copy buttons.
+/// Never mutates subviews (`addSubview`/`removeFromSuperview`/`sizeToFit`) during active
+/// trackpad live scrolling; repositions once when live scrolling ends or after a short
+/// idle debounce for discrete mouse-wheel scrolling.
 @MainActor
 final class LiveMarkdownCopyButtonScrollTracker {
+    private weak var observedScrollView: NSScrollView?
     private weak var observedClipView: NSClipView?
-    private var observer: NSObjectProtocol?
-    private var lastScrollY: CGFloat = -.greatestFiniteMagnitude
-    private var lastCheckTime: TimeInterval = 0
+    private var observers: [NSObjectProtocol] = []
+    private var pendingDebounce: DispatchWorkItem?
+    private var isLiveScrolling = false
+    private var lastReportedScrollY: CGFloat = -.greatestFiniteMagnitude
 
     deinit {
-        if let observer {
-            NotificationCenter.default.removeObserver(observer)
-        }
+        pendingDebounce?.cancel()
+        let center = NotificationCenter.default
+        observers.forEach(center.removeObserver)
     }
 
-    func update(clipView: NSClipView?, active: Bool, onViewportShift: @escaping @MainActor () -> Void) {
-        guard active, let clipView else {
+    func update(
+        scrollView: NSScrollView?,
+        active: Bool,
+        onViewportSettled: @escaping @MainActor () -> Void
+    ) {
+        guard active, let scrollView else {
             detach()
             return
         }
-        guard observedClipView !== clipView else { return }
+        let clipView = scrollView.contentView
+        guard observedScrollView !== scrollView || observedClipView !== clipView else { return }
         detach()
+        observedScrollView = scrollView
         observedClipView = clipView
         clipView.postsBoundsChangedNotifications = true
-        observer = NotificationCenter.default.addObserver(
-            forName: NSView.boundsDidChangeNotification,
-            object: clipView,
-            queue: .main
-        ) { [weak self] _ in
-            MainActor.assumeIsolated {
-                self?.handleScroll(onViewportShift: onViewportShift)
+        let center = NotificationCenter.default
+        observers.append(
+            center.addObserver(
+                forName: NSScrollView.willStartLiveScrollNotification,
+                object: scrollView,
+                queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.isLiveScrolling = true
+                    self?.pendingDebounce?.cancel()
+                    self?.pendingDebounce = nil
+                }
             }
-        }
+        )
+        observers.append(
+            center.addObserver(
+                forName: NSScrollView.didEndLiveScrollNotification,
+                object: scrollView,
+                queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    self.isLiveScrolling = false
+                    self.pendingDebounce?.cancel()
+                    self.pendingDebounce = nil
+                    self.flushIfMoved(onViewportSettled: onViewportSettled)
+                }
+            }
+        )
+        observers.append(
+            center.addObserver(
+                forName: NSView.boundsDidChangeNotification,
+                object: clipView,
+                queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.scheduleDiscreteWheelFlush(onViewportSettled: onViewportSettled)
+                }
+            }
+        )
     }
 
     func detach() {
-        if let observer {
-            NotificationCenter.default.removeObserver(observer)
-            self.observer = nil
-        }
+        pendingDebounce?.cancel()
+        pendingDebounce = nil
+        let center = NotificationCenter.default
+        observers.forEach(center.removeObserver)
+        observers.removeAll()
+        observedScrollView = nil
         observedClipView = nil
-        lastScrollY = -.greatestFiniteMagnitude
+        isLiveScrolling = false
+        lastReportedScrollY = -.greatestFiniteMagnitude
     }
 
-    private func handleScroll(onViewportShift: @escaping @MainActor () -> Void) {
+    private func scheduleDiscreteWheelFlush(onViewportSettled: @escaping @MainActor () -> Void) {
+        guard !isLiveScrolling else { return }
+        pendingDebounce?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, !self.isLiveScrolling else { return }
+                self.pendingDebounce = nil
+                self.flushIfMoved(onViewportSettled: onViewportSettled)
+            }
+        }
+        pendingDebounce = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.16, execute: work)
+    }
+
+    private func flushIfMoved(onViewportSettled: @escaping @MainActor () -> Void) {
         guard let clipView = observedClipView else { return }
         let originY = clipView.bounds.origin.y
-        let now = ProcessInfo.processInfo.systemUptime
-        guard abs(originY - lastScrollY) >= 80,
-              (now - lastCheckTime) >= 0.06 else {
-            return
-        }
-        lastScrollY = originY
-        lastCheckTime = now
-        onViewportShift()
+        guard abs(originY - lastReportedScrollY) >= 80 else { return }
+        lastReportedScrollY = originY
+        onViewportSettled()
     }
 }

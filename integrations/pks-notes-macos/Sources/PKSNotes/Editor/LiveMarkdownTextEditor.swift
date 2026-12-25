@@ -438,7 +438,7 @@ struct LiveMarkdownTextEditor: View {
         }
     }
 
-    nonisolated static let eagerSegmentThreshold = 10
+    nonisolated static let eagerSegmentThreshold = 28
 
     private func segmentedLiveEditor(
         segments: [MacLiveDocumentSegment],
@@ -516,6 +516,13 @@ struct LiveMarkdownTextEditor: View {
                         if case .rich = indexedSegments[nextIndex].segment { return true }
                         return false
                     }()
+                    let cachedMinHeight: CGFloat? = (indexedSegments.count > Self.eagerSegmentThreshold)
+                        ? LiveMarkdownSegmentHeightCache.height(
+                            documentIdentity: effectiveDocumentIdentity,
+                            stableID: item.stableID,
+                            text: slice
+                        )
+                        : nil
                     LiveMarkdownInlineNSTextViewRepresentable(
                         text: Binding(
                             get: { slice },
@@ -524,9 +531,10 @@ struct LiveMarkdownTextEditor: View {
                         theme: theme, fontSize: fontSize, lineSpacing: lineSpacing, isChinese: isChinese,
                         externalReferenceDefinitions: referenceDefinitions, pendingFocus: segmentFocus,
                         hasFollowingRichBlock: hasFollowingRichBlock, currentNoteURL: currentNoteURL,
-                        documentIdentity: effectiveDocumentIdentity,
+                        documentIdentity: effectiveDocumentIdentity, segmentStableID: item.stableID,
                         onOpenLink: onOpenLink, onResolveDroppedFileURLs: onResolveDroppedFileURLs, onFocusDidBegin: onFocusDidBegin
                     )
+                    .frame(minHeight: cachedMinHeight)
                 case .rich(let block):
                     let safeLoc = min(max(0, block.range.location), ns.length)
                     let safeLen = min(max(0, block.range.length), ns.length - safeLoc)

@@ -171,7 +171,7 @@ final class DocumentSwitchAndScrollPerformanceTests: XCTestCase {
         ```
         """
         XCTAssertFalse(LiveMarkdownTextEditor.mightContainRichBlock(plainCodeDoc))
-        XCTAssertEqual(LiveMarkdownTextEditor.eagerSegmentThreshold, 10)
+        XCTAssertEqual(LiveMarkdownTextEditor.eagerSegmentThreshold, 28)
 
         XCTAssertTrue(LiveMarkdownTextEditor.mightContainRichBlock("```mermaid\ngraph TD\nA-->B\n```"))
         XCTAssertTrue(LiveMarkdownTextEditor.mightContainRichBlock("```latex\nE = mc^2\n```"))
@@ -266,5 +266,50 @@ final class DocumentSwitchAndScrollPerformanceTests: XCTestCase {
         XCTAssertTrue(resolvedB.richBlocks.isEmpty)
         XCTAssertTrue(resolvedB.segments.isEmpty)
         XCTAssertTrue(resolvedB.referenceDefinitions.isEmpty)
+    }
+
+    @MainActor
+    func testSegmentHeightCachePreservesExactHeightForUpwardLazyScrollAndInvalidatesOnEdit() {
+        LiveMarkdownSegmentHeightCache.clear()
+        let docID = "/vault/long.md"
+        let segID = "mac-text-seg-0"
+        let text = "Paragraph 1\n\nParagraph 2"
+        LiveMarkdownSegmentHeightCache.store(412, documentIdentity: docID, stableID: segID, text: text)
+        XCTAssertEqual(
+            LiveMarkdownSegmentHeightCache.height(documentIdentity: docID, stableID: segID, text: text),
+            412
+        )
+        XCTAssertNil(
+            LiveMarkdownSegmentHeightCache.height(documentIdentity: docID, stableID: segID, text: text + "!")
+        )
+    }
+
+    @MainActor
+    func testCopyButtonScrollTrackerDefersRepositionUntilLiveScrollEnds() {
+        let scrollView = NSScrollView(frame: NSRect(x: 0, y: 0, width: 640, height: 320))
+        final class TallView: NSView { override var isFlipped: Bool { true } }
+        let docView = TallView(frame: NSRect(x: 0, y: 0, width: 640, height: 2400))
+        scrollView.documentView = docView
+
+        let tracker = LiveMarkdownCopyButtonScrollTracker()
+        var settledCount = 0
+        tracker.update(scrollView: scrollView, active: true) {
+            settledCount += 1
+        }
+
+        // Start live scroll: bounds changes during live scroll must NOT mutate subviews mid-scroll.
+        NotificationCenter.default.post(name: NSScrollView.willStartLiveScrollNotification, object: scrollView)
+        scrollView.contentView.scroll(to: NSPoint(x: 0, y: 400))
+        scrollView.reflectScrolledClipView(scrollView.contentView)
+        NotificationCenter.default.post(name: NSView.boundsDidChangeNotification, object: scrollView.contentView)
+        scrollView.contentView.scroll(to: NSPoint(x: 0, y: 120))
+        scrollView.reflectScrolledClipView(scrollView.contentView)
+        NotificationCenter.default.post(name: NSView.boundsDidChangeNotification, object: scrollView.contentView)
+        XCTAssertEqual(settledCount, 0)
+
+        // End live scroll: flushes once cleanly.
+        NotificationCenter.default.post(name: NSScrollView.didEndLiveScrollNotification, object: scrollView)
+        XCTAssertEqual(settledCount, 1)
+        tracker.detach()
     }
 }

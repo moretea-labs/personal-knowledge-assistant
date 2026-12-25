@@ -899,5 +899,47 @@ final class LeafspanIPadShortNotesTests: XCTestCase {
         XCTAssertTrue(IPadLibraryFeedControlsPolicy.allowsMergeSelectionContextMenu(isBatchSelecting: false))
         XCTAssertTrue(IPadLibraryFeedControlsPolicy.shouldClearMergeSelection(isBatchSelecting: true))
         XCTAssertFalse(IPadLibraryFeedControlsPolicy.shouldClearMergeSelection(isBatchSelecting: false))
+        XCTAssertTrue(IPadLibraryFeedControlsPolicy.shouldPreserveNativeOrder(section: .recent, selectedTag: nil))
+        XCTAssertTrue(IPadLibraryFeedControlsPolicy.shouldPreserveNativeOrder(section: .shortNotes, selectedTag: nil))
+        XCTAssertFalse(IPadLibraryFeedControlsPolicy.shouldPreserveNativeOrder(section: .shortNotes, selectedTag: "inbox"))
+        XCTAssertFalse(IPadLibraryFeedControlsPolicy.shouldPreserveNativeOrder(section: .all, selectedTag: nil))
+        XCTAssertTrue(IPadLibraryFeedControlsPolicy.shouldExitSelectionMode(isSelecting: true, displayedItemsCount: 0))
+        XCTAssertFalse(IPadLibraryFeedControlsPolicy.shouldExitSelectionMode(isSelecting: true, displayedItemsCount: 2))
+        XCTAssertFalse(IPadLibraryFeedControlsPolicy.shouldExitSelectionMode(isSelecting: false, displayedItemsCount: 0))
+    }
+
+    func testRefreshShortNotesBumpsLibraryRevisionOnlyWhenShortNotesChange() async throws {
+        let seed = tempWorkspace.appendingPathComponent("Seed.md")
+        try "# Seed".write(to: seed, atomically: true, encoding: .utf8)
+
+        let coordinator = IPadWorkspaceCoordinator()
+        coordinator.openWorkspaceForUITest(tempWorkspace)
+        await waitUntilScanned(coordinator)
+
+        let captured = coordinator.quickCapture(
+            text: "Async short note refresh sync",
+            title: "",
+            tags: ["sync"],
+            openAfterSave: false,
+            source: "quick-capture"
+        )
+        XCTAssertNotNil(captured)
+        let revisionBeforeAsyncShortNotes = coordinator.libraryRevision
+        await waitUntilScanned(coordinator, expectedShortNotes: 1)
+        let revisionAfterCapture = coordinator.libraryRevision
+        XCTAssertGreaterThan(revisionAfterCapture, revisionBeforeAsyncShortNotes)
+        XCTAssertEqual(coordinator.shortNoteDocuments.count, 1)
+
+        // Re-running refreshShortNotes with no file changes must not churn libraryRevision.
+        await coordinator.refreshShortNotes()?.value
+        XCTAssertEqual(coordinator.libraryRevision, revisionAfterCapture)
+
+        // Toggling pin updates shortNotes state and bumps libraryRevision so feeds stay in sync.
+        if let noteURL = captured?.url {
+            _ = try IPadShortNoteService.togglePin(at: noteURL)
+            await coordinator.refreshShortNotes()?.value
+            XCTAssertGreaterThan(coordinator.libraryRevision, revisionAfterCapture)
+            XCTAssertEqual(coordinator.shortNotes.first?.isPinned, true)
+        }
     }
 }

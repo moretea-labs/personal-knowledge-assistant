@@ -424,8 +424,18 @@ final class IPadWorkspaceCoordinator: ObservableObject {
         let task = Task { [weak self] in
             let collected = await IPadShortNoteService.collectAndSyncInBackground(from: docsSnapshot, workspaceRoot: currentRoot)
             guard let self, !Task.isCancelled, self.root == currentRoot else { return }
-            if self.shortNoteDocuments != collected.documents { self.shortNoteDocuments = collected.documents }
-            if self.shortNotes != collected.notes { self.shortNotes = collected.notes }
+            var changed = false
+            if self.shortNoteDocuments != collected.documents {
+                self.shortNoteDocuments = collected.documents
+                changed = true
+            }
+            if self.shortNotes != collected.notes {
+                self.shortNotes = collected.notes
+                changed = true
+            }
+            if changed {
+                self.libraryRevision &+= 1
+            }
         }
         shortNoteTask = task; return task
     }

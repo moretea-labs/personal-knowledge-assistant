@@ -218,7 +218,7 @@ struct IPadLibraryHubView: View {
         folderStack = []
         visibleLimit = initialBatchSize
         let base = baseItems(for: section, folder: nil)
-        if section == .recent || sortOrder == .name {
+        if IPadLibraryFeedControlsPolicy.shouldPreserveNativeOrder(section: section, selectedTag: nil) || sortOrder == .name {
             cachedDisplayedItems = base
         } else if base.count <= 80 {
             cachedDisplayedItems = IPadLibraryDocumentSorter.sort(base, by: sortOrder, modificationDates: workspace.modificationDates)
@@ -244,7 +244,8 @@ struct IPadLibraryHubView: View {
 
     private func recomputeDisplayedItems() async {
         let base = baseItemsForCurrentScope()
-        if selectedSection == .recent || sortOrder == .name {
+        if IPadLibraryFeedControlsPolicy.shouldPreserveNativeOrder(section: selectedSection, selectedTag: selectedTag)
+            || sortOrder == .name {
             cachedDisplayedItems = base
             return
         }
@@ -364,6 +365,12 @@ struct IPadLibraryHubView: View {
         .onChange(of: cachedDisplayedItems) { _, items in
             if !selectedDocumentIDs.isEmpty {
                 selectedDocumentIDs.formIntersection(Set(items.map(\.id)))
+            }
+            if IPadLibraryFeedControlsPolicy.shouldExitSelectionMode(
+                isSelecting: isSelecting,
+                displayedItemsCount: items.count
+            ) {
+                exitSelectionMode()
             }
         }
         .onChange(of: workspace.libraryRevision) { _, _ in

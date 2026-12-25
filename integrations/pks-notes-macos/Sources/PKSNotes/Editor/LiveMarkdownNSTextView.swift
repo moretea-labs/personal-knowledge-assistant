@@ -52,9 +52,15 @@ final class LiveMarkdownNSTextView: NSTextView {
     }
 
     private func updateCopyButtonScrollObserver() {
+        // Only full-document scrollable text views need deferred viewport copy-button updates.
+        // Inline segments inside SwiftUI ScrollView are bounded slices and must never thrash
+        // subviews during outer scroll.
+        let ownScrollView = (window != nil && enclosingScrollView?.documentView === self)
+            ? enclosingScrollView
+            : nil
         copyButtonScrollTracker.update(
-            clipView: window != nil ? enclosingScrollView?.contentView : nil,
-            active: !cachedCodeBlocks.isEmpty
+            scrollView: ownScrollView,
+            active: !cachedCodeBlocks.isEmpty && ownScrollView != nil
         ) { [weak self] in
             guard let self else { return }
             self.codeButtonsDirty = true

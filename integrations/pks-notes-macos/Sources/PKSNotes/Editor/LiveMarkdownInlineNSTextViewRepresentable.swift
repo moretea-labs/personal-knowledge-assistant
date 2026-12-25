@@ -13,6 +13,7 @@ struct LiveMarkdownInlineNSTextViewRepresentable: NSViewRepresentable {
     var hasFollowingRichBlock: Bool = false
     var currentNoteURL: URL? = nil
     var documentIdentity: String = ""
+    var segmentStableID: String = ""
     let onOpenLink: ((URL) -> Bool)?
 
     var effectiveDocumentIdentity: String {
@@ -134,6 +135,14 @@ struct LiveMarkdownInlineNSTextViewRepresentable: NSViewRepresentable {
         coord.lastMeasuredTrimmedTrailing = hasFollowingRichBlock
         coord.lastMeasuredCaretInTrailingBlank = caretInTrailingBlank
         coord.lastMeasuredHeight = height
+        if !segmentStableID.isEmpty {
+            LiveMarkdownSegmentHeightCache.store(
+                height,
+                documentIdentity: effectiveDocumentIdentity,
+                stableID: segmentStableID,
+                text: current
+            )
+        }
         return CGSize(width: targetWidth, height: height)
     }
 

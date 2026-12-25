@@ -125,7 +125,6 @@ struct MacLiveInlineRichBlockCard: View {
     let onEditTable: (LeafspanLiveMarkdownTable) -> Void
 
     @State private var draftSource: String = ""
-    @State private var isHovering = false
     @FocusState private var isSourceEditorFocused: Bool
 
     var body: some View {
@@ -203,8 +202,7 @@ struct MacLiveInlineRichBlockCard: View {
                 .keyboardShortcut((isEditingSource && isSourceEditorFocused) ? KeyboardShortcut(.return, modifiers: [.command]) : nil)
                 .accessibilityIdentifier("leafspan.liveRichBlock.toggleSource")
             }
-            .opacity(isEditingSource || isHovering || isAlwaysVisibleHeader ? 1 : 0.72)
-            .animation(.easeOut(duration: 0.14), value: isHovering)
+            .opacity(isEditingSource || isAlwaysVisibleHeader ? 1 : 0.84)
 
             if isEditingSource {
                 TextEditor(text: $draftSource)
@@ -238,7 +236,6 @@ struct MacLiveInlineRichBlockCard: View {
                     lineWidth: (isEditingSource || isFindHighlighted) ? 1.5 : 0.75
                 )
         )
-        .onHover { isHovering = $0 }
         .onAppear {
             draftSource = rawSource
         }
