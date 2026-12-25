@@ -115,4 +115,47 @@ struct PDFCitedRegionsTests {
         )
         #expect(regions.isEmpty)
     }
+
+    @Test("Supports angle-bracket and unencoded space PDF links in inline and reference citations")
+    func supportsAngleBracketAndUnencodedSpacePDFLinks() throws {
+        let root = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let pdfURL = root.appendingPathComponent("Study Paper 2026.pdf")
+        try Data("%PDF-1.4\n".utf8).write(to: pdfURL)
+
+        let anchor1 = try #require(LeafspanPDFSourceAnchor(
+            page: 1,
+            normalizedRects: [CGRect(x: 0.1, y: 0.2, width: 0.4, height: 0.05)],
+            fingerprint: "aabbccdd11223344"
+        ))
+        let anchor2 = try #require(LeafspanPDFSourceAnchor(
+            page: 2,
+            normalizedRects: [CGRect(x: 0.15, y: 0.3, width: 0.35, height: 0.04)],
+            fingerprint: "55667788aabbccdd"
+        ))
+        let anchor3 = try #require(LeafspanPDFSourceAnchor(
+            page: 3,
+            normalizedRects: [CGRect(x: 0.2, y: 0.4, width: 0.3, height: 0.04)],
+            fingerprint: "1122334455667788"
+        ))
+
+        let noteURL = root.appendingPathComponent("Study Notes.md")
+        let markdown = """
+        # Notes
+        - Angle bracket inline: [p.1](<Study Paper 2026.pdf#\(anchor1.fragment)>)
+        - Unencoded space inline: [p.2](Study Paper 2026.pdf#\(anchor2.fragment))
+        - Angle bracket ref: [p.3][ref-space]
+
+        [ref-space]: <Study Paper 2026.pdf#\(anchor3.fragment)>
+        """
+        try markdown.write(to: noteURL, atomically: true, encoding: .utf8)
+
+        let regions = LeafspanPDFCitedRegionScanner.extractCitedRegions(
+            for: pdfURL,
+            in: root,
+            noteSources: [(url: noteURL, title: "Study Notes")]
+        )
+        #expect(regions.map(\.anchor.page) == [1, 2, 3])
+    }
 }

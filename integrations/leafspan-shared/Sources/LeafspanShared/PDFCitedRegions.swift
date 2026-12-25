@@ -83,7 +83,7 @@ public enum LeafspanPDFCitedRegionScanner {
                 guard !destinations.isEmpty else { continue }
 
                 for dest in destinations {
-                    guard let linkURL = URL(string: dest),
+                    guard let linkURL = parsePDFDestinationURL(dest),
                           let resolvedTarget = resolvePDFLink(
                               linkURL,
                               sourceNote: safeNoteURL,
@@ -122,17 +122,45 @@ public enum LeafspanPDFCitedRegionScanner {
     }
 
     private static func referenceDefinitions(in content: String) -> [String: String] {
-        let pattern = #"(?m)^\s*\[([^\]]+)\]:\s*<?([^\s>]+)>?(?:\s+.*)?$"#
+        let pattern = #"(?m)^\s*\[([^\]]+)\]:\s*(?:<([^>\n]+)>|(\S+))(?:\s+.*)?$"#
         guard let regex = try? NSRegularExpression(pattern: pattern) else { return [:] }
         let ns = content as NSString
         let matches = regex.matches(in: content, range: NSRange(location: 0, length: ns.length))
         var defs: [String: String] = [:]
-        for match in matches where match.numberOfRanges >= 3 {
+        for match in matches where match.numberOfRanges >= 4 {
             let key = ns.substring(with: match.range(at: 1)).lowercased()
-            let dest = ns.substring(with: match.range(at: 2))
+            let angleRange = match.range(at: 2)
+            let bareRange = match.range(at: 3)
+            let dest: String
+            if angleRange.location != NSNotFound {
+                dest = ns.substring(with: angleRange)
+            } else if bareRange.location != NSNotFound {
+                dest = ns.substring(with: bareRange)
+            } else {
+                continue
+            }
             defs[key] = dest
         }
         return defs
+    }
+
+    static func parsePDFDestinationURL(_ rawDestination: String) -> URL? {
+        var trimmed = rawDestination.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.hasPrefix("<"), trimmed.hasSuffix(">"), trimmed.count >= 2 {
+            trimmed = String(trimmed.dropFirst().dropLast()).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        if let direct = URL(string: trimmed) {
+            return direct
+        }
+        guard let hashIndex = trimmed.firstIndex(of: "#") else {
+            return trimmed.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed).flatMap(URL.init(string:))
+        }
+        let pathPart = String(trimmed[..<hashIndex])
+        let fragmentPart = String(trimmed[trimmed.index(after: hashIndex)...])
+        guard let encodedPath = pathPart.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) else {
+            return nil
+        }
+        return URL(string: "\(encodedPath)#\(fragmentPart)")
     }
 
     private static func linePDFDestinations(

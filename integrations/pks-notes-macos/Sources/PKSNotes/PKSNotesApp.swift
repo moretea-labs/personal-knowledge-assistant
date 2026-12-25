@@ -1090,11 +1090,8 @@ struct NotesWindow: View {
             syncSecondaryPDFOverlays()
         }
         .onChange(of: model.previewPDF) { _, pdf in
-            if pdf == nil {
-                showingPDFAnnotations = false
-            } else {
-                pdfAnnotationStore.load(for: model.root)
-            }
+            if inspectedPDFURL == nil { showingPDFAnnotations = false }
+            if pdf != nil { pdfAnnotationStore.load(for: model.root) }
             if showingBacklinks {
                 refreshInspectedRelationships()
             } else if pdf != nil && model.root != nil && !model.isTransientExternalDocument && !inspectedIsSecondary {
@@ -7792,18 +7789,12 @@ struct NotesWindow: View {
     @MainActor
     private func syncPDFOverlays() {
         pdfOverlaySyncTask?.cancel()
-        let targetPDF = model.previewPDF?.standardizedFileURL
-        let root = model.root?.standardizedFileURL
+        let targetPDF = model.previewPDF?.standardizedFileURL, root = model.root?.standardizedFileURL
+        let cached = MacPDFOverlaySyncCoordinator.cachedBacklinksIfMatching(targetPDF: targetPDF, inspectedDocumentURL: inspectedDocumentURL, backlinks: model.backlinks)
         pdfOverlaySyncTask = MacPDFOverlaySyncCoordinator.sync(
-            pdf: targetPDF,
-            root: root,
-            controller: pdfReaderController,
-            annotationStore: pdfAnnotationStore,
-            cachedBacklinks: model.backlinks,
-            workspaceFiles: []
-        ) {
-            model.previewPDF?.standardizedFileURL == targetPDF && model.root?.standardizedFileURL == root
-        }
+            pdf: targetPDF, root: root, controller: pdfReaderController,
+            annotationStore: pdfAnnotationStore, cachedBacklinks: cached, workspaceFiles: allOpenableWorkspaceItems
+        ) { model.previewPDF?.standardizedFileURL == targetPDF && model.root?.standardizedFileURL == root }
     }
 
     @MainActor
@@ -7811,20 +7802,11 @@ struct NotesWindow: View {
         secondaryPDFOverlaySyncTask?.cancel()
         let targetPDF: URL? = if case .pdf(let pdf) = secondaryPane { pdf.standardizedFileURL } else { nil }
         let root = model.root?.standardizedFileURL
-        let cached = (inspectedDocumentURL?.standardizedFileURL == targetPDF && !model.backlinks.isEmpty) ? model.backlinks : nil
+        let cached = MacPDFOverlaySyncCoordinator.cachedBacklinksIfMatching(targetPDF: targetPDF, inspectedDocumentURL: inspectedDocumentURL, backlinks: model.backlinks)
         secondaryPDFOverlaySyncTask = MacPDFOverlaySyncCoordinator.sync(
-            pdf: targetPDF,
-            root: root,
-            controller: secondaryPDFReaderController,
-            annotationStore: pdfAnnotationStore,
-            cachedBacklinks: cached,
-            workspaceFiles: allOpenableWorkspaceItems
-        ) {
-            if case .pdf(let current) = secondaryPane {
-                return current.standardizedFileURL == targetPDF && model.root?.standardizedFileURL == root
-            }
-            return false
-        }
+            pdf: targetPDF, root: root, controller: secondaryPDFReaderController,
+            annotationStore: pdfAnnotationStore, cachedBacklinks: cached, workspaceFiles: allOpenableWorkspaceItems
+        ) { if case .pdf(let current) = secondaryPane { return current.standardizedFileURL == targetPDF && model.root?.standardizedFileURL == root }; return false }
     }
 
     @MainActor

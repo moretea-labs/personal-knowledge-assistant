@@ -246,6 +246,19 @@ struct MacPDFJumpFeedbackModifier: ViewModifier {
 
 @MainActor
 enum MacPDFOverlaySyncCoordinator {
+    static func cachedBacklinksIfMatching(
+        targetPDF: URL?,
+        inspectedDocumentURL: URL?,
+        backlinks: [NoteBacklink]
+    ) -> [NoteBacklink]? {
+        guard let targetPDF,
+              !backlinks.isEmpty,
+              inspectedDocumentURL?.standardizedFileURL == targetPDF.standardizedFileURL else {
+            return nil
+        }
+        return backlinks
+    }
+
     static func sync(
         pdf: URL?,
         root: URL?,

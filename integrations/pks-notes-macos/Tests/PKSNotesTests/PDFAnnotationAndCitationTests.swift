@@ -758,4 +758,82 @@ final class PDFAnnotationAndCitationTests: XCTestCase {
         XCTAssertEqual(controller.citedRegionCount, 0)
         XCTAssertTrue(controller.citedPageCounts.isEmpty)
     }
+
+    @MainActor
+    func testOverlaySyncCachedBacklinksGuardRejectsEmptyAndCrossPaneStaleBacklinks() {
+        let primaryPDF = URL(fileURLWithPath: "/tmp/vault/Paper.pdf")
+        let secondaryNote = URL(fileURLWithPath: "/tmp/vault/Notes.md")
+        let sampleStamp = WorkspaceFileStamp(device: 0, inode: 0, size: 1, modificationSeconds: 0, modificationNanoseconds: 0, changeSeconds: 0, changeNanoseconds: 0)
+        let sampleBacklink = NoteBacklink(source: secondaryNote, sourceStamp: sampleStamp, locations: [])
+
+        XCTAssertNil(
+            MacPDFOverlaySyncCoordinator.cachedBacklinksIfMatching(
+                targetPDF: primaryPDF,
+                inspectedDocumentURL: primaryPDF,
+                backlinks: []
+            ),
+            "Empty cached backlinks must return nil so WorkspaceBacklinks.scan runs instead of silently dropping cited regions"
+        )
+        XCTAssertNil(
+            MacPDFOverlaySyncCoordinator.cachedBacklinksIfMatching(
+                targetPDF: primaryPDF,
+                inspectedDocumentURL: secondaryNote,
+                backlinks: [sampleBacklink]
+            ),
+            "Backlinks belonging to another inspected pane must not be fed into the primary PDF cited-region extractor"
+        )
+        XCTAssertEqual(
+            MacPDFOverlaySyncCoordinator.cachedBacklinksIfMatching(
+                targetPDF: primaryPDF,
+                inspectedDocumentURL: primaryPDF,
+                backlinks: [sampleBacklink]
+            )?.count,
+            1
+        )
+    }
+
+    func testExtractCitedRegionsSupportsAngleBracketAndUnencodedSpacePDFLinks() throws {
+        let root = try makeTempWorkspace()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let pdfURL = root.appendingPathComponent("Study Paper 2026.pdf")
+        try Data("%PDF-1.4\n".utf8).write(to: pdfURL)
+
+        let anchor1 = try XCTUnwrap(PDFSourceAnchor(
+            page: 1,
+            normalizedRects: [CGRect(x: 0.1, y: 0.2, width: 0.4, height: 0.05)],
+            fingerprint: "aabbccdd11223344"
+        ))
+        let anchor2 = try XCTUnwrap(PDFSourceAnchor(
+            page: 2,
+            normalizedRects: [CGRect(x: 0.15, y: 0.3, width: 0.35, height: 0.04)],
+            fingerprint: "55667788aabbccdd"
+        ))
+        let anchor3 = try XCTUnwrap(PDFSourceAnchor(
+            page: 3,
+            normalizedRects: [CGRect(x: 0.2, y: 0.4, width: 0.3, height: 0.04)],
+            fingerprint: "1122334455667788"
+        ))
+
+        let noteURL = root.appendingPathComponent("Study Notes.md")
+        let markdown = """
+        # Notes
+        - Angle bracket link: [p.1](<Study Paper 2026.pdf#\(anchor1.fragment)>)
+        - Unencoded space link: [p.2](Study Paper 2026.pdf#\(anchor2.fragment))
+        - Angle bracket ref: [p.3][ref-space]
+
+        [ref-space]: <Study Paper 2026.pdf#\(anchor3.fragment)>
+        """
+        try markdown.write(to: noteURL, atomically: true, encoding: .utf8)
+
+        let stamp = WorkspaceFileStamp(device: 0, inode: 0, size: 1, modificationSeconds: 0, modificationNanoseconds: 0, changeSeconds: 0, changeNanoseconds: 0)
+        let backlinks = [NoteBacklink(source: noteURL, sourceStamp: stamp, locations: [])]
+        let regions = PDFCitationReferenceComposer.extractCitedRegions(
+            for: pdfURL,
+            in: root,
+            backlinks: backlinks
+        )
+        XCTAssertEqual(regions.count, 3)
+        XCTAssertEqual(regions.map { $0.anchor.page }, [1, 2, 3])
+    }
 }
