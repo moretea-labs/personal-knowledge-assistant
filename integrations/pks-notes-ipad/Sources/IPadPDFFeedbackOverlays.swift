@@ -2,6 +2,71 @@ import LeafspanShared
 import PDFKit
 import SwiftUI
 
+enum IPadPDFCitedOverlayRenderer {
+    @MainActor
+    static func scanAndApplyCitedRegions(
+        pdfURL: URL,
+        workspaceRoot: URL,
+        noteSources: [(url: URL, title: String)],
+        document: PDFDocument,
+        isCurrentDocument: () -> Bool,
+        applyResult: ([LeafspanPDFCitedRegion], [Int: Int]) -> Void
+    ) async {
+        let regions = await Task.detached(priority: .utility) {
+            LeafspanPDFCitedRegionScanner.extractCitedRegions(
+                for: pdfURL,
+                in: workspaceRoot,
+                noteSources: noteSources,
+                isCancelled: { Task.isCancelled }
+            )
+        }.value
+        guard !Task.isCancelled, isCurrentDocument() else { return }
+        let pageCounts = sync(citedRegions: regions, in: document)
+        applyResult(regions, pageCounts)
+    }
+
+    @discardableResult
+    static func sync(
+        citedRegions: [LeafspanPDFCitedRegion],
+        in document: PDFDocument
+    ) -> [Int: Int] {
+        for pageIdx in 0..<document.pageCount {
+            guard let page = document.page(at: pageIdx) else { continue }
+            for existing in page.annotations {
+                if let tag = existing.userName,
+                   tag.hasPrefix(LeafspanPDFAnnotationInterop.citedRegionPrefix) {
+                    page.removeAnnotation(existing)
+                }
+            }
+        }
+        var pageCounts: [Int: Int] = [:]
+        for region in citedRegions {
+            pageCounts[region.anchor.page, default: 0] += 1
+            let pageIdx = region.anchor.page - 1
+            guard pageIdx >= 0, pageIdx < document.pageCount,
+                  let page = document.page(at: pageIdx) else { continue }
+            let pageBounds = page.bounds(for: .cropBox)
+            let tag = "\(LeafspanPDFAnnotationInterop.citedRegionPrefix)\(region.id)"
+            for rect in region.anchor.rects(in: pageBounds) {
+                let wash = PDFAnnotation(bounds: rect, forType: .highlight, withProperties: nil)
+                wash.color = UIColor.tintColor.withAlphaComponent(0.18)
+                wash.userName = tag
+                wash.contents = nil
+                wash.popup = nil
+                page.addAnnotation(wash)
+
+                let underline = PDFAnnotation(bounds: rect, forType: .underline, withProperties: nil)
+                underline.color = UIColor.tintColor.withAlphaComponent(0.85)
+                underline.userName = tag
+                underline.contents = nil
+                underline.popup = nil
+                page.addAnnotation(underline)
+            }
+        }
+        return pageCounts
+    }
+}
+
 enum IPadPDFJumpResolution: Equatable {
     case matchedAnchor(page: Int)
     case movedFallback(page: Int)
@@ -104,6 +169,18 @@ enum IPadPDFAnchorHelper {
         case .invalidPage:
             return (max(1, min(target.page, max(1, document.pageCount))), nil, resolved.resolution)
         }
+    }
+
+    static func jumpResolution(
+        for region: LeafspanPDFCitedRegion,
+        in document: PDFDocument
+    ) -> (page: Int, selection: PDFSelection?, resolution: IPadPDFJumpResolution)? {
+        guard let target = LeafspanPDFNavigationTarget(page: region.anchor.page, anchor: region.anchor) else {
+            return nil
+        }
+        let resolved = resolveNavigationTarget(target, in: document)
+        let page = resolved.resolution == .invalidPage(requestedPage: target.page) ? nil : target.page
+        return (page ?? target.page, resolved.selection, resolved.resolution)
     }
 
     static func bannerMessage(for resolution: IPadPDFJumpResolution) -> (message: String, symbolName: String, isWarning: Bool) {
@@ -242,6 +319,75 @@ struct IPadPDFJumpFeedbackModifier: ViewModifier {
     }
 }
 
+struct IPadPDFCitedRegionsSyncModifier: ViewModifier {
+    let url: URL
+    let loadedDocumentURL: URL?
+    let document: PDFDocument?
+    let workspaceRoot: URL?
+    let pdfReloadToken: Int
+    let libraryRevision: Int
+    let markdownDocuments: [LeafspanDocument]
+    @ObservedObject var annotations: IPadPDFAnnotationSession
+
+    private var taskID: String {
+        let loadedPath = loadedDocumentURL?.standardizedFileURL.path ?? ""
+        return "\(loadedPath)#\(pdfReloadToken)#\(libraryRevision)#\(markdownDocuments.count)"
+    }
+
+    func body(content: Content) -> some View {
+        content.task(id: taskID) {
+            guard let doc = document,
+                  loadedDocumentURL?.standardizedFileURL.path == url.standardizedFileURL.path,
+                  let root = workspaceRoot else {
+                annotations.citedRegions = []
+                annotations.citedPageCounts = [:]
+                return
+            }
+            let targetURL = url.standardizedFileURL
+            await IPadPDFCitedOverlayRenderer.scanAndApplyCitedRegions(
+                pdfURL: targetURL,
+                workspaceRoot: root,
+                noteSources: markdownDocuments.map { ($0.url, $0.url.deletingPathExtension().lastPathComponent) },
+                document: doc,
+                isCurrentDocument: { document === doc }
+            ) { regions, pageCounts in
+                annotations.citedRegions = regions
+                annotations.citedPageCounts = pageCounts
+            }
+        }
+    }
+}
+
+enum IPadPDFOutlineAndSearchPopovers {
+    @MainActor
+    static func outline(
+        items: [IPadPDFOutlineItem],
+        theme: IPadActiveTheme,
+        onSelectPage: @escaping (Int) -> Void
+    ) -> some View {
+        IPadPDFOutlineSheet(items: items, theme: theme, onSelectPage: onSelectPage)
+    }
+
+    @MainActor
+    static func search(
+        query: Binding<String>,
+        hits: [IPadPDFSearchHit],
+        theme: IPadActiveTheme,
+        onSearch: @escaping (String) -> Void,
+        onClear: @escaping () -> Void,
+        onSelectHit: @escaping (IPadPDFSearchHit) -> Void
+    ) -> some View {
+        IPadPDFSearchSheet(
+            query: query,
+            hits: hits,
+            theme: theme,
+            onSearch: onSearch,
+            onClear: onClear,
+            onSelectHit: onSelectHit
+        )
+    }
+}
+
 struct IPadPDFHighlightsPopoverContent: View {
     let document: PDFDocument
     let pdfURL: URL
@@ -256,10 +402,14 @@ struct IPadPDFHighlightsPopoverContent: View {
     let onSave: (PDFDocument) -> Void
     let onQuoteToNote: (String, Int, LeafspanPDFSourceAnchor?) -> Void
     let onCopyAll: () -> Void
+    var onSelectCitedRegion: (LeafspanPDFCitedRegion) -> Void = { _ in }
+    var onOpenCitingNote: (LeafspanPDFCitedRegion) -> Void = { _ in }
 
     var body: some View {
         IPadPDFHighlightsSheet(
             highlights: annotations.highlights,
+            citedRegions: annotations.citedRegions,
+            isInPopover: !isCompact,
             theme: theme,
             formatCitation: { item in
                 let anchor = item.annotation.type == "Text"
@@ -322,6 +472,18 @@ struct IPadPDFHighlightsPopoverContent: View {
                     isCompact: isCompact,
                     dismissHighlights: { showsPDFHighlights = false },
                     perform: onCopyAll
+                )
+            },
+            onSelectCitedRegion: { region in
+                highlightsFollowUp.cancelPending()
+                showsPDFHighlights = false
+                onSelectCitedRegion(region)
+            },
+            onOpenCitingNote: { region in
+                highlightsFollowUp.requestDeferredAction(
+                    isCompact: isCompact,
+                    dismissHighlights: { showsPDFHighlights = false },
+                    perform: { onOpenCitingNote(region) }
                 )
             }
         )

@@ -337,6 +337,10 @@ struct PDFFilePreview: View {
                             annotations.selectedAnnotation = tapped
                         }
                     },
+                    onTapCitedRegion: { _ in
+                        activatePDFPane()
+                        showsPDFHighlights = true
+                    },
                     onDidAnnotate: { entry, feedback in
                         activatePDFPane()
                         if let entry {
@@ -420,6 +424,7 @@ struct PDFFilePreview: View {
                             canUndo: annotations.canUndo,
                             canRedo: annotations.canRedo,
                             highlightsCount: annotations.highlights.count,
+                            citedRegionsCount: annotations.citedRegions.count,
                             isPDFInkMode: isPDFInkMode,
                             isRegionExcerptMode: isRegionExcerptMode,
                             pdfDarkComfort: effectivePDFDarkComfort,
@@ -463,8 +468,19 @@ struct PDFFilePreview: View {
                             onPrimaryInteraction: activatePDFPane,
                             onHighlightsDismiss: { highlightsFollowUp.handleHighlightsDismissed() },
                             onDictationDismiss: { dictationFollowUp.handleDismissed() },
-                            searchPopover: { pdfSearchPopover(for: document) },
-                            outlinePopover: { pdfOutlinePopover() },
+                            searchPopover: {
+                                IPadPDFOutlineAndSearchPopovers.search(
+                                    query: $searchSession.query, hits: searchSession.hits, theme: appearance.theme,
+                                    onSearch: { searchSession.runSearch(in: document, query: $0) },
+                                    onClear: { searchSession.reset(); focusedSelection = nil },
+                                    onSelectHit: { hit in currentPage = hit.pageNumber; focusedSelection = hit.selection; showsPDFSearch = false }
+                                )
+                            },
+                            outlinePopover: {
+                                IPadPDFOutlineAndSearchPopovers.outline(items: pdfOutlineItems, theme: appearance.theme) { page in
+                                    foundation.closeInspector(); currentPage = page
+                                }
+                            },
                             highlightsPopover: { pdfHighlightsPopover(for: document) }
                         )
                     }
@@ -472,6 +488,18 @@ struct PDFFilePreview: View {
                 .padding(.horizontal, horizontalSizeClass == .compact ? 12 : 0)
                 .padding(.bottom, 18)
             }
+            .modifier(
+                IPadPDFCitedRegionsSyncModifier(
+                    url: url,
+                    loadedDocumentURL: loadedDocumentURL,
+                    document: document,
+                    workspaceRoot: workspaceRoot,
+                    pdfReloadToken: pdfReloadToken,
+                    libraryRevision: workspace.libraryRevision,
+                    markdownDocuments: workspace.markdownDocuments,
+                    annotations: annotations
+                )
+            )
         } else if loadFailed {
             IPadPDFLoadFailureView {
                 pdfReloadToken &+= 1
@@ -490,53 +518,35 @@ struct PDFFilePreview: View {
     }
 
     private func chooseStudyNote(_ selected: URL) {
-        pendingPageReference = nil
-        studyNoteURL = selected
-        UserDefaults.standard.set(
-            selected.standardizedFileURL.path,
-            forKey: studyNotePreferenceKey
-        )
-        setStudyNoteVisible(true)
-        studyPane = .companion
+        pendingPageReference = nil; studyNoteURL = selected
+        UserDefaults.standard.set(selected.standardizedFileURL.path, forKey: studyNotePreferenceKey)
+        setStudyNoteVisible(true); studyPane = .companion
     }
 
     private func setStudyNoteVisible(_ visible: Bool) {
-        showsStudyNote = visible
-        onStudyModeChange?(visible)
+        showsStudyNote = visible; onStudyModeChange?(visible)
         if visible, let studyNoteURL {
-            let companion = workspace.document(at: studyNoteURL)
-                ?? LeafspanDocument(
-                    url: studyNoteURL,
-                    kind: studyNoteURL.pathExtension.lowercased() == "leafnote" ? .handwritten : .markdown
-                )
+            let companion = workspace.document(at: studyNoteURL) ?? LeafspanDocument(
+                url: studyNoteURL,
+                kind: studyNoteURL.pathExtension.lowercased() == "leafnote" ? .handwritten : .markdown
+            )
             foundation.activateCompanion(companion, isPDFStudyNote: true)
-        } else if !visible,
-                  let studyNoteURL,
-                  foundation.interaction.companionDocumentID == studyNoteURL.standardizedFileURL.path {
+        } else if !visible, let studyNoteURL, foundation.interaction.companionDocumentID == studyNoteURL.standardizedFileURL.path {
             foundation.activateCompanion(nil)
         }
-        if !visible {
-            studyPane = .primary
-        }
+        if !visible { studyPane = .primary }
     }
 
     private func syncStudyNoteWithFoundationAndDisk() {
-        let storedPath = UserDefaults.standard.string(forKey: studyNotePreferenceKey)
         let synced = IPadPDFDocumentHelpers.reconcileStudyNoteState(
-            pdfURL: url,
-            currentStudyNoteURL: studyNoteURL,
-            showsStudyNote: showsStudyNote,
+            pdfURL: url, currentStudyNoteURL: studyNoteURL, showsStudyNote: showsStudyNote,
             companionDocumentID: foundation.interaction.companionDocumentID,
-            storedStudyNotePath: storedPath
+            storedStudyNotePath: UserDefaults.standard.string(forKey: studyNotePreferenceKey)
         )
-        if studyNoteURL?.standardizedFileURL != synced.studyNoteURL?.standardizedFileURL {
-            studyNoteURL = synced.studyNoteURL
-        }
+        if studyNoteURL?.standardizedFileURL != synced.studyNoteURL?.standardizedFileURL { studyNoteURL = synced.studyNoteURL }
         if showsStudyNote != synced.shouldShowStudyNote {
             showsStudyNote = synced.shouldShowStudyNote
-            if !synced.shouldShowStudyNote {
-                studyPane = .primary
-            }
+            if !synced.shouldShowStudyNote { studyPane = .primary }
         }
     }
 
@@ -731,22 +741,6 @@ struct PDFFilePreview: View {
         IPadPDFModalCoordinationPolicy.resetAll(showsHighlights: &showsPDFHighlights, showsSearch: &showsPDFSearch, showsDictation: &showsPDFDictation)
     }
 
-    private func pdfOutlinePopover() -> some View {
-        IPadPDFOutlineSheet(items: pdfOutlineItems, theme: appearance.theme) { page in
-            foundation.closeInspector()
-            currentPage = page
-        }
-    }
-
-    private func pdfSearchPopover(for doc: PDFDocument) -> some View {
-        IPadPDFSearchSheet(
-            query: $searchSession.query, hits: searchSession.hits, theme: appearance.theme,
-            onSearch: { searchSession.runSearch(in: doc, query: $0) },
-            onClear: { searchSession.reset(); focusedSelection = nil },
-            onSelectHit: { hit in currentPage = hit.pageNumber; focusedSelection = hit.selection; showsPDFSearch = false }
-        )
-    }
-
     private func pdfHighlightsPopover(for doc: PDFDocument) -> some View {
         IPadPDFHighlightsPopoverContent(
             document: doc, pdfURL: url, workspaceRoot: workspaceRoot,
@@ -756,7 +750,19 @@ struct PDFFilePreview: View {
             onPresentNoteEditor: { editingPDFNoteText = $1; editingPDFNoteTarget = $0 },
             onSave: savePDFAnnotations,
             onQuoteToNote: { sendPDFQuoteToNote(excerpt: $0, pageNumber: $1, anchor: $2) },
-            onCopyAll: copyAllHighlightsAsMarkdown
+            onCopyAll: copyAllHighlightsAsMarkdown,
+            onSelectCitedRegion: { region in
+                guard let jump = IPadPDFAnchorHelper.jumpResolution(for: region, in: doc) else { return }
+                if jump.resolution != .invalidPage(requestedPage: jump.page) { currentPage = jump.page }
+                focusedSelection = jump.selection; jumpResolution = jump.resolution; jumpNavigationToken &+= 1
+            },
+            onOpenCitingNote: { region in
+                if let studyNoteURL, IPadPDFDocumentHelpers.sameFile(studyNoteURL, region.sourceNote) {
+                    setStudyNoteVisible(true); studyPane = .companion
+                } else {
+                    workspace.selectDocument(at: region.sourceNote)
+                }
+            }
         )
     }
 

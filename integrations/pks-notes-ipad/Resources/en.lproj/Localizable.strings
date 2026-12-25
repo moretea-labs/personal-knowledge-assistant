@@ -248,6 +248,10 @@
 "Type keywords to search this PDF" = "Type keywords to search this PDF";
 "No matches found" = "No matches found";
 "Highlights" = "Highlights";
+"Cited in Notes" = "Cited in Notes";
+"Cited in Notes (%d)" = "Cited in Notes (%d)";
+"Open Citing Note" = "Open Citing Note";
+"Page %d citation" = "Page %d citation";
 "No highlights yet" = "No highlights yet";
 "Highlighted passage" = "Highlighted passage";
 "Copy All" = "Copy All";

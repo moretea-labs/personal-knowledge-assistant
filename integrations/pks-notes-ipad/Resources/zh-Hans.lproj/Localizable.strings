@@ -248,6 +248,10 @@
 "Type keywords to search this PDF" = "输入关键词搜索当前 PDF";
 "No matches found" = "未找到匹配结果";
 "Highlights" = "高亮批注";
+"Cited in Notes" = "笔记引用";
+"Cited in Notes (%d)" = "笔记引用 (%d)";
+"Open Citing Note" = "打开引用笔记";
+"Page %d citation" = "第 %d 页引用";
 "No highlights yet" = "暂无高亮批注";
 "Highlighted passage" = "已高亮段落";
 "Copy All" = "复制全部";

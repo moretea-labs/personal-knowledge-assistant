@@ -17,6 +17,7 @@ struct PDFKitReader: UIViewRepresentable {
     var pencilOnly: Bool = false
     var isRegionExcerptMode: Bool = false
     var onSelectAnnotation: ((IPadSelectedPDFAnnotation?) -> Void)? = nil
+    var onTapCitedRegion: ((String) -> Void)? = nil
     var onDidAnnotate: ((IPadPDFAnnotationUndoEntry?, String?) -> Void)? = nil
     var onCaptureRegionExcerpt: ((UIImage, Int) -> Void)? = nil
 
@@ -40,6 +41,7 @@ struct PDFKitReader: UIViewRepresentable {
     func updateUIView(_ view: PDFView, context: Context) {
         context.coordinator.currentPage = $currentPage
         context.coordinator.onSelectAnnotation = onSelectAnnotation
+        context.coordinator.onTapCitedRegion = onTapCitedRegion
         context.coordinator.onDidAnnotate = onDidAnnotate
         context.coordinator.onCaptureRegionExcerpt = onCaptureRegionExcerpt
         context.coordinator.updateRegionExcerptMode(isRegionExcerptMode)
@@ -207,6 +209,7 @@ struct PDFKitReader: UIViewRepresentable {
     final class Coordinator: NSObject, UIGestureRecognizerDelegate, PKCanvasViewDelegate {
         var currentPage: Binding<Int>
         var onSelectAnnotation: ((IPadSelectedPDFAnnotation?) -> Void)?
+        var onTapCitedRegion: ((String) -> Void)?
         var onDidAnnotate: ((IPadPDFAnnotationUndoEntry?, String?) -> Void)?
         var onCaptureRegionExcerpt: ((UIImage, Int) -> Void)?
         private weak var view: PDFView?
@@ -579,7 +582,8 @@ struct PDFKitReader: UIViewRepresentable {
             }
             let pagePoint = view.convert(location, to: page)
             let isSelectableType: (PDFAnnotation) -> Bool = { ann in
-                ann.type == "Highlight" || ann.type == "Underline" || ann.type == "StrikeOut" || ann.type == "Ink" || ann.type == "Text"
+                if IPadPDFDocumentHelpers.isTransientOverlayAnnotation(ann) { return false }
+                return ann.type == "Highlight" || ann.type == "Underline" || ann.type == "StrikeOut" || ann.type == "Ink" || ann.type == "Text"
             }
             var matched: PDFAnnotation?
             if let direct = page.annotation(at: pagePoint), isSelectableType(direct) {
@@ -602,6 +606,14 @@ struct PDFKitReader: UIViewRepresentable {
                 onSelectAnnotation?(IPadSelectedPDFAnnotation(page: page, annotation: ann, excerpt: excerpt))
             } else {
                 onSelectAnnotation?(nil)
+                let hitBox = CGRect(x: pagePoint.x - 6, y: pagePoint.y - 6, width: 12, height: 12)
+                let prefix = LeafspanPDFAnnotationInterop.citedRegionPrefix
+                if let citedAnn = page.annotations.first(where: { ann in
+                    guard let tag = ann.userName, tag.hasPrefix(prefix) else { return false }
+                    return ann.bounds.intersects(hitBox)
+                }), let tag = citedAnn.userName {
+                    onTapCitedRegion?(String(tag.dropFirst(prefix.count)))
+                }
             }
         }
 

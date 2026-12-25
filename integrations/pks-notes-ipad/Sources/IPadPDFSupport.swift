@@ -8,12 +8,29 @@ actor IPadPDFWriteCoordinator {
     static let shared = IPadPDFWriteCoordinator()
 
     func write(_ doc: PDFDocument, to targetURL: URL) -> Bool {
+        writeTempFile(to: targetURL) { tempURL in
+            doc.write(to: tempURL)
+        }
+    }
+
+    func writeData(_ data: Data, to targetURL: URL) -> Bool {
+        writeTempFile(to: targetURL) { tempURL in
+            do {
+                try data.write(to: tempURL, options: .atomic)
+                return true
+            } catch {
+                return false
+            }
+        }
+    }
+
+    private func writeTempFile(to targetURL: URL, populate: (URL) -> Bool) -> Bool {
         let fm = FileManager.default
         let dir = targetURL.deletingLastPathComponent()
         let tempURL = dir.appendingPathComponent(".\(targetURL.lastPathComponent).\(UUID().uuidString).tmp")
         defer { try? fm.removeItem(at: tempURL) }
 
-        guard doc.write(to: tempURL) else {
+        guard populate(tempURL) else {
             return false
         }
 
@@ -272,6 +289,7 @@ struct IPadPDFHighlightItem: Identifiable {
         for idx in 0..<document.pageCount {
             guard let page = document.page(at: idx) else { continue }
             for (aIdx, ann) in page.annotations.enumerated() {
+                if IPadPDFDocumentHelpers.isTransientOverlayAnnotation(ann) { continue }
                 guard ann.type == "Highlight" || ann.type == "Underline" || ann.type == "StrikeOut" || ann.type == "Text" else { continue }
                 let noteText = ann.contents?.trimmingCharacters(in: .whitespacesAndNewlines)
                 let symbol: String
@@ -881,8 +899,39 @@ extension IPadPDFDocumentHelpers {
         )
     }
 
+    static func isTransientOverlayAnnotation(_ ann: PDFAnnotation) -> Bool {
+        guard let userName = ann.userName else { return false }
+        return userName.hasPrefix(LeafspanPDFAnnotationInterop.citedRegionPrefix)
+            || userName.hasPrefix(LeafspanPDFAnnotationInterop.sidecarOverlayPrefix)
+    }
+
+    @MainActor
+    static func cleanDataRepresentation(of doc: PDFDocument) -> Data? {
+        var detached: [(PDFPage, PDFAnnotation)] = []
+        for idx in 0..<doc.pageCount {
+            guard let page = doc.page(at: idx) else { continue }
+            for ann in page.annotations where isTransientOverlayAnnotation(ann) {
+                detached.append((page, ann))
+            }
+        }
+        for (page, ann) in detached {
+            page.removeAnnotation(ann)
+        }
+        defer {
+            for (page, ann) in detached {
+                page.addAnnotation(ann)
+            }
+        }
+        return doc.dataRepresentation()
+    }
+
     static func persistPDFDocument(_ doc: PDFDocument, to targetURL: URL) async -> Bool {
-        let ok = await IPadPDFWriteCoordinator.shared.write(doc, to: targetURL)
+        let ok: Bool
+        if let cleanData = await cleanDataRepresentation(of: doc) {
+            ok = await IPadPDFWriteCoordinator.shared.writeData(cleanData, to: targetURL)
+        } else {
+            ok = await IPadPDFWriteCoordinator.shared.write(doc, to: targetURL)
+        }
         if ok {
             IPadPDFDocumentMemoryCache.shared.invalidate(url: targetURL)
             IPadShelfThumbnailCache.shared.invalidate(url: targetURL)

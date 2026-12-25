@@ -6,6 +6,8 @@ import UIKit
 @MainActor
 final class IPadPDFAnnotationSession: ObservableObject {
     @Published var highlights: [IPadPDFHighlightItem] = []
+    @Published var citedRegions: [LeafspanPDFCitedRegion] = []
+    @Published var citedPageCounts: [Int: Int] = [:]
     @Published var selectedAnnotation: IPadSelectedPDFAnnotation?
     @Published var undoStack: [IPadPDFAnnotationUndoEntry] = []
     @Published var redoStack: [IPadPDFAnnotationUndoEntry] = []
@@ -28,6 +30,8 @@ final class IPadPDFAnnotationSession: ObservableObject {
         self.hasPendingSave = false
         self.pendingSaveTargetURL = nil
         self.highlights = highlights
+        self.citedRegions = []
+        self.citedPageCounts = [:]
         self.selectedAnnotation = nil
         self.undoStack = []
         self.redoStack = []

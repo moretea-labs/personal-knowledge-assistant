@@ -32,6 +32,7 @@ struct IPadPDFActionPill<SearchPopover: View, OutlinePopover: View, HighlightsPo
     let canUndo: Bool
     let canRedo: Bool
     let highlightsCount: Int
+    var citedRegionsCount: Int = 0
     let isPDFInkMode: Bool
     let isRegionExcerptMode: Bool
     let pdfDarkComfort: Bool
@@ -137,6 +138,9 @@ struct IPadPDFActionPill<SearchPopover: View, OutlinePopover: View, HighlightsPo
                     if hasOutlineItems {
                         outlineButton
                     }
+                    if citedRegionsCount > 0 {
+                        citedBadgeButton
+                    }
                     highlightMenu
                     regionExcerptButton
                     inkModeButton
@@ -192,7 +196,13 @@ struct IPadPDFActionPill<SearchPopover: View, OutlinePopover: View, HighlightsPo
                 }
                 onShowHighlights()
             } label: {
-                Label(String(localized: "Highlights"), systemImage: "list.bullet.rectangle")
+                let totalCount = highlightsCount + citedRegionsCount
+                Label(
+                    totalCount == 0
+                        ? String(localized: "Highlights")
+                        : "\(String(localized: "Highlights")) (\(totalCount))",
+                    systemImage: "list.bullet.rectangle"
+                )
             }
             Divider()
             Button {
@@ -376,7 +386,7 @@ struct IPadPDFActionPill<SearchPopover: View, OutlinePopover: View, HighlightsPo
                 set: { showsPDFSearch = $0 }
             )
         ) {
-            searchPopover()
+            searchPopover().frame(width: 340, height: 420)
         }
     }
 
@@ -393,8 +403,40 @@ struct IPadPDFActionPill<SearchPopover: View, OutlinePopover: View, HighlightsPo
         .buttonStyle(.plain)
         .accessibilityLabel(String(localized: "Outline"))
         .popover(isPresented: isOutlinePresented) {
-            outlinePopover()
+            outlinePopover().frame(width: 320, height: 420)
         }
+    }
+
+    private var citedBadgeButton: some View {
+        Button {
+            onPrimaryInteraction?()
+            var outline = isOutlinePresented.wrappedValue
+            IPadPDFModalCoordinationPolicy.clearCompetingModals(
+                for: .highlights,
+                isOutlinePresented: &outline,
+                showsHighlights: &showsPDFHighlights,
+                showsSearch: &showsPDFSearch,
+                showsDictation: &showsPDFDictation
+            )
+            if outline != isOutlinePresented.wrappedValue {
+                isOutlinePresented.wrappedValue = outline
+            }
+            onShowHighlights()
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: "text.quote")
+                    .font(.system(size: 12, weight: .semibold))
+                Text("\(citedRegionsCount)")
+                    .font(.caption.weight(.semibold).monospacedDigit())
+            }
+            .foregroundStyle(theme.accent)
+            .padding(.horizontal, 9)
+            .frame(height: 30)
+            .background(Capsule(style: .continuous).fill(theme.selectionFill))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(String(format: String(localized: "Cited in Notes (%d)"), citedRegionsCount))
+        .accessibilityIdentifier("leafspan.pdf.citedBadge")
     }
 
     private var highlightMenu: some View {
@@ -474,10 +516,11 @@ struct IPadPDFActionPill<SearchPopover: View, OutlinePopover: View, HighlightsPo
             Button {
                 onShowHighlights()
             } label: {
+                let totalCount = highlightsCount + citedRegionsCount
                 Label(
-                    highlightsCount == 0
+                    totalCount == 0
                         ? String(localized: "Highlights")
-                        : "\(String(localized: "Highlights")) (\(highlightsCount))",
+                        : "\(String(localized: "Highlights")) (\(totalCount))",
                     systemImage: "list.bullet.rectangle"
                 )
             }
@@ -501,7 +544,7 @@ struct IPadPDFActionPill<SearchPopover: View, OutlinePopover: View, HighlightsPo
                 set: { showsPDFHighlights = $0 }
             )
         ) {
-            highlightsPopover()
+            highlightsPopover().frame(width: 340, height: 420)
         }
     }
 

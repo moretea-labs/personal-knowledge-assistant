@@ -171,6 +171,8 @@ struct IPadPDFHighlightsSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     let highlights: [IPadPDFHighlightItem]
+    var citedRegions: [LeafspanPDFCitedRegion] = []
+    var isInPopover: Bool = false
     let theme: IPadActiveTheme
     let formatCitation: (IPadPDFHighlightItem) -> String
     let onSelectHighlight: (IPadPDFHighlightItem) -> Void
@@ -178,11 +180,13 @@ struct IPadPDFHighlightsSheet: View {
     let onQuoteToNote: (IPadPDFHighlightItem) -> Void
     let onDeleteHighlight: (IPadPDFHighlightItem) -> Void
     let onCopyAll: () -> Void
+    var onSelectCitedRegion: (LeafspanPDFCitedRegion) -> Void = { _ in }
+    var onOpenCitingNote: (LeafspanPDFCitedRegion) -> Void = { _ in }
 
     var body: some View {
         NavigationStack {
             Group {
-                if highlights.isEmpty {
+                if highlights.isEmpty && citedRegions.isEmpty {
                     VStack(spacing: 10) {
                         Image(systemName: "highlighter")
                             .font(.system(size: 28, weight: .light))
@@ -195,8 +199,26 @@ struct IPadPDFHighlightsSheet: View {
                 } else {
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 8) {
-                            ForEach(highlights) { item in
-                                highlightRow(item)
+                            if !citedRegions.isEmpty {
+                                Text(String(localized: "Cited in Notes"))
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(theme.secondaryInk)
+                                    .padding(.horizontal, 4)
+                                ForEach(citedRegions) { region in
+                                    citedRegionRow(region)
+                                }
+                            }
+                            if !highlights.isEmpty {
+                                if !citedRegions.isEmpty {
+                                    Text(String(localized: "Highlights"))
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(theme.secondaryInk)
+                                        .padding(.top, 6)
+                                        .padding(.horizontal, 4)
+                                }
+                                ForEach(highlights) { item in
+                                    highlightRow(item)
+                                }
                             }
                         }
                         .padding(12)
@@ -207,7 +229,7 @@ struct IPadPDFHighlightsSheet: View {
             .navigationTitle(String(localized: "Highlights"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                if horizontalSizeClass == .compact {
+                if horizontalSizeClass == .compact && !isInPopover {
                     ToolbarItem(placement: .topBarLeading) {
                         Button(String(localized: "Done")) { dismiss() }
                             .accessibilityIdentifier("leafspan.pdf.highlights.done")
@@ -222,8 +244,55 @@ struct IPadPDFHighlightsSheet: View {
                 }
             }
         }
-        .adaptivePopoverFrame(width: 340, height: 420)
-        .presentationDetents([.medium, .large])
+        .modifier(IPadHighlightsAdaptiveFrameModifier(isInPopover: isInPopover))
+    }
+
+    private func citedRegionRow(_ region: LeafspanPDFCitedRegion) -> some View {
+        HStack(alignment: .top, spacing: 10) {
+            Button {
+                onSelectCitedRegion(region)
+            } label: {
+                HStack(alignment: .top, spacing: 8) {
+                    Image(systemName: "text.quote")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(theme.accent)
+                        .frame(width: 18, height: 18)
+                        .padding(.top, 2)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(
+                            region.excerpt.isEmpty
+                                ? String(format: String(localized: "Page %d citation"), region.anchor.page)
+                                : region.excerpt
+                        )
+                            .font(.subheadline)
+                            .foregroundStyle(theme.ink)
+                            .lineLimit(3)
+                            .multilineTextAlignment(.leading)
+                        Text("\(region.sourceTitle) · p.\(region.anchor.page)")
+                            .font(.caption2)
+                            .foregroundStyle(theme.mutedInk)
+                    }
+                    Spacer(minLength: 4)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("leafspan.pdf.cited.item")
+
+            Button {
+                onOpenCitingNote(region)
+            } label: {
+                Image(systemName: "doc.text")
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(theme.accent)
+                    .frame(width: 28, height: 30)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(String(localized: "Open Citing Note"))
+            .accessibilityIdentifier("leafspan.pdf.cited.openNote")
+        }
+        .padding(10)
+        .background(theme.selectionFill.opacity(0.45), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
     }
 
     private func highlightRow(_ item: IPadPDFHighlightItem) -> some View {
@@ -299,6 +368,18 @@ struct IPadPDFHighlightsSheet: View {
         }
         .padding(10)
         .background(theme.surface.opacity(0.7), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+    }
+}
+
+private struct IPadHighlightsAdaptiveFrameModifier: ViewModifier {
+    let isInPopover: Bool
+
+    func body(content: Content) -> some View {
+        if isInPopover {
+            content.frame(width: 340, height: 420)
+        } else {
+            content.adaptivePopoverFrame(width: 340, height: 420)
+        }
     }
 }
 
