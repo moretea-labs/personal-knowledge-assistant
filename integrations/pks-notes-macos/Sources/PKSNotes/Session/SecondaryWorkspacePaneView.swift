@@ -185,7 +185,8 @@ struct SecondaryWorkspacePaneView: View {
     let recentFiles: [URL]
     let onActivate: () -> Void
     let onSelectFile: (URL) -> Void
-    let onOpenInternalLink: (URL, URL?) -> Void
+    let onOpenInternalLink: (URL, URL?) -> Bool
+    var onHeadingNotFound: (() -> Void)? = nil
     let onSwitchFile: () -> Void
     let onSwapWithPrimary: @MainActor () async -> Void
     let onPromoteToPrimary: () -> Void
@@ -211,6 +212,7 @@ struct SecondaryWorkspacePaneView: View {
                     widthAdjustment: widthAdjustment,
                     root: root,
                     onOpenInternalLink: onOpenInternalLink,
+                    onHeadingNotFound: onHeadingNotFound,
                     onSwitchNote: onSwitchFile,
                     onSwapWithPrimary: onSwapWithPrimary,
                     onPromoteToPrimary: onPromoteToPrimary,

@@ -7126,6 +7126,9 @@ struct NotesWindow: View {
                         onOpenInternalLink: { url, source in
                             openSecondaryInternalLink(url, relativeTo: source)
                         },
+                        onHeadingNotFound: {
+                            model.message = language.text("Heading not found in linked note.")
+                        },
                         onSwitchFile: { openQuickPickerForSecondaryPane() },
                         onSwapWithPrimary: { await swapPrimaryAndSecondaryNote() },
                         onPromoteToPrimary: { promoteSecondaryNote() },
@@ -7340,21 +7343,27 @@ struct NotesWindow: View {
         }
     }
 
-    private func openSecondaryInternalLink(_ url: URL, relativeTo source: URL?) {
+    @discardableResult
+    private func openSecondaryInternalLink(_ url: URL, relativeTo source: URL?) -> Bool {
         let raw = url.relativeString.trimmingCharacters(in: .whitespacesAndNewlines)
-        if raw.hasPrefix("#"),
-           let session = secondarySession,
-           let fragment = WorkspaceFiles.knowledgeFragment(in: raw),
-           let matched = MarkdownOutline.heading(matchingFragment: fragment, in: session.draft) {
-            activePane = .secondary
-            secondaryJumpRequest = SecondaryNoteJumpRequest(heading: matched)
-            model.message = nil
-            return
+        if raw.hasPrefix("#") {
+            guard let session = secondarySession, let fragment = WorkspaceFiles.knowledgeFragment(in: raw),
+                  let matched = MarkdownOutline.heading(matchingFragment: fragment, in: session.draft) else {
+                model.message = language.text("Heading not found in linked note.")
+                return false
+            }
+            activePane = .secondary; secondaryJumpRequest = SecondaryNoteJumpRequest(heading: matched); model.message = nil
+            return true
         }
-
         let openInPrimary = NSEvent.modifierFlags.contains(.option)
-        _ = model.openInternalLink(url, relativeTo: source, openResolved: { resolved, fragment in
-            openURLInPane(resolved.standardizedFileURL, pane: openInPrimary ? .primary : .secondary, fragment: fragment)
+        return model.openInternalLink(url, relativeTo: source, openResolved: { resolved, fragment in
+            let std = resolved.standardizedFileURL
+            switch SecondaryNoteLinkPolicy.resolveInPlaceSecondaryAnchor(resolvedURL: std, fragment: fragment, openInPrimary: openInPrimary, currentSecondaryURL: secondarySession?.fileURL, currentDraft: secondarySession?.draft ?? "") {
+            case .notCurrentSecondary: openURLInPane(std, pane: openInPrimary ? .primary : .secondary, fragment: fragment)
+            case .jumpToHeading(let matched): activePane = .secondary; secondaryJumpRequest = SecondaryNoteJumpRequest(heading: matched); model.message = nil
+            case .headingNotFound: activePane = .secondary; model.message = language.text("Heading not found in linked note.")
+            case .clearMessage: activePane = .secondary; model.message = nil
+            }
         })
     }
 
@@ -7451,9 +7460,12 @@ struct NotesWindow: View {
                 }
                 workbenchState.openSecondary(.markdown(session.id))
                 syncSplitScrollEnabled()
-                if let fragment,
-                   let matched = MarkdownOutline.heading(matchingFragment: fragment, in: session.draft) {
-                    secondaryJumpRequest = SecondaryNoteJumpRequest(heading: matched)
+                if let fragment, !fragment.isEmpty {
+                    if let matched = MarkdownOutline.heading(matchingFragment: fragment, in: session.draft) {
+                        secondaryJumpRequest = SecondaryNoteJumpRequest(heading: matched)
+                    } else {
+                        model.message = language.text("Heading not found in linked note.")
+                    }
                 }
             case .failure(let error):
                 model.message = "\(language.text("Could not open note")): \(error.localizedDescription)"

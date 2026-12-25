@@ -41,7 +41,9 @@ struct SecondaryNotePaneView: View {
     let root: URL?
     /// Opens an internal (relative/root/file) link found in this pane's note.
     /// The note's own URL is passed so relative paths resolve from its directory.
-    var onOpenInternalLink: (URL, URL?) -> Void = { _, _ in }
+    /// Returns `true` if the link resolved to a valid target.
+    var onOpenInternalLink: (URL, URL?) -> Bool = { _, _ in false }
+    var onHeadingNotFound: (() -> Void)? = nil
     var onSwitchNote: (() -> Void)? = nil
     let onSwapWithPrimary: @MainActor () async -> Void
     let onPromoteToPrimary: () -> Void
@@ -287,25 +289,23 @@ struct SecondaryNotePaneView: View {
                         lineSpacing: CGFloat(max(0.08, theme.typography.lineSpacing + lineAdjustment) * 9),
                         onOpenTags: nil,
                         onOpenLink: { link in
-                            if LeafspanLinkKind.classify(url: link, rawString: link.absoluteString) == .externalWeb {
-                                return NSWorkspace.shared.open(link)
-                            }
-                            if link.relativeString.hasPrefix("#"),
-                               let fragment = WorkspaceFiles.knowledgeFragment(in: link.relativeString),
-                               let matched = MarkdownOutline.heading(matchingFragment: fragment, in: session.draft) {
-                                let identity = session.fileURL?.standardizedFileURL.path ?? session.id.uuidString
-                                liveJumpRequest = LiveMarkdownJumpRequest(
-                                    utf16Offset: matched.utf16Offset,
-                                    noteURL: session.fileURL?.standardizedFileURL,
-                                    documentIdentity: identity,
-                                    sequence: (liveJumpRequest?.sequence ?? 0) &+ 1
-                                )
-                                return true
-                            }
-                            guard link.scheme == nil || link.isFileURL,
-                                  !link.relativeString.hasPrefix("#") else { return false }
-                            onOpenInternalLink(link, session.fileURL)
-                            return true
+                            SecondaryNoteLinkPolicy.editorOpenHandled(
+                                for: link,
+                                draft: session.draft,
+                                sourceURL: session.fileURL,
+                                onJumpToHeading: { matched in
+                                    let identity = session.fileURL?.standardizedFileURL.path ?? session.id.uuidString
+                                    liveJumpRequest = LiveMarkdownJumpRequest(
+                                        utf16Offset: matched.utf16Offset,
+                                        noteURL: session.fileURL?.standardizedFileURL,
+                                        documentIdentity: identity,
+                                        sequence: (liveJumpRequest?.sequence ?? 0) &+ 1
+                                    )
+                                },
+                                onHeadingNotFound: { onHeadingNotFound?() },
+                                onOpenInternalLink: onOpenInternalLink,
+                                openExternal: { NSWorkspace.shared.open($0) }
+                            )
                         },
                         onConfigureTextView: { textView, scrollView in
                             NotesGeometry.configureMarkdownEditorTextView(textView)
@@ -517,22 +517,20 @@ struct SecondaryNotePaneView: View {
                                 ))
                                 .markdownImageProvider(LocalMarkdownImageProvider(note: session.fileURL, root: root))
                                 .environment(\.openURL, OpenURLAction { url in
-                                    if ["http", "https"].contains(url.scheme?.lowercased() ?? "") {
-                                        return .systemAction
-                                    }
-                                    if url.relativeString.hasPrefix("#"),
-                                       let fragment = WorkspaceFiles.knowledgeFragment(in: url.relativeString),
-                                       let matched = MarkdownOutline.heading(matchingFragment: fragment, in: session.draft),
-                                       let targetID = headingLocationStore.targetID(for: matched.id) {
-                                        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) {
-                                            scroll.scrollTo(targetID, anchor: .top)
-                                        }
-                                        return .handled
-                                    }
-                                    guard url.scheme == nil || url.isFileURL,
-                                          !url.relativeString.hasPrefix("#") else { return .discarded }
-                                    onOpenInternalLink(url, session.fileURL)
-                                    return .handled
+                                    SecondaryNoteLinkPolicy.previewOpenResult(
+                                        for: url,
+                                        draft: session.draft,
+                                        sourceURL: session.fileURL,
+                                        onJumpToHeading: { matched in
+                                            if let targetID = headingLocationStore.targetID(for: matched.id) {
+                                                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) {
+                                                    scroll.scrollTo(targetID, anchor: .top)
+                                                }
+                                            }
+                                        },
+                                        onHeadingNotFound: { onHeadingNotFound?() },
+                                        onOpenInternalLink: onOpenInternalLink
+                                    )
                                 })
                                 .textSelection(.enabled)
                         } else {
@@ -568,6 +566,7 @@ struct SecondaryNotePaneView: View {
                 .coordinateSpace(.named("markdown-reading-viewport"))
                 .onPreferenceChange(MarkdownHeadingLocationsKey.self) { newLocations in
                     headingLocationStore.replace(with: newLocations)
+                    applyPendingPreviewJump(scroll: scroll)
                 }
                 .onPreferenceChange(MarkdownContentOriginKey.self) { contentOriginY in
                     headingLocationStore.updateContentOrigin(
@@ -606,6 +605,7 @@ struct SecondaryNotePaneView: View {
                         titles: headingTitles,
                         viewportHeight: geometry.size.height
                     )
+                    applyPendingPreviewJump(scroll: scroll)
                 }
                 .onChange(of: jumpRequest?.id) { _, _ in
                     headingLocationStore.configure(
