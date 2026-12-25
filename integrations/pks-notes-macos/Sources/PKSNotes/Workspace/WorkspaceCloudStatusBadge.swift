@@ -297,3 +297,154 @@ struct WorkspaceCloudStatusBadgeView: View {
         }
     }
 }
+
+/// Context-menu helpers for proactively downloading cloud-only files or folders locally.
+@MainActor
+enum WorkspaceCloudDownloadActions {
+    static func countCloudOnlyDescendants(of folder: URL, in items: [NoteItem]) -> Int {
+        let target = folder.standardizedFileURL.path
+        func find(_ list: [NoteItem]) -> NoteItem? {
+            for item in list {
+                let p = item.url.standardizedFileURL.path
+                if p == target { return item }
+                if target.hasPrefix(p + "/"), let children = item.children, let found = find(children) {
+                    return found
+                }
+            }
+            return nil
+        }
+        guard let node = find(items) else { return 0 }
+        func count(_ list: [NoteItem]) -> Int {
+            list.reduce(0) { sum, item in
+                if item.isFolder {
+                    return sum + count(item.children ?? [])
+                }
+                return sum + (item.isCloudOnly ? 1 : 0)
+            }
+        }
+        return count(node.children ?? [])
+    }
+
+    static func downloadFile(_ url: URL, model: NotesModel, language: AppLanguage) {
+        let zh = language.resolved == .simplifiedChinese
+        let name = url.deletingPathExtension().lastPathComponent
+        model.message = zh ? "正在从云端下载：\(name)…" : "Downloading from cloud: \(name)…"
+        Task.detached(priority: .userInitiated) { [weak model] in
+            do {
+                try await WorkspaceFiles.hydrateUbiquitousItemIfNeeded(url, timeout: .seconds(30))
+                await MainActor.run {
+                    model?.markFilesDownloaded([url])
+                    model?.message = zh ? "已下载到本地：\(name)" : "Downloaded locally: \(name)"
+                }
+            } catch {
+                await MainActor.run {
+                    model?.message = zh ? "云端下载失败：\(name)" : "Cloud download failed: \(name)"
+                }
+            }
+        }
+    }
+
+    static func downloadFolder(_ folder: URL, model: NotesModel, language: AppLanguage) {
+        let zh = language.resolved == .simplifiedChinese
+        let folderName = folder.lastPathComponent
+        model.message = zh ? "正在扫描云端文件：\(folderName)…" : "Scanning cloud files: \(folderName)…"
+        Task.detached(priority: .utility) { [weak model] in
+            var pending: [URL] = []
+            WorkspaceFiles.visitFlatFiles(in: folder) { fileURL in
+                if WorkspaceFiles.isDataless(fileURL) {
+                    pending.append(fileURL)
+                }
+            }
+            guard !pending.isEmpty else {
+                await MainActor.run {
+                    model?.message = zh ? "文件夹已全部在本地：\(folderName)" : "Folder already local: \(folderName)"
+                }
+                return
+            }
+            await MainActor.run {
+                model?.message = zh
+                    ? "正在从云端下载 \(pending.count) 个文件（\(folderName)）…"
+                    : "Downloading \(pending.count) cloud file(s) from \(folderName)…"
+            }
+            let fm = FileManager.default
+            for fileURL in pending {
+                try? fm.startDownloadingUbiquitousItem(at: fileURL)
+            }
+            let clock = ContinuousClock()
+            let deadline = clock.now.advanced(by: .seconds(45))
+            var remaining = pending
+            var completed: [URL] = []
+            while !remaining.isEmpty && clock.now < deadline {
+                try? await Task.sleep(for: .milliseconds(250))
+                var newlyDone: [URL] = []
+                remaining = remaining.filter { fileURL in
+                    if !WorkspaceFiles.isDataless(fileURL) {
+                        newlyDone.append(fileURL)
+                        return false
+                    }
+                    return true
+                }
+                if !newlyDone.isEmpty {
+                    completed.append(contentsOf: newlyDone)
+                    let batch = newlyDone
+                    await MainActor.run {
+                        model?.markFilesDownloaded(batch)
+                    }
+                }
+            }
+            let doneCount = completed.count
+            let totalCount = pending.count
+            await MainActor.run {
+                if remaining.isEmpty {
+                    model?.message = zh
+                        ? "已下载 \(doneCount) 个文件到本地（\(folderName)）"
+                        : "Downloaded \(doneCount) file(s) locally (\(folderName))"
+                } else {
+                    model?.message = zh
+                        ? "已完成 \(doneCount)/\(totalCount) 个文件，其余仍在后台下载"
+                        : "Downloaded \(doneCount)/\(totalCount); remaining files continue in background"
+                }
+            }
+        }
+    }
+}
+
+struct WorkspaceCloudFolderDownloadMenuItem: View {
+    let url: URL
+    @ObservedObject var model: NotesModel
+    let language: AppLanguage
+
+    var body: some View {
+        let count = WorkspaceCloudDownloadActions.countCloudOnlyDescendants(of: url, in: model.files)
+        if count > 0 {
+            Button(
+                language.resolved == .simplifiedChinese
+                    ? "下载此文件夹到本地 (\(count))"
+                    : "Download Folder Locally (\(count))",
+                systemImage: "icloud.and.arrow.down"
+            ) {
+                WorkspaceCloudDownloadActions.downloadFolder(url, model: model, language: language)
+            }
+            .accessibilityIdentifier("pks-download-folder-\(url.lastPathComponent)")
+        }
+    }
+}
+
+struct WorkspaceCloudFileDownloadMenuItem: View {
+    let url: URL
+    let isCloudOnly: Bool
+    @ObservedObject var model: NotesModel
+    let language: AppLanguage
+
+    var body: some View {
+        if isCloudOnly {
+            Button(
+                language.resolved == .simplifiedChinese ? "下载到本地" : "Download Locally",
+                systemImage: "icloud.and.arrow.down"
+            ) {
+                WorkspaceCloudDownloadActions.downloadFile(url, model: model, language: language)
+            }
+            .accessibilityIdentifier("pks-download-note-\(url.deletingPathExtension().lastPathComponent)")
+        }
+    }
+}

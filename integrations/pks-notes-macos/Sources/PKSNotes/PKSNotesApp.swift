@@ -4112,7 +4112,8 @@ struct NotesWindow: View {
             fileActions(
                 row.item.url,
                 knownIsFolder: row.item.isFolder,
-                knownCanManage: true
+                knownCanManage: true,
+                knownIsCloudOnly: row.item.isCloudOnly
             )
         }
         .help(row.item.url.path)
@@ -5955,7 +5956,8 @@ struct NotesWindow: View {
         _ url: URL,
         includesOpenInLeafspanAction: Bool = true,
         knownIsFolder: Bool? = nil,
-        knownCanManage: Bool? = nil
+        knownCanManage: Bool? = nil,
+        knownIsCloudOnly: Bool = false
     ) -> some View {
         let isFolder = knownIsFolder
             ?? ((try? url.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true
@@ -5971,7 +5973,8 @@ struct NotesWindow: View {
             documentFileActions(
                 url,
                 includesOpenInLeafspanAction: includesOpenInLeafspanAction,
-                canManage: canManage
+                canManage: canManage,
+                knownIsCloudOnly: knownIsCloudOnly
             )
         }
     }
@@ -5985,6 +5988,7 @@ struct NotesWindow: View {
             beginNewFolder(in: url)
         }
         Divider()
+        WorkspaceCloudFolderDownloadMenuItem(url: url, model: model, language: language)
         Button(language.text("Show in Finder"), systemImage: "folder") {
             model.revealInFinder(url)
         }
@@ -5997,7 +6001,8 @@ struct NotesWindow: View {
     private func documentFileActions(
         _ url: URL,
         includesOpenInLeafspanAction: Bool,
-        canManage: Bool
+        canManage: Bool,
+        knownIsCloudOnly: Bool = false
     ) -> some View {
         if ["mindnode", "xmind"].contains(url.pathExtension.lowercased()) {
             Button(language.text("Import as Editable Mind Map"),
@@ -6007,6 +6012,7 @@ struct NotesWindow: View {
             Divider()
         }
         documentOpenActions(url, includesOpenInLeafspanAction: includesOpenInLeafspanAction)
+        WorkspaceCloudFileDownloadMenuItem(url: url, isCloudOnly: knownIsCloudOnly, model: model, language: language)
         Button(language.text("Quick Look"), systemImage: "eye") {
             SidebarQuickLookPresenter.shared.preview(url: url)
         }

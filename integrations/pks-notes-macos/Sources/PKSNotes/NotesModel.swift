@@ -2374,6 +2374,7 @@ final class NotesModel: ObservableObject {
                  historyIndex: historyIndex)
     }
 
+    func markFilesDownloaded(_ urls: [URL]) { for u in urls { files = WorkspaceFiles.clearingCloudOnly(in: files, for: u) } }
     private func cancelNoteLoad() {
         noteLoadTask?.cancel()
         noteLoadTask = nil
@@ -2383,8 +2384,7 @@ final class NotesModel: ObservableObject {
         loadIdentity = nil
         pendingMatch = nil
         pendingMatchQuery = nil
-        if loadingNote { loadingNote = false }
-        if loadingNoteFromCloud { loadingNoteFromCloud = false }
+        if loadingNote { loadingNote = false }; if loadingNoteFromCloud { loadingNoteFromCloud = false }
     }
 
     /// Warm exactly one strongly signalled local target (for example a hovered row).
