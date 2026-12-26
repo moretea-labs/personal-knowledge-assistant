@@ -227,6 +227,8 @@ struct IPadQuickCaptureSheet: View {
                                     .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
+                            .accessibilityAddTraits(active ? .isSelected : [])
+                            .accessibilityRemoveTraits(active ? [] : .isSelected)
                         }
                     }
                 }
