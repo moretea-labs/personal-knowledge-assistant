@@ -198,20 +198,22 @@ struct IPadHandwrittenPagesSheet<Thumb: View>: View {
                             }
                             .buttonStyle(.plain)
 
-                            HStack(spacing: 4) {
+                            HStack(spacing: 0) {
                                 Text("\(index + 1)")
                                     .font(.caption.weight(isCurrent ? .bold : .medium).monospacedDigit())
                                     .foregroundStyle(isCurrent ? appearance.theme.accent : appearance.theme.secondaryInk)
-                                Spacer()
+                                    .padding(.leading, 4)
+                                Spacer(minLength: 2)
                                 if !isReadOnly {
                                     if index > 0 {
                                         Button {
                                             onMovePage(index, index - 1)
                                         } label: {
                                             Image(systemName: "arrow.left")
-                                                .font(.system(size: 10.5, weight: .semibold))
+                                                .font(.system(size: 11, weight: .semibold))
                                                 .foregroundStyle(appearance.theme.secondaryInk)
-                                                .frame(width: 24, height: 24)
+                                                .frame(minWidth: 32, minHeight: LeafspanDesignMetrics.minimumInteractiveTarget)
+                                                .contentShape(Rectangle())
                                         }
                                         .buttonStyle(.plain)
                                         .accessibilityLabel(String(localized: "Move Page Earlier"))
@@ -221,9 +223,10 @@ struct IPadHandwrittenPagesSheet<Thumb: View>: View {
                                             onMovePage(index, index + 1)
                                         } label: {
                                             Image(systemName: "arrow.right")
-                                                .font(.system(size: 10.5, weight: .semibold))
+                                                .font(.system(size: 11, weight: .semibold))
                                                 .foregroundStyle(appearance.theme.secondaryInk)
-                                                .frame(width: 24, height: 24)
+                                                .frame(minWidth: 32, minHeight: LeafspanDesignMetrics.minimumInteractiveTarget)
+                                                .contentShape(Rectangle())
                                         }
                                         .buttonStyle(.plain)
                                         .accessibilityLabel(String(localized: "Move Page Later"))
@@ -232,9 +235,10 @@ struct IPadHandwrittenPagesSheet<Thumb: View>: View {
                                         onDuplicatePage(index)
                                     } label: {
                                         Image(systemName: "doc.on.doc")
-                                            .font(.system(size: 10.5, weight: .medium))
+                                            .font(.system(size: 11, weight: .medium))
                                             .foregroundStyle(appearance.theme.secondaryInk)
-                                            .frame(width: 24, height: 24)
+                                            .frame(minWidth: 32, minHeight: LeafspanDesignMetrics.minimumInteractiveTarget)
+                                            .contentShape(Rectangle())
                                     }
                                     .buttonStyle(.plain)
                                     .accessibilityLabel(String(localized: "Duplicate Page"))
@@ -244,9 +248,10 @@ struct IPadHandwrittenPagesSheet<Thumb: View>: View {
                                             onDeletePage(index)
                                         } label: {
                                             Image(systemName: "trash")
-                                                .font(.system(size: 10.5, weight: .medium))
+                                                .font(.system(size: 11, weight: .medium))
                                                 .foregroundStyle(.red.opacity(0.8))
-                                                .frame(width: 24, height: 24)
+                                                .frame(minWidth: 32, minHeight: LeafspanDesignMetrics.minimumInteractiveTarget)
+                                                .contentShape(Rectangle())
                                         }
                                         .buttonStyle(.plain)
                                         .accessibilityLabel(String(localized: "Delete Page"))
@@ -254,7 +259,6 @@ struct IPadHandwrittenPagesSheet<Thumb: View>: View {
                                     }
                                 }
                             }
-                            .padding(.horizontal, 4)
                         }
                     }
                 }
