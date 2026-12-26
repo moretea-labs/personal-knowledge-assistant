@@ -1,5 +1,8 @@
 import Foundation
 import XCTest
+#if canImport(PDFKit)
+import PDFKit
+#endif
 @testable import LeafspanShared
 
 final class SearchQualityAndScaleBoundaryTests: XCTestCase {
@@ -273,6 +276,40 @@ final class SearchQualityAndScaleBoundaryTests: XCTestCase {
         XCTAssertNil(result.text)
         XCTAssertEqual(result.indexStatus, .noExtractableTextMetadataOnly)
     }
+
+    #if canImport(PDFKit)
+    func testExtractSkipsLockedPDFWithoutTriggeringOCR() throws {
+        let sampleData = try LeafspanStarterGuideKit.generateSamplePDFData(isChinese: false)
+        let unlockedDoc = try XCTUnwrap(PDFDocument(data: sampleData))
+        let lockedURL = tempDir.appendingPathComponent("locked.pdf")
+        let wrote = unlockedDoc.write(to: lockedURL, withOptions: [
+            .userPasswordOption: "user-secret",
+            .ownerPasswordOption: "owner-secret"
+        ])
+        XCTAssertTrue(wrote)
+
+        let ocrCalls = LockedBox<Int>(0)
+        let policy = LeafspanPDFContentScopePolicy(
+            enabled: true,
+            indexNativeText: true,
+            ocrEnabled: true,
+            ocrMaxPagesPerDocument: 4
+        )
+        let result = LeafspanPDFContentExtractor.extract(
+            from: lockedURL,
+            workspaceRoot: tempDir,
+            policy: policy,
+            ocrPageHandler: { _, _, _ in
+                ocrCalls.withLock { $0 += 1 }
+                return "should not run"
+            }
+        )
+        XCTAssertNil(result.text)
+        XCTAssertEqual(result.indexStatus, .noExtractableTextMetadataOnly)
+        XCTAssertEqual(result.ocrPagesProcessed, 0)
+        XCTAssertEqual(ocrCalls.value, 0)
+    }
+    #endif
 
     // MARK: - LeafspanChineseTokenizer Boundaries
 

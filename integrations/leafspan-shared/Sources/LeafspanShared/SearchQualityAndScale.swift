@@ -113,8 +113,20 @@ public enum LeafspanPDFContentExtractor {
             return failure
         }
 
+        #if canImport(PDFKit)
+        var cachedPDFDocument: PDFDocument?
+        let nativeData: (pageCount: Int, pageTexts: [String])?
+        if let nativePageProvider {
+            nativeData = nativePageProvider(canonicalURL, policy.maxPagesPerDocument)
+        } else if let loaded = defaultNativeDocumentAndPages(url: canonicalURL, maxPages: policy.maxPagesPerDocument) {
+            cachedPDFDocument = loaded.document
+            nativeData = (loaded.pageCount, loaded.pageTexts)
+        } else {
+            nativeData = nil
+        }
+        #else
         let nativeData = nativePageProvider?(canonicalURL, policy.maxPagesPerDocument)
-            ?? defaultNativePages(url: canonicalURL, maxPages: policy.maxPagesPerDocument)
+        #endif
         guard let nativeData else {
             return emptyResult(status: .noExtractableTextMetadataOnly)
         }
@@ -128,6 +140,17 @@ public enum LeafspanPDFContentExtractor {
 
         for pageIndex in 0..<pageLimit {
             let rawNative = pageIndex < nativeData.pageTexts.count ? nativeData.pageTexts[pageIndex] : ""
+            #if canImport(PDFKit)
+            let (pageText, usedOCR) = extractPageText(
+                url: canonicalURL,
+                pageIndex: pageIndex,
+                rawNative: rawNative,
+                policy: policy,
+                ocrPagesProcessed: &ocrPagesProcessed,
+                ocrPageHandler: ocrPageHandler,
+                cachedDocument: &cachedPDFDocument
+            )
+            #else
             let (pageText, usedOCR) = extractPageText(
                 url: canonicalURL,
                 pageIndex: pageIndex,
@@ -136,6 +159,7 @@ public enum LeafspanPDFContentExtractor {
                 ocrPagesProcessed: &ocrPagesProcessed,
                 ocrPageHandler: ocrPageHandler
             )
+            #endif
             guard !pageText.isEmpty else { continue }
             if !usedOCR {
                 nativePagesExtracted += 1
@@ -273,6 +297,46 @@ public enum LeafspanPDFContentExtractor {
         return .valid(canonicalURL)
     }
 
+    #if canImport(PDFKit)
+    private static func extractPageText(
+        url: URL,
+        pageIndex: Int,
+        rawNative: String,
+        policy: LeafspanPDFContentScopePolicy,
+        ocrPagesProcessed: inout Int,
+        ocrPageHandler: OCRPageHandler?,
+        cachedDocument: inout PDFDocument?
+    ) -> (text: String, usedOCR: Bool) {
+        let cleanedNative = rawNative.trimmingCharacters(in: .whitespacesAndNewlines)
+        var pageText = policy.indexNativeText ? cleanedNative : ""
+        var usedOCR = false
+
+        if policy.ocrEnabled,
+           ocrPagesProcessed < policy.ocrMaxPagesPerDocument,
+           cleanedNative.count < policy.ocrMinimumNativeCharsPerPage {
+            let ocrRaw: String?
+            if let ocrPageHandler {
+                ocrRaw = ocrPageHandler(url, pageIndex, policy.ocrRecognitionLanguages)
+            } else {
+                if cachedDocument == nil {
+                    cachedDocument = PDFDocument(url: url)
+                }
+                ocrRaw = defaultOCRPage(
+                    document: cachedDocument,
+                    pageIndex: pageIndex,
+                    languages: policy.ocrRecognitionLanguages
+                )
+            }
+            let ocrText = ocrRaw?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            if !ocrText.isEmpty {
+                pageText = pageText.isEmpty ? ocrText : "\(pageText)\n\(ocrText)"
+                ocrPagesProcessed += 1
+                usedOCR = true
+            }
+        }
+        return (pageText, usedOCR)
+    }
+    #else
     private static func extractPageText(
         url: URL,
         pageIndex: Int,
@@ -288,8 +352,7 @@ public enum LeafspanPDFContentExtractor {
         if policy.ocrEnabled,
            ocrPagesProcessed < policy.ocrMaxPagesPerDocument,
            cleanedNative.count < policy.ocrMinimumNativeCharsPerPage {
-            let ocrText = (ocrPageHandler?(url, pageIndex, policy.ocrRecognitionLanguages)
-                ?? defaultOCRPage(url: url, pageIndex: pageIndex, languages: policy.ocrRecognitionLanguages))?
+            let ocrText = ocrPageHandler?(url, pageIndex, policy.ocrRecognitionLanguages)?
                 .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             if !ocrText.isEmpty {
                 pageText = pageText.isEmpty ? ocrText : "\(pageText)\n\(ocrText)"
@@ -299,6 +362,7 @@ public enum LeafspanPDFContentExtractor {
         }
         return (pageText, usedOCR)
     }
+    #endif
 
     private static func appendSection(
         pageIndex: Int,
@@ -324,9 +388,14 @@ public enum LeafspanPDFContentExtractor {
         return false
     }
 
-    private static func defaultNativePages(url: URL, maxPages: Int) -> (pageCount: Int, pageTexts: [String])? {
-        #if canImport(PDFKit)
-        guard let document = PDFDocument(url: url), document.pageCount > 0 else { return nil }
+    #if canImport(PDFKit)
+    private static func defaultNativeDocumentAndPages(
+        url: URL,
+        maxPages: Int
+    ) -> (document: PDFDocument, pageCount: Int, pageTexts: [String])? {
+        guard let document = PDFDocument(url: url),
+              !document.isLocked,
+              document.pageCount > 0 else { return nil }
         let count = document.pageCount
         let limit = min(count, maxPages)
         var texts: [String] = []
@@ -334,15 +403,17 @@ public enum LeafspanPDFContentExtractor {
         for index in 0..<limit {
             texts.append(document.page(at: index)?.string ?? "")
         }
-        return (count, texts)
-        #else
-        return nil
-        #endif
+        return (document, count, texts)
     }
 
-    private static func defaultOCRPage(url: URL, pageIndex: Int, languages: [String]) -> String? {
-        #if canImport(PDFKit) && canImport(Vision) && canImport(CoreGraphics)
-        guard let document = PDFDocument(url: url),
+    private static func defaultOCRPage(
+        document: PDFDocument?,
+        pageIndex: Int,
+        languages: [String]
+    ) -> String? {
+        #if canImport(Vision) && canImport(CoreGraphics)
+        guard let document,
+              !document.isLocked,
               let page = document.page(at: pageIndex) else {
             return nil
         }
@@ -393,6 +464,7 @@ public enum LeafspanPDFContentExtractor {
         return nil
         #endif
     }
+    #endif
 
     private static func clipUTF8(_ text: String, maxBytes: Int) -> String {
         var result = ""
