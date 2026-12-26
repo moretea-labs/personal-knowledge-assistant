@@ -325,6 +325,7 @@ struct IPadSettingsView: View {
                 Image(systemName: "checkmark")
                     .foregroundStyle(appearance.theme.accent)
                     .fontWeight(.semibold)
+                    .accessibilityAddTraits(.isSelected)
             } else {
                 Button(String(localized: "Apply")) {
                     appearance.selectCommunityTheme(community)
@@ -335,6 +336,7 @@ struct IPadSettingsView: View {
                 .accessibilityIdentifier("leafspan.settings.applyTheme.\(community.id)")
             }
         }
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
         .swipeActions(edge: .trailing, allowsFullSwipe: true) {
             Button(role: .destructive) {
                 do {

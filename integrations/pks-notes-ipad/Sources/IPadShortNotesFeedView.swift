@@ -296,6 +296,7 @@ struct IPadShortNotesFeedView: View {
             )
         }
         .buttonStyle(.plain)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
     private var filteredEmptyStateView: some View {
@@ -522,6 +523,7 @@ struct IPadShortNotesFeedView: View {
             handleCardTap(doc)
         }
         .accessibilityAddTraits(.isButton)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
         .contextMenu {
             if let doc {
                 shortNoteContextMenu(note: note, doc: doc)
@@ -544,6 +546,7 @@ struct IPadShortNotesFeedView: View {
                 Image(systemName: "waveform")
                     .font(.caption2)
                     .foregroundStyle(appearance.theme.mutedInk)
+                    .accessibilityLabel(String(localized: "Voice"))
             }
             Text(Self.dateFormatter.localizedString(for: note.createdAt, relativeTo: Date()))
                 .font(.caption2)
