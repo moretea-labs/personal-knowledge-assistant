@@ -160,19 +160,14 @@ enum IPadLocalImageResolver {
         workspaceRoot: URL?,
         maxPixelSize: Int = 1_600
     ) -> UIImage? {
-        guard let fileURL = resolveLocalURL(path: path, noteURL: noteURL, workspaceRoot: workspaceRoot) else {
+        guard let fileURL = resolveLocalURL(path: path, noteURL: noteURL, workspaceRoot: workspaceRoot),
+              !IPadCoordinatedFileReader.isEvictedPlaceholder(at: fileURL) else {
             return nil
         }
-        let attrs = try? fileURL.resourceValues(forKeys: [
-            .ubiquitousItemDownloadingStatusKey,
-            .contentModificationDateKey,
-            .fileSizeKey
-        ])
-        if attrs?.ubiquitousItemDownloadingStatus == .notDownloaded {
-            return nil
-        }
-        let mtimeMs = Int64(((attrs?.contentModificationDate?.timeIntervalSince1970 ?? 0) * 1000).rounded())
-        let size = attrs?.fileSize ?? 0
+        let attrs = try? FileManager.default.attributesOfItem(atPath: fileURL.path)
+        let modified = attrs?[.modificationDate] as? Date
+        let mtimeMs = Int64(((modified?.timeIntervalSince1970 ?? 0) * 1000).rounded())
+        let size = (attrs?[.size] as? NSNumber)?.intValue ?? 0
         let cacheKey = "\(fileURL.path)#\(mtimeMs)#\(size)#\(maxPixelSize)"
         if let cached = IPadLocalImageCache.image(for: cacheKey) {
             return cached
