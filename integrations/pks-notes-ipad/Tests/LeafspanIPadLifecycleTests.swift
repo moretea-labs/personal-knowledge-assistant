@@ -1536,6 +1536,54 @@ final class LeafspanIPadLifecycleTests: XCTestCase {
         XCTAssertEqual(excerpt, "Heading Line\nSecond line content.\nThird line content.")
     }
 
+    func testShelfThumbnailSkipsEvictedPlaceholderAndLockedPDF() async throws {
+        let cache = IPadShelfThumbnailCache.shared
+        cache.clearMemoryCaches()
+        defer { cache.clearMemoryCaches() }
+
+        let renderer = UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 160, height: 200))
+        let pdfBytes = renderer.pdfData { ctx in
+            ctx.beginPage()
+            UIColor.black.setFill()
+            ctx.fill(CGRect(x: 16, y: 16, width: 80, height: 24))
+        }
+
+        // 1. Evicted iCloud PDF placeholder (sibling .icloud without materialized file) must not render a thumbnail.
+        let evictedPDF = tempWorkspace.appendingPathComponent("EvictedShelf.pdf")
+        try Data("stub".utf8).write(to: tempWorkspace.appendingPathComponent(".EvictedShelf.pdf.icloud"))
+        XCTAssertTrue(IPadCoordinatedFileReader.isEvictedPlaceholder(at: evictedPDF))
+        let evictedDoc = LeafspanDocument(url: evictedPDF, kind: .pdf)
+        let evictedThumb = await cache.loadThumbnail(for: evictedDoc)
+        XCTAssertNil(evictedThumb)
+        XCTAssertNil(cache.cachedImage(for: evictedPDF))
+
+        // 2. Evicted iCloud image placeholder (sibling .icloud without materialized file) must not trigger loadDownsampledImage.
+        let evictedImage = tempWorkspace.appendingPathComponent("EvictedShelf.png")
+        try Data("stub".utf8).write(to: tempWorkspace.appendingPathComponent(".EvictedShelf.png.icloud"))
+        XCTAssertTrue(IPadCoordinatedFileReader.isEvictedPlaceholder(at: evictedImage))
+        let evictedImageDoc = LeafspanDocument(url: evictedImage, kind: .image)
+        let evictedImageThumb = await cache.loadThumbnail(for: evictedImageDoc)
+        XCTAssertNil(evictedImageThumb)
+        XCTAssertNil(cache.cachedImage(for: evictedImage))
+
+        // 3. Password-locked PDF must be skipped by both shelf thumbnail cache and document info metrics.
+        let unlockedPDF = try XCTUnwrap(PDFDocument(data: pdfBytes))
+        let lockedPDFURL = tempWorkspace.appendingPathComponent("LockedShelf.pdf")
+        let wroteLocked = unlockedPDF.write(
+            to: lockedPDFURL,
+            withOptions: [
+                .ownerPasswordOption: "owner-secret",
+                .userPasswordOption: "user-secret"
+            ]
+        )
+        XCTAssertTrue(wroteLocked)
+        let lockedDoc = LeafspanDocument(url: lockedPDFURL, kind: .pdf)
+        let lockedThumb = await cache.loadThumbnail(for: lockedDoc)
+        XCTAssertNil(lockedThumb)
+        let lockedMeta = await IPadDocumentInfoMetadataLoader.loadMetadata(for: lockedPDFURL, kind: .pdf)
+        XCTAssertTrue(lockedMeta.metrics.isEmpty)
+    }
+
     func testBrokenLinkNoteCreationAndSelectDocumentAcrossSymlinkedWorkspace() async throws {
         let symlinkRoot = FileManager.default.temporaryDirectory
             .appendingPathComponent("LeafspanLinkGraphSymlink-\(UUID().uuidString)", isDirectory: true)

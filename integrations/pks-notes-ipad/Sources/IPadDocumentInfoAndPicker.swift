@@ -497,7 +497,9 @@ enum IPadDocumentInfoMetadataLoader {
                 }
             case .pdf:
                 if isRegularNonSymlinkFile(target),
+                   !isEvictedOrDataless(target),
                    let pdf = PDFDocument(url: target),
+                   !pdf.isLocked,
                    pdf.pageCount > 0 {
                     metrics = [(String(localized: "Pages"), "\(pdf.pageCount)")]
                 } else {

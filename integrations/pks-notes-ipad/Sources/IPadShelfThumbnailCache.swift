@@ -315,6 +315,7 @@ final class IPadShelfThumbnailCache: @unchecked Sendable {
         }
 
         guard !Task.isCancelled else { return nil }
+        guard !IPadCoordinatedFileReader.isEvictedPlaceholder(at: url) else { return nil }
         guard await renderGate.acquire() else { return nil }
         defer {
             Task { await renderGate.release() }
@@ -372,6 +373,7 @@ final class IPadShelfThumbnailCache: @unchecked Sendable {
             return existing.text
         }
         guard !Task.isCancelled else { return nil }
+        guard !IPadCoordinatedFileReader.isEvictedPlaceholder(at: url) else { return nil }
         guard await excerptGate.acquire() else { return nil }
         defer {
             Task { await excerptGate.release() }
@@ -526,7 +528,9 @@ final class IPadShelfThumbnailCache: @unchecked Sendable {
     }
 
     private nonisolated static func renderPDFThumbnail(url: URL) -> UIImage? {
-        guard let pdf = IPadCoordinatedFileReader.loadPDF(from: url),
+        guard !IPadCoordinatedFileReader.isEvictedPlaceholder(at: url),
+              let pdf = IPadCoordinatedFileReader.loadPDF(from: url),
+              !pdf.isLocked,
               let page = pdf.page(at: 0) else {
             return nil
         }
@@ -623,7 +627,8 @@ final class IPadShelfThumbnailCache: @unchecked Sendable {
     )
 
     private nonisolated static func readMarkdownExcerpt(url: URL) -> String? {
-        guard let handle = try? FileHandle(forReadingFrom: url) else {
+        guard !IPadCoordinatedFileReader.isEvictedPlaceholder(at: url),
+              let handle = try? FileHandle(forReadingFrom: url) else {
             return nil
         }
         defer { try? handle.close() }
