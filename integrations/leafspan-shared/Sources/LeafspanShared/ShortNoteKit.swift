@@ -848,3 +848,44 @@ public enum LeafspanShortNoteStore {
         return decoded.textNormalizedLF
     }
 }
+
+/// Shared Quick Capture tag draft parsing, canonicalization, and inline `#tag` merge helpers
+/// used by both iPad `IPadQuickCaptureSheet` and macOS `VoiceQuickCapturePanel`.
+public enum LeafspanQuickCaptureTagHelper {
+    private static let draftSeparators = CharacterSet.whitespacesAndNewlines
+        .union(CharacterSet(charactersIn: ",，;；"))
+
+    /// Splits a raw tag draft supporting `#tag`, English/Chinese commas, semicolons, and whitespace,
+    /// returning trimmed non-empty tags deduplicated case-insensitively while preserving order.
+    public static func parseDraft(_ raw: String) -> [String] {
+        let items = raw.components(separatedBy: draftSeparators).map { entry in
+            entry
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+                .trimmingCharacters(in: CharacterSet(charactersIn: "#"))
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        return LeafspanFrontmatterTagEditor.normalizedTags(items)
+    }
+
+    public static func canonicalTag(_ tag: String, suggestedTags: [String]) -> String {
+        suggestedTags.first(where: { $0.caseInsensitiveCompare(tag) == .orderedSame }) ?? tag
+    }
+
+    public static func contains(_ tag: String, in selected: some Collection<String>) -> Bool {
+        selected.contains { $0.caseInsensitiveCompare(tag) == .orderedSame }
+    }
+
+    /// Merges selected tags, any pending raw tag draft, and inline `#tag` tokens from the body,
+    /// preserving order while canonicalizing against `suggestedTags` and deduplicating case-insensitively.
+    public static func mergedTags(
+        selected: [String],
+        pendingDraft: String,
+        bodyText: String = "",
+        suggestedTags: [String]
+    ) -> [String] {
+        let draftTags = parseDraft(pendingDraft).map { canonicalTag($0, suggestedTags: suggestedTags) }
+        let inlineTags = LeafspanShortNoteParser.extractInlineTags(from: bodyText)
+            .map { canonicalTag($0, suggestedTags: suggestedTags) }
+        return LeafspanFrontmatterTagEditor.normalizedTags(selected + draftTags + inlineTags)
+    }
+}

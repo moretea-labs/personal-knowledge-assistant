@@ -183,11 +183,11 @@ enum VoiceQuickCapturePanelPresenter {
         }
 
         static func canonicalTag(_ tag: String, suggestedTags: [String]) -> String {
-            suggestedTags.first(where: { $0.caseInsensitiveCompare(tag) == .orderedSame }) ?? tag
+            LeafspanQuickCaptureTagHelper.canonicalTag(tag, suggestedTags: suggestedTags)
         }
 
         static func contains(_ tag: String, in selected: [String]) -> Bool {
-            selected.contains { $0.caseInsensitiveCompare(tag) == .orderedSame }
+            LeafspanQuickCaptureTagHelper.contains(tag, in: selected)
         }
 
         static func toggle(_ tag: String, in selected: inout [String], suggestedTags: [String]) {
@@ -211,11 +211,12 @@ enum VoiceQuickCapturePanelPresenter {
             bodyText: String,
             suggestedTags: [String]
         ) -> [String] {
-            var combined = selected
-            insertDraft(pendingDraft, into: &combined, suggestedTags: suggestedTags)
-            let inlineTags = LeafspanShortNoteParser.extractInlineTags(from: bodyText)
-                .map { canonicalTag($0, suggestedTags: suggestedTags) }
-            return LeafspanFrontmatterTagEditor.normalizedTags(combined + inlineTags)
+            LeafspanQuickCaptureTagHelper.mergedTags(
+                selected: selected,
+                pendingDraft: pendingDraft,
+                bodyText: bodyText,
+                suggestedTags: suggestedTags
+            )
         }
 
         static func displayTags(selected: [String], suggestedTags: [String], limit: Int = 16) -> [String] {

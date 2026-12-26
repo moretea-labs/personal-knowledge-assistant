@@ -6,32 +6,15 @@ enum IPadQuickCaptureTagDraftHelper {
     /// Splits a raw tag draft supporting `#tag`, commas (English/Chinese), semicolons, and whitespace,
     /// returning trimmed non-empty tags deduplicated case-insensitively while preserving order.
     static func parseDraft(_ raw: String) -> [String] {
-        let separators = CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: ",，;；"))
-        var seenLower: Set<String> = []
-        var result: [String] = []
-        for token in raw.components(separatedBy: separators) {
-            let cleaned = token
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-                .trimmingCharacters(in: CharacterSet(charactersIn: "#"))
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !cleaned.isEmpty else { continue }
-            let lower = cleaned.lowercased()
-            if seenLower.insert(lower).inserted {
-                result.append(cleaned)
-            }
-        }
-        return result
+        LeafspanQuickCaptureTagHelper.parseDraft(raw)
     }
 
     static func canonicalTag(_ tag: String, suggestedTags: [String]) -> String {
-        if let match = suggestedTags.first(where: { $0.caseInsensitiveCompare(tag) == .orderedSame }) {
-            return match
-        }
-        return tag
+        LeafspanQuickCaptureTagHelper.canonicalTag(tag, suggestedTags: suggestedTags)
     }
 
     static func contains(_ tag: String, in selected: Set<String>) -> Bool {
-        selected.contains { $0.caseInsensitiveCompare(tag) == .orderedSame }
+        LeafspanQuickCaptureTagHelper.contains(tag, in: selected)
     }
 
     static func toggle(_ tag: String, in selected: inout Set<String>, suggestedTags: [String]) {
@@ -64,24 +47,13 @@ enum IPadQuickCaptureTagDraftHelper {
         bodyText: String = "",
         suggestedTags: [String]
     ) -> [String] {
-        var combined = selected
-        insertDraft(pendingDraft, into: &combined, suggestedTags: suggestedTags)
-        for inlineTag in extractInlineTags(from: bodyText) {
-            let canonical = canonicalTag(inlineTag, suggestedTags: suggestedTags)
-            if let existing = combined.first(where: { $0.caseInsensitiveCompare(canonical) == .orderedSame }) {
-                combined.remove(existing)
-            }
-            combined.insert(canonical)
-        }
-        var seenLower: Set<String> = []
-        var result: [String] = []
-        for tag in combined.sorted(by: { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }) {
-            let canonical = canonicalTag(tag, suggestedTags: suggestedTags)
-            if seenLower.insert(canonical.lowercased()).inserted {
-                result.append(canonical)
-            }
-        }
-        return result
+        let merged = LeafspanQuickCaptureTagHelper.mergedTags(
+            selected: Array(selected),
+            pendingDraft: pendingDraft,
+            bodyText: bodyText,
+            suggestedTags: suggestedTags
+        )
+        return merged.sorted(by: { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending })
     }
 
     static func displayTags(selected: Set<String>, suggestedTags: [String]) -> [String] {
