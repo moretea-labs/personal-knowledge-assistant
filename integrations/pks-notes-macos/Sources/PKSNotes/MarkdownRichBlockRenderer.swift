@@ -239,7 +239,14 @@ final class MacRichBlockLoadQueue {
         let token = UUID()
         return await withTaskCancellationHandler {
             await withCheckedContinuation { continuation in
-                waiters.append((id: token, continuation: continuation))
+                if Task.isCancelled {
+                    continuation.resume(returning: false)
+                } else if activeCount < Self.maxConcurrent {
+                    activeCount += 1
+                    continuation.resume(returning: true)
+                } else {
+                    waiters.append((id: token, continuation: continuation))
+                }
             }
         } onCancel: {
             Task { @MainActor [weak self] in

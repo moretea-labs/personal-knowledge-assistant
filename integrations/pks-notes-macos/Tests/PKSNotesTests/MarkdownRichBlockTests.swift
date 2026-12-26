@@ -218,4 +218,43 @@ final class MarkdownRichBlockTests: XCTestCase {
         )
         XCTAssertEqual(invalidPinch, 1.4, accuracy: 0.001)
     }
+
+    @MainActor
+    func testMacRichBlockLoadQueueRespectsCancellationAndCapacity() async {
+        let queue = MacRichBlockLoadQueue()
+
+        // Fill both concurrent slots.
+        let slot1 = await queue.acquire()
+        let slot2 = await queue.acquire()
+        XCTAssertTrue(slot1)
+        XCTAssertTrue(slot2)
+
+        // Pre-cancelled task must return false immediately without enqueueing or stalling.
+        let preCancelled = Task { () -> Bool in
+            await withTaskCancellationHandler {
+                await queue.acquire()
+            } onCancel: {}
+        }
+        preCancelled.cancel()
+        let preCancelledResult = await preCancelled.value
+        XCTAssertFalse(preCancelledResult)
+
+        // Queued waiter cancelled while waiting must resume false without consuming a slot.
+        let queued = Task { await queue.acquire() }
+        await Task.yield()
+        queued.cancel()
+        let queuedResult = await queued.value
+        XCTAssertFalse(queuedResult)
+
+        // Releasing one slot must immediately allow a fresh waiter to acquire.
+        let next = Task { await queue.acquire() }
+        await Task.yield()
+        queue.release()
+        let nextResult = await next.value
+        XCTAssertTrue(nextResult)
+
+        // Drain acquired slots cleanly.
+        queue.release()
+        queue.release()
+    }
 }
