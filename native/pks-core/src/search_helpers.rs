@@ -326,10 +326,11 @@ pub(super) fn consider_semantic_candidate(
     limit: usize,
     query_vector: &[f64],
     q_norm: f64,
-    candidate: SemanticCandidate,
+    candidate: &SemanticCandidate,
     top_k: &mut Vec<SearchResult>,
 ) {
-    if req.exclude_uri.as_deref() == Some(candidate.uri.as_str())
+    if limit == 0
+        || req.exclude_uri.as_deref() == Some(candidate.uri.as_str())
         || !matches_filters(
             req,
             &candidate.source_id,
@@ -354,24 +355,38 @@ pub(super) fn consider_semantic_candidate(
     top_k.insert(
         idx,
         SearchResult {
-            document_id: candidate.document_id,
-            chunk_id: Some(candidate.chunk_id),
-            title: candidate.title,
-            uri: candidate.uri,
-            source_type: candidate.source_type,
-            document_type: candidate.document_type,
-            modified_at: candidate.modified_at,
-            index_status: candidate.index_status,
+            document_id: candidate.document_id.clone(),
+            chunk_id: Some(candidate.chunk_id.clone()),
+            title: candidate.title.clone(),
+            uri: candidate.uri.clone(),
+            source_type: candidate.source_type.clone(),
+            document_type: candidate.document_type.clone(),
+            modified_at: candidate.modified_at.clone(),
+            index_status: candidate.index_status.clone(),
             snippet: make_snippet(&candidate.text, &req.query),
             score: weighted,
             reasons: vec!["semantic_hash".into()],
             page: candidate.page,
-            heading_path: candidate.heading_path,
+            heading_path: candidate.heading_path.clone(),
         },
     );
     if top_k.len() > limit {
         top_k.pop();
     }
+}
+
+pub(super) fn rank_semantic_candidates(
+    req: &SearchRequest,
+    limit: usize,
+    query_vector: &[f64],
+    candidates: &[SemanticCandidate],
+) -> Vec<SearchResult> {
+    let q_norm = vector_norm_f64(query_vector);
+    let mut ranked: Vec<SearchResult> = Vec::with_capacity(limit.min(32));
+    for candidate in candidates {
+        consider_semantic_candidate(req, limit, query_vector, q_norm, candidate, &mut ranked);
+    }
+    ranked
 }
 
 
@@ -415,5 +430,71 @@ mod tests {
         assert_eq!(out.len(), 2);
         assert_eq!(out[0].document_id, "doc-2");
         assert_eq!(out[1].document_id, "doc-3");
+    }
+
+    fn sample_semantic_candidate(id: &str, vector: Vec<f32>) -> SemanticCandidate {
+        let norm = vector_norm_f32(&vector);
+        SemanticCandidate {
+            document_id: id.to_string(),
+            chunk_id: format!("chunk-{id}"),
+            title: format!("Title {id}"),
+            uri: format!("file:///{id}.md"),
+            source_type: "local".to_string(),
+            source_id: "src-1".to_string(),
+            document_type: Some("note".to_string()),
+            modified_at: None,
+            text: "alpha beta gamma".to_string(),
+            page: None,
+            heading_path: None,
+            index_status: Some("indexed".to_string()),
+            vector,
+            norm,
+        }
+    }
+
+    #[test]
+    fn consider_semantic_candidate_limit_zero_is_noop() {
+        let req = SearchRequest {
+            contract_version: Some(1),
+            query: "alpha".into(),
+            mode: Some("semantic".into()),
+            source: None,
+            document_type: None,
+            date_from: None,
+            date_to: None,
+            limit: Some(0),
+            exclude_uri: None,
+        };
+        let query = vec![1.0, 0.0];
+        let candidate = sample_semantic_candidate("d1", vec![1.0, 0.0]);
+        let mut top_k = Vec::new();
+        consider_semantic_candidate(&req, 0, &query, 1.0, &candidate, &mut top_k);
+        assert!(top_k.is_empty());
+    }
+
+    #[test]
+    fn rank_semantic_candidates_orders_filters_and_truncates() {
+        let req = SearchRequest {
+            contract_version: Some(1),
+            query: "alpha".into(),
+            mode: Some("semantic".into()),
+            source: None,
+            document_type: None,
+            date_from: None,
+            date_to: None,
+            limit: Some(2),
+            exclude_uri: Some("file:///excluded.md".into()),
+        };
+        let query = vec![1.0, 0.0];
+        let candidates = vec![
+            sample_semantic_candidate("excluded", vec![1.0, 0.0]),
+            sample_semantic_candidate("low", vec![0.4, 0.9]),
+            sample_semantic_candidate("high", vec![1.0, 0.0]),
+            sample_semantic_candidate("mid", vec![0.8, 0.6]),
+        ];
+        let ranked = rank_semantic_candidates(&req, 2, &query, &candidates);
+        assert_eq!(ranked.len(), 2);
+        assert_eq!(ranked[0].document_id, "high");
+        assert_eq!(ranked[1].document_id, "mid");
     }
 }
