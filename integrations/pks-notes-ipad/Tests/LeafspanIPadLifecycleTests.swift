@@ -3478,4 +3478,23 @@ final class LeafspanIPadLifecycleTests: XCTestCase {
         let loaded = try IPadCoordinatedFileReader.loadMarkdown(from: localNote)
         XCTAssertEqual(loaded.draft, "# Hello\nWorld")
     }
+
+    func testLiveMarkdownEditorResolveSegmentedDisplayStateUsesSyncedTextFastPath() {
+        let source = "Intro\n\n```swift\nlet a = 1\n```\n\nOutro"
+        let blocks = LeafspanLiveMarkdownEngine.parse(source).richBlocks
+        let segments = LeafspanLiveDocumentSegment.split(text: source, richBlocks: blocks)
+
+        // Intentionally pass bogus hash/length: syncedText O(1) COW equality must hit cache directly.
+        let resolved = IPadLiveMarkdownEditor.resolveSegmentedDisplayState(
+            for: source,
+            isCompact: false,
+            cachedRichBlocks: blocks,
+            cachedSegments: segments,
+            syncedText: source,
+            syncedTextHash: 0,
+            syncedTextLength: -1
+        )
+        XCTAssertEqual(resolved.richBlocks, blocks)
+        XCTAssertEqual(resolved.segments, segments)
+    }
 }

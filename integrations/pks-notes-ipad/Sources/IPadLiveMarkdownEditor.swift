@@ -31,6 +31,7 @@ struct IPadLiveMarkdownEditor: View {
     @State private var cachedSegments: [LeafspanLiveDocumentSegment] = []
     @State private var cachedReferenceDefinitions: [String: String] = [:]
     @State private var structureRefreshToken: UInt64 = 0
+    @State private var lastSplicedText: String? = nil
     @State private var lastSplicedTextHash: Int = 0
     @State private var lastSplicedTextLength: Int = -1
     @State private var editingBlockIDs: Set<String> = []
@@ -94,11 +95,18 @@ struct IPadLiveMarkdownEditor: View {
         isCompact: Bool,
         cachedRichBlocks: [LeafspanLiveRichBlock],
         cachedSegments: [LeafspanLiveDocumentSegment],
+        syncedText: String? = nil,
         syncedTextHash: Int,
         syncedTextLength: Int
     ) -> SegmentedStructureState {
         guard !isCompact, !cachedRichBlocks.isEmpty else {
             return SegmentedStructureState(richBlocks: cachedRichBlocks, segments: cachedSegments)
+        }
+        if let syncedText, syncedText == text {
+            let resolvedSegments = cachedSegments.isEmpty
+                ? LeafspanLiveDocumentSegment.split(text: text, richBlocks: cachedRichBlocks)
+                : cachedSegments
+            return SegmentedStructureState(richBlocks: cachedRichBlocks, segments: resolvedSegments)
         }
         let len = (text as NSString).length
         if text.hashValue == syncedTextHash && len == syncedTextLength {
@@ -127,6 +135,7 @@ struct IPadLiveMarkdownEditor: View {
             if !cachedSegments.isEmpty { cachedSegments = [] }
             if !cachedReferenceDefinitions.isEmpty { cachedReferenceDefinitions = [:] }
             if !editingBlockIDs.isEmpty { editingBlockIDs.removeAll() }
+            lastSplicedText = current
             lastSplicedTextHash = currentHash
             lastSplicedTextLength = currentLength
             return
@@ -140,6 +149,7 @@ struct IPadLiveMarkdownEditor: View {
         if nextSegments != cachedSegments { cachedSegments = nextSegments }
         let nextRefs = current.contains("]:") ? LeafspanLiveMarkdownEngine.extractReferenceDefinitions(in: current) : [:]
         if nextRefs != cachedReferenceDefinitions { cachedReferenceDefinitions = nextRefs }
+        lastSplicedText = current
         lastSplicedTextHash = currentHash
         lastSplicedTextLength = currentLength
     }
@@ -157,6 +167,7 @@ struct IPadLiveMarkdownEditor: View {
         if editingBlockIDs != result.editingBlockIDs {
             editingBlockIDs = result.editingBlockIDs
         }
+        lastSplicedText = result.updatedText
         lastSplicedTextHash = result.lastSplicedTextHash
         lastSplicedTextLength = result.lastSplicedTextLength
         text = result.updatedText
@@ -199,6 +210,7 @@ struct IPadLiveMarkdownEditor: View {
             isCompact: horizontalSizeClass == .compact,
             cachedRichBlocks: cachedRichBlocks,
             cachedSegments: cachedSegments,
+            syncedText: lastSplicedText,
             syncedTextHash: lastSplicedTextHash,
             syncedTextLength: lastSplicedTextLength
         )
@@ -229,6 +241,7 @@ struct IPadLiveMarkdownEditor: View {
                 ScrollViewReader { scrollProxy in
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 10) {
+                            let fullTextNS = text as NSString
                             let indexedSegments = activeSegments.enumerated().map {
                                 (ordinal: $0.offset, segment: $0.element, stableID: LeafspanLiveDocumentSegment.stableID(for: $0.element, ordinal: $0.offset))
                             }
@@ -245,8 +258,7 @@ struct IPadLiveMarkdownEditor: View {
                                     currentNoteURL: currentNoteURL, undoBridge: undoBridge
                                 )
                             case .rich(let block):
-                                let ns = text as NSString
-                                let rawSource = (block.range.location >= 0 && NSMaxRange(block.range) <= ns.length) ? ns.substring(with: block.range) : ""
+                                let rawSource = (block.range.location >= 0 && NSMaxRange(block.range) <= fullTextNS.length) ? fullTextNS.substring(with: block.range) : ""
                                 IPadLiveInlineRichBlockCard(
                                     block: block, rawSource: rawSource, isEditingSource: editingBlockIDs.contains(block.id),
                                     theme: theme, workspaceRoot: workspaceRoot, currentNoteURL: currentNoteURL,
@@ -271,6 +283,7 @@ struct IPadLiveMarkdownEditor: View {
                                         cachedSegments = updatedBlocks.isEmpty ? [] : LeafspanLiveDocumentSegment.split(text: updatedText, richBlocks: updatedBlocks)
                                         if cachedReferenceDefinitions != nextRefs { cachedReferenceDefinitions = nextRefs }
                                         editingBlockIDs = nextEditingIDs
+                                        lastSplicedText = updatedText
                                         lastSplicedTextHash = updatedText.hashValue
                                         lastSplicedTextLength = (updatedText as NSString).length
                                         commitExternalTextEdit(before: currentText, after: updatedText)
@@ -288,6 +301,7 @@ struct IPadLiveMarkdownEditor: View {
                                 let current = text
                                 let updated = current + "\n\n"
                                 structureRefreshToken = 0
+                                lastSplicedText = updated
                                 lastSplicedTextHash = updated.hashValue
                                 lastSplicedTextLength = (updated as NSString).length
                                 commitExternalTextEdit(before: current, after: updated)
@@ -377,6 +391,7 @@ struct IPadLiveMarkdownEditor: View {
                         cachedSegments = updatedBlocks.isEmpty ? [] : LeafspanLiveDocumentSegment.split(text: updatedText, richBlocks: updatedBlocks)
                         if cachedReferenceDefinitions != nextRefs { cachedReferenceDefinitions = nextRefs }
                         editingBlockIDs = nextEditingIDs
+                        lastSplicedText = updatedText
                         lastSplicedTextHash = updatedText.hashValue
                         lastSplicedTextLength = (updatedText as NSString).length
                         commitExternalTextEdit(before: currentText, after: updatedText)
@@ -397,6 +412,9 @@ struct IPadLiveMarkdownEditor: View {
             refreshDocumentStructure()
         }
         .onChange(of: text) { _, newValue in
+            if let lastSplicedText, lastSplicedText == newValue {
+                return
+            }
             let len = (newValue as NSString).length
             if newValue.hashValue == lastSplicedTextHash && len == lastSplicedTextLength {
                 return
@@ -419,6 +437,7 @@ struct IPadLiveMarkdownEditor: View {
         }
         .onChange(of: currentNoteURL) { _, _ in
             structureRefreshToken = 0
+            lastSplicedText = nil
             lastSplicedTextHash = 0
             lastSplicedTextLength = -1
             editingBlockIDs.removeAll()
