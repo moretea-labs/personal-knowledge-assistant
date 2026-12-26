@@ -100,7 +100,8 @@ public enum LeafspanCloudFileInspector: Sendable {
         if values?.ubiquitousItemIsDownloading == true {
             return .downloading
         }
-        if isDataless(target) {
+        if values?.ubiquitousItemDownloadingStatus == .notDownloaded
+            || hasEvictedPlaceholder(at: target, fileManager: fileManager) {
             return .metadataOnly
         }
         if fileManager.fileExists(atPath: target.path),

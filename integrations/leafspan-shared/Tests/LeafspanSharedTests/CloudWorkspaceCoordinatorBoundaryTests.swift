@@ -85,6 +85,7 @@ final class CloudWorkspaceCoordinatorBoundaryTests: XCTestCase {
 
         try Data().write(to: placeholder)
         XCTAssertTrue(LeafspanCloudFileInspector.hasEvictedPlaceholder(at: target))
+        XCTAssertEqual(LeafspanCloudFileInspector.status(for: target), .metadataOnly)
 
         // Once the real file exists, a stale sibling .icloud file does not mark it evicted.
         try Data("materialized".utf8).write(to: target)
