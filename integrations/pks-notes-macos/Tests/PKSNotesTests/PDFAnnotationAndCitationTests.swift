@@ -909,5 +909,55 @@ final class PDFAnnotationAndCitationTests: XCTestCase {
             ),
             "第1页摘录"
         )
+        XCTAssertEqual(
+            PDFCitationReferenceComposer.citedRegionExcerpt(
+                fromLine: "- Key finding [p.2](<Papers/Study (2026).pdf#page=2&rects=0.1,0.2,0.3,0.1> \"Section 2\")"
+            ),
+            "Key finding"
+        )
+    }
+
+    @MainActor
+    func testCitedRegionsSupportParenthesizedPDFNamesAndLinkTitles() throws {
+        let root = try makeTempWorkspace()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let pdfURL = root.appendingPathComponent("Study Paper (2026).pdf")
+        try Data("%PDF-1.4\n".utf8).write(to: pdfURL)
+
+        let anchor1 = try XCTUnwrap(PDFSourceAnchor(
+            page: 1,
+            normalizedRects: [CGRect(x: 0.1, y: 0.2, width: 0.4, height: 0.05)],
+            fingerprint: "1111222233334444"
+        ))
+        let anchor2 = try XCTUnwrap(PDFSourceAnchor(
+            page: 2,
+            normalizedRects: [CGRect(x: 0.15, y: 0.3, width: 0.4, height: 0.05)],
+            fingerprint: "5555666677778888"
+        ))
+        let anchorCode = try XCTUnwrap(PDFSourceAnchor(
+            page: 8,
+            normalizedRects: [CGRect(x: 0.1, y: 0.1, width: 0.2, height: 0.03)],
+            fingerprint: "8888888888888888"
+        ))
+
+        let noteURL = root.appendingPathComponent("Citations.md")
+        let markdown = """
+        - [第1页摘录](<Study Paper (2026).pdf#\(anchor1.fragment)>)
+        - Key finding [p.2](<Study Paper (2026).pdf#\(anchor2.fragment)> "Section 2")
+        - Ignore inline code `[p.8](<Study Paper (2026).pdf#\(anchorCode.fragment)>)`
+        """
+        try markdown.write(to: noteURL, atomically: true, encoding: .utf8)
+
+        let stamp = WorkspaceFileStamp(device: 0, inode: 0, size: 1, modificationSeconds: 0, modificationNanoseconds: 0, changeSeconds: 0, changeNanoseconds: 0)
+        let backlinks = [NoteBacklink(source: noteURL, sourceStamp: stamp, locations: [])]
+        let regions = PDFCitationReferenceComposer.extractCitedRegions(
+            for: pdfURL,
+            in: root,
+            backlinks: backlinks
+        )
+        XCTAssertEqual(regions.map(\.anchor.page), [1, 2])
+        XCTAssertEqual(regions[0].excerpt, "第1页摘录")
+        XCTAssertEqual(regions[1].excerpt, "Key finding")
     }
 }

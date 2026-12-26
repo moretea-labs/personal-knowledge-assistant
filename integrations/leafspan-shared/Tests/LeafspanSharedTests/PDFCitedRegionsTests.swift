@@ -187,4 +187,65 @@ struct PDFCitedRegionsTests {
         #expect(regions.count == 1)
         #expect(regions.first?.anchor.page == 2)
     }
+
+    @Test("Supports parenthesized PDF filenames, optional link titles, code isolation, and link-only excerpts")
+    func supportsParenthesizedFilenamesTitlesCodeIsolationAndLinkOnlyExcerpts() throws {
+        let root = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let pdfURL = root.appendingPathComponent("Study Paper (2026).pdf")
+        try Data("%PDF-1.4\n".utf8).write(to: pdfURL)
+
+        let anchor1 = try #require(LeafspanPDFSourceAnchor(
+            page: 1,
+            normalizedRects: [CGRect(x: 0.1, y: 0.2, width: 0.4, height: 0.05)],
+            fingerprint: "0102030405060708"
+        ))
+        let anchor2 = try #require(LeafspanPDFSourceAnchor(
+            page: 2,
+            normalizedRects: [CGRect(x: 0.15, y: 0.25, width: 0.4, height: 0.05)],
+            fingerprint: "1112131415161718"
+        ))
+        let anchor3 = try #require(LeafspanPDFSourceAnchor(
+            page: 3,
+            normalizedRects: [CGRect(x: 0.2, y: 0.3, width: 0.4, height: 0.05)],
+            fingerprint: "2122232425262728"
+        ))
+        let anchor4 = try #require(LeafspanPDFSourceAnchor(
+            page: 4,
+            normalizedRects: [CGRect(x: 0.25, y: 0.35, width: 0.4, height: 0.05)],
+            fingerprint: "3132333435363738"
+        ))
+        let anchorCode = try #require(LeafspanPDFSourceAnchor(
+            page: 9,
+            normalizedRects: [CGRect(x: 0.1, y: 0.1, width: 0.2, height: 0.03)],
+            fingerprint: "9999999999999999"
+        ))
+
+        let noteURL = root.appendingPathComponent("Parenthesized.md")
+        let markdown = """
+        # Parenthesized PDF Citations
+        - [第1页摘录](<Study Paper (2026).pdf#\(anchor1.fragment)>)
+        - Key theorem [p.2](<Study Paper (2026).pdf#\(anchor2.fragment)> "Section 2")
+        - [Encoded parens](Study%20Paper%20(2026).pdf#\(anchor3.fragment) 'Note')
+        - Bare parens [p.4](Study Paper (2026).pdf#\(anchor4.fragment))
+        - Ignore inline code: `[p.9](<Study Paper (2026).pdf#\(anchorCode.fragment)>)`
+
+        ```markdown
+        [p.9](<Study Paper (2026).pdf#\(anchorCode.fragment)>)
+        ```
+        """
+        try markdown.write(to: noteURL, atomically: true, encoding: .utf8)
+
+        let regions = LeafspanPDFCitedRegionScanner.extractCitedRegions(
+            for: pdfURL,
+            in: root,
+            noteSources: [(url: noteURL, title: "Parenthesized")]
+        )
+        #expect(regions.map(\.anchor.page) == [1, 2, 3, 4])
+        #expect(regions[0].excerpt == "第1页摘录")
+        #expect(regions[1].excerpt == "Key theorem")
+        #expect(regions[2].excerpt == "Encoded parens")
+        #expect(regions[3].excerpt == "Bare parens")
+    }
 }

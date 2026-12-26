@@ -878,7 +878,6 @@ enum PDFCitationReferenceComposer {
         var regions: [PDFCitedRegion] = []
         var seen: Set<String> = []
 
-        let inlineRegex = try? NSRegularExpression(pattern: #"\]\(([^)\n]+\.pdf#[^)\n]+)\)"#, options: [.caseInsensitive])
         let refUseRegex = try? NSRegularExpression(pattern: #"\[[^\]]+\]\[([^\]]+)\]"#)
 
         for backlink in backlinks {
@@ -886,19 +885,26 @@ enum PDFCitationReferenceComposer {
             guard let content = WorkspaceFiles.readDecodedMarkdownSync(at: backlink.source)?.textNormalizedLF else { continue }
             let defs = referenceDefinitions(in: content)
             let lines = content.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+            var activeFence: LeafspanPreviewCodeFence?
             for (lineIndex, line) in lines.enumerated() {
-                var destinations: [String] = []
-                let nsLine = line as NSString
-                let fullRange = NSRange(location: 0, length: nsLine.length)
-                if let inlineRegex {
-                    for m in inlineRegex.matches(in: line, range: fullRange) where m.numberOfRanges > 1 {
-                        destinations.append(nsLine.substring(with: m.range(at: 1)))
-                    }
+                if let fence = activeFence {
+                    if fence.isClosed(by: line) { activeFence = nil }
+                    continue
                 }
+                if let opening = LeafspanPreviewCodeFence.parse(line) {
+                    activeFence = opening
+                    continue
+                }
+                var destinations = LeafspanPDFCitedRegionScanner.inlineMarkdownLinks(in: line)
+                    .map(\.destination)
+                    .filter(LeafspanPDFCitedRegionScanner.destinationContainsPDFFragment)
                 if let refUseRegex, !defs.isEmpty {
+                    let nsLine = line as NSString
+                    let fullRange = NSRange(location: 0, length: nsLine.length)
                     for m in refUseRegex.matches(in: line, range: fullRange) where m.numberOfRanges > 1 {
                         let refKey = nsLine.substring(with: m.range(at: 1)).lowercased()
-                        if let dest = defs[refKey], dest.lowercased().contains(".pdf#") {
+                        if let dest = defs[refKey],
+                           LeafspanPDFCitedRegionScanner.destinationContainsPDFFragment(dest) {
                             destinations.append(dest)
                         }
                     }
@@ -925,59 +931,10 @@ enum PDFCitationReferenceComposer {
     }
 
     static func citedRegionExcerpt(fromLine line: String) -> String {
-        var text = line.trimmingCharacters(in: .whitespacesAndNewlines)
-        // Strip leading blockquote / bullet / task / heading markers.
-        text = text.replacingOccurrences(
-            of: #"^(?:>\s*)+|^(?:[-*+]\s+(?:\[[ xX]\]\s+)?|\d+[.)]\s+|#{1,6}\s+)"#,
-            with: "",
-            options: .regularExpression
-        )
-        // Remove trailing reference-style PDF badge `[p.1][pdf-1]` when body prose precedes it,
-        // otherwise keep the inner label text for link-only lines like `- [第1页](file.pdf#...)`.
-        let strippedRef = text.replacingOccurrences(
-            of: #"\s*\[[^\]]+\]\[[^\]]+\]"#,
-            with: "",
-            options: .regularExpression
-        ).trimmingCharacters(in: .whitespacesAndNewlines)
-        if !strippedRef.isEmpty {
-            text = strippedRef
-        }
-        // Replace inline links `[label](target)` with `label` so snippets stay human-readable.
-        text = text.replacingOccurrences(
-            of: #"\[([^\]]+)\]\([^)\n]+\)"#,
-            with: "$1",
-            options: .regularExpression
-        )
-        text = text.replacingOccurrences(
-            of: #"\[([^\]]+)\]\[[^\]]+\]"#,
-            with: "$1",
-            options: .regularExpression
-        )
-        text = text.replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        guard text.count > 120 else { return text }
-        return String(text.prefix(119)) + "…"
+        LeafspanPDFCitedRegionScanner.citedRegionExcerpt(fromLine: line)
     }
 
     static func parsePDFDestinationURL(_ rawDestination: String) -> URL? {
-        var trimmed = rawDestination.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.hasPrefix("<"), trimmed.hasSuffix(">"), trimmed.count >= 2 {
-            trimmed = String(trimmed.dropFirst().dropLast()).trimmingCharacters(in: .whitespacesAndNewlines)
-        }
-        guard !trimmed.isEmpty else { return nil }
-        if trimmed.contains("://"), let direct = URL(string: trimmed) {
-            return direct
-        }
-        guard let hashIndex = trimmed.firstIndex(of: "#") else {
-            let normalized = trimmed.removingPercentEncoding ?? trimmed
-            return normalized.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed).flatMap(URL.init(string:))
-        }
-        let pathPart = String(trimmed[..<hashIndex])
-        let fragmentPart = String(trimmed[trimmed.index(after: hashIndex)...])
-        let normalizedPath = pathPart.removingPercentEncoding ?? pathPart
-        guard let encodedPath = normalizedPath.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) else {
-            return nil
-        }
-        return URL(string: "\(encodedPath)#\(fragmentPart)")
+        LeafspanPDFCitedRegionScanner.parsePDFDestinationURL(rawDestination)
     }
 }
