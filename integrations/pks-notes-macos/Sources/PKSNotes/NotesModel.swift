@@ -3072,7 +3072,9 @@ final class NotesModel: ObservableObject {
         } catch {
             try? handle.close()
             for attachment in createdAttachments {
-                if (try? Data(contentsOf: attachment.url)) == attachment.data {
+                if !WorkspaceFiles.isDataless(attachment.url),
+                   !LeafspanCloudFileInspector.hasEvictedPlaceholder(at: attachment.url),
+                   (try? Data(contentsOf: attachment.url)) == attachment.data {
                     try? FileManager.default.removeItem(at: attachment.url)
                 }
             }
