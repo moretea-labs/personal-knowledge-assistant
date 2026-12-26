@@ -108,4 +108,83 @@ final class PDFReaderOpeningTests: XCTestCase {
                           requestedPage: 1, requestedAnchor: nil, navigationSequence: 2)
         XCTAssertEqual(view.navigatedPages.count, 2)
     }
+
+    func testProjectPDFToMindMapFailsFastForEvictedOrDatalessPDF() {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("Leafspan-Proj-Evicted-\(UUID().uuidString)")
+        let pdfURL = dir.appendingPathComponent("CloudBook.pdf")
+        var didOpen = false
+        let result = PDFStudyExportHelper.projectPDFToMindMap(
+            pdfURL: pdfURL,
+            workspaceRoot: dir,
+            baseName: "CloudBook - Mind Map",
+            isEvicted: { _ in true },
+            openDocument: { _ in
+                didOpen = true
+                return nil
+            }
+        )
+        XCTAssertFalse(didOpen, "Evicted/dataless PDF must fail fast without calling PDFDocument(url:).")
+        XCTAssertEqual(result, .failure(.cloudUnavailable))
+    }
+
+    func testProjectPDFToMindMapRejectsInvalidOrEmptyPDF() throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("Leafspan-Proj-Invalid-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let pdfURL = dir.appendingPathComponent("Corrupt.pdf")
+        try Data("not a pdf".utf8).write(to: pdfURL)
+        let corruptResult = PDFStudyExportHelper.projectPDFToMindMap(
+            pdfURL: pdfURL,
+            workspaceRoot: dir,
+            baseName: "Corrupt - Mind Map",
+            isEvicted: { _ in false }
+        )
+        XCTAssertEqual(corruptResult, .failure(.invalidPDF))
+
+        let emptyResult = PDFStudyExportHelper.projectPDFToMindMap(
+            pdfURL: pdfURL,
+            workspaceRoot: dir,
+            baseName: "Empty - Mind Map",
+            isEvicted: { _ in false },
+            openDocument: { _ in PDFDocument() }
+        )
+        XCTAssertEqual(emptyResult, .failure(.invalidPDF))
+    }
+
+    func testProjectPDFToMindMapWritesUniqueMarkdownFiles() throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("Leafspan-Proj-OK-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let doc = try makeDocument()
+        let pdfURL = dir.appendingPathComponent("Guide.pdf")
+        try XCTUnwrap(doc.dataRepresentation()).write(to: pdfURL)
+
+        let first = PDFStudyExportHelper.projectPDFToMindMap(
+            pdfURL: pdfURL,
+            workspaceRoot: dir,
+            baseName: "Guide - Mind Map",
+            isEvicted: { _ in false }
+        )
+        guard case .success(let firstURL) = first else {
+            return XCTFail("Expected first projection to succeed, got \(first)")
+        }
+        XCTAssertEqual(firstURL.lastPathComponent, "Guide - Mind Map.md")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: firstURL.path))
+
+        let second = PDFStudyExportHelper.projectPDFToMindMap(
+            pdfURL: pdfURL,
+            workspaceRoot: dir,
+            baseName: "Guide - Mind Map",
+            isEvicted: { _ in false }
+        )
+        guard case .success(let secondURL) = second else {
+            return XCTFail("Expected second projection to succeed, got \(second)")
+        }
+        XCTAssertEqual(secondURL.lastPathComponent, "Guide - Mind Map 2.md")
+    }
 }

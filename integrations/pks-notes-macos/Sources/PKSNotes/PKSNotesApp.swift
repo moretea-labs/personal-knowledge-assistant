@@ -7833,11 +7833,12 @@ struct NotesWindow: View {
         let folder = pdf.deletingLastPathComponent()
         Task {
             let candidate = await Task.detached(priority: .userInitiated) { () -> URL? in
-                var dest = folder.appendingPathComponent("\(baseName).md"); var suffix = 2
-                while FileManager.default.fileExists(atPath: dest.path) { dest = folder.appendingPathComponent("\(baseName) \(suffix).md"); suffix += 1 }
-                return (try? LeafspanCoordinatedFileIO.coordinatedWrite(Data(markdown.utf8), to: dest)) != nil ? dest : nil
+                PDFStudyExportHelper.writeUniqueMarkdown(Data(markdown.utf8), directory: folder, baseName: baseName)
             }.value
-            guard let candidate else { return }
+            guard let candidate else {
+                model.message = isChinese ? "批注导出失败，无法写入文件。" : "Could not export PDF annotations to disk."
+                return
+            }
             model.refresh()
             if model.previewPDF?.standardizedFileURL == pdf.standardizedFileURL {
                 model.openStudyNote(candidate); showingMindMap = false; compactStudyShowsStudyPane = true
@@ -7853,16 +7854,16 @@ struct NotesWindow: View {
         let isChinese = language.resolved == .simplifiedChinese
         let pdfStem = pdf.deletingPathExtension().lastPathComponent
         let baseName = isChinese ? "\(pdfStem) 思维导图" : "\(pdfStem) - Mind Map"
-        let folder = pdf.deletingLastPathComponent()
         Task {
-            let candidate = await Task.detached(priority: .userInitiated) { () -> URL? in
-                guard let document = PDFDocument(url: pdf) else { return nil }
-                let projected = LeafspanPDFMindMapProjector.project(document: document, pdfURL: pdf, workspaceRoot: root)
-                var dest = folder.appendingPathComponent("\(baseName).md"); var suffix = 2
-                while FileManager.default.fileExists(atPath: dest.path) { dest = folder.appendingPathComponent("\(baseName) \(suffix).md"); suffix += 1 }
-                return (try? LeafspanCoordinatedFileIO.coordinatedWrite(Data(projected.markdown.utf8), to: dest)) != nil ? dest : nil
+            let result = await Task.detached(priority: .userInitiated) {
+                PDFStudyExportHelper.projectPDFToMindMap(pdfURL: pdf, workspaceRoot: root, baseName: baseName)
             }.value
-            guard let candidate else { return }
+            guard case .success(let candidate) = result else {
+                if case .failure(let failure) = result {
+                    model.message = language.text(failure.message)
+                }
+                return
+            }
             model.refresh()
             if model.previewPDF?.standardizedFileURL == pdf.standardizedFileURL {
                 model.openStudyNote(candidate); showingMindMap = true; compactStudyShowsStudyPane = true

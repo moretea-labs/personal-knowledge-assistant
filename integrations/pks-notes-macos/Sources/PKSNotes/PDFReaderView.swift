@@ -114,6 +114,54 @@ enum PDFDocumentLoading {
     }
 }
 
+enum PDFStudyExportHelper {
+    static func writeUniqueMarkdown(_ data: Data, directory: URL, baseName: String) -> URL? {
+        var dest = directory.appendingPathComponent("\(baseName).md")
+        var suffix = 2
+        while FileManager.default.fileExists(atPath: dest.path) {
+            dest = directory.appendingPathComponent("\(baseName) \(suffix).md")
+            suffix += 1
+        }
+        return (try? LeafspanCoordinatedFileIO.coordinatedWrite(data, to: dest)) != nil ? dest : nil
+    }
+
+    static func projectPDFToMindMap(
+        pdfURL: URL,
+        workspaceRoot: URL,
+        baseName: String,
+        isEvicted: (URL) -> Bool = {
+            LeafspanCloudFileInspector.hasEvictedPlaceholder(at: $0) || WorkspaceFiles.isDataless($0)
+        },
+        openDocument: (URL) -> PDFDocument? = { PDFDocument(url: $0) }
+    ) -> Result<URL, PDFDocumentLoadFailure> {
+        if isEvicted(pdfURL) {
+            return .failure(.cloudUnavailable)
+        }
+        guard let document = openDocument(pdfURL) else {
+            return .failure(isEvicted(pdfURL) ? .cloudUnavailable : .invalidPDF)
+        }
+        guard !document.isLocked else {
+            return .failure(.passwordProtected)
+        }
+        guard document.pageCount > 0 else {
+            return .failure(.invalidPDF)
+        }
+        let projected = LeafspanPDFMindMapProjector.project(
+            document: document,
+            pdfURL: pdfURL,
+            workspaceRoot: workspaceRoot
+        )
+        guard let dest = writeUniqueMarkdown(
+            Data(projected.markdown.utf8),
+            directory: pdfURL.deletingLastPathComponent(),
+            baseName: baseName
+        ) else {
+            return .failure(.unreadable)
+        }
+        return .success(dest)
+    }
+}
+
 enum PDFCitationPasteboard {
     /// Internal type distinguishes a PDF citation from ordinary text dragged
     /// inside the editor; the same payload is also exported as plain text.
