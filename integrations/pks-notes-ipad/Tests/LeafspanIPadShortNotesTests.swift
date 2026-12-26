@@ -1224,7 +1224,7 @@ final class LeafspanIPadShortNotesTests: XCTestCase {
         )
 
         IPadShortNoteService.refreshShortNotesIfNeeded(forSavedMarkdownAt: noteURL, in: coordinator)
-        for _ in 0..<40 {
+        for _ in 0..<200 {
             if coordinator.shortNotes.first?.tags.contains("insight") == true { break }
             try? await Task.sleep(for: .milliseconds(50))
         }

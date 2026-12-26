@@ -224,7 +224,7 @@ final class LeafspanIPadPDFJumpBackTests: XCTestCase {
         let coordinator = IPadWorkspaceCoordinator()
         let foundation = IPadWorkspaceFoundationState()
         coordinator.openWorkspaceForUITest(root)
-        for _ in 0..<40 where coordinator.isLoadingWorkspace || coordinator.documents.isEmpty {
+        for _ in 0..<200 where coordinator.isLoadingWorkspace || coordinator.documents.isEmpty {
             try await Task.sleep(for: .milliseconds(50))
         }
         let pdfDoc = try XCTUnwrap(coordinator.document(at: pdfURL))

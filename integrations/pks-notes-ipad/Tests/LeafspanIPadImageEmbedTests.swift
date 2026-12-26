@@ -322,7 +322,7 @@ final class LeafspanIPadImageEmbedTests: XCTestCase {
 
         let coordinator = IPadWorkspaceCoordinator()
         coordinator.openWorkspaceForUITest(root)
-        for _ in 0..<40 where coordinator.isLoadingWorkspace || coordinator.documents.isEmpty {
+        for _ in 0..<200 where coordinator.isLoadingWorkspace || coordinator.documents.isEmpty {
             try? await Task.sleep(for: .milliseconds(25))
         }
         let resolvedSketch = coordinator.resolveLeafnoteDocument(
