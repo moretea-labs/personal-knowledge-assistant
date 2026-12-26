@@ -442,6 +442,8 @@ struct IPadPDFActionPill<SearchPopover: View, OutlinePopover: View, HighlightsPo
             .padding(.horizontal, 9)
             .frame(height: 30)
             .background(Capsule(style: .continuous).fill(theme.selectionFill))
+            .frame(minHeight: LeafspanDesignMetrics.minimumInteractiveTarget)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel(String(format: String(localized: "Cited in Notes (%d)"), citedRegionsCount))
@@ -581,10 +583,15 @@ struct IPadPDFActionPill<SearchPopover: View, OutlinePopover: View, HighlightsPo
             Image(systemName: isPDFInkMode ? "pencil.tip.crop.circle.fill" : "pencil.tip.crop.circle")
                 .font(.system(size: 15, weight: .semibold))
                 .foregroundStyle(isPDFInkMode ? theme.accent : theme.ink)
-                .frame(width: 38, height: 38)
+                .frame(
+                    minWidth: LeafspanDesignMetrics.minimumInteractiveTarget,
+                    minHeight: LeafspanDesignMetrics.minimumInteractiveTarget
+                )
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel(String(localized: "Draw on PDF"))
+        .accessibilityAddTraits(isPDFInkMode ? .isSelected : [])
         .accessibilityIdentifier("leafspan.pdf.ink")
     }
 
@@ -596,7 +603,11 @@ struct IPadPDFActionPill<SearchPopover: View, OutlinePopover: View, HighlightsPo
             Image(systemName: pdfDarkComfort ? "moon.stars.fill" : "moon.stars")
                 .font(.system(size: 14, weight: .semibold))
                 .foregroundStyle(pdfDarkComfort ? theme.accent : theme.ink)
-                .frame(width: 40, height: 40)
+                .frame(
+                    minWidth: LeafspanDesignMetrics.minimumInteractiveTarget,
+                    minHeight: LeafspanDesignMetrics.minimumInteractiveTarget
+                )
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel(String(localized: "PDF Dark Comfort"))
@@ -658,7 +669,11 @@ struct IPadPDFActionPill<SearchPopover: View, OutlinePopover: View, HighlightsPo
             Image(systemName: showsStudyNote ? "rectangle.split.2x1.fill" : "rectangle.split.2x1")
                 .font(.system(size: 14, weight: .semibold))
                 .foregroundStyle(showsStudyNote ? theme.accent : theme.ink)
-                .frame(width: 40, height: 40)
+                .frame(
+                    minWidth: LeafspanDesignMetrics.minimumInteractiveTarget,
+                    minHeight: LeafspanDesignMetrics.minimumInteractiveTarget
+                )
+                .contentShape(Rectangle())
         } primaryAction: {
             if hasStudyNote {
                 onToggleStudyNote()
