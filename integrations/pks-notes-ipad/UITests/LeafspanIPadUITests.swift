@@ -2780,4 +2780,87 @@ final class LeafspanIPadUITests: XCTestCase {
         XCTAssertFalse(companionClose.waitForExistence(timeout: 2), "Tapping companion close button must exit split view")
         try saveShot("ipad_companion_closed.png")
     }
+
+    @MainActor
+    func testShortNotesFeedHitTargetsAndSingleNoteMergeGuard() throws {
+        let shortNotesDir = vaultURL.appendingPathComponent("Short Notes", isDirectory: true)
+        try FileManager.default.createDirectory(at: shortNotesDir, withIntermediateDirectories: true)
+        let singleFilename = "2026-12-26-140000.md"
+        try """
+        ---
+        type: short-note
+        created: 2026-12-26T06:00:00Z
+        pinned: true
+        source: voice-ipad
+        tags: ["SwiftUI", "DesignSystem"]
+        ---
+
+        Single pinned voice short note verifying 44pt Pin/Promote targets and single-note merge guard.
+        """.write(to: shortNotesDir.appendingPathComponent(singleFilename), atomically: true, encoding: .utf8)
+
+        let app = launchApp()
+
+        func saveShot(_ name: String) throws {
+            guard let shotDir = ProcessInfo.processInfo.environment["LEAFSPAN_UI_SHOT_DIR"], !shotDir.isEmpty else { return }
+            let dirURL = URL(fileURLWithPath: shotDir, isDirectory: true)
+            try FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
+            try XCUIScreen.main.screenshot().pngRepresentation
+                .write(to: dirURL.appendingPathComponent(name), options: .atomic)
+        }
+
+        let shortNotesSection = app.buttons.matching(
+            NSPredicate(format: "label == %@ OR label == %@", "Short Notes", "短笔记")
+        ).firstMatch
+        XCTAssertTrue(shortNotesSection.waitForExistence(timeout: 10))
+        shortNotesSection.tap()
+
+        let card = app.buttons["leafspan.shortNotes.card.\(singleFilename)"]
+        XCTAssertTrue(card.waitForExistence(timeout: 8))
+
+        let pinBtn = app.buttons["leafspan.shortNotes.pin.\(singleFilename)"]
+        let promoteBtn = app.buttons["leafspan.shortNotes.promote.\(singleFilename)"]
+        XCTAssertTrue(pinBtn.waitForExistence(timeout: 4))
+        XCTAssertTrue(promoteBtn.waitForExistence(timeout: 4))
+        XCTAssertGreaterThanOrEqual(pinBtn.frame.width, 43.5)
+        XCTAssertGreaterThanOrEqual(pinBtn.frame.height, 43.5)
+        XCTAssertGreaterThanOrEqual(promoteBtn.frame.width, 43.5)
+        XCTAssertGreaterThanOrEqual(promoteBtn.frame.height, 43.5)
+
+        let startMergeBtn = app.buttons["leafspan.shortNotes.startMerge"]
+        XCTAssertFalse(startMergeBtn.exists, "Merge toolbar button must be hidden when fewer than 2 short notes exist")
+
+        try saveShot("ipad_short_notes_single.png")
+
+        card.press(forDuration: 0.8)
+        let pinContextMenuBtn = app.buttons.matching(
+            NSPredicate(format: "label == %@ OR label == %@", "Unpin", "取消置顶")
+        ).firstMatch
+        XCTAssertTrue(pinContextMenuBtn.waitForExistence(timeout: 4))
+        let selectToMergeMenuBtn = app.buttons.matching(
+            NSPredicate(format: "label == %@ OR label == %@", "Select to Merge", "选择合并")
+        ).firstMatch
+        XCTAssertFalse(selectToMergeMenuBtn.exists, "Context menu must not offer Select to Merge with only 1 short note")
+
+        // Dismiss context menu and capture a second short note via Quick Note to verify Merge unlocks cleanly
+        app.tap()
+        let newMenu = app.buttons["leafspan.library.newMenu"]
+        if newMenu.waitForExistence(timeout: 4) {
+            newMenu.tap()
+            let quickCaptureBtn = app.buttons["leafspan.library.quickCapture"]
+            if quickCaptureBtn.waitForExistence(timeout: 4) {
+                quickCaptureBtn.tap()
+                let textView = app.textViews.firstMatch
+                XCTAssertTrue(textView.waitForExistence(timeout: 4))
+                textView.tap()
+                textView.typeText("Second short note #Architecture")
+                let saveBtn = app.buttons.matching(
+                    NSPredicate(format: "label == %@ OR label == %@", "Save", "保存")
+                ).firstMatch
+                XCTAssertTrue(saveBtn.waitForExistence(timeout: 4))
+                saveBtn.tap()
+                XCTAssertTrue(startMergeBtn.waitForExistence(timeout: 8), "Merge button must appear once 2 short notes exist")
+                try saveShot("ipad_short_notes_multi.png")
+            }
+        }
+    }
 }

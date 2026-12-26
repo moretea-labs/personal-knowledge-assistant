@@ -161,6 +161,7 @@ struct SidebarShortNotesView: View {
 
             HStack(spacing: 6) {
                 Button {
+                    guard SidebarShortNotesFilter.canEnterMerge(itemCount: entries.count) else { return }
                     withAnimation(.easeInOut(duration: 0.15)) {
                         if !isSelectingForMerge {
                             activeFilter = SidebarShortNotesFilter.filterForEnteringMerge(
@@ -174,10 +175,15 @@ struct SidebarShortNotesView: View {
                 } label: {
                     Image(systemName: isSelectingForMerge ? "checkmark.circle.fill" : "doc.on.doc")
                         .font(.system(size: 11.5, weight: .medium))
-                        .foregroundStyle(isSelectingForMerge ? theme.brandAccent : .secondary)
+                        .foregroundStyle(
+                            isSelectingForMerge
+                                ? theme.brandAccent
+                                : (SidebarShortNotesFilter.canEnterMerge(itemCount: entries.count) ? Color.secondary : Color.secondary.opacity(0.45))
+                        )
                         .frame(width: 24, height: 22)
                 }
                 .buttonStyle(.plain)
+                .disabled(!isSelectingForMerge && !SidebarShortNotesFilter.canEnterMerge(itemCount: entries.count))
                 .help(isChinese ? "多选短笔记合并为长文档" : "Select multiple short notes to merge into a long note")
                 .accessibilityLabel(isChinese ? "多选短笔记合并为长文档" : "Select multiple short notes to merge")
                 .accessibilityAddTraits(isSelectingForMerge ? .isSelected : [])
@@ -497,15 +503,17 @@ struct SidebarShortNotesView: View {
         }
         .disabled(isItemBusy)
 
-        Button {
-            activeFilter = SidebarShortNotesFilter.filterForEnteringMerge(
-                current: activeFilter,
-                entries: entries
-            )
-            isSelectingForMerge = true
-            toggleMergeSelection(entry.url)
-        } label: {
-            Label(isChinese ? "加入合并" : "Select for Merge", systemImage: "doc.on.doc")
+        if SidebarShortNotesFilter.canEnterMerge(itemCount: entries.count) {
+            Button {
+                activeFilter = SidebarShortNotesFilter.filterForEnteringMerge(
+                    current: activeFilter,
+                    entries: entries
+                )
+                isSelectingForMerge = true
+                toggleMergeSelection(entry.url)
+            } label: {
+                Label(isChinese ? "加入合并" : "Select for Merge", systemImage: "doc.on.doc")
+            }
         }
 
         Divider()
@@ -549,7 +557,11 @@ struct SidebarShortNotesView: View {
     private func loadShortNotes() async {
         guard let root else {
             entries = []
+            mergeSelection.removeAll()
+            isSelectingForMerge = false
+            activeFilter = .all
             showsLegacyMigrationBanner = false
+            isLoading = false
             return
         }
         isLoading = true

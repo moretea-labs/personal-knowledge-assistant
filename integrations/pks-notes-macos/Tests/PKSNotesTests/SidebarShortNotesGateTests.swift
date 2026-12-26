@@ -71,6 +71,10 @@ final class SidebarShortNotesGateTests: XCTestCase {
         XCTAssertEqual(SidebarShortNotesFilter.filter(entries, by: .voice).count, 1)
         XCTAssertEqual(SidebarShortNotesFilter.filter(entries, by: .tag("WORK")).count, 2)
 
+        XCTAssertFalse(SidebarShortNotesFilter.canEnterMerge(itemCount: 0))
+        XCTAssertFalse(SidebarShortNotesFilter.canEnterMerge(itemCount: 1))
+        XCTAssertTrue(SidebarShortNotesFilter.canEnterMerge(itemCount: 2))
+
         // Entering merge mode from a filter with < 2 matches resets to .all
         XCTAssertEqual(
             SidebarShortNotesFilter.filterForEnteringMerge(current: .pinned, entries: entries),

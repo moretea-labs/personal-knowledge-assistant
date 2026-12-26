@@ -190,12 +190,16 @@ public enum LeafspanShortNotesFilter: Equatable, Hashable, Sendable {
         reconciled(current, for: entries, note: \.note)
     }
 
+    public static func canEnterMerge(itemCount: Int) -> Bool {
+        itemCount >= 2
+    }
+
     public static func filterForEnteringMerge<T>(
         current: LeafspanShortNotesFilter,
         items: [T],
         note: (T) -> LeafspanShortNote
     ) -> LeafspanShortNotesFilter {
-        guard items.count >= 2 else { return current }
+        guard canEnterMerge(itemCount: items.count) else { return current }
         return filter(items, by: current, note: note).count >= 2 ? current : .all
     }
 
@@ -262,7 +266,14 @@ public enum LeafspanShortNotesSyncPolicy: Sendable {
         ) else {
             return false
         }
-        guard validated.pathExtension.lowercased() == "md" else { return false }
+        guard validated.pathExtension.lowercased() == "md",
+              !LeafspanCloudFileInspector.hasEvictedPlaceholder(at: validated) else {
+            return false
+        }
+        if let values = try? validated.resourceValues(forKeys: [.isRegularFileKey]),
+           values.isRegularFile == false {
+            return false
+        }
         guard let handle = try? FileHandle(forReadingFrom: validated) else { return false }
         defer { try? handle.close() }
         guard let prefixData = try? handle.read(upToCount: maxPrefixBytes),

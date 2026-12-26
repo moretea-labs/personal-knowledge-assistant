@@ -38,8 +38,11 @@ enum IPadLibraryFeedControlsPolicy {
         return .openDocument
     }
 
-    static func allowsMergeSelectionContextMenu(isBatchSelecting: Bool) -> Bool {
-        !isBatchSelecting
+    static func allowsMergeSelectionContextMenu(
+        isBatchSelecting: Bool,
+        shortNotesCount: Int
+    ) -> Bool {
+        !isBatchSelecting && LeafspanShortNotesFilter.canEnterMerge(itemCount: shortNotesCount)
     }
 
     static func shouldClearMergeSelection(isBatchSelecting: Bool) -> Bool {
@@ -553,6 +556,7 @@ struct IPadShortNotesFeedView: View {
                         if showSelectionIndicator {
                             Text("#\(tag)")
                                 .font(.caption2.weight(.medium))
+                                .lineLimit(1)
                                 .foregroundStyle(appearance.theme.secondaryInk)
                                 .padding(.horizontal, 7)
                                 .padding(.vertical, 2)
@@ -564,6 +568,7 @@ struct IPadShortNotesFeedView: View {
                             } label: {
                                 Text("#\(tag)")
                                     .font(.caption2.weight(isTagActive ? .semibold : .medium))
+                                    .lineLimit(1)
                                     .foregroundStyle(isTagActive ? Color.white : appearance.theme.secondaryInk)
                                     .padding(.horizontal, 7)
                                     .padding(.vertical, 3)
@@ -577,14 +582,14 @@ struct IPadShortNotesFeedView: View {
 
             if !showSelectionIndicator, let doc {
                 let isItemBusy = mutationGate.isItemInFlight(doc.url)
-                HStack(spacing: 2) {
+                HStack(spacing: 0) {
                     Button {
                         performTogglePin(for: doc)
                     } label: {
                         Image(systemName: note.isPinned ? "pin.fill" : "pin")
-                            .font(.system(size: 12, weight: .semibold))
+                            .font(.system(size: 13, weight: .semibold))
                             .foregroundStyle(note.isPinned ? appearance.theme.accent : appearance.theme.mutedInk)
-                            .frame(minWidth: 32, minHeight: 30)
+                            .frame(minWidth: 44, minHeight: 44)
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -596,9 +601,9 @@ struct IPadShortNotesFeedView: View {
                         performPromote(for: doc)
                     } label: {
                         Image(systemName: "arrow.up.doc")
-                            .font(.system(size: 12, weight: .semibold))
+                            .font(.system(size: 13, weight: .semibold))
                             .foregroundStyle(appearance.theme.mutedInk)
-                            .frame(minWidth: 32, minHeight: 30)
+                            .frame(minWidth: 44, minHeight: 44)
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -630,7 +635,10 @@ struct IPadShortNotesFeedView: View {
         }
         .disabled(isItemBusy)
 
-        if IPadLibraryFeedControlsPolicy.allowsMergeSelectionContextMenu(isBatchSelecting: isBatchSelecting) {
+        if IPadLibraryFeedControlsPolicy.allowsMergeSelectionContextMenu(
+            isBatchSelecting: isBatchSelecting,
+            shortNotesCount: workspace.shortNotes.count
+        ) {
             Button {
                 withAnimation(.easeInOut(duration: 0.15)) {
                     activeFilter = IPadShortNotesFeedFilterPolicy.filterForEnteringMerge(

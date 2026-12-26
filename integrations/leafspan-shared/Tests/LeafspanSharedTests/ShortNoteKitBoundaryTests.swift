@@ -294,6 +294,9 @@ struct ShortNoteKitBoundaryTests {
         #expect(LeafspanShortNotesFilter.matchesTag(.tag("WORK"), tag: "work"))
         #expect(!LeafspanShortNotesFilter.matchesTag(.pinned, tag: "work"))
 
+        #expect(!LeafspanShortNotesFilter.canEnterMerge(itemCount: 0))
+        #expect(!LeafspanShortNotesFilter.canEnterMerge(itemCount: 1))
+        #expect(LeafspanShortNotesFilter.canEnterMerge(itemCount: 2))
         #expect(LeafspanShortNotesFilter.filterForEnteringMerge(current: .pinned, notes: notes) == .all)
         #expect(LeafspanShortNotesFilter.filterForEnteringMerge(current: .tag("work"), notes: notes) == .tag("work"))
         #expect(LeafspanShortNotesFilter.filterForEnteringMerge(current: .pinned, notes: [n1]) == .pinned)
@@ -302,5 +305,76 @@ struct ShortNoteKitBoundaryTests {
         #expect(LeafspanShortNotesFilter.reconciled(.voice, for: [n2]) == .all)
         #expect(LeafspanShortNotesFilter.reconciled(.tag("WORK"), for: [n2]) == .tag("WORK"))
         #expect(LeafspanShortNotesFilter.reconciled(.tag("Beta"), for: [n2]) == .all)
+    }
+
+    @Test("LeafspanShortNotesSyncPolicy validates containment, UTF-16 BOM prefix, symlinks, directories, and cloud placeholders")
+    func shortNotesSyncPolicyBoundaries() throws {
+        let fm = FileManager.default
+        let base = try makeTempDir("sync-policy")
+        let vault = base.appendingPathComponent("Vault", isDirectory: true)
+        let outside = base.appendingPathComponent("Outside", isDirectory: true)
+        let shortDir = vault.appendingPathComponent("Short Notes", isDirectory: true)
+        try fm.createDirectory(at: shortDir, withIntermediateDirectories: true)
+        try fm.createDirectory(at: outside, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: base) }
+
+        #expect(LeafspanShortNotesSyncPolicy.reloadTaskKey(root: nil, workspaceRevision: 3, reloadNonce: 1) == ":3:1")
+        #expect(LeafspanShortNotesSyncPolicy.reloadTaskKey(root: vault, workspaceRevision: 4, reloadNonce: 2) == "\(vault.standardizedFileURL.path):4:2")
+
+        let folderNote = shortDir.appendingPathComponent("quick.md")
+        try "Body".write(to: folderNote, atomically: true, encoding: .utf8)
+
+        let rootShortNote = vault.appendingPathComponent("root-short.md")
+        let utf16Body = "---\r\ntype: short-note\r\n---\r\n\r\nUTF16 short note\r\n"
+        var utf16Data = Data([0xFF, 0xFE])
+        utf16Data.append(utf16Body.data(using: .utf16LittleEndian)!)
+        try utf16Data.write(to: rootShortNote, options: .atomic)
+
+        let ordinaryLongNote = vault.appendingPathComponent("long.md")
+        try "# Ordinary Note\n\nJust prose.\n".write(to: ordinaryLongNote, atomically: true, encoding: .utf8)
+
+        let textFileWithShortNoteFrontmatter = vault.appendingPathComponent("note.txt")
+        try "---\ntype: short-note\n---\n\nText file".write(to: textFileWithShortNoteFrontmatter, atomically: true, encoding: .utf8)
+
+        let escapedTarget = outside.appendingPathComponent("secret.md")
+        try "---\ntype: short-note\n---\n\nOutside".write(to: escapedTarget, atomically: true, encoding: .utf8)
+        let symlinkInsideVault = vault.appendingPathComponent("escaped.md")
+        try fm.createSymbolicLink(at: symlinkInsideVault, withDestinationURL: escapedTarget)
+
+        let subdirNamedMd = vault.appendingPathComponent("folder.md", isDirectory: true)
+        try fm.createDirectory(at: subdirNamedMd, withIntermediateDirectories: true)
+
+        let evictedNote = vault.appendingPathComponent("evicted.md")
+        let evictedPlaceholder = vault.appendingPathComponent(".evicted.md.icloud")
+        try Data("placeholder".utf8).write(to: evictedPlaceholder, options: .atomic)
+
+        let knownURLs: Set<URL> = [vault.appendingPathComponent("./known.md").standardizedFileURL]
+        #expect(LeafspanShortNotesSyncPolicy.shouldImmediatelyRefreshForSavedURL(
+            vault.appendingPathComponent("known.md"),
+            knownShortNoteURLs: knownURLs,
+            workspaceRoot: vault
+        ))
+        #expect(LeafspanShortNotesSyncPolicy.shouldImmediatelyRefreshForSavedURL(
+            folderNote,
+            knownShortNoteURLs: [],
+            workspaceRoot: vault
+        ))
+        #expect(!LeafspanShortNotesSyncPolicy.shouldImmediatelyRefreshForSavedURL(
+            ordinaryLongNote,
+            knownShortNoteURLs: [],
+            workspaceRoot: vault
+        ))
+
+        #expect(LeafspanShortNotesSyncPolicy.hasShortNoteFrontmatterPrefix(at: rootShortNote, workspaceRoot: vault))
+        #expect(!LeafspanShortNotesSyncPolicy.hasShortNoteFrontmatterPrefix(at: ordinaryLongNote, workspaceRoot: vault))
+        #expect(!LeafspanShortNotesSyncPolicy.hasShortNoteFrontmatterPrefix(at: textFileWithShortNoteFrontmatter, workspaceRoot: vault))
+        #expect(!LeafspanShortNotesSyncPolicy.hasShortNoteFrontmatterPrefix(at: symlinkInsideVault, workspaceRoot: vault))
+        #expect(!LeafspanShortNotesSyncPolicy.hasShortNoteFrontmatterPrefix(at: subdirNamedMd, workspaceRoot: vault))
+        #expect(!LeafspanShortNotesSyncPolicy.hasShortNoteFrontmatterPrefix(at: evictedNote, workspaceRoot: vault))
+
+        #expect(LeafspanShortNotesSyncPolicy.shouldReloadForSavedMarkdown(url: folderNote, workspaceRoot: vault, knownShortNoteURLs: []))
+        #expect(LeafspanShortNotesSyncPolicy.shouldReloadForSavedMarkdown(url: rootShortNote, workspaceRoot: vault, knownShortNoteURLs: []))
+        #expect(!LeafspanShortNotesSyncPolicy.shouldReloadForSavedMarkdown(url: ordinaryLongNote, workspaceRoot: vault, knownShortNoteURLs: []))
+        #expect(!LeafspanShortNotesSyncPolicy.shouldReloadForSavedMarkdown(url: escapedTarget, workspaceRoot: vault, knownShortNoteURLs: []))
     }
 }

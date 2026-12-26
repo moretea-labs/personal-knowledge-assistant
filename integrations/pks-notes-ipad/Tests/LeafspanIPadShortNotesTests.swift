@@ -895,8 +895,10 @@ final class LeafspanIPadShortNotesTests: XCTestCase {
             IPadLibraryFeedControlsPolicy.tapBehavior(isBatchSelecting: false, isMergeSelecting: false),
             .openDocument
         )
-        XCTAssertFalse(IPadLibraryFeedControlsPolicy.allowsMergeSelectionContextMenu(isBatchSelecting: true))
-        XCTAssertTrue(IPadLibraryFeedControlsPolicy.allowsMergeSelectionContextMenu(isBatchSelecting: false))
+        XCTAssertFalse(IPadLibraryFeedControlsPolicy.allowsMergeSelectionContextMenu(isBatchSelecting: true, shortNotesCount: 2))
+        XCTAssertFalse(IPadLibraryFeedControlsPolicy.allowsMergeSelectionContextMenu(isBatchSelecting: false, shortNotesCount: 0))
+        XCTAssertFalse(IPadLibraryFeedControlsPolicy.allowsMergeSelectionContextMenu(isBatchSelecting: false, shortNotesCount: 1))
+        XCTAssertTrue(IPadLibraryFeedControlsPolicy.allowsMergeSelectionContextMenu(isBatchSelecting: false, shortNotesCount: 2))
         XCTAssertTrue(IPadLibraryFeedControlsPolicy.shouldClearMergeSelection(isBatchSelecting: true))
         XCTAssertFalse(IPadLibraryFeedControlsPolicy.shouldClearMergeSelection(isBatchSelecting: false))
         XCTAssertTrue(IPadLibraryFeedControlsPolicy.shouldPreserveNativeOrder(section: .recent, selectedTag: nil))

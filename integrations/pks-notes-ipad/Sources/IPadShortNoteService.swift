@@ -408,14 +408,10 @@ enum IPadShortNoteService {
     }
 
     static func hasShortNoteFrontmatterPrefix(at url: URL, workspaceRoot: URL) -> Bool {
-        guard case .success(let validated) = LeafspanPathSecurity.validateContainedURL(
-            url,
-            in: workspaceRoot,
-            allowSymlinks: false
-        ) else {
-            return false
-        }
-        return readTextIfShortNoteCandidate(url: validated, isInShortNotesFolder: false) != nil
+        LeafspanShortNotesSyncPolicy.hasShortNoteFrontmatterPrefix(
+            at: url,
+            workspaceRoot: workspaceRoot
+        )
     }
 
     static func relativePath(for url: URL, workspaceRoot: URL) -> String {
