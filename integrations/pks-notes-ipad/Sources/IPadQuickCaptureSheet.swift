@@ -52,9 +52,65 @@ enum IPadQuickCaptureTagDraftHelper {
         }
     }
 
-    static func mergedTags(selected: Set<String>, pendingDraft: String, suggestedTags: [String]) -> [String] {
+    private static let fencedCodeRegex = try? NSRegularExpression(
+        pattern: #"(?s)(```[^\n]*\n.*?```|~~~[^\n]*\n.*?~~~)"#,
+        options: []
+    )
+    private static let inlineCodeRegex = try? NSRegularExpression(
+        pattern: #"`[^`\n]+`"#,
+        options: []
+    )
+    private static let urlRegex = try? NSRegularExpression(
+        pattern: #"\b(?:https?|file|mailto):[^\s)\]）>]+"#,
+        options: [.caseInsensitive]
+    )
+    private static let inlineTagRegex = try? NSRegularExpression(
+        pattern: #"(?:^|[\s,，;；。.!！?？(（\[【])#([\p{L}][\p{L}\p{N}_/-]{0,39})"#,
+        options: [.anchorsMatchLines]
+    )
+
+    /// Extracts inline `#tag` tokens from Quick Capture body text while ignoring
+    /// fenced/inline code, URL fragments, Markdown headings, and pure numeric tokens.
+    static func extractInlineTags(from body: String) -> [String] {
+        guard !body.isEmpty, body.contains("#") else { return [] }
+        var scrubbed = body
+        for regex in [fencedCodeRegex, inlineCodeRegex, urlRegex] {
+            guard let regex else { continue }
+            let range = NSRange(scrubbed.startIndex..., in: scrubbed)
+            scrubbed = regex.stringByReplacingMatches(in: scrubbed, options: [], range: range, withTemplate: " ")
+        }
+        guard let regex = inlineTagRegex else { return [] }
+        let nsRange = NSRange(scrubbed.startIndex..., in: scrubbed)
+        var seenLower: Set<String> = []
+        var result: [String] = []
+        regex.enumerateMatches(in: scrubbed, options: [], range: nsRange) { match, _, _ in
+            guard let match, match.numberOfRanges > 1,
+                  let tagRange = Range(match.range(at: 1), in: scrubbed) else { return }
+            let cleaned = String(scrubbed[tagRange]).trimmingCharacters(in: CharacterSet(charactersIn: "-_/"))
+            guard !cleaned.isEmpty else { return }
+            let lower = cleaned.lowercased()
+            if seenLower.insert(lower).inserted {
+                result.append(cleaned)
+            }
+        }
+        return result
+    }
+
+    static func mergedTags(
+        selected: Set<String>,
+        pendingDraft: String,
+        bodyText: String = "",
+        suggestedTags: [String]
+    ) -> [String] {
         var combined = selected
         insertDraft(pendingDraft, into: &combined, suggestedTags: suggestedTags)
+        for inlineTag in extractInlineTags(from: bodyText) {
+            let canonical = canonicalTag(inlineTag, suggestedTags: suggestedTags)
+            if let existing = combined.first(where: { $0.caseInsensitiveCompare(canonical) == .orderedSame }) {
+                combined.remove(existing)
+            }
+            combined.insert(canonical)
+        }
         var seenLower: Set<String> = []
         var result: [String] = []
         for tag in combined.sorted(by: { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }) {
@@ -396,6 +452,7 @@ struct IPadQuickCaptureSheet: View {
         let finalTags = IPadQuickCaptureTagDraftHelper.mergedTags(
             selected: selectedTags,
             pendingDraft: customTagDraft,
+            bodyText: bodyText,
             suggestedTags: suggestedTags
         )
         onCapture(

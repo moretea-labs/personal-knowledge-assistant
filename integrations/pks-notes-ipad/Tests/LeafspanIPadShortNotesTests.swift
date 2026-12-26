@@ -1220,4 +1220,27 @@ final class LeafspanIPadShortNotesTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: noteURL.path))
         XCTAssertTrue(FileManager.default.fileExists(atPath: promotedURL.path))
     }
+    func testQuickCaptureInlineTagExtractionAndMergeIgnoresCodeHeadingsAndURLs() {
+        let body = """
+        # Heading Should Be Ignored
+        ## Subheading
+        今天想到了 #产品想法 和 #SwiftUI，还有 #iOS-27 与 #work/notes/
+        Pure number #123 and URL https://example.com/page#anchor should be skipped.
+        Inline code `#notATag` and fenced block:
+        ```swift
+        // #codeCommentTag
+        ```
+        Duplicate #swiftui should dedupe case-insensitively.
+        """
+        let extracted = IPadQuickCaptureTagDraftHelper.extractInlineTags(from: body)
+        XCTAssertEqual(extracted, ["产品想法", "SwiftUI", "iOS-27", "work/notes"])
+
+        let merged = IPadQuickCaptureTagDraftHelper.mergedTags(
+            selected: ["Reading"],
+            pendingDraft: "#focus",
+            bodyText: "Note with #swiftui and #产品想法",
+            suggestedTags: ["SwiftUI", "Reading"]
+        )
+        XCTAssertEqual(merged, ["focus", "Reading", "SwiftUI", "产品想法"])
+    }
 }
