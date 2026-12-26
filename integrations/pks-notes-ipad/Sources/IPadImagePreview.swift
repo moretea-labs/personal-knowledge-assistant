@@ -3,6 +3,38 @@ import PencilKit
 import SwiftUI
 import UIKit
 
+enum IPadImageAnnotationToolbarPolicy {
+    static let minimumInteractiveTarget: CGFloat = LeafspanDesignMetrics.minimumInteractiveTarget
+
+    static func canSave(strokeCount: Int, isSaving: Bool) -> Bool {
+        !isSaving && strokeCount > 0
+    }
+
+    static func showsColorSwatches(toolKind: Int) -> Bool {
+        toolKind != 2
+    }
+
+    static func showsStrokeWidthTiers(toolKind: Int) -> Bool {
+        toolKind == 0
+    }
+
+    static func isToolSelected(_ index: Int, activeToolKind: Int) -> Bool {
+        index == activeToolKind
+    }
+
+    static func isSwatchSelected(_ index: Int, activeColorIndex: Int) -> Bool {
+        index == activeColorIndex
+    }
+
+    static func isWidthTierSelected(_ tier: Int, activeWidthTier: Int) -> Bool {
+        tier == activeWidthTier
+    }
+
+    static func zoomPercentageText(effectiveScale: CGFloat) -> String {
+        "\(Int(round(effectiveScale * 100)))%"
+    }
+}
+
 struct LocalImagePreview: View {
     let url: URL
     var isActive: Bool = true
@@ -180,6 +212,7 @@ struct LocalImagePreview: View {
                                         .contentShape(Rectangle())
                                 }
                                 .buttonStyle(.plain)
+                                .accessibilityAddTraits(.isButton)
                                 .accessibilityIdentifier("leafspan.imagePreview.annotate")
 
                                 if effectiveScale > 1.05 {
@@ -191,17 +224,23 @@ struct LocalImagePreview: View {
                                         }
                                     } label: {
                                         HStack(spacing: 5) {
-                                            Text("\(Int(round(effectiveScale * 100)))%")
+                                            Text(IPadImageAnnotationToolbarPolicy.zoomPercentageText(effectiveScale: effectiveScale))
                                                 .font(.caption.weight(.semibold).monospacedDigit())
                                             Image(systemName: "arrow.counterclockwise")
                                                 .font(.caption2.weight(.semibold))
                                         }
                                         .foregroundStyle(appearance.theme.accent)
                                         .padding(.horizontal, 8)
-                                        .frame(minHeight: LeafspanDesignMetrics.minimumInteractiveTarget)
+                                        .frame(
+                                            minWidth: IPadImageAnnotationToolbarPolicy.minimumInteractiveTarget,
+                                            minHeight: IPadImageAnnotationToolbarPolicy.minimumInteractiveTarget
+                                        )
                                         .contentShape(Rectangle())
                                     }
                                     .buttonStyle(.plain)
+                                    .accessibilityLabel(String(localized: "Reset Zoom"))
+                                    .accessibilityValue(IPadImageAnnotationToolbarPolicy.zoomPercentageText(effectiveScale: effectiveScale))
+                                    .accessibilityAddTraits(.isButton)
                                     .conditionalKeyboardShortcut(isActive, "0", modifiers: .command)
                                     .accessibilityIdentifier("leafspan.imagePreview.resetZoom")
                                 }
@@ -218,13 +257,14 @@ struct LocalImagePreview: View {
                                         .font(.system(size: 13.5, weight: .semibold))
                                         .foregroundStyle(appearance.theme.ink)
                                         .frame(
-                                            minWidth: LeafspanDesignMetrics.minimumInteractiveTarget,
-                                            minHeight: LeafspanDesignMetrics.minimumInteractiveTarget
+                                            minWidth: IPadImageAnnotationToolbarPolicy.minimumInteractiveTarget,
+                                            minHeight: IPadImageAnnotationToolbarPolicy.minimumInteractiveTarget
                                         )
                                         .contentShape(Rectangle())
                                 }
                                 .buttonStyle(.plain)
                                 .accessibilityLabel(String(localized: "Copy Image"))
+                                .accessibilityAddTraits(.isButton)
                                 .accessibilityIdentifier("leafspan.imagePreview.copy")
                             }
                             .padding(.horizontal, 8)
@@ -291,6 +331,10 @@ struct LocalImagePreview: View {
             (2, .blue, String(localized: "Blue")),
             (3, Color(red: 0.12, green: 0.15, blue: 0.20), String(localized: "Ink Black")),
         ]
+        let canSave = IPadImageAnnotationToolbarPolicy.canSave(
+            strokeCount: drawing.strokes.count,
+            isSaving: isSavingAnnotation
+        )
         return IPadFloatingGlassPill(cornerRadius: 20) {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 4) {
@@ -300,10 +344,14 @@ struct LocalImagePreview: View {
                         toolButton(index: 2, icon: "eraser", label: String(localized: "Eraser"))
                     }
 
-                    if inkToolKind != 2 {
+                    if IPadImageAnnotationToolbarPolicy.showsColorSwatches(toolKind: inkToolKind) {
                         Rectangle().fill(appearance.theme.hairline).frame(width: 1, height: 18)
                         HStack(spacing: 0) {
                             ForEach(swatches, id: \.idx) { swatch in
+                                let isSelected = IPadImageAnnotationToolbarPolicy.isSwatchSelected(
+                                    swatch.idx,
+                                    activeColorIndex: inkColorIndex
+                                )
                                 Button {
                                     inkColorIndex = swatch.idx
                                 } label: {
@@ -312,40 +360,46 @@ struct LocalImagePreview: View {
                                         .frame(width: 20, height: 20)
                                         .overlay(
                                             Circle()
-                                                .strokeBorder(appearance.theme.accent, lineWidth: inkColorIndex == swatch.idx ? 2.2 : 0)
+                                                .strokeBorder(appearance.theme.accent, lineWidth: isSelected ? 2.2 : 0)
                                                 .padding(-2.5)
                                         )
                                         .frame(
-                                            minWidth: LeafspanDesignMetrics.minimumInteractiveTarget,
-                                            minHeight: LeafspanDesignMetrics.minimumInteractiveTarget
+                                            minWidth: IPadImageAnnotationToolbarPolicy.minimumInteractiveTarget,
+                                            minHeight: IPadImageAnnotationToolbarPolicy.minimumInteractiveTarget
                                         )
                                         .contentShape(Rectangle())
                                 }
                                 .buttonStyle(.plain)
                                 .accessibilityLabel(swatch.label)
+                                .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : [.isButton])
                                 .accessibilityIdentifier("leafspan.imagePreview.ink.color.\(swatch.idx)")
                             }
                         }
                     }
 
-                    if inkToolKind == 0 {
+                    if IPadImageAnnotationToolbarPolicy.showsStrokeWidthTiers(toolKind: inkToolKind) {
                         Rectangle().fill(appearance.theme.hairline).frame(width: 1, height: 18)
                         HStack(spacing: 0) {
                             ForEach(0..<2, id: \.self) { tier in
+                                let isSelected = IPadImageAnnotationToolbarPolicy.isWidthTierSelected(
+                                    tier,
+                                    activeWidthTier: inkWidthTier
+                                )
                                 Button {
                                     inkWidthTier = tier
                                 } label: {
                                     Circle()
-                                        .fill(inkWidthTier == tier ? appearance.theme.accent : appearance.theme.secondaryInk)
+                                        .fill(isSelected ? appearance.theme.accent : appearance.theme.secondaryInk)
                                         .frame(width: tier == 0 ? 6 : 10, height: tier == 0 ? 6 : 10)
                                         .frame(
-                                            minWidth: LeafspanDesignMetrics.minimumInteractiveTarget,
-                                            minHeight: LeafspanDesignMetrics.minimumInteractiveTarget
+                                            minWidth: IPadImageAnnotationToolbarPolicy.minimumInteractiveTarget,
+                                            minHeight: IPadImageAnnotationToolbarPolicy.minimumInteractiveTarget
                                         )
                                         .contentShape(Rectangle())
                                 }
                                 .buttonStyle(.plain)
                                 .accessibilityLabel(tier == 0 ? String(localized: "Fine Stroke") : String(localized: "Bold Stroke"))
+                                .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : [.isButton])
                                 .accessibilityIdentifier("leafspan.imagePreview.ink.width.\(tier)")
                             }
                         }
@@ -362,13 +416,14 @@ struct LocalImagePreview: View {
                             .font(.system(size: 13.5, weight: .semibold))
                             .foregroundStyle(drawing.strokes.isEmpty && drawingHistory.isEmpty ? appearance.theme.mutedInk : appearance.theme.ink)
                             .frame(
-                                minWidth: LeafspanDesignMetrics.minimumInteractiveTarget,
-                                minHeight: LeafspanDesignMetrics.minimumInteractiveTarget
+                                minWidth: IPadImageAnnotationToolbarPolicy.minimumInteractiveTarget,
+                                minHeight: IPadImageAnnotationToolbarPolicy.minimumInteractiveTarget
                             )
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .disabled(drawing.strokes.isEmpty && drawingHistory.isEmpty)
+                    .accessibilityAddTraits(.isButton)
                     .conditionalKeyboardShortcut(isActive, "z", modifiers: .command)
                     .accessibilityLabel(String(localized: "Undo"))
                     .accessibilityIdentifier("leafspan.imagePreview.ink.undo")
@@ -388,14 +443,15 @@ struct LocalImagePreview: View {
                             .foregroundStyle(appearance.theme.secondaryInk)
                             .padding(.horizontal, 8)
                             .frame(
-                                minWidth: LeafspanDesignMetrics.minimumInteractiveTarget,
-                                minHeight: LeafspanDesignMetrics.minimumInteractiveTarget
+                                minWidth: IPadImageAnnotationToolbarPolicy.minimumInteractiveTarget,
+                                minHeight: IPadImageAnnotationToolbarPolicy.minimumInteractiveTarget
                             )
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .disabled(isSavingAnnotation)
-                    .keyboardShortcut(.cancelAction)
+                    .accessibilityAddTraits(.isButton)
+                    .conditionalKeyboardShortcut(isActive, .escape, modifiers: [])
                     .accessibilityIdentifier("leafspan.imagePreview.ink.cancel")
 
                     Button {
@@ -403,18 +459,26 @@ struct LocalImagePreview: View {
                     } label: {
                         Text(String(localized: "Save"))
                             .font(.caption.weight(.semibold))
-                            .foregroundStyle(Color.white)
+                            .foregroundStyle(canSave ? Color.white : appearance.theme.mutedInk)
                             .padding(.horizontal, 12)
                             .padding(.vertical, 6)
-                            .background(Capsule(style: .continuous).fill(appearance.theme.accent))
+                            .background(
+                                Capsule(style: .continuous)
+                                    .fill(canSave ? appearance.theme.accent : appearance.theme.surface)
+                            )
+                            .overlay(
+                                Capsule(style: .continuous)
+                                    .strokeBorder(canSave ? Color.clear : appearance.theme.hairline, lineWidth: 0.75)
+                            )
                             .frame(
-                                minWidth: LeafspanDesignMetrics.minimumInteractiveTarget,
-                                minHeight: LeafspanDesignMetrics.minimumInteractiveTarget
+                                minWidth: IPadImageAnnotationToolbarPolicy.minimumInteractiveTarget,
+                                minHeight: IPadImageAnnotationToolbarPolicy.minimumInteractiveTarget
                             )
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .disabled(drawing.strokes.isEmpty || isSavingAnnotation)
+                    .disabled(!canSave)
+                    .accessibilityAddTraits(.isButton)
                     .accessibilityIdentifier("leafspan.imagePreview.ink.save")
                 }
                 .padding(.horizontal, 8)
@@ -426,22 +490,24 @@ struct LocalImagePreview: View {
     }
 
     private func toolButton(index: Int, icon: String, label: String) -> some View {
-        Button {
+        let isSelected = IPadImageAnnotationToolbarPolicy.isToolSelected(index, activeToolKind: inkToolKind)
+        return Button {
             inkToolKind = index
         } label: {
             Image(systemName: icon)
                 .font(.system(size: 13.5, weight: .semibold))
-                .foregroundStyle(inkToolKind == index ? appearance.theme.accent : appearance.theme.secondaryInk)
+                .foregroundStyle(isSelected ? appearance.theme.accent : appearance.theme.secondaryInk)
                 .frame(width: 30, height: 30)
-                .background(Circle().fill(inkToolKind == index ? appearance.theme.selectionFill : Color.clear))
+                .background(Circle().fill(isSelected ? appearance.theme.selectionFill : Color.clear))
                 .frame(
-                    minWidth: LeafspanDesignMetrics.minimumInteractiveTarget,
-                    minHeight: LeafspanDesignMetrics.minimumInteractiveTarget
+                    minWidth: IPadImageAnnotationToolbarPolicy.minimumInteractiveTarget,
+                    minHeight: IPadImageAnnotationToolbarPolicy.minimumInteractiveTarget
                 )
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel(label)
+        .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : [.isButton])
         .accessibilityIdentifier("leafspan.imagePreview.ink.tool.\(index)")
     }
 

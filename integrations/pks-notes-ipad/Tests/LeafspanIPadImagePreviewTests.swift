@@ -145,4 +145,30 @@ final class LeafspanIPadImagePreviewTests: XCTestCase {
         session.markAppeared()
         XCTAssertTrue(session.isCurrent(gen2))
     }
+
+    func testImageAnnotationToolbarPolicyEnforcesTargetsSaveGateSelectionAndZoomFormatting() {
+        XCTAssertGreaterThanOrEqual(IPadImageAnnotationToolbarPolicy.minimumInteractiveTarget, 44)
+
+        XCTAssertFalse(IPadImageAnnotationToolbarPolicy.canSave(strokeCount: 0, isSaving: false))
+        XCTAssertFalse(IPadImageAnnotationToolbarPolicy.canSave(strokeCount: 2, isSaving: true))
+        XCTAssertTrue(IPadImageAnnotationToolbarPolicy.canSave(strokeCount: 1, isSaving: false))
+
+        XCTAssertTrue(IPadImageAnnotationToolbarPolicy.showsColorSwatches(toolKind: 0))
+        XCTAssertTrue(IPadImageAnnotationToolbarPolicy.showsColorSwatches(toolKind: 1))
+        XCTAssertFalse(IPadImageAnnotationToolbarPolicy.showsColorSwatches(toolKind: 2))
+
+        XCTAssertTrue(IPadImageAnnotationToolbarPolicy.showsStrokeWidthTiers(toolKind: 0))
+        XCTAssertFalse(IPadImageAnnotationToolbarPolicy.showsStrokeWidthTiers(toolKind: 1))
+        XCTAssertFalse(IPadImageAnnotationToolbarPolicy.showsStrokeWidthTiers(toolKind: 2))
+
+        XCTAssertTrue(IPadImageAnnotationToolbarPolicy.isToolSelected(0, activeToolKind: 0))
+        XCTAssertFalse(IPadImageAnnotationToolbarPolicy.isToolSelected(1, activeToolKind: 0))
+        XCTAssertTrue(IPadImageAnnotationToolbarPolicy.isSwatchSelected(2, activeColorIndex: 2))
+        XCTAssertFalse(IPadImageAnnotationToolbarPolicy.isSwatchSelected(0, activeColorIndex: 2))
+        XCTAssertTrue(IPadImageAnnotationToolbarPolicy.isWidthTierSelected(1, activeWidthTier: 1))
+        XCTAssertFalse(IPadImageAnnotationToolbarPolicy.isWidthTierSelected(0, activeWidthTier: 1))
+
+        XCTAssertEqual(IPadImageAnnotationToolbarPolicy.zoomPercentageText(effectiveScale: 1.5), "150%")
+        XCTAssertEqual(IPadImageAnnotationToolbarPolicy.zoomPercentageText(effectiveScale: 2.2), "220%")
+    }
 }

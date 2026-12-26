@@ -869,7 +869,12 @@ final class LeafspanIPadUITests: XCTestCase {
         imgItem.tap()
 
         let annotateBtn = app.buttons["leafspan.imagePreview.annotate"]
+        let copyBtn = app.buttons["leafspan.imagePreview.copy"]
         XCTAssertTrue(annotateBtn.waitForExistence(timeout: 8), "Annotate pill button should appear on image preview")
+        XCTAssertTrue(copyBtn.exists)
+        XCTAssertGreaterThanOrEqual(annotateBtn.frame.height, 44)
+        XCTAssertGreaterThanOrEqual(copyBtn.frame.width, 44)
+        XCTAssertGreaterThanOrEqual(copyBtn.frame.height, 44)
 
         if let shotDir = ProcessInfo.processInfo.environment["LEAFSPAN_UI_SHOT_DIR"], !shotDir.isEmpty {
             let dirURL = URL(fileURLWithPath: shotDir, isDirectory: true)
@@ -880,14 +885,49 @@ final class LeafspanIPadUITests: XCTestCase {
 
         annotateBtn.tap()
 
+        let penTool = app.buttons["leafspan.imagePreview.ink.tool.0"]
+        let markerTool = app.buttons["leafspan.imagePreview.ink.tool.1"]
+        let eraserTool = app.buttons["leafspan.imagePreview.ink.tool.2"]
+        let redSwatch = app.buttons["leafspan.imagePreview.ink.color.0"]
+        let blueSwatch = app.buttons["leafspan.imagePreview.ink.color.2"]
+        let fineWidth = app.buttons["leafspan.imagePreview.ink.width.0"]
         let undoBtn = app.buttons["leafspan.imagePreview.ink.undo"]
         let saveBtn = app.buttons["leafspan.imagePreview.ink.save"]
         let cancelBtn = app.buttons["leafspan.imagePreview.ink.cancel"]
         XCTAssertTrue(undoBtn.waitForExistence(timeout: 5))
+        XCTAssertTrue(penTool.exists)
+        XCTAssertTrue(markerTool.exists)
+        XCTAssertTrue(eraserTool.exists)
+        XCTAssertTrue(redSwatch.exists)
+        XCTAssertTrue(blueSwatch.exists)
+        XCTAssertTrue(fineWidth.exists)
         XCTAssertTrue(saveBtn.exists)
         XCTAssertTrue(cancelBtn.exists)
         XCTAssertFalse(undoBtn.isEnabled, "Undo should be disabled before drawing")
         XCTAssertFalse(saveBtn.isEnabled, "Save should be disabled before drawing")
+
+        for control in [penTool, markerTool, eraserTool, redSwatch, blueSwatch, fineWidth, undoBtn, cancelBtn, saveBtn] {
+            XCTAssertGreaterThanOrEqual(control.frame.width, 44, "Control \(control.identifier) width must be >= 44pt")
+            XCTAssertGreaterThanOrEqual(control.frame.height, 44, "Control \(control.identifier) height must be >= 44pt")
+        }
+
+        XCTAssertTrue(penTool.isSelected, "Pen should be selected initially")
+        XCTAssertFalse(markerTool.isSelected)
+        XCTAssertTrue(redSwatch.isSelected, "Red swatch should be selected initially")
+        XCTAssertTrue(fineWidth.isSelected, "Fine stroke should be selected initially")
+
+        blueSwatch.tap()
+        XCTAssertTrue(blueSwatch.isSelected)
+        XCTAssertFalse(redSwatch.isSelected)
+
+        eraserTool.tap()
+        XCTAssertTrue(eraserTool.isSelected)
+        XCTAssertFalse(blueSwatch.exists, "Swatches should hide while Eraser is active")
+        XCTAssertFalse(fineWidth.exists, "Stroke width tiers should hide while Eraser is active")
+
+        penTool.tap()
+        XCTAssertTrue(penTool.isSelected)
+        XCTAssertTrue(fineWidth.waitForExistence(timeout: 3))
 
         // Draw two strokes across the center of the image
         let s1Start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.35, dy: 0.42))
