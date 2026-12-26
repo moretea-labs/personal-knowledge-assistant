@@ -4219,6 +4219,7 @@ struct NotesWindow: View {
             .help(row.item.hasChildren ? language.text("Double-click to expand or collapse") : "")
             .accessibilityHint(row.item.hasChildren ? language.text("Activate to expand or collapse") : "")
             .accessibilityAddTraits(row.item.hasChildren ? .isButton : [])
+            .accessibilityRemoveTraits(row.item.hasChildren ? [] : .isButton)
             .accessibilityValue(
                 row.item.hasChildren
                     ? language.text(expandedFolderPaths.contains(row.item.url.path) ? "Expanded" : "Collapsed")
