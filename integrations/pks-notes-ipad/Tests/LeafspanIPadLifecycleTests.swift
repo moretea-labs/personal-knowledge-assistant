@@ -3204,4 +3204,42 @@ final class LeafspanIPadLifecycleTests: XCTestCase {
         XCTAssertEqual(IPadHandwrittenDockLayoutPolicy.toolAccessibilityIdentifier(for: .eraser), "leafspan.handwritten.tool.eraser")
         XCTAssertEqual(IPadHandwrittenDockLayoutPolicy.toolAccessibilityIdentifier(for: .lasso), "leafspan.handwritten.tool.lasso")
     }
+
+    func testLocalGraphIndexBuilderOverlaysUnsavedDraftAndEnforces44ptAccessibility() throws {
+        XCTAssertGreaterThanOrEqual(IPadLocalGraphCanvasLayout.minimumInteractiveTarget, 44)
+
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("leafspan-local-graph-\(UUID().uuidString)", isDirectory: true)
+        defer { try? fm.removeItem(at: root) }
+        try fm.createDirectory(at: root, withIntermediateDirectories: true)
+
+        let centerURL = root.appendingPathComponent("Alpha.md")
+        let targetURL = root.appendingPathComponent("Beta.md")
+        try "# Alpha\nNo links yet.\n".write(to: centerURL, atomically: true, encoding: .utf8)
+        try "# Beta\nTarget body.\n".write(to: targetURL, atomically: true, encoding: .utf8)
+
+        let liveDraft = "# Alpha\nSee [[Beta]] and [[Missing Note]].\n"
+        let index = IPadLocalGraphIndexBuilder.buildIndex(
+            workspaceRoot: root,
+            centerURL: centerURL,
+            centerMarkdown: liveDraft
+        )
+        let graph = LeafspanDocumentLinkGraphBuilder.build(
+            from: index,
+            centeredAt: "Alpha.md",
+            expandedPaths: [],
+            maxNodes: 28
+        )
+        XCTAssertEqual(graph.nodes.map(\.relativePath).sorted(), ["Alpha.md", "Beta.md"])
+        XCTAssertEqual(graph.edges.count, 1)
+        XCTAssertEqual(graph.edges.first?.toRelativePath, "Beta.md")
+        XCTAssertEqual(graph.brokenLinks.map(\.link.rawTarget), ["Missing Note"])
+
+        let centerNode = try XCTUnwrap(graph.nodes.first(where: { $0.isCenter }))
+        let neighborNode = try XCTUnwrap(graph.nodes.first(where: { !$0.isCenter }))
+        XCTAssertEqual(IPadLocalGraphPopover.accessibilityLabel(for: centerNode), centerNode.title)
+        let neighborLabel = IPadLocalGraphPopover.accessibilityLabel(for: neighborNode)
+        XCTAssertTrue(neighborLabel.hasPrefix("\(neighborNode.title), "))
+        XCTAssertGreaterThan(neighborLabel.count, neighborNode.title.count + 2)
+    }
 }

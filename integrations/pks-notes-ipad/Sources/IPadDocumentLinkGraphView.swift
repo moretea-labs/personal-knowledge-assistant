@@ -2,8 +2,52 @@ import LeafspanShared
 import SwiftUI
 
 enum IPadLocalGraphCanvasLayout {
+    static var minimumInteractiveTarget: CGFloat {
+        LeafspanDesignMetrics.minimumInteractiveTarget
+    }
+
     static func point(for normalized: CGPoint, in size: CGSize) -> CGPoint {
         LeafspanDocumentLinkGraphLayout.canvasPoint(for: normalized, in: size)
+    }
+}
+
+enum IPadLocalGraphIndexBuilder {
+    /// Rebuilds the workspace index and overlays the active center note's in-memory
+    /// draft so Local Graph reflects unsaved edits immediately without waiting for disk autosave.
+    static func buildIndex(
+        workspaceRoot: URL,
+        centerURL: URL,
+        centerMarkdown: String
+    ) -> LeafspanWorkspaceIndex {
+        let rootURL = workspaceRoot.standardizedFileURL
+        var rebuilt = LeafspanWorkspaceIndex.rebuild(workspaceRoot: rootURL)
+        let ext = centerURL.pathExtension.lowercased()
+        guard (ext == "md" || ext == "markdown"),
+              let centerRelativePath = IPadLocalGraphPopover.relativePath(of: centerURL, in: rootURL) else {
+            return rebuilt
+        }
+        let existing = rebuilt.document(at: centerRelativePath)
+        let fallbackTitle = URL(fileURLWithPath: centerRelativePath)
+            .deletingPathExtension()
+            .lastPathComponent
+        let parsed = LeafspanWorkspaceIndexParser.parseMarkdown(
+            centerMarkdown,
+            fallbackTitle: fallbackTitle
+        )
+        let liveDoc = LeafspanIndexedDocument(
+            relativePath: centerRelativePath,
+            title: parsed.title,
+            kind: .markdown,
+            fingerprint: LeafspanDocumentFingerprint(
+                fileSize: Int64(centerMarkdown.utf8.count),
+                modifiedAt: existing?.fingerprint.modifiedAt ?? 0
+            ),
+            headings: parsed.headings,
+            outgoingLinks: parsed.outgoingLinks,
+            searchableText: parsed.searchableText
+        )
+        rebuilt.upsert(liveDoc)
+        return rebuilt
     }
 }
 
@@ -196,14 +240,20 @@ struct IPadLocalGraphPopover: View {
         } message: {
             Text(brokenLinkCreationError ?? "")
         }
-        .task(id: "\(workspaceRoot?.standardizedFileURL.path ?? "")|\(centerURL.standardizedFileURL.path)|\(markdown.hashValue)") {
+        .task(id: "\(workspaceRoot?.standardizedFileURL.path ?? "")|\(centerURL.standardizedFileURL.path)|\(markdown.utf8.count):\(markdown.hashValue)") {
             guard let workspaceRoot else {
                 workspaceIndex = nil
                 return
             }
             let rootURL = workspaceRoot.standardizedFileURL
+            let targetURL = centerURL
+            let liveMarkdown = markdown
             let rebuilt = await Task.detached(priority: .utility) {
-                LeafspanWorkspaceIndex.rebuild(workspaceRoot: rootURL)
+                IPadLocalGraphIndexBuilder.buildIndex(
+                    workspaceRoot: rootURL,
+                    centerURL: targetURL,
+                    centerMarkdown: liveMarkdown
+                )
             }.value
             guard !Task.isCancelled else { return }
             workspaceIndex = rebuilt
@@ -226,14 +276,20 @@ struct IPadLocalGraphPopover: View {
                     Image(systemName: "xmark.circle.fill")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
+                        .frame(
+                            minWidth: IPadLocalGraphCanvasLayout.minimumInteractiveTarget,
+                            minHeight: IPadLocalGraphCanvasLayout.minimumInteractiveTarget
+                        )
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(String(localized: "Clear Search"))
                 .accessibilityIdentifier("leafspan.localGraph.searchClear")
             }
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 8)
+        .padding(.leading, 12)
+        .padding(.trailing, locateQuery.isEmpty ? 12 : 4)
+        .frame(minHeight: IPadLocalGraphCanvasLayout.minimumInteractiveTarget)
         .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
         .padding(.horizontal, 14)
         .padding(.vertical, 8)
@@ -273,10 +329,16 @@ struct IPadLocalGraphPopover: View {
                                 .foregroundStyle(accentColor)
                         }
                         .padding(.horizontal, 14)
-                        .padding(.vertical, 8)
+                        .padding(.vertical, 6)
+                        .frame(
+                            maxWidth: .infinity,
+                            minHeight: IPadLocalGraphCanvasLayout.minimumInteractiveTarget,
+                            alignment: .leading
+                        )
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    .accessibilityIdentifier("leafspan.localGraph.locateResult.\(hit.relativePath)")
                 }
             }
         }
@@ -306,6 +368,11 @@ struct IPadLocalGraphPopover: View {
                             }
                             Spacer()
                         }
+                        .frame(
+                            maxWidth: .infinity,
+                            minHeight: IPadLocalGraphCanvasLayout.minimumInteractiveTarget,
+                            alignment: .leading
+                        )
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -390,9 +457,16 @@ struct IPadLocalGraphPopover: View {
                                 .foregroundStyle(accentColor)
                         }
                         .padding(.horizontal, 14)
-                        .padding(.vertical, 3)
+                        .frame(
+                            maxWidth: .infinity,
+                            minHeight: IPadLocalGraphCanvasLayout.minimumInteractiveTarget,
+                            alignment: .leading
+                        )
+                        .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    .accessibilityLabel("\(String(localized: "Create")): \(item.link.rawTarget)")
+                    .accessibilityIdentifier("leafspan.localGraph.createBroken.\(item.link.rawTarget)")
                 } else {
                     Text(item.link.rawTarget)
                         .font(.caption.monospaced())
@@ -445,8 +519,15 @@ struct IPadLocalGraphPopover: View {
                                         .lineLimit(1)
                                         .frame(maxWidth: node.isCenter ? 96 : 76)
                                 }
+                                .frame(
+                                    minWidth: IPadLocalGraphCanvasLayout.minimumInteractiveTarget,
+                                    minHeight: IPadLocalGraphCanvasLayout.minimumInteractiveTarget
+                                )
+                                .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
+                            .accessibilityLabel(nodeAccessibilityLabel(for: node))
+                            .accessibilityAddTraits(node.isCenter ? .isSelected : [])
                             .position(pt)
                         }
                     }
@@ -490,7 +571,22 @@ struct IPadLocalGraphPopover: View {
         }
     }
 
+    private func nodeAccessibilityLabel(for node: LeafspanDocumentLinkNode) -> String {
+        Self.accessibilityLabel(for: node)
+    }
+
+    static func accessibilityLabel(for node: LeafspanDocumentLinkNode) -> String {
+        if node.isCenter {
+            return node.title
+        }
+        return "\(node.title), \(relationSubtitleText(for: node))"
+    }
+
     private func relationSubtitle(for node: LeafspanDocumentLinkNode) -> String {
+        Self.relationSubtitleText(for: node)
+    }
+
+    private static func relationSubtitleText(for node: LeafspanDocumentLinkNode) -> String {
         switch node.directionFromCenter {
         case .bidirectional: return String(localized: "Mutual Link")
         case .outgoing: return String(localized: "Outgoing Link")
