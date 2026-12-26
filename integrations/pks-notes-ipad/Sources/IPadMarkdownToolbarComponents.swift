@@ -655,29 +655,42 @@ struct IPadMarkdownKeyboardAccessory: View {
 
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 6) {
-                Button(action: onUndo) { Image(systemName: "arrow.uturn.backward") }
+            HStack(spacing: 2) {
+                accessoryButton(symbol: "arrow.uturn.backward", label: String(localized: "Undo"), action: onUndo)
                     .disabled(!canUndo)
-                Button(action: onRedo) { Image(systemName: "arrow.uturn.forward") }
+                accessoryButton(symbol: "arrow.uturn.forward", label: String(localized: "Redo"), action: onRedo)
                     .disabled(!canRedo)
-                Button(action: onSmartPaste) { Image(systemName: "doc.on.clipboard") }
-                Divider().frame(height: 16)
-                Button("H2") { onApplyCommand(.heading(2)) }
-                    .font(.system(size: 13, weight: .semibold, design: .rounded))
-                Button { onApplyCommand(.bold) } label: { Image(systemName: "bold") }
-                Button { onApplyCommand(.italic) } label: { Image(systemName: "italic") }
-                Button { onApplyCommand(.task) } label: { Image(systemName: "checklist") }
-                Button { onIndent(false) } label: { Image(systemName: "increase.indent") }
-                Button { onIndent(true) } label: { Image(systemName: "decrease.indent") }
-                Button { onApplyCommand(.quote) } label: { Image(systemName: "text.quote") }
-                Button { onApplyCommand(.inlineCode) } label: { Image(systemName: "chevron.left.forwardslash.chevron.right") }
-                Button { onInsertSnippet("[[]]") } label: { Image(systemName: "link.badge.plus") }
-                Button(action: onInsertSketch) { Image(systemName: "pencil.and.scribble") }
-                Button(action: onShowAssetPicker) { Image(systemName: "photo.on.rectangle.angled") }
-                    .accessibilityLabel(String(localized: "Insert Existing Sketch / Image"))
+                accessoryButton(symbol: "doc.on.clipboard", label: String(localized: "Smart Paste"), action: onSmartPaste)
+                Divider().frame(height: 16).padding(.horizontal, 2)
+                Button { onApplyCommand(.heading(2)) } label: {
+                    Text("H2")
+                        .font(.system(size: 13, weight: .semibold, design: .rounded))
+                        .frame(minWidth: 32, minHeight: LeafspanDesignMetrics.minimumInteractiveTarget)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityLabel(String(localized: "Heading 2"))
+                accessoryButton(symbol: "bold", label: String(localized: "Bold")) { onApplyCommand(.bold) }
+                accessoryButton(symbol: "italic", label: String(localized: "Italic")) { onApplyCommand(.italic) }
+                accessoryButton(symbol: "checklist", label: String(localized: "Checklist")) { onApplyCommand(.task) }
+                accessoryButton(symbol: "increase.indent", label: String(localized: "Increase Indent")) { onIndent(false) }
+                accessoryButton(symbol: "decrease.indent", label: String(localized: "Decrease Indent")) { onIndent(true) }
+                accessoryButton(symbol: "text.quote", label: String(localized: "Quote")) { onApplyCommand(.quote) }
+                accessoryButton(symbol: "chevron.left.forwardslash.chevron.right", label: String(localized: "Code")) { onApplyCommand(.inlineCode) }
+                accessoryButton(symbol: "link.badge.plus", label: String(localized: "Link")) { onInsertSnippet("[[]]") }
+                accessoryButton(symbol: "pencil.and.scribble", label: String(localized: "Insert Sketch"), action: onInsertSketch)
+                accessoryButton(symbol: "photo.on.rectangle.angled", label: String(localized: "Insert Existing Sketch / Image"), action: onShowAssetPicker)
             }
             .foregroundStyle(theme.ink)
         }
+    }
+
+    private func accessoryButton(symbol: String, label: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .frame(minWidth: 32, minHeight: LeafspanDesignMetrics.minimumInteractiveTarget)
+                .contentShape(Rectangle())
+        }
+        .accessibilityLabel(label)
     }
 }
 
