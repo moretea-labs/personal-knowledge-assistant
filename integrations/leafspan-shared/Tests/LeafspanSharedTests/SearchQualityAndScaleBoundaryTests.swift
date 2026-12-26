@@ -444,4 +444,24 @@ final class SearchQualityAndScaleBoundaryTests: XCTestCase {
             [a.standardizedFileURL.path, c.standardizedFileURL.path]
         )
     }
+
+    #if canImport(CoreGraphics)
+    func testOCRPixelSizeGuardsNonFiniteAndOverflowBounds() {
+        let normal = LeafspanPDFContentExtractor.ocrPixelSize(for: CGRect(x: 0, y: 0, width: 612, height: 792))
+        XCTAssertEqual(normal?.width, 1224)
+        XCTAssertEqual(normal?.height, 1584)
+
+        let huge = LeafspanPDFContentExtractor.ocrPixelSize(for: CGRect(x: 0, y: 0, width: 1e20, height: 1e20))
+        XCTAssertEqual(huge?.width, 3000)
+        XCTAssertEqual(huge?.height, 3000)
+
+        XCTAssertNil(LeafspanPDFContentExtractor.ocrPixelSize(for: CGRect(x: 0, y: 0, width: 1, height: 100)))
+        XCTAssertNil(LeafspanPDFContentExtractor.ocrPixelSize(for: CGRect(x: 0, y: 0, width: CGFloat.nan, height: 100)))
+        XCTAssertNil(LeafspanPDFContentExtractor.ocrPixelSize(for: CGRect(x: 0, y: 0, width: CGFloat.infinity, height: 100)))
+        XCTAssertNil(LeafspanPDFContentExtractor.ocrPixelSize(for: CGRect(x: CGFloat.infinity, y: 0, width: 100, height: 100)))
+        XCTAssertNil(LeafspanPDFContentExtractor.ocrPixelSize(for: CGRect(x: 0, y: 0, width: CGFloat.greatestFiniteMagnitude, height: 100)))
+        XCTAssertNil(LeafspanPDFContentExtractor.ocrPixelSize(for: CGRect(x: 0, y: 0, width: 100, height: 100), scale: .nan))
+        XCTAssertNil(LeafspanPDFContentExtractor.ocrPixelSize(for: CGRect(x: 0, y: 0, width: 100, height: 100), maxDimension: 0))
+    }
+    #endif
 }

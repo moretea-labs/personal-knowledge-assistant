@@ -406,6 +406,30 @@ public enum LeafspanPDFContentExtractor {
         return (document, count, texts)
     }
 
+    #if canImport(CoreGraphics)
+    static func ocrPixelSize(
+        for bounds: CGRect,
+        scale: CGFloat = 2.0,
+        maxDimension: Int = 3000
+    ) -> (width: Int, height: Int)? {
+        guard maxDimension > 0,
+              scale.isFinite, scale > 0,
+              bounds.origin.x.isFinite, bounds.origin.y.isFinite,
+              bounds.width.isFinite, bounds.height.isFinite,
+              bounds.width > 1, bounds.height > 1 else {
+            return nil
+        }
+        let maxDim = CGFloat(maxDimension)
+        let scaledW = bounds.width * scale
+        let scaledH = bounds.height * scale
+        guard scaledW.isFinite, scaledH.isFinite else { return nil }
+        let width = Int(min(scaledW, maxDim))
+        let height = Int(min(scaledH, maxDim))
+        guard width > 0, height > 0 else { return nil }
+        return (width, height)
+    }
+    #endif
+
     private static func defaultOCRPage(
         document: PDFDocument?,
         pageIndex: Int,
@@ -418,12 +442,12 @@ public enum LeafspanPDFContentExtractor {
             return nil
         }
         let bounds = page.bounds(for: .mediaBox)
-        guard bounds.width > 1, bounds.height > 1 else { return nil }
-        let scale: CGFloat = 2.0
-        let width = min(Int(bounds.width * scale), 3000)
-        let height = min(Int(bounds.height * scale), 3000)
-        guard width > 0, height > 0,
-              let colorSpace = CGColorSpace(name: CGColorSpace.sRGB),
+        guard let pixelSize = ocrPixelSize(for: bounds, scale: 2.0, maxDimension: 3000) else {
+            return nil
+        }
+        let width = pixelSize.width
+        let height = pixelSize.height
+        guard let colorSpace = CGColorSpace(name: CGColorSpace.sRGB),
               let context = CGContext(
                   data: nil,
                   width: width,
