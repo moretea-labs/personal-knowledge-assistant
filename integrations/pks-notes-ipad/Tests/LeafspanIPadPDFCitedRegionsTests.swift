@@ -284,4 +284,44 @@ final class LeafspanIPadPDFCitedRegionsTests: XCTestCase {
         XCTAssertTrue(appliedPageCounts.isEmpty)
         XCTAssertFalse(page1.annotations.contains { ($0.userName ?? "").hasPrefix(LeafspanPDFAnnotationInterop.citedRegionPrefix) })
     }
+
+    func testRegionExcerptGeometryCapsScaleAndRejectsInvalidBounds() {
+        XCTAssertEqual(
+            IPadPDFRegionExcerptGeometry.effectiveScale(for: CGSize(width: 400, height: 300)),
+            2.0
+        )
+        XCTAssertEqual(
+            IPadPDFRegionExcerptGeometry.effectiveScale(for: CGSize(width: 4000, height: 2000)),
+            0.75
+        )
+        XCTAssertEqual(
+            IPadPDFRegionExcerptGeometry.effectiveScale(for: CGSize(width: 1500, height: 6000)),
+            0.5
+        )
+        XCTAssertNil(IPadPDFRegionExcerptGeometry.effectiveScale(for: CGSize(width: 7, height: 100)))
+        XCTAssertNil(IPadPDFRegionExcerptGeometry.effectiveScale(for: CGSize(width: 100, height: 0)))
+        XCTAssertNil(IPadPDFRegionExcerptGeometry.effectiveScale(for: CGSize(width: -50, height: 100)))
+        XCTAssertNil(IPadPDFRegionExcerptGeometry.effectiveScale(for: CGSize(width: CGFloat.nan, height: 100)))
+        XCTAssertNil(IPadPDFRegionExcerptGeometry.effectiveScale(for: CGSize(width: 100, height: CGFloat.infinity)))
+        XCTAssertNil(IPadPDFRegionExcerptGeometry.effectiveScale(for: CGSize(width: CGFloat.greatestFiniteMagnitude, height: 100)))
+        XCTAssertNil(IPadPDFRegionExcerptGeometry.effectiveScale(for: CGSize(width: 25_000, height: 100)))
+        XCTAssertNil(
+            IPadPDFRegionExcerptGeometry.effectiveScale(
+                for: CGSize(width: 200, height: 200),
+                preferredScale: .nan
+            )
+        )
+        XCTAssertNil(
+            IPadPDFRegionExcerptGeometry.effectiveScale(
+                for: CGSize(width: 200, height: 200),
+                maxPixelDimension: 0
+            )
+        )
+        XCTAssertNil(
+            IPadPDFRegionExcerptGeometry.effectiveScale(
+                for: CGSize(width: 200, height: 200),
+                maxPointDimension: -1
+            )
+        )
+    }
 }

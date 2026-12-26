@@ -4,6 +4,31 @@ import PencilKit
 import SwiftUI
 import UIKit
 
+enum IPadPDFRegionExcerptGeometry {
+    static let preferredScale: CGFloat = 2.0
+    static let maxPixelDimension: CGFloat = 3000
+    static let minPointDimension: CGFloat = 8
+    static let maxPointDimension: CGFloat = 20_000
+
+    static func effectiveScale(
+        for size: CGSize,
+        preferredScale: CGFloat = preferredScale,
+        maxPixelDimension: CGFloat = maxPixelDimension,
+        maxPointDimension: CGFloat = maxPointDimension
+    ) -> CGFloat? {
+        guard size.width.isFinite, size.height.isFinite,
+              preferredScale.isFinite, maxPixelDimension.isFinite, maxPointDimension.isFinite,
+              preferredScale > 0, maxPixelDimension > 0, maxPointDimension > 0,
+              size.width >= minPointDimension, size.height >= minPointDimension,
+              size.width <= maxPointDimension, size.height <= maxPointDimension else {
+            return nil
+        }
+        let maxSide = max(size.width, size.height)
+        let cappedScale = min(preferredScale, maxPixelDimension / maxSide)
+        return cappedScale.isFinite && cappedScale > 0 ? cappedScale : nil
+    }
+}
+
 struct PDFKitReader: UIViewRepresentable {
     let document: PDFDocument
     @Binding var currentPage: Int
@@ -341,8 +366,9 @@ struct PDFKitReader: UIViewRepresentable {
                 guard cropBounds.width >= 8, cropBounds.height >= 8 else { return }
                 let pageTransform = page.transform(for: .cropBox)
                 let displayRect = cropBounds.applying(pageTransform).standardized
-                guard displayRect.width >= 8, displayRect.height >= 8 else { return }
-                let scale: CGFloat = 2.0
+                guard displayRect.origin.x.isFinite,
+                      displayRect.origin.y.isFinite,
+                      let scale = IPadPDFRegionExcerptGeometry.effectiveScale(for: displayRect.size) else { return }
                 let format = UIGraphicsImageRendererFormat()
                 format.scale = scale
                 format.opaque = true
