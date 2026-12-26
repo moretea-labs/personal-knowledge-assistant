@@ -14,23 +14,29 @@ final class WorkspaceCloudStatusObserver: ObservableObject {
     private var observedURL: URL?
     private var presenter: LeafspanDocumentFilePresenter?
     private var inspectTask: Task<Void, Never>?
+    private var debounceTask: Task<Void, Never>?
+    private static let presenterDebounceDelay: Duration = .milliseconds(180)
 
     deinit {
         presenter?.stop()
         inspectTask?.cancel()
+        debounceTask?.cancel()
     }
 
     func observe(_ url: URL?) {
         let normalized = url?.standardizedFileURL
         guard normalized != observedURL else { return }
         observedURL = normalized
-        hasRemoteChange = false
+        if hasRemoteChange { hasRemoteChange = false }
         presenter?.stop()
         presenter = nil
         inspectTask?.cancel()
+        debounceTask?.cancel()
+        debounceTask = nil
 
         guard let target = normalized else {
-            status = .local
+            if status != .local { status = .local }
+            if isRefreshing { isRefreshing = false }
             return
         }
 
@@ -39,7 +45,9 @@ final class WorkspaceCloudStatusObserver: ObservableObject {
                 LeafspanCloudFileInspector.status(for: target)
             }.value
             guard !Task.isCancelled, let self, self.observedURL == target else { return }
-            self.status = detected
+            if self.status != detected {
+                self.status = detected
+            }
 
             if detected != .local {
                 let filePresenter = LeafspanDocumentFilePresenter(url: target) { [weak self] event in
@@ -47,15 +55,19 @@ final class WorkspaceCloudStatusObserver: ObservableObject {
                         guard let self, self.observedURL == target else { return }
                         switch event {
                         case .didChange:
-                            self.hasRemoteChange = true
-                            self.refreshStatus(for: target)
+                            if !self.hasRemoteChange { self.hasRemoteChange = true }
+                            self.scheduleDebouncedRefresh(for: target)
                         case .didGainConflictVersion, .didLoseConflictVersion, .didResolveConflictVersion:
-                            self.refreshStatus(for: target)
+                            self.scheduleDebouncedRefresh(for: target)
                         case .didMove(_, let newURL):
                             self.observedURL = newURL
-                            self.refreshStatus(for: newURL)
+                            self.scheduleDebouncedRefresh(for: newURL)
                         case .willDelete:
-                            self.status = .permissionRevoked
+                            self.debounceTask?.cancel()
+                            self.debounceTask = nil
+                            if self.status != .permissionRevoked {
+                                self.status = .permissionRevoked
+                            }
                         }
                     }
                 }
@@ -67,7 +79,9 @@ final class WorkspaceCloudStatusObserver: ObservableObject {
 
     func refreshNow() {
         guard let target = observedURL else { return }
-        hasRemoteChange = false
+        if hasRemoteChange { hasRemoteChange = false }
+        debounceTask?.cancel()
+        debounceTask = nil
         refreshStatus(for: target)
     }
 
@@ -76,19 +90,35 @@ final class WorkspaceCloudStatusObserver: ObservableObject {
         Task.detached(priority: .userInitiated) {
             try? FileManager.default.startDownloadingUbiquitousItem(at: target)
         }
+        debounceTask?.cancel()
+        debounceTask = nil
         refreshStatus(for: target)
+    }
+
+    private func scheduleDebouncedRefresh(for url: URL) {
+        debounceTask?.cancel()
+        debounceTask = Task { [weak self] in
+            try? await Task.sleep(for: Self.presenterDebounceDelay)
+            guard !Task.isCancelled, let self, self.observedURL == url else { return }
+            self.debounceTask = nil
+            self.refreshStatus(for: url)
+        }
     }
 
     private func refreshStatus(for url: URL) {
         inspectTask?.cancel()
-        isRefreshing = true
+        if !isRefreshing { isRefreshing = true }
         inspectTask = Task { [weak self] in
             let detected = await Task.detached(priority: .utility) {
                 LeafspanCloudFileInspector.status(for: url)
             }.value
             guard !Task.isCancelled, let self, self.observedURL == url else { return }
-            self.status = detected
-            self.isRefreshing = false
+            if self.status != detected {
+                self.status = detected
+            }
+            if self.isRefreshing {
+                self.isRefreshing = false
+            }
         }
     }
 }
