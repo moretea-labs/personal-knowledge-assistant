@@ -73,6 +73,38 @@ final class ImageImportAsyncTests: XCTestCase {
     }
 
     @MainActor
+    func testFileImageImportRejectsEvictedICloudPlaceholderWithoutAttachment() async throws {
+        let base = FileManager.default.temporaryDirectory
+            .appendingPathComponent("Leafspan-Evicted-Image-\(UUID().uuidString)", isDirectory: true)
+        let root = base.appendingPathComponent("Workspace", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: base) }
+
+        let note = root.appendingPathComponent("Note.md")
+        try "# Note".write(to: note, atomically: true, encoding: .utf8)
+
+        let evicted = base.appendingPathComponent("evicted.png")
+        let placeholder = base.appendingPathComponent(".evicted.png.icloud")
+        try Data("placeholder".utf8).write(to: placeholder)
+
+        XCTAssertTrue(WorkspaceImageImporter.isCloudEvicted(evicted))
+
+        let model = NotesModel()
+        XCTAssertTrue(model.openWorkspace(root))
+        model.openNote(note)
+        await waitForNote(model, note)
+
+        let asyncImported = await model.importImageAsync(from: evicted)
+        XCTAssertNil(asyncImported)
+        XCTAssertNil(model.importImage(from: evicted))
+        XCTAssertFalse(
+            FileManager.default.fileExists(
+                atPath: root.appendingPathComponent("attachments", isDirectory: true).path
+            )
+        )
+    }
+
+    @MainActor
     private func waitForNote(_ model: NotesModel, _ url: URL) async {
         for _ in 0..<150 {
             if model.selected == url && !model.loadingNote { return }

@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import LeafspanShared
 
 /// Owns clipboard and file-based image attachment import for macOS notes (`ARCH-03`).
 @MainActor
@@ -8,6 +9,10 @@ struct WorkspaceImageImporter {
         let root: () -> URL?
         let selected: () -> URL?
         let registerAddedAttachment: (URL, [URL]) -> Void
+    }
+
+    nonisolated static func isCloudEvicted(_ url: URL) -> Bool {
+        WorkspaceFiles.isDataless(url) || LeafspanCloudFileInspector.hasEvictedPlaceholder(at: url)
     }
 
     func importClipboardImageAsync(for targetNote: URL? = nil, host: Host) async -> String? {
@@ -57,7 +62,8 @@ struct WorkspaceImageImporter {
 
         let stored = await Task.detached(priority: .userInitiated) {
             () -> StoredWorkspaceImageAttachment? in
-            guard let sourceData = try? Data(contentsOf: sourceURL) else { return nil }
+            guard !Self.isCloudEvicted(sourceURL),
+                  let sourceData = try? Data(contentsOf: sourceURL) else { return nil }
             return WorkspaceFiles.storePNGImageAttachment(
                 sourceData,
                 for: expectedNote,
@@ -93,7 +99,8 @@ struct WorkspaceImageImporter {
         defer {
             if acquiredScope { sourceURL.stopAccessingSecurityScopedResource() }
         }
-        guard let data = try? Data(contentsOf: sourceURL),
+        guard !Self.isCloudEvicted(sourceURL),
+              let data = try? Data(contentsOf: sourceURL),
               let image = NSImage(data: data) else { return nil }
         return importImage(image, stem: "image", altText: "Image", host: host)
     }
