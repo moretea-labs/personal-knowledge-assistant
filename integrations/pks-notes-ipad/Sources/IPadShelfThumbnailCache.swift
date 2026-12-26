@@ -452,9 +452,9 @@ final class IPadShelfThumbnailCache: @unchecked Sendable {
             var totalBytes = 0
 
             for file in files {
-                let values = try? file.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey])
-                let date = values?.contentModificationDate ?? .distantPast
-                let size = values?.fileSize ?? 0
+                let attrs = try? fm.attributesOfItem(atPath: file.path)
+                let date = (attrs?[.modificationDate] as? Date) ?? .distantPast
+                let size = (attrs?[.size] as? NSNumber)?.intValue ?? 0
                 if now.timeIntervalSince(date) > maxAge {
                     try? fm.removeItem(at: file)
                 } else {
@@ -482,7 +482,7 @@ final class IPadShelfThumbnailCache: @unchecked Sendable {
         in directory: URL
     ) -> URL? {
         let resolvedDate = modifiedAt
-            ?? (try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate)
+            ?? ((try? FileManager.default.attributesOfItem(atPath: url.standardizedFileURL.path)[.modificationDate]) as? Date)
         let stamp = Int64((resolvedDate?.timeIntervalSince1970 ?? 0).rounded())
         return directory.appendingPathComponent("\(fnv1aHex(path))_\(stamp).jpg")
     }

@@ -100,39 +100,37 @@ final class IPadPDFDocumentMemoryCache: @unchecked Sendable {
         lock.unlock()
     }
 
-    func cachedDocument(for url: URL) -> PDFDocument? {
-        let path = url.standardizedFileURL.path
-        let values = try? url.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey])
-        let mtime = values?.contentModificationDate?.timeIntervalSince1970 ?? 0
-        let mtimeMs = Int64((mtime * 1000).rounded())
-        let fileSize = values?.fileSize ?? 0
+    private func cacheEntryInfo(for path: String) -> (key: NSString, fileSize: Int?) {
+        let attrs = try? FileManager.default.attributesOfItem(atPath: path)
+        let modDate = attrs?[.modificationDate] as? Date
+        let mtimeMs = Int64(((modDate?.timeIntervalSince1970 ?? 0) * 1000).rounded())
+        let rawSize = (attrs?[.size] as? NSNumber)?.intValue
+        let fileSize = rawSize ?? 0
         lock.lock()
         let generation = generationByPath[path] ?? 0
         lock.unlock()
-        let key = "\(path)#\(mtimeMs)#\(fileSize)#g\(generation)" as NSString
-        return cache.object(forKey: key)
+        return ("\(path)#\(mtimeMs)#\(fileSize)#g\(generation)" as NSString, rawSize)
+    }
+
+    func cachedDocument(for url: URL) -> PDFDocument? {
+        let path = url.standardizedFileURL.path
+        let info = cacheEntryInfo(for: path)
+        return cache.object(forKey: info.key)
     }
 
     func load(url: URL) -> PDFDocument? {
         let path = url.standardizedFileURL.path
-        let values = try? url.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey])
-        let mtime = values?.contentModificationDate?.timeIntervalSince1970 ?? 0
-        let mtimeMs = Int64((mtime * 1000).rounded())
-        let fileSize = values?.fileSize ?? 0
-        lock.lock()
-        let generation = generationByPath[path] ?? 0
-        lock.unlock()
-        let key = "\(path)#\(mtimeMs)#\(fileSize)#g\(generation)" as NSString
-        if let cached = cache.object(forKey: key) {
+        let info = cacheEntryInfo(for: path)
+        if let cached = cache.object(forKey: info.key) {
             return cached
         }
         guard let loaded = IPadCoordinatedFileReader.loadPDF(from: url), loaded.pageCount > 0 else {
             return nil
         }
-        let estimatedCost = max(1, values?.fileSize ?? (loaded.pageCount * 64 * 1024))
-        cache.setObject(loaded, forKey: key, cost: estimatedCost)
+        let estimatedCost = max(1, info.fileSize ?? (loaded.pageCount * 64 * 1024))
+        cache.setObject(loaded, forKey: info.key, cost: estimatedCost)
         lock.lock()
-        keysByPath[path, default: []].insert(key)
+        keysByPath[path, default: []].insert(info.key)
         lock.unlock()
         return loaded
     }

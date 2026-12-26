@@ -3521,6 +3521,31 @@ final class LeafspanIPadLifecycleTests: XCTestCase {
         XCTAssertEqual(runs, [5])
     }
 
+    func testPDFDocumentCacheInvalidatesWhenMtimeChangesOnReusedURL() throws {
+        IPadPDFDocumentMemoryCache.shared.evictAll()
+        let pdfURL = tempWorkspace.appendingPathComponent("ReusedCache.pdf")
+        let renderer = UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 200, height: 200))
+        let pdfData = renderer.pdfData { ctx in
+            ctx.beginPage()
+            UIColor.white.setFill()
+            ctx.fill(CGRect(x: 0, y: 0, width: 200, height: 200))
+        }
+        try pdfData.write(to: pdfURL, options: [.atomic])
+
+        XCTAssertNotNil(IPadPDFDocumentMemoryCache.shared.load(url: pdfURL))
+        XCTAssertNotNil(IPadPDFDocumentMemoryCache.shared.cachedDocument(for: pdfURL))
+
+        let attrs = try FileManager.default.attributesOfItem(atPath: pdfURL.path)
+        let originalDate = try XCTUnwrap(attrs[.modificationDate] as? Date)
+        try FileManager.default.setAttributes(
+            [.modificationDate: originalDate.addingTimeInterval(10)],
+            ofItemAtPath: pdfURL.path
+        )
+        // Reusing the exact same URL instance must miss stale cached metadata.
+        XCTAssertNil(IPadPDFDocumentMemoryCache.shared.cachedDocument(for: pdfURL))
+        IPadPDFDocumentMemoryCache.shared.evictAll()
+    }
+
     func testCoordinatedFileReaderSkipsDirectReadForEvictedPlaceholder() throws {
         let dir = FileManager.default.temporaryDirectory
             .appendingPathComponent("LeafspanCloudReaderTests-\(UUID().uuidString)", isDirectory: true)

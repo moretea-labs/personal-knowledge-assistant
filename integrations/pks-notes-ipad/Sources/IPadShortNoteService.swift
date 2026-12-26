@@ -38,7 +38,7 @@ enum IPadShortNoteService {
         for doc in markdownDocuments {
             let relPath = relativePath(for: doc.url, workspaceRoot: root)
             let isInFolder = LeafspanShortNoteParser.isInShortNotesFolder(relativePath: relPath)
-            let diskModifiedAt = (try? doc.url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate)
+            let diskModifiedAt = ((try? FileManager.default.attributesOfItem(atPath: doc.url.standardizedFileURL.path)[.modificationDate]) as? Date)
                 ?? doc.modifiedAt
                 ?? Date.distantPast
             guard let content = readTextIfShortNoteCandidate(url: doc.url, isInShortNotesFolder: isInFolder),
