@@ -318,7 +318,11 @@ struct IPadLocalGraphPopover: View {
                             Image(systemName: "rectangle.split.2x1")
                                 .font(.subheadline)
                                 .foregroundStyle(.secondary)
-                                .frame(width: 30, height: 32)
+                                .frame(
+                                    minWidth: LeafspanDesignMetrics.minimumInteractiveTarget,
+                                    minHeight: LeafspanDesignMetrics.minimumInteractiveTarget
+                                )
+                                .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel(String(localized: "Open Side by Side"))
@@ -331,7 +335,11 @@ struct IPadLocalGraphPopover: View {
                             Image(systemName: "plus.circle")
                                 .font(.subheadline)
                                 .foregroundStyle(accentColor)
-                                .frame(width: 32, height: 32)
+                                .frame(
+                                    minWidth: LeafspanDesignMetrics.minimumInteractiveTarget,
+                                    minHeight: LeafspanDesignMetrics.minimumInteractiveTarget
+                                )
+                                .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel(String(localized: "Expand connections"))

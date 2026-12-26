@@ -127,6 +127,26 @@ struct IPadHandwrittenNoteView: View {
         "leafspan.ipad.paperTemplate." + url.standardizedFileURL.path
     }
 
+    private static func inkSwatchLabel(for name: String) -> String {
+        switch name {
+        case "Ink": return String(localized: "Ink Black")
+        case "Blue": return String(localized: "Blue")
+        case "Emerald": return String(localized: "Green")
+        case "Amber": return String(localized: "Orange")
+        case "Crimson": return String(localized: "Red")
+        case "Violet": return String(localized: "Violet")
+        default: return name
+        }
+    }
+
+    private static func inkStrokeLabel(for tier: Int) -> String {
+        switch tier {
+        case 0: return String(localized: "Fine Stroke")
+        case 1: return String(localized: "Medium Stroke")
+        default: return String(localized: "Bold Stroke")
+        }
+    }
+
     private var inkSwatches: [(name: String, color: LeafspanInkColor, display: Color)] {
         let primaryInk: LeafspanInkColor = colorScheme == .dark
             ? LeafspanInkColor(red: 0.92, green: 0.93, blue: 0.95)
@@ -745,8 +765,9 @@ struct IPadHandwrittenNoteView: View {
                 if !isShapeSelectMode && (inkState.tool.kind == .pen || inkState.tool.kind == .highlighter) {
                     dividerBar
 
-                    HStack(spacing: 7) {
+                    HStack(spacing: 0) {
                         ForEach(Array(inkSwatches.enumerated()), id: \.offset) { idx, swatch in
+                            let isSelected = selectedSwatchIndex == idx
                             Button {
                                 selectedSwatchIndex = idx
                                 applyToolSettings()
@@ -756,36 +777,50 @@ struct IPadHandwrittenNoteView: View {
                                     .frame(width: 20, height: 20)
                                     .overlay(
                                         Circle()
-                                            .strokeBorder(appearance.theme.canvas, lineWidth: selectedSwatchIndex == idx ? 2 : 0)
+                                            .strokeBorder(appearance.theme.canvas, lineWidth: isSelected ? 2 : 0)
                                     )
                                     .overlay(
                                         Circle()
-                                            .strokeBorder(appearance.theme.accent, lineWidth: selectedSwatchIndex == idx ? 1.8 : 0)
+                                            .strokeBorder(appearance.theme.accent, lineWidth: isSelected ? 1.8 : 0)
                                             .padding(-2.5)
                                     )
-                                    .frame(width: 28, height: 36)
+                                    .frame(
+                                        minWidth: 34,
+                                        minHeight: LeafspanDesignMetrics.minimumInteractiveTarget
+                                    )
+                                    .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
+                            .accessibilityLabel(Self.inkSwatchLabel(for: swatch.name))
+                            .accessibilityAddTraits(isSelected ? .isSelected : [])
+                            .accessibilityIdentifier("leafspan.handwritten.ink.color.\(idx)")
                         }
                     }
-                    .padding(.horizontal, 4)
+                    .padding(.horizontal, 2)
 
                     dividerBar
 
-                    HStack(spacing: 2) {
+                    HStack(spacing: 0) {
                         ForEach(0..<3, id: \.self) { tier in
                             let diameter: CGFloat = tier == 0 ? 5 : (tier == 1 ? 8 : 12)
+                            let isSelected = strokeWidthTier == tier
                             Button {
                                 strokeWidthTier = tier
                                 applyToolSettings()
                             } label: {
                                 Circle()
-                                    .fill(strokeWidthTier == tier ? appearance.theme.accent : appearance.theme.secondaryInk)
+                                    .fill(isSelected ? appearance.theme.accent : appearance.theme.secondaryInk)
                                     .frame(width: diameter, height: diameter)
-                                    .frame(width: 30, height: 36)
+                                    .frame(
+                                        minWidth: 34,
+                                        minHeight: LeafspanDesignMetrics.minimumInteractiveTarget
+                                    )
                                     .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
+                            .accessibilityLabel(Self.inkStrokeLabel(for: tier))
+                            .accessibilityAddTraits(isSelected ? .isSelected : [])
+                            .accessibilityIdentifier("leafspan.handwritten.ink.width.\(tier)")
                         }
                     }
                 }
@@ -808,9 +843,15 @@ struct IPadHandwrittenNoteView: View {
                                 RoundedRectangle(cornerRadius: 10, style: .continuous)
                                     .fill(inkState.inputPolicy.fingerDraws ? appearance.theme.selectionFill : Color.clear)
                             )
+                            .frame(
+                                minWidth: LeafspanDesignMetrics.minimumInteractiveTarget,
+                                minHeight: LeafspanDesignMetrics.minimumInteractiveTarget
+                            )
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(String(localized: "Draw with Finger"))
+                    .accessibilityAddTraits(inkState.inputPolicy.fingerDraws ? .isSelected : [])
                 }
 
                 dividerBar
@@ -821,7 +862,11 @@ struct IPadHandwrittenNoteView: View {
                     Image(systemName: "arrow.uturn.backward")
                         .font(.system(size: 14, weight: .medium))
                         .foregroundStyle(canUndoAny ? appearance.theme.ink : appearance.theme.mutedInk)
-                        .frame(width: 36, height: 38)
+                        .frame(
+                            minWidth: LeafspanDesignMetrics.minimumInteractiveTarget,
+                            minHeight: LeafspanDesignMetrics.minimumInteractiveTarget
+                        )
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .disabled(!canUndoAny)
@@ -835,7 +880,11 @@ struct IPadHandwrittenNoteView: View {
                     Image(systemName: "arrow.uturn.forward")
                         .font(.system(size: 14, weight: .medium))
                         .foregroundStyle(canRedoAny ? appearance.theme.ink : appearance.theme.mutedInk)
-                        .frame(width: 36, height: 38)
+                        .frame(
+                            minWidth: LeafspanDesignMetrics.minimumInteractiveTarget,
+                            minHeight: LeafspanDesignMetrics.minimumInteractiveTarget
+                        )
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .disabled(!canRedoAny)
@@ -854,13 +903,17 @@ struct IPadHandwrittenNoteView: View {
                     Image(systemName: "arrow.up.left.and.arrow.down.right")
                         .font(.system(size: 13, weight: .medium))
                         .foregroundStyle(appearance.theme.secondaryInk)
-                        .frame(width: 34, height: 36)
+                        .frame(
+                            minWidth: LeafspanDesignMetrics.minimumInteractiveTarget,
+                            minHeight: LeafspanDesignMetrics.minimumInteractiveTarget
+                        )
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(String(localized: "Hide Toolbars"))
             }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 4)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 0)
             }
             .scrollDisabled(horizontalSizeClass != .compact)
             .fixedSize(horizontal: horizontalSizeClass != .compact, vertical: true)

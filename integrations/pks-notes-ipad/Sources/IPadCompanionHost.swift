@@ -242,7 +242,10 @@ struct IPadCompanionHost<Primary: View, Companion: View>: View {
                     Image(systemName: "arrow.left.arrow.right")
                         .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(appearance.theme.secondaryInk)
-                        .frame(width: 32, height: 30)
+                        .frame(
+                            minWidth: LeafspanDesignMetrics.minimumInteractiveTarget,
+                            minHeight: LeafspanDesignMetrics.minimumInteractiveTarget
+                        )
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -258,7 +261,10 @@ struct IPadCompanionHost<Primary: View, Companion: View>: View {
                     Image(systemName: "xmark")
                         .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(appearance.theme.secondaryInk)
-                        .frame(width: 32, height: 30)
+                        .frame(
+                            minWidth: LeafspanDesignMetrics.minimumInteractiveTarget,
+                            minHeight: LeafspanDesignMetrics.minimumInteractiveTarget
+                        )
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -267,7 +273,7 @@ struct IPadCompanionHost<Primary: View, Companion: View>: View {
             }
         }
         .padding(.horizontal, 12)
-        .padding(.vertical, 4)
+        .padding(.vertical, 0)
         .background(appearance.theme.sidebarCanvas)
         .overlay(alignment: .bottom) {
             Rectangle()

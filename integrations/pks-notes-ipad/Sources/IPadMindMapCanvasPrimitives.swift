@@ -141,7 +141,10 @@ struct IPadMindMapNodeCardView: View {
                     Image(systemName: isCollapsed ? "chevron.right" : "chevron.down")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(isRoot ? Color.white.opacity(0.85) : theme.secondaryInk)
-                        .frame(width: 28, height: 36)
+                        .frame(
+                            minWidth: 36,
+                            minHeight: LeafspanDesignMetrics.minimumInteractiveTarget
+                        )
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)

@@ -420,6 +420,11 @@ struct IPadCompactTagToolbarButton: View {
                 .foregroundStyle(appearance.theme.ink)
                 .frame(width: 32, height: 32)
                 .background(Circle().fill(appearance.theme.surface))
+                .frame(
+                    minWidth: LeafspanDesignMetrics.minimumInteractiveTarget,
+                    minHeight: LeafspanDesignMetrics.minimumInteractiveTarget
+                )
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel(String(localized: "Manage Tags"))

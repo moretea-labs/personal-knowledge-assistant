@@ -755,7 +755,11 @@ struct IPadMarkdownStudyNoteHeaderBar: View {
                     Image(systemName: "square.and.arrow.down")
                         .font(.subheadline.weight(.medium))
                         .foregroundStyle(theme.accent)
-                        .frame(width: 34, height: 34)
+                        .frame(
+                            minWidth: LeafspanDesignMetrics.minimumInteractiveTarget,
+                            minHeight: LeafspanDesignMetrics.minimumInteractiveTarget
+                        )
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(String(localized: "Save"))
@@ -765,7 +769,10 @@ struct IPadMarkdownStudyNoteHeaderBar: View {
                     Image(systemName: "xmark")
                         .font(.system(size: 12.5, weight: .semibold))
                         .foregroundStyle(theme.secondaryInk)
-                        .frame(width: 34, height: 34)
+                        .frame(
+                            minWidth: LeafspanDesignMetrics.minimumInteractiveTarget,
+                            minHeight: LeafspanDesignMetrics.minimumInteractiveTarget
+                        )
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -773,8 +780,8 @@ struct IPadMarkdownStudyNoteHeaderBar: View {
                 .accessibilityIdentifier("leafspan.companion.close")
             }
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 9)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 4)
         .background(theme.sidebarCanvas)
         .overlay(alignment: .bottom) {
             Rectangle()

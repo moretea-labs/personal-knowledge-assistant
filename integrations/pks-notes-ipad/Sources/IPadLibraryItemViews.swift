@@ -270,7 +270,10 @@ struct IPadLibraryShelfListRow<MenuContent: View>: View {
                     Image(systemName: isFav ? "star.fill" : "star")
                         .font(.system(size: 13, weight: .medium))
                         .foregroundStyle(isFav ? appearance.theme.accent : appearance.theme.mutedInk.opacity(0.55))
-                        .frame(width: 30, height: 30)
+                        .frame(
+                            minWidth: LeafspanDesignMetrics.minimumInteractiveTarget,
+                            minHeight: LeafspanDesignMetrics.minimumInteractiveTarget
+                        )
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
