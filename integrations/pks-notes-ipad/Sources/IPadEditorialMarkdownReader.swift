@@ -447,6 +447,7 @@ struct IPadEditorialMarkdownReader: View {
                         : String(localized: "Mark task complete")
                 )
                 .accessibilityAddTraits(taskChecked ? .isSelected : [])
+                .accessibilityRemoveTraits(taskChecked ? [] : .isSelected)
             } else {
                 Text(marker)
                     .font(appearance.bodyFont(weight: .semibold))

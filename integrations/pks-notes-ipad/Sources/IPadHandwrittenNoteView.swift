@@ -715,7 +715,7 @@ struct IPadHandwrittenNoteView: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(String(localized: "Select Shapes"))
-                .accessibilityAddTraits(isShapeSelectMode ? .isSelected : [])
+                .accessibilityAddTraits(isShapeSelectMode ? .isSelected : []).accessibilityRemoveTraits(isShapeSelectMode ? [] : .isSelected)
                 .accessibilityIdentifier("leafspan.handwritten.selectShapes")
 
                 Menu {
@@ -808,7 +808,7 @@ struct IPadHandwrittenNoteView: View {
                             }
                             .buttonStyle(.plain)
                             .accessibilityLabel(Self.inkSwatchLabel(for: swatch.name))
-                            .accessibilityAddTraits(isSelected ? .isSelected : [])
+                            .accessibilityAddTraits(isSelected ? .isSelected : []).accessibilityRemoveTraits(isSelected ? [] : .isSelected)
                             .accessibilityIdentifier("leafspan.handwritten.ink.color.\(idx)")
                         }
                     }
@@ -835,7 +835,7 @@ struct IPadHandwrittenNoteView: View {
                             }
                             .buttonStyle(.plain)
                             .accessibilityLabel(Self.inkStrokeLabel(for: tier))
-                            .accessibilityAddTraits(isSelected ? .isSelected : [])
+                            .accessibilityAddTraits(isSelected ? .isSelected : []).accessibilityRemoveTraits(isSelected ? [] : .isSelected)
                             .accessibilityIdentifier("leafspan.handwritten.ink.width.\(tier)")
                         }
                     }
@@ -863,7 +863,7 @@ struct IPadHandwrittenNoteView: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(String(localized: "Draw with Finger"))
-                    .accessibilityAddTraits(inkState.inputPolicy.fingerDraws ? .isSelected : [])
+                    .accessibilityAddTraits(inkState.inputPolicy.fingerDraws ? .isSelected : []).accessibilityRemoveTraits(inkState.inputPolicy.fingerDraws ? [] : .isSelected)
                 }
 
                 dividerBar
@@ -1921,7 +1921,7 @@ struct IPadHandwrittenNoteView: View {
                 .handwrittenDockTarget(minWidth: nil)
         }
         .buttonStyle(.plain)
-        .accessibilityAddTraits(active ? .isSelected : [])
+        .accessibilityAddTraits(active ? .isSelected : []).accessibilityRemoveTraits(active ? [] : .isSelected)
         .accessibilityIdentifier(identifier)
     }
 
@@ -2009,7 +2009,7 @@ struct IPadHandwrittenNoteView: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel(label)
-        .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityAddTraits(selected ? .isSelected : []).accessibilityRemoveTraits(selected ? [] : .isSelected)
         .accessibilityIdentifier(IPadHandwrittenDockLayoutPolicy.toolAccessibilityIdentifier(for: kind))
     }
 

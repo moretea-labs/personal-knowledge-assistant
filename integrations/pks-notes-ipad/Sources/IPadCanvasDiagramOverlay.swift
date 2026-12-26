@@ -588,6 +588,7 @@ struct IPadCanvasDiagramOverlay: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel(Self.swatchLabel(for: swatch.id))
                 .accessibilityAddTraits(active ? .isSelected : [])
+                .accessibilityRemoveTraits(active ? [] : .isSelected)
                 .accessibilityIdentifier("leafspan.diagram.node.swatch.\(swatch.id)")
             }
         }

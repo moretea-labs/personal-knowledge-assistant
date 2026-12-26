@@ -85,6 +85,7 @@ struct IPadPDFInkToolbar: View {
         .buttonStyle(.plain)
         .accessibilityLabel(label)
         .accessibilityAddTraits(tool == target ? .isSelected : [])
+        .accessibilityRemoveTraits(tool == target ? [] : .isSelected)
         .accessibilityIdentifier("leafspan.pdf.ink.tool.\(String(describing: target))")
     }
 
@@ -108,6 +109,7 @@ struct IPadPDFInkToolbar: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel(Self.swatchLabel(for: swatch.id))
                 .accessibilityAddTraits(colorIndex == swatch.idx ? .isSelected : [])
+                .accessibilityRemoveTraits(colorIndex == swatch.idx ? [] : .isSelected)
                 .accessibilityIdentifier("leafspan.pdf.ink.color.\(swatch.id)")
             }
         }
@@ -128,6 +130,7 @@ struct IPadPDFInkToolbar: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel(tier == 0 ? String(localized: "Fine Stroke") : String(localized: "Medium Stroke"))
                 .accessibilityAddTraits(widthTier == tier ? .isSelected : [])
+                .accessibilityRemoveTraits(widthTier == tier ? [] : .isSelected)
                 .accessibilityIdentifier("leafspan.pdf.ink.width.\(tier)")
             }
         }
@@ -148,6 +151,7 @@ struct IPadPDFInkToolbar: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel(String(localized: "Apple Pencil Only"))
                 .accessibilityAddTraits(pencilOnly ? .isSelected : [])
+                .accessibilityRemoveTraits(pencilOnly ? [] : .isSelected)
                 .accessibilityIdentifier("leafspan.pdf.ink.pencilOnly")
             }
 
@@ -358,6 +362,7 @@ struct IPadPDFSelectedAnnotationBar: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel(Self.swatchLabel(for: swatch.id))
                 .accessibilityAddTraits(isSelected ? .isSelected : [])
+                .accessibilityRemoveTraits(isSelected ? [] : .isSelected)
                 .accessibilityIdentifier("leafspan.pdf.selection.color.\(swatch.id)")
             }
         }
@@ -381,6 +386,7 @@ struct IPadPDFSelectedAnnotationBar: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel(Self.strokeLabel(for: width))
                 .accessibilityAddTraits(isSelected ? .isSelected : [])
+                .accessibilityRemoveTraits(isSelected ? [] : .isSelected)
                 .accessibilityIdentifier("leafspan.pdf.selection.width.\(Int(width.rounded()))")
             }
         }

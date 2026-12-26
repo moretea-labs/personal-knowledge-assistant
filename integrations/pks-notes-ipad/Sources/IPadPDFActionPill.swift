@@ -406,6 +406,7 @@ struct IPadPDFActionPill<SearchPopover: View, OutlinePopover: View, HighlightsPo
         .conditionalKeyboardShortcut(isPDFPaneActive, "f", modifiers: .command)
         .accessibilityLabel(String(localized: "Search PDF"))
         .accessibilityAddTraits(showsPDFSearch ? .isSelected : [])
+        .accessibilityRemoveTraits(showsPDFSearch ? [] : .isSelected)
         .accessibilityIdentifier("leafspan.pdf.search")
         .popover(
             isPresented: Binding(
@@ -433,6 +434,7 @@ struct IPadPDFActionPill<SearchPopover: View, OutlinePopover: View, HighlightsPo
         .buttonStyle(.plain)
         .accessibilityLabel(String(localized: "Outline"))
         .accessibilityAddTraits(isOutlinePresented.wrappedValue ? .isSelected : [])
+        .accessibilityRemoveTraits(isOutlinePresented.wrappedValue ? [] : .isSelected)
         .accessibilityIdentifier("leafspan.pdf.outline")
         .popover(isPresented: isOutlinePresented) {
             outlinePopover().frame(width: 320, height: 420)
@@ -596,6 +598,7 @@ struct IPadPDFActionPill<SearchPopover: View, OutlinePopover: View, HighlightsPo
         .conditionalKeyboardShortcut(isPDFPaneActive, "e", modifiers: [.command, .shift])
         .accessibilityLabel(String(localized: "Box Excerpt"))
         .accessibilityAddTraits(isRegionExcerptMode ? .isSelected : [])
+        .accessibilityRemoveTraits(isRegionExcerptMode ? [] : .isSelected)
         .accessibilityIdentifier("leafspan.pdf.regionExcerpt")
     }
 
@@ -612,6 +615,7 @@ struct IPadPDFActionPill<SearchPopover: View, OutlinePopover: View, HighlightsPo
         .buttonStyle(.plain)
         .accessibilityLabel(String(localized: "Draw on PDF"))
         .accessibilityAddTraits(isPDFInkMode ? .isSelected : [])
+        .accessibilityRemoveTraits(isPDFInkMode ? [] : .isSelected)
         .accessibilityIdentifier("leafspan.pdf.ink")
     }
 
@@ -628,6 +632,7 @@ struct IPadPDFActionPill<SearchPopover: View, OutlinePopover: View, HighlightsPo
         .buttonStyle(.plain)
         .accessibilityLabel(String(localized: "PDF Dark Comfort"))
         .accessibilityAddTraits(pdfDarkComfort ? .isSelected : [])
+        .accessibilityRemoveTraits(pdfDarkComfort ? [] : .isSelected)
         .accessibilityIdentifier("leafspan.pdf.darkComfort")
     }
 

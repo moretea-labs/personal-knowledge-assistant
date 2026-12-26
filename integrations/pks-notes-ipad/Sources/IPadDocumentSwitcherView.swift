@@ -153,6 +153,7 @@ struct IPadDocumentSwitcherPopoverView: View {
             }
             .buttonStyle(.plain)
             .accessibilityAddTraits(isPrimary ? [.isButton, .isSelected] : [.isButton])
+            .accessibilityRemoveTraits(isPrimary ? [] : .isSelected)
 
             if !isPrimary {
                 Button {
@@ -179,6 +180,7 @@ struct IPadDocumentSwitcherPopoverView: View {
                         : String(localized: "Set as Companion")
                 )
                 .accessibilityAddTraits(isCompanion ? [.isButton, .isSelected] : [.isButton])
+                .accessibilityRemoveTraits(isCompanion ? [] : .isSelected)
                 .accessibilityIdentifier("leafspan.documentSwitcher.setCompanion.\(doc.url.lastPathComponent)")
             }
         }
@@ -242,6 +244,7 @@ struct IPadOpenTabsStrip: View {
             }
             .buttonStyle(.plain)
             .accessibilityAddTraits(isActive ? [.isButton, .isSelected] : [.isButton])
+            .accessibilityRemoveTraits(isActive ? [] : .isSelected)
             .accessibilityIdentifier("leafspan.document.tab.select.\(tab.url.lastPathComponent)")
 
             Button {

@@ -390,6 +390,7 @@ struct IPadQuickOpenSheet: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityAddTraits(selected ? .isSelected : [])
+                    .accessibilityRemoveTraits(selected ? [] : .isSelected)
                     .accessibilityIdentifier("leafspan.quickOpen.filter.\(filter.rawValue)")
                 }
             }

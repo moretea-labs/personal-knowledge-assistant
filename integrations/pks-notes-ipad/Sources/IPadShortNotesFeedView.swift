@@ -297,6 +297,7 @@ struct IPadShortNotesFeedView: View {
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .accessibilityRemoveTraits(isSelected ? [] : .isSelected)
     }
 
     private var filteredEmptyStateView: some View {
@@ -524,6 +525,7 @@ struct IPadShortNotesFeedView: View {
         }
         .accessibilityAddTraits(.isButton)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .accessibilityRemoveTraits(isSelected ? [] : .isSelected)
         .contextMenu {
             if let doc {
                 shortNoteContextMenu(note: note, doc: doc)

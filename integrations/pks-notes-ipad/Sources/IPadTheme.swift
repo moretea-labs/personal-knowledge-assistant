@@ -612,6 +612,7 @@ struct IPadAppearancePopover: View {
                             .buttonStyle(.plain)
                             .accessibilityLabel(scale.displayName)
                             .accessibilityAddTraits(selected ? .isSelected : [])
+                            .accessibilityRemoveTraits(selected ? [] : .isSelected)
                             .accessibilityIdentifier("leafspan.appearance.readingScale.\(scale.rawValue)")
                         }
                     }

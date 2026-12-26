@@ -372,6 +372,7 @@ struct LocalImagePreview: View {
                                 .buttonStyle(.plain)
                                 .accessibilityLabel(swatch.label)
                                 .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : [.isButton])
+                                .accessibilityRemoveTraits(isSelected ? [] : .isSelected)
                                 .accessibilityIdentifier("leafspan.imagePreview.ink.color.\(swatch.idx)")
                             }
                         }
@@ -400,6 +401,7 @@ struct LocalImagePreview: View {
                                 .buttonStyle(.plain)
                                 .accessibilityLabel(tier == 0 ? String(localized: "Fine Stroke") : String(localized: "Bold Stroke"))
                                 .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : [.isButton])
+                                .accessibilityRemoveTraits(isSelected ? [] : .isSelected)
                                 .accessibilityIdentifier("leafspan.imagePreview.ink.width.\(tier)")
                             }
                         }
@@ -508,6 +510,7 @@ struct LocalImagePreview: View {
         .buttonStyle(.plain)
         .accessibilityLabel(label)
         .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : [.isButton])
+        .accessibilityRemoveTraits(isSelected ? [] : .isSelected)
         .accessibilityIdentifier("leafspan.imagePreview.ink.tool.\(index)")
     }
 

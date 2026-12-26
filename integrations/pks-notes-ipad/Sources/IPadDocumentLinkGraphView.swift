@@ -591,6 +591,7 @@ struct IPadLocalGraphPopover: View {
                             .buttonStyle(.plain)
                             .accessibilityLabel(nodeAccessibilityLabel(for: node))
                             .accessibilityAddTraits(node.isCenter ? .isSelected : [])
+                            .accessibilityRemoveTraits(node.isCenter ? [] : .isSelected)
                             .position(pt)
                         }
                     }
