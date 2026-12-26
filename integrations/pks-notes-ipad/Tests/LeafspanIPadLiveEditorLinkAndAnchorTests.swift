@@ -92,4 +92,90 @@ final class LeafspanIPadLiveEditorLinkAndAnchorTests: XCTestCase {
         )
         XCTAssertEqual(bottomAnchor.y, 0.92, accuracy: 0.001)
     }
+
+    func testReadingColumnLayoutCentersColumnAcrossViewportWidths() {
+        let base = UIEdgeInsets(top: 20, left: 0, bottom: 100, right: 0)
+
+        let ipadLandscape = IPadMarkdownReadingColumnLayout.textContainerInset(
+            viewportWidth: 1366,
+            maxColumnWidth: IPadMarkdownReadingColumnLayout.maxWidth,
+            minimumPadding: 24,
+            baseInset: base
+        )
+        XCTAssertEqual(ipadLandscape, UIEdgeInsets(top: 20, left: 303, bottom: 100, right: 303))
+
+        let ipadPortrait = IPadMarkdownReadingColumnLayout.textContainerInset(
+            viewportWidth: 834,
+            maxColumnWidth: IPadMarkdownReadingColumnLayout.maxWidth,
+            minimumPadding: 24,
+            baseInset: base
+        )
+        XCTAssertEqual(ipadPortrait, UIEdgeInsets(top: 20, left: 37, bottom: 100, right: 37))
+
+        let splitPane = IPadMarkdownReadingColumnLayout.textContainerInset(
+            viewportWidth: 500,
+            maxColumnWidth: IPadMarkdownReadingColumnLayout.maxWidth,
+            minimumPadding: 24,
+            baseInset: base
+        )
+        XCTAssertEqual(splitPane, UIEdgeInsets(top: 20, left: 24, bottom: 100, right: 24))
+
+        let compactPhone = IPadMarkdownReadingColumnLayout.textContainerInset(
+            viewportWidth: 393,
+            maxColumnWidth: IPadMarkdownReadingColumnLayout.maxWidth,
+            minimumPadding: 16,
+            baseInset: base
+        )
+        XCTAssertEqual(compactPhone, UIEdgeInsets(top: 20, left: 16, bottom: 100, right: 16))
+
+        let segmentedChild = IPadMarkdownReadingColumnLayout.textContainerInset(
+            viewportWidth: 760,
+            maxColumnWidth: nil,
+            minimumPadding: 0,
+            baseInset: UIEdgeInsets(top: 2, left: 0, bottom: 2, right: 0)
+        )
+        XCTAssertEqual(segmentedChild, UIEdgeInsets(top: 2, left: 0, bottom: 2, right: 0))
+    }
+
+    func testLiveMarkdownUITextViewCentersColumnWithFullWidthBoundsAndCheckboxHitTarget() {
+        var text = "- [ ] Centered task\n"
+        var selectionBox: Any? = nil
+        var selectionRange = NSRange(location: 0, length: 0)
+        var requestedFocus: NSRange? = nil
+        let rep = IPadLiveMarkdownUITextViewRepresentable(
+            text: .init(get: { text }, set: { text = $0 }),
+            selectionBox: .init(get: { selectionBox }, set: { selectionBox = $0 }),
+            selectionRange: .init(get: { selectionRange }, set: { selectionRange = $0 }),
+            requestedFocusRange: .init(get: { requestedFocus }, set: { requestedFocus = $0 }),
+            theme: IPadActiveTheme.from(preset: .leafspan),
+            fontSize: 16,
+            lineSpacing: 6,
+            useSerifFont: false,
+            onOpenLink: nil,
+            isScrollEnabled: true,
+            centeredColumnMaxWidth: 760,
+            minimumHorizontalPadding: 24,
+            baseContentInset: UIEdgeInsets(top: 20, left: 0, bottom: 100, right: 0)
+        )
+        let coordinator = rep.makeCoordinator()
+        let textView = LiveMarkdownUITextView.makeConfigured()
+        textView.centeredColumnMaxWidth = 760
+        textView.minimumHorizontalPadding = 24
+        textView.baseContentInset = UIEdgeInsets(top: 20, left: 0, bottom: 100, right: 0)
+        textView.frame = CGRect(x: 0, y: 0, width: 1200, height: 600)
+        textView.text = text
+        textView.layoutIfNeeded()
+        coordinator.restyle(textView, focusedOverride: true)
+        textView.layoutManager.ensureLayout(for: textView.textContainer)
+
+        XCTAssertEqual(textView.bounds.width, 1200, accuracy: 0.5)
+        XCTAssertEqual(textView.textContainerInset.left, 220, accuracy: 0.5)
+        XCTAssertEqual(textView.textContainerInset.right, 220, accuracy: 0.5)
+        XCTAssertEqual(textView.textContainer.size.width, 760, accuracy: 0.5)
+
+        // Left margin outside the 760pt reading column must not trigger checkbox toggle.
+        XCTAssertNil(textView.taskCheckboxHitCharacterIndex(at: CGPoint(x: 10, y: 28)))
+        // Checkbox inside the centered 760pt column (offset by 220pt left inset) must hit.
+        XCTAssertNotNil(textView.taskCheckboxHitCharacterIndex(at: CGPoint(x: 230, y: 28)))
+    }
 }

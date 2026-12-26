@@ -988,6 +988,94 @@ final class LeafspanIPadUITests: XCTestCase {
     }
 
     @MainActor
+    func testLivePreviewEditorAllowsMarginScrollingAndClearsBottomBar() throws {
+        let fillerLines = (1...48).map { "Paragraph \($0) — testing full-width margin scroll behavior on iPadOS." }.joined(separator: "\n\n")
+        let plainLongMarkdown = "# Margin Scroll Test\n\n\(fillerLines)\n\nTAIL_END_MARKER\n"
+        try plainLongMarkdown.write(
+            to: vaultURL.appendingPathComponent("Long Margin Note.md"),
+            atomically: true,
+            encoding: .utf8
+        )
+
+        let segmentedMarkdown = """
+        ---
+        tags: [layout, scroll]
+        ---
+        # Segmented Margin Test
+
+        | Column A | Column B |
+        | --- | --- |
+        | Alpha | Beta |
+
+        \(fillerLines)
+
+        SEGMENTED_END_MARKER
+        """
+        try segmentedMarkdown.write(
+            to: vaultURL.appendingPathComponent("Segmented Margin Note.md"),
+            atomically: true,
+            encoding: .utf8
+        )
+
+        XCUIDevice.shared.orientation = .landscapeLeft
+        let app = launchApp()
+
+        let longCard = libraryItem(app, filename: "Long Margin Note.md")
+        XCTAssertTrue(longCard.waitForExistence(timeout: 10))
+        longCard.tap()
+
+        let backButton = app.buttons["leafspan.host.backToLibrary"]
+        XCTAssertTrue(backButton.waitForExistence(timeout: 8))
+
+        let editor = app.textViews["Markdown Editor"]
+        XCTAssertTrue(editor.waitForExistence(timeout: 6))
+        let windowFrame = app.windows.firstMatch.frame
+        XCTAssertGreaterThanOrEqual(
+            editor.frame.width,
+            windowFrame.width - 4,
+            "Live Markdown UITextView must span full viewport width so left/right margins scroll"
+        )
+
+        let shotDir = ProcessInfo.processInfo.environment["LEAFSPAN_UI_SHOT_DIR"]
+        func captureShot(_ name: String) throws {
+            guard let shotDir, !shotDir.isEmpty else { return }
+            let dirURL = URL(fileURLWithPath: shotDir, isDirectory: true)
+            try FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
+            try XCUIScreen.main.screenshot().pngRepresentation
+                .write(to: dirURL.appendingPathComponent(name), options: .atomic)
+        }
+
+        try captureShot("plain_margin_before.png")
+        let leftStart = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 40, dy: windowFrame.height * 0.72))
+        let leftEnd = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 40, dy: windowFrame.height * 0.20))
+        leftStart.press(forDuration: 0.05, thenDragTo: leftEnd)
+        try captureShot("plain_margin_after_left_drag.png")
+
+        backButton.tap()
+        let segmentedCard = libraryItem(app, filename: "Segmented Margin Note.md")
+        XCTAssertTrue(segmentedCard.waitForExistence(timeout: 8))
+        segmentedCard.tap()
+
+        let copyBlockButton = app.buttons["leafspan.liveRichBlock.copy"].firstMatch
+        XCTAssertTrue(copyBlockButton.waitForExistence(timeout: 6), "Segmented editor should render inline code block card")
+        XCTAssertTrue(copyBlockButton.isHittable, "Inline code block card should be visible before scrolling")
+        let initialCodeMinY = copyBlockButton.frame.minY
+        try captureShot("segmented_margin_before.png")
+
+        for _ in 0..<3 {
+            let rightStart = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: windowFrame.width - 40, dy: windowFrame.height * 0.72))
+            let rightEnd = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: windowFrame.width - 40, dy: windowFrame.height * 0.20))
+            rightStart.press(forDuration: 0.05, thenDragTo: rightEnd)
+        }
+        try captureShot("segmented_margin_after_right_drag.png")
+
+        XCTAssertTrue(
+            !copyBlockButton.exists || !copyBlockButton.isHittable || copyBlockButton.frame.minY < initialCodeMinY - 250,
+            "Dragging vertically in the right margin must scroll the segmented Live Markdown editor past the inline code block"
+        )
+    }
+
+    @MainActor
     func testHandwrittenManifestDocumentInfoDisplaysPagesShapesAndOCR() throws {
         let notePkg = vaultURL.appendingPathComponent("Manifest Sketch.leafnote", isDirectory: true)
         try FileManager.default.createDirectory(at: notePkg, withIntermediateDirectories: true)

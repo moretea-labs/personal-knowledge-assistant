@@ -491,11 +491,7 @@ struct MarkdownFilePreview: View {
             .foregroundStyle(appearance.theme.ink)
             .lineSpacing(appearance.readingScale.lineSpacing - 1)
             .scrollContentBackground(.hidden)
-            .frame(maxWidth: 760)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .padding(.horizontal, horizontalSizeClass == .compact ? 16 : 24)
-            .padding(.top, 16)
-            .padding(.bottom, 76)
             .background(appearance.theme.canvas)
             .accessibilityLabel(String(localized: "Markdown Editor"))
 

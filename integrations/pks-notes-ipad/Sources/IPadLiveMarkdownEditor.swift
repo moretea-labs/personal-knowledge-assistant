@@ -203,17 +203,28 @@ struct IPadLiveMarkdownEditor: View {
             syncedTextLength: lastSplicedTextLength
         )
         let activeSegments = displayState.segments
+        let horizontalPadding: CGFloat = horizontalSizeClass == .compact ? 16 : 24
+        let hasFrontmatter = cachedFrontmatter != nil
         VStack(alignment: .leading, spacing: 0) {
             if let frontmatter = cachedFrontmatter {
                 IPadLiveMarkdownTagCapsuleBar(frontmatter: frontmatter, theme: theme, onTap: onOpenTags)
+                    .frame(maxWidth: IPadMarkdownReadingColumnLayout.maxWidth, alignment: .leading)
+                    .frame(maxWidth: .infinity, alignment: .center)
+                    .padding(.horizontal, horizontalPadding)
+                    .padding(.top, 16)
             }
             if horizontalSizeClass == .compact || displayState.richBlocks.isEmpty {
                 IPadLiveMarkdownUITextViewRepresentable(
                     text: $text, selectionBox: $selectionBox, selectionRange: $selectionRange, requestedFocusRange: $requestedFocusRange,
                     requestedScrollRange: activeNonFocusingScrollBinding,
                     theme: theme, fontSize: fontSize, lineSpacing: lineSpacing, useSerifFont: useSerifFont,
-                    onOpenLink: onOpenLink, currentNoteURL: currentNoteURL, undoBridge: undoBridge
+                    onOpenLink: onOpenLink, currentNoteURL: currentNoteURL, undoBridge: undoBridge,
+                    centeredColumnMaxWidth: IPadMarkdownReadingColumnLayout.maxWidth,
+                    minimumHorizontalPadding: horizontalPadding,
+                    baseContentInset: UIEdgeInsets(top: hasFrontmatter ? 4 : 20, left: 0, bottom: 100, right: 0),
+                    bottomScrollIndicatorInset: 76
                 )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 ScrollViewReader { scrollProxy in
                     ScrollView {
@@ -292,7 +303,11 @@ struct IPadLiveMarkdownEditor: View {
                             .buttonStyle(.plain)
                         }
                     }
-                    .padding(.bottom, 24)
+                    .frame(maxWidth: IPadMarkdownReadingColumnLayout.maxWidth, alignment: .leading)
+                    .frame(maxWidth: .infinity, alignment: .top)
+                    .padding(.horizontal, horizontalPadding)
+                    .padding(.top, hasFrontmatter ? 4 : 16)
+                    .padding(.bottom, 100)
                     }
                     .scrollDismissesKeyboard(.interactively)
                     .onAppear {
@@ -320,6 +335,7 @@ struct IPadLiveMarkdownEditor: View {
                         scrollToRange?.wrappedValue = nil
                     }
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             IPadWikiLinkSuggestionBar(
                 text: $text,
@@ -328,6 +344,9 @@ struct IPadLiveMarkdownEditor: View {
                 currentNoteURL: currentNoteURL,
                 workspaceRoot: workspaceRoot,
                 theme: theme,
+                maxColumnWidth: IPadMarkdownReadingColumnLayout.maxWidth,
+                horizontalPadding: horizontalPadding,
+                bottomPadding: 76,
                 onInsertedRange: { requestedFocusRange = $0 }
             )
         }

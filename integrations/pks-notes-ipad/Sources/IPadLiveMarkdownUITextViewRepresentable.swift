@@ -19,6 +19,10 @@ struct IPadLiveMarkdownUITextViewRepresentable: UIViewRepresentable {
     var externalReferenceDefinitions: [String: String] = [:]
     var currentNoteURL: URL? = nil
     var undoBridge: IPadMarkdownEditorUndoBridge? = nil
+    var centeredColumnMaxWidth: CGFloat? = nil
+    var minimumHorizontalPadding: CGFloat = 0
+    var baseContentInset: UIEdgeInsets? = nil
+    var bottomScrollIndicatorInset: CGFloat = 0
 
     static func makeLiveTheme(
         theme: IPadActiveTheme,
@@ -96,9 +100,7 @@ struct IPadLiveMarkdownUITextViewRepresentable: UIViewRepresentable {
         textView.allowsEditingTextAttributes = false
         textView.smartQuotesType = .no
         textView.smartDashesType = .no
-        textView.textContainerInset = isScrollEnabled
-            ? UIEdgeInsets(top: 4, left: 0, bottom: 24, right: 0)
-            : UIEdgeInsets(top: 2, left: 0, bottom: 2, right: 0)
+        applyContainerLayout(to: textView)
         textView.textContainer.lineFragmentPadding = 0
         textView.tintColor = UIColor(theme.accent)
 
@@ -225,9 +227,25 @@ struct IPadLiveMarkdownUITextViewRepresentable: UIViewRepresentable {
         }
     }
 
+    private func applyContainerLayout(to textView: LiveMarkdownUITextView) {
+        let defaultInset = isScrollEnabled
+            ? UIEdgeInsets(top: 4, left: 0, bottom: 24, right: 0)
+            : UIEdgeInsets(top: 2, left: 0, bottom: 2, right: 0)
+        textView.centeredColumnMaxWidth = isScrollEnabled ? centeredColumnMaxWidth : nil
+        textView.minimumHorizontalPadding = isScrollEnabled ? minimumHorizontalPadding : 0
+        textView.baseContentInset = baseContentInset ?? defaultInset
+        textView.syncTextContainerInsetIfNeeded()
+        let indicatorBottom = isScrollEnabled ? max(0, bottomScrollIndicatorInset) : 0
+        let desiredIndicatorInsets = UIEdgeInsets(top: 0, left: 0, bottom: indicatorBottom, right: 0)
+        if textView.verticalScrollIndicatorInsets != desiredIndicatorInsets {
+            textView.verticalScrollIndicatorInsets = desiredIndicatorInsets
+        }
+    }
+
     func updateUIView(_ textView: LiveMarkdownUITextView, context: Context) {
         context.coordinator.parent = self
         textView.tintColor = UIColor(theme.accent)
+        applyContainerLayout(to: textView)
 
         let noteChanged = context.coordinator.lastNoteURL != currentNoteURL
         if noteChanged || (textView.markedTextRange == nil && !textView.isScribbleWriting && textView.text != text) {
