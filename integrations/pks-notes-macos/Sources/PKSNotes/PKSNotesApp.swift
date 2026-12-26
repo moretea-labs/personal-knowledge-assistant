@@ -3900,6 +3900,7 @@ struct NotesWindow: View {
                 }
                 .buttonStyle(.plain)
                 .help(language.text("Back"))
+                .accessibilityLabel(language.text("Back"))
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text(language.text("Link Section"))
@@ -4343,6 +4344,7 @@ struct NotesWindow: View {
                 }
                 .buttonStyle(.plain)
                 .help(language.text("Open in Split Pane"))
+                .accessibilityLabel(language.text("Open in Split Pane"))
                 .padding(.trailing, 4)
             } else if row.item.isCloudOnly && !(model.loadingNote && model.requestedNote?.standardizedFileURL == row.item.url.standardizedFileURL) {
                 Image(systemName: "icloud.and.arrow.down")

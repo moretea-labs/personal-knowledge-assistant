@@ -1780,7 +1780,7 @@ struct NativePDFPreview: View {
                             .contentShape(Circle())
                     }
                     .buttonStyle(.plain)
-                    .help(isChinese ? "高亮并添加批注" : "Highlight with note")
+                    .help(isChinese ? "高亮并添加批注" : "Highlight with note").accessibilityLabel(isChinese ? "高亮并添加批注" : "Highlight with note")
                     .popover(isPresented: $showingQuickNotePopover, arrowEdge: .top) {
                         VStack(alignment: .leading, spacing: 10) {
                             HStack(spacing: 8) {

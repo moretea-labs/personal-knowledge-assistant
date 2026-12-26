@@ -460,6 +460,7 @@ struct LocalRelationshipGraphView: View {
                     }
                     .buttonStyle(.plain)
                     .help(isChinese ? "新建并打开「\(item.link.rawTarget)」" : "Create and open \"\(item.link.rawTarget)\"")
+                    .accessibilityLabel(isChinese ? "新建并打开「\(item.link.rawTarget)」" : "Create and open \"\(item.link.rawTarget)\"")
                 } else {
                     Text(item.link.rawTarget)
                         .font(.system(size: 10, design: .monospaced))

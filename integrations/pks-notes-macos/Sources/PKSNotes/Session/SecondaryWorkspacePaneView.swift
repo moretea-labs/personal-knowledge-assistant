@@ -437,6 +437,9 @@ struct SecondaryWorkspacePaneView: View {
                             .foregroundStyle(.secondary)
                     }
                     .buttonStyle(.plain)
+                    .help(language.resolved == .simplifiedChinese ? "清除搜索" : "Clear search")
+                    .accessibilityLabel(language.resolved == .simplifiedChinese ? "清除搜索" : "Clear search")
+                    .accessibilityIdentifier("pks-secondary-picker-clear")
                 }
             }
             .padding(.horizontal, 10)
