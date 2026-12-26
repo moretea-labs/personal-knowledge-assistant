@@ -26,26 +26,46 @@ enum IPadCoordinatedFileReader {
         }
     }
 
+    static func isEvictedPlaceholder(
+        at url: URL,
+        fileManager: FileManager = .default
+    ) -> Bool {
+        LeafspanCloudFileInspector.hasEvictedPlaceholder(at: url, fileManager: fileManager)
+            || LeafspanCloudFileInspector.isDataless(url)
+    }
+
+    static func shouldSkipDirectRead(isEvicted: Bool) -> Bool {
+        isEvicted
+    }
+
     static func readData(from url: URL) throws -> Data {
-        // 1. Fast path: read directly if already materialized locally.
-        if let direct = try? Data(contentsOf: url, options: [.mappedIfSafe]) {
+        let evictedBeforeScope = isEvictedPlaceholder(at: url)
+
+        // 1. Fast path: read directly only when materialized locally (avoid stalling on evicted iCloud placeholders).
+        if !shouldSkipDirectRead(isEvicted: evictedBeforeScope),
+           let direct = try? Data(contentsOf: url, options: [.mappedIfSafe]) {
             return direct
         }
 
-        // 2. Try per-file security scope if needed.
+        // 2. Keep per-file security scope active across fallback direct/coordinated reads.
         let scoped = url.startAccessingSecurityScopedResource()
         defer {
             if scoped {
                 url.stopAccessingSecurityScopedResource()
             }
         }
-        if scoped, let direct = try? Data(contentsOf: url, options: [.mappedIfSafe]) {
+        let evicted = evictedBeforeScope || isEvictedPlaceholder(at: url)
+        if scoped,
+           !shouldSkipDirectRead(isEvicted: evicted),
+           let direct = try? Data(contentsOf: url, options: [.mappedIfSafe]) {
             return direct
         }
 
-        // 3. If evicted in iCloud Drive, trigger download before coordinated read.
-        if let values = try? url.resourceValues(forKeys: [.ubiquitousItemDownloadingStatusKey]),
-           values.ubiquitousItemDownloadingStatus == .notDownloaded {
+        // 3. If evicted in iCloud Drive (dataless, .icloud placeholder, or notDownloaded), trigger download before coordinated read.
+        if evicted {
+            try? FileManager.default.startDownloadingUbiquitousItem(at: url)
+        } else if let values = try? url.resourceValues(forKeys: [.ubiquitousItemDownloadingStatusKey]),
+                  values.ubiquitousItemDownloadingStatus == .notDownloaded {
             try? FileManager.default.startDownloadingUbiquitousItem(at: url)
         }
 
@@ -187,8 +207,9 @@ enum IPadCoordinatedFileReader {
     }
 
     static func loadPDF(from url: URL) -> PDFDocument? {
-        // 1. Fast direct path
-        if let direct = PDFDocument(url: url), direct.pageCount > 0 {
+        // 1. Fast direct path only when materialized locally (avoid stalling on evicted iCloud PDFs).
+        if !shouldSkipDirectRead(isEvicted: isEvictedPlaceholder(at: url)),
+           let direct = PDFDocument(url: url), direct.pageCount > 0 {
             return direct
         }
         // 2. Fallback via readData (handles security scope + iCloud download)
@@ -259,16 +280,20 @@ struct IPadCloudStatusBadge: View {
             LeafspanCloudFileInspector.status(for: target)
         }.value
         guard !Task.isCancelled else { return }
-        status = detected
+        if status != detected {
+            status = detected
+        }
         if detected != .local {
             let filePresenter = LeafspanDocumentFilePresenter(url: target) { _ in
                 Task { @MainActor in
-                    guard self.url.standardizedFileURL == target else { return }
+                    guard !Task.isCancelled, self.url.standardizedFileURL == target else { return }
                     let refreshed = await Task.detached(priority: .utility) {
                         LeafspanCloudFileInspector.status(for: target)
                     }.value
-                    guard self.url.standardizedFileURL == target else { return }
-                    status = refreshed
+                    guard !Task.isCancelled, self.url.standardizedFileURL == target else { return }
+                    if status != refreshed {
+                        status = refreshed
+                    }
                 }
             }
             presenter = filePresenter

@@ -3457,4 +3457,25 @@ final class LeafspanIPadLifecycleTests: XCTestCase {
         XCTAssertTrue(changedIndices.contains(1), "Fence opening line must be restyled")
         XCTAssertTrue(changedIndices.contains(2), "Code line inside fence must be restyled when language changes")
     }
+
+    func testCoordinatedFileReaderSkipsDirectReadForEvictedPlaceholder() throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("LeafspanCloudReaderTests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let targetNote = dir.appendingPathComponent("RemoteNote.md")
+        let placeholder = dir.appendingPathComponent(".RemoteNote.md.icloud")
+        try Data().write(to: placeholder)
+
+        XCTAssertTrue(IPadCoordinatedFileReader.isEvictedPlaceholder(at: targetNote))
+        XCTAssertTrue(IPadCoordinatedFileReader.shouldSkipDirectRead(isEvicted: true))
+        XCTAssertFalse(IPadCoordinatedFileReader.shouldSkipDirectRead(isEvicted: false))
+
+        let localNote = dir.appendingPathComponent("LocalNote.md")
+        try Data("# Hello\r\nWorld".utf8).write(to: localNote)
+        XCTAssertFalse(IPadCoordinatedFileReader.isEvictedPlaceholder(at: localNote))
+        let loaded = try IPadCoordinatedFileReader.loadMarkdown(from: localNote)
+        XCTAssertEqual(loaded.draft, "# Hello\nWorld")
+    }
 }
