@@ -88,7 +88,12 @@ final class WorkspaceCloudStatusObserver: ObservableObject {
     func requestDownload() {
         guard let target = observedURL else { return }
         Task.detached(priority: .userInitiated) {
-            try? FileManager.default.startDownloadingUbiquitousItem(at: target)
+            let fm = FileManager.default
+            let downloadTarget = (!fm.fileExists(atPath: target.path)
+                && LeafspanCloudFileInspector.hasEvictedPlaceholder(at: target, fileManager: fm))
+                ? LeafspanCloudFileInspector.hiddenICloudPlaceholderURL(for: target)
+                : target
+            try? fm.startDownloadingUbiquitousItem(at: downloadTarget)
         }
         debounceTask?.cancel()
         debounceTask = nil
@@ -438,7 +443,7 @@ enum WorkspaceCloudDownloadActions {
             let pending: [URL] = await Task.detached(priority: .utility) {
                 var found: [URL] = []
                 WorkspaceFiles.visitFlatFiles(in: folder) { fileURL in
-                    if WorkspaceFiles.isDataless(fileURL) {
+                    if WorkspaceFiles.isDataless(fileURL) || LeafspanCloudFileInspector.hasEvictedPlaceholder(at: fileURL) {
                         found.append(fileURL)
                     }
                 }
@@ -455,7 +460,11 @@ enum WorkspaceCloudDownloadActions {
             let result = await Task.detached(priority: .utility) { () -> (completedCount: Int, remainingCount: Int) in
                 let fm = FileManager.default
                 for fileURL in pending {
-                    try? fm.startDownloadingUbiquitousItem(at: fileURL)
+                    let downloadTarget = (!fm.fileExists(atPath: fileURL.path)
+                        && LeafspanCloudFileInspector.hasEvictedPlaceholder(at: fileURL, fileManager: fm))
+                        ? LeafspanCloudFileInspector.hiddenICloudPlaceholderURL(for: fileURL)
+                        : fileURL
+                    try? fm.startDownloadingUbiquitousItem(at: downloadTarget)
                 }
                 let clock = ContinuousClock()
                 let deadline = clock.now.advanced(by: .seconds(45))
@@ -465,7 +474,7 @@ enum WorkspaceCloudDownloadActions {
                     try? await Task.sleep(for: .milliseconds(250))
                     var newlyDone: [URL] = []
                     remaining = remaining.filter { fileURL in
-                        if !WorkspaceFiles.isDataless(fileURL) {
+                        if !WorkspaceFiles.isDataless(fileURL) && !LeafspanCloudFileInspector.hasEvictedPlaceholder(at: fileURL) {
                             newlyDone.append(fileURL)
                             return false
                         }

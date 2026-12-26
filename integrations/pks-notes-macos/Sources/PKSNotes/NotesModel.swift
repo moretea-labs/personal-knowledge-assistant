@@ -2414,7 +2414,8 @@ final class NotesModel: ObservableObject {
             catch { return }
             guard !Task.isCancelled,
                   WorkspaceFiles.contains(candidate, in: canonicalRoot),
-                  !WorkspaceFiles.isDataless(candidate) else { return }
+                  !WorkspaceFiles.isDataless(candidate),
+                  !LeafspanCloudFileInspector.hasEvictedPlaceholder(at: candidate) else { return }
             // Local files need no content prefetch; touching the cheap file stamp keeps
             // this intent path metadata-only and cannot start a cloud transfer.
             _ = WorkspaceFiles.fileStamp(candidate)
@@ -2578,12 +2579,17 @@ final class NotesModel: ObservableObject {
 
         Task.detached(priority: .utility) {
             for candidate in candidates {
+                let fm = FileManager.default
                 guard !Task.isCancelled,
                       ["md", "markdown"].contains(candidate.pathExtension.lowercased()),
-                      WorkspaceFiles.contains(candidate, in: root),
-                      FileManager.default.isUbiquitousItem(at: candidate) else { continue }
-                if WorkspaceFiles.isDataless(candidate) {
-                    try? FileManager.default.startDownloadingUbiquitousItem(at: candidate)
+                      WorkspaceFiles.contains(candidate, in: root) else { continue }
+                let hasHiddenPlaceholder = !fm.fileExists(atPath: candidate.path)
+                    && LeafspanCloudFileInspector.hasEvictedPlaceholder(at: candidate, fileManager: fm)
+                if hasHiddenPlaceholder {
+                    let placeholder = LeafspanCloudFileInspector.hiddenICloudPlaceholderURL(for: candidate)
+                    try? fm.startDownloadingUbiquitousItem(at: placeholder)
+                } else if fm.isUbiquitousItem(at: candidate), WorkspaceFiles.isDataless(candidate) {
+                    try? fm.startDownloadingUbiquitousItem(at: candidate)
                 }
             }
         }

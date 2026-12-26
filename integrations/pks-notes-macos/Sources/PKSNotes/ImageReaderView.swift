@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import LeafspanShared
 
 enum ImageDocumentLoadFailure: Error, Equatable {
     case missing
@@ -55,7 +56,7 @@ enum ImageDocumentLoading {
                         return .failure(.permissionDenied)
                     }
                 }
-                if WorkspaceFiles.isDataless(url) { return .failure(.cloudUnavailable) }
+                if WorkspaceFiles.isDataless(url) || LeafspanCloudFileInspector.hasEvictedPlaceholder(at: url) { return .failure(.cloudUnavailable) }
                 return .failure(.unreadable)
             }
         }

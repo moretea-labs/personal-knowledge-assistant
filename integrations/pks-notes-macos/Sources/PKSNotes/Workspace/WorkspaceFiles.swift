@@ -139,10 +139,15 @@ enum WorkspaceFiles {
         _ url: URL,
         timeout: Duration = .seconds(10)
     ) async throws {
-        guard FileManager.default.isUbiquitousItem(at: url),
-              isDataless(url) else { return }
+        let fm = FileManager.default
+        let hasHiddenPlaceholder = !fm.fileExists(atPath: url.path)
+            && LeafspanCloudFileInspector.hasEvictedPlaceholder(at: url, fileManager: fm)
+        guard hasHiddenPlaceholder || (fm.isUbiquitousItem(at: url) && isDataless(url)) else { return }
 
-        try FileManager.default.startDownloadingUbiquitousItem(at: url)
+        let downloadTarget = hasHiddenPlaceholder
+            ? LeafspanCloudFileInspector.hiddenICloudPlaceholderURL(for: url)
+            : url
+        try fm.startDownloadingUbiquitousItem(at: downloadTarget)
         let clock = ContinuousClock()
         let deadline = clock.now.advanced(by: timeout)
         while clock.now < deadline {
@@ -150,10 +155,10 @@ enum WorkspaceFiles {
             // On modern File Provider, the POSIX dataless flag is the actual
             // read-readiness authority; resourceValues can remain "NotDownloaded"
             // until the transfer has completely materialized.
-            if !isDataless(url) { return }
+            if fm.fileExists(atPath: url.path), !isDataless(url) { return }
             try await Task.sleep(for: .milliseconds(100))
         }
-        if !isDataless(url) { return }
+        if fm.fileExists(atPath: url.path), !isDataless(url) { return }
         throw CocoaError(.fileReadUnknown)
     }
 
@@ -194,7 +199,7 @@ enum WorkspaceFiles {
     }
 
     private static func readStableDataForOpening(_ url: URL) async throws -> (data: Data, stamp: WorkspaceFileStamp) {
-        if isDataless(url) {
+        if isDataless(url) || LeafspanCloudFileInspector.hasEvictedPlaceholder(at: url) {
             try await hydrateUbiquitousItemIfNeeded(url)
         }
 

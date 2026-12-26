@@ -165,7 +165,8 @@ final class WorkspaceRelationshipCoordinator {
                         guard !Task.isCancelled else { break }
                         let source = sources[nextCursor]
                         nextCursor += 1
-                        guard source != note, WorkspaceFiles.isDataless(source) else { continue }
+                        guard source != note,
+                              WorkspaceFiles.isDataless(source) || LeafspanCloudFileInspector.hasEvictedPlaceholder(at: source) else { continue }
                         attempted += 1
                         try? await WorkspaceFiles.hydrateUbiquitousItemIfNeeded(source)
                     }

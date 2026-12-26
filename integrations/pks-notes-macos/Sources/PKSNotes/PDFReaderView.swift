@@ -51,7 +51,7 @@ enum PDFDocumentLoading {
                 try handle.close()
                 guard let document = PDFDocument(url: url) else {
                     return .failure(
-                        WorkspaceFiles.isDataless(url) ? .cloudUnavailable : .invalidPDF
+                        (WorkspaceFiles.isDataless(url) || LeafspanCloudFileInspector.hasEvictedPlaceholder(at: url)) ? .cloudUnavailable : .invalidPDF
                     )
                 }
                 guard !document.isLocked else {
@@ -109,7 +109,7 @@ enum PDFDocumentLoading {
                   underlying !== value else { break }
             value = underlying
         }
-        if WorkspaceFiles.isDataless(url) { return .cloudUnavailable }
+        if WorkspaceFiles.isDataless(url) || LeafspanCloudFileInspector.hasEvictedPlaceholder(at: url) { return .cloudUnavailable }
         return .unreadable
     }
 }

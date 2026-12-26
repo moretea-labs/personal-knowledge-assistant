@@ -1992,6 +1992,7 @@ private struct GlobalSearchPalette: View {
         let targetID = item.id
         let head = await Task.detached(priority: .utility) { () -> String? in
             guard !WorkspaceFiles.isDataless(targetURL),
+                  !LeafspanCloudFileInspector.hasEvictedPlaceholder(at: targetURL),
                   let handle = try? FileHandle(forReadingFrom: targetURL) else { return nil }
             defer { try? handle.close() }
             guard let data = try? handle.read(upToCount: 1400), !data.isEmpty else { return nil }

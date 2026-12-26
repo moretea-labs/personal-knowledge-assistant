@@ -227,7 +227,9 @@ actor EmbeddedPKSLibraryIndexer {
     init(
         core: EmbeddedPKSCore,
         fileManager: FileManager = .default,
-        isDataless: @escaping @Sendable (URL) -> Bool = { WorkspaceFiles.isDataless($0) },
+        isDataless: @escaping @Sendable (URL) -> Bool = {
+            WorkspaceFiles.isDataless($0) || LeafspanCloudFileInspector.hasEvictedPlaceholder(at: $0)
+        },
         pdfContentScope: LeafspanPDFContentScopePolicy = .disabled
     ) {
         self.core = core

@@ -944,7 +944,7 @@ struct NotesWindow: View {
             loadedPDFDocument = nil
             loadedPDFLoadFailure = nil
             loadedPDFURL = nil
-            loadedPDFIsDownloading = WorkspaceFiles.isDataless(requestedURL)
+            loadedPDFIsDownloading = WorkspaceFiles.isDataless(requestedURL) || LeafspanCloudFileInspector.hasEvictedPlaceholder(at: requestedURL)
             let result = await PDFDocumentLoading.load(requestedURL)
             guard !Task.isCancelled,
                   activePDFFileURL?.standardizedFileURL == requestedURL,

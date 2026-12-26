@@ -428,6 +428,7 @@ enum WorkspaceBacklinks {
         }
         let stampedFiles: [(url: URL, stamp: LeafspanFileStamp)] = fileIndex.markdownFiles.compactMap { url in
             guard !WorkspaceFiles.isDataless(url),
+                  !LeafspanCloudFileInspector.hasEvictedPlaceholder(at: url),
                   let stamp = WorkspaceFiles.fileStamp(url) else { return nil }
             let modifiedTimeInterval = TimeInterval(stamp.modificationSeconds)
                 + (TimeInterval(stamp.modificationNanoseconds) / 1_000_000_000.0)
@@ -447,7 +448,7 @@ enum WorkspaceBacklinks {
         from source: URL,
         parseCache: WorkspaceBacklinkParseCache?
     ) -> SourceLinkLoadResult {
-        if WorkspaceFiles.isDataless(source) {
+        if WorkspaceFiles.isDataless(source) || LeafspanCloudFileInspector.hasEvictedPlaceholder(at: source) {
             return .skippedDataless
         }
         if let parseCache {

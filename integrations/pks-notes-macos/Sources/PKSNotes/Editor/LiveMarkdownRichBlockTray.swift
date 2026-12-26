@@ -618,7 +618,7 @@ private struct LiveImageThumbnailView: View {
                     nil
                 }
                 guard let fileURL = candidateURL else { return nil }
-                if WorkspaceFiles.isDataless(fileURL) {
+                if WorkspaceFiles.isDataless(fileURL) || LeafspanCloudFileInspector.hasEvictedPlaceholder(at: fileURL) {
                     return nil
                 }
                 guard let metadata = LocalAttachmentImageMetadata.inspect(fileURL) else { return nil }
