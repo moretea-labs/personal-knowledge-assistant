@@ -949,6 +949,7 @@ public enum LeafspanShortNotesFilter: Equatable, Hashable, Sendable {
     case tag(String)
 
     public static func topTags(from notes: [LeafspanShortNote], limit: Int = 8) -> [String] {
+        guard limit > 0 else { return [] }
         var counts: [String: (display: String, count: Int)] = [:]
         for note in notes {
             var seenInNote: Set<String> = []

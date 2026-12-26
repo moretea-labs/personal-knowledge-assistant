@@ -172,14 +172,7 @@ enum VoiceQuickCapturePanelPresenter {
     /// using `LeafspanShortNoteParser` and `LeafspanFrontmatterTagEditor`.
     enum TagHelper {
         static func parseDraft(_ raw: String) -> [String] {
-            let separators = CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: ",，;；"))
-            let tokens = raw.components(separatedBy: separators).map { token in
-                token
-                    .trimmingCharacters(in: .whitespacesAndNewlines)
-                    .trimmingCharacters(in: CharacterSet(charactersIn: "#"))
-                    .trimmingCharacters(in: .whitespacesAndNewlines)
-            }
-            return LeafspanFrontmatterTagEditor.normalizedTags(tokens)
+            LeafspanQuickCaptureTagHelper.parseDraft(raw)
         }
 
         static func canonicalTag(_ tag: String, suggestedTags: [String]) -> String {

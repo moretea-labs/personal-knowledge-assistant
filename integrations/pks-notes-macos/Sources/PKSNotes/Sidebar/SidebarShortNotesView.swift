@@ -435,6 +435,7 @@ struct SidebarShortNotesView: View {
                 .foregroundStyle(.tertiary)
             Spacer(minLength: 4)
             if isHovered && !isSelectingForMerge {
+                let isItemBusy = mutationGate.isItemInFlight(entry.url)
                 HStack(spacing: 2) {
                     Button {
                         togglePin(entry)
@@ -446,6 +447,7 @@ struct SidebarShortNotesView: View {
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    .disabled(isItemBusy)
                     .help(entry.note.isPinned ? (isChinese ? "取消置顶" : "Unpin") : (isChinese ? "置顶" : "Pin"))
                     .accessibilityLabel(entry.note.isPinned ? (isChinese ? "取消置顶" : "Unpin") : (isChinese ? "置顶" : "Pin"))
 
@@ -459,6 +461,7 @@ struct SidebarShortNotesView: View {
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    .disabled(isItemBusy)
                     .help(isChinese ? "转为长笔记" : "Promote to Long Note")
                     .accessibilityLabel(isChinese ? "转为长笔记" : "Promote to Long Note")
                 }
@@ -474,6 +477,7 @@ struct SidebarShortNotesView: View {
 
     @ViewBuilder
     private func shortNoteContextMenu(_ entry: LeafspanShortNoteStore.Entry) -> some View {
+        let isItemBusy = mutationGate.isItemInFlight(entry.url)
         Button {
             togglePin(entry)
         } label: {
@@ -484,12 +488,14 @@ struct SidebarShortNotesView: View {
                 systemImage: entry.note.isPinned ? "pin.slash" : "pin"
             )
         }
+        .disabled(isItemBusy)
 
         Button {
             promoteToLongNote(entry)
         } label: {
             Label(isChinese ? "转为长笔记" : "Promote to Long Note", systemImage: "arrow.up.doc")
         }
+        .disabled(isItemBusy)
 
         Button {
             activeFilter = SidebarShortNotesFilter.filterForEnteringMerge(
@@ -509,6 +515,7 @@ struct SidebarShortNotesView: View {
         } label: {
             Label(isChinese ? "删除" : "Delete", systemImage: "trash")
         }
+        .disabled(isItemBusy)
     }
 
     private var emptyState: some View {

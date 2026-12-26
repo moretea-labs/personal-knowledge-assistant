@@ -206,4 +206,101 @@ struct ShortNoteKitBoundaryTests {
         #expect(!md.contains("\"codeCommentTag\""))
         #expect(!md.contains("\"anchor\""))
     }
+
+    @Test("LeafspanShortNotesMutationGate enforces inline, merge, migration, and standardized URL locks")
+    func mutationGateBoundaries() {
+        var gate = LeafspanShortNotesMutationGate()
+
+        let inlineFirst = gate.beginInlineSave()
+        let inlineDuplicate = gate.beginInlineSave()
+        #expect(inlineFirst)
+        #expect(!inlineDuplicate)
+        gate.endInlineSave()
+        let inlineReacquired = gate.beginInlineSave()
+        #expect(inlineReacquired)
+        gate.endInlineSave()
+
+        let mergeFirst = gate.beginMerge()
+        let mergeDuplicate = gate.beginMerge()
+        #expect(mergeFirst)
+        #expect(!mergeDuplicate)
+        gate.endMerge()
+
+        let migrationFirst = gate.beginLegacyMigration()
+        let migrationDuplicate = gate.beginLegacyMigration()
+        #expect(migrationFirst)
+        #expect(!migrationDuplicate)
+        gate.endLegacyMigration()
+
+        let a = URL(fileURLWithPath: "/tmp/vault/Short Notes/alpha.md")
+        let aDot = URL(fileURLWithPath: "/tmp/vault/Short Notes/./alpha.md")
+        let b = URL(fileURLWithPath: "/tmp/vault/Short Notes/beta.md")
+
+        #expect(!gate.isItemInFlight(a))
+        let itemAFirst = gate.beginItemMutation(a)
+        #expect(itemAFirst)
+        #expect(gate.isItemInFlight(aDot))
+        let itemADuplicate = gate.beginItemMutation(aDot)
+        #expect(!itemADuplicate)
+        let itemBFirst = gate.beginItemMutation(b)
+        #expect(itemBFirst)
+
+        gate.endItemMutation(aDot)
+        #expect(!gate.isItemInFlight(a))
+        #expect(gate.isItemInFlight(b))
+        gate.endItemMutation(b)
+        #expect(!gate.isItemInFlight(b))
+    }
+
+    @Test("LeafspanShortNotesFilter handles topTags limits/tie-breaks, filtering, merge entry, and reconcile")
+    func shortNotesFilterBoundaries() {
+        let now = Date()
+        let n1 = LeafspanShortNote(
+            id: "Short Notes/1.md",
+            relativePath: "Short Notes/1.md",
+            title: "One",
+            body: "One",
+            previewText: "One",
+            tags: ["Work", "work", "Beta"],
+            isPinned: true,
+            createdAt: now,
+            modifiedAt: now,
+            source: "voice-ipad"
+        )
+        let n2 = LeafspanShortNote(
+            id: "Short Notes/2.md",
+            relativePath: "Short Notes/2.md",
+            title: "Two",
+            body: "Two",
+            previewText: "Two",
+            tags: ["work", "alpha"],
+            isPinned: false,
+            createdAt: now,
+            modifiedAt: now,
+            source: "macos"
+        )
+        let notes = [n1, n2]
+
+        #expect(LeafspanShortNotesFilter.topTags(from: notes, limit: 0).isEmpty)
+        #expect(LeafspanShortNotesFilter.topTags(from: notes, limit: -3).isEmpty)
+        // "Work" appears in both notes (count 2, deduped within n1); "alpha" & "Beta" tie at 1 -> alphabetical
+        #expect(LeafspanShortNotesFilter.topTags(from: notes, limit: 8) == ["Work", "alpha", "Beta"])
+        #expect(LeafspanShortNotesFilter.topTags(from: notes, limit: 2) == ["Work", "alpha"])
+
+        #expect(LeafspanShortNotesFilter.filter(notes, by: .all).count == 2)
+        #expect(LeafspanShortNotesFilter.filter(notes, by: .pinned).map(\.id) == ["Short Notes/1.md"])
+        #expect(LeafspanShortNotesFilter.filter(notes, by: .voice).map(\.id) == ["Short Notes/1.md"])
+        #expect(LeafspanShortNotesFilter.filter(notes, by: .tag("WORK")).count == 2)
+        #expect(LeafspanShortNotesFilter.matchesTag(.tag("WORK"), tag: "work"))
+        #expect(!LeafspanShortNotesFilter.matchesTag(.pinned, tag: "work"))
+
+        #expect(LeafspanShortNotesFilter.filterForEnteringMerge(current: .pinned, notes: notes) == .all)
+        #expect(LeafspanShortNotesFilter.filterForEnteringMerge(current: .tag("work"), notes: notes) == .tag("work"))
+        #expect(LeafspanShortNotesFilter.filterForEnteringMerge(current: .pinned, notes: [n1]) == .pinned)
+
+        #expect(LeafspanShortNotesFilter.reconciled(.pinned, for: [n2]) == .all)
+        #expect(LeafspanShortNotesFilter.reconciled(.voice, for: [n2]) == .all)
+        #expect(LeafspanShortNotesFilter.reconciled(.tag("WORK"), for: [n2]) == .tag("WORK"))
+        #expect(LeafspanShortNotesFilter.reconciled(.tag("Beta"), for: [n2]) == .all)
+    }
 }
