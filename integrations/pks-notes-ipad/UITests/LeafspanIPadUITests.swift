@@ -3032,4 +3032,79 @@ final class LeafspanIPadUITests: XCTestCase {
             }
         }
     }
+
+    @MainActor
+    func testLiveMarkdownTableEditor44ptTargetsAndRoundTrip() throws {
+        let tableNote = """
+        # Table Audit Note
+
+        | Feature | Status |
+        | --- | --- |
+        | Table Sheet | Draft |
+        """
+        try tableNote.write(to: vaultURL.appendingPathComponent("Table Audit.md"), atomically: true, encoding: .utf8)
+
+        let app = launchApp()
+
+        func saveShot(_ name: String) throws {
+            guard let shotDir = ProcessInfo.processInfo.environment["LEAFSPAN_UI_SHOT_DIR"], !shotDir.isEmpty else { return }
+            let dirURL = URL(fileURLWithPath: shotDir, isDirectory: true)
+            try FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
+            try XCUIScreen.main.screenshot().pngRepresentation
+                .write(to: dirURL.appendingPathComponent(name), options: .atomic)
+        }
+
+        let item = libraryItem(app, filename: "Table Audit.md")
+        XCTAssertTrue(item.waitForExistence(timeout: 10), "Seeded table note must appear in Library")
+        item.tap()
+
+        let editTableBtn = app.buttons["leafspan.liveRichBlock.editTable"]
+        XCTAssertTrue(editTableBtn.waitForExistence(timeout: 10), "Edit Table button must appear on live table card")
+        XCTAssertGreaterThanOrEqual(editTableBtn.frame.height, 43.5, "Edit Table button must meet 44pt height target")
+
+        let copyBtn = app.buttons["leafspan.liveRichBlock.copy"]
+        XCTAssertTrue(copyBtn.exists)
+        XCTAssertGreaterThanOrEqual(copyBtn.frame.width, 43.5)
+        XCTAssertGreaterThanOrEqual(copyBtn.frame.height, 43.5)
+
+        let sourceBtn = app.buttons["leafspan.liveRichBlock.toggleSource"]
+        XCTAssertTrue(sourceBtn.exists)
+        XCTAssertGreaterThanOrEqual(sourceBtn.frame.height, 43.5)
+
+        try saveShot("ipad_live_table_card_44pt.png")
+
+        editTableBtn.tap()
+
+        let alignBtn = app.buttons["leafspan.tableEditor.col.align.0"]
+        XCTAssertTrue(alignBtn.waitForExistence(timeout: 6), "Visual Table Editor alignment button must appear")
+
+        for identifier in [
+            "leafspan.tableEditor.col.align.0",
+            "leafspan.tableEditor.col.remove.0",
+            "leafspan.tableEditor.removeRow.0"
+        ] {
+            let btn = app.buttons[identifier]
+            XCTAssertTrue(btn.exists, "\(identifier) must exist")
+            XCTAssertGreaterThanOrEqual(btn.frame.width, 43.5, "\(identifier) must meet 44pt width target")
+            XCTAssertGreaterThanOrEqual(btn.frame.height, 43.5, "\(identifier) must meet 44pt height target")
+        }
+
+        let addRowBtn = app.buttons["leafspan.tableEditor.addRow"]
+        let addColBtn = app.buttons["leafspan.tableEditor.addColumn"]
+        XCTAssertTrue(addRowBtn.exists)
+        XCTAssertTrue(addColBtn.exists)
+        XCTAssertGreaterThanOrEqual(addRowBtn.frame.height, 43.5)
+        XCTAssertGreaterThanOrEqual(addColBtn.frame.height, 43.5)
+
+        alignBtn.tap()
+        addRowBtn.tap()
+        try saveShot("ipad_table_editor_44pt.png")
+
+        let applyBtn = app.buttons["leafspan.tableEditor.apply"]
+        XCTAssertTrue(applyBtn.exists)
+        applyBtn.tap()
+
+        XCTAssertTrue(editTableBtn.waitForExistence(timeout: 6), "Inline table card must remain visible after applying edit")
+        try saveShot("ipad_live_table_after_apply.png")
+    }
 }

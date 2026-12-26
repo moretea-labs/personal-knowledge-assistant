@@ -658,3 +658,7 @@
 "Heading 2" = "二级标题";
 "Increase Indent" = "增加缩进";
 "Decrease Indent" = "减少缩进";
+"Left" = "左对齐";
+"Right" = "右对齐";
+"Column %d Header" = "第 %d 列标题";
+"Row %d, Column %d" = "第 %d 行，第 %d 列";

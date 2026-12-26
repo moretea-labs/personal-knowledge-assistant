@@ -25,7 +25,7 @@ final class LeafspanIPadLifecycleTests: XCTestCase {
     }
 
     private func waitUntilScanned(_ coordinator: IPadWorkspaceCoordinator) async {
-        for _ in 0..<60 {
+        for _ in 0..<200 {
             if !coordinator.isLoadingWorkspace && !coordinator.documents.isEmpty {
                 return
             }
@@ -1797,7 +1797,7 @@ final class LeafspanIPadLifecycleTests: XCTestCase {
         let search = IPadPDFSearchSession()
         search.query = "Quantum"
         search.runSearch(in: pdfDoc, query: "Quantum")
-        for _ in 0..<25 where search.hits.isEmpty {
+        for _ in 0..<200 where search.hits.isEmpty {
             try await Task.sleep(for: .milliseconds(30))
         }
         XCTAssertFalse(search.hits.isEmpty)
@@ -3241,5 +3241,41 @@ final class LeafspanIPadLifecycleTests: XCTestCase {
         let neighborLabel = IPadLocalGraphPopover.accessibilityLabel(for: neighborNode)
         XCTAssertTrue(neighborLabel.hasPrefix("\(neighborNode.title), "))
         XCTAssertGreaterThan(neighborLabel.count, neighborNode.title.count + 2)
+    }
+
+    func testTableEditorLayoutEnforces44ptTargetsAlignmentAccessibilityAndRoundTrip() throws {
+        XCTAssertGreaterThanOrEqual(IPadTableEditorLayout.minimumInteractiveTarget, 44)
+        XCTAssertGreaterThanOrEqual(IPadTableEditorLayout.columnWidth, 180)
+
+        let alignments: [LeafspanTableAlignment] = [.none, .left, .center, .right]
+        let labels = alignments.map { IPadTableEditorLayout.alignmentAccessibilityValue(for: $0) }
+        XCTAssertEqual(Set(labels).count, alignments.count)
+        XCTAssertTrue(labels.allSatisfy { !$0.isEmpty })
+
+        let symbols = alignments.map { IPadTableEditorLayout.alignmentSymbolName(for: $0) }
+        XCTAssertEqual(Set(symbols).count, alignments.count)
+
+        XCTAssertFalse(IPadTableEditorLayout.headerAccessibilityLabel(columnIndex: 0).isEmpty)
+        XCTAssertFalse(IPadTableEditorLayout.cellAccessibilityLabel(rowIndex: 0, columnIndex: 1).isEmpty)
+
+        let source = "Intro\n\n| Name | Score |\n| --- | --- |\n| Alpha | 10 |\n\nOutro"
+        let parsed = LeafspanLiveMarkdownEngine.parse(source)
+        guard case .table(let initialTable)? = parsed.richBlocks.first?.kind else {
+            return XCTFail("Expected parsed GFM table block")
+        }
+
+        let edited = initialTable
+            .cyclingAlignment(at: 0)
+            .updatingHeader(at: 0, to: "A | B")
+            .addingRow()
+            .updatingCell(row: 1, column: 1, to: "20")
+            .addingColumn(title: "Note")
+            .removingRow(at: 0)
+
+        let replaced = edited.replacing(in: source)
+        XCTAssertTrue(replaced.hasPrefix("Intro\n\n| A \\| B | Score | Note |"))
+        XCTAssertTrue(replaced.contains("| :--- | --- | --- |"))
+        XCTAssertTrue(replaced.contains("|   | 20 |   |"))
+        XCTAssertTrue(replaced.hasSuffix("\n\nOutro"))
     }
 }

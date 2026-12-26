@@ -96,7 +96,7 @@ struct IPadLiveInlineRichBlockCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
+            HStack(spacing: 2) {
                 Label(kindDisplayTitle(block.kind), systemImage: kindIconName(block.kind))
                     .font(.system(size: 11.5, weight: .semibold))
                     .foregroundStyle(theme.ink.opacity(0.68))
@@ -111,6 +111,9 @@ struct IPadLiveInlineRichBlockCard: View {
                         Text(String(localized: "Edit Table"))
                             .font(.system(size: 11.5, weight: .medium))
                             .foregroundStyle(theme.accent)
+                            .padding(.horizontal, 8)
+                            .frame(minHeight: LeafspanDesignMetrics.minimumInteractiveTarget)
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .accessibilityIdentifier("leafspan.liveRichBlock.editTable")
@@ -125,8 +128,13 @@ struct IPadLiveInlineRichBlockCard: View {
                         Image(systemName: didCopySource ? "checkmark" : "doc.on.doc")
                             .font(.system(size: 11.5, weight: .medium))
                             .foregroundStyle(didCopySource ? theme.accent : theme.ink.opacity(0.68))
-                            .padding(5)
+                            .frame(width: 26, height: 26)
                             .background(Circle().fill(theme.canvas.opacity(0.75)))
+                            .frame(
+                                minWidth: LeafspanDesignMetrics.minimumInteractiveTarget,
+                                minHeight: LeafspanDesignMetrics.minimumInteractiveTarget
+                            )
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(String(localized: "Copy"))
@@ -140,8 +148,13 @@ struct IPadLiveInlineRichBlockCard: View {
                         Image(systemName: "arrow.up.left.and.arrow.down.right")
                             .font(.system(size: 11.5, weight: .medium))
                             .foregroundStyle(theme.ink.opacity(0.68))
-                            .padding(5)
+                            .frame(width: 26, height: 26)
                             .background(Circle().fill(theme.canvas.opacity(0.75)))
+                            .frame(
+                                minWidth: LeafspanDesignMetrics.minimumInteractiveTarget,
+                                minHeight: LeafspanDesignMetrics.minimumInteractiveTarget
+                            )
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(String(localized: "Expand"))
@@ -157,8 +170,10 @@ struct IPadLiveInlineRichBlockCard: View {
                             .font(.system(size: 11.5, weight: .medium))
                             .foregroundStyle(theme.ink.opacity(0.64))
                             .padding(.horizontal, 8)
-                            .padding(.vertical, 3)
+                            .padding(.vertical, 4)
                             .background(Capsule(style: .continuous).fill(theme.canvas.opacity(0.75)))
+                            .frame(minHeight: LeafspanDesignMetrics.minimumInteractiveTarget)
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .keyboardShortcut(isSourceEditorFocused ? KeyboardShortcut(.escape, modifiers: []) : nil)
@@ -185,8 +200,10 @@ struct IPadLiveInlineRichBlockCard: View {
                     }
                     .foregroundStyle(isEditingSource ? theme.accent : theme.ink.opacity(0.64))
                     .padding(.horizontal, 8)
-                    .padding(.vertical, 3)
+                    .padding(.vertical, 4)
                     .background(Capsule(style: .continuous).fill(theme.canvas.opacity(0.75)))
+                    .frame(minHeight: LeafspanDesignMetrics.minimumInteractiveTarget)
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .keyboardShortcut((isEditingSource && isSourceEditorFocused) ? KeyboardShortcut(.return, modifiers: [.command, .shift]) : nil)
@@ -304,7 +321,10 @@ struct IPadLiveInlineRichBlockCard: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(Rectangle())
                 .onTapGesture { onEditTable(table) }
+                .accessibilityElement(children: .combine)
+                .accessibilityLabel(String(localized: "Edit Table"))
                 .accessibilityAddTraits(.isButton)
+                .accessibilityIdentifier("leafspan.liveRichBlock.tablePreview")
         }
     }
 

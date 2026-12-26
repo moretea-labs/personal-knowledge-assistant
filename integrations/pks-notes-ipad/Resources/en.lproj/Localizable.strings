@@ -658,3 +658,7 @@
 "Heading 2" = "Heading 2";
 "Increase Indent" = "Increase Indent";
 "Decrease Indent" = "Decrease Indent";
+"Left" = "Left";
+"Right" = "Right";
+"Column %d Header" = "Column %d Header";
+"Row %d, Column %d" = "Row %d, Column %d";
