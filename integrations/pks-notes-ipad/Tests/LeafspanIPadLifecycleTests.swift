@@ -3028,4 +3028,88 @@ final class LeafspanIPadLifecycleTests: XCTestCase {
         )
         XCTAssertNil(pending)
     }
+
+    func testLocalGraphCanvasLayoutInsetsEdgeNodesAndDisplayStatePreventsEmptyFlash() {
+        let size = CGSize(width: 352, height: 210)
+        let center = IPadLocalGraphCanvasLayout.point(for: CGPoint(x: 0.5, y: 0.5), in: size)
+        XCTAssertEqual(center.x, size.width / 2, accuracy: 0.5)
+        XCTAssertEqual(center.y, size.height / 2, accuracy: 0.5)
+
+        let leftEdge = IPadLocalGraphCanvasLayout.point(for: CGPoint(x: 0.06, y: 0.5), in: size)
+        let rightEdge = IPadLocalGraphCanvasLayout.point(for: CGPoint(x: 0.94, y: 0.5), in: size)
+        let topEdge = IPadLocalGraphCanvasLayout.point(for: CGPoint(x: 0.5, y: 0.10), in: size)
+        let bottomEdge = IPadLocalGraphCanvasLayout.point(for: CGPoint(x: 0.5, y: 0.90), in: size)
+        XCTAssertGreaterThanOrEqual(leftEdge.x, 40, "Left ring node must keep room for half of 76pt label")
+        XCTAssertLessThanOrEqual(rightEdge.x, size.width - 40, "Right ring node must keep room for half of 76pt label")
+        XCTAssertGreaterThanOrEqual(topEdge.y, 24)
+        XCTAssertLessThanOrEqual(bottomEdge.y, size.height - 24)
+        XCTAssertEqual(IPadLocalGraphCanvasLayout.point(for: CGPoint(x: 0.5, y: 0.5), in: .zero), .zero)
+
+        // While workspaceIndex is still nil on first open, show loading instead of empty state.
+        XCTAssertEqual(
+            IPadLocalGraphDisplayState.resolve(
+                locateQuery: "",
+                hasWorkspaceRoot: true,
+                hasWorkspaceIndex: false,
+                documentGraph: nil
+            ),
+            .loading
+        )
+        XCTAssertEqual(
+            IPadLocalGraphDisplayState.resolve(
+                locateQuery: "note",
+                hasWorkspaceRoot: true,
+                hasWorkspaceIndex: false,
+                documentGraph: nil
+            ),
+            .locateResults
+        )
+
+        let nonEmptyGraph = LeafspanDocumentLinkGraph(
+            workspaceRootPath: "/tmp/vault",
+            indexRevision: 1,
+            centerRelativePath: "a.md",
+            nodes: [],
+            edges: [
+                LeafspanDocumentLinkEdge(
+                    id: "a.md->b.md",
+                    fromRelativePath: "a.md",
+                    toRelativePath: "b.md",
+                    direction: .outgoing,
+                    headingAnchors: [],
+                    referenceCount: 1
+                )
+            ],
+            brokenLinks: [],
+            ambiguousLinks: []
+        )
+        XCTAssertEqual(
+            IPadLocalGraphDisplayState.resolve(
+                locateQuery: "   ",
+                hasWorkspaceRoot: true,
+                hasWorkspaceIndex: true,
+                documentGraph: nonEmptyGraph
+            ),
+            .graph(nonEmptyGraph)
+        )
+
+        let emptyGraph = LeafspanDocumentLinkGraph(
+            workspaceRootPath: "/tmp/vault",
+            indexRevision: 1,
+            centerRelativePath: "a.md",
+            nodes: [],
+            edges: [],
+            brokenLinks: [],
+            ambiguousLinks: []
+        )
+        XCTAssertEqual(
+            IPadLocalGraphDisplayState.resolve(
+                locateQuery: "",
+                hasWorkspaceRoot: true,
+                hasWorkspaceIndex: true,
+                documentGraph: emptyGraph
+            ),
+            .empty
+        )
+    }
 }

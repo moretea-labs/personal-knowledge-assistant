@@ -2652,4 +2652,72 @@ final class LeafspanIPadUITests: XCTestCase {
         )
         try saveShot("03_starter_guide_opened.png")
     }
+
+    @MainActor
+    func testIPadRegularLocalGraphPopoverRendersImmediatelyAndNavigates() throws {
+        try "# Welcome Note\n\nLinks to [[Linked Target]] and [[Missing Followup]]."
+            .write(to: vaultURL.appendingPathComponent("Welcome Note.md"), atomically: true, encoding: .utf8)
+        try "# Linked Target\n\nReferenced from Welcome Note."
+            .write(to: vaultURL.appendingPathComponent("Linked Target.md"), atomically: true, encoding: .utf8)
+        try "# Backlink Source\n\nPoints back to [[Welcome Note]]."
+            .write(to: vaultURL.appendingPathComponent("Backlink Source.md"), atomically: true, encoding: .utf8)
+
+        let app = XCUIApplication()
+        app.launchArguments += [
+            "-LEAFSPAN_UITEST_WORKSPACE", vaultURL.path,
+            "-AppleLanguages", "(en)",
+            "-AppleLocale", "en_US",
+            "-ApplePersistenceIgnoreState", "YES"
+        ]
+        app.launch()
+
+        let shotDir = ProcessInfo.processInfo.environment["LEAFSPAN_UI_SHOT_DIR"]
+        func saveShot(_ name: String) throws {
+            guard let shotDir, !shotDir.isEmpty else { return }
+            let dirURL = URL(fileURLWithPath: shotDir, isDirectory: true)
+            try FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
+            try XCUIScreen.main.screenshot().pngRepresentation
+                .write(to: dirURL.appendingPathComponent(name), options: .atomic)
+        }
+
+        let welcomeCard = libraryItem(app, filename: "Welcome Note.md")
+        XCTAssertTrue(welcomeCard.waitForExistence(timeout: 10))
+        welcomeCard.tap()
+
+        let graphToolbarButton = app.buttons["leafspan.markdown.localGraph"]
+        guard graphToolbarButton.waitForExistence(timeout: 6) else {
+            throw XCTSkip("Regular-width Local Graph toolbar button only appears in regular size class")
+        }
+        graphToolbarButton.tap()
+
+        let graphCanvas = app.otherElements["leafspan.ipad.localGraph"]
+        XCTAssertTrue(
+            graphCanvas.waitForExistence(timeout: 8),
+            "Local Graph canvas must appear immediately inside iPad popover without scrolling or resizing"
+        )
+        XCTAssertGreaterThan(graphCanvas.frame.width, 200, "Graph canvas must resolve non-zero width on initial presentation")
+        XCTAssertGreaterThan(graphCanvas.frame.height, 150, "Graph canvas must resolve full height on initial presentation")
+
+        let searchField = app.textFields["leafspan.localGraph.searchField"]
+        XCTAssertTrue(searchField.waitForExistence(timeout: 4), "Inline locate search field must be visible immediately")
+        let linkedTargetBtn = app.buttons.matching(NSPredicate(format: "label CONTAINS[cd] %@", "Linked Target")).firstMatch
+        let backlinkSourceBtn = app.buttons.matching(NSPredicate(format: "label CONTAINS[cd] %@", "Backlink Source")).firstMatch
+        XCTAssertTrue(linkedTargetBtn.waitForExistence(timeout: 4), "Outgoing neighbor must appear immediately")
+        XCTAssertTrue(backlinkSourceBtn.waitForExistence(timeout: 4), "Incoming backlink neighbor must appear immediately")
+
+        try saveShot("ipad_local_graph_popover_initial.png")
+
+        // Verify locate search & Reset flow.
+        searchField.tap()
+        searchField.typeText("Backlink")
+        let locateHit = app.buttons.matching(NSPredicate(format: "label CONTAINS[cd] %@", "Backlink Source")).firstMatch
+        XCTAssertTrue(locateHit.waitForExistence(timeout: 4))
+        locateHit.tap()
+
+        let resetButton = app.buttons["leafspan.localGraph.reset"]
+        XCTAssertTrue(resetButton.waitForExistence(timeout: 4), "Focusing a located node must expose Reset")
+        try saveShot("ipad_local_graph_popover_focused.png")
+        resetButton.tap()
+        XCTAssertTrue(graphCanvas.waitForExistence(timeout: 4))
+    }
 }

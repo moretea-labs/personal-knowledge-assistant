@@ -1,6 +1,47 @@
 import LeafspanShared
 import SwiftUI
 
+enum IPadLocalGraphCanvasLayout {
+    static func point(for normalized: CGPoint, in size: CGSize) -> CGPoint {
+        guard size.width > 1, size.height > 1 else { return .zero }
+        let horizontalInset = min(44, size.width * 0.16)
+        let verticalInset = min(24, size.height * 0.14)
+        let usableWidth = max(1, size.width - horizontalInset * 2)
+        let usableHeight = max(1, size.height - verticalInset * 2)
+        let clampedX = min(1, max(0, normalized.x))
+        let clampedY = min(1, max(0, normalized.y))
+        return CGPoint(
+            x: horizontalInset + clampedX * usableWidth,
+            y: verticalInset + clampedY * usableHeight
+        )
+    }
+}
+
+enum IPadLocalGraphDisplayState: Equatable {
+    case locateResults
+    case loading
+    case graph(LeafspanDocumentLinkGraph)
+    case empty
+
+    static func resolve(
+        locateQuery: String,
+        hasWorkspaceRoot: Bool,
+        hasWorkspaceIndex: Bool,
+        documentGraph: LeafspanDocumentLinkGraph?
+    ) -> IPadLocalGraphDisplayState {
+        if !locateQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return .locateResults
+        }
+        if hasWorkspaceRoot && !hasWorkspaceIndex {
+            return .loading
+        }
+        if let documentGraph, !documentGraph.isEmpty {
+            return .graph(documentGraph)
+        }
+        return .empty
+    }
+}
+
 /// Cross-document link graph for iPadOS popover & iPhone bottom sheet (`LINK-01` / `IOS-PHONE-04`).
 ///
 /// Powered by `LeafspanWorkspaceIndex` + `LeafspanDocumentLinkGraphBuilder`:
@@ -65,35 +106,67 @@ struct IPadLocalGraphPopover: View {
         return LeafspanDocumentLinkGraphBuilder.locateNodes(in: workspaceIndex, query: trimmed, limit: 8)
     }
 
+    private var displayState: IPadLocalGraphDisplayState {
+        IPadLocalGraphDisplayState.resolve(
+            locateQuery: locateQuery,
+            hasWorkspaceRoot: workspaceRoot != nil,
+            hasWorkspaceIndex: workspaceIndex != nil,
+            documentGraph: documentGraph
+        )
+    }
+
     var body: some View {
         NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 12) {
-                    if !locateQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                        locateResultsSection
-                    } else if let graph = documentGraph, !graph.isEmpty {
-                        graphCanvas(graph)
-                            .frame(height: horizontalSizeClass == .compact ? 220 : 210)
-                            .background(Color.secondary.opacity(0.06), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                            .padding(.horizontal, 14)
+            VStack(spacing: 0) {
+                locateSearchBar
+                Divider()
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 12) {
+                        switch displayState {
+                        case .locateResults:
+                            locateResultsSection
+                        case .loading:
+                            HStack {
+                                Spacer()
+                                ProgressView()
+                                    .accessibilityIdentifier("leafspan.localGraph.loading")
+                                Spacer()
+                            }
+                            .padding(.vertical, 48)
+                        case .graph(let graph):
+                            graphCanvas(graph)
+                                .frame(maxWidth: .infinity)
+                                .frame(height: horizontalSizeClass == .compact ? 220 : 210)
+                                .background(Color.secondary.opacity(0.06), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                        .strokeBorder(Color.secondary.opacity(0.12), lineWidth: 0.75)
+                                )
+                                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                .padding(.horizontal, 14)
 
-                        neighborListSection(graph)
+                            if graph.nodes.contains(where: { !$0.isCenter }) {
+                                neighborListSection(graph)
+                            }
 
-                        if !graph.brokenLinks.isEmpty {
-                            brokenLinksSection(graph.brokenLinks)
+                            if !graph.brokenLinks.isEmpty {
+                                brokenLinksSection(graph.brokenLinks)
+                            }
+                        case .empty:
+                            ContentUnavailableView {
+                                Label(String(localized: "Link Graph"), systemImage: "circle.hexagongrid")
+                            } description: {
+                                Text(String(localized: "Link to other notes using [[Note]] or Markdown links to see connections here."))
+                            }
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 24)
+                            .accessibilityIdentifier("leafspan.localGraph.empty")
                         }
-                    } else {
-                        ContentUnavailableView {
-                            Label(String(localized: "Link Graph"), systemImage: "circle.hexagongrid")
-                        } description: {
-                            Text(String(localized: "Link to other notes using [[Note]] or Markdown links to see connections here."))
-                        }
-                        .padding(.vertical, 24)
                     }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.vertical, 12)
                 }
-                .padding(.vertical, 12)
             }
-            .searchable(text: $locateQuery, prompt: String(localized: "Locate workspace document"))
             .navigationTitle(String(localized: "Link Graph"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -114,13 +187,16 @@ struct IPadLocalGraphPopover: View {
                             expandedPaths.removeAll()
                             focusedRelativePath = nil
                         }
+                        .accessibilityIdentifier("leafspan.localGraph.reset")
                     }
                 }
             }
         }
-        .adaptivePopoverFrame(width: 360, height: 460)
-        .presentationDetents([.medium, .large])
-        .presentationDragIndicator(.visible)
+        .adaptivePopoverFrame(width: 380, height: 480)
+        .onChange(of: centerURL) { _, _ in
+            focusedRelativePath = nil
+            expandedPaths.removeAll()
+        }
         .alert(
             String(localized: "Action Failed"),
             isPresented: Binding(
@@ -146,6 +222,35 @@ struct IPadLocalGraphPopover: View {
             guard !Task.isCancelled else { return }
             workspaceIndex = rebuilt
         }
+    }
+
+    private var locateSearchBar: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+            TextField(String(localized: "Locate workspace document"), text: $locateQuery)
+                .textFieldStyle(.plain)
+                .autocorrectionDisabled()
+                .accessibilityIdentifier("leafspan.localGraph.searchField")
+            if !locateQuery.isEmpty {
+                Button {
+                    locateQuery = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(String(localized: "Clear Search"))
+                .accessibilityIdentifier("leafspan.localGraph.searchClear")
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
     }
 
     private var locateResultsSection: some View {
@@ -309,52 +414,52 @@ struct IPadLocalGraphPopover: View {
     private func graphCanvas(_ graph: LeafspanDocumentLinkGraph) -> some View {
         GeometryReader { geo in
             let size = geo.size
-            let positionByPath = Dictionary(
-                graph.nodes.map { node in
-                    (node.relativePath, CGPoint(
-                        x: node.normalizedPosition.x * size.width,
-                        y: node.normalizedPosition.y * size.height
-                    ))
-                },
-                uniquingKeysWith: { existing, _ in existing }
-            )
+            if size.width > 1, size.height > 1 {
+                let positionByPath = Dictionary(
+                    graph.nodes.map { node in
+                        (node.relativePath, IPadLocalGraphCanvasLayout.point(for: node.normalizedPosition, in: size))
+                    },
+                    uniquingKeysWith: { existing, _ in existing }
+                )
 
-            ZStack {
-                Canvas { context, _ in
-                    for edge in graph.edges {
-                        guard let fromPt = positionByPath[edge.fromRelativePath],
-                              let toPt = positionByPath[edge.toRelativePath] else { continue }
-                        var path = Path()
-                        path.move(to: fromPt)
-                        path.addLine(to: toPt)
-                        context.stroke(path, with: .color(edgeColor(for: edge.direction).opacity(0.38)), lineWidth: 1.35)
-                    }
-                }
-                .allowsHitTesting(false)
-
-                ForEach(graph.nodes) { node in
-                    if let pt = positionByPath[node.relativePath] {
-                        Button {
-                            if node.isCenter { return }
-                            openNode(node)
-                        } label: {
-                            VStack(spacing: 2) {
-                                Circle()
-                                    .fill(nodeColor(for: node))
-                                    .frame(width: node.isCenter ? 11 : 9, height: node.isCenter ? 11 : 9)
-                                Text(node.title)
-                                    .font(node.isCenter ? .caption2.weight(.semibold) : .caption2)
-                                    .foregroundStyle(node.isCenter ? .primary : .secondary)
-                                    .lineLimit(1)
-                                    .frame(maxWidth: node.isCenter ? 96 : 76)
-                            }
+                ZStack {
+                    Canvas { context, _ in
+                        for edge in graph.edges {
+                            guard let fromPt = positionByPath[edge.fromRelativePath],
+                                  let toPt = positionByPath[edge.toRelativePath] else { continue }
+                            var path = Path()
+                            path.move(to: fromPt)
+                            path.addLine(to: toPt)
+                            context.stroke(path, with: .color(edgeColor(for: edge.direction).opacity(0.38)), lineWidth: 1.35)
                         }
-                        .buttonStyle(.plain)
-                        .position(pt)
+                    }
+                    .allowsHitTesting(false)
+
+                    ForEach(graph.nodes) { node in
+                        if let pt = positionByPath[node.relativePath] {
+                            Button {
+                                if node.isCenter { return }
+                                openNode(node)
+                            } label: {
+                                VStack(spacing: 2) {
+                                    Circle()
+                                        .fill(nodeColor(for: node))
+                                        .frame(width: node.isCenter ? 11 : 9, height: node.isCenter ? 11 : 9)
+                                    Text(node.title)
+                                        .font(node.isCenter ? .caption2.weight(.semibold) : .caption2)
+                                        .foregroundStyle(node.isCenter ? .primary : .secondary)
+                                        .lineLimit(1)
+                                        .frame(maxWidth: node.isCenter ? 96 : 76)
+                                }
+                            }
+                            .buttonStyle(.plain)
+                            .position(pt)
+                        }
                     }
                 }
             }
         }
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("leafspan.ipad.localGraph")
     }
 
