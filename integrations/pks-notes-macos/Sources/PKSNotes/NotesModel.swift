@@ -2582,10 +2582,7 @@ final class NotesModel: ObservableObject {
                       ["md", "markdown"].contains(candidate.pathExtension.lowercased()),
                       WorkspaceFiles.contains(candidate, in: root),
                       FileManager.default.isUbiquitousItem(at: candidate) else { continue }
-                let status = try? candidate.resourceValues(
-                    forKeys: [.ubiquitousItemDownloadingStatusKey]
-                ).ubiquitousItemDownloadingStatus
-                if status != .current {
+                if WorkspaceFiles.isDataless(candidate) {
                     try? FileManager.default.startDownloadingUbiquitousItem(at: candidate)
                 }
             }

@@ -618,8 +618,7 @@ private struct LiveImageThumbnailView: View {
                     nil
                 }
                 guard let fileURL = candidateURL else { return nil }
-                if let vals = try? fileURL.resourceValues(forKeys: [.ubiquitousItemDownloadingStatusKey]),
-                   vals.ubiquitousItemDownloadingStatus == .notDownloaded {
+                if WorkspaceFiles.isDataless(fileURL) {
                     return nil
                 }
                 guard let metadata = LocalAttachmentImageMetadata.inspect(fileURL) else { return nil }
