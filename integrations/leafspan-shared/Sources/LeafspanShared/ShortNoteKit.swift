@@ -108,6 +108,50 @@ public enum LeafspanShortNoteParser {
         )
     }
 
+    private static let fencedCodeRegex = try? NSRegularExpression(
+        pattern: #"(?s)(```[^\n]*\n.*?```|~~~[^\n]*\n.*?~~~)"#,
+        options: []
+    )
+    private static let inlineCodeRegex = try? NSRegularExpression(
+        pattern: #"`[^`\n]+`"#,
+        options: []
+    )
+    private static let urlRegex = try? NSRegularExpression(
+        pattern: #"\b(?:https?|file|mailto):[^\s)\]）>]+"#,
+        options: [.caseInsensitive]
+    )
+    private static let inlineTagRegex = try? NSRegularExpression(
+        pattern: #"(?:^|[\s,，;；。.!！?？(（\[【])#([\p{L}][\p{L}\p{N}_/-]{0,39})"#,
+        options: [.anchorsMatchLines]
+    )
+
+    /// Extracts inline `#tag` tokens from short-note body text while ignoring
+    /// fenced/inline code, URL fragments, Markdown headings, and pure numeric tokens.
+    public static func extractInlineTags(from body: String) -> [String] {
+        guard !body.isEmpty, body.contains("#") else { return [] }
+        var scrubbed = body
+        for regex in [fencedCodeRegex, inlineCodeRegex, urlRegex] {
+            guard let regex else { continue }
+            let range = NSRange(scrubbed.startIndex..., in: scrubbed)
+            scrubbed = regex.stringByReplacingMatches(in: scrubbed, options: [], range: range, withTemplate: " ")
+        }
+        guard let regex = inlineTagRegex else { return [] }
+        let nsRange = NSRange(scrubbed.startIndex..., in: scrubbed)
+        var seenLower: Set<String> = []
+        var result: [String] = []
+        regex.enumerateMatches(in: scrubbed, options: [], range: nsRange) { match, _, _ in
+            guard let match, match.numberOfRanges > 1,
+                  let tagRange = Range(match.range(at: 1), in: scrubbed) else { return }
+            let cleaned = String(scrubbed[tagRange]).trimmingCharacters(in: CharacterSet(charactersIn: "-_/"))
+            guard !cleaned.isEmpty else { return }
+            let lower = cleaned.lowercased()
+            if seenLower.insert(lower).inserted {
+                result.append(cleaned)
+            }
+        }
+        return result
+    }
+
     public static func renderMarkdown(
         body: String,
         tags: [String] = [],
@@ -116,7 +160,8 @@ public enum LeafspanShortNoteParser {
         source: String? = nil
     ) -> String {
         let normalizedBody = normalizeLineEndings(stripBOM(body)).trimmingCharacters(in: .whitespacesAndNewlines)
-        let cleanedTags = LeafspanFrontmatterTagEditor.normalizedTags(tags)
+        let combinedTags = tags + extractInlineTags(from: normalizedBody)
+        let cleanedTags = LeafspanFrontmatterTagEditor.normalizedTags(combinedTags)
         var yaml: [String] = [
             "---",
             "type: \(shortNoteTypeValue)",

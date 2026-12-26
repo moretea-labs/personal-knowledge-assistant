@@ -177,4 +177,33 @@ struct ShortNoteKitBoundaryTests {
         let outsideContents = try fm.contentsOfDirectory(atPath: outside.path)
         #expect(outsideContents.isEmpty)
     }
+    @Test("renderMarkdown extracts inline #tags into YAML frontmatter while skipping code, headings, URLs, and numbers")
+    func renderMarkdownExtractsInlineTags() {
+        let body = """
+        # Heading Should Be Ignored
+        今天想到了 #产品想法 和 #SwiftUI，还有 #iOS-27 与 #work/notes/
+        Pure number #123 and URL https://example.com/page#anchor should be skipped.
+        Inline code `#notATag` and fenced block:
+        ```swift
+        // #codeCommentTag
+        ```
+        Duplicate #swiftui should dedupe case-insensitively.
+        """
+        let extracted = LeafspanShortNoteParser.extractInlineTags(from: body)
+        #expect(extracted == ["产品想法", "SwiftUI", "iOS-27", "work/notes"])
+
+        let md = LeafspanShortNoteParser.renderMarkdown(
+            body: body,
+            tags: ["Reading"],
+            source: "macos"
+        )
+        #expect(md.contains("\"Reading\""))
+        #expect(md.contains("\"产品想法\""))
+        #expect(md.contains("\"SwiftUI\""))
+        #expect(md.contains("\"iOS-27\""))
+        #expect(md.contains("\"work/notes\""))
+        #expect(!md.contains("\"notATag\""))
+        #expect(!md.contains("\"codeCommentTag\""))
+        #expect(!md.contains("\"anchor\""))
+    }
 }
