@@ -300,6 +300,7 @@ final class WorkspaceDocumentPersistenceCoordinator {
             } else if host.autoSavePending() {
                 host.setAutoSavePending(false)
             }
+            NotificationCenter.default.post(name: .leafspanMacMarkdownDidSave, object: note.standardizedFileURL)
             return true
         case .cloudConflict:
             if host.autoSavePending() { host.setAutoSavePending(false) }

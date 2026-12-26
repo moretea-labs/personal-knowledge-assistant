@@ -244,14 +244,54 @@ struct MacPDFJumpFeedbackModifier: ViewModifier {
     }
 }
 
+extension Notification.Name {
+    static let leafspanMacMarkdownDidSave = Notification.Name("leafspan.macos.markdownDidSave")
+}
+
+enum MacPDFOverlaySyncPolicy {
+    /// Returns true only when a saved Markdown file lives strictly inside the
+    /// active workspace root without symlink traversal.
+    static func shouldRescan(savedURL: URL?, workspaceRoot: URL?) -> Bool {
+        guard let savedURL, let workspaceRoot else { return false }
+        guard ["md", "markdown"].contains(savedURL.pathExtension.lowercased()) else {
+            return false
+        }
+        guard case .success = LeafspanPathSecurity.validateContainedURL(
+            savedURL,
+            in: workspaceRoot,
+            allowSymlinks: false
+        ) else {
+            return false
+        }
+        return true
+    }
+}
+
+struct MacPDFMarkdownSaveSyncModifier: ViewModifier {
+    let workspaceRoot: URL?
+    let onSavedMarkdown: @MainActor () -> Void
+
+    func body(content: Content) -> some View {
+        content.onReceive(NotificationCenter.default.publisher(for: .leafspanMacMarkdownDidSave)) { notification in
+            guard MacPDFOverlaySyncPolicy.shouldRescan(
+                savedURL: notification.object as? URL,
+                workspaceRoot: workspaceRoot
+            ) else { return }
+            onSavedMarkdown()
+        }
+    }
+}
+
 @MainActor
 enum MacPDFOverlaySyncCoordinator {
     static func cachedBacklinksIfMatching(
         targetPDF: URL?,
         inspectedDocumentURL: URL?,
-        backlinks: [NoteBacklink]
+        backlinks: [NoteBacklink],
+        forceRescan: Bool = false
     ) -> [NoteBacklink]? {
-        guard let targetPDF,
+        guard !forceRescan,
+              let targetPDF,
               !backlinks.isEmpty,
               inspectedDocumentURL?.standardizedFileURL == targetPDF.standardizedFileURL else {
             return nil
@@ -266,6 +306,7 @@ enum MacPDFOverlaySyncCoordinator {
         annotationStore: PDFAnnotationStore,
         cachedBacklinks: [NoteBacklink]?,
         workspaceFiles: [NoteItem],
+        preserveExistingCitedRegions: Bool = false,
         isStillCurrent: @escaping @MainActor () -> Bool
     ) -> Task<Void, Never>? {
         guard let pdf else {
@@ -282,7 +323,7 @@ enum MacPDFOverlaySyncCoordinator {
         let highlights = annotationStore.annotations(for: targetPDF, in: stdRoot)
         controller.syncOverlayAnnotations(
             highlights: highlights,
-            citedRegions: []
+            citedRegions: preserveExistingCitedRegions ? controller.citedRegions : []
         )
         guard let stdRoot else { return nil }
         if let cachedBacklinks, cachedBacklinks.isEmpty, workspaceFiles.isEmpty {

@@ -2865,6 +2865,7 @@ final class NotesModel: ObservableObject {
             let adaptedSnippet = snippet.replacingOccurrences(of: "\n", with: lineEnding)
             try handle.write(contentsOf: Data("\(lineEnding)\(lineEnding)\(adaptedSnippet)\(lineEnding)".utf8))
             try handle.close()
+            NotificationCenter.default.post(name: .leafspanMacMarkdownDidSave, object: note.standardizedFileURL)
             // Appending to an existing note does not alter file-tree shape.
             message = "\(AppLanguage.current.text("Added PDF page to note")): \(note.deletingPathExtension().lastPathComponent)"
             return true

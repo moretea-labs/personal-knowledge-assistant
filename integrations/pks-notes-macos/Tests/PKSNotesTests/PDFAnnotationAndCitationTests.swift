@@ -960,4 +960,140 @@ final class PDFAnnotationAndCitationTests: XCTestCase {
         XCTAssertEqual(regions[0].excerpt, "第1页摘录")
         XCTAssertEqual(regions[1].excerpt, "Key finding")
     }
+
+    @MainActor
+    func testMacPDFOverlaySyncPolicyAndSaveNotificationResyncCitedRegions() async throws {
+        let base = FileManager.default.temporaryDirectory
+            .appendingPathComponent("leafspan-mac-overlay-sync-\(UUID().uuidString)", isDirectory: true)
+        let root = base.appendingPathComponent("Vault", isDirectory: true)
+        let sub = root.appendingPathComponent("Notes", isDirectory: true)
+        let outside = base.appendingPathComponent("Outside", isDirectory: true)
+        try FileManager.default.createDirectory(at: sub, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: outside, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: base) }
+
+        let noteURL = sub.appendingPathComponent("Study.md")
+        let markdownAltURL = sub.appendingPathComponent("Alt.markdown")
+        let txtURL = sub.appendingPathComponent("Plain.txt")
+        let outsideURL = outside.appendingPathComponent("External.md")
+        let symlinkURL = root.appendingPathComponent("Escape.md")
+        try "# Study\n".write(to: noteURL, atomically: true, encoding: .utf8)
+        try "# Alt\n".write(to: markdownAltURL, atomically: true, encoding: .utf8)
+        try "hello\n".write(to: txtURL, atomically: true, encoding: .utf8)
+        try "# Outside\n".write(to: outsideURL, atomically: true, encoding: .utf8)
+        try FileManager.default.createSymbolicLink(at: symlinkURL, withDestinationURL: outsideURL)
+
+        XCTAssertTrue(MacPDFOverlaySyncPolicy.shouldRescan(savedURL: noteURL, workspaceRoot: root))
+        XCTAssertTrue(MacPDFOverlaySyncPolicy.shouldRescan(savedURL: markdownAltURL, workspaceRoot: root))
+        XCTAssertFalse(MacPDFOverlaySyncPolicy.shouldRescan(savedURL: nil, workspaceRoot: root))
+        XCTAssertFalse(MacPDFOverlaySyncPolicy.shouldRescan(savedURL: noteURL, workspaceRoot: nil))
+        XCTAssertFalse(MacPDFOverlaySyncPolicy.shouldRescan(savedURL: txtURL, workspaceRoot: root))
+        XCTAssertFalse(MacPDFOverlaySyncPolicy.shouldRescan(savedURL: outsideURL, workspaceRoot: root))
+        XCTAssertFalse(MacPDFOverlaySyncPolicy.shouldRescan(savedURL: symlinkURL, workspaceRoot: root))
+
+        let pdfURL = root.appendingPathComponent("Paper.pdf")
+        let document = PDFDocument()
+        document.insert(PDFPage(), at: 0)
+        XCTAssertTrue(document.write(to: pdfURL))
+
+        let stamp = try XCTUnwrap(WorkspaceFiles.fileStamp(noteURL))
+        let sampleBacklink = NoteBacklink(source: noteURL, sourceStamp: stamp, locations: [])
+        XCTAssertNil(
+            MacPDFOverlaySyncCoordinator.cachedBacklinksIfMatching(
+                targetPDF: pdfURL,
+                inspectedDocumentURL: pdfURL,
+                backlinks: [sampleBacklink],
+                forceRescan: true
+            ),
+            "forceRescan must bypass cached model.backlinks after a Markdown save"
+        )
+
+        let recorder = SaveNotificationRecorder()
+        let observer = NotificationCenter.default.addObserver(
+            forName: .leafspanMacMarkdownDidSave,
+            object: nil,
+            queue: .main
+        ) { notification in
+            if let url = notification.object as? URL {
+                MainActor.assumeIsolated {
+                    recorder.urls.append(url.standardizedFileURL)
+                }
+            }
+        }
+        defer { NotificationCenter.default.removeObserver(observer) }
+
+        let session = DocumentSession(
+            fileURL: noteURL,
+            draft: "# Study\n",
+            readingMode: .edit
+        )
+        let cleanCount = recorder.urls.count
+        let cleanFlush = await DocumentSessionPersistence.flush(session)
+        XCTAssertEqual(cleanFlush, .saved)
+        XCTAssertEqual(recorder.urls.count, cleanCount)
+
+        let anchor = try XCTUnwrap(PDFSourceAnchor(
+            page: 1,
+            normalizedRects: [CGRect(x: 0.1, y: 0.2, width: 0.4, height: 0.05)],
+            fingerprint: "1234567890abcdef"
+        ))
+        session.updateDraft("# Study\n\n- [Key claim](../Paper.pdf#\(anchor.fragment))\n")
+        let dirtyFlush = await DocumentSessionPersistence.flush(session)
+        XCTAssertEqual(dirtyFlush, .saved)
+        XCTAssertTrue(recorder.urls.contains(noteURL.standardizedFileURL))
+
+        let controller = PDFReaderController()
+        let pdfView = StudyPDFView()
+        controller.attach(
+            view: pdfView,
+            document: document,
+            url: pdfURL,
+            requestedPage: nil,
+            requestedAnchor: nil,
+            navigationSequence: 0
+        )
+        let annotationStore = PDFAnnotationStore()
+        let workspaceFiles = [
+            NoteItem(url: noteURL, children: nil),
+            NoteItem(url: pdfURL, children: nil)
+        ]
+
+        let addTask = MacPDFOverlaySyncCoordinator.sync(
+            pdf: pdfURL,
+            root: root,
+            controller: controller,
+            annotationStore: annotationStore,
+            cachedBacklinks: nil,
+            workspaceFiles: workspaceFiles,
+            preserveExistingCitedRegions: true,
+            isStillCurrent: { true }
+        )
+        await addTask?.value
+        XCTAssertEqual(controller.citedRegions.count, 1)
+        XCTAssertEqual(controller.citedPageCounts, [1: 1])
+
+        session.updateDraft("# Study\n\nCitation removed.\n")
+        let removeFlush = await DocumentSessionPersistence.flush(session)
+        XCTAssertEqual(removeFlush, .saved)
+
+        let removeTask = MacPDFOverlaySyncCoordinator.sync(
+            pdf: pdfURL,
+            root: root,
+            controller: controller,
+            annotationStore: annotationStore,
+            cachedBacklinks: nil,
+            workspaceFiles: workspaceFiles,
+            preserveExistingCitedRegions: true,
+            isStillCurrent: { true }
+        )
+        XCTAssertEqual(controller.citedRegions.count, 1, "preserveExistingCitedRegions avoids flicker before scan finishes")
+        await removeTask?.value
+        XCTAssertTrue(controller.citedRegions.isEmpty)
+        XCTAssertTrue(controller.citedPageCounts.isEmpty)
+    }
+}
+
+@MainActor
+private final class SaveNotificationRecorder {
+    var urls: [URL] = []
 }

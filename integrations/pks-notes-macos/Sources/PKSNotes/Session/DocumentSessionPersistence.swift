@@ -47,6 +47,12 @@ enum DocumentSessionPersistence {
 
     @MainActor
     static func flush(_ session: DocumentSession) async -> FlushResult {
+        var lastSavedURL: URL?
+        defer {
+            if let lastSavedURL {
+                NotificationCenter.default.post(name: .leafspanMacMarkdownDidSave, object: lastSavedURL)
+            }
+        }
         while session.isDirty {
             guard let fileURL = session.fileURL else { return .unavailable }
             let url = fileURL.standardizedFileURL
@@ -69,6 +75,7 @@ enum DocumentSessionPersistence {
             ) {
                 return .failed(error)
             }
+            lastSavedURL = url
 
             guard session.fileURL?.standardizedFileURL == url,
                   session.revision == revision else {

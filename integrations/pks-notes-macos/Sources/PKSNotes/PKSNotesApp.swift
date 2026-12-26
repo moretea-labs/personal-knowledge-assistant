@@ -1077,6 +1077,11 @@ struct NotesWindow: View {
             syncPDFOverlays()
             syncSecondaryPDFOverlays()
         }
+        .modifier(MacPDFMarkdownSaveSyncModifier(workspaceRoot: model.root) {
+            syncPDFOverlays(forceRescan: true, preserveExistingCitedRegions: true)
+            syncSecondaryPDFOverlays(forceRescan: true, preserveExistingCitedRegions: true)
+            if showingBacklinks && !model.loadingNote { refreshInspectedRelationships() }
+        })
         .onChange(of: loadedPDFURL) { _, _ in
             syncPDFOverlays()
         }
@@ -7788,25 +7793,27 @@ struct NotesWindow: View {
     }
 
     @MainActor
-    private func syncPDFOverlays() {
+    private func syncPDFOverlays(forceRescan: Bool = false, preserveExistingCitedRegions: Bool = false) {
         pdfOverlaySyncTask?.cancel()
         let targetPDF = model.previewPDF?.standardizedFileURL, root = model.root?.standardizedFileURL
-        let cached = MacPDFOverlaySyncCoordinator.cachedBacklinksIfMatching(targetPDF: targetPDF, inspectedDocumentURL: inspectedDocumentURL, backlinks: model.backlinks)
+        let cached = MacPDFOverlaySyncCoordinator.cachedBacklinksIfMatching(targetPDF: targetPDF, inspectedDocumentURL: inspectedDocumentURL, backlinks: model.backlinks, forceRescan: forceRescan)
         pdfOverlaySyncTask = MacPDFOverlaySyncCoordinator.sync(
             pdf: targetPDF, root: root, controller: pdfReaderController,
-            annotationStore: pdfAnnotationStore, cachedBacklinks: cached, workspaceFiles: allOpenableWorkspaceItems
+            annotationStore: pdfAnnotationStore, cachedBacklinks: cached, workspaceFiles: allOpenableWorkspaceItems,
+            preserveExistingCitedRegions: preserveExistingCitedRegions
         ) { model.previewPDF?.standardizedFileURL == targetPDF && model.root?.standardizedFileURL == root }
     }
 
     @MainActor
-    private func syncSecondaryPDFOverlays() {
+    private func syncSecondaryPDFOverlays(forceRescan: Bool = false, preserveExistingCitedRegions: Bool = false) {
         secondaryPDFOverlaySyncTask?.cancel()
         let targetPDF: URL? = if case .pdf(let pdf) = secondaryPane { pdf.standardizedFileURL } else { nil }
         let root = model.root?.standardizedFileURL
-        let cached = MacPDFOverlaySyncCoordinator.cachedBacklinksIfMatching(targetPDF: targetPDF, inspectedDocumentURL: inspectedDocumentURL, backlinks: model.backlinks)
+        let cached = MacPDFOverlaySyncCoordinator.cachedBacklinksIfMatching(targetPDF: targetPDF, inspectedDocumentURL: inspectedDocumentURL, backlinks: model.backlinks, forceRescan: forceRescan)
         secondaryPDFOverlaySyncTask = MacPDFOverlaySyncCoordinator.sync(
             pdf: targetPDF, root: root, controller: secondaryPDFReaderController,
-            annotationStore: pdfAnnotationStore, cachedBacklinks: cached, workspaceFiles: allOpenableWorkspaceItems
+            annotationStore: pdfAnnotationStore, cachedBacklinks: cached, workspaceFiles: allOpenableWorkspaceItems,
+            preserveExistingCitedRegions: preserveExistingCitedRegions
         ) { if case .pdf(let current) = secondaryPane { return current.standardizedFileURL == targetPDF && model.root?.standardizedFileURL == root }; return false }
     }
 
@@ -7833,7 +7840,7 @@ struct NotesWindow: View {
             if model.previewPDF?.standardizedFileURL == pdf.standardizedFileURL {
                 model.openStudyNote(candidate); showingMindMap = false; compactStudyShowsStudyPane = true
                 setReadingMode(.read, identity: candidate.path)
-                try? await Task.sleep(nanoseconds: 150_000_000); syncPDFOverlays()
+                try? await Task.sleep(nanoseconds: 150_000_000); syncPDFOverlays(forceRescan: true, preserveExistingCitedRegions: true)
             } else { activePane = .primary; model.openFile(candidate) }
         }
     }
@@ -7857,7 +7864,7 @@ struct NotesWindow: View {
             model.refresh()
             if model.previewPDF?.standardizedFileURL == pdf.standardizedFileURL {
                 model.openStudyNote(candidate); showingMindMap = true; compactStudyShowsStudyPane = true
-                try? await Task.sleep(nanoseconds: 150_000_000); syncPDFOverlays()
+                try? await Task.sleep(nanoseconds: 150_000_000); syncPDFOverlays(forceRescan: true, preserveExistingCitedRegions: true)
             } else { activePane = .primary; model.openFile(candidate); showingMindMap = true }
         }
     }
