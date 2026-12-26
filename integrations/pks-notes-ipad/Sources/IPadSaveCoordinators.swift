@@ -37,9 +37,10 @@ final class IPadMarkdownMemoryCache: @unchecked Sendable {
 
     private func cacheKey(for url: URL) -> NSString {
         let path = url.standardizedFileURL.path
-        let values = try? url.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey])
-        let mtimeMs = Int64(((values?.contentModificationDate?.timeIntervalSince1970 ?? 0) * 1000).rounded())
-        let size = values?.fileSize ?? 0
+        let attrs = try? FileManager.default.attributesOfItem(atPath: path)
+        let modDate = attrs?[.modificationDate] as? Date
+        let mtimeMs = Int64(((modDate?.timeIntervalSince1970 ?? 0) * 1000).rounded())
+        let size = (attrs?[.size] as? NSNumber)?.int64Value ?? 0
         return "\(path)#\(mtimeMs)#\(size)" as NSString
     }
 
@@ -53,8 +54,31 @@ final class IPadMarkdownMemoryCache: @unchecked Sendable {
         return box?.state
     }
 
+    private func validatedCacheKey(for url: URL) -> NSString? {
+        guard !IPadCoordinatedFileReader.isEvictedPlaceholder(at: url) else {
+            return nil
+        }
+        let path = url.standardizedFileURL.path
+        guard let attrs = try? FileManager.default.attributesOfItem(atPath: path),
+              let modDate = attrs[.modificationDate] as? Date,
+              let size = (attrs[.size] as? NSNumber)?.int64Value else {
+            return nil
+        }
+        let mtimeMs = Int64((modDate.timeIntervalSince1970 * 1000).rounded())
+        return "\(path)#\(mtimeMs)#\(size)" as NSString
+    }
+
     func cached(for url: URL) -> LeafspanMarkdownDocumentState? {
         cache.object(forKey: cacheKey(for: url))?.state
+    }
+
+    /// Returns a cached document only when the file is locally materialized and
+    /// its on-disk modification timestamp and byte size match the cached entry.
+    func cachedIfFresh(for url: URL) -> LeafspanMarkdownDocumentState? {
+        guard let key = validatedCacheKey(for: url) else {
+            return nil
+        }
+        return cache.object(forKey: key)?.state
     }
 
     func store(_ state: LeafspanMarkdownDocumentState, for url: URL) {
@@ -114,6 +138,31 @@ final class IPadMarkdownMemoryCache: @unchecked Sendable {
         keysByPath.removeAll()
         latestByPath.removeAll()
         lock.unlock()
+    }
+}
+
+struct IPadMarkdownLoadResult: Sendable {
+    let state: LeafspanMarkdownDocumentState
+    let usedFreshCache: Bool
+}
+
+enum IPadMarkdownDocumentLoader {
+    static func load(
+        from url: URL,
+        bypassCache: Bool
+    ) async throws -> IPadMarkdownLoadResult {
+        await IPadMarkdownSaveCoordinator.shared.waitForPendingSaves(at: url)
+        try Task.checkCancellation()
+        return try await Task.detached(priority: .userInitiated) {
+            if !bypassCache,
+               let cachedFresh = IPadMarkdownMemoryCache.shared.cachedIfFresh(for: url) {
+                return IPadMarkdownLoadResult(state: cachedFresh, usedFreshCache: true)
+            }
+            let diskState = try LeafspanPerfSignpost.measure(.markdownLoad, label: "IPadMarkdownLoad") {
+                try IPadCoordinatedFileReader.loadMarkdown(from: url)
+            }.value
+            return IPadMarkdownLoadResult(state: diskState, usedFreshCache: false)
+        }.value
     }
 }
 

@@ -3458,6 +3458,49 @@ final class LeafspanIPadLifecycleTests: XCTestCase {
         XCTAssertTrue(changedIndices.contains(2), "Code line inside fence must be restyled when language changes")
     }
 
+    func testMarkdownMemoryCacheCachedIfFreshValidatesMtimeSizeAndSkipsEvictedPlaceholder() async throws {
+        IPadMarkdownMemoryCache.shared.evictAll()
+        let noteURL = tempWorkspace.appendingPathComponent("FreshCacheCheck.md")
+        try "# Cached\n\nBody v1".write(to: noteURL, atomically: true, encoding: .utf8)
+
+        let state = try IPadCoordinatedFileReader.loadMarkdown(from: noteURL)
+        IPadMarkdownMemoryCache.shared.store(state, for: noteURL)
+        XCTAssertEqual(IPadMarkdownMemoryCache.shared.cachedIfFresh(for: noteURL)?.draft, "# Cached\n\nBody v1")
+        let fastLoad = try await IPadMarkdownDocumentLoader.load(from: noteURL, bypassCache: false)
+        XCTAssertTrue(fastLoad.usedFreshCache)
+        XCTAssertEqual(fastLoad.state.draft, "# Cached\n\nBody v1")
+        let forcedLoad = try await IPadMarkdownDocumentLoader.load(from: noteURL, bypassCache: true)
+        XCTAssertFalse(forcedLoad.usedFreshCache)
+        XCTAssertEqual(forcedLoad.state.draft, "# Cached\n\nBody v1")
+
+        // Changing byte size invalidates the fresh-cache hit even if mtime rounds to the same ms.
+        try "# Cached\n\nBody v2 with more bytes".write(to: noteURL, atomically: true, encoding: .utf8)
+        XCTAssertNil(IPadMarkdownMemoryCache.shared.cachedIfFresh(for: noteURL))
+
+        // Re-store updated state, then bump mtime with identical bytes -> must miss.
+        let updated = try IPadCoordinatedFileReader.loadMarkdown(from: noteURL)
+        IPadMarkdownMemoryCache.shared.store(updated, for: noteURL)
+        XCTAssertEqual(IPadMarkdownMemoryCache.shared.cachedIfFresh(for: noteURL)?.draft, "# Cached\n\nBody v2 with more bytes")
+
+        let baseDate = try XCTUnwrap(updated.diskModifiedAt)
+        try FileManager.default.setAttributes(
+            [.modificationDate: baseDate.addingTimeInterval(5)],
+            ofItemAtPath: noteURL.path
+        )
+        XCTAssertNil(IPadMarkdownMemoryCache.shared.cachedIfFresh(for: noteURL))
+
+        // An evicted .icloud placeholder must never satisfy cachedIfFresh.
+        let evictedURL = tempWorkspace.appendingPathComponent("EvictedCache.md")
+        let placeholderURL = tempWorkspace.appendingPathComponent(".EvictedCache.md.icloud")
+        try Data("placeholder".utf8).write(to: placeholderURL, options: [.atomic])
+        IPadMarkdownMemoryCache.shared.store(
+            LeafspanMarkdownDocumentState(fileURL: evictedURL, draft: "# Ghost"),
+            for: evictedURL
+        )
+        XCTAssertNil(IPadMarkdownMemoryCache.shared.cachedIfFresh(for: evictedURL))
+        IPadMarkdownMemoryCache.shared.evictAll()
+    }
+
     func testCoordinatedFileReaderSkipsDirectReadForEvictedPlaceholder() throws {
         let dir = FileManager.default.temporaryDirectory
             .appendingPathComponent("LeafspanCloudReaderTests-\(UUID().uuidString)", isDirectory: true)

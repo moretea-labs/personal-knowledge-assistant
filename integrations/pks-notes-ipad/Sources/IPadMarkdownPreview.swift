@@ -40,6 +40,7 @@ struct MarkdownFilePreview: View {
     @State private var saveFailed = false
     @State private var conflictCopyFilename: String?
     @State private var loadedURL: URL?
+    @State private var lastCompletedReloadVersion = 0
     @State private var scrollToHeadingID: Int?
     @State private var splitActivePane: IPadCompanionPane = .primary
     @State private var cachedHeadings: [LeafspanMarkdownHeading] = []
@@ -172,21 +173,19 @@ struct MarkdownFilePreview: View {
                 applyPendingReference()
             }
             do {
-                let targetURL = url
-                await IPadMarkdownSaveCoordinator.shared.waitForPendingSaves(at: targetURL)
+                let result = try await IPadMarkdownDocumentLoader.load(from: url, bypassCache: reloadToken != lastCompletedReloadVersion)
                 guard !Task.isCancelled else { return }
-                let loaded = try await Task.detached(priority: .userInitiated) {
-                    try LeafspanPerfSignpost.measure(.markdownLoad, label: "IPadMarkdownLoad") {
-                        try IPadCoordinatedFileReader.loadMarkdown(from: targetURL)
-                    }.value
-                }.value
-                guard !Task.isCancelled else { return }
-                IPadMarkdownMemoryCache.shared.store(loaded, for: targetURL)
-                if loadedURL != url || !document.isDirty || document.draft == loaded.draft {
+                let loaded = result.state
+                if !result.usedFreshCache { IPadMarkdownMemoryCache.shared.store(loaded, for: url) }
+                let contentChanged = loadedURL != url || document.draft != loaded.draft
+                if (!result.usedFreshCache || contentChanged) && (loadedURL != url || !document.isDirty || document.draft == loaded.draft) {
                     document = loaded
-                    markdownUndoHistory.reset()
-                    editorUndoBridge.reset()
+                    if contentChanged {
+                        markdownUndoHistory.reset()
+                        editorUndoBridge.reset()
+                    }
                 }
+                lastCompletedReloadVersion = reloadToken
                 loadFailed = false
                 loadErrorDetail = nil
                 saveFailed = false
