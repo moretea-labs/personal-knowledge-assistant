@@ -86,14 +86,20 @@ struct IPadPDFSearchSheet: View {
                         Button(action: onClear) {
                             Image(systemName: "xmark.circle.fill")
                                 .foregroundStyle(theme.mutedInk)
+                                .frame(
+                                    minWidth: LeafspanDesignMetrics.minimumInteractiveTarget,
+                                    minHeight: LeafspanDesignMetrics.minimumInteractiveTarget
+                                )
+                                .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel(String(localized: "Clear Search"))
                         .accessibilityIdentifier("leafspan.pdf.search.clear")
                     }
                 }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 9)
+                .padding(.leading, 12)
+                .padding(.trailing, 4)
+                .frame(minHeight: LeafspanDesignMetrics.minimumInteractiveTarget)
                 .background(theme.surface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                 .padding(12)
 
@@ -154,6 +160,12 @@ struct IPadPDFSearchSheet: View {
                             }
                             .padding(.horizontal, 12)
                             .padding(.vertical, 8)
+                            .frame(
+                                maxWidth: .infinity,
+                                minHeight: LeafspanDesignMetrics.minimumInteractiveTarget,
+                                alignment: .leading
+                            )
+                            .contentShape(Rectangle())
                             .background(theme.surface.opacity(0.6), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                         }
                         .buttonStyle(.plain)
@@ -248,7 +260,7 @@ struct IPadPDFHighlightsSheet: View {
     }
 
     private func citedRegionRow(_ region: LeafspanPDFCitedRegion) -> some View {
-        HStack(alignment: .top, spacing: 10) {
+        HStack(alignment: .top, spacing: 4) {
             Button {
                 onSelectCitedRegion(region)
             } label: {
@@ -274,29 +286,34 @@ struct IPadPDFHighlightsSheet: View {
                     }
                     Spacer(minLength: 4)
                 }
+                .frame(
+                    maxWidth: .infinity,
+                    minHeight: LeafspanDesignMetrics.minimumInteractiveTarget,
+                    alignment: .topLeading
+                )
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier("leafspan.pdf.cited.item")
 
-            Button {
+            highlightIconButton(
+                systemName: "doc.text",
+                font: .caption.weight(.medium),
+                foregroundStyle: theme.accent,
+                accessibilityLabel: String(localized: "Open Citing Note"),
+                identifier: "leafspan.pdf.cited.openNote"
+            ) {
                 onOpenCitingNote(region)
-            } label: {
-                Image(systemName: "doc.text")
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(theme.accent)
-                    .frame(width: 28, height: 30)
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel(String(localized: "Open Citing Note"))
-            .accessibilityIdentifier("leafspan.pdf.cited.openNote")
         }
-        .padding(10)
+        .padding(.leading, 10)
+        .padding(.trailing, 4)
+        .padding(.vertical, 8)
         .background(theme.selectionFill.opacity(0.45), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
     }
 
     private func highlightRow(_ item: IPadPDFHighlightItem) -> some View {
-        HStack(alignment: .top, spacing: 10) {
+        HStack(alignment: .top, spacing: 4) {
             Button {
                 onSelectHighlight(item)
             } label: {
@@ -325,49 +342,79 @@ struct IPadPDFHighlightsSheet: View {
                     }
                     Spacer(minLength: 4)
                 }
+                .frame(
+                    maxWidth: .infinity,
+                    minHeight: LeafspanDesignMetrics.minimumInteractiveTarget,
+                    alignment: .topLeading
+                )
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .accessibilityIdentifier("leafspan.pdf.highlights.item")
 
-            Button {
-                onEditNote(item)
-            } label: {
-                Image(systemName: "note.text")
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(theme.secondaryInk)
-                    .frame(width: 28, height: 30)
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(String(localized: "Edit Note"))
-            .accessibilityIdentifier("leafspan.pdf.highlights.editNote")
+            HStack(spacing: 0) {
+                highlightIconButton(
+                    systemName: "note.text",
+                    font: .caption.weight(.medium),
+                    foregroundStyle: theme.secondaryInk,
+                    accessibilityLabel: String(localized: "Edit Note"),
+                    identifier: "leafspan.pdf.highlights.editNote"
+                ) {
+                    onEditNote(item)
+                }
 
-            Button {
-                onQuoteToNote(item)
-            } label: {
-                Image(systemName: "quote.bubble")
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(theme.accent)
-                    .frame(width: 28, height: 30)
-            }
-            .buttonStyle(.plain)
-            .draggable(formatCitation(item))
-            .accessibilityLabel(String(localized: "Quote to Note"))
-            .accessibilityIdentifier("leafspan.pdf.highlights.quoteToNote")
+                highlightIconButton(
+                    systemName: "quote.bubble",
+                    font: .caption.weight(.medium),
+                    foregroundStyle: theme.accent,
+                    accessibilityLabel: String(localized: "Quote to Note"),
+                    identifier: "leafspan.pdf.highlights.quoteToNote"
+                ) {
+                    onQuoteToNote(item)
+                }
+                .draggable(formatCitation(item))
 
-            Button(role: .destructive) {
-                onDeleteHighlight(item)
-            } label: {
-                Image(systemName: "trash")
-                    .font(.caption)
-                    .foregroundStyle(.red.opacity(0.8))
-                    .frame(width: 28, height: 30)
+                highlightIconButton(
+                    systemName: "trash",
+                    font: .caption,
+                    foregroundStyle: .red.opacity(0.8),
+                    role: .destructive,
+                    accessibilityLabel: String(localized: "Delete"),
+                    identifier: "leafspan.pdf.highlights.delete"
+                ) {
+                    onDeleteHighlight(item)
+                }
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel(String(localized: "Delete"))
-            .accessibilityIdentifier("leafspan.pdf.highlights.delete")
         }
-        .padding(10)
+        .padding(.leading, 10)
+        .padding(.trailing, 4)
+        .padding(.vertical, 8)
         .background(theme.surface.opacity(0.7), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+    }
+
+    /// Standard 44x44pt icon action button for PDF cited-region and highlight rows.
+    private func highlightIconButton(
+        systemName: String,
+        font: Font,
+        foregroundStyle: Color,
+        role: ButtonRole? = nil,
+        accessibilityLabel: String,
+        identifier: String,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(role: role, action: action) {
+            Image(systemName: systemName)
+                .font(font)
+                .foregroundStyle(foregroundStyle)
+                .frame(
+                    minWidth: LeafspanDesignMetrics.minimumInteractiveTarget,
+                    minHeight: LeafspanDesignMetrics.minimumInteractiveTarget
+                )
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(accessibilityLabel)
+        .accessibilityIdentifier(identifier)
     }
 }
 

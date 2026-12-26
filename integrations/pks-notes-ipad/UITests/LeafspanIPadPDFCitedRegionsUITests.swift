@@ -100,6 +100,13 @@ final class LeafspanIPadPDFCitedRegionsUITests: XCTestCase {
 
         let citedItem = app.buttons["leafspan.pdf.cited.item"].firstMatch
         XCTAssertTrue(citedItem.waitForExistence(timeout: 5), "Cited passage row should appear in popover")
+        XCTAssertGreaterThanOrEqual(citedItem.frame.height, 43.5, "Cited passage row must meet 44pt height target")
+
+        let openNoteInitial = app.buttons["leafspan.pdf.cited.openNote"].firstMatch
+        XCTAssertTrue(openNoteInitial.waitForExistence(timeout: 5), "Open Citing Note button should appear in popover")
+        XCTAssertGreaterThanOrEqual(openNoteInitial.frame.width, 43.5, "Open Citing Note button must meet 44pt width target")
+        XCTAssertGreaterThanOrEqual(openNoteInitial.frame.height, 43.5, "Open Citing Note button must meet 44pt height target")
+        XCTAssertFalse(citedItem.frame.intersects(openNoteInitial.frame), "Cited row and Open Citing Note button must not overlap")
 
         if let shotDir = ProcessInfo.processInfo.environment["LEAFSPAN_UI_SHOT_DIR"], !shotDir.isEmpty {
             let dirURL = URL(fileURLWithPath: shotDir, isDirectory: true)

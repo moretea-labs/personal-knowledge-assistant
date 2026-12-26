@@ -1547,6 +1547,17 @@ final class LeafspanIPadUITests: XCTestCase {
 
         let editNoteButton = app.buttons["leafspan.pdf.highlights.editNote"].firstMatch
         XCTAssertTrue(editNoteButton.waitForExistence(timeout: 8), "Highlights sheet should present cleanly and show Edit Note")
+        let quoteButton = app.buttons["leafspan.pdf.highlights.quoteToNote"].firstMatch
+        let deleteButton = app.buttons["leafspan.pdf.highlights.delete"].firstMatch
+        XCTAssertTrue(quoteButton.waitForExistence(timeout: 5))
+        XCTAssertTrue(deleteButton.waitForExistence(timeout: 5))
+        // iOS .medium sheet detent scales sheet content slightly (~386/402), so a 44pt target measures ~42.25pt on screen
+        for actionButton in [editNoteButton, quoteButton, deleteButton] {
+            XCTAssertGreaterThanOrEqual(actionButton.frame.width, 42.0, "Highlight action button must meet 44pt width target")
+            XCTAssertGreaterThanOrEqual(actionButton.frame.height, 42.0, "Highlight action button must meet 44pt height target")
+        }
+        XCTAssertFalse(editNoteButton.frame.intersects(quoteButton.frame), "Edit Note and Quote to Note must not overlap")
+        XCTAssertFalse(quoteButton.frame.intersects(deleteButton.frame), "Quote to Note and Delete must not overlap")
 
         if let shotDir = ProcessInfo.processInfo.environment["LEAFSPAN_UI_SHOT_DIR"], !shotDir.isEmpty {
             let dirURL = URL(fileURLWithPath: shotDir, isDirectory: true)
@@ -1944,6 +1955,14 @@ final class LeafspanIPadUITests: XCTestCase {
 
         let clearButton = app.buttons["leafspan.pdf.search.clear"]
         XCTAssertTrue(clearButton.waitForExistence(timeout: 5), "Typing a query should expose the Clear Search button")
+        XCTAssertGreaterThanOrEqual(clearButton.frame.width, 43.5, "Clear Search button must meet 44pt width target")
+        XCTAssertGreaterThanOrEqual(clearButton.frame.height, 43.5, "Clear Search button must meet 44pt height target")
+        let fieldMinYWithClear = searchField.frame.minY
+        let fieldHeightWithClear = searchField.frame.height
+
+        let firstHit = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "leafspan.pdf.search.hit.")).firstMatch
+        XCTAssertTrue(firstHit.waitForExistence(timeout: 5), "Searching 'Page' should return at least one search hit")
+        XCTAssertGreaterThanOrEqual(firstHit.frame.height, 43.5, "PDF search hit row must meet 44pt height target")
 
         if let shotDir = ProcessInfo.processInfo.environment["LEAFSPAN_UI_SHOT_DIR"], !shotDir.isEmpty {
             let dirURL = URL(fileURLWithPath: shotDir, isDirectory: true)
@@ -1954,6 +1973,8 @@ final class LeafspanIPadUITests: XCTestCase {
 
         clearButton.tap()
         XCTAssertFalse(clearButton.waitForExistence(timeout: 2), "Clear Search button should dismiss after clearing query")
+        XCTAssertLessThanOrEqual(abs(searchField.frame.minY - fieldMinYWithClear), 2, "Search field should not jump vertically when Clear Search disappears")
+        XCTAssertLessThanOrEqual(abs(searchField.frame.height - fieldHeightWithClear), 2, "Search field height should remain stable when Clear Search disappears")
 
         doneButton.tap()
         XCTAssertFalse(doneButton.waitForExistence(timeout: 2), "Done should dismiss the compact PDF search sheet")
