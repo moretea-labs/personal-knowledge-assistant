@@ -61,125 +61,38 @@ enum IPadLibraryFeedControlsPolicy {
     }
 }
 
-struct IPadShortNotesMutationGate: Equatable {
-    private(set) var isMerging = false
-    private(set) var isMigratingLegacy = false
-    private(set) var inFlightItemURLs: Set<URL> = []
+typealias IPadShortNotesMutationGate = LeafspanShortNotesMutationGate
 
-    mutating func beginMerge() -> Bool {
-        guard !isMerging else { return false }
-        isMerging = true
-        return true
-    }
-
-    mutating func endMerge() { isMerging = false }
-
-    mutating func beginLegacyMigration() -> Bool {
-        guard !isMigratingLegacy else { return false }
-        isMigratingLegacy = true
-        return true
-    }
-
-    mutating func endLegacyMigration() { isMigratingLegacy = false }
-
-    mutating func beginItemMutation(_ url: URL) -> Bool {
-        let key = url.standardizedFileURL
-        guard !inFlightItemURLs.contains(key) else { return false }
-        inFlightItemURLs.insert(key)
-        return true
-    }
-
-    mutating func endItemMutation(_ url: URL) {
-        inFlightItemURLs.remove(url.standardizedFileURL)
-    }
-
-    func isItemInFlight(_ url: URL) -> Bool {
-        inFlightItemURLs.contains(url.standardizedFileURL)
-    }
-}
-
-enum IPadShortNotesFeedFilter: Equatable, Hashable {
-    case all
-    case pinned
-    case voice
-    case tag(String)
-}
+typealias IPadShortNotesFeedFilter = LeafspanShortNotesFilter
 
 enum IPadShortNotesFeedFilterPolicy {
     static func topTags(from notes: [LeafspanShortNote], limit: Int = 8) -> [String] {
-        var counts: [String: (display: String, count: Int)] = [:]
-        for note in notes {
-            var seenInNote: Set<String> = []
-            for tag in note.tags {
-                let lower = tag.lowercased()
-                guard seenInNote.insert(lower).inserted else { continue }
-                if var existing = counts[lower] {
-                    existing.count += 1
-                    counts[lower] = existing
-                } else {
-                    counts[lower] = (display: tag, count: 1)
-                }
-            }
-        }
-        return counts.values
-            .sorted { lhs, rhs in
-                if lhs.count != rhs.count { return lhs.count > rhs.count }
-                return lhs.display.localizedCaseInsensitiveCompare(rhs.display) == .orderedAscending
-            }
-            .prefix(limit)
-            .map(\.display)
+        LeafspanShortNotesFilter.topTags(from: notes, limit: limit)
     }
 
     static func filter(
         _ notes: [LeafspanShortNote],
         by filter: IPadShortNotesFeedFilter
     ) -> [LeafspanShortNote] {
-        switch filter {
-        case .all:
-            return notes
-        case .pinned:
-            return notes.filter(\.isPinned)
-        case .voice:
-            return notes.filter { $0.source?.hasPrefix("voice") == true }
-        case .tag(let tag):
-            return notes.filter { note in
-                note.tags.contains { $0.caseInsensitiveCompare(tag) == .orderedSame }
-            }
-        }
+        LeafspanShortNotesFilter.filter(notes, by: filter)
     }
 
     static func reconciledFilter(
         _ current: IPadShortNotesFeedFilter,
         for notes: [LeafspanShortNote]
     ) -> IPadShortNotesFeedFilter {
-        switch current {
-        case .all:
-            return .all
-        case .pinned:
-            return notes.contains(where: \.isPinned) ? .pinned : .all
-        case .voice:
-            return notes.contains(where: { $0.source?.hasPrefix("voice") == true }) ? .voice : .all
-        case .tag(let tag):
-            let stillExists = notes.contains { note in
-                note.tags.contains { $0.caseInsensitiveCompare(tag) == .orderedSame }
-            }
-            return stillExists ? .tag(tag) : .all
-        }
+        LeafspanShortNotesFilter.reconciled(current, for: notes)
     }
 
     static func filterForEnteringMerge(
         current: IPadShortNotesFeedFilter,
         notes: [LeafspanShortNote]
     ) -> IPadShortNotesFeedFilter {
-        guard notes.count >= 2 else { return current }
-        return filter(notes, by: current).count >= 2 ? current : .all
+        LeafspanShortNotesFilter.filterForEnteringMerge(current: current, notes: notes)
     }
 
     static func matchesTag(_ filter: IPadShortNotesFeedFilter, tag: String) -> Bool {
-        if case .tag(let activeTag) = filter {
-            return activeTag.caseInsensitiveCompare(tag) == .orderedSame
-        }
-        return false
+        LeafspanShortNotesFilter.matchesTag(filter, tag: tag)
     }
 }
 

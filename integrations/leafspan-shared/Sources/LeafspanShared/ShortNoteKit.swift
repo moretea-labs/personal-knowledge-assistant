@@ -889,3 +889,183 @@ public enum LeafspanQuickCaptureTagHelper {
         return LeafspanFrontmatterTagEditor.normalizedTags(selected + draftTags + inlineTags)
     }
 }
+
+
+/// Shared mutation gate preventing double-submit and cross-action races for Short Notes feeds
+/// across macOS `SidebarShortNotesView` and iPad `IPadShortNotesFeedView`.
+public struct LeafspanShortNotesMutationGate: Equatable, Sendable {
+    public private(set) var isSavingInline = false
+    public private(set) var isMerging = false
+    public private(set) var isMigratingLegacy = false
+    public private(set) var inFlightItemURLs: Set<URL> = []
+
+    public init() {}
+
+    public mutating func beginInlineSave() -> Bool {
+        guard !isSavingInline else { return false }
+        isSavingInline = true
+        return true
+    }
+
+    public mutating func endInlineSave() { isSavingInline = false }
+
+    public mutating func beginMerge() -> Bool {
+        guard !isMerging else { return false }
+        isMerging = true
+        return true
+    }
+
+    public mutating func endMerge() { isMerging = false }
+
+    public mutating func beginLegacyMigration() -> Bool {
+        guard !isMigratingLegacy else { return false }
+        isMigratingLegacy = true
+        return true
+    }
+
+    public mutating func endLegacyMigration() { isMigratingLegacy = false }
+
+    public mutating func beginItemMutation(_ url: URL) -> Bool {
+        let key = url.standardizedFileURL
+        guard !inFlightItemURLs.contains(key) else { return false }
+        inFlightItemURLs.insert(key)
+        return true
+    }
+
+    public mutating func endItemMutation(_ url: URL) {
+        inFlightItemURLs.remove(url.standardizedFileURL)
+    }
+
+    public func isItemInFlight(_ url: URL) -> Bool {
+        inFlightItemURLs.contains(url.standardizedFileURL)
+    }
+}
+
+/// Shared filter model and policy for Short Notes streams across macOS and iPad.
+public enum LeafspanShortNotesFilter: Equatable, Hashable, Sendable {
+    case all
+    case pinned
+    case voice
+    case tag(String)
+
+    public static func topTags(from notes: [LeafspanShortNote], limit: Int = 8) -> [String] {
+        var counts: [String: (display: String, count: Int)] = [:]
+        for note in notes {
+            var seenInNote: Set<String> = []
+            for tag in note.tags {
+                let lower = tag.lowercased()
+                guard seenInNote.insert(lower).inserted else { continue }
+                if var existing = counts[lower] {
+                    existing.count += 1
+                    counts[lower] = existing
+                } else {
+                    counts[lower] = (display: tag, count: 1)
+                }
+            }
+        }
+        return counts.values
+            .sorted { lhs, rhs in
+                if lhs.count != rhs.count { return lhs.count > rhs.count }
+                return lhs.display.localizedCaseInsensitiveCompare(rhs.display) == .orderedAscending
+            }
+            .prefix(limit)
+            .map(\.display)
+    }
+
+    public static func filter<T>(
+        _ items: [T],
+        by filter: LeafspanShortNotesFilter,
+        note: (T) -> LeafspanShortNote
+    ) -> [T] {
+        switch filter {
+        case .all:
+            return items
+        case .pinned:
+            return items.filter { note($0).isPinned }
+        case .voice:
+            return items.filter { note($0).source?.hasPrefix("voice") == true }
+        case .tag(let tag):
+            return items.filter { item in
+                note(item).tags.contains { $0.caseInsensitiveCompare(tag) == .orderedSame }
+            }
+        }
+    }
+
+    public static func filter(
+        _ notes: [LeafspanShortNote],
+        by filter: LeafspanShortNotesFilter
+    ) -> [LeafspanShortNote] {
+        self.filter(notes, by: filter, note: { $0 })
+    }
+
+    public static func filter(
+        _ entries: [LeafspanShortNoteStore.Entry],
+        by filter: LeafspanShortNotesFilter
+    ) -> [LeafspanShortNoteStore.Entry] {
+        self.filter(entries, by: filter, note: \.note)
+    }
+
+    public static func reconciled<T>(
+        _ current: LeafspanShortNotesFilter,
+        for items: [T],
+        note: (T) -> LeafspanShortNote
+    ) -> LeafspanShortNotesFilter {
+        switch current {
+        case .all:
+            return .all
+        case .pinned:
+            return items.contains { note($0).isPinned } ? .pinned : .all
+        case .voice:
+            return items.contains { note($0).source?.hasPrefix("voice") == true } ? .voice : .all
+        case .tag(let tag):
+            let stillExists = items.contains { item in
+                note(item).tags.contains { $0.caseInsensitiveCompare(tag) == .orderedSame }
+            }
+            return stillExists ? .tag(tag) : .all
+        }
+    }
+
+    public static func reconciled(
+        _ current: LeafspanShortNotesFilter,
+        for notes: [LeafspanShortNote]
+    ) -> LeafspanShortNotesFilter {
+        reconciled(current, for: notes, note: { $0 })
+    }
+
+    public static func reconciled(
+        _ current: LeafspanShortNotesFilter,
+        for entries: [LeafspanShortNoteStore.Entry]
+    ) -> LeafspanShortNotesFilter {
+        reconciled(current, for: entries, note: \.note)
+    }
+
+    public static func filterForEnteringMerge<T>(
+        current: LeafspanShortNotesFilter,
+        items: [T],
+        note: (T) -> LeafspanShortNote
+    ) -> LeafspanShortNotesFilter {
+        guard items.count >= 2 else { return current }
+        return filter(items, by: current, note: note).count >= 2 ? current : .all
+    }
+
+    public static func filterForEnteringMerge(
+        current: LeafspanShortNotesFilter,
+        notes: [LeafspanShortNote]
+    ) -> LeafspanShortNotesFilter {
+        filterForEnteringMerge(current: current, items: notes, note: { $0 })
+    }
+
+    public static func filterForEnteringMerge(
+        current: LeafspanShortNotesFilter,
+        entries: [LeafspanShortNoteStore.Entry]
+    ) -> LeafspanShortNotesFilter {
+        filterForEnteringMerge(current: current, items: entries, note: \.note)
+    }
+
+    public static func matchesTag(_ filter: LeafspanShortNotesFilter, tag: String) -> Bool {
+        if case .tag(let activeTag) = filter {
+            return activeTag.caseInsensitiveCompare(tag) == .orderedSame
+        }
+        return false
+    }
+}
