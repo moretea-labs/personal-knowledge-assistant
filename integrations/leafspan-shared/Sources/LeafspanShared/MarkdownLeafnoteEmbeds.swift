@@ -274,3 +274,43 @@ public enum LeafspanMarkdownLeafnoteEmbeds {
         return result
     }
 }
+
+/// Normalizes Markdown image and `.leafnote` attachment destinations across macOS and iPadOS
+/// without double-decoding or exposing raw percent-escapes in UI titles.
+public enum LeafspanMarkdownAttachmentDestination {
+    /// Trims outer whitespace and strips matching CommonMark `<...>` angle brackets.
+    /// Returns an empty string if the input is blank or contains a NUL byte.
+    public static func normalizedDestination(_ raw: String) -> String {
+        var trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.hasPrefix("<"), trimmed.hasSuffix(">"), trimmed.count >= 2 {
+            trimmed = String(trimmed.dropFirst().dropLast()).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        guard !trimmed.isEmpty, !trimmed.contains("\0") else { return "" }
+        return trimmed
+    }
+
+    /// Splits a normalized destination into `(path, fragment)` at the first `#`.
+    public static func splitPathAndFragment(_ raw: String) -> (path: String, fragment: String?) {
+        let normalized = normalizedDestination(raw)
+        guard !normalized.isEmpty else { return ("", nil) }
+        guard let hashIndex = normalized.firstIndex(of: "#") else {
+            return (normalized, nil)
+        }
+        let pathPart = String(normalized[..<hashIndex]).trimmingCharacters(in: .whitespacesAndNewlines)
+        let rawFragment = String(normalized[normalized.index(after: hashIndex)...])
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return (pathPart, rawFragment.isEmpty ? nil : rawFragment)
+    }
+
+    /// Returns a human-readable, percent-decoded file name (or stem when `strippingExtension` is true)
+    /// for image cards, placeholders, and rich-block tray headers.
+    public static func decodedDisplayFileName(_ raw: String, strippingExtension: Bool = false) -> String {
+        let (pathPart, _) = splitPathAndFragment(raw)
+        guard !pathPart.isEmpty else { return "" }
+        let decoded = pathPart.removingPercentEncoding ?? pathPart
+        let fileURL = URL(fileURLWithPath: decoded)
+        return strippingExtension
+            ? fileURL.deletingPathExtension().lastPathComponent
+            : fileURL.lastPathComponent
+    }
+}

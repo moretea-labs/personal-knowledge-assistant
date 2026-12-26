@@ -97,7 +97,7 @@ struct IPadLiveInlineRichBlockCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
-                Label(titleForKind(block.kind), systemImage: iconForKind(block.kind))
+                Label(kindDisplayTitle(block.kind), systemImage: kindIconName(block.kind))
                     .font(.system(size: 11.5, weight: .semibold))
                     .foregroundStyle(theme.ink.opacity(0.68))
                     .lineLimit(1)
@@ -307,31 +307,34 @@ struct IPadLiveInlineRichBlockCard: View {
         }
     }
 
-    private func titleForKind(_ kind: LeafspanLiveRichBlockKind) -> String {
-        switch kind {
-        case .image(let alt, let path):
-            if !alt.isEmpty { return alt }
-            return URL(fileURLWithPath: path).lastPathComponent
-        case .leafnoteEmbed(let path, let pageIndex, let caption):
-            let base = caption.isEmpty ? URL(fileURLWithPath: path).deletingPathExtension().lastPathComponent : caption
-            return pageIndex > 0 ? "\(base) · P\(pageIndex + 1)" : base
-        case .math:
-            return "LaTeX"
-        case .mermaid:
-            return "Mermaid"
-        case .table:
-            return String(localized: "Table")
-        }
-    }
+}
 
-    private func iconForKind(_ kind: LeafspanLiveRichBlockKind) -> String {
-        switch kind {
-        case .image: "photo"
-        case .leafnoteEmbed: "pencil.and.scribble"
-        case .math: "function"
-        case .mermaid: "point.3.connected.trianglepath.dotted"
-        case .table: "tablecells"
-        }
+private func kindDisplayTitle(_ kind: LeafspanLiveRichBlockKind) -> String {
+    switch kind {
+    case .image(let alt, let path):
+        if !alt.isEmpty { return alt }
+        return LeafspanMarkdownAttachmentDestination.decodedDisplayFileName(path)
+    case .leafnoteEmbed(let path, let pageIndex, let caption):
+        let base = caption.isEmpty
+            ? LeafspanMarkdownAttachmentDestination.decodedDisplayFileName(path, strippingExtension: true)
+            : caption
+        return pageIndex > 0 ? "\(base) · P\(pageIndex + 1)" : base
+    case .math:
+        return "LaTeX"
+    case .mermaid:
+        return "Mermaid"
+    case .table:
+        return String(localized: "Table")
+    }
+}
+
+private func kindIconName(_ kind: LeafspanLiveRichBlockKind) -> String {
+    switch kind {
+    case .image: "photo"
+    case .leafnoteEmbed: "pencil.and.scribble"
+    case .math: "function"
+    case .mermaid: "point.3.connected.trianglepath.dotted"
+    case .table: "tablecells"
     }
 }
 
@@ -512,7 +515,7 @@ struct IPadLiveRichBlockTray: View {
     private func blockCard(_ block: LeafspanLiveRichBlock) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
-                Label(titleForKind(block.kind), systemImage: iconForKind(block.kind))
+                Label(kindDisplayTitle(block.kind), systemImage: kindIconName(block.kind))
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(theme.ink.opacity(0.72))
                     .lineLimit(1)
@@ -608,32 +611,6 @@ struct IPadLiveRichBlockTray: View {
         )
     }
 
-    private func titleForKind(_ kind: LeafspanLiveRichBlockKind) -> String {
-        switch kind {
-        case .image(let alt, let path):
-            if !alt.isEmpty { return alt }
-            return URL(fileURLWithPath: path).lastPathComponent
-        case .leafnoteEmbed(let path, let pageIndex, let caption):
-            let base = caption.isEmpty ? URL(fileURLWithPath: path).deletingPathExtension().lastPathComponent : caption
-            return pageIndex > 0 ? "\(base) · P\(pageIndex + 1)" : base
-        case .math:
-            return "LaTeX"
-        case .mermaid:
-            return "Mermaid"
-        case .table:
-            return String(localized: "Table")
-        }
-    }
-
-    private func iconForKind(_ kind: LeafspanLiveRichBlockKind) -> String {
-        switch kind {
-        case .image: "photo"
-        case .leafnoteEmbed: "pencil.and.scribble"
-        case .math: "function"
-        case .mermaid: "point.3.connected.trianglepath.dotted"
-        case .table: "tablecells"
-        }
-    }
 }
 
 private struct IPadLiveWebRichBlockCard: View {
@@ -753,7 +730,8 @@ private struct IPadLiveImageThumbnailView: View {
             Image(systemName: "photo.badge.exclamationmark")
                 .font(.system(size: 18))
                 .foregroundStyle(theme.ink.opacity(0.45))
-            Text(alt.isEmpty ? path : alt)
+            let fallbackTitle = LeafspanMarkdownAttachmentDestination.decodedDisplayFileName(path)
+            Text(alt.isEmpty ? (fallbackTitle.isEmpty ? path : fallbackTitle) : alt)
                 .font(.system(size: 11))
                 .foregroundStyle(theme.ink.opacity(0.55))
                 .lineLimit(2)

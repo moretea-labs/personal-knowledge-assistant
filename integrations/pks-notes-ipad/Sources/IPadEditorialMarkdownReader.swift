@@ -653,7 +653,7 @@ struct IPadInlineLeafnoteCard: View {
     private var displayTitle: String {
         if let caption, !caption.isEmpty { return caption }
         if let doc = resolvedDocument { return doc.name }
-        return URL(fileURLWithPath: target).deletingPathExtension().lastPathComponent
+        return LeafspanMarkdownAttachmentDestination.decodedDisplayFileName(target, strippingExtension: true)
     }
 
     var body: some View {

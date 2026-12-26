@@ -1284,17 +1284,22 @@ final class IPadWorkspaceCoordinator: ObservableObject {
         target: String,
         relativeTo baseURL: URL?
     ) -> LeafspanDocument? {
-        let trimmed = target.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return nil }
-        let decoded = trimmed.removingPercentEncoding ?? trimmed
-        let normalizedName = decoded.hasSuffix(".leafnote") ? decoded : decoded + ".leafnote"
+        let (pathPart, _) = LeafspanMarkdownAttachmentDestination.splitPathAndFragment(target)
+        guard !pathPart.isEmpty else { return nil }
+        let decoded = pathPart.removingPercentEncoding ?? pathPart
+        let normalizedName = decoded.lowercased().hasSuffix(".leafnote") ? decoded : decoded + ".leafnote"
 
         if let baseDir = baseURL?.deletingLastPathComponent() {
             let direct = baseDir.appendingPathComponent(normalizedName).standardizedFileURL
             if let found = document(at: direct) {
                 return found
             }
-            if FileManager.default.fileExists(atPath: direct.path) {
+            if let root {
+                if case .success(let validated) = LeafspanPathSecurity.validateContainedURL(direct, in: root, allowSymlinks: false),
+                   FileManager.default.fileExists(atPath: validated.path) {
+                    return LeafspanDocument(url: validated, kind: .handwritten)
+                }
+            } else if FileManager.default.fileExists(atPath: direct.path) {
                 return LeafspanDocument(url: direct, kind: .handwritten)
             }
         }

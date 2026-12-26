@@ -173,4 +173,30 @@ struct MarkdownLeafnoteEmbedsBoundaryTests {
                 == #"![Step \[1\] \[2\]](Flow.leafnote)"#
         )
     }
+
+    @Test("Attachment destination normalization handles angle brackets, fragments, NUL bytes, and CJK decoding")
+    func attachmentDestinationNormalizationAndDisplayFileName() {
+        #expect(LeafspanMarkdownAttachmentDestination.normalizedDestination("  <../Papers/assets/My Paper p1.png>  ") == "../Papers/assets/My Paper p1.png")
+        #expect(LeafspanMarkdownAttachmentDestination.normalizedDestination("<>") == "")
+        #expect(LeafspanMarkdownAttachmentDestination.normalizedDestination("assets/bad\0.png") == "")
+
+        let split = LeafspanMarkdownAttachmentDestination.splitPathAndFragment("<./My%20Sketch.leafnote#page-2>")
+        #expect(split.path == "./My%20Sketch.leafnote")
+        #expect(split.fragment == "page-2")
+
+        let emptyFrag = LeafspanMarkdownAttachmentDestination.splitPathAndFragment("assets/chart.png#   ")
+        #expect(emptyFrag.path == "assets/chart.png")
+        #expect(emptyFrag.fragment == nil)
+
+        #expect(
+            LeafspanMarkdownAttachmentDestination.decodedDisplayFileName("assets/%E5%9B%BE%201.png") == "图 1.png"
+        )
+        #expect(
+            LeafspanMarkdownAttachmentDestination.decodedDisplayFileName("<../Sketches/My%20Sketch.leafnote#page-2>", strippingExtension: true) == "My Sketch"
+        )
+        // Invalid percent sequences fall back gracefully without returning empty.
+        #expect(
+            LeafspanMarkdownAttachmentDestination.decodedDisplayFileName("assets/100% ready.png") == "100% ready.png"
+        )
+    }
 }

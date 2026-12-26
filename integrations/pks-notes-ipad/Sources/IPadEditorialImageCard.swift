@@ -21,8 +21,9 @@ enum IPadLocalImageResolver {
     }
 
     static func remoteURL(from path: String) -> URL? {
-        let trimmed = path.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let url = URL(string: trimmed),
+        let normalized = LeafspanMarkdownAttachmentDestination.normalizedDestination(path)
+        guard !normalized.isEmpty,
+              let url = URL(string: normalized),
               let scheme = url.scheme?.lowercased(),
               scheme == "http" || scheme == "https" else {
             return nil
@@ -35,8 +36,8 @@ enum IPadLocalImageResolver {
         noteURL: URL?,
         workspaceRoot: URL?
     ) -> URL? {
-        let trimmed = path.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, !trimmed.contains("\0") else { return nil }
+        let trimmed = LeafspanMarkdownAttachmentDestination.normalizedDestination(path)
+        guard !trimmed.isEmpty else { return nil }
 
         let canonicalRoot = workspaceRoot?.standardizedFileURL.resolvingSymlinksInPath().standardizedFileURL
         let canonicalNoteDir = noteURL?.deletingLastPathComponent().standardizedFileURL.resolvingSymlinksInPath().standardizedFileURL
@@ -51,7 +52,8 @@ enum IPadLocalImageResolver {
             return nil
         }
 
-        let decoded = trimmed.removingPercentEncoding ?? trimmed
+        let (pathPart, _) = LeafspanMarkdownAttachmentDestination.splitPathAndFragment(trimmed)
+        let decoded = pathPart.removingPercentEncoding ?? pathPart
         guard !decoded.isEmpty else { return nil }
 
         if !decoded.hasPrefix("/"), let noteDir = noteURL?.deletingLastPathComponent() {
@@ -326,7 +328,8 @@ struct IPadEditorialImageCard: View {
         .accessibilityIdentifier("leafspan.editorial.imageCard")
         .sheet(isPresented: $isExpanded) {
             if let localImage {
-                IPadEditorialExpandedImageSheet(image: localImage, title: captionText ?? (path as NSString).lastPathComponent) {
+                let sheetTitle = captionText ?? LeafspanMarkdownAttachmentDestination.decodedDisplayFileName(path)
+                IPadEditorialExpandedImageSheet(image: localImage, title: sheetTitle) {
                     isExpanded = false
                 }
             }
@@ -364,7 +367,8 @@ struct IPadEditorialImageCard: View {
             Text(String(localized: "Image unavailable"))
                 .font(.caption.weight(.medium))
                 .foregroundStyle(appearance.theme.secondaryInk)
-            if let detail = captionText ?? (path.isEmpty ? nil : (path as NSString).lastPathComponent) {
+            let fallbackDetail = LeafspanMarkdownAttachmentDestination.decodedDisplayFileName(path)
+            if let detail = captionText ?? (fallbackDetail.isEmpty ? nil : fallbackDetail) {
                 Text(detail)
                     .font(.caption2)
                     .foregroundStyle(appearance.theme.mutedInk)

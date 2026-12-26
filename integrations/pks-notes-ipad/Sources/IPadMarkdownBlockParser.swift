@@ -327,27 +327,18 @@ enum IPadMarkdownBlockParser {
             let pipeParts = inner.split(separator: "|", maxSplits: 1).map(String.init)
             let pathAndAnchor = pipeParts[0].trimmingCharacters(in: .whitespaces)
             let caption = pipeParts.count > 1 ? pipeParts[1].trimmingCharacters(in: .whitespaces) : nil
-            let anchorParts = pathAndAnchor.split(separator: "#", maxSplits: 1).map(String.init)
-            let target = anchorParts[0].trimmingCharacters(in: .whitespaces)
-            let anchor = anchorParts.count > 1 ? anchorParts[1].trimmingCharacters(in: .whitespaces) : nil
+            let (target, anchor) = LeafspanMarkdownAttachmentDestination.splitPathAndFragment(pathAndAnchor)
             if target.lowercased().hasSuffix(".leafnote") {
                 return .leafnoteEmbed(target: target, caption: caption, pageAnchor: anchor)
             }
         }
-        // Standard Markdown image-embed syntax: ![Caption](./target.leafnote)
-        if trimmed.hasPrefix("![") && trimmed.hasSuffix(")"),
-           let midRange = trimmed.range(of: "](") {
-            let caption = String(trimmed[trimmed.index(trimmed.startIndex, offsetBy: 2)..<midRange.lowerBound])
-                .trimmingCharacters(in: .whitespaces)
-            let rawDest = String(trimmed[midRange.upperBound..<trimmed.index(before: trimmed.endIndex)])
-                .trimmingCharacters(in: .whitespaces)
-            let anchorParts = rawDest.split(separator: "#", maxSplits: 1).map(String.init)
-            let target = anchorParts[0].trimmingCharacters(in: .whitespaces)
-            let anchor = anchorParts.count > 1 ? anchorParts[1].trimmingCharacters(in: .whitespaces) : nil
+        // Standard Markdown image-embed syntax: ![Caption](<./target.leafnote#page-2> "Title")
+        if let parsed = extractMarkdownImageSyntax(trimmed) {
+            let (target, anchor) = LeafspanMarkdownAttachmentDestination.splitPathAndFragment(parsed.destination)
             if target.lowercased().hasSuffix(".leafnote") {
                 return .leafnoteEmbed(
                     target: target,
-                    caption: caption.isEmpty ? nil : caption,
+                    caption: parsed.alt.isEmpty ? nil : parsed.alt,
                     pageAnchor: anchor
                 )
             }
@@ -359,8 +350,7 @@ enum IPadMarkdownBlockParser {
         if trimmed.hasPrefix("![[") && trimmed.hasSuffix("]]") {
             let inner = String(trimmed.dropFirst(3).dropLast(2)).trimmingCharacters(in: .whitespaces)
             let pipeParts = inner.split(separator: "|", maxSplits: 1).map(String.init)
-            let pathPart = pipeParts[0].split(separator: "#", maxSplits: 1).first.map(String.init) ?? pipeParts[0]
-            let target = pathPart.trimmingCharacters(in: .whitespaces)
+            let (target, _) = LeafspanMarkdownAttachmentDestination.splitPathAndFragment(pipeParts[0])
             let ext = (target as NSString).pathExtension.lowercased()
             guard !target.isEmpty,
                   ext != "leafnote",
@@ -371,6 +361,15 @@ enum IPadMarkdownBlockParser {
             return .image(alt: caption, path: target)
         }
 
+        guard let parsed = extractMarkdownImageSyntax(trimmed),
+              !parsed.destination.isEmpty,
+              (parsed.destination as NSString).pathExtension.lowercased() != "leafnote" else {
+            return nil
+        }
+        return .image(alt: parsed.alt, path: parsed.destination)
+    }
+
+    private static func extractMarkdownImageSyntax(_ trimmed: String) -> (alt: String, destination: String)? {
         guard trimmed.hasPrefix("![") else { return nil }
         var idx = trimmed.index(trimmed.startIndex, offsetBy: 2)
         var alt = ""
@@ -431,11 +430,8 @@ enum IPadMarkdownBlockParser {
         }
 
         let cleaned = stripImageDestinationTitle(rawInside)
-        guard !cleaned.isEmpty,
-              (cleaned as NSString).pathExtension.lowercased() != "leafnote" else {
-            return nil
-        }
-        return .image(alt: alt.trimmingCharacters(in: .whitespaces), path: cleaned)
+        guard !cleaned.isEmpty else { return nil }
+        return (alt.trimmingCharacters(in: .whitespaces), cleaned)
     }
 
     private static func stripImageDestinationTitle(_ rawInside: String) -> String {
@@ -443,10 +439,7 @@ enum IPadMarkdownBlockParser {
         if let titleRange = dest.range(of: #"(\s+(?:"[^"]*"|'[^']*'))$"#, options: .regularExpression) {
             dest = String(dest[..<titleRange.lowerBound]).trimmingCharacters(in: .whitespaces)
         }
-        if dest.hasPrefix("<"), dest.hasSuffix(">"), dest.count >= 2 {
-            dest = String(dest.dropFirst().dropLast()).trimmingCharacters(in: .whitespaces)
-        }
-        return dest
+        return LeafspanMarkdownAttachmentDestination.normalizedDestination(dest)
     }
 
     private static func isTableSeparator(_ line: String) -> Bool {

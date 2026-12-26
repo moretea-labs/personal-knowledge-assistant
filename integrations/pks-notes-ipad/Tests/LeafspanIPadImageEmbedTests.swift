@@ -247,4 +247,97 @@ final class LeafspanIPadImageEmbedTests: XCTestCase {
         }
         XCTAssertTrue(hasImageBlock)
     }
+
+    func testBlockParserAndResolverSupportAngleBracketLeafnotesFragmentsAndDecodedCJKNames() async throws {
+        let md = """
+        ![Sketch](<./My%20Sketch.leafnote#page-2> "Optional Title")
+
+        ![CJK](assets/%E5%9B%BE%201.png)
+        """
+        let blocks = IPadMarkdownBlockParser.parse(md, baseID: "angle-leafnote-test")
+        XCTAssertEqual(blocks.count, 2)
+
+        guard case .leafnoteEmbed(let target, let caption, let anchor) = blocks[0].kind else {
+            return XCTFail("Expected .leafnoteEmbed for angle-bracketed Markdown .leafnote embed with title")
+        }
+        XCTAssertEqual(target, "./My%20Sketch.leafnote")
+        XCTAssertEqual(caption, "Sketch")
+        XCTAssertEqual(anchor, "page-2")
+
+        guard case .image(let alt, let path) = blocks[1].kind else {
+            return XCTFail("Expected .image for percent-encoded CJK image")
+        }
+        XCTAssertEqual(alt, "CJK")
+        XCTAssertEqual(path, "assets/%E5%9B%BE%201.png")
+
+        let root = try makeTempWorkspace()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let outside = try makeTempWorkspace()
+        defer { try? FileManager.default.removeItem(at: outside) }
+
+        let papersAssets = root.appendingPathComponent("Papers/assets", isDirectory: true)
+        let notesDir = root.appendingPathComponent("Notes", isDirectory: true)
+        let sketchURL = notesDir.appendingPathComponent("My Sketch.leafnote")
+        let outsideSketchURL = outside.appendingPathComponent("Outside.leafnote")
+        try FileManager.default.createDirectory(at: papersAssets, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: notesDir, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: sketchURL, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: outsideSketchURL, withIntermediateDirectories: true)
+
+        let png = makeTinyPNGData()
+        let cjkImage = papersAssets.appendingPathComponent("图 1.png")
+        try png.write(to: cjkImage)
+        let noteURL = notesDir.appendingPathComponent("Study.md")
+        try md.write(to: noteURL, atomically: true, encoding: .utf8)
+
+        // Angle brackets + #fragment + percent-encoded CJK all resolve cleanly inside workspace.
+        let resolvedImage = IPadLocalImageResolver.resolveLocalURL(
+            path: "<../Papers/assets/%E5%9B%BE%201.png#zoom>",
+            noteURL: noteURL,
+            workspaceRoot: root
+        )
+        XCTAssertEqual(
+            resolvedImage?.standardizedFileURL.resolvingSymlinksInPath().path,
+            cjkImage.standardizedFileURL.resolvingSymlinksInPath().path
+        )
+        XCTAssertEqual(
+            IPadLocalImageResolver.remoteURL(from: "<https://example.com/chart.png>")?.absoluteString,
+            "https://example.com/chart.png"
+        )
+        XCTAssertNil(
+            IPadLocalImageResolver.resolveLocalURL(
+                path: "<https://example.com/chart.png>",
+                noteURL: noteURL,
+                workspaceRoot: root
+            )
+        )
+        XCTAssertEqual(
+            LeafspanMarkdownAttachmentDestination.decodedDisplayFileName("assets/%E5%9B%BE%201.png"),
+            "图 1.png"
+        )
+        XCTAssertEqual(
+            LeafspanMarkdownAttachmentDestination.decodedDisplayFileName("<./My%20Sketch.leafnote#page-2>", strippingExtension: true),
+            "My Sketch"
+        )
+
+        let coordinator = IPadWorkspaceCoordinator()
+        coordinator.openWorkspaceForUITest(root)
+        for _ in 0..<40 where coordinator.isLoadingWorkspace || coordinator.documents.isEmpty {
+            try? await Task.sleep(for: .milliseconds(25))
+        }
+        let resolvedSketch = coordinator.resolveLeafnoteDocument(
+            target: "<./My%20Sketch.leafnote#page-2>",
+            relativeTo: noteURL
+        )
+        XCTAssertEqual(
+            resolvedSketch?.url.standardizedFileURL.resolvingSymlinksInPath().path,
+            sketchURL.standardizedFileURL.resolvingSymlinksInPath().path
+        )
+        XCTAssertNil(
+            coordinator.resolveLeafnoteDocument(
+                target: "../../\(outside.lastPathComponent)/Outside.leafnote",
+                relativeTo: noteURL
+            )
+        )
+    }
 }
