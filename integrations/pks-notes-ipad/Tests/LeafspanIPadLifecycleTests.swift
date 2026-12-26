@@ -698,6 +698,47 @@ final class LeafspanIPadLifecycleTests: XCTestCase {
         cancellable.cancel()
     }
 
+    func testInkHostStateDefersPayloadSerializationUntilRequestedOrCached() {
+        let host = IPadInkHostState()
+        let undoManager = UndoManager()
+        let strokePoints = [
+            PKStrokePoint(location: CGPoint(x: 10, y: 10), timeOffset: 0, size: CGSize(width: 3, height: 3), opacity: 1, force: 1, azimuth: 0, altitude: .pi / 2),
+            PKStrokePoint(location: CGPoint(x: 40, y: 24), timeOffset: 0.05, size: CGSize(width: 3, height: 3), opacity: 1, force: 1, azimuth: 0, altitude: .pi / 2),
+        ]
+        let path = PKStrokePath(controlPoints: strokePoints, creationDate: Date())
+        let stroke = PKStroke(ink: PKInk(.pen, color: .black), path: path)
+        let drawing = PKDrawing(strokes: [stroke])
+
+        var revisionCallbacks = 0
+        var eagerDataCallbacks = 0
+        host.onDrawingRevisionChange = { revisionCallbacks += 1 }
+        host.onDrawingChange = { _ in eagerDataCallbacks += 1 }
+
+        let initialRevision = host.drawingRevision
+        host.acceptCanvasDrawing(drawing, undoManager: undoManager)
+        XCTAssertEqual(revisionCallbacks, 1)
+        XCTAssertEqual(eagerDataCallbacks, 0)
+        XCTAssertEqual(host.drawingRevision, initialRevision + 1)
+        XCTAssertTrue(host.hasPendingDrawingPayloadSerialization)
+        XCTAssertNil(host.cachedPayloadIfClean)
+
+        // Materializing once caches the encoded bytes and clears the dirty flag.
+        let encoded = host.drawingPayload
+        XCTAssertFalse(encoded.isEmpty)
+        XCTAssertFalse(host.hasPendingDrawingPayloadSerialization)
+        XCTAssertEqual(host.cachedPayloadIfClean, encoded)
+
+        // A stale background revision cache write must never clobber a newer stroke.
+        host.acceptCanvasDrawing(PKDrawing(), undoManager: undoManager)
+        XCTAssertTrue(host.hasPendingDrawingPayloadSerialization)
+        host.cacheSerializedPayload(encoded, forRevision: initialRevision + 1)
+        XCTAssertTrue(host.hasPendingDrawingPayloadSerialization)
+        XCTAssertNil(host.cachedPayloadIfClean)
+        host.cacheSerializedPayload(Data(), forRevision: host.drawingRevision)
+        XCTAssertFalse(host.hasPendingDrawingPayloadSerialization)
+        XCTAssertEqual(host.cachedPayloadIfClean, Data())
+    }
+
     func testPencilKitInkCanvasShouldApplyInsetsIgnoresSubPixelDrift() {
         let current = UIEdgeInsets(top: 74, left: 32, bottom: 92, right: 32)
         let subPixel = UIEdgeInsets(top: 74.2, left: 31.8, bottom: 92.1, right: 32.3)

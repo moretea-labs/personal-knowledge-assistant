@@ -2097,7 +2097,8 @@ struct IPadHandwrittenNoteView: View {
             paperTemplate = savedTemplate
         }
         resetEditHistory()
-        inkState.onDrawingChange = { payload in
+        inkState.onDrawingChange = nil
+        inkState.onDrawingRevisionChange = {
             if pendingProgrammaticInkCallbacks > 0 {
                 pendingProgrammaticInkCallbacks -= 1
                 if pendingProgrammaticInkCallbacks == 0 {
@@ -2114,7 +2115,7 @@ struct IPadHandwrittenNoteView: View {
                 diagramRedoStack.removeAll()
                 pageClearRedoStack.removeAll()
             }
-            scheduleSave(payload: payload)
+            scheduleDeferredSave()
         }
         applyToolSettings()
 
@@ -2229,6 +2230,39 @@ struct IPadHandwrittenNoteView: View {
         currentPageIndex = current.pages.count - 1
     }
 
+    private func scheduleDeferredSave() {
+        saveTask?.cancel()
+        guard let layer = loadedLayer,
+              let scheduledDoc = descriptor else { return }
+        let generation = packageGeneration
+        let targetURL = url
+        let scheduledRevision = inkState.drawingRevision
+        saveTask = Task {
+            try? await Task.sleep(for: .milliseconds(450))
+            guard !Task.isCancelled else { return }
+            let payload: Data
+            if let cachedPayload = inkState.cachedPayloadIfClean {
+                payload = cachedPayload
+            } else if let drawingToEncode = inkState.liveDrawing {
+                payload = await Task.detached(priority: .utility) {
+                    drawingToEncode.dataRepresentation()
+                }.value
+                guard !Task.isCancelled else { return }
+                inkState.cacheSerializedPayload(payload, forRevision: scheduledRevision)
+            } else {
+                payload = inkState.drawingPayload
+            }
+            let doc = (generation == packageGeneration ? descriptor : nil) ?? scheduledDoc
+            enqueueStoreWrite(invalidating: targetURL) { packageStore in
+                try await packageStore.savePayload(payload, for: layer)
+                try await packageStore.saveDocument(doc)
+            }
+            if packageIntegrityReport != nil {
+                packageIntegrityReport = nil
+            }
+        }
+    }
+
     private func scheduleSave(payload: Data) {
         saveTask?.cancel()
         // While a page is loading nothing is loaded: those strokes belong to no layer yet
@@ -2293,9 +2327,14 @@ struct IPadHandwrittenNoteView: View {
         guard let currentDesc = descriptor,
               currentDesc.pages.indices.contains(currentPageIndex) else { return }
         let page = currentDesc.pages[currentPageIndex]
-        let payload = inkState.drawingPayload
-        guard !payload.isEmpty,
-              let drawing = try? PKDrawing(data: payload),
+        let resolvedDrawing: PKDrawing?
+        if let cached = inkState.liveDrawing {
+            resolvedDrawing = cached
+        } else {
+            let payload = inkState.drawingPayload
+            resolvedDrawing = payload.isEmpty ? nil : (try? PKDrawing(data: payload))
+        }
+        guard let drawing = resolvedDrawing,
               !drawing.strokes.isEmpty else {
             showTransientStatus(String(localized: "No handwriting strokes on this page"))
             return

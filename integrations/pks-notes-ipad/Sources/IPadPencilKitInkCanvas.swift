@@ -54,7 +54,30 @@ final class IPadInkHostState: ObservableObject {
     private var previousTool: LeafspanInkToolState = .defaultPen
     private var previousNonEraserTool: LeafspanInkToolState = .defaultPen
     @Published var usesPixelEraser = false
-    private(set) var drawingPayload: Data
+    private var storedDrawingPayload: Data
+    private var isPayloadDirty = false
+    private(set) var liveDrawing: PKDrawing?
+    private(set) var drawingRevision = 0
+
+    var drawingPayload: Data {
+        if isPayloadDirty, let liveDrawing {
+            let encoded = liveDrawing.dataRepresentation()
+            storedDrawingPayload = encoded
+            isPayloadDirty = false
+            return encoded
+        }
+        return storedDrawingPayload
+    }
+
+    /// Returns cached serialized bytes when no unserialized stroke edits are pending.
+    var cachedPayloadIfClean: Data? {
+        isPayloadDirty ? nil : storedDrawingPayload
+    }
+
+    var hasPendingDrawingPayloadSerialization: Bool {
+        isPayloadDirty
+    }
+
     @Published private(set) var externalLoadRevision = 0
     @Published private(set) var centerViewportRevision = 0
     @Published private(set) var resetViewportRevision = 0
@@ -68,6 +91,8 @@ final class IPadInkHostState: ObservableObject {
     var viewportSize: CGSize { viewport.viewportSize }
 
     var onDrawingChange: ((Data) -> Void)?
+    /// Fired on every stroke edit without eagerly serializing `PKDrawing` to `Data` on MainActor.
+    var onDrawingRevisionChange: (() -> Void)?
 
     private weak var undoManager: UndoManager?
     private var pendingViewportUpdate: (offset: CGPoint, zoom: CGFloat, viewport: CGSize?)?
@@ -80,14 +105,28 @@ final class IPadInkHostState: ObservableObject {
     ) {
         self.tool = tool
         self.inputPolicy = inputPolicy
-        self.drawingPayload = drawingPayload
+        self.storedDrawingPayload = drawingPayload
+        self.liveDrawing = drawingPayload.isEmpty ? PKDrawing() : nil
     }
 
     func replaceDrawingPayload(_ payload: Data) {
         undoManager?.removeAllActions()
-        drawingPayload = payload
+        storedDrawingPayload = payload
+        isPayloadDirty = false
+        liveDrawing = payload.isEmpty ? PKDrawing() : nil
+        drawingRevision &+= 1
         externalLoadRevision &+= 1
         refreshUndoAvailability()
+    }
+
+    func setLiveDrawing(_ drawing: PKDrawing) {
+        liveDrawing = drawing
+    }
+
+    func cacheSerializedPayload(_ payload: Data, forRevision revision: Int) {
+        guard drawingRevision == revision else { return }
+        storedDrawingPayload = payload
+        isPayloadDirty = false
     }
 
     func undo() {
@@ -152,12 +191,31 @@ final class IPadInkHostState: ObservableObject {
         panTargetRevision &+= 1
     }
 
+    func acceptCanvasDrawing(
+        _ drawing: PKDrawing,
+        undoManager: UndoManager?
+    ) {
+        self.undoManager = undoManager
+        liveDrawing = drawing
+        isPayloadDirty = true
+        drawingRevision &+= 1
+        refreshUndoAvailability()
+        if let onDrawingRevisionChange {
+            onDrawingRevisionChange()
+        } else if let onDrawingChange {
+            onDrawingChange(drawingPayload)
+        }
+    }
+
     func acceptCanvasChange(
         _ payload: Data,
         undoManager: UndoManager?
     ) {
         self.undoManager = undoManager
-        drawingPayload = payload
+        storedDrawingPayload = payload
+        isPayloadDirty = false
+        liveDrawing = nil
+        drawingRevision &+= 1
         refreshUndoAvailability()
         onDrawingChange?(payload)
     }
@@ -235,7 +293,15 @@ struct IPadPencilKitInkCanvas: UIViewRepresentable {
 
         if context.coordinator.appliedExternalRevision != host.externalLoadRevision {
             context.coordinator.isApplyingExternalDrawing = true
-            canvas.drawing = (try? PKDrawing(data: host.drawingPayload)) ?? PKDrawing()
+            let resolvedDrawing: PKDrawing
+            if let cachedDrawing = host.liveDrawing {
+                resolvedDrawing = cachedDrawing
+            } else {
+                let rawPayload = host.drawingPayload
+                resolvedDrawing = rawPayload.isEmpty ? PKDrawing() : ((try? PKDrawing(data: rawPayload)) ?? PKDrawing())
+                host.setLiveDrawing(resolvedDrawing)
+            }
+            canvas.drawing = resolvedDrawing
             canvas.undoManager?.removeAllActions()
             context.coordinator.appliedExternalRevision = host.externalLoadRevision
             context.coordinator.isApplyingExternalDrawing = false
@@ -548,12 +614,20 @@ struct IPadPencilKitInkCanvas: UIViewRepresentable {
             guard !isApplyingExternalDrawing else { return }
             if isReadOnly {
                 isApplyingExternalDrawing = true
-                canvasView.drawing = (try? PKDrawing(data: host.drawingPayload)) ?? PKDrawing()
+                let restoredDrawing: PKDrawing
+                if let cachedDrawing = host.liveDrawing {
+                    restoredDrawing = cachedDrawing
+                } else {
+                    let rawPayload = host.drawingPayload
+                    restoredDrawing = rawPayload.isEmpty ? PKDrawing() : ((try? PKDrawing(data: rawPayload)) ?? PKDrawing())
+                    host.setLiveDrawing(restoredDrawing)
+                }
+                canvasView.drawing = restoredDrawing
                 isApplyingExternalDrawing = false
                 return
             }
-            host.acceptCanvasChange(
-                canvasView.drawing.dataRepresentation(),
+            host.acceptCanvasDrawing(
+                canvasView.drawing,
                 undoManager: canvasView.undoManager
             )
         }
