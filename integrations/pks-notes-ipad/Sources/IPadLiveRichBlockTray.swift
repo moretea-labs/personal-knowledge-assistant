@@ -304,6 +304,7 @@ struct IPadLiveInlineRichBlockCard: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(Rectangle())
                 .onTapGesture { onEditTable(table) }
+                .accessibilityAddTraits(.isButton)
         }
     }
 
@@ -602,6 +603,7 @@ struct IPadLiveRichBlockTray: View {
                     .frame(minWidth: 200, maxWidth: 280)
                     .contentShape(Rectangle())
                     .onTapGesture { editingTable = table }
+                    .accessibilityAddTraits(.isButton)
             }
         }
         .padding(10)

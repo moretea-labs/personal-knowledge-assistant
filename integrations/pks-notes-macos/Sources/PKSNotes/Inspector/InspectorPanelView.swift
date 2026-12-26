@@ -816,6 +816,7 @@ struct InspectorPanelView: View {
                                 .background(Color.primary.opacity(isHovered ? (colorScheme == .dark ? 0.08 : 0.05) : (colorScheme == .dark ? 0.04 : 0.025)), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
                                 .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
                                 .onTapGesture { onJumpToPDFAnnotation(item) }
+                                .accessibilityAddTraits(.isButton)
                             }
                         }
 

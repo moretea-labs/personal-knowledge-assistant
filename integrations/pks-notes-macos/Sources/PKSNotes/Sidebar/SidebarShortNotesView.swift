@@ -414,6 +414,7 @@ struct SidebarShortNotesView: View {
             .onTapGesture {
                 handleRowTap(entry)
             }
+            .accessibilityAddTraits(.isButton)
             .onHover { hovering in
                 if hovering { onPrefetchFile(entry.url) }
             }

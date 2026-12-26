@@ -521,6 +521,7 @@ struct IPadShortNotesFeedView: View {
         .onTapGesture {
             handleCardTap(doc)
         }
+        .accessibilityAddTraits(.isButton)
         .contextMenu {
             if let doc {
                 shortNoteContextMenu(note: note, doc: doc)

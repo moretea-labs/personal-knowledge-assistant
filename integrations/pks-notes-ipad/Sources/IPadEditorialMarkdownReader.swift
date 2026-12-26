@@ -793,6 +793,7 @@ struct IPadInlineLeafnoteCard: View {
                     onOpen?(doc)
                 }
             }
+            .accessibilityAddTraits(.isButton)
         }
         .background(appearance.theme.surface)
         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))

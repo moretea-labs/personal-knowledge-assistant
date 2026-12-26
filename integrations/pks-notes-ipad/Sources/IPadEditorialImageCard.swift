@@ -271,6 +271,7 @@ struct IPadEditorialImageCard: View {
                         .onTapGesture {
                             isExpanded = true
                         }
+                        .accessibilityAddTraits(.isButton)
                         .contextMenu {
                             Button {
                                 UIPasteboard.general.image = localImage

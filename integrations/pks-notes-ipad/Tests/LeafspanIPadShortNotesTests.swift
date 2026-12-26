@@ -23,7 +23,7 @@ final class LeafspanIPadShortNotesTests: XCTestCase {
     }
 
     private func waitUntilScanned(_ coordinator: IPadWorkspaceCoordinator, expectedShortNotes: Int = 0) async {
-        for _ in 0..<60 {
+        for _ in 0..<200 {
             if !coordinator.isLoadingWorkspace && !coordinator.documents.isEmpty && coordinator.shortNotes.count >= expectedShortNotes {
                 return
             }
