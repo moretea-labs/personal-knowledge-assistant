@@ -1,4 +1,5 @@
 import Foundation
+import LeafspanShared
 import Darwin
 
 /// Disk-only writer used by asynchronous structured imports.
@@ -87,7 +88,9 @@ enum WorkspaceImportedNoteWriter {
         } catch {
             try? handle.close()
             for attachment in createdAttachments {
-                if (try? Data(contentsOf: attachment.url)) == attachment.data {
+                if !WorkspaceFiles.isDataless(attachment.url),
+                   !LeafspanCloudFileInspector.hasEvictedPlaceholder(at: attachment.url),
+                   (try? Data(contentsOf: attachment.url)) == attachment.data {
                     try? FileManager.default.removeItem(at: attachment.url)
                 }
             }

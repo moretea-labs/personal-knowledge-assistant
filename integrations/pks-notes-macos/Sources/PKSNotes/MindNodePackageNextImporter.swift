@@ -75,6 +75,8 @@ enum MindNodePackageNextImporter {
 
     private static func readPackageFile(_ name: String, in url: URL, limit: Int) throws -> Data {
         let file = url.appendingPathComponent(name)
+        guard !WorkspaceFiles.isDataless(file),
+              !LeafspanCloudFileInspector.hasEvictedPlaceholder(at: file) else { throw Failure.malformed }
         let values = try file.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
         guard values.isRegularFile == true, values.isSymbolicLink != true else { throw Failure.malformed }
         guard let size = values.fileSize, size > 0, size <= limit else { throw Failure.tooLarge }
@@ -234,6 +236,10 @@ enum MindNodePackageNextImporter {
         }
 
         let source = assetsURL.appendingPathComponent(filename)
+        guard !WorkspaceFiles.isDataless(source),
+              !LeafspanCloudFileInspector.hasEvictedPlaceholder(at: source) else {
+            throw Failure.unsupportedAttachment
+        }
         let values = try source.resourceValues(
             forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]
         )

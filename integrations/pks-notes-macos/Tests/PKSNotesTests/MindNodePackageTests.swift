@@ -1038,4 +1038,25 @@ extension MindNodePackageTests {
         )
         XCTAssertEqual(try Data(contentsOf: contentsURL), original)
     }
+
+    func testClassicAndNextRejectEvictedICloudPlaceholderFiles() throws {
+        let fm = FileManager.default
+        let base = fm.temporaryDirectory.appendingPathComponent("mindnode-evicted-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: base, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: base) }
+
+        let classic = base.appendingPathComponent("Classic.mindnode", isDirectory: true)
+        try fm.createDirectory(at: classic, withIntermediateDirectories: true)
+        try Data().write(to: classic.appendingPathComponent(".contents.xml.icloud"))
+        XCTAssertThrowsError(try MindNodePackage.importOutline(from: classic)) { error in
+            XCTAssertEqual(error as? MindNodePackage.Failure, .malformed)
+        }
+
+        let next = base.appendingPathComponent("Next.mindnode", isDirectory: true)
+        try fm.createDirectory(at: next, withIntermediateDirectories: true)
+        try Data().write(to: next.appendingPathComponent(".Metadata.json.icloud"))
+        XCTAssertThrowsError(try MindNodePackageNextImporter.readDocument(from: next, includeAttachments: false)) { error in
+            XCTAssertEqual(error as? MindNodePackage.Failure, .malformed)
+        }
+    }
 }

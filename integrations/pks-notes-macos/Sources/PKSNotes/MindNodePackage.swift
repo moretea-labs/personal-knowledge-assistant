@@ -191,6 +191,10 @@ enum MindNodePackage {
         } else {
             let source = state.url.appendingPathComponent("resources", isDirectory: true)
                 .appendingPathComponent(filename)
+            guard !WorkspaceFiles.isDataless(source),
+                  !LeafspanCloudFileInspector.hasEvictedPlaceholder(at: source) else {
+                throw Failure.unsupportedAttachment
+            }
             let attributes = try source.resourceValues(
                 forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]
             )
@@ -332,6 +336,10 @@ enum MindNodePackage {
         guard let fileSize, fileSize > 0, fileSize <= 64 * 1024 * 1024 else {
             throw Failure.tooLarge
         }
+        guard !WorkspaceFiles.isDataless(url),
+              !LeafspanCloudFileInspector.hasEvictedPlaceholder(at: url) else {
+            throw Failure.malformed
+        }
         let archive = try Data(contentsOf: url, options: .mappedIfSafe)
         guard archive.count == fileSize else { throw Failure.malformed }
         return archive
@@ -358,6 +366,8 @@ enum MindNodePackage {
         let package = try url.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
         guard package.isDirectory == true, package.isSymbolicLink != true else { throw Failure.malformed }
         let file = url.appendingPathComponent("contents.xml")
+        guard !WorkspaceFiles.isDataless(file),
+              !LeafspanCloudFileInspector.hasEvictedPlaceholder(at: file) else { throw Failure.malformed }
         let attributes = try file.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
         guard attributes.isRegularFile == true, attributes.isSymbolicLink != true else { throw Failure.malformed }
         guard (attributes.fileSize ?? 0) <= 12 * 1024 * 1024 else { throw Failure.tooLarge }

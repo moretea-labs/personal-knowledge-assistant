@@ -1,4 +1,5 @@
 import Foundation
+import LeafspanShared
 import AppKit
 import SwiftUI
 
@@ -285,6 +286,8 @@ struct CommunityThemeStore {
               let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]),
               values.isRegularFile == true,
               values.isSymbolicLink != true,
+              !WorkspaceFiles.isDataless(url),
+              !LeafspanCloudFileInspector.hasEvictedPlaceholder(at: url),
               let size = values.fileSize, size > 0, size <= 65_536
         else { throw CommunityThemeError.invalidFile }
         return try Data(contentsOf: url)
