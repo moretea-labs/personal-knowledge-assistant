@@ -765,12 +765,19 @@ final class IPadRichAssetSchemeHandler: NSObject, WKURLSchemeHandler {
         return c
     }()
 
-    private static func cachedAssetData(at fileURL: URL) -> Data? {
-        let key = fileURL.path as NSString
+    static func cachedAssetData(at fileURL: URL) -> Data? {
+        guard !IPadCoordinatedFileReader.isEvictedPlaceholder(at: fileURL) else {
+            return nil
+        }
+        let attrs = try? FileManager.default.attributesOfItem(atPath: fileURL.path)
+        let modified = attrs?[.modificationDate] as? Date
+        let mtimeMs = Int64(((modified?.timeIntervalSince1970 ?? 0) * 1000).rounded())
+        let size = (attrs?[.size] as? NSNumber)?.intValue ?? 0
+        let key = "\(fileURL.path)#\(mtimeMs)#\(size)" as NSString
         if let cached = assetDataCache.object(forKey: key) {
             return cached as Data
         }
-        guard let loaded = try? Data(contentsOf: fileURL) else { return nil }
+        guard let loaded = try? Data(contentsOf: fileURL, options: [.mappedIfSafe]) else { return nil }
         assetDataCache.setObject(loaded as NSData, forKey: key, cost: loaded.count)
         return loaded
     }

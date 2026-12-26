@@ -346,6 +346,30 @@ final class LeafspanIPadLifecycleTests: XCTestCase {
         XCTAssertEqual(IPadRichAssetSchemeHandler.mimeType(for: "svg"), "image/svg+xml")
     }
 
+    func testRichAssetSchemeHandlerSkipsEvictedPlaceholdersAndInvalidatesCacheOnChange() throws {
+        let fm = FileManager.default
+        let tempDir = fm.temporaryDirectory.appendingPathComponent(
+            "leafspan-rich-asset-cache-\(UUID().uuidString)",
+            isDirectory: true
+        )
+        try fm.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: tempDir) }
+
+        let assetURL = tempDir.appendingPathComponent("diagram.svg")
+        let initialData = Data("<svg>v1</svg>".utf8)
+        try initialData.write(to: assetURL, options: .atomic)
+        XCTAssertEqual(IPadRichAssetSchemeHandler.cachedAssetData(at: assetURL), initialData)
+
+        let updatedData = Data("<svg>version-2</svg>".utf8)
+        try updatedData.write(to: assetURL, options: .atomic)
+        XCTAssertEqual(IPadRichAssetSchemeHandler.cachedAssetData(at: assetURL), updatedData)
+
+        let evictedURL = tempDir.appendingPathComponent("evicted.svg")
+        let placeholderURL = tempDir.appendingPathComponent(".evicted.svg.icloud")
+        try Data("placeholder".utf8).write(to: placeholderURL, options: .atomic)
+        XCTAssertNil(IPadRichAssetSchemeHandler.cachedAssetData(at: evictedURL))
+    }
+
     func testReleaseBundleInfoPlistAndPrivacyManifestInvariants() throws {
         let bundle = Bundle.main
         let info = try XCTUnwrap(bundle.infoDictionary)
