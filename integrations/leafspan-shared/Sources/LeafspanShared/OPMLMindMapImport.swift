@@ -39,6 +39,10 @@ public enum LeafspanOPMLMindMapImport {
         guard let size = values.fileSize, size <= 5 * 1024 * 1024 else {
             throw Failure.tooLarge
         }
+        guard !LeafspanCloudFileInspector.isDataless(url),
+              !LeafspanCloudFileInspector.hasEvictedPlaceholder(at: url) else {
+            throw Failure.invalid
+        }
         let data = try Data(contentsOf: url, options: .mappedIfSafe)
         guard data.count <= 5 * 1024 * 1024 else {
             throw Failure.tooLarge

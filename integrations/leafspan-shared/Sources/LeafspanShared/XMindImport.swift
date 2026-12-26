@@ -70,6 +70,10 @@ public enum LeafspanXMindImport {
               size <= 64 * 1_024 * 1_024 else {
             throw Failure.tooLarge
         }
+        guard !LeafspanCloudFileInspector.isDataless(url),
+              !LeafspanCloudFileInspector.hasEvictedPlaceholder(at: url) else {
+            throw Failure.failedToRead
+        }
         let archive: Data
         do {
             archive = try Data(contentsOf: url, options: .mappedIfSafe)

@@ -190,6 +190,10 @@ public enum LeafspanMindNodeImport {
         guard size <= 12 * 1024 * 1024 else {
             throw Failure.tooLarge
         }
+        guard !LeafspanCloudFileInspector.isDataless(file),
+              !LeafspanCloudFileInspector.hasEvictedPlaceholder(at: file) else {
+            throw Failure.malformed
+        }
         let data = try Data(contentsOf: file)
         guard data.count == size else { throw Failure.malformed }
         return try classicMarkdown(from: data)
@@ -204,6 +208,10 @@ public enum LeafspanMindNodeImport {
         }
         guard fileSize <= 64 * 1024 * 1024 else {
             throw Failure.tooLarge
+        }
+        guard !LeafspanCloudFileInspector.isDataless(url),
+              !LeafspanCloudFileInspector.hasEvictedPlaceholder(at: url) else {
+            throw Failure.malformed
         }
 
         let archive = try Data(contentsOf: url, options: .mappedIfSafe)
@@ -461,6 +469,10 @@ public enum LeafspanMindNodeImport {
         }
         guard size <= limit else {
             throw Failure.tooLarge
+        }
+        guard !LeafspanCloudFileInspector.isDataless(file),
+              !LeafspanCloudFileInspector.hasEvictedPlaceholder(at: file) else {
+            throw Failure.malformed
         }
 
         let data = try Data(contentsOf: file)
