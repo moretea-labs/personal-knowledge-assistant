@@ -54,7 +54,7 @@ final class IPadInkHostState: ObservableObject {
     private var previousTool: LeafspanInkToolState = .defaultPen
     private var previousNonEraserTool: LeafspanInkToolState = .defaultPen
     @Published var usesPixelEraser = false
-    @Published private(set) var drawingPayload: Data
+    private(set) var drawingPayload: Data
     @Published private(set) var externalLoadRevision = 0
     @Published private(set) var centerViewportRevision = 0
     @Published private(set) var resetViewportRevision = 0
@@ -377,6 +377,17 @@ struct IPadPencilKitInkCanvas: UIViewRepresentable {
         )
     }
 
+    static func shouldApplyInsets(
+        current: UIEdgeInsets,
+        target: UIEdgeInsets,
+        tolerance: CGFloat = 0.5
+    ) -> Bool {
+        abs(current.top - target.top) > tolerance
+            || abs(current.left - target.left) > tolerance
+            || abs(current.bottom - target.bottom) > tolerance
+            || abs(current.right - target.right) > tolerance
+    }
+
     static func applyCenteredInsets(
         to canvas: PKCanvasView,
         documentSize: CGSize,
@@ -392,7 +403,7 @@ struct IPadPencilKitInkCanvas: UIViewRepresentable {
             isReadOnly: isReadOnly,
             hidesToolbars: hidesToolbars
         )
-        if canvas.contentInset != targetInset {
+        if shouldApplyInsets(current: canvas.contentInset, target: targetInset) {
             canvas.contentInset = targetInset
         }
     }
@@ -429,15 +440,36 @@ struct IPadPencilKitInkCanvas: UIViewRepresentable {
             hidesToolbars: hidesToolbars
         )
 
-        canvas.alwaysBounceVertical = true
-        canvas.alwaysBounceHorizontal = true
+        if !canvas.alwaysBounceVertical { canvas.alwaysBounceVertical = true }
+        if !canvas.alwaysBounceHorizontal { canvas.alwaysBounceHorizontal = true }
         let fitScale = isInfiniteCanvas ? 0.25 : Self.fitZoomScale(for: canvas, documentSize: targetDocumentSize)
-        canvas.minimumZoomScale = isInfiniteCanvas ? 0.2 : min(0.25, fitScale * 0.8)
-        canvas.maximumZoomScale = 5
-        canvas.drawingPolicy = Self.effectiveDrawingPolicy(isReadOnly: isReadOnly, fingerDraws: host.inputPolicy.fingerDraws)
-        canvas.tool = pencilTool
-        canvas.drawingGestureRecognizer.isEnabled = !isReadOnly
-        canvas.panGestureRecognizer.minimumNumberOfTouches = (isReadOnly || !host.inputPolicy.fingerDraws) ? 1 : 2
+        let targetMinZoom = isInfiniteCanvas ? 0.2 : min(0.25, fitScale * 0.8)
+        if abs(canvas.minimumZoomScale - targetMinZoom) > 0.001 {
+            canvas.minimumZoomScale = targetMinZoom
+        }
+        if abs(canvas.maximumZoomScale - 5) > 0.001 {
+            canvas.maximumZoomScale = 5
+        }
+        let targetPolicy = Self.effectiveDrawingPolicy(isReadOnly: isReadOnly, fingerDraws: host.inputPolicy.fingerDraws)
+        if coordinator.appliedDrawingPolicy != targetPolicy {
+            canvas.drawingPolicy = targetPolicy
+            coordinator.appliedDrawingPolicy = targetPolicy
+        }
+        if coordinator.appliedTool != host.tool || coordinator.appliedUsesPixelEraser != host.usesPixelEraser {
+            canvas.tool = pencilTool
+            coordinator.appliedTool = host.tool
+            coordinator.appliedUsesPixelEraser = host.usesPixelEraser
+        }
+        let targetDrawingEnabled = !isReadOnly
+        if coordinator.appliedDrawingEnabled != targetDrawingEnabled {
+            canvas.drawingGestureRecognizer.isEnabled = targetDrawingEnabled
+            coordinator.appliedDrawingEnabled = targetDrawingEnabled
+        }
+        let targetMinTouches = (isReadOnly || !host.inputPolicy.fingerDraws) ? 1 : 2
+        if coordinator.appliedPanMinTouches != targetMinTouches {
+            canvas.panGestureRecognizer.minimumNumberOfTouches = targetMinTouches
+            coordinator.appliedPanMinTouches = targetMinTouches
+        }
     }
 
     private var pencilTool: PKTool {
@@ -502,6 +534,11 @@ struct IPadPencilKitInkCanvas: UIViewRepresentable {
         var isInfiniteCanvas = false
         var isReadOnly = false
         var hidesToolbars = false
+        var appliedTool: LeafspanInkToolState?
+        var appliedUsesPixelEraser: Bool?
+        var appliedDrawingPolicy: PKCanvasViewDrawingPolicy?
+        var appliedDrawingEnabled: Bool?
+        var appliedPanMinTouches: Int?
 
         init(host: IPadInkHostState) {
             self.host = host

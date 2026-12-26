@@ -677,6 +677,35 @@ final class LeafspanIPadLifecycleTests: XCTestCase {
         XCTAssertEqual(host.viewportSize.height, 768, accuracy: 0.01)
     }
 
+    func testInkHostStateAcceptCanvasChangeAvoidsRedundantObjectWillChange() {
+        let host = IPadInkHostState()
+        let undoManager = UndoManager()
+        let target = NSObject()
+        undoManager.registerUndo(withTarget: target) { _ in }
+        host.acceptCanvasChange(Data([0x01]), undoManager: undoManager)
+
+        var notifications = 0
+        let cancellable = host.objectWillChange.sink { notifications += 1 }
+        var callbackPayload: Data?
+        host.onDrawingChange = { callbackPayload = $0 }
+
+        let nextPayload = Data([0x01, 0x02, 0x03])
+        host.acceptCanvasChange(nextPayload, undoManager: undoManager)
+
+        XCTAssertEqual(host.drawingPayload, nextPayload)
+        XCTAssertEqual(callbackPayload, nextPayload)
+        XCTAssertEqual(notifications, 0)
+        cancellable.cancel()
+    }
+
+    func testPencilKitInkCanvasShouldApplyInsetsIgnoresSubPixelDrift() {
+        let current = UIEdgeInsets(top: 74, left: 32, bottom: 92, right: 32)
+        let subPixel = UIEdgeInsets(top: 74.2, left: 31.8, bottom: 92.1, right: 32.3)
+        let meaningful = UIEdgeInsets(top: 74, left: 34, bottom: 92, right: 32)
+        XCTAssertFalse(IPadPencilKitInkCanvas.shouldApplyInsets(current: current, target: subPixel))
+        XCTAssertTrue(IPadPencilKitInkCanvas.shouldApplyInsets(current: current, target: meaningful))
+    }
+
     func testWorkspaceSwitchClearsStaleStateAndSanitizesMindMapAndStarterGuide() async throws {
         let workspaceA = tempWorkspace.appendingPathComponent("WorkspaceA", isDirectory: true)
         let workspaceB = tempWorkspace.appendingPathComponent("WorkspaceB", isDirectory: true)
