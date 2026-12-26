@@ -110,6 +110,7 @@ struct SidebarShortNotesView: View {
 
     let root: URL?
     let selectedURL: URL?
+    var workspaceRevision: UInt64 = 0
     let theme: NotesTheme
     let onOpenFile: (URL) -> Void
     let onPrefetchFile: (URL) -> Void
@@ -210,8 +211,26 @@ struct SidebarShortNotesView: View {
             }
         }
         .padding(.vertical, 6)
-        .task(id: "\(root?.path ?? ""):\(reloadNonce)") {
+        .task(id: SidebarShortNotesSyncPolicy.reloadTaskKey(root: root, workspaceRevision: workspaceRevision, reloadNonce: reloadNonce)) {
             await loadShortNotes()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .leafspanMacMarkdownDidSave)) { notification in
+            guard let savedURL = notification.object as? URL,
+                  let activeRoot = root else { return }
+            let knownURLs = Set(entries.map { $0.url.standardizedFileURL })
+            Task {
+                let shouldReload = await Task.detached(priority: .utility) {
+                    SidebarShortNotesSyncPolicy.shouldReloadForSavedMarkdown(
+                        url: savedURL,
+                        workspaceRoot: activeRoot,
+                        knownShortNoteURLs: knownURLs
+                    )
+                }.value
+                guard !Task.isCancelled,
+                      shouldReload,
+                      root?.standardizedFileURL == activeRoot.standardizedFileURL else { return }
+                reloadNonce &+= 1
+            }
         }
     }
 
@@ -632,6 +651,12 @@ struct SidebarShortNotesView: View {
         }.value
         guard !Task.isCancelled else { return }
         entries = result.0
+        let validURLs = Set(entries.map { $0.url.standardizedFileURL })
+        mergeSelection.formIntersection(validURLs)
+        if isSelectingForMerge && validURLs.count < 2 {
+            isSelectingForMerge = false
+            mergeSelection.removeAll()
+        }
         activeFilter = SidebarShortNotesFilter.reconciled(activeFilter, for: entries)
         showsLegacyMigrationBanner = result.1
         isLoading = false

@@ -213,4 +213,123 @@ final class WorkspaceShortNoteSyncTests: XCTestCase {
         XCTAssertTrue(reloaded.draft.contains("Before promote line"))
         XCTAssertFalse(reloaded.draft.contains("type: short-note"))
     }
+
+    func testSidebarReloadTaskKeyTracksWorkspaceRevisionRootAndNonce() {
+        let rootA = URL(fileURLWithPath: "/tmp/vault-a")
+        let rootB = URL(fileURLWithPath: "/tmp/vault-b")
+
+        let key1 = SidebarShortNotesSyncPolicy.reloadTaskKey(root: rootA, workspaceRevision: 1, reloadNonce: 0)
+        let key2 = SidebarShortNotesSyncPolicy.reloadTaskKey(root: rootA, workspaceRevision: 2, reloadNonce: 0)
+        let key3 = SidebarShortNotesSyncPolicy.reloadTaskKey(root: rootB, workspaceRevision: 2, reloadNonce: 0)
+        let key4 = SidebarShortNotesSyncPolicy.reloadTaskKey(root: rootB, workspaceRevision: 2, reloadNonce: 1)
+
+        XCTAssertNotEqual(key1, key2)
+        XCTAssertNotEqual(key2, key3)
+        XCTAssertNotEqual(key3, key4)
+    }
+
+    func testSavedMarkdownReloadPolicyTargetsShortNotesAndIgnoresOrdinaryLongNotes() throws {
+        let vault = try makeVault()
+        defer { vault.cleanup() }
+
+        let shortInFolder = try LeafspanShortNoteStore.createShortNote(
+            body: "Inside Short Notes folder #idea",
+            workspaceRoot: vault.root
+        ).standardizedFileURL
+
+        let frontmatterShort = vault.root.appendingPathComponent("tagged-short.md")
+        try "\u{FEFF}---\ntype: short-note\ntags: [\"voice\"]\n---\n\nQuick memo".write(
+            to: frontmatterShort,
+            atomically: true,
+            encoding: .utf8
+        )
+
+        let demotedKnownShort = vault.root.appendingPathComponent("was-short.md")
+        try "# Demoted Note\n\nNo longer short-note in frontmatter.".write(
+            to: demotedKnownShort,
+            atomically: true,
+            encoding: .utf8
+        )
+
+        let ordinaryLongNote = vault.root.appendingPathComponent("long-note.md")
+        try "# Architecture\n\nMentions short-note in body prose only.".write(
+            to: ordinaryLongNote,
+            atomically: true,
+            encoding: .utf8
+        )
+
+        let outsideNote = vault.base.appendingPathComponent("outside.md")
+        try "---\ntype: short-note\n---\n\nOutside vault".write(
+            to: outsideNote,
+            atomically: true,
+            encoding: .utf8
+        )
+
+        XCTAssertTrue(
+            SidebarShortNotesSyncPolicy.shouldReloadForSavedMarkdown(
+                url: shortInFolder,
+                workspaceRoot: vault.root,
+                knownShortNoteURLs: []
+            )
+        )
+        XCTAssertTrue(
+            SidebarShortNotesSyncPolicy.shouldReloadForSavedMarkdown(
+                url: frontmatterShort,
+                workspaceRoot: vault.root,
+                knownShortNoteURLs: []
+            )
+        )
+        XCTAssertTrue(
+            SidebarShortNotesSyncPolicy.shouldReloadForSavedMarkdown(
+                url: demotedKnownShort,
+                workspaceRoot: vault.root,
+                knownShortNoteURLs: [demotedKnownShort.standardizedFileURL]
+            )
+        )
+        XCTAssertFalse(
+            SidebarShortNotesSyncPolicy.shouldReloadForSavedMarkdown(
+                url: ordinaryLongNote,
+                workspaceRoot: vault.root,
+                knownShortNoteURLs: []
+            )
+        )
+        XCTAssertFalse(
+            SidebarShortNotesSyncPolicy.shouldReloadForSavedMarkdown(
+                url: outsideNote,
+                workspaceRoot: vault.root,
+                knownShortNoteURLs: [outsideNote.standardizedFileURL]
+            )
+        )
+    }
+
+    func testVoiceCaptureRefreshIncrementsRevisionForShortNotesSidebarSync() throws {
+        let vault = try makeVault()
+        defer { vault.cleanup() }
+
+        let model = NotesModel()
+        XCTAssertTrue(model.openWorkspace(vault.root))
+
+        let revisionBefore = model.globalFileIndexRevision
+        let keyBefore = SidebarShortNotesSyncPolicy.reloadTaskKey(
+            root: model.root,
+            workspaceRevision: revisionBefore,
+            reloadNonce: 0
+        )
+
+        _ = try LeafspanShortNoteStore.createShortNote(
+            body: "Voice memo #roadmap",
+            tags: ["roadmap"],
+            source: "voice-mac",
+            workspaceRoot: vault.root
+        )
+        model.refresh()
+
+        XCTAssertNotEqual(model.globalFileIndexRevision, revisionBefore)
+        let keyAfter = SidebarShortNotesSyncPolicy.reloadTaskKey(
+            root: model.root,
+            workspaceRevision: model.globalFileIndexRevision,
+            reloadNonce: 0
+        )
+        XCTAssertNotEqual(keyBefore, keyAfter)
+    }
 }

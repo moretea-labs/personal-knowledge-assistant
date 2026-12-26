@@ -5629,7 +5629,7 @@ struct NotesWindow: View {
                         }
                     case .shortNotes:
                         SidebarShortNotesView(
-                            root: model.root, selectedURL: model.selected, theme: theme,
+                            root: model.root, selectedURL: model.selected, workspaceRevision: model.globalFileIndexRevision, theme: theme,
                             onOpenFile: { searchFieldFocused = false; openFromSidebar($0) },
                             onPrefetchFile: { model.prefetchFile($0) },
                             onTogglePin: { try await WorkspaceShortNoteCoordinator.shared.togglePin(at: $0, model: model, secondarySession: secondarySession) },

@@ -185,3 +185,56 @@ final class WorkspaceShortNoteCoordinator {
         }
     }
 }
+
+/// Pure reload policy keeping `SidebarShortNotesView` synchronized with Voice Flash Capture,
+/// `NotesModel.refresh()`, in-editor `.leafspanMacMarkdownDidSave` events, and external sync.
+enum SidebarShortNotesSyncPolicy: Sendable {
+    static func reloadTaskKey(
+        root: URL?,
+        workspaceRevision: UInt64,
+        reloadNonce: Int
+    ) -> String {
+        "\(root?.standardizedFileURL.path ?? ""):\(workspaceRevision):\(reloadNonce)"
+    }
+
+    static func shouldReloadForSavedMarkdown(
+        url: URL,
+        workspaceRoot: URL,
+        knownShortNoteURLs: Set<URL>
+    ) -> Bool {
+        guard WorkspaceFiles.contains(url, in: workspaceRoot) else { return false }
+        let target = url.standardizedFileURL
+        if knownShortNoteURLs.contains(target) {
+            return true
+        }
+        guard target.pathExtension.lowercased() == "md" else { return false }
+        let relPath = relativePath(for: target, workspaceRoot: workspaceRoot)
+        if LeafspanShortNoteParser.isInShortNotesFolder(relativePath: relPath) {
+            return true
+        }
+        guard let handle = try? FileHandle(forReadingFrom: target) else { return false }
+        defer { try? handle.close() }
+        guard let prefixData = try? handle.read(upToCount: 4096),
+              !prefixData.isEmpty,
+              case .success(let decoded) = LeafspanTextEncodingPolicy.decodePrefix(prefixData) else {
+            return false
+        }
+        return LeafspanShortNoteParser.isShortNote(markdown: decoded.textNormalizedLF, relativePath: relPath)
+    }
+
+    private static func relativePath(for url: URL, workspaceRoot: URL) -> String {
+        let stdPath = url.standardizedFileURL.path
+        let stdRoot = workspaceRoot.standardizedFileURL.path
+        let stdPrefix = stdRoot == "/" ? "/" : (stdRoot.hasSuffix("/") ? stdRoot : stdRoot + "/")
+        if stdPath.hasPrefix(stdPrefix) {
+            return String(stdPath.dropFirst(stdPrefix.count))
+        }
+        let canonicalPath = url.standardizedFileURL.resolvingSymlinksInPath().path
+        let canonicalRoot = workspaceRoot.standardizedFileURL.resolvingSymlinksInPath().path
+        let canonicalPrefix = canonicalRoot == "/" ? "/" : (canonicalRoot.hasSuffix("/") ? canonicalRoot : canonicalRoot + "/")
+        if canonicalPath.hasPrefix(canonicalPrefix) {
+            return String(canonicalPath.dropFirst(canonicalPrefix.count))
+        }
+        return url.lastPathComponent
+    }
+}
