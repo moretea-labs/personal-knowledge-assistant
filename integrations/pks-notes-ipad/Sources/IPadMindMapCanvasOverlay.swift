@@ -219,8 +219,11 @@ struct IPadMindMapCanvasOverlay: View {
                         width: LeafspanDesignMetrics.minimumInteractiveTarget,
                         height: LeafspanDesignMetrics.minimumInteractiveTarget
                     )
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .accessibilityLabel(String(localized: "More Actions"))
+            .accessibilityIdentifier("leafspan.mindmap.canvas.moreMenu")
 
             Rectangle()
                 .fill(theme.hairline)

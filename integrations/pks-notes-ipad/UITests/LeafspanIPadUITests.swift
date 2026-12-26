@@ -2888,6 +2888,11 @@ final class LeafspanIPadUITests: XCTestCase {
 
         // Dismiss context menu and capture a second short note via Quick Note to verify Merge unlocks cleanly
         app.tap()
+        let voiceCaptureFAB = app.buttons["leafspan.library.voiceCaptureFAB"]
+        if voiceCaptureFAB.waitForExistence(timeout: 3) {
+            XCTAssertGreaterThanOrEqual(voiceCaptureFAB.frame.width, 43.5, "Voice Capture FAB must expose button trait and meet 44pt width target")
+            XCTAssertGreaterThanOrEqual(voiceCaptureFAB.frame.height, 43.5, "Voice Capture FAB must expose button trait and meet 44pt height target")
+        }
         let newMenu = app.buttons["leafspan.library.newMenu"]
         if newMenu.waitForExistence(timeout: 4) {
             newMenu.tap()
@@ -2896,11 +2901,23 @@ final class LeafspanIPadUITests: XCTestCase {
                 quickCaptureBtn.tap()
                 let textView = app.textViews.firstMatch
                 XCTAssertTrue(textView.waitForExistence(timeout: 4))
+
+                for identifier in [
+                    "leafspan.quickCapture.voiceToggle",
+                    "leafspan.quickCapture.tagsToggle",
+                    "leafspan.quickCapture.save",
+                    "leafspan.quickCapture.open"
+                ] {
+                    let btn = app.buttons[identifier]
+                    XCTAssertTrue(btn.waitForExistence(timeout: 3), "\(identifier) must exist in Quick Capture bar")
+                    XCTAssertGreaterThanOrEqual(btn.frame.width, 43.5, "\(identifier) must meet 44pt width target")
+                    XCTAssertGreaterThanOrEqual(btn.frame.height, 43.5, "\(identifier) must meet 44pt height target")
+                }
+                try saveShot("ipad_quick_capture_44pt.png")
+
                 textView.tap()
                 textView.typeText("Second short note #Architecture")
-                let saveBtn = app.buttons.matching(
-                    NSPredicate(format: "label == %@ OR label == %@", "Save", "保存")
-                ).firstMatch
+                let saveBtn = app.buttons["leafspan.quickCapture.save"]
                 XCTAssertTrue(saveBtn.waitForExistence(timeout: 4))
                 saveBtn.tap()
                 XCTAssertTrue(startMergeBtn.waitForExistence(timeout: 8), "Merge button must appear once 2 short notes exist")

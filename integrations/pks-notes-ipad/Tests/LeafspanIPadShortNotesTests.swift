@@ -996,6 +996,21 @@ final class LeafspanIPadShortNotesTests: XCTestCase {
         XCTAssertEqual(holdGate.transcript, "")
     }
 
+    @MainActor
+    func testVoiceCaptureEngineStopAndPauseAreIdempotentFromIdle() {
+        let engine = IPadVoiceCaptureEngine()
+        XCTAssertEqual(engine.state, .idle)
+        XCTAssertFalse(engine.isListeningOrPaused)
+
+        engine.pauseRecording()
+        XCTAssertEqual(engine.state, .idle)
+        XCTAssertFalse(engine.isListeningOrPaused)
+
+        engine.stopRecording()
+        XCTAssertEqual(engine.state, .idle)
+        XCTAssertEqual(engine.audioLevel, 0)
+    }
+
     func testShortNotesMutationGatePreventsDoubleSubmitAndCrossActionRaces() {
         var gate = IPadShortNotesMutationGate()
 

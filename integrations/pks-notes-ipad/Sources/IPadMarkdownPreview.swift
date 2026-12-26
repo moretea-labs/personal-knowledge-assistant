@@ -411,12 +411,16 @@ struct MarkdownFilePreview: View {
         }
         .onDisappear {
             autosaveTask?.cancel()
+            stopLiveVoiceCapture()
             modalCoordinator.clearAll()
             if document.isDirty && !loadFailed {
                 save()
             }
             mindMapUndoTarget.reset(undoManager: undoManager)
             commandTarget.clear()
+        }
+        .onChange(of: url) { _, _ in
+            stopLiveVoiceCapture()
         }
         .onChange(of: scenePhase) { _, phase in
             if (phase == .background || phase == .inactive), document.isDirty && !loadFailed {
@@ -426,12 +430,18 @@ struct MarkdownFilePreview: View {
         }
     }
 
+    private func stopLiveVoiceCapture() {
+        liveVoiceStartTask?.cancel()
+        liveVoiceStartTask = nil
+        if liveVoiceEngine.isListeningOrPaused || liveVoiceEngine.state == .requestingPermission {
+            liveVoiceEngine.stopRecording()
+        }
+    }
+
     private func toggleLiveVoiceRecording() {
         onActivate?()
         if liveVoiceEngine.isListeningOrPaused || liveVoiceStartTask != nil {
-            liveVoiceStartTask?.cancel()
-            liveVoiceStartTask = nil
-            liveVoiceEngine.stopRecording()
+            stopLiveVoiceCapture()
         } else {
             if mode != .edit && mode != .split { setMode(.edit) }
             let seedText = document.draft

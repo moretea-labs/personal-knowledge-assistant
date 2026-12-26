@@ -223,6 +223,8 @@ struct IPadQuickCaptureSheet: View {
                                     .padding(.vertical, 5)
                                     .background(Capsule(style: .continuous).fill(active ? appearance.theme.accent : appearance.theme.surface))
                                     .overlay(Capsule(style: .continuous).strokeBorder(active ? Color.clear : appearance.theme.hairline, lineWidth: 0.75))
+                                    .frame(minHeight: LeafspanDesignMetrics.minimumInteractiveTarget)
+                                    .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
                         }
@@ -280,15 +282,27 @@ struct IPadQuickCaptureSheet: View {
                 }
             }
             .font(.caption.weight(.semibold))
+            .frame(
+                minWidth: LeafspanDesignMetrics.minimumInteractiveTarget,
+                minHeight: LeafspanDesignMetrics.minimumInteractiveTarget
+            )
+            .contentShape(Rectangle())
+            .accessibilityIdentifier("leafspan.quickCapture.voicePause")
 
             Button(String(localized: "Stop")) {
                 voiceEngine.stopRecording()
             }
             .font(.caption.weight(.semibold))
             .foregroundStyle(appearance.theme.secondaryInk)
+            .frame(
+                minWidth: LeafspanDesignMetrics.minimumInteractiveTarget,
+                minHeight: LeafspanDesignMetrics.minimumInteractiveTarget
+            )
+            .contentShape(Rectangle())
+            .accessibilityIdentifier("leafspan.quickCapture.voiceStop")
         }
         .padding(.horizontal, 12)
-        .padding(.vertical, 8)
+        .padding(.vertical, 2)
         .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(appearance.theme.selectionFill))
     }
 
@@ -310,12 +324,16 @@ struct IPadQuickCaptureSheet: View {
                 Image(systemName: voiceEngine.isRecording ? "stop.circle.fill" : (voiceEngine.isPaused ? "play.circle.fill" : "mic.fill"))
                     .font(.system(size: 16, weight: .semibold))
                     .foregroundStyle(voiceEngine.isRecording ? Color.red : (voiceEngine.isPaused ? Color.orange : appearance.theme.ink))
-                    .frame(width: 44, height: 42)
+                    .frame(
+                        width: LeafspanDesignMetrics.minimumInteractiveTarget,
+                        height: LeafspanDesignMetrics.minimumInteractiveTarget
+                    )
                     .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(appearance.theme.surface))
                     .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(appearance.theme.hairline, lineWidth: 0.75))
             }
             .buttonStyle(.plain)
             .accessibilityLabel(String(localized: "Voice Capture"))
+            .accessibilityIdentifier("leafspan.quickCapture.voiceToggle")
 
             Button {
                 showsTagPicker.toggle()
@@ -324,7 +342,10 @@ struct IPadQuickCaptureSheet: View {
                     Image(systemName: (selectedTags.isEmpty && !showsTagPicker) ? "number" : "number.circle.fill")
                         .font(.system(size: 16, weight: .semibold))
                         .foregroundStyle((selectedTags.isEmpty && !showsTagPicker) ? appearance.theme.ink : appearance.theme.accent)
-                        .frame(width: 44, height: 42)
+                        .frame(
+                            width: LeafspanDesignMetrics.minimumInteractiveTarget,
+                            height: LeafspanDesignMetrics.minimumInteractiveTarget
+                        )
                         .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(appearance.theme.surface))
                         .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder((selectedTags.isEmpty && !showsTagPicker) ? appearance.theme.hairline : appearance.theme.accent.opacity(0.45), lineWidth: 0.75))
 
@@ -349,13 +370,21 @@ struct IPadQuickCaptureSheet: View {
                 Text(String(localized: "Save"))
                     .font(.subheadline.weight(.semibold))
                     .frame(maxWidth: .infinity)
-                    .frame(height: 42)
-                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(canSave ? appearance.theme.accent : appearance.theme.mutedInk.opacity(0.3)))
-                    .foregroundStyle(Color.white)
+                    .frame(height: LeafspanDesignMetrics.minimumInteractiveTarget)
+                    .background(
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .fill(canSave ? appearance.theme.accent : appearance.theme.surface)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .strokeBorder(canSave ? Color.clear : appearance.theme.hairline, lineWidth: 0.75)
+                    )
+                    .foregroundStyle(canSave ? Color.white : appearance.theme.mutedInk)
             }
             .buttonStyle(.plain)
             .keyboardShortcut(.return, modifiers: .command)
             .disabled(!canSave)
+            .accessibilityIdentifier("leafspan.quickCapture.save")
 
             Button {
                 saveAndDismiss(openAfterSave: true)
@@ -363,13 +392,14 @@ struct IPadQuickCaptureSheet: View {
                 Text(String(localized: "Open"))
                     .font(.subheadline.weight(.semibold))
                     .padding(.horizontal, 14)
-                    .frame(height: 42)
+                    .frame(height: LeafspanDesignMetrics.minimumInteractiveTarget)
                     .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(appearance.theme.surface))
                     .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(appearance.theme.hairline, lineWidth: 0.75))
                     .foregroundStyle(canSave ? appearance.theme.ink : appearance.theme.mutedInk)
             }
             .buttonStyle(.plain)
             .disabled(!canSave)
+            .accessibilityIdentifier("leafspan.quickCapture.open")
             }
         }
     }
@@ -427,6 +457,8 @@ struct IPadLibraryQuickCaptureFAB: View {
             HStack(spacing: 10) {
                 voiceMicButton
                     .accessibilityLabel(String(localized: "Voice Note"))
+                    .accessibilityAddTraits(.isButton)
+                    .accessibilityAction { onVoiceNote() }
                     .accessibilityIdentifier("leafspan.library.voiceCaptureFAB")
 
             Button(action: onQuickNote) {

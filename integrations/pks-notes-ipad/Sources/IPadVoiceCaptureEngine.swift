@@ -106,6 +106,10 @@ struct IPadDictationSummaryButton: View {
                 .font(.system(size: compact ? 14 : 15, weight: .medium))
                 .foregroundStyle(isPresented ? theme.accent : theme.ink)
                 .frame(width: compact ? 38 : 34, height: compact ? 38 : 34)
+                .frame(
+                    minWidth: LeafspanDesignMetrics.minimumInteractiveTarget,
+                    minHeight: LeafspanDesignMetrics.minimumInteractiveTarget
+                )
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -205,6 +209,11 @@ struct IPadPDFDictationSheet: View {
                         engine.stopRecording()
                         transcript = ""
                     }
+                    .frame(
+                        minWidth: LeafspanDesignMetrics.minimumInteractiveTarget,
+                        minHeight: LeafspanDesignMetrics.minimumInteractiveTarget
+                    )
+                    .contentShape(Rectangle())
                     .disabled(isSubmitting || (transcript.isEmpty && !engine.isRecording))
                     .accessibilityIdentifier("leafspan.pdf.dictate.clear")
 
@@ -286,8 +295,8 @@ struct IPadLiveVoiceToolbarButton: View {
                     if compact { Circle().fill(theme.surface) }
                 }
                 .frame(
-                    minWidth: compact ? LeafspanDesignMetrics.minimumInteractiveTarget : 34,
-                    minHeight: compact ? LeafspanDesignMetrics.minimumInteractiveTarget : 34
+                    minWidth: LeafspanDesignMetrics.minimumInteractiveTarget,
+                    minHeight: LeafspanDesignMetrics.minimumInteractiveTarget
                 )
                 .contentShape(Rectangle())
         }
@@ -325,12 +334,24 @@ struct IPadLiveVoiceStreamingBar: View {
             Button(engine.isRecording ? String(localized: "Pause") : String(localized: "Resume"), action: onTogglePause)
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(theme.accent)
+                .frame(
+                    minWidth: LeafspanDesignMetrics.minimumInteractiveTarget,
+                    minHeight: LeafspanDesignMetrics.minimumInteractiveTarget
+                )
+                .contentShape(Rectangle())
+                .accessibilityIdentifier("leafspan.markdown.voicePause")
             Button(String(localized: "Done"), action: onDone)
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(theme.secondaryInk)
+                .frame(
+                    minWidth: LeafspanDesignMetrics.minimumInteractiveTarget,
+                    minHeight: LeafspanDesignMetrics.minimumInteractiveTarget
+                )
+                .contentShape(Rectangle())
+                .accessibilityIdentifier("leafspan.markdown.voiceDone")
         }
         .padding(.horizontal, 12)
-        .padding(.vertical, 8)
+        .padding(.vertical, 2)
         .background(
             Capsule(style: .continuous)
                 .fill(theme.surface)
