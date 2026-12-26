@@ -231,6 +231,9 @@
 "Folder Name" = "Folder Name";
 "Untitled Folder" = "Untitled Folder";
 "Hide Toolbars" = "Hide Toolbars";
+"Show Toolbars" = "Show Toolbars";
+"Mark task complete" = "Mark task complete";
+"Mark task incomplete" = "Mark task incomplete";
 "Switch to Paged Notebook" = "Switch to Paged Notebook";
 "Switch to Infinite Canvas" = "Switch to Infinite Canvas";
 "Ellipse" = "Ellipse";

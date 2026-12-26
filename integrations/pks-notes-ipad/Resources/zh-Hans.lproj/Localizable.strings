@@ -231,6 +231,9 @@
 "Folder Name" = "文件夹名称";
 "Untitled Folder" = "未命名文件夹";
 "Hide Toolbars" = "隐藏工具栏";
+"Show Toolbars" = "显示工具栏";
+"Mark task complete" = "标记任务已完成";
+"Mark task incomplete" = "标记任务未完成";
 "Switch to Paged Notebook" = "切换为分页纸张";
 "Switch to Infinite Canvas" = "切换为无限画布";
 "Ellipse" = "椭圆";

@@ -432,11 +432,21 @@ struct IPadEditorialMarkdownReader: View {
                     Image(systemName: taskChecked ? "checkmark.square.fill" : "square")
                         .font(.system(size: appearance.readingScale.bodyPointSize, weight: .medium))
                         .foregroundStyle(taskChecked ? appearance.theme.accent : appearance.theme.mutedInk)
-                        .frame(width: 24, height: 24, alignment: .center)
+                        .frame(
+                            minWidth: 36,
+                            minHeight: LeafspanDesignMetrics.minimumInteractiveTarget,
+                            alignment: .center
+                        )
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .disabled(onToggleTaskOccurrence == nil)
+                .accessibilityLabel(
+                    taskChecked
+                        ? String(localized: "Mark task incomplete")
+                        : String(localized: "Mark task complete")
+                )
+                .accessibilityAddTraits(taskChecked ? .isSelected : [])
             } else {
                 Text(marker)
                     .font(appearance.bodyFont(weight: .semibold))

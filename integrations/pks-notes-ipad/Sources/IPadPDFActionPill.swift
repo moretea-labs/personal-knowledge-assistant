@@ -1,3 +1,4 @@
+import LeafspanShared
 import PDFKit
 import SwiftUI
 import UIKit
@@ -305,7 +306,11 @@ struct IPadPDFActionPill<SearchPopover: View, OutlinePopover: View, HighlightsPo
         } label: {
             Image(systemName: "chevron.left")
                 .font(.system(size: 14, weight: .semibold))
-                .frame(width: 40, height: 40)
+                .frame(
+                    minWidth: LeafspanDesignMetrics.minimumInteractiveTarget,
+                    minHeight: LeafspanDesignMetrics.minimumInteractiveTarget
+                )
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .disabled(currentPage <= 1)
@@ -323,7 +328,11 @@ struct IPadPDFActionPill<SearchPopover: View, OutlinePopover: View, HighlightsPo
         } label: {
             Image(systemName: "chevron.right")
                 .font(.system(size: 14, weight: .semibold))
-                .frame(width: 40, height: 40)
+                .frame(
+                    minWidth: LeafspanDesignMetrics.minimumInteractiveTarget,
+                    minHeight: LeafspanDesignMetrics.minimumInteractiveTarget
+                )
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .disabled(currentPage >= pageCount)
@@ -343,7 +352,7 @@ struct IPadPDFActionPill<SearchPopover: View, OutlinePopover: View, HighlightsPo
             }
             .foregroundStyle(copiedReference ? theme.accent : theme.ink)
             .padding(.horizontal, 10)
-            .frame(height: 36)
+            .frame(minHeight: LeafspanDesignMetrics.minimumInteractiveTarget)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

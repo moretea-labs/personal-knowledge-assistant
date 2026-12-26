@@ -268,11 +268,17 @@ struct IPadHandwrittenNoteView: View {
                                 Image(systemName: "pencil.tip.crop.circle")
                                     .font(.system(size: 16, weight: .semibold))
                                     .foregroundStyle(appearance.theme.accent)
-                                    .frame(width: 40, height: 40)
+                                    .frame(
+                                        minWidth: LeafspanDesignMetrics.minimumInteractiveTarget,
+                                        minHeight: LeafspanDesignMetrics.minimumInteractiveTarget
+                                    )
+                                    .contentShape(Rectangle())
                             }
                         }
                         .buttonStyle(.plain)
                         .keyboardShortcut(.cancelAction)
+                        .accessibilityLabel(String(localized: "Show Toolbars"))
+                        .accessibilityIdentifier("leafspan.handwritten.showToolbars")
                         .padding(.top, 10)
                         .padding(.trailing, 14)
                     }
@@ -948,7 +954,7 @@ struct IPadHandwrittenNoteView: View {
                         }
                         .foregroundStyle(appearance.theme.ink)
                         .padding(.horizontal, 10)
-                        .frame(height: 36)
+                        .frame(minHeight: LeafspanDesignMetrics.minimumInteractiveTarget)
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -960,7 +966,11 @@ struct IPadHandwrittenNoteView: View {
                         Image(systemName: "chevron.left")
                             .font(.system(size: 13, weight: .semibold))
                             .foregroundStyle(currentPageIndex > 0 ? appearance.theme.ink : appearance.theme.mutedInk)
-                            .frame(width: 36, height: 36)
+                            .frame(
+                                minWidth: LeafspanDesignMetrics.minimumInteractiveTarget,
+                                minHeight: LeafspanDesignMetrics.minimumInteractiveTarget
+                            )
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .disabled(currentPageIndex <= 0)
@@ -979,7 +989,7 @@ struct IPadHandwrittenNoteView: View {
                         }
                         .foregroundStyle(appearance.theme.ink)
                         .padding(.horizontal, 8)
-                        .frame(height: 36)
+                        .frame(minHeight: LeafspanDesignMetrics.minimumInteractiveTarget)
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -1038,7 +1048,7 @@ struct IPadHandwrittenNoteView: View {
                             }
                             .foregroundStyle(appearance.theme.accent)
                             .padding(.horizontal, horizontalSizeClass == .compact ? 8 : 10)
-                            .frame(height: 36)
+                            .frame(minHeight: LeafspanDesignMetrics.minimumInteractiveTarget)
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
@@ -1112,7 +1122,8 @@ struct IPadHandwrittenNoteView: View {
                     }
                     .foregroundStyle(appearance.theme.ink)
                     .padding(.horizontal, 8)
-                    .frame(height: 36)
+                    .frame(minHeight: LeafspanDesignMetrics.minimumInteractiveTarget)
+                    .contentShape(Rectangle())
                 }
                 .accessibilityLabel(String(localized: "Paper"))
                 dividerBar
