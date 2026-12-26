@@ -129,6 +129,22 @@ final class IPadInkHostState: ObservableObject {
         isPayloadDirty = false
     }
 
+    func serializedDrawingPayload() async -> Data? {
+        if let cached = cachedPayloadIfClean {
+            return cached
+        }
+        guard let drawingToEncode = liveDrawing else {
+            return drawingPayload
+        }
+        let revision = drawingRevision
+        let encoded = await Task.detached(priority: .utility) {
+            drawingToEncode.dataRepresentation()
+        }.value
+        guard !Task.isCancelled else { return nil }
+        cacheSerializedPayload(encoded, forRevision: revision)
+        return encoded
+    }
+
     func undo() {
         undoManager?.undo()
         refreshUndoAvailability()

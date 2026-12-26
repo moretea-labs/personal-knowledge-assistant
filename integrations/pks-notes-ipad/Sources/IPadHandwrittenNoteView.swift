@@ -2115,7 +2115,7 @@ struct IPadHandwrittenNoteView: View {
                 diagramRedoStack.removeAll()
                 pageClearRedoStack.removeAll()
             }
-            scheduleDeferredSave()
+            scheduleSave()
         }
         applyToolSettings()
 
@@ -2230,40 +2230,7 @@ struct IPadHandwrittenNoteView: View {
         currentPageIndex = current.pages.count - 1
     }
 
-    private func scheduleDeferredSave() {
-        saveTask?.cancel()
-        guard let layer = loadedLayer,
-              let scheduledDoc = descriptor else { return }
-        let generation = packageGeneration
-        let targetURL = url
-        let scheduledRevision = inkState.drawingRevision
-        saveTask = Task {
-            try? await Task.sleep(for: .milliseconds(450))
-            guard !Task.isCancelled else { return }
-            let payload: Data
-            if let cachedPayload = inkState.cachedPayloadIfClean {
-                payload = cachedPayload
-            } else if let drawingToEncode = inkState.liveDrawing {
-                payload = await Task.detached(priority: .utility) {
-                    drawingToEncode.dataRepresentation()
-                }.value
-                guard !Task.isCancelled else { return }
-                inkState.cacheSerializedPayload(payload, forRevision: scheduledRevision)
-            } else {
-                payload = inkState.drawingPayload
-            }
-            let doc = (generation == packageGeneration ? descriptor : nil) ?? scheduledDoc
-            enqueueStoreWrite(invalidating: targetURL) { packageStore in
-                try await packageStore.savePayload(payload, for: layer)
-                try await packageStore.saveDocument(doc)
-            }
-            if packageIntegrityReport != nil {
-                packageIntegrityReport = nil
-            }
-        }
-    }
-
-    private func scheduleSave(payload: Data) {
+    private func scheduleSave(payload explicitPayload: Data? = nil) {
         saveTask?.cancel()
         // While a page is loading nothing is loaded: those strokes belong to no layer yet
         // and would otherwise be written to the page being loaded.
@@ -2274,6 +2241,13 @@ struct IPadHandwrittenNoteView: View {
         saveTask = Task {
             try? await Task.sleep(for: .milliseconds(450))
             guard !Task.isCancelled else { return }
+            let resolvedPayload: Data?
+            if let explicitPayload {
+                resolvedPayload = explicitPayload
+            } else {
+                resolvedPayload = await inkState.serializedDrawingPayload()
+            }
+            guard let payload = resolvedPayload else { return }
             // Write the descriptor as it is now, not the copy taken when the stroke ended,
             // so shape/paper edits made in the meantime are not rolled back on disk.
             // If the package was reloaded meanwhile, fall back to the scheduled snapshot.
