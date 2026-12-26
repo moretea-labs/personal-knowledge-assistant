@@ -399,13 +399,12 @@ enum IPadShortNoteService {
         knownShortNoteDocs: [LeafspanDocument],
         workspaceRoot: URL?
     ) -> Bool {
-        let standardized = url.standardizedFileURL
-        if knownShortNoteDocs.contains(where: { $0.url.standardizedFileURL == standardized }) {
-            return true
-        }
-        guard let workspaceRoot else { return false }
-        let relPath = relativePath(for: standardized, workspaceRoot: workspaceRoot)
-        return LeafspanShortNoteParser.isInShortNotesFolder(relativePath: relPath)
+        let knownURLs = Set(knownShortNoteDocs.map { $0.url.standardizedFileURL })
+        return LeafspanShortNotesSyncPolicy.shouldImmediatelyRefreshForSavedURL(
+            url,
+            knownShortNoteURLs: knownURLs,
+            workspaceRoot: workspaceRoot
+        )
     }
 
     static func hasShortNoteFrontmatterPrefix(at url: URL, workspaceRoot: URL) -> Bool {
@@ -420,19 +419,7 @@ enum IPadShortNoteService {
     }
 
     static func relativePath(for url: URL, workspaceRoot: URL) -> String {
-        let stdPath = url.standardizedFileURL.path
-        let stdRoot = workspaceRoot.standardizedFileURL.path
-        let stdPrefix = stdRoot == "/" ? "/" : (stdRoot.hasSuffix("/") ? stdRoot : stdRoot + "/")
-        if stdPath.hasPrefix(stdPrefix) {
-            return String(stdPath.dropFirst(stdPrefix.count))
-        }
-        let canonicalPath = url.standardizedFileURL.resolvingSymlinksInPath().path
-        let canonicalRoot = workspaceRoot.standardizedFileURL.resolvingSymlinksInPath().path
-        let canonicalPrefix = canonicalRoot == "/" ? "/" : (canonicalRoot.hasSuffix("/") ? canonicalRoot : canonicalRoot + "/")
-        if canonicalPath.hasPrefix(canonicalPrefix) {
-            return String(canonicalPath.dropFirst(canonicalPrefix.count))
-        }
-        return url.lastPathComponent
+        LeafspanShortNotesSyncPolicy.relativePath(for: url, workspaceRoot: workspaceRoot)
     }
 
     private static let maxScanBytesPerFile = 2 * 1024 * 1024
