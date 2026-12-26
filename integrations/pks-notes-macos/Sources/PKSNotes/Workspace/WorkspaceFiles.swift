@@ -177,6 +177,7 @@ enum WorkspaceFiles {
         guard url.path.withCString({ Darwin.lstat($0, &info) }) == 0,
               (info.st_mode & mode_t(S_IFMT)) == mode_t(S_IFREG),
               (info.st_flags & UInt32(SF_DATALESS)) == 0,
+              !LeafspanCloudFileInspector.hasEvictedPlaceholder(at: url),
               let data = try? Data(contentsOf: url),
               case .success(let decoded) = LeafspanTextEncodingPolicy.decode(data) else {
             return nil

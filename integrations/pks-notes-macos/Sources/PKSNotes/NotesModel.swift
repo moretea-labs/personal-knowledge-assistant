@@ -3222,12 +3222,14 @@ final class NotesModel: ObservableObject {
     func rollbackNewNoteIfUnchanged(_ note: URL, expectedContent: String) -> Bool {
         guard let root,
               WorkspaceFiles.contains(note, in: root),
-              ["md", "markdown"].contains(note.pathExtension.lowercased()),
-              let current = try? String(contentsOf: note, encoding: .utf8),
-              current == expectedContent else { return false }
+              ["md", "markdown"].contains(note.pathExtension.lowercased()) else { return false }
         var info = Darwin.stat()
         guard note.path.withCString({ Darwin.lstat($0, &info) }) == 0,
-              (info.st_mode & mode_t(S_IFMT)) == mode_t(S_IFREG) else { return false }
+              (info.st_mode & mode_t(S_IFMT)) == mode_t(S_IFREG),
+              (info.st_flags & UInt32(SF_DATALESS)) == 0,
+              !LeafspanCloudFileInspector.hasEvictedPlaceholder(at: note),
+              let current = try? String(contentsOf: note, encoding: .utf8),
+              current == expectedContent else { return false }
         do {
             try FileManager.default.removeItem(at: note)
             let indexPatched = patchGlobalFileIndex {

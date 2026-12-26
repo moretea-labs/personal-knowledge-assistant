@@ -344,6 +344,37 @@ final class ExplicitSaveAsyncTests: XCTestCase {
         )
     }
 
+    func testCanonicalMarkdownWriteRejectsEvictedICloudPlaceholder() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("Leafspan-Evicted-Save-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let note = root.appendingPathComponent("Evicted.md")
+        try "# Original".write(to: note, atomically: true, encoding: .utf8)
+        let originalStamp = try XCTUnwrap(WorkspaceFiles.fileStamp(note))
+        let placeholder = root.appendingPathComponent(".Evicted.md.icloud")
+        try Data("placeholder".utf8).write(to: placeholder)
+        // Simulate iCloud evicting the local file while leaving its hidden .icloud placeholder.
+        try FileManager.default.removeItem(at: note)
+
+        let outcome = WorkspaceDocumentPersistenceCoordinator.performCanonicalMarkdownWrite(
+            note: note,
+            root: root,
+            snapshot: "# Overwritten",
+            expectedBaseline: "# Original",
+            expectedStamp: originalStamp,
+            textEncoding: .utf8,
+            lineEnding: .lf,
+            cloudConflictChecker: { _ in false }
+        )
+        guard case .cloudConflict = outcome else {
+            return XCTFail("Expected evicted iCloud placeholder to return .cloudConflict, got \(outcome)")
+        }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: note.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: placeholder.path))
+    }
+
     @MainActor
     private func waitForNote(_ model: NotesModel, _ url: URL) async {
         for _ in 0..<150 {

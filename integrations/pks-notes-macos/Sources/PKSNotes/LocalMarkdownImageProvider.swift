@@ -353,7 +353,9 @@ private struct LocalAttachmentImage: View {
             // downsampled above so their first draw cannot stall the scroll thread.
             guard url.pathExtension.lowercased() == "gif" else { return }
             let loaded: Data? = await Task.detached(priority: .utility) {
-                try? Data(contentsOf: url, options: .mappedIfSafe)
+                guard !WorkspaceFiles.isDataless(url),
+                      !LeafspanCloudFileInspector.hasEvictedPlaceholder(at: url) else { return nil }
+                return try? Data(contentsOf: url, options: .mappedIfSafe)
             }.value
             guard !Task.isCancelled,
                   let loaded,

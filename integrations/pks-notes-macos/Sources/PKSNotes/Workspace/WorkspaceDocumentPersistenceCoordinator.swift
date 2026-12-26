@@ -65,6 +65,9 @@ final class WorkspaceDocumentPersistenceCoordinator {
             if cloudConflictChecker(note) {
                 return .cloudConflict
             }
+            if WorkspaceFiles.isDataless(note) || LeafspanCloudFileInspector.hasEvictedPlaceholder(at: note) {
+                return .cloudConflict
+            }
             guard let actualStamp = WorkspaceFiles.fileStamp(note) else {
                 return .conflict
             }

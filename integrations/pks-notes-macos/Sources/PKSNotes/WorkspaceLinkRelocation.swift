@@ -308,7 +308,7 @@ enum WorkspaceLinkRelocation {
             let (decoded, stamp) = try await readHydratedSource(source)
             return .loaded(decoded: decoded, stamp: stamp)
         }
-        if WorkspaceFiles.isDataless(source) {
+        if WorkspaceFiles.isDataless(source) || LeafspanCloudFileInspector.hasEvictedPlaceholder(at: source) {
             return .skippedCloud
         }
         guard let currentStamp = WorkspaceFiles.fileStamp(source),
@@ -475,6 +475,7 @@ enum WorkspaceLinkRelocation {
     ) -> Bool {
         guard let stamp = WorkspaceFiles.fileStamp(url),
               !WorkspaceFiles.isDataless(url),
+              !LeafspanCloudFileInspector.hasEvictedPlaceholder(at: url),
               let data = try? Data(contentsOf: url),
               case .success(let current) = LeafspanTextEncodingPolicy.decode(data),
               current.textNormalizedLF == expectedText,

@@ -653,7 +653,9 @@ private struct LiveImageThumbnailView: View {
 
             // Fallback for animated GIFs or exotic formats: load mapped data off-main and cache.
             let loadedImage: NSImage? = await Task.detached(priority: .utility) {
-                guard let data = try? Data(contentsOf: resolved.url, options: .mappedIfSafe),
+                guard !WorkspaceFiles.isDataless(resolved.url),
+                      !LeafspanCloudFileInspector.hasEvictedPlaceholder(at: resolved.url),
+                      let data = try? Data(contentsOf: resolved.url, options: .mappedIfSafe),
                       data.count == resolved.metadata.byteCount else { return nil }
                 return NSImage(data: data)
             }.value
