@@ -228,6 +228,12 @@ final class RichBlockRenderingTests: XCTestCase {
         )
         XCTAssertTrue(embeddedMermaid.contains("width: 100%;"))
         XCTAssertFalse(embeddedMermaid.contains("width: max-content;"))
+        XCTAssertTrue(embeddedMermaid.contains("useWidth: ganttWidth"))
+        XCTAssertTrue(embeddedMermaid.contains("const ganttMinWidth = isInteractive ? 960 : 720;"))
+        XCTAssertTrue(embeddedMermaid.contains("rendered.querySelectorAll('line.today')"))
+        XCTAssertTrue(embeddedMermaid.contains("rendered.querySelectorAll('.grid .tick')"))
+        XCTAssertTrue(embeddedMermaid.contains("rendered.style.maxWidth = `min(100%, ${finalW}px)`;"))
+        XCTAssertTrue(embeddedMermaid.contains("taskTextColor: '#22262C'"))
 
         let interactiveMath = LeafspanRichRenderHTML.document(
             kind: .math,
@@ -243,13 +249,16 @@ final class RichBlockRenderingTests: XCTestCase {
 
         let interactiveMermaid = LeafspanRichRenderHTML.document(
             kind: .mermaid,
-            source: "flowchart LR\nA --> B",
+            source: "gantt\n    title Plan\n    section A\n    Task 1 :a1, 2026-01-01, 5d",
             palette: .dark,
             interactionMode: .interactive
         )
         XCTAssertTrue(interactiveMermaid.contains("window.__leafspanCanvas"))
         XCTAssertTrue(interactiveMermaid.contains("touchstart"))
         XCTAssertTrue(interactiveMermaid.contains("pinchActive"))
+        XCTAssertTrue(interactiveMermaid.contains("useWidth: ganttWidth"))
+        XCTAssertTrue(interactiveMermaid.contains("taskTextColor: '#E6E8EC'"))
+        XCTAssertTrue(interactiveMermaid.contains("todayLineColor: '#7AA2F7'"))
     }
 
     func testSnapshotCropRectClampsPannedAndZoomedBoundsSafely() {

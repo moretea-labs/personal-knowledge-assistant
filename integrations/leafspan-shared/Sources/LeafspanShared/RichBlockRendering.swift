@@ -312,11 +312,15 @@ public enum LeafspanRichRenderHTML {
         let escaped = jsonEscaped(source)
         let fallback = palette.isDark ? LeafspanRichRenderPalette.dark : .light
         let inkHex = sanitizedHexColor(palette.inkHex, fallback: fallback.inkHex)
+        let accentHex = sanitizedHexColor(palette.accentHex, fallback: fallback.accentHex)
         let canvasHex = sanitizedHexColor(palette.canvasHex, fallback: fallback.canvasHex)
         let backgroundHex = sanitizedHexColor(palette.backgroundHex, fallback: fallback.backgroundHex)
         let nodeBackground = palette.isDark ? "#1E2A3D" : "#EBF3FD"
         let border = palette.isDark ? "#3B4F6B" : "#C5D7EC"
         let edge = palette.isDark ? "#9AA8BE" : "#5F6C7B"
+        let ganttGrid = palette.isDark ? "#2F3A4C" : "#DCE4EE"
+        let ganttSection = palette.isDark ? "#18202D" : "#F5F8FC"
+        let ganttActiveTask = palette.isDark ? "#263B59" : "#D6E7FC"
         let interactive = interactionMode == .interactive
         let overflowY = "hidden"
         let overflowX = "hidden"
@@ -403,6 +407,14 @@ public enum LeafspanRichRenderHTML {
             height: auto;
             overflow: visible;
           }
+          #root .grid .tick line {
+            stroke: \(ganttGrid) !important;
+            stroke-opacity: 0.85;
+          }
+          #root .grid .tick text {
+            fill: \(edge) !important;
+            font-size: 11px;
+          }
           \(LeafspanDiagramStyle.css(scope: "#root", inkColor: inkHex))
           .err {
             font-family: ui-monospace, SFMono-Regular, monospace;
@@ -420,8 +432,8 @@ public enum LeafspanRichRenderHTML {
           const root = document.getElementById('root');
           \(interactiveScript)
           const mountTarget = document.getElementById('\(mountTarget)') || root;
+          const isInteractive = \(interactive ? "true" : "false");
           function report() {
-            const isInteractive = \(interactive ? "true" : "false");
             if (isInteractive) {
               const target = mountTarget.querySelector('svg') || root;
               const h = Math.ceil(target.getBoundingClientRect().height);
@@ -439,7 +451,7 @@ public enum LeafspanRichRenderHTML {
               window.webkit.messageHandlers.leafspanHeight.postMessage(h);
             }
           }
-          if (!\(interactive ? "true" : "false") && typeof ResizeObserver !== 'undefined') {
+          if (!isInteractive && typeof ResizeObserver !== 'undefined') {
             new ResizeObserver(report).observe(root);
           }
           (async () => {
@@ -448,6 +460,23 @@ public enum LeafspanRichRenderHTML {
               if (typeof mermaid === 'undefined') {
                 throw new Error('Mermaid runtime unavailable');
               }
+              // Mermaid Gantt computes its x-scale from parent offsetWidth (which can be 0
+              // while WKWebView is laying out from an initial zero frame), producing negative
+              // task-bar widths and a squished chart. Wait one frame if needed and always
+              // provide an explicit floor via gantt.useWidth.
+              const readViewportWidth = () =>
+                Math.max(
+                  root.clientWidth || 0,
+                  document.documentElement.clientWidth || 0,
+                  window.innerWidth || 0
+                );
+              if (!isInteractive && readViewportWidth() < 120 && typeof requestAnimationFrame === 'function') {
+                await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+              }
+              const measuredWidth = Math.floor(readViewportWidth() - 28);
+              const ganttMinWidth = isInteractive ? 960 : 720;
+              const ganttWidth = Math.max(ganttMinWidth, Math.min(1280, measuredWidth > 0 ? measuredWidth : 0));
+
               mermaid.initialize({
                 startOnLoad: false,
                 securityLevel: 'strict',
@@ -461,7 +490,17 @@ public enum LeafspanRichRenderHTML {
                   htmlLabels: true
                 },
                 sequence: { useMaxWidth: \(useMaxWidth) },
-                gantt: { useMaxWidth: \(useMaxWidth) },
+                gantt: {
+                  useMaxWidth: \(useMaxWidth),
+                  useWidth: ganttWidth,
+                  leftPadding: 96,
+                  rightPadding: 28,
+                  topPadding: 48,
+                  barHeight: 24,
+                  barGap: 6,
+                  fontSize: 12,
+                  sectionFontSize: 12
+                },
                 er: { useMaxWidth: \(useMaxWidth) },
                 journey: { useMaxWidth: \(useMaxWidth) },
                 class: { useMaxWidth: \(useMaxWidth) },
@@ -480,11 +519,25 @@ public enum LeafspanRichRenderHTML {
                   secondaryColor: '\(backgroundHex)',
                   tertiaryColor: '\(nodeBackground)',
                   textColor: '\(inkHex)',
+                  titleColor: '\(inkHex)',
                   mainBkg: '\(nodeBackground)',
                   nodeBorder: '\(border)',
                   edgeLabelBackground: '\(canvasHex)',
                   clusterBkg: '\(backgroundHex)',
                   clusterBorder: '\(border)',
+                  gridColor: '\(ganttGrid)',
+                  sectionBkgColor: '\(ganttSection)',
+                  sectionBkgColor2: '\(ganttSection)',
+                  altSectionBkgColor: '\(canvasHex)',
+                  taskBkgColor: '\(nodeBackground)',
+                  taskBorderColor: '\(border)',
+                  taskTextColor: '\(inkHex)',
+                  taskTextLightColor: '\(inkHex)',
+                  taskTextDarkColor: '\(inkHex)',
+                  taskTextOutsideColor: '\(inkHex)',
+                  activeTaskBkgColor: '\(ganttActiveTask)',
+                  activeTaskBorderColor: '\(accentHex)',
+                  todayLineColor: '\(accentHex)',
                   fontFamily: '-apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif',
                   fontSize: '13px'
                 }
@@ -497,21 +550,63 @@ public enum LeafspanRichRenderHTML {
               const rendered = mountTarget.querySelector('svg');
               if (rendered) {
                 try {
-                  const bbox = rendered.getBBox();
                   const vb = (rendered.getAttribute('viewBox') || '').trim().split(/[\\s,]+/).map(Number);
+                  // Mermaid Gantt appends an unclipped <g class="today"><line x1="..."/></g>
+                  // even when today falls months/years outside the chart's date range, which
+                  // explodes getBBox() and shrinks the visible timeline to a sliver.
+                  if (vb.length === 4 && vb.every(Number.isFinite) && vb[2] > 1) {
+                    const minBoundX = vb[0];
+                    const maxBoundX = vb[0] + vb[2];
+                    rendered.querySelectorAll('line.today').forEach((line) => {
+                      const x1 = parseFloat(line.getAttribute('x1') || '');
+                      if (Number.isFinite(x1) && (x1 < minBoundX || x1 > maxBoundX)) {
+                        const group = line.closest('g.today');
+                        if (group) { group.remove(); } else { line.remove(); }
+                      }
+                    });
+                  }
+                  // Prevent dense Gantt x-axis date ticks (e.g. daily YYYY-MM-DD labels) from overlapping.
+                  const gridTicks = Array.from(rendered.querySelectorAll('.grid .tick'));
+                  if (gridTicks.length > 1) {
+                    let lastRight = -Infinity;
+                    const minGap = 12;
+                    for (const tick of gridTicks) {
+                      const label = tick.querySelector('text');
+                      if (!label) continue;
+                      const match = (tick.getAttribute('transform') || '').match(/translate\\(\\s*([-\\d.]+)/);
+                      const tx = match ? parseFloat(match[1]) : NaN;
+                      const box = label.getBBox();
+                      if (!Number.isFinite(tx) || !box || box.width <= 0) continue;
+                      const left = tx + box.x;
+                      const right = left + box.width;
+                      if (left < lastRight + minGap) {
+                        label.style.display = 'none';
+                      } else {
+                        lastRight = right;
+                      }
+                    }
+                  }
+                  const bbox = rendered.getBBox();
                   if (bbox && bbox.width > 0 && bbox.height > 0 && vb.length === 4 && vb.every(Number.isFinite)) {
                     const pad = 8;
                     const minX = Math.min(vb[0], bbox.x - pad);
                     const minY = Math.min(vb[1], bbox.y - pad);
                     const maxX = Math.max(vb[0] + vb[2], bbox.x + bbox.width + pad);
                     const maxY = Math.max(vb[1] + vb[3], bbox.y + bbox.height + pad);
+                    const finalW = Math.ceil(maxX - minX);
+                    const finalH = Math.ceil(maxY - minY);
                     if (minX < vb[0] || minY < vb[1] || maxX > vb[0] + vb[2] || maxY > vb[1] + vb[3]) {
-                      const nextW = Math.ceil(maxX - minX);
-                      const nextH = Math.ceil(maxY - minY);
-                      rendered.setAttribute('viewBox', `${minX} ${minY} ${nextW} ${nextH}`);
-                      if (rendered.style.maxWidth === 'none' || !rendered.getAttribute('width')) {
-                        rendered.style.width = `${nextW}px`;
+                      rendered.setAttribute('viewBox', `${minX} ${minY} ${finalW} ${finalH}`);
+                      if (isInteractive) {
+                        rendered.style.width = `${finalW}px`;
+                        rendered.style.height = `${finalH}px`;
+                      } else {
+                        rendered.removeAttribute('height');
                       }
+                    }
+                    if (!isInteractive && finalW > 1) {
+                      rendered.setAttribute('width', '100%');
+                      rendered.style.maxWidth = `min(100%, ${finalW}px)`;
                     }
                   }
                 } catch (_) {}

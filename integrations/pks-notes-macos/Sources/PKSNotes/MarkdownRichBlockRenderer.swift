@@ -297,7 +297,10 @@ final class MacRichWebViewPool {
             let config = WKWebViewConfiguration()
             config.userContentController.add(proxy, name: "leafspanHeight")
             config.preferences.setValue(true, forKey: "allowFileAccessFromFileURLs")
-            let webView = RichBlockWebView(frame: .zero, configuration: config)
+            let webView = RichBlockWebView(
+                frame: NSRect(x: 0, y: 0, width: 760, height: 220),
+                configuration: config
+            )
             webView.setValue(false, forKey: "drawsBackground")
             entry = Entry(webView: webView, proxy: proxy)
         }
