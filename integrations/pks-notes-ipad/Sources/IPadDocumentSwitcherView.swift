@@ -129,6 +129,11 @@ struct IPadDocumentSwitcherPopoverView: View {
                             RoundedRectangle(cornerRadius: 7, style: .continuous)
                                 .fill(isCompanion ? appearance.theme.selectionFill : appearance.theme.surface)
                         )
+                        .frame(
+                            minWidth: LeafspanDesignMetrics.minimumInteractiveTarget,
+                            minHeight: LeafspanDesignMetrics.minimumInteractiveTarget
+                        )
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(
@@ -202,7 +207,7 @@ struct IPadOpenTabsStrip: View {
                 Image(systemName: "xmark")
                     .font(.system(size: 9.5, weight: .bold))
                     .foregroundStyle(appearance.theme.mutedInk)
-                    .frame(width: 20, height: 20)
+                    .frame(minWidth: 32, minHeight: 32)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -210,8 +215,8 @@ struct IPadOpenTabsStrip: View {
             .accessibilityIdentifier("leafspan.document.tab.close.\(tab.id)")
         }
         .padding(.leading, 10)
-        .padding(.trailing, 5)
-        .padding(.vertical, 5)
+        .padding(.trailing, 2)
+        .padding(.vertical, 2)
         .background(
             Capsule(style: .continuous)
                 .fill(isActive ? appearance.theme.canvas : appearance.theme.surface.opacity(0.65))

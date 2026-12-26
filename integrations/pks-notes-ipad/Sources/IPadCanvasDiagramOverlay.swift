@@ -244,6 +244,11 @@ struct IPadCanvasDiagramOverlay: View {
                                                         .fill(appearance.theme.canvas)
                                                         .overlay(Circle().strokeBorder(appearance.theme.accent.opacity(0.6), lineWidth: 1))
                                                 )
+                                                .frame(
+                                                    minWidth: LeafspanDesignMetrics.minimumInteractiveTarget,
+                                                    minHeight: LeafspanDesignMetrics.minimumInteractiveTarget
+                                                )
+                                                .contentShape(Rectangle())
                                         }
                                         .buttonStyle(.plain)
                                         .accessibilityLabel(String(localized: "Edit Arrow"))
@@ -259,6 +264,11 @@ struct IPadCanvasDiagramOverlay: View {
                                                 .frame(width: 22, height: 22)
                                                 .background(Circle().fill(Color.red.opacity(0.85)))
                                                 .shadow(color: .black.opacity(0.16), radius: 2, y: 1)
+                                                .frame(
+                                                    minWidth: LeafspanDesignMetrics.minimumInteractiveTarget,
+                                                    minHeight: LeafspanDesignMetrics.minimumInteractiveTarget
+                                                )
+                                                .contentShape(Rectangle())
                                         }
                                         .buttonStyle(.plain)
                                         .accessibilityLabel(String(localized: "Delete Arrow"))
@@ -542,8 +552,20 @@ struct IPadCanvasDiagramOverlay: View {
         }
     }
 
+    private static func swatchLabel(for id: String) -> String {
+        switch id {
+        case "default": return String(localized: "Default")
+        case "blue": return String(localized: "Blue")
+        case "emerald": return String(localized: "Green")
+        case "amber": return String(localized: "Orange")
+        case "rose": return String(localized: "Pink")
+        case "violet": return String(localized: "Violet")
+        default: return id
+        }
+    }
+
     private func nodeSwatchRow(for node: LeafspanCanvasNode) -> some View {
-        HStack(spacing: 5) {
+        HStack(spacing: 0) {
             ForEach(LeafspanDiagramPalette.swatches) { swatch in
                 let active = node.fillColorHex == swatch.fillHex
                 Button {
@@ -557,9 +579,15 @@ struct IPadCanvasDiagramOverlay: View {
                                 .strokeBorder(appearance.theme.ink, lineWidth: active ? 1.8 : 0)
                                 .padding(-2)
                         )
-                        .frame(width: 20, height: 28)
+                        .frame(
+                            minWidth: 32,
+                            minHeight: LeafspanDesignMetrics.minimumInteractiveTarget
+                        )
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel(Self.swatchLabel(for: swatch.id))
+                .accessibilityAddTraits(active ? .isSelected : [])
                 .accessibilityIdentifier("leafspan.diagram.node.swatch.\(swatch.id)")
             }
         }
