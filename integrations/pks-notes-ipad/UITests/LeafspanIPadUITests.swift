@@ -114,9 +114,28 @@ final class LeafspanIPadUITests: XCTestCase {
         XCTAssertTrue(welcomeItem.waitForExistence(timeout: 10), "Seeded Welcome Note should appear in Library")
 
         // Search / Quick Open journey
+        let newMenu = app.buttons["leafspan.library.newMenu"]
+        XCTAssertTrue(newMenu.waitForExistence(timeout: 5))
+        XCTAssertGreaterThanOrEqual(newMenu.frame.width, 43.5, "Library New menu must meet 44pt width target")
+        XCTAssertGreaterThanOrEqual(newMenu.frame.height, 43.5, "Library New menu must meet 44pt height target")
+
         let searchToggle = app.buttons["leafspan.library.searchToggle"]
         if searchToggle.waitForExistence(timeout: 2) {
+            XCTAssertGreaterThanOrEqual(searchToggle.frame.width, 43.5, "Compact search toggle must meet 44pt width target")
+            XCTAssertGreaterThanOrEqual(searchToggle.frame.height, 43.5, "Compact search toggle must meet 44pt height target")
+            let moreMenu = app.buttons["leafspan.library.moreMenu"]
+            if moreMenu.waitForExistence(timeout: 2) {
+                XCTAssertGreaterThanOrEqual(moreMenu.frame.width, 43.5, "Compact More menu must meet 44pt width target")
+                XCTAssertGreaterThanOrEqual(moreMenu.frame.height, 43.5, "Compact More menu must meet 44pt height target")
+            }
             searchToggle.tap()
+        } else {
+            for identifier in ["leafspan.library.sortMenu", "leafspan.library.displayMode", "leafspan.library.selectMode"] {
+                let control = app.buttons[identifier]
+                XCTAssertTrue(control.waitForExistence(timeout: 3), "\(identifier) should exist in regular library header")
+                XCTAssertGreaterThanOrEqual(control.frame.width, 43.5, "\(identifier) must meet 44pt width target")
+                XCTAssertGreaterThanOrEqual(control.frame.height, 43.5, "\(identifier) must meet 44pt height target")
+            }
         }
         let quickOpenField = app.textFields["leafspan.quickOpen.searchField"]
         let inlineSearchField = app.textFields["leafspan.library.searchField"]
@@ -130,22 +149,27 @@ final class LeafspanIPadUITests: XCTestCase {
             closeBtn.tap()
         } else {
             XCTAssertTrue(inlineSearchField.waitForExistence(timeout: 5))
+            let fieldMinYBeforeClear = inlineSearchField.frame.minY
             inlineSearchField.tap()
             inlineSearchField.typeText("Architecture")
             let matchHit = app.buttons.matching(NSPredicate(format: "label CONTAINS[cd] %@", "Architecture Sketch")).firstMatch
             XCTAssertTrue(matchHit.waitForExistence(timeout: 6), "Search should surface Architecture Sketch")
 
             let clearBtn = app.buttons["leafspan.library.searchClear"]
-            if clearBtn.waitForExistence(timeout: 3) {
-                clearBtn.tap()
-            } else {
-                inlineSearchField.tap()
-                let deleteAll = String(repeating: XCUIKeyboardKey.delete.rawValue, count: 14)
-                inlineSearchField.typeText(deleteAll)
-            }
+            XCTAssertTrue(clearBtn.waitForExistence(timeout: 3), "Inline search clear button should appear for non-empty query")
+            XCTAssertGreaterThanOrEqual(clearBtn.frame.width, 43.5, "Inline search clear button must meet 44pt width target")
+            XCTAssertGreaterThanOrEqual(clearBtn.frame.height, 43.5, "Inline search clear button must meet 44pt height target")
+            XCTAssertLessThanOrEqual(abs(inlineSearchField.frame.minY - fieldMinYBeforeClear), 2, "Inline search field should not shift vertically when Clear appears")
+            clearBtn.tap()
         }
 
-        let newMenu = app.buttons["leafspan.library.newMenu"]
+        if let shotDir = ProcessInfo.processInfo.environment["LEAFSPAN_UI_SHOT_DIR"], !shotDir.isEmpty {
+            let dirURL = URL(fileURLWithPath: shotDir, isDirectory: true)
+            try? FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
+            try? XCUIScreen.main.screenshot().pngRepresentation
+                .write(to: dirURL.appendingPathComponent("library_header_44pt.png"), options: .atomic)
+        }
+
         XCTAssertTrue(newMenu.waitForExistence(timeout: 5))
         newMenu.tap()
 

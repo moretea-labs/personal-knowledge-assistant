@@ -538,12 +538,14 @@ struct IPadLibraryHubView: View {
                 HStack(spacing: 8) {
                     shelfTitleCluster
                         .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
-                    if isSelecting && !isSearchActive {
-                        selectModeButton(size: 34)
-                    } else {
-                        compactSearchToggleButton(size: 34)
-                        newDocumentMenu(size: 34)
-                        compactMoreMenu(size: 34)
+                    HStack(spacing: 2) {
+                        if isSelecting && !isSearchActive {
+                            selectModeButton(size: 34)
+                        } else {
+                            compactSearchToggleButton(size: 34)
+                            newDocumentMenu(size: 34)
+                            compactMoreMenu(size: 34)
+                        }
                     }
                 }
 
@@ -558,24 +560,26 @@ struct IPadLibraryHubView: View {
             .padding(.top, 10)
             .padding(.bottom, 10)
         } else {
-            HStack(spacing: 12) {
+            HStack(spacing: 10) {
                 shelfTitleCluster
                 Spacer(minLength: 10)
                 shelfSearchField
                     .frame(width: 220, height: 36)
-                if IPadLibraryFeedControlsPolicy.showsSortAndDisplayModeControls(
-                    isShortNotesFeedActive: isShortNotesFeedActive
-                ) {
-                    sortMenuButton(size: 36)
-                    displayModeButton(size: 36)
+                HStack(spacing: 4) {
+                    if IPadLibraryFeedControlsPolicy.showsSortAndDisplayModeControls(
+                        isShortNotesFeedActive: isShortNotesFeedActive
+                    ) {
+                        sortMenuButton(size: 36)
+                        displayModeButton(size: 36)
+                    }
+                    if IPadLibraryFeedControlsPolicy.showsSelectModeControl(
+                        isSearchActive: isSearchActive,
+                        displayedItemsCount: cachedDisplayedItems.count
+                    ) {
+                        selectModeButton(size: 36)
+                    }
+                    newDocumentMenu(size: 36)
                 }
-                if IPadLibraryFeedControlsPolicy.showsSelectModeControl(
-                    isSearchActive: isSearchActive,
-                    displayedItemsCount: cachedDisplayedItems.count
-                ) {
-                    selectModeButton(size: 36)
-                }
-                newDocumentMenu(size: 36)
             }
             .padding(.horizontal, 26)
             .padding(.vertical, 16)
@@ -600,6 +604,11 @@ struct IPadLibraryHubView: View {
                         Image(systemName: "xmark.circle.fill")
                             .font(.system(size: 16, weight: .medium))
                             .foregroundStyle(appearance.theme.mutedInk)
+                            .frame(
+                                minWidth: LeafspanDesignMetrics.minimumInteractiveTarget,
+                                minHeight: LeafspanDesignMetrics.minimumInteractiveTarget
+                            )
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(String(localized: "Clear Tag Filter"))
@@ -630,6 +639,11 @@ struct IPadLibraryHubView: View {
                 .frame(width: size, height: size)
                 .background(Circle().fill(appearance.theme.surface))
                 .overlay(Circle().strokeBorder(appearance.theme.hairline, lineWidth: 0.75))
+                .frame(
+                    minWidth: LeafspanDesignMetrics.minimumInteractiveTarget,
+                    minHeight: LeafspanDesignMetrics.minimumInteractiveTarget
+                )
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel(String(localized: "Quick Open"))

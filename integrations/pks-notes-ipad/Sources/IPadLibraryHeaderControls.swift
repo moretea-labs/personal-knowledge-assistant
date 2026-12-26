@@ -84,7 +84,13 @@ struct IPadLibraryNewDocumentMenu: View {
                     .fill(appearance.theme.accent)
                     .shadow(color: appearance.theme.accent.opacity(0.24), radius: 6, y: 2)
             )
+            .frame(
+                minWidth: LeafspanDesignMetrics.minimumInteractiveTarget,
+                minHeight: LeafspanDesignMetrics.minimumInteractiveTarget
+            )
+            .contentShape(Rectangle())
         }
+        .accessibilityLabel(String(localized: "New"))
         .accessibilityIdentifier("leafspan.library.newMenu")
     }
 
@@ -181,8 +187,14 @@ struct IPadLibraryCompactMoreMenu: View {
                 .frame(width: size, height: size)
                 .background(Circle().fill(appearance.theme.surface))
                 .overlay(Circle().strokeBorder(appearance.theme.hairline, lineWidth: 0.75))
+                .frame(
+                    minWidth: LeafspanDesignMetrics.minimumInteractiveTarget,
+                    minHeight: LeafspanDesignMetrics.minimumInteractiveTarget
+                )
+                .contentShape(Rectangle())
         }
         .accessibilityLabel(String(localized: "More"))
+        .accessibilityIdentifier("leafspan.library.moreMenu")
         .popover(
             isPresented: Binding(
                 get: { horizontalSizeClass != .compact && showsAppearancePopover },
@@ -232,6 +244,8 @@ struct IPadLibraryBreadcrumbBar: View {
                     Text(String(localized: "All Files"))
                         .font(.system(size: 20, weight: .semibold, design: appearance.fontStyle.fontDesign))
                         .foregroundStyle(appearance.theme.secondaryInk)
+                        .frame(minHeight: LeafspanDesignMetrics.minimumInteractiveTarget)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
 
@@ -247,6 +261,8 @@ struct IPadLibraryBreadcrumbBar: View {
                             .font(.system(size: 20, weight: isLast ? .bold : .semibold, design: appearance.fontStyle.fontDesign))
                             .foregroundStyle(isLast ? appearance.theme.ink : appearance.theme.secondaryInk)
                             .lineLimit(1)
+                            .frame(minHeight: LeafspanDesignMetrics.minimumInteractiveTarget)
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                 }
@@ -281,6 +297,8 @@ struct IPadLibraryCompactSectionStrip: View {
                             .padding(.horizontal, 12)
                             .padding(.vertical, 7)
                             .background(Capsule(style: .continuous).fill(isSelected ? appearance.theme.accent : appearance.theme.surface))
+                            .frame(minHeight: LeafspanDesignMetrics.minimumInteractiveTarget)
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                 }
@@ -316,6 +334,8 @@ struct IPadLibraryCompactSectionStrip: View {
                     .padding(.horizontal, 12)
                     .padding(.vertical, 7)
                     .background(Capsule(style: .continuous).fill(typeActive ? appearance.theme.accent : appearance.theme.surface))
+                    .frame(minHeight: LeafspanDesignMetrics.minimumInteractiveTarget)
+                    .contentShape(Rectangle())
                 }
 
                 if !workspace.tagIndex.tags.isEmpty {
@@ -350,6 +370,8 @@ struct IPadLibraryCompactSectionStrip: View {
                         .padding(.horizontal, 12)
                         .padding(.vertical, 7)
                         .background(Capsule(style: .continuous).fill(tagActive ? appearance.theme.accent : appearance.theme.surface))
+                        .frame(minHeight: LeafspanDesignMetrics.minimumInteractiveTarget)
+                        .contentShape(Rectangle())
                     }
                 }
             }
@@ -400,7 +422,10 @@ struct IPadLibrarySearchField: View {
                     Image(systemName: "xmark.circle.fill")
                         .font(.system(size: 14))
                         .foregroundStyle(appearance.theme.mutedInk)
-                        .frame(minWidth: 36, minHeight: 36)
+                        .frame(
+                            minWidth: LeafspanDesignMetrics.minimumInteractiveTarget,
+                            minHeight: LeafspanDesignMetrics.minimumInteractiveTarget
+                        )
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -408,7 +433,8 @@ struct IPadLibrarySearchField: View {
                 .accessibilityIdentifier("leafspan.library.searchClear")
             }
         }
-        .padding(.horizontal, 12)
+        .padding(.leading, 12)
+        .padding(.trailing, (isSearchActive || (isCompact && isCompactSearchExpanded)) ? 0 : 12)
         .frame(height: 36)
         .background(Capsule(style: .continuous).fill(appearance.theme.surface))
         .overlay(Capsule(style: .continuous).strokeBorder(appearance.theme.hairline, lineWidth: 0.75))
@@ -442,8 +468,14 @@ struct IPadLibrarySortMenuButton: View {
                 .frame(width: size, height: size)
                 .background(Circle().fill(appearance.theme.surface))
                 .overlay(Circle().strokeBorder(appearance.theme.hairline, lineWidth: 0.75))
+                .frame(
+                    minWidth: LeafspanDesignMetrics.minimumInteractiveTarget,
+                    minHeight: LeafspanDesignMetrics.minimumInteractiveTarget
+                )
+                .contentShape(Rectangle())
         }
         .accessibilityLabel(String(localized: "Sort"))
+        .accessibilityIdentifier("leafspan.library.sortMenu")
     }
 }
 
@@ -462,9 +494,15 @@ struct IPadLibraryDisplayModeButton: View {
                 .frame(width: size, height: size)
                 .background(Circle().fill(appearance.theme.surface))
                 .overlay(Circle().strokeBorder(appearance.theme.hairline, lineWidth: 0.75))
+                .frame(
+                    minWidth: LeafspanDesignMetrics.minimumInteractiveTarget,
+                    minHeight: LeafspanDesignMetrics.minimumInteractiveTarget
+                )
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel(displayMode == .grid ? String(localized: "List") : String(localized: "Grid"))
+        .accessibilityIdentifier("leafspan.library.displayMode")
     }
 }
 
@@ -519,7 +557,7 @@ struct IPadLibraryCompactRecentActionStrip: View {
                     .lineLimit(1)
             }
             .frame(maxWidth: .infinity)
-            .frame(height: 40)
+            .frame(minHeight: LeafspanDesignMetrics.minimumInteractiveTarget)
             .padding(.horizontal, 8)
             .background(
                 RoundedRectangle(cornerRadius: 12, style: .continuous)
@@ -569,6 +607,8 @@ struct IPadLibraryPaginationFooter: View {
                         Capsule(style: .continuous)
                             .strokeBorder(appearance.theme.hairline, lineWidth: 0.75)
                     )
+                    .frame(minHeight: LeafspanDesignMetrics.minimumInteractiveTarget)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
         }
@@ -588,22 +628,29 @@ struct IPadLibrarySelectModeButton: View {
 
     var body: some View {
         Button(action: onToggle) {
-            if isSelecting {
-                Text(String(localized: "Done"))
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(appearance.theme.accent)
-                    .padding(.horizontal, isCompact ? 10 : 14)
-                    .frame(height: size)
-                    .background(Capsule(style: .continuous).fill(appearance.theme.selectionFill))
-                    .overlay(Capsule(style: .continuous).strokeBorder(appearance.theme.accent.opacity(0.35), lineWidth: 0.75))
-            } else {
-                Image(systemName: "checkmark.circle")
-                    .font(.system(size: 14.5, weight: .medium))
-                    .foregroundStyle(appearance.theme.ink)
-                    .frame(width: size, height: size)
-                    .background(Circle().fill(appearance.theme.surface))
-                    .overlay(Circle().strokeBorder(appearance.theme.hairline, lineWidth: 0.75))
+            Group {
+                if isSelecting {
+                    Text(String(localized: "Done"))
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(appearance.theme.accent)
+                        .padding(.horizontal, isCompact ? 10 : 14)
+                        .frame(height: size)
+                        .background(Capsule(style: .continuous).fill(appearance.theme.selectionFill))
+                        .overlay(Capsule(style: .continuous).strokeBorder(appearance.theme.accent.opacity(0.35), lineWidth: 0.75))
+                } else {
+                    Image(systemName: "checkmark.circle")
+                        .font(.system(size: 14.5, weight: .medium))
+                        .foregroundStyle(appearance.theme.ink)
+                        .frame(width: size, height: size)
+                        .background(Circle().fill(appearance.theme.surface))
+                        .overlay(Circle().strokeBorder(appearance.theme.hairline, lineWidth: 0.75))
+                }
             }
+            .frame(
+                minWidth: LeafspanDesignMetrics.minimumInteractiveTarget,
+                minHeight: LeafspanDesignMetrics.minimumInteractiveTarget
+            )
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel(isSelecting ? String(localized: "Done") : String(localized: "Select"))
