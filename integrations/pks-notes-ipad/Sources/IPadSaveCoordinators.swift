@@ -2,6 +2,10 @@ import Foundation
 import LeafspanShared
 import UIKit
 
+extension Notification.Name {
+    static let leafspanMarkdownDidSave = Notification.Name("leafspan.ipad.markdownDidSave")
+}
+
 final class IPadMarkdownMemoryCache: @unchecked Sendable {
     static let shared = IPadMarkdownMemoryCache()
 
@@ -416,6 +420,10 @@ final class IPadMarkdownSaveCoordinator {
             IPadShelfThumbnailCache.shared.invalidate(url: targetURL)
             IPadMarkdownMemoryCache.shared.invalidate(url: targetURL)
             IPadMarkdownMemoryCache.shared.store(saved, for: targetURL)
+            NotificationCenter.default.post(name: .leafspanMarkdownDidSave, object: targetURL)
+            if let conflictURL = saved.lastConflictCopyURL {
+                NotificationCenter.default.post(name: .leafspanMarkdownDidSave, object: conflictURL.standardizedFileURL)
+            }
             onComplete?(.success(saved))
         } catch is CancellationError {
             return
@@ -456,6 +464,7 @@ final class IPadMarkdownSaveCoordinator {
                 }
                 IPadShelfThumbnailCache.shared.invalidate(url: targetURL)
                 IPadMarkdownMemoryCache.shared.invalidate(url: targetURL)
+                NotificationCenter.default.post(name: .leafspanMarkdownDidSave, object: targetURL)
                 outcome = .success(value)
             } catch {
                 outcome = .failure(error)

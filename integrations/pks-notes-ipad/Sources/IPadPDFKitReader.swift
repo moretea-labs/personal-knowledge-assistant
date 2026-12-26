@@ -16,6 +16,7 @@ struct PDFKitReader: UIViewRepresentable {
     var inkLineWidth: CGFloat = 2.5
     var pencilOnly: Bool = false
     var isRegionExcerptMode: Bool = false
+    var citedRegionsRevision: UInt64 = 0
     var onSelectAnnotation: ((IPadSelectedPDFAnnotation?) -> Void)? = nil
     var onTapCitedRegion: ((String) -> Void)? = nil
     var onDidAnnotate: ((IPadPDFAnnotationUndoEntry?, String?) -> Void)? = nil
@@ -62,6 +63,11 @@ struct PDFKitReader: UIViewRepresentable {
             view.autoScales = true
             context.coordinator.lastPublishedPage = nil
             context.coordinator.pendingTargetPage = currentPage
+            context.coordinator.lastCitedRegionsRevision = citedRegionsRevision
+        } else if context.coordinator.lastCitedRegionsRevision != citedRegionsRevision {
+            context.coordinator.lastCitedRegionsRevision = citedRegionsRevision
+            view.setNeedsDisplay()
+            view.documentView?.setNeedsDisplay()
         }
 
         let targetIndex = min(
@@ -213,6 +219,7 @@ struct PDFKitReader: UIViewRepresentable {
         private var isCommittingInk = false
         var lastPublishedPage: Int?
         var pendingTargetPage: Int?
+        var lastCitedRegionsRevision: UInt64 = 0
         private var isSuppressingPagePublish = false
         private var deferredNavGeneration: UInt64 = 0
 

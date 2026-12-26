@@ -334,6 +334,7 @@ struct PDFFilePreview: View {
                     inkLineWidth: activePDFInkWidth,
                     pencilOnly: effectivePDFInkPencilOnly,
                     isRegionExcerptMode: isRegionExcerptMode,
+                    citedRegionsRevision: annotations.citedRegionsRevision,
                     onSelectAnnotation: { tapped in
                         activatePDFPane()
                         withAnimation(.easeInOut(duration: 0.16)) {

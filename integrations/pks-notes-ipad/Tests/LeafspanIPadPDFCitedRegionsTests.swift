@@ -188,4 +188,100 @@ final class LeafspanIPadPDFCitedRegionsTests: XCTestCase {
         XCTAssertFalse(page1.annotations.contains { $0 === userInk })
         XCTAssertTrue(page1.annotations.contains { $0 === transientInk })
     }
+
+    func testMarkdownSaveNotifiesAndSyncsCitedRegionsWithWorkspaceContainment() async throws {
+        IPadMarkdownMemoryCache.shared.evictAll()
+        let base = FileManager.default.temporaryDirectory
+            .appendingPathComponent("leafspan-cited-save-sync-\(UUID().uuidString)", isDirectory: true)
+        let root = base.appendingPathComponent("Workspace", isDirectory: true)
+        let sub = root.appendingPathComponent("Notes", isDirectory: true)
+        let outside = base.appendingPathComponent("Outside", isDirectory: true)
+        try FileManager.default.createDirectory(at: sub, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: outside, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: base) }
+
+        let pdfURL = root.appendingPathComponent("Paper.pdf")
+        let doc = try makePDF(at: pdfURL, pages: ["Quantum tunneling across barrier."])
+        guard let page1 = doc.page(at: 0),
+              let sel = doc.findString("Quantum tunneling", withOptions: .caseInsensitive).first,
+              let anchor = IPadPDFAnchorHelper.sourceAnchor(for: page1, bounds: sel.bounds(for: page1), pageNumber: 1) else {
+            return XCTFail("Expected selection anchor")
+        }
+
+        let noteURL = sub.appendingPathComponent("Study Notes.md")
+        try "# Study Notes\n\nInitial text.\n".write(to: noteURL, atomically: true, encoding: .utf8)
+
+        let outsideNote = outside.appendingPathComponent("External.md")
+        try "# External\n".write(to: outsideNote, atomically: true, encoding: .utf8)
+        let symlinkEscape = root.appendingPathComponent("Escape.md")
+        try FileManager.default.createSymbolicLink(at: symlinkEscape, withDestinationURL: outsideNote)
+
+        XCTAssertTrue(IPadPDFCitedRegionsSyncPolicy.shouldRescan(savedURL: noteURL, workspaceRoot: root))
+        XCTAssertFalse(IPadPDFCitedRegionsSyncPolicy.shouldRescan(savedURL: nil, workspaceRoot: root))
+        XCTAssertFalse(IPadPDFCitedRegionsSyncPolicy.shouldRescan(savedURL: outsideNote, workspaceRoot: root))
+        XCTAssertFalse(IPadPDFCitedRegionsSyncPolicy.shouldRescan(savedURL: symlinkEscape, workspaceRoot: root))
+
+        var savedNotifications: [URL] = []
+        let token = NotificationCenter.default.addObserver(
+            forName: .leafspanMarkdownDidSave,
+            object: nil,
+            queue: .main
+        ) { notification in
+            if let url = notification.object as? URL {
+                savedNotifications.append(url.standardizedFileURL)
+            }
+        }
+        defer { NotificationCenter.default.removeObserver(token) }
+
+        let citation = IPadPDFDocumentHelpers.formattedCitation(
+            url: pdfURL,
+            workspaceRoot: root,
+            excerpt: "Quantum tunneling",
+            pageNumber: 1,
+            anchor: anchor
+        )
+        var state = try IPadCoordinatedFileReader.loadMarkdown(from: noteURL)
+        state.updateDraft("# Study Notes\n\n\(citation)\n")
+        IPadMarkdownSaveCoordinator.shared.enqueueSave(state, for: noteURL)
+        await IPadMarkdownSaveCoordinator.shared.waitForPendingSaves(at: noteURL)
+
+        XCTAssertTrue(savedNotifications.contains(noteURL.standardizedFileURL))
+
+        var appliedRegions: [LeafspanPDFCitedRegion] = []
+        var appliedPageCounts: [Int: Int] = [:]
+        await IPadPDFCitedOverlayRenderer.scanAndApplyCitedRegions(
+            pdfURL: pdfURL,
+            workspaceRoot: root,
+            noteSources: [(noteURL, "Study Notes")],
+            document: doc,
+            isCurrentDocument: { true }
+        ) { regions, pageCounts in
+            appliedRegions = regions
+            appliedPageCounts = pageCounts
+        }
+        XCTAssertEqual(appliedRegions.count, 1)
+        XCTAssertEqual(appliedPageCounts, [1: 1])
+        XCTAssertTrue(page1.annotations.contains { ($0.userName ?? "").hasPrefix(LeafspanPDFAnnotationInterop.citedRegionPrefix) })
+
+        let countBeforeMutation = savedNotifications.count
+        _ = try await IPadMarkdownSaveCoordinator.shared.performSerializedMutation(at: noteURL) { target in
+            try "# Study Notes\n\nCitation removed.\n".write(to: target, atomically: true, encoding: .utf8)
+            return true
+        }
+        XCTAssertGreaterThan(savedNotifications.count, countBeforeMutation)
+
+        await IPadPDFCitedOverlayRenderer.scanAndApplyCitedRegions(
+            pdfURL: pdfURL,
+            workspaceRoot: root,
+            noteSources: [(noteURL, "Study Notes")],
+            document: doc,
+            isCurrentDocument: { true }
+        ) { regions, pageCounts in
+            appliedRegions = regions
+            appliedPageCounts = pageCounts
+        }
+        XCTAssertTrue(appliedRegions.isEmpty)
+        XCTAssertTrue(appliedPageCounts.isEmpty)
+        XCTAssertFalse(page1.annotations.contains { ($0.userName ?? "").hasPrefix(LeafspanPDFAnnotationInterop.citedRegionPrefix) })
+    }
 }

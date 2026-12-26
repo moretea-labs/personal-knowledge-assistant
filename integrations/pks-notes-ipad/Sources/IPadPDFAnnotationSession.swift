@@ -8,6 +8,7 @@ final class IPadPDFAnnotationSession: ObservableObject {
     @Published var highlights: [IPadPDFHighlightItem] = []
     @Published var citedRegions: [LeafspanPDFCitedRegion] = []
     @Published var citedPageCounts: [Int: Int] = [:]
+    @Published var citedRegionsRevision: UInt64 = 0
     @Published var selectedAnnotation: IPadSelectedPDFAnnotation?
     @Published var undoStack: [IPadPDFAnnotationUndoEntry] = []
     @Published var redoStack: [IPadPDFAnnotationUndoEntry] = []
@@ -32,6 +33,7 @@ final class IPadPDFAnnotationSession: ObservableObject {
         self.highlights = highlights
         self.citedRegions = []
         self.citedPageCounts = [:]
+        self.citedRegionsRevision &+= 1
         self.selectedAnnotation = nil
         self.undoStack = []
         self.redoStack = []

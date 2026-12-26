@@ -384,6 +384,20 @@ struct IPadPDFJumpFeedbackModifier: ViewModifier {
     }
 }
 
+enum IPadPDFCitedRegionsSyncPolicy {
+    static func shouldRescan(savedURL: URL?, workspaceRoot: URL?) -> Bool {
+        guard let savedURL, let workspaceRoot else { return false }
+        guard case .success = LeafspanPathSecurity.validateContainedURL(
+            savedURL,
+            in: workspaceRoot,
+            allowSymlinks: false
+        ) else {
+            return false
+        }
+        return true
+    }
+}
+
 struct IPadPDFCitedRegionsSyncModifier: ViewModifier {
     let url: URL
     let loadedDocumentURL: URL?
@@ -393,33 +407,47 @@ struct IPadPDFCitedRegionsSyncModifier: ViewModifier {
     let libraryRevision: Int
     let markdownDocuments: [LeafspanDocument]
     @ObservedObject var annotations: IPadPDFAnnotationSession
+    @State private var markdownSaveToken: UInt64 = 0
 
     private var taskID: String {
         let loadedPath = loadedDocumentURL?.standardizedFileURL.path ?? ""
-        return "\(loadedPath)#\(pdfReloadToken)#\(libraryRevision)#\(markdownDocuments.count)"
+        return "\(loadedPath)#\(pdfReloadToken)#\(libraryRevision)#\(markdownDocuments.count)#\(markdownSaveToken)"
     }
 
     func body(content: Content) -> some View {
-        content.task(id: taskID) {
-            guard let doc = document,
-                  loadedDocumentURL?.standardizedFileURL.path == url.standardizedFileURL.path,
-                  let root = workspaceRoot else {
-                annotations.citedRegions = []
-                annotations.citedPageCounts = [:]
-                return
+        content
+            .onReceive(NotificationCenter.default.publisher(for: .leafspanMarkdownDidSave)) { notification in
+                if IPadPDFCitedRegionsSyncPolicy.shouldRescan(
+                    savedURL: notification.object as? URL,
+                    workspaceRoot: workspaceRoot
+                ) {
+                    markdownSaveToken &+= 1
+                }
             }
-            let targetURL = url.standardizedFileURL
-            await IPadPDFCitedOverlayRenderer.scanAndApplyCitedRegions(
-                pdfURL: targetURL,
-                workspaceRoot: root,
-                noteSources: markdownDocuments.map { ($0.url, $0.url.deletingPathExtension().lastPathComponent) },
-                document: doc,
-                isCurrentDocument: { document === doc }
-            ) { regions, pageCounts in
-                annotations.citedRegions = regions
-                annotations.citedPageCounts = pageCounts
+            .task(id: taskID) {
+                guard let doc = document,
+                      loadedDocumentURL?.standardizedFileURL.path == url.standardizedFileURL.path,
+                      let root = workspaceRoot else {
+                    if !annotations.citedRegions.isEmpty || !annotations.citedPageCounts.isEmpty {
+                        annotations.citedRegions = []
+                        annotations.citedPageCounts = [:]
+                        annotations.citedRegionsRevision &+= 1
+                    }
+                    return
+                }
+                let targetURL = url.standardizedFileURL
+                await IPadPDFCitedOverlayRenderer.scanAndApplyCitedRegions(
+                    pdfURL: targetURL,
+                    workspaceRoot: root,
+                    noteSources: markdownDocuments.map { ($0.url, $0.url.deletingPathExtension().lastPathComponent) },
+                    document: doc,
+                    isCurrentDocument: { document === doc }
+                ) { regions, pageCounts in
+                    annotations.citedRegions = regions
+                    annotations.citedPageCounts = pageCounts
+                    annotations.citedRegionsRevision &+= 1
+                }
             }
-        }
     }
 }
 
