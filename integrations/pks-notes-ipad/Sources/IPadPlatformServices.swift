@@ -507,6 +507,11 @@ struct IPadDeepLinkBridgeModifier: ViewModifier {
             .onChange(of: workspace.hasCompletedFullScan) { _, _ in
                 consumePendingDeepLinkIfReady()
             }
+            .onReceive(NotificationCenter.default.publisher(for: .leafspanMarkdownDidSave)) { notification in
+                if let url = notification.object as? URL {
+                    IPadShortNoteService.refreshShortNotesIfNeeded(forSavedMarkdownAt: url, in: workspace)
+                }
+            }
     }
 }
 

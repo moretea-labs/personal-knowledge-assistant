@@ -1119,4 +1119,105 @@ final class LeafspanIPadShortNotesTests: XCTestCase {
             .tag("WORK")
         )
     }
+
+    func testFolderShortNoteWithoutExplicitTypeUnpinsPromotesWithBodyTitleAndSyncsEdits() async throws {
+        let shortFolder = tempWorkspace.appendingPathComponent("Short Notes", isDirectory: true)
+        try FileManager.default.createDirectory(at: shortFolder, withIntermediateDirectories: true)
+
+        let noteURL = shortFolder.appendingPathComponent("2026-12-26-130000.md")
+        try """
+        ---
+        pinned: true
+        ---
+
+        # Reading Summary
+
+        Initial takeaway #reading
+        """.write(to: noteURL, atomically: true, encoding: .utf8)
+
+        let regularURL = tempWorkspace.appendingPathComponent("Long Guide.md")
+        try "# Long Guide\n\nNormal note.\n".write(to: regularURL, atomically: true, encoding: .utf8)
+
+        // 1. Folder-only short note must toggle off pin cleanly and re-pin cleanly.
+        let unpinned = try IPadShortNoteService.togglePin(at: noteURL)
+        XCTAssertFalse(unpinned)
+        let repinned = try IPadShortNoteService.togglePin(at: noteURL)
+        XCTAssertTrue(repinned)
+
+        // 2. Editing a short note's text or tags changes widget snapshot signature even with identical mtime.
+        let fixedDate = Date(timeIntervalSince1970: 1_766_700_000)
+        let beforeItem = LeafspanWidgetShortNoteItem(
+            id: "Short Notes/2026-12-26-130000.md",
+            relativePath: "Short Notes/2026-12-26-130000.md",
+            title: "Reading Summary",
+            preview: "Initial takeaway #reading",
+            tags: ["reading"],
+            isPinned: true,
+            createdAt: fixedDate,
+            modifiedAt: fixedDate
+        )
+        let editedBodyItem = LeafspanWidgetShortNoteItem(
+            id: "Short Notes/2026-12-26-130000.md",
+            relativePath: "Short Notes/2026-12-26-130000.md",
+            title: "Reading Summary",
+            preview: "Updated takeaway #reading #insight",
+            tags: ["reading", "insight"],
+            isPinned: true,
+            createdAt: fixedDate,
+            modifiedAt: fixedDate
+        )
+        XCTAssertNotEqual(
+            IPadShortNoteService.widgetSnapshotSignature(for: [beforeItem], workspaceName: "Vault"),
+            IPadShortNoteService.widgetSnapshotSignature(for: [editedBodyItem], workspaceName: "Vault")
+        )
+        XCTAssertEqual(
+            IPadShortNoteService.widgetSnapshotSignature(for: [beforeItem], workspaceName: "Vault"),
+            IPadShortNoteService.widgetSnapshotSignature(for: [beforeItem], workspaceName: "Vault")
+        )
+
+        // 3. Coordinator refreshes short notes when a short note is saved on disk, without scanning regular notes synchronously.
+        let coordinator = IPadWorkspaceCoordinator()
+        coordinator.openWorkspaceForUITest(tempWorkspace)
+        await waitUntilScanned(coordinator, expectedShortNotes: 1)
+        XCTAssertEqual(coordinator.shortNotes.first?.previewText, "# Reading Summary\nInitial takeaway #reading")
+
+        try """
+        ---
+        pinned: true
+        ---
+
+        # Reading Summary
+
+        Updated takeaway #reading #insight
+        """.write(to: noteURL, atomically: true, encoding: .utf8)
+
+        XCTAssertTrue(
+            IPadShortNoteService.shouldImmediatelyRefreshShortNotesOnSave(
+                url: noteURL,
+                knownShortNoteDocs: coordinator.shortNoteDocuments,
+                workspaceRoot: tempWorkspace
+            )
+        )
+        XCTAssertFalse(
+            IPadShortNoteService.shouldImmediatelyRefreshShortNotesOnSave(
+                url: regularURL,
+                knownShortNoteDocs: coordinator.shortNoteDocuments,
+                workspaceRoot: tempWorkspace
+            )
+        )
+
+        IPadShortNoteService.refreshShortNotesIfNeeded(forSavedMarkdownAt: noteURL, in: coordinator)
+        for _ in 0..<40 {
+            if coordinator.shortNotes.first?.tags.contains("insight") == true { break }
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        XCTAssertEqual(coordinator.shortNotes.first?.previewText, "# Reading Summary\nUpdated takeaway #reading #insight")
+        XCTAssertEqual(Set(coordinator.shortNotes.first?.tags ?? []), Set(["reading", "insight"]))
+
+        // 4. Promoting folder-only short note uses its heading/body title ("Reading Summary.md"), not raw timestamp filename.
+        let promotedURL = try IPadShortNoteService.promoteToLongNote(at: noteURL, workspaceRoot: tempWorkspace)
+        XCTAssertEqual(promotedURL.lastPathComponent, "Reading Summary.md")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: noteURL.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: promotedURL.path))
+    }
 }
