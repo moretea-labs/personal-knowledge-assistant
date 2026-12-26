@@ -101,7 +101,7 @@ struct SemanticCache {
 // server process). Same revision-invalidation discipline as SemanticCache:
 // SQLite remains canonical, this is purely a derived, rebuildable view.
 mod literal_cache;
-use literal_cache::{LiteralCache, LiteralCandidate};
+use literal_cache::{LiteralCache, LiteralCandidate, LITERAL_EXTERNAL_REVISION_TTL};
 
 // Bounded single-view cache for the metadata() catalog scan used by every
 // auto-mode search. At real corpus scale (7,500+ documents) this is a full
@@ -131,7 +131,16 @@ struct CatalogRow {
 #[derive(Debug)]
 struct CatalogCache {
     revision: (i64, i64),
+    cached_at: std::time::Instant,
     rows: Vec<CatalogRow>,
+}
+
+impl CatalogCache {
+    fn is_fresh(&self, revision: (i64, i64)) -> bool {
+        self.revision == revision
+            || (self.revision.0 == revision.0
+                && self.cached_at.elapsed() < LITERAL_EXTERNAL_REVISION_TTL)
+    }
 }
 
 pub struct PksHandle {
@@ -217,11 +226,12 @@ impl PksHandle {
             .catalog_cache
             .borrow()
             .as_ref()
-            .is_some_and(|cache| cache.revision == catalog_revision);
+            .is_some_and(|cache| cache.is_fresh(catalog_revision));
         if !cache_hit {
             let catalog_rows = search_helpers::load_catalog_rows(&self.db)?;
             *self.catalog_cache.borrow_mut() = Some(CatalogCache {
                 revision: catalog_revision,
+                cached_at: std::time::Instant::now(),
                 rows: catalog_rows,
             });
         }
