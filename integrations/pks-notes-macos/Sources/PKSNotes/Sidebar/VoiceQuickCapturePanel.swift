@@ -582,6 +582,7 @@ struct VoiceQuickCaptureHUDView: View {
                             }
                             .buttonStyle(.plain)
                             .accessibilityAddTraits(active ? .isSelected : [])
+                            .accessibilityRemoveTraits(active ? [] : .isSelected)
                         }
                     }
                 }

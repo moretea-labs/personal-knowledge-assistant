@@ -1346,6 +1346,7 @@ struct LeafnoteCanvasView: View {
         .help(label)
         .accessibilityLabel(label)
         .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityRemoveTraits(selected ? [] : .isSelected)
         .accessibilityIdentifier("leafspan.canvas.dock.tool.\(icon)")
     }
 

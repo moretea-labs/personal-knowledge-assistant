@@ -493,6 +493,10 @@ enum MindMapSelectionAccessibility {
     static func selectionTraits(isSelected: Bool) -> AccessibilityTraits {
         isSelected ? .isSelected : []
     }
+
+    static func removedSelectionTraits(isSelected: Bool) -> AccessibilityTraits {
+        isSelected ? [] : .isSelected
+    }
 }
 
 enum MindMapDisclosureAccessibility {

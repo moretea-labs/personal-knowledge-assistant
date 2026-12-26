@@ -187,6 +187,7 @@ struct SidebarShortNotesView: View {
                 .help(isChinese ? "多选短笔记合并为长文档" : "Select multiple short notes to merge into a long note")
                 .accessibilityLabel(isChinese ? "多选短笔记合并为长文档" : "Select multiple short notes to merge")
                 .accessibilityAddTraits(isSelectingForMerge ? .isSelected : [])
+                .accessibilityRemoveTraits(isSelectingForMerge ? [] : .isSelected)
                 .accessibilityIdentifier("leafspan.shortNotes.mergeMode")
 
                 Button {
@@ -356,6 +357,7 @@ struct SidebarShortNotesView: View {
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .accessibilityRemoveTraits(isSelected ? [] : .isSelected)
         .accessibilityIdentifier(accessibilityID)
     }
 

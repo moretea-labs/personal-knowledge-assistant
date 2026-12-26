@@ -526,6 +526,7 @@ struct GlobalSearchSettingsView: View {
         .tint(selected ? .accentColor : nil)
         .disabled(!enabled)
         .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityRemoveTraits(selected ? [] : .isSelected)
         .accessibilityIdentifier("leafspan-global-search-preset-\(preset.rawValue)")
     }
 

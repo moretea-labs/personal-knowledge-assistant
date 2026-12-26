@@ -668,6 +668,7 @@ struct InspectorPanelView: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityAddTraits(selectedAnnotationColorFilter == nil ? .isSelected : [])
+                .accessibilityRemoveTraits(selectedAnnotationColorFilter == nil ? [] : .isSelected)
                 .accessibilityIdentifier("pks-pdf-color-filter-all")
 
                 ForEach(PDFHighlightColor.allCases) { color in
@@ -691,6 +692,7 @@ struct InspectorPanelView: View {
                     .help(color.label(chinese: isChinese))
                     .accessibilityLabel(isChinese ? "按\(color.label(chinese: true))批注筛选" : "Filter by \(color.label(chinese: false)) highlights")
                     .accessibilityAddTraits(selectedAnnotationColorFilter == color ? .isSelected : [])
+                    .accessibilityRemoveTraits(selectedAnnotationColorFilter == color ? [] : .isSelected)
                     .accessibilityIdentifier("pks-pdf-color-filter-\(color.rawValue)")
                 }
 

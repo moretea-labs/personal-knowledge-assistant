@@ -66,6 +66,7 @@ struct ReadingModePickerView: View {
                          : language.text(choice.rawValue)))
                 .accessibilityLabel(language.text(choice.rawValue))
                 .accessibilityAddTraits(selected ? .isSelected : [])
+                .accessibilityRemoveTraits(selected ? [] : .isSelected)
                 .accessibilityIdentifier("pks-mode-\(choice.rawValue.lowercased())")
             }
         }

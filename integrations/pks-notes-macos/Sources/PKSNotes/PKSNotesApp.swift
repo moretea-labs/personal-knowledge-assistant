@@ -4360,6 +4360,7 @@ struct NotesWindow: View {
         }
         .draggable(row.item.url)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .accessibilityRemoveTraits(isSelected ? [] : .isSelected)
         .accessibilityIdentifier("pks-note-row-\(row.item.name)")
     }
 
@@ -4431,6 +4432,9 @@ struct NotesWindow: View {
                                     .buttonStyle(.plain)
                                     .accessibilityAddTraits(
                                         isSelected || isKeyboardSelected ? .isSelected : []
+                                    )
+                                    .accessibilityRemoveTraits(
+                                        isSelected || isKeyboardSelected ? [] : .isSelected
                                     )
                                     .accessibilityIdentifier("pks-result-\(hit.documentId)")
 
@@ -5038,6 +5042,7 @@ struct NotesWindow: View {
                     .accessibilityLabel(language.text(showingMindMap ? "Node Details" : "Document Outline"))
                     .accessibilityValue(language.text(showingOutline ? "On" : "Off"))
                     .accessibilityAddTraits(showingOutline ? .isSelected : [])
+                    .accessibilityRemoveTraits(showingOutline ? [] : .isSelected)
                     .accessibilityIdentifier("pks-outline-menu")
                 }
             }
@@ -5059,6 +5064,7 @@ struct NotesWindow: View {
                     .accessibilityLabel(language.text("Links and related notes"))
                     .accessibilityValue(language.text(showingBacklinks ? "On" : "Off"))
                     .accessibilityAddTraits(showingBacklinks ? .isSelected : [])
+                    .accessibilityRemoveTraits(showingBacklinks ? [] : .isSelected)
                     .accessibilityIdentifier("pks-relationships-menu")
                 }
 
@@ -6546,6 +6552,7 @@ struct NotesWindow: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityAddTraits(model.selected == note ? .isSelected : [])
+                    .accessibilityRemoveTraits(model.selected == note ? [] : .isSelected)
                 }
                 .pointingHandCursor()
                 .contextMenu {

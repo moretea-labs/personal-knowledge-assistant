@@ -1622,6 +1622,7 @@ private struct GlobalSearchPalette: View {
         .buttonStyle(.plain)
         .disabled(disabled)
         .accessibilityAddTraits(isActive ? .isSelected : [])
+        .accessibilityRemoveTraits(isActive ? [] : .isSelected)
     }
 
     private var filterBar: some View {
@@ -1646,6 +1647,7 @@ private struct GlobalSearchPalette: View {
                         }
                         .buttonStyle(.plain)
                         .accessibilityAddTraits(selected ? .isSelected : [])
+                        .accessibilityRemoveTraits(selected ? [] : .isSelected)
                     }
                 }
             }
@@ -2196,6 +2198,7 @@ private struct GlobalSearchPalette: View {
         .accessibilityValue(item.accessibilityDetails(chinese: chinese))
         .accessibilityHint(chinese ? "选择此结果；使用「打开」操作或双击打开" : "Selects this result; use the Open action or double-click to open")
         .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityRemoveTraits(selected ? [] : .isSelected)
         .accessibilityAction(named: Text(chinese ? "打开" : "Open")) {
             GlobalSearchController.shared.open(item)
         }

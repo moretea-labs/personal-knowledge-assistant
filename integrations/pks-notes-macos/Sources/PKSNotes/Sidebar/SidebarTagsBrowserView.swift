@@ -289,6 +289,7 @@ struct SidebarTagsBrowserView: View {
             }
             .buttonStyle(.plain)
             .accessibilityAddTraits(isSelected ? .isSelected : [])
+            .accessibilityRemoveTraits(isSelected ? [] : .isSelected)
         }
         .pointingHandCursor()
         .accessibilityIdentifier("pks-tag-note-\(note.lastPathComponent)")

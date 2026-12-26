@@ -1517,6 +1517,7 @@ struct MindMapCanvas: View {
                     }
                     .accessibilityIdentifier("pks-mind-map-style-\(style.rawValue)")
                     .accessibilityAddTraits(MindMapSelectionAccessibility.selectionTraits(isSelected: mapStyle == style))
+                    .accessibilityRemoveTraits(MindMapSelectionAccessibility.removedSelectionTraits(isSelected: mapStyle == style))
                 }
                 Divider()
                 Text(language.text("Layout Density"))
@@ -1532,6 +1533,7 @@ struct MindMapCanvas: View {
                     }
                     .accessibilityIdentifier("pks-mind-map-density-\(density.rawValue)")
                     .accessibilityAddTraits(MindMapSelectionAccessibility.selectionTraits(isSelected: layoutDensity == density))
+                    .accessibilityRemoveTraits(MindMapSelectionAccessibility.removedSelectionTraits(isSelected: layoutDensity == density))
                 }
                 Divider()
                 Text(language.text("Appearance applies to all mind maps."))
@@ -2578,6 +2580,7 @@ struct MindMapCanvas: View {
                     )
                     .accessibilityAddTraits(.isButton)
                     .accessibilityAddTraits(MindMapSelectionAccessibility.selectionTraits(isSelected: highlighted))
+                    .accessibilityRemoveTraits(MindMapSelectionAccessibility.removedSelectionTraits(isSelected: highlighted))
                     .accessibilityAction {
                         selectNode(node.id)
                     }

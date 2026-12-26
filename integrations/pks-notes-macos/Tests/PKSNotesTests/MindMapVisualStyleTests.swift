@@ -85,6 +85,12 @@ extension MindMapVisualStyleTests {
 
         XCTAssertTrue(selected.contains(.isSelected))
         XCTAssertFalse(unselected.contains(.isSelected))
+
+        let removedWhenSelected = MindMapSelectionAccessibility.removedSelectionTraits(isSelected: true)
+        let removedWhenUnselected = MindMapSelectionAccessibility.removedSelectionTraits(isSelected: false)
+
+        XCTAssertFalse(removedWhenSelected.contains(.isSelected))
+        XCTAssertTrue(removedWhenUnselected.contains(.isSelected))
     }
 
     func testExpandedDisclosureAnnouncesLocalizedState() {

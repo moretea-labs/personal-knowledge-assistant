@@ -56,6 +56,7 @@ struct MarkdownScrollOutline: View {
                                         .buttonStyle(.plain)
                                         .focused($focusedID, equals: heading.id)
                                         .accessibilityAddTraits(heading.id == activeID ? .isSelected : [])
+                                        .accessibilityRemoveTraits(heading.id == activeID ? [] : .isSelected)
                                         .accessibilityIdentifier("pks-scroll-outline-heading-\(heading.id)")
                                     }
                                     .id(heading.id)
