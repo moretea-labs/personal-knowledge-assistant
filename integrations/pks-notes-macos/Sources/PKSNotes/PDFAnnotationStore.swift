@@ -95,6 +95,23 @@ struct PDFCitedRegion: Identifiable, Equatable, Sendable {
     let sourceTitle: String
     let lineIndex: Int
     let anchor: PDFSourceAnchor
+    let excerpt: String
+
+    init(
+        id: String,
+        sourceNote: URL,
+        sourceTitle: String,
+        lineIndex: Int,
+        anchor: PDFSourceAnchor,
+        excerpt: String = ""
+    ) {
+        self.id = id
+        self.sourceNote = sourceNote
+        self.sourceTitle = sourceTitle
+        self.lineIndex = lineIndex
+        self.anchor = anchor
+        self.excerpt = excerpt
+    }
 }
 
 /// Sidecar annotation store per workspace (`<root>/.leafspan/pdf-annotations.json`).
@@ -898,12 +915,48 @@ enum PDFCitationReferenceComposer {
                         sourceNote: backlink.source.standardizedFileURL,
                         sourceTitle: backlink.title,
                         lineIndex: lineIndex,
-                        anchor: anchor
+                        anchor: anchor,
+                        excerpt: citedRegionExcerpt(fromLine: line)
                     ))
                 }
             }
         }
         return regions
+    }
+
+    static func citedRegionExcerpt(fromLine line: String) -> String {
+        var text = line.trimmingCharacters(in: .whitespacesAndNewlines)
+        // Strip leading blockquote / bullet / task / heading markers.
+        text = text.replacingOccurrences(
+            of: #"^(?:>\s*)+|^(?:[-*+]\s+(?:\[[ xX]\]\s+)?|\d+[.)]\s+|#{1,6}\s+)"#,
+            with: "",
+            options: .regularExpression
+        )
+        // Remove trailing reference-style PDF badge `[p.1][pdf-1]` when body prose precedes it,
+        // otherwise keep the inner label text for link-only lines like `- [第1页](file.pdf#...)`.
+        let strippedRef = text.replacingOccurrences(
+            of: #"\s*\[[^\]]+\]\[[^\]]+\]"#,
+            with: "",
+            options: .regularExpression
+        ).trimmingCharacters(in: .whitespacesAndNewlines)
+        if !strippedRef.isEmpty {
+            text = strippedRef
+        }
+        // Replace inline links `[label](target)` with `label` so snippets stay human-readable.
+        text = text.replacingOccurrences(
+            of: #"\[([^\]]+)\]\([^)\n]+\)"#,
+            with: "$1",
+            options: .regularExpression
+        )
+        text = text.replacingOccurrences(
+            of: #"\[([^\]]+)\]\[[^\]]+\]"#,
+            with: "$1",
+            options: .regularExpression
+        )
+        text = text.replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard text.count > 120 else { return text }
+        return String(text.prefix(119)) + "…"
     }
 
     static func parsePDFDestinationURL(_ rawDestination: String) -> URL? {

@@ -347,45 +347,71 @@ struct MacPDFCitedRegionsListView: View {
 
             ForEach(citedRegions) { region in
                 LeafspanHoverContainer { isHovered in
-                    HStack(alignment: .top, spacing: 8) {
-                        RoundedRectangle(cornerRadius: 1.5)
-                            .fill(Color.accentColor.opacity(0.85))
-                            .frame(width: 3)
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(region.sourceTitle)
-                                .font(.system(size: 12, weight: .medium))
-                                .foregroundStyle(.primary)
-                                .lineLimit(2)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                            HStack(spacing: 6) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Button {
+                            onJumpToCitedRegion(region)
+                        } label: {
+                            HStack(alignment: .top, spacing: 8) {
+                                RoundedRectangle(cornerRadius: 1.5)
+                                    .fill(Color.accentColor.opacity(0.85))
+                                    .frame(width: 3)
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(region.sourceTitle)
+                                        .font(.system(size: 12, weight: .medium))
+                                        .foregroundStyle(.primary)
+                                        .lineLimit(1)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                    if !region.excerpt.isEmpty {
+                                        Text(region.excerpt)
+                                            .font(.system(size: 11.5))
+                                            .foregroundStyle(.secondary)
+                                            .lineLimit(2)
+                                            .frame(maxWidth: .infinity, alignment: .leading)
+                                    }
+                                }
+                            }
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(
+                            region.excerpt.isEmpty
+                                ? "\(region.sourceTitle), p.\(region.anchor.page)"
+                                : "\(region.sourceTitle), p.\(region.anchor.page), \(region.excerpt)"
+                        )
+                        .accessibilityIdentifier("pks-pdf-cited-region-\(region.anchor.page)")
+
+                        HStack(spacing: 6) {
+                            Button {
+                                onJumpToCitedRegion(region)
+                            } label: {
                                 Text("p.\(region.anchor.page)")
                                     .font(.system(size: 10.5, weight: .medium).monospacedDigit())
                                     .foregroundStyle(Color.accentColor)
-                                Spacer()
-                                Button {
-                                    onOpenCitedRegionSource(region)
-                                } label: {
-                                    HStack(spacing: 3) {
-                                        Image(systemName: "arrow.up.forward.square")
-                                            .font(.system(size: 10.5))
-                                        Text(isChinese ? "打开笔记" : "Open Note")
-                                            .font(.system(size: 10.5, weight: .medium))
-                                    }
-                                    .foregroundStyle(Color.accentColor)
-                                }
-                                .buttonStyle(.plain)
                             }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(isChinese ? "跳转到第 \(region.anchor.page) 页引用" : "Jump to citation on page \(region.anchor.page)")
+                            Spacer()
+                            Button {
+                                onOpenCitedRegionSource(region)
+                            } label: {
+                                HStack(spacing: 3) {
+                                    Image(systemName: "arrow.up.forward.square")
+                                        .font(.system(size: 10.5))
+                                    Text(isChinese ? "打开笔记" : "Open Note")
+                                        .font(.system(size: 10.5, weight: .medium))
+                                }
+                                .foregroundStyle(Color.accentColor)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityIdentifier("pks-pdf-cited-open-note-\(region.anchor.page)")
                         }
+                        .padding(.leading, 11)
                     }
                     .padding(10)
                     .background(
                         Color.accentColor.opacity(isHovered ? (colorScheme == .dark ? 0.14 : 0.09) : (colorScheme == .dark ? 0.08 : 0.045)),
                         in: RoundedRectangle(cornerRadius: 9, style: .continuous)
                     )
-                    .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
-                    .onTapGesture {
-                        onJumpToCitedRegion(region)
-                    }
                 }
             }
             .accessibilityIdentifier("pks-pdf-cited-regions-list")

@@ -895,4 +895,19 @@ final class PDFAnnotationAndCitationTests: XCTestCase {
         )
         XCTAssertEqual(PDFPageReference.anchor(from: mixedLinkURL)?.page, 2)
     }
+
+    func testCitedRegionExcerptExtractsHumanReadableQuoteAndLinkLabel() {
+        XCTAssertEqual(
+            PDFCitationReferenceComposer.citedRegionExcerpt(
+                fromLine: "> Leafspan 将标准 Markdown 与 PDF 统一在同一目录。[p.1][pdf-1]"
+            ),
+            "Leafspan 将标准 Markdown 与 PDF 统一在同一目录。"
+        )
+        XCTAssertEqual(
+            PDFCitationReferenceComposer.citedRegionExcerpt(
+                fromLine: "- [第1页摘录](<Leafspan 上手指南/02-PDF批注样本.pdf#page=1&rects=0.1,0.2,0.3,0.1>)"
+            ),
+            "第1页摘录"
+        )
+    }
 }
