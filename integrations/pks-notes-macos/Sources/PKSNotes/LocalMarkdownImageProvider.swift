@@ -200,6 +200,8 @@ struct LocalAttachmentImageMetadata: Equatable, Sendable {
         guard supportedExtensions.contains(file.pathExtension.lowercased()) else { return nil }
         var info = Darwin.stat()
         guard file.path.withCString({ Darwin.lstat($0, &info) }) == 0,
+              (info.st_flags & UInt32(SF_DATALESS)) == 0,
+              !LeafspanCloudFileInspector.hasEvictedPlaceholder(at: file),
               info.st_size >= 0,
               info.st_size <= off_t(maxByteCount) else { return nil }
 
@@ -223,6 +225,7 @@ enum LocalAttachmentImageDecoder {
 
     static func decodeStatic(_ file: URL) -> LocalAttachmentDecodedRaster? {
         guard file.pathExtension.lowercased() != "gif",
+              !LeafspanCloudFileInspector.isDataless(file),
               let source = CGImageSourceCreateWithURL(file as CFURL, nil) else { return nil }
 
         let options: [CFString: Any] = [

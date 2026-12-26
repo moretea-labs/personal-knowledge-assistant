@@ -2480,6 +2480,13 @@ final class PKSNotesTests: XCTestCase {
         let unsupported = folder.appendingPathComponent("diagram.txt")
         try Data("text".utf8).write(to: unsupported)
         XCTAssertNil(LocalAttachmentImageMetadata.inspect(unsupported))
+
+        // Evicted iCloud placeholder must be rejected without attempting decode.
+        let evicted = folder.appendingPathComponent("evicted.png")
+        let placeholder = folder.appendingPathComponent(".evicted.png.icloud")
+        try Data("placeholder".utf8).write(to: placeholder)
+        XCTAssertNil(LocalAttachmentImageMetadata.inspect(evicted))
+        XCTAssertNil(LocalAttachmentImageDecoder.decodeStatic(evicted))
     }
     func testLocalAttachmentStaticDecoderDownsamplesLargeImagesBeforeDisplay() throws {
         let fm = FileManager.default
