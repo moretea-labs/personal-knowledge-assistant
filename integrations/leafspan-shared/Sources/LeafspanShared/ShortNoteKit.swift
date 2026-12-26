@@ -362,11 +362,6 @@ public enum LeafspanShortNoteParser {
         return bomPrefix + converted
     }
 
-    private static func extractInlineTags(from text: String) -> [String] {
-        // Leading newline prevents text starting with `---` from being parsed as YAML frontmatter.
-        LeafspanTagAndFrontmatterParser.parse(markdown: "\n" + text).inlineTags
-    }
-
     private static func makePreviewText(from body: String, maxLines: Int, maxCharacters: Int) -> String {
         let lines = body
             .split(separator: "\n", omittingEmptySubsequences: false)
