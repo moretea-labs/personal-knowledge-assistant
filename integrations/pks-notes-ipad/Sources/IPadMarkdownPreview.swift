@@ -13,6 +13,7 @@ struct MarkdownFilePreview: View {
     var onConsumeMarkdownAnchor: ((UInt64) -> Void)? = nil
     var isActive: Bool = true
     var onActivate: (() -> Void)? = nil
+    var onCloseStudyNote: (() -> Void)? = nil
 
     @Environment(\.undoManager) private var undoManager
     @Environment(\.scenePhase) private var scenePhase
@@ -76,7 +77,8 @@ struct MarkdownFilePreview: View {
         pendingMarkdownAnchor: IPadPendingMarkdownAnchor? = nil,
         onConsumeMarkdownAnchor: ((UInt64) -> Void)? = nil,
         isActive: Bool = true,
-        onActivate: (() -> Void)? = nil
+        onActivate: (() -> Void)? = nil,
+        onCloseStudyNote: (() -> Void)? = nil
     ) {
         self.url = url
         self.presentation = presentation
@@ -88,6 +90,7 @@ struct MarkdownFilePreview: View {
         self.onConsumeMarkdownAnchor = onConsumeMarkdownAnchor
         self.isActive = isActive
         self.onActivate = onActivate
+        self.onCloseStudyNote = onCloseStudyNote
         if let cached = IPadMarkdownMemoryCache.shared.cachedFast(for: url) {
             _document = State(initialValue: cached)
             _loadedURL = State(initialValue: url)
@@ -123,7 +126,10 @@ struct MarkdownFilePreview: View {
                     activePane: $splitActivePane,
                     primaryTitle: String(localized: "Edit"),
                     companionTitle: String(localized: "Read"),
-                    splitThreshold: 760
+                    splitThreshold: 760,
+                    onCloseCompanion: {
+                        setMode(isLivePreviewEngine ? .edit : .read)
+                    }
                 ) {
                     editorSurface
                 } companion: {
@@ -229,7 +235,8 @@ struct MarkdownFilePreview: View {
                     voiceEngine: liveVoiceEngine,
                     onSelectMode: { setMode($0) },
                     onToggleVoice: toggleLiveVoiceRecording,
-                    onSave: save
+                    onSave: save,
+                    onClose: onCloseStudyNote
                 )
             } else if presentation == .document && horizontalSizeClass == .compact {
                 HStack(spacing: 8) {

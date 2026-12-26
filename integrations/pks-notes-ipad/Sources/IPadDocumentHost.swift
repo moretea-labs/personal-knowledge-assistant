@@ -72,7 +72,13 @@ struct IPadDocumentHost: View {
             IPadCompanionHost(
                 activePane: $activeCompanionPane,
                 primaryTitle: document.name,
-                companionTitle: companionDocument.name
+                companionTitle: companionDocument.name,
+                onSwapPanes: {
+                    swapPrimaryAndCompanion(current: document, companion: companionDocument)
+                },
+                onCloseCompanion: {
+                    foundation.activateCompanion(nil)
+                }
             ) {
                 LeafspanDocumentDetail(
                     document: document,
@@ -421,8 +427,9 @@ struct IPadDocumentHost: View {
                             foundation.activateCompanion(nil)
                         }
                     } label: {
-                        Label(String(localized: "Close Companion"), systemImage: "sidebar.left")
+                        Label(String(localized: "Close Companion"), systemImage: "xmark.rectangle")
                     }
+                    .accessibilityIdentifier("leafspan.host.closeCompanion")
                 }
             }
 
@@ -678,6 +685,11 @@ struct IPadDocumentHost: View {
             foundation.setInspector(.properties)
         case .setCompanion(let doc):
             performHostModalFollowUp(.openSplit(doc))
+        case .clearCompanion:
+            withAnimation(.spring(response: 0.26, dampingFraction: 0.85)) {
+                isPDFStudyNoteActive = false
+                foundation.activateCompanion(nil)
+            }
         }
     }
 

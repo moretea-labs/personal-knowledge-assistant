@@ -138,6 +138,7 @@ struct PDFFilePreview: View {
                     pendingPageReference: $pendingPageReference,
                     isActive: isActive,
                     onOpenStudyNoteLink: openStudyNoteLink,
+                    onCloseStudyNote: { setStudyNoteVisible(false) },
                     pdfSurface: { pdfSurface }
                 )
             } else {

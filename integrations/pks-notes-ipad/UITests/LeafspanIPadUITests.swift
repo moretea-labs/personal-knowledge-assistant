@@ -2720,4 +2720,64 @@ final class LeafspanIPadUITests: XCTestCase {
         resetButton.tap()
         XCTAssertTrue(graphCanvas.waitForExistence(timeout: 4))
     }
+
+    @MainActor
+    func testCompanionPaneHeaderCloseAndSwitcherToggle() throws {
+        let app = launchApp()
+
+        func saveShot(_ name: String) throws {
+            guard let shotDir = ProcessInfo.processInfo.environment["LEAFSPAN_UI_SHOT_DIR"], !shotDir.isEmpty else { return }
+            let dirURL = URL(fileURLWithPath: shotDir, isDirectory: true)
+            try FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
+            try XCUIScreen.main.screenshot().pngRepresentation
+                .write(to: dirURL.appendingPathComponent(name), options: .atomic)
+        }
+
+        let welcomeCard = libraryItem(app, filename: "Welcome Note.md")
+        XCTAssertTrue(welcomeCard.waitForExistence(timeout: 10))
+        welcomeCard.tap()
+
+        let docMenu = app.buttons["leafspan.host.documentMenu"]
+        XCTAssertTrue(docMenu.waitForExistence(timeout: 6))
+        docMenu.tap()
+
+        let chooseCompanion = app.buttons.matching(
+            NSPredicate(format: "label CONTAINS[cd] %@ OR label CONTAINS[cd] %@", "Choose Companion", "选择伴随文档")
+        ).firstMatch
+        XCTAssertTrue(chooseCompanion.waitForExistence(timeout: 4))
+        chooseCompanion.tap()
+
+        let companionItem = app.buttons["leafspan.companionPicker.item.Sample Paper.pdf"]
+        guard companionItem.waitForExistence(timeout: 6) else {
+            throw XCTSkip("Seeded Sample Paper.pdf not found in companion picker")
+        }
+        companionItem.tap()
+
+        let companionClose = app.buttons["leafspan.companion.close"]
+        XCTAssertTrue(companionClose.waitForExistence(timeout: 8), "Companion pane must expose a dedicated close button")
+        XCTAssertTrue(companionClose.isHittable)
+
+        try saveShot("ipad_companion_header_split.png")
+
+        // Verify Document Switcher companion toggle closes active companion
+        let switcher = app.buttons["leafspan.host.documentSwitcher"]
+        XCTAssertTrue(switcher.waitForExistence(timeout: 4))
+        switcher.tap()
+
+        let toggleCompanionBtn = app.buttons["leafspan.documentSwitcher.setCompanion.Sample Paper.pdf"]
+        if toggleCompanionBtn.waitForExistence(timeout: 4) {
+            toggleCompanionBtn.tap()
+            XCTAssertFalse(companionClose.waitForExistence(timeout: 2), "Tapping active companion toggle in Document Switcher must close companion")
+
+            // Re-open via Document Switcher and close directly via companion header X button
+            switcher.tap()
+            XCTAssertTrue(toggleCompanionBtn.waitForExistence(timeout: 4))
+            toggleCompanionBtn.tap()
+            XCTAssertTrue(companionClose.waitForExistence(timeout: 6))
+        }
+
+        companionClose.tap()
+        XCTAssertFalse(companionClose.waitForExistence(timeout: 2), "Tapping companion close button must exit split view")
+        try saveShot("ipad_companion_closed.png")
+    }
 }

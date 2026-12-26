@@ -650,6 +650,7 @@ enum IPadDocumentSwitcherFollowUp: Equatable {
     case quickOpen
     case documentInfo
     case setCompanion(LeafspanDocument)
+    case clearCompanion
 }
 
 enum IPadDocumentSwitcherFollowUpPolicy {
@@ -673,7 +674,7 @@ enum IPadDocumentSwitcherFollowUpPolicy {
             )
         }
         switch followUp {
-        case .setCompanion:
+        case .setCompanion, .clearCompanion:
             return RequestPlan(
                 shouldDismissSwitcher: true,
                 pendingFollowUp: nil,

@@ -41,12 +41,32 @@ enum IPadCompanionLayoutPolicy {
     }
 }
 
+enum IPadCompanionHeaderPolicy {
+    static func shouldShowSideBySideHeader(
+        useSideBySide: Bool,
+        showsSideBySideCompanionHeader: Bool,
+        hasCloseAction: Bool
+    ) -> Bool {
+        useSideBySide && showsSideBySideCompanionHeader && hasCloseAction
+    }
+
+    static func shouldShowCompactCloseButton(
+        useSideBySide: Bool,
+        hasCloseAction: Bool
+    ) -> Bool {
+        !useSideBySide && hasCloseAction
+    }
+}
+
 struct IPadCompanionHost<Primary: View, Companion: View>: View {
     @Binding var activePane: IPadCompanionPane
 
     let primaryTitle: String
     let companionTitle: String
     var splitThreshold: CGFloat = 820
+    var showsSideBySideCompanionHeader: Bool = true
+    var onSwapPanes: (() -> Void)? = nil
+    var onCloseCompanion: (() -> Void)? = nil
     let primary: Primary
     let companion: Companion
 
@@ -62,6 +82,9 @@ struct IPadCompanionHost<Primary: View, Companion: View>: View {
         primaryTitle: String,
         companionTitle: String,
         splitThreshold: CGFloat = 820,
+        showsSideBySideCompanionHeader: Bool = true,
+        onSwapPanes: (() -> Void)? = nil,
+        onCloseCompanion: (() -> Void)? = nil,
         @ViewBuilder primary: () -> Primary,
         @ViewBuilder companion: () -> Companion
     ) {
@@ -69,6 +92,9 @@ struct IPadCompanionHost<Primary: View, Companion: View>: View {
         self.primaryTitle = primaryTitle
         self.companionTitle = companionTitle
         self.splitThreshold = splitThreshold
+        self.showsSideBySideCompanionHeader = showsSideBySideCompanionHeader
+        self.onSwapPanes = onSwapPanes
+        self.onCloseCompanion = onCloseCompanion
         self.primary = primary()
         self.companion = companion()
     }
@@ -95,8 +121,18 @@ struct IPadCompanionHost<Primary: View, Companion: View>: View {
 
                         resizableDivider(totalWidth: availableWidth)
 
-                        companion
-                            .frame(width: companionWidth, height: geometry.size.height)
+                        VStack(spacing: 0) {
+                            if IPadCompanionHeaderPolicy.shouldShowSideBySideHeader(
+                                useSideBySide: true,
+                                showsSideBySideCompanionHeader: showsSideBySideCompanionHeader,
+                                hasCloseAction: onCloseCompanion != nil
+                            ) {
+                                sideBySideCompanionHeader
+                            }
+                            companion
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        }
+                        .frame(width: companionWidth, height: geometry.size.height)
                     }
                     .onAppear {
                         if showsCompanionDrawer {
@@ -117,6 +153,17 @@ struct IPadCompanionHost<Primary: View, Companion: View>: View {
                                     .navigationTitle(companionTitle)
                                     .navigationBarTitleDisplayMode(.inline)
                                     .toolbar {
+                                        if let onCloseCompanion {
+                                            ToolbarItem(placement: .topBarLeading) {
+                                                Button {
+                                                    showsCompanionDrawer = false
+                                                    onCloseCompanion()
+                                                } label: {
+                                                    Label(String(localized: "Close Companion"), systemImage: "xmark.rectangle")
+                                                }
+                                                .accessibilityIdentifier("leafspan.companion.drawer.close")
+                                            }
+                                        }
                                         ToolbarItem(placement: .topBarTrailing) {
                                             Button(String(localized: "Done")) {
                                                 showsCompanionDrawer = false
@@ -180,8 +227,57 @@ struct IPadCompanionHost<Primary: View, Companion: View>: View {
         .background(appearance.theme.canvas)
     }
 
+    private var sideBySideCompanionHeader: some View {
+        HStack(spacing: 8) {
+            Circle()
+                .fill(activePane == .companion ? appearance.theme.accent : appearance.theme.mutedInk.opacity(0.45))
+                .frame(width: 6, height: 6)
+            Text(companionTitle)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(activePane == .companion ? appearance.theme.ink : appearance.theme.secondaryInk)
+                .lineLimit(1)
+            Spacer(minLength: 8)
+            if let onSwapPanes {
+                Button(action: onSwapPanes) {
+                    Image(systemName: "arrow.left.arrow.right")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(appearance.theme.secondaryInk)
+                        .frame(width: 32, height: 30)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(String(localized: "Swap Panes"))
+                .accessibilityIdentifier("leafspan.companion.swap")
+            }
+            if let onCloseCompanion {
+                Button {
+                    withAnimation(.spring(response: 0.26, dampingFraction: 0.85)) {
+                        onCloseCompanion()
+                    }
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(appearance.theme.secondaryInk)
+                        .frame(width: 32, height: 30)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(String(localized: "Close Companion"))
+                .accessibilityIdentifier("leafspan.companion.close")
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 4)
+        .background(appearance.theme.sidebarCanvas)
+        .overlay(alignment: .bottom) {
+            Rectangle()
+                .fill(appearance.theme.hairline)
+                .frame(height: 0.5)
+        }
+    }
+
     private var compactCompanionDrawerBar: some View {
-        HStack {
+        HStack(spacing: 8) {
             Spacer(minLength: 0)
             Button {
                 activePane = .companion
@@ -204,6 +300,31 @@ struct IPadCompanionHost<Primary: View, Companion: View>: View {
             .buttonStyle(.plain)
             .accessibilityLabel(String(localized: "Open Companion"))
             .accessibilityIdentifier("leafspan.companion.openDrawer")
+
+            if IPadCompanionHeaderPolicy.shouldShowCompactCloseButton(
+                useSideBySide: false,
+                hasCloseAction: onCloseCompanion != nil
+            ), let onCloseCompanion {
+                Button {
+                    withAnimation(.spring(response: 0.26, dampingFraction: 0.85)) {
+                        showsCompanionDrawer = false
+                        onCloseCompanion()
+                    }
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(appearance.theme.secondaryInk)
+                        .frame(width: 34, height: 34)
+                        .background(Circle().fill(appearance.theme.surface.opacity(0.96)))
+                        .overlay(Circle().strokeBorder(appearance.theme.hairline, lineWidth: 0.75))
+                        .shadow(color: .black.opacity(0.10), radius: 6, y: 2)
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(String(localized: "Close Companion"))
+                .accessibilityIdentifier("leafspan.companion.close")
+            }
         }
         .padding(.horizontal, 16)
         .padding(.top, 4)

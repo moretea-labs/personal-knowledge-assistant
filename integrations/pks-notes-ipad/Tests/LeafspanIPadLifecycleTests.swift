@@ -2338,6 +2338,67 @@ final class LeafspanIPadLifecycleTests: XCTestCase {
         XCTAssertEqual(IPadDocumentSwitcherFollowUpPolicy.consumePending(&pending), .documentInfo)
         XCTAssertNil(pending)
         XCTAssertNil(IPadDocumentSwitcherFollowUpPolicy.consumePending(&pending))
+
+        let compactClear = IPadDocumentSwitcherFollowUpPolicy.planRequest(.clearCompanion, isCompact: true)
+        XCTAssertTrue(compactClear.shouldDismissSwitcher)
+        XCTAssertEqual(compactClear.pendingFollowUp, .clearCompanion)
+        XCTAssertNil(compactClear.immediateFollowUp)
+        XCTAssertFalse(compactClear.shouldSchedulePopoverFollowUp)
+
+        let regularClear = IPadDocumentSwitcherFollowUpPolicy.planRequest(.clearCompanion, isCompact: false)
+        XCTAssertTrue(regularClear.shouldDismissSwitcher)
+        XCTAssertNil(regularClear.pendingFollowUp)
+        XCTAssertEqual(regularClear.immediateFollowUp, .clearCompanion)
+        XCTAssertFalse(regularClear.shouldSchedulePopoverFollowUp)
+    }
+
+    func testCompanionHeaderPolicyCoversSideBySideAndCompactCloseVisibility() {
+        XCTAssertTrue(
+            IPadCompanionHeaderPolicy.shouldShowSideBySideHeader(
+                useSideBySide: true,
+                showsSideBySideCompanionHeader: true,
+                hasCloseAction: true
+            )
+        )
+        XCTAssertFalse(
+            IPadCompanionHeaderPolicy.shouldShowSideBySideHeader(
+                useSideBySide: true,
+                showsSideBySideCompanionHeader: false,
+                hasCloseAction: true
+            )
+        )
+        XCTAssertFalse(
+            IPadCompanionHeaderPolicy.shouldShowSideBySideHeader(
+                useSideBySide: true,
+                showsSideBySideCompanionHeader: true,
+                hasCloseAction: false
+            )
+        )
+        XCTAssertFalse(
+            IPadCompanionHeaderPolicy.shouldShowSideBySideHeader(
+                useSideBySide: false,
+                showsSideBySideCompanionHeader: true,
+                hasCloseAction: true
+            )
+        )
+        XCTAssertTrue(
+            IPadCompanionHeaderPolicy.shouldShowCompactCloseButton(
+                useSideBySide: false,
+                hasCloseAction: true
+            )
+        )
+        XCTAssertFalse(
+            IPadCompanionHeaderPolicy.shouldShowCompactCloseButton(
+                useSideBySide: true,
+                hasCloseAction: true
+            )
+        )
+        XCTAssertFalse(
+            IPadCompanionHeaderPolicy.shouldShowCompactCloseButton(
+                useSideBySide: false,
+                hasCloseAction: false
+            )
+        )
     }
 
     func testHandwrittenPagesFollowUpPolicySeparatesCompactSheetAndRegularPopover() {

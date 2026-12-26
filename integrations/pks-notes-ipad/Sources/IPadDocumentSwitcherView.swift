@@ -119,9 +119,9 @@ struct IPadDocumentSwitcherPopoverView: View {
 
             if !isPrimary {
                 Button {
-                    onFollowUp(.setCompanion(doc))
+                    onFollowUp(isCompanion ? .clearCompanion : .setCompanion(doc))
                 } label: {
-                    Image(systemName: "rectangle.split.2x1")
+                    Image(systemName: isCompanion ? "xmark.rectangle" : "rectangle.split.2x1")
                         .font(.system(size: 12.5, weight: .medium))
                         .foregroundStyle(isCompanion ? appearance.theme.accent : appearance.theme.secondaryInk)
                         .frame(width: 28, height: 28)
@@ -131,7 +131,11 @@ struct IPadDocumentSwitcherPopoverView: View {
                         )
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel(String(localized: "Set as Companion"))
+                .accessibilityLabel(
+                    isCompanion
+                        ? String(localized: "Close Companion")
+                        : String(localized: "Set as Companion")
+                )
                 .accessibilityIdentifier("leafspan.documentSwitcher.setCompanion.\(doc.url.lastPathComponent)")
             }
         }

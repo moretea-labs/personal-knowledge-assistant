@@ -377,13 +377,17 @@ struct IPadPDFStudyNoteSplitView<PDFSurface: View>: View {
     @Binding var pendingPageReference: String?
     let isActive: Bool
     let onOpenStudyNoteLink: (URL) -> Bool
+    var onCloseStudyNote: (() -> Void)? = nil
     @ViewBuilder let pdfSurface: () -> PDFSurface
 
     var body: some View {
+        let isHandwrittenNote = studyNoteURL.pathExtension.lowercased() == "leafnote"
         IPadCompanionHost(
             activePane: $studyPane,
             primaryTitle: String(localized: "PDF"),
-            companionTitle: String(localized: "Notes")
+            companionTitle: studyNoteURL.deletingPathExtension().lastPathComponent,
+            showsSideBySideCompanionHeader: isHandwrittenNote,
+            onCloseCompanion: onCloseStudyNote
         ) {
             pdfSurface()
                 .contentShape(Rectangle())
@@ -412,7 +416,7 @@ struct IPadPDFStudyNoteSplitView<PDFSurface: View>: View {
                 }
             }
             Group {
-                if studyNoteURL.pathExtension.lowercased() == "leafnote" {
+                if isHandwrittenNote {
                     IPadHandwrittenNoteView(
                         url: studyNoteURL,
                         isActive: companionActive,
@@ -426,7 +430,8 @@ struct IPadPDFStudyNoteSplitView<PDFSurface: View>: View {
                         insertionRequest: $pendingPageReference,
                         onOpenLink: onOpenStudyNoteLink,
                         isActive: companionActive,
-                        onActivate: activateCompanion
+                        onActivate: activateCompanion,
+                        onCloseStudyNote: onCloseStudyNote
                     )
                     .id(studyNoteURL)
                 }

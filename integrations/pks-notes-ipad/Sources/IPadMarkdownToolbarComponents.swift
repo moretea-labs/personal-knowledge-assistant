@@ -728,6 +728,7 @@ struct IPadMarkdownStudyNoteHeaderBar: View {
     let onSelectMode: (IPadMarkdownMode) -> Void
     let onToggleVoice: () -> Void
     let onSave: () -> Void
+    var onClose: (() -> Void)? = nil
 
     var body: some View {
         HStack(spacing: 10) {
@@ -758,6 +759,18 @@ struct IPadMarkdownStudyNoteHeaderBar: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(String(localized: "Save"))
+            }
+            if let onClose {
+                Button(action: onClose) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(theme.secondaryInk)
+                        .frame(width: 34, height: 34)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(String(localized: "Close Companion"))
+                .accessibilityIdentifier("leafspan.companion.close")
             }
         }
         .padding(.horizontal, 16)
