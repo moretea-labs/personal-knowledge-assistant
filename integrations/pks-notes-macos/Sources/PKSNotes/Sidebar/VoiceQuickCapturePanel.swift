@@ -168,6 +168,65 @@ enum VoiceQuickCapturePanelPresenter {
         panel = nil
     }
 
+    /// Merges selected tags, any unsubmitted tag draft, and inline `#tag` tokens from the body
+    /// using `LeafspanShortNoteParser` and `LeafspanFrontmatterTagEditor`.
+    enum TagHelper {
+        static func parseDraft(_ raw: String) -> [String] {
+            let separators = CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: ",，;；"))
+            let tokens = raw.components(separatedBy: separators).map { token in
+                token
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                    .trimmingCharacters(in: CharacterSet(charactersIn: "#"))
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+            return LeafspanFrontmatterTagEditor.normalizedTags(tokens)
+        }
+
+        static func canonicalTag(_ tag: String, suggestedTags: [String]) -> String {
+            suggestedTags.first(where: { $0.caseInsensitiveCompare(tag) == .orderedSame }) ?? tag
+        }
+
+        static func contains(_ tag: String, in selected: [String]) -> Bool {
+            selected.contains { $0.caseInsensitiveCompare(tag) == .orderedSame }
+        }
+
+        static func toggle(_ tag: String, in selected: inout [String], suggestedTags: [String]) {
+            if let index = selected.firstIndex(where: { $0.caseInsensitiveCompare(tag) == .orderedSame }) {
+                selected.remove(at: index)
+            } else {
+                selected.append(canonicalTag(tag, suggestedTags: suggestedTags))
+                selected = LeafspanFrontmatterTagEditor.normalizedTags(selected)
+            }
+        }
+
+        static func insertDraft(_ raw: String, into selected: inout [String], suggestedTags: [String]) {
+            let canonicalized = parseDraft(raw).map { canonicalTag($0, suggestedTags: suggestedTags) }
+            guard !canonicalized.isEmpty else { return }
+            selected = LeafspanFrontmatterTagEditor.normalizedTags(selected + canonicalized)
+        }
+
+        static func mergedTags(
+            selected: [String],
+            pendingDraft: String,
+            bodyText: String,
+            suggestedTags: [String]
+        ) -> [String] {
+            var combined = selected
+            insertDraft(pendingDraft, into: &combined, suggestedTags: suggestedTags)
+            let inlineTags = LeafspanShortNoteParser.extractInlineTags(from: bodyText)
+                .map { canonicalTag($0, suggestedTags: suggestedTags) }
+            return LeafspanFrontmatterTagEditor.normalizedTags(combined + inlineTags)
+        }
+
+        static func displayTags(selected: [String], suggestedTags: [String], limit: Int = 16) -> [String] {
+            let normalizedSelected = selected.map { canonicalTag($0, suggestedTags: suggestedTags) }
+            let combined = LeafspanFrontmatterTagEditor.normalizedTags(normalizedSelected + suggestedTags)
+            if combined.count <= limit { return combined }
+            let selectedCount = LeafspanFrontmatterTagEditor.normalizedTags(normalizedSelected).count
+            return Array(combined.prefix(max(limit, selectedCount)))
+        }
+    }
+
     static func toggle(
         workspaceRootProvider: @escaping () -> URL?,
         language: AppLanguage,
@@ -221,7 +280,7 @@ enum VoiceQuickCapturePanelPresenter {
 
         let hosting = NSHostingController(rootView: content)
         let newPanel = NSPanel(
-            contentRect: NSRect(x: 0, y: 0, width: 440, height: 286),
+            contentRect: NSRect(x: 0, y: 0, width: 440, height: 326),
             styleMask: [.titled, .closable, .nonactivatingPanel, .hudWindow],
             backing: .buffered,
             defer: false
@@ -290,6 +349,9 @@ struct VoiceQuickCaptureHUDView: View {
     @State private var didStreamToCursor = false
     @State private var isSaving = false
     @State private var errorMessage: String?
+    @State private var suggestedTags: [String] = []
+    @State private var selectedTags: [String] = []
+    @State private var customTagDraft = ""
 
     init(
         voiceEngine: LeafspanVoiceCaptureEngine,
@@ -315,6 +377,13 @@ struct VoiceQuickCaptureHUDView: View {
     }
 
     private var isChinese: Bool { language.resolved == .simplifiedChinese }
+    private var displayTags: [String] {
+        VoiceQuickCapturePanelPresenter.TagHelper.displayTags(
+            selected: selectedTags,
+            suggestedTags: suggestedTags
+        )
+    }
+
     private var canSave: Bool {
         !isSaving
             && !draftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -389,13 +458,17 @@ struct VoiceQuickCaptureHUDView: View {
                 .font(.system(size: 13.5))
                 .scrollContentBackground(.hidden)
                 .padding(8)
-                .frame(minHeight: 120)
+                .frame(minHeight: 112)
                 .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Color.primary.opacity(0.05)))
                 .onChange(of: draftText) { _, newValue in
                     if destination == .cursorInsert, liveCursorStream.isAvailable {
                         didStreamToCursor = liveCursorStream.updateLiveText(newValue)
                     }
                 }
+
+            if destination != .cursorInsert && workspaceRoot != nil {
+                shortNoteTagBar
+            }
 
             if case .error(let msg) = voiceEngine.state {
                 Text(msg).font(.caption).foregroundStyle(.red)
@@ -409,7 +482,7 @@ struct VoiceQuickCaptureHUDView: View {
                 Text(
                     destination == .cursorInsert && liveCursorStream.isAvailable
                         ? (isChinese ? "实时写入当前光标 · 空格暂停/继续 · ⌘↩ 完成" : "Live-streaming to cursor · Space Pause/Resume · ⌘↩ Done")
-                        : (isChinese ? "实时写入输入框 · 空格暂停/继续 · ⌘↩ 保存" : "Live-streaming to input · Space Pause/Resume · ⌘↩ Save")
+                        : (isChinese ? "实时写入 · 支持 #标签 · 空格暂停/继续 · ⌘↩ 保存" : "Live-streaming · Supports #tags · Space Pause/Resume · ⌘↩ Save")
                 )
                 .font(.caption)
                 .foregroundStyle(.secondary)
@@ -458,9 +531,81 @@ struct VoiceQuickCaptureHUDView: View {
                 applyLiveTranscript(updated)
             }
         }
+        .task(id: workspaceRoot?.standardizedFileURL.path ?? "") {
+            guard let root = workspaceRoot else {
+                suggestedTags = []
+                return
+            }
+            let loaded = await Task.detached(priority: .utility) {
+                LeafspanTagIndex.build(root: root).tags.map(\.name)
+            }.value
+            guard !Task.isCancelled else { return }
+            suggestedTags = loaded
+        }
         .onDisappear {
             voiceEngine.stopRecording()
         }
+    }
+
+    private var shortNoteTagBar: some View {
+        HStack(spacing: 6) {
+            TextField(isChinese ? "添加 #标签…" : "Add #tag…", text: $customTagDraft)
+                .textFieldStyle(.plain)
+                .font(.system(size: 11.5))
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .frame(width: 96)
+                .background(
+                    RoundedRectangle(cornerRadius: 6, style: .continuous)
+                        .fill(Color.primary.opacity(0.05))
+                )
+                .onSubmit {
+                    commitCustomTagDraft()
+                }
+                .accessibilityIdentifier("leafspan.voiceCapture.tagInput")
+
+            if !displayTags.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 5) {
+                        ForEach(displayTags, id: \.self) { tag in
+                            let active = VoiceQuickCapturePanelPresenter.TagHelper.contains(tag, in: selectedTags)
+                            Button {
+                                VoiceQuickCapturePanelPresenter.TagHelper.toggle(
+                                    tag,
+                                    in: &selectedTags,
+                                    suggestedTags: suggestedTags
+                                )
+                            } label: {
+                                Text("#\(tag)")
+                                    .font(.system(size: 11, weight: active ? .semibold : .medium))
+                                    .foregroundStyle(active ? Color.white : Color.secondary)
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 3.5)
+                                    .background(
+                                        Capsule(style: .continuous)
+                                            .fill(active ? theme.brandAccent : Color.primary.opacity(0.06))
+                                    )
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityAddTraits(active ? .isSelected : [])
+                        }
+                    }
+                }
+            } else {
+                Spacer(minLength: 0)
+            }
+        }
+    }
+
+    private func commitCustomTagDraft() {
+        let parsed = VoiceQuickCapturePanelPresenter.TagHelper.parseDraft(customTagDraft)
+        guard !parsed.isEmpty else { return }
+        VoiceQuickCapturePanelPresenter.TagHelper.insertDraft(
+            customTagDraft,
+            into: &selectedTags,
+            suggestedTags: suggestedTags
+        )
+        customTagDraft = ""
     }
 
     private func applyLiveTranscript(_ updated: String) {
@@ -513,12 +658,18 @@ struct VoiceQuickCaptureHUDView: View {
                 return
             }
             isSaving = true
+            let finalTags = VoiceQuickCapturePanelPresenter.TagHelper.mergedTags(
+                selected: selectedTags,
+                pendingDraft: customTagDraft,
+                bodyText: cleaned,
+                suggestedTags: suggestedTags
+            )
             Task {
                 do {
                     let url = try await Task.detached(priority: .userInitiated) {
                         try LeafspanShortNoteStore.createShortNote(
                             body: cleaned,
-                            tags: [],
+                            tags: finalTags,
                             source: "voice-mac",
                             workspaceRoot: root
                         )
