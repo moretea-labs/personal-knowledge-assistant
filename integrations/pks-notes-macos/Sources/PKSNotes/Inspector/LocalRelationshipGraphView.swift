@@ -27,6 +27,7 @@ struct LocalRelationshipGraphView: View {
     @State private var hoveredNodeID: String?
     @State private var showLocateSearch = false
     @State private var locateQuery = ""
+    @State private var brokenLinkCreationError: String?
 
     nonisolated static func resolvedCenterURL(
         inspectedDocumentURL: URL?,
@@ -36,6 +37,22 @@ struct LocalRelationshipGraphView: View {
         inspectedDocumentURL ?? inspectedPDFURL ?? selectedURL
     }
 
+    nonisolated static func canvasPoint(for normalized: CGPoint, in size: CGSize) -> CGPoint {
+        LeafspanDocumentLinkGraphLayout.canvasPoint(for: normalized, in: size)
+    }
+
+    nonisolated static func shouldShowSection(
+        graph: LeafspanDocumentLinkGraph?,
+        showLocateSearch: Bool,
+        hasFocusedOverride: Bool,
+        hasBrokenLinkError: Bool
+    ) -> Bool {
+        if let graph, !graph.isEmpty {
+            return true
+        }
+        return graph != nil && (showLocateSearch || hasFocusedOverride || hasBrokenLinkError)
+    }
+
     private var isChinese: Bool {
         language.resolved == .simplifiedChinese
     }
@@ -43,11 +60,7 @@ struct LocalRelationshipGraphView: View {
     private var activeCenterRelativePath: String? {
         if let focusedRelativePath { return focusedRelativePath }
         guard let root, let centerURL else { return nil }
-        let rootPath = root.standardizedFileURL.path
-        let prefix = rootPath.hasSuffix("/") ? rootPath : rootPath + "/"
-        let centerPath = centerURL.standardizedFileURL.path
-        guard centerPath.hasPrefix(prefix) else { return nil }
-        return LeafspanWorkspaceIndex.normalizeRelativePath(String(centerPath.dropFirst(prefix.count)))
+        return LeafspanDocumentLinkGraphLayout.relativePath(of: centerURL, in: root)
     }
 
     private var documentGraph: LeafspanDocumentLinkGraph? {
@@ -80,7 +93,13 @@ struct LocalRelationshipGraphView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            if let graph = documentGraph, (!graph.isEmpty || showLocateSearch) {
+            if let graph = documentGraph,
+               Self.shouldShowSection(
+                graph: graph,
+                showLocateSearch: showLocateSearch,
+                hasFocusedOverride: focusedRelativePath != nil,
+                hasBrokenLinkError: brokenLinkCreationError != nil
+               ) {
                 headerRow(for: graph)
                     .padding(.horizontal, 14)
 
@@ -92,21 +111,51 @@ struct LocalRelationshipGraphView: View {
                 if !graph.nodes.isEmpty {
                     graphCard(graph)
                         .padding(.horizontal, 10)
+                } else if focusedRelativePath != nil || showLocateSearch {
+                    Text(isChinese ? "当前聚焦文档暂无关联链接" : "No linked documents for this focus")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 6)
                 }
 
-                legendRow(for: graph)
-                    .padding(.horizontal, 14)
+                if !graph.nodes.isEmpty {
+                    legendRow(for: graph)
+                        .padding(.horizontal, 14)
+                }
 
                 if !graph.brokenLinks.isEmpty {
                     brokenLinksRow(graph.brokenLinks)
                         .padding(.horizontal, 14)
                         .padding(.bottom, 6)
                 }
+
+                if let brokenLinkCreationError {
+                    HStack(spacing: 6) {
+                        Text(brokenLinkCreationError)
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(.red)
+                            .lineLimit(2)
+                        Spacer(minLength: 4)
+                        Button {
+                            self.brokenLinkCreationError = nil
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .font(.system(size: 11))
+                                .foregroundStyle(.secondary)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(isChinese ? "关闭错误提示" : "Dismiss error")
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.bottom, 4)
+                }
             }
         }
         .onChange(of: centerURL?.standardizedFileURL.path) { _, _ in
             focusedRelativePath = nil
             expandedPaths.removeAll()
+            brokenLinkCreationError = nil
         }
         .task(id: refreshTaskID) {
             guard let root else {
@@ -158,13 +207,36 @@ struct LocalRelationshipGraphView: View {
     }
 
     private var locateSearchBar: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            TextField(isChinese ? "定位工作区文档…" : "Locate workspace note…", text: $locateQuery)
-                .textFieldStyle(.roundedBorder)
-                .font(.system(size: 11))
-                .accessibilityIdentifier("pks-inspector-graph-locate-input")
+        let trimmedLocate = locateQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        return VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 4) {
+                TextField(isChinese ? "定位工作区文档…" : "Locate workspace note…", text: $locateQuery)
+                    .textFieldStyle(.roundedBorder)
+                    .font(.system(size: 11))
+                    .accessibilityIdentifier("pks-inspector-graph-locate-input")
 
-            if !locateHits.isEmpty {
+                if !locateQuery.isEmpty {
+                    Button {
+                        locateQuery = ""
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(isChinese ? "清除搜索" : "Clear search")
+                    .accessibilityIdentifier("pks-inspector-graph-locate-clear")
+                }
+            }
+
+            if !trimmedLocate.isEmpty && locateHits.isEmpty {
+                Text(isChinese ? "未找到匹配的工作区文档" : "No matching workspace documents")
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 4)
+                    .accessibilityIdentifier("pks-inspector-graph-locate-empty")
+            } else if !locateHits.isEmpty {
                 VStack(alignment: .leading, spacing: 2) {
                     ForEach(locateHits) { hit in
                         Button {
@@ -204,10 +276,7 @@ struct LocalRelationshipGraphView: View {
             let size = geo.size
             let positionByPath = Dictionary(
                 graph.nodes.map { node in
-                    (node.relativePath, CGPoint(
-                        x: node.normalizedPosition.x * size.width,
-                        y: node.normalizedPosition.y * size.height
-                    ))
+                    (node.relativePath, Self.canvasPoint(for: node.normalizedPosition, in: size))
                 },
                 uniquingKeysWith: { existing, _ in existing }
             )
@@ -367,12 +436,16 @@ struct LocalRelationshipGraphView: View {
                        workspaceRoot: root
                    ) != nil {
                     Button {
-                        if let created = try? LeafspanBrokenLinkNoteCreator.createMissingNote(
-                            for: item.link.rawTarget,
-                            relativeTo: centerURL,
-                            workspaceRoot: root
-                        ) {
+                        do {
+                            let created = try LeafspanBrokenLinkNoteCreator.createMissingNote(
+                                for: item.link.rawTarget,
+                                relativeTo: centerURL,
+                                workspaceRoot: root
+                            )
+                            brokenLinkCreationError = nil
                             onOpenPath(created.path)
+                        } catch {
+                            brokenLinkCreationError = error.localizedDescription
                         }
                     } label: {
                         HStack(spacing: 4) {

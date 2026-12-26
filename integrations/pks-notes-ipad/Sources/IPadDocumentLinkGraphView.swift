@@ -3,17 +3,7 @@ import SwiftUI
 
 enum IPadLocalGraphCanvasLayout {
     static func point(for normalized: CGPoint, in size: CGSize) -> CGPoint {
-        guard size.width > 1, size.height > 1 else { return .zero }
-        let horizontalInset = min(44, size.width * 0.16)
-        let verticalInset = min(24, size.height * 0.14)
-        let usableWidth = max(1, size.width - horizontalInset * 2)
-        let usableHeight = max(1, size.height - verticalInset * 2)
-        let clampedX = min(1, max(0, normalized.x))
-        let clampedY = min(1, max(0, normalized.y))
-        return CGPoint(
-            x: horizontalInset + clampedX * usableWidth,
-            y: verticalInset + clampedY * usableHeight
-        )
+        LeafspanDocumentLinkGraphLayout.canvasPoint(for: normalized, in: size)
     }
 }
 
@@ -71,11 +61,7 @@ struct IPadLocalGraphPopover: View {
     @State private var brokenLinkCreationError: String?
 
     static func relativePath(of url: URL, in root: URL) -> String? {
-        let rootPath = root.standardizedFileURL.resolvingSymlinksInPath().standardizedFileURL.path
-        let prefix = rootPath == "/" ? "/" : (rootPath.hasSuffix("/") ? rootPath : rootPath + "/")
-        let targetPath = url.standardizedFileURL.resolvingSymlinksInPath().standardizedFileURL.path
-        guard targetPath.hasPrefix(prefix) else { return nil }
-        return LeafspanWorkspaceIndex.normalizeRelativePath(String(targetPath.dropFirst(prefix.count)))
+        LeafspanDocumentLinkGraphLayout.relativePath(of: url, in: root)
     }
 
     private var activeCenterRelativePath: String? {

@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import LeafspanShared
 import XCTest
 @testable import PKSNotes
 
@@ -191,5 +192,56 @@ final class SplitInspectorAndDiagramRegressionTests: XCTestCase {
             ),
             primary
         )
+    }
+
+    func testLocalRelationshipGraphRemainsVisibleForFocusedEmptyGraphAndInsetsNodes() {
+        let emptyGraph = LeafspanDocumentLinkGraph(
+            workspaceRootPath: "/tmp/vault",
+            indexRevision: 1,
+            centerRelativePath: "isolated.md",
+            nodes: [],
+            edges: [],
+            brokenLinks: [],
+            ambiguousLinks: []
+        )
+        XCTAssertFalse(
+            LocalRelationshipGraphView.shouldShowSection(
+                graph: emptyGraph,
+                showLocateSearch: false,
+                hasFocusedOverride: false,
+                hasBrokenLinkError: false
+            )
+        )
+        XCTAssertTrue(
+            LocalRelationshipGraphView.shouldShowSection(
+                graph: emptyGraph,
+                showLocateSearch: false,
+                hasFocusedOverride: true,
+                hasBrokenLinkError: false
+            ),
+            "Focusing an isolated note from Locate must keep the header and Reset button visible"
+        )
+        XCTAssertTrue(
+            LocalRelationshipGraphView.shouldShowSection(
+                graph: emptyGraph,
+                showLocateSearch: true,
+                hasFocusedOverride: false,
+                hasBrokenLinkError: false
+            )
+        )
+        XCTAssertFalse(
+            LocalRelationshipGraphView.shouldShowSection(
+                graph: nil,
+                showLocateSearch: true,
+                hasFocusedOverride: true,
+                hasBrokenLinkError: false
+            )
+        )
+
+        let inspectorSize = CGSize(width: 260, height: 205)
+        let leftEdge = LocalRelationshipGraphView.canvasPoint(for: CGPoint(x: 0.06, y: 0.5), in: inspectorSize)
+        let rightEdge = LocalRelationshipGraphView.canvasPoint(for: CGPoint(x: 0.94, y: 0.5), in: inspectorSize)
+        XCTAssertGreaterThanOrEqual(leftEdge.x, 40)
+        XCTAssertLessThanOrEqual(rightEdge.x, inspectorSize.width - 40)
     }
 }

@@ -441,4 +441,43 @@ final class DocumentLinkGraphBoundaryTests: XCTestCase {
         let outside = LeafspanBrokenLinkNoteCreator.Failure.outsideWorkspace("../escape.md")
         XCTAssertTrue(outside.errorDescription?.contains("../escape.md") == true)
     }
+
+    // MARK: - LeafspanDocumentLinkGraphLayout
+
+    func testGraphLayoutInsetsEdgeNodesAndClampsOutOfRangeCoordinates() {
+        let size = CGSize(width: 260, height: 205)
+        let center = LeafspanDocumentLinkGraphLayout.canvasPoint(for: CGPoint(x: 0.5, y: 0.5), in: size)
+        XCTAssertEqual(center.x, size.width / 2, accuracy: 0.5)
+        XCTAssertEqual(center.y, size.height / 2, accuracy: 0.5)
+
+        let left = LeafspanDocumentLinkGraphLayout.canvasPoint(for: CGPoint(x: -0.5, y: 0.5), in: size)
+        let right = LeafspanDocumentLinkGraphLayout.canvasPoint(for: CGPoint(x: 1.5, y: 0.5), in: size)
+        let top = LeafspanDocumentLinkGraphLayout.canvasPoint(for: CGPoint(x: 0.5, y: -0.2), in: size)
+        let bottom = LeafspanDocumentLinkGraphLayout.canvasPoint(for: CGPoint(x: 0.5, y: 1.4), in: size)
+
+        XCTAssertEqual(left.x, 41.6, accuracy: 0.2)
+        XCTAssertEqual(right.x, size.width - 41.6, accuracy: 0.2)
+        XCTAssertEqual(top.y, 24.0, accuracy: 0.2)
+        XCTAssertEqual(bottom.y, size.height - 24.0, accuracy: 0.2)
+        XCTAssertEqual(LeafspanDocumentLinkGraphLayout.canvasPoint(for: CGPoint(x: 0.5, y: 0.5), in: .zero), .zero)
+    }
+
+    func testGraphLayoutRelativePathResolvesSymlinksAndRejectsRootOrOutsideURLs() throws {
+        let realRoot = tempDir.appendingPathComponent("real-vault", isDirectory: true)
+        let noteURL = try writeFile("folder/Sub Note.md", content: "# Sub\n", in: realRoot)
+        let symlinkRoot = tempDir.appendingPathComponent("link-vault", isDirectory: true)
+        try FileManager.default.createSymbolicLink(at: symlinkRoot, withDestinationURL: realRoot)
+
+        XCTAssertEqual(
+            LeafspanDocumentLinkGraphLayout.relativePath(of: noteURL, in: symlinkRoot),
+            "folder/Sub Note.md"
+        )
+        XCTAssertNil(LeafspanDocumentLinkGraphLayout.relativePath(of: realRoot, in: symlinkRoot))
+        XCTAssertNil(
+            LeafspanDocumentLinkGraphLayout.relativePath(
+                of: tempDir.appendingPathComponent("outside.md"),
+                in: symlinkRoot
+            )
+        )
+    }
 }
