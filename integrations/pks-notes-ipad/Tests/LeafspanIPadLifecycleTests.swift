@@ -3276,6 +3276,34 @@ final class LeafspanIPadLifecycleTests: XCTestCase {
         let neighborLabel = IPadLocalGraphPopover.accessibilityLabel(for: neighborNode)
         XCTAssertTrue(neighborLabel.hasPrefix("\(neighborNode.title), "))
         XCTAssertGreaterThan(neighborLabel.count, neighborNode.title.count + 2)
+
+        // Broken-links-only draft should hide the empty 210pt canvas box and update in-memory
+        let brokenOnlyIndex = IPadLocalGraphIndexBuilder.overlayCenterDraft(
+            into: index,
+            workspaceRoot: root,
+            centerURL: centerURL,
+            centerMarkdown: "# Alpha\nOnly [[Still Missing]].\n"
+        )
+        let brokenOnlyGraph = LeafspanDocumentLinkGraphBuilder.build(
+            from: brokenOnlyIndex,
+            centeredAt: "Alpha.md",
+            expandedPaths: [],
+            maxNodes: 28
+        )
+        XCTAssertTrue(IPadLocalGraphDisplayState.shouldShowCanvas(for: graph))
+        XCTAssertFalse(IPadLocalGraphDisplayState.shouldShowCanvas(for: brokenOnlyGraph))
+        XCTAssertEqual(brokenOnlyGraph.brokenLinks.map(\.link.rawTarget), ["Still Missing"])
+        XCTAssertNotNil(brokenOnlyIndex.document(at: "Beta.md"))
+
+        // Mismatched workspace root should leave the existing index untouched
+        let wrongRoot = root.appendingPathComponent("OtherWorkspace", isDirectory: true)
+        let unchanged = IPadLocalGraphIndexBuilder.overlayCenterDraft(
+            into: index,
+            workspaceRoot: wrongRoot,
+            centerURL: centerURL,
+            centerMarkdown: "# Alpha\nShould not apply.\n"
+        )
+        XCTAssertEqual(unchanged.outgoingLinks(from: "Alpha.md").count, index.outgoingLinks(from: "Alpha.md").count)
     }
 
     func testTableEditorLayoutEnforces44ptTargetsAlignmentAccessibilityAndRoundTrip() throws {

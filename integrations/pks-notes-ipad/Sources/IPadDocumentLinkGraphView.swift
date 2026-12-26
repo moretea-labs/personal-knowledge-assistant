@@ -20,13 +20,34 @@ enum IPadLocalGraphIndexBuilder {
         centerMarkdown: String
     ) -> LeafspanWorkspaceIndex {
         let rootURL = workspaceRoot.standardizedFileURL
-        var rebuilt = LeafspanWorkspaceIndex.rebuild(workspaceRoot: rootURL)
+        let rebuilt = LeafspanWorkspaceIndex.rebuild(workspaceRoot: rootURL)
+        return overlayCenterDraft(
+            into: rebuilt,
+            workspaceRoot: rootURL,
+            centerURL: centerURL,
+            centerMarkdown: centerMarkdown
+        )
+    }
+
+    /// Updates only the active center markdown document inside an existing workspace index,
+    /// avoiding a full disk rescan when the user edits the note while Local Graph is open.
+    static func overlayCenterDraft(
+        into existingIndex: LeafspanWorkspaceIndex,
+        workspaceRoot: URL,
+        centerURL: URL,
+        centerMarkdown: String
+    ) -> LeafspanWorkspaceIndex {
+        let rootURL = workspaceRoot.standardizedFileURL
+        guard existingIndex.workspaceRootPath == rootURL.path else {
+            return existingIndex
+        }
         let ext = centerURL.pathExtension.lowercased()
         guard (ext == "md" || ext == "markdown"),
               let centerRelativePath = IPadLocalGraphPopover.relativePath(of: centerURL, in: rootURL) else {
-            return rebuilt
+            return existingIndex
         }
-        let existing = rebuilt.document(at: centerRelativePath)
+        var updated = existingIndex
+        let existing = updated.document(at: centerRelativePath)
         let fallbackTitle = URL(fileURLWithPath: centerRelativePath)
             .deletingPathExtension()
             .lastPathComponent
@@ -46,8 +67,8 @@ enum IPadLocalGraphIndexBuilder {
             outgoingLinks: parsed.outgoingLinks,
             searchableText: parsed.searchableText
         )
-        rebuilt.upsert(liveDoc)
-        return rebuilt
+        updated.upsert(liveDoc)
+        return updated
     }
 }
 
@@ -73,6 +94,12 @@ enum IPadLocalGraphDisplayState: Equatable {
             return .graph(documentGraph)
         }
         return .empty
+    }
+
+    /// Avoids rendering a 210pt blank canvas box containing only the center dot
+    /// when a note has broken links but zero resolved neighbor documents.
+    static func shouldShowCanvas(for graph: LeafspanDocumentLinkGraph) -> Bool {
+        graph.nodes.contains(where: { !$0.isCenter })
     }
 }
 
@@ -164,18 +191,18 @@ struct IPadLocalGraphPopover: View {
                             }
                             .padding(.vertical, 48)
                         case .graph(let graph):
-                            graphCanvas(graph)
-                                .frame(maxWidth: .infinity)
-                                .frame(height: horizontalSizeClass == .compact ? 220 : 210)
-                                .background(Color.secondary.opacity(0.06), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                        .strokeBorder(Color.secondary.opacity(0.12), lineWidth: 0.75)
-                                )
-                                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                                .padding(.horizontal, 14)
+                            if IPadLocalGraphDisplayState.shouldShowCanvas(for: graph) {
+                                graphCanvas(graph)
+                                    .frame(maxWidth: .infinity)
+                                    .frame(height: horizontalSizeClass == .compact ? 220 : 210)
+                                    .background(Color.secondary.opacity(0.06), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                            .strokeBorder(Color.secondary.opacity(0.12), lineWidth: 0.75)
+                                    )
+                                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                    .padding(.horizontal, 14)
 
-                            if graph.nodes.contains(where: { !$0.isCenter }) {
                                 neighborListSection(graph)
                             }
 
@@ -223,9 +250,26 @@ struct IPadLocalGraphPopover: View {
             }
         }
         .adaptivePopoverFrame(width: 380, height: 480)
-        .onChange(of: centerURL) { _, _ in
+        .onChange(of: centerURL) { _, newURL in
             focusedRelativePath = nil
             expandedPaths.removeAll()
+            if let workspaceRoot, let existing = workspaceIndex {
+                workspaceIndex = IPadLocalGraphIndexBuilder.overlayCenterDraft(
+                    into: existing,
+                    workspaceRoot: workspaceRoot,
+                    centerURL: newURL,
+                    centerMarkdown: markdown
+                )
+            }
+        }
+        .onChange(of: markdown) { _, newMarkdown in
+            guard let workspaceRoot, let existing = workspaceIndex else { return }
+            workspaceIndex = IPadLocalGraphIndexBuilder.overlayCenterDraft(
+                into: existing,
+                workspaceRoot: workspaceRoot,
+                centerURL: centerURL,
+                centerMarkdown: newMarkdown
+            )
         }
         .alert(
             String(localized: "Action Failed"),
@@ -240,7 +284,7 @@ struct IPadLocalGraphPopover: View {
         } message: {
             Text(brokenLinkCreationError ?? "")
         }
-        .task(id: "\(workspaceRoot?.standardizedFileURL.path ?? "")|\(centerURL.standardizedFileURL.path)|\(markdown.utf8.count):\(markdown.hashValue)") {
+        .task(id: workspaceRoot?.standardizedFileURL.path ?? "") {
             guard let workspaceRoot else {
                 workspaceIndex = nil
                 return
@@ -256,7 +300,12 @@ struct IPadLocalGraphPopover: View {
                 )
             }.value
             guard !Task.isCancelled else { return }
-            workspaceIndex = rebuilt
+            workspaceIndex = IPadLocalGraphIndexBuilder.overlayCenterDraft(
+                into: rebuilt,
+                workspaceRoot: rootURL,
+                centerURL: centerURL,
+                centerMarkdown: markdown
+            )
         }
     }
 
@@ -475,6 +524,13 @@ struct IPadLocalGraphPopover: View {
                         .lineLimit(1)
                 }
             }
+            if broken.count > 5 {
+                Text("+\(broken.count - 5)")
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 14)
+                    .accessibilityIdentifier("leafspan.localGraph.brokenOverflow")
+            }
         }
         .padding(.top, 4)
     }
@@ -510,9 +566,16 @@ struct IPadLocalGraphPopover: View {
                                 openNode(node)
                             } label: {
                                 VStack(spacing: 2) {
-                                    Circle()
-                                        .fill(nodeColor(for: node))
-                                        .frame(width: node.isCenter ? 11 : 9, height: node.isCenter ? 11 : 9)
+                                    ZStack {
+                                        if node.canExpand {
+                                            Circle()
+                                                .strokeBorder(nodeColor(for: node).opacity(0.45), lineWidth: 1)
+                                                .frame(width: 15, height: 15)
+                                        }
+                                        Circle()
+                                            .fill(nodeColor(for: node))
+                                            .frame(width: node.isCenter ? 11 : 9, height: node.isCenter ? 11 : 9)
+                                    }
                                     Text(node.title)
                                         .font(node.isCenter ? .caption2.weight(.semibold) : .caption2)
                                         .foregroundStyle(node.isCenter ? .primary : .secondary)
