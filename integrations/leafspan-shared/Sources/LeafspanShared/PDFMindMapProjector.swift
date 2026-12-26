@@ -69,7 +69,7 @@ public enum LeafspanPDFMindMapProjector {
         maxDepth: Int = 12,
         maxNodes: Int = 500
     ) -> [LeafspanPDFOutlineItem] {
-        guard let root = document.outlineRoot else { return [] }
+        guard !document.isLocked, let root = document.outlineRoot else { return [] }
         let nodeCap = max(1, maxNodes)
         var remaining = nodeCap
         let scaledBudget = nodeCap > (Int.max / 8) ? Int.max : nodeCap * 8

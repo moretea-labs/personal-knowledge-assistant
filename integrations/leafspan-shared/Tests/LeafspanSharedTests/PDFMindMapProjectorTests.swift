@@ -362,4 +362,33 @@ final class PDFMindMapProjectorTests: XCTestCase {
         XCTAssertFalse(result.markdown.contains("  Second"))
         XCTAssertFalse(result.markdown.contains("  Line B"))
     }
+
+    func testExtractOutlineReturnsEmptyForLockedPDF() throws {
+        let doc = PDFDocument()
+        let page1 = PDFPage()
+        doc.insert(page1, at: 0)
+
+        let root = PDFOutline()
+        let ch1 = PDFOutline()
+        ch1.label = "Locked Chapter"
+        ch1.destination = PDFDestination(page: page1, at: CGPoint(x: 0, y: 700))
+        root.insertChild(ch1, at: 0)
+        doc.outlineRoot = root
+
+        let tmpURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("leafspan-locked-outline-\(UUID().uuidString).pdf")
+        defer { try? FileManager.default.removeItem(at: tmpURL) }
+
+        XCTAssertTrue(doc.write(
+            to: tmpURL,
+            withOptions: [
+                .ownerPasswordOption: "owner-secret",
+                .userPasswordOption: "user-secret"
+            ]
+        ))
+
+        let locked = try XCTUnwrap(PDFDocument(url: tmpURL))
+        XCTAssertTrue(locked.isLocked)
+        XCTAssertTrue(LeafspanPDFMindMapProjector.extractOutline(from: locked).isEmpty)
+    }
 }

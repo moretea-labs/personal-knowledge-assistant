@@ -8,7 +8,8 @@ actor IPadPDFWriteCoordinator {
     static let shared = IPadPDFWriteCoordinator()
 
     func write(_ doc: PDFDocument, to targetURL: URL) -> Bool {
-        writeTempFile(to: targetURL) { tempURL in
+        guard !doc.isLocked else { return false }
+        return writeTempFile(to: targetURL) { tempURL in
             doc.write(to: tempURL)
         }
     }
@@ -237,7 +238,7 @@ struct IPadPDFOutlineItem: Identifiable {
     let pageNumber: Int
 
     static func extract(from document: PDFDocument) -> [IPadPDFOutlineItem] {
-        guard let root = document.outlineRoot else { return [] }
+        guard !document.isLocked, let root = document.outlineRoot else { return [] }
         var items: [IPadPDFOutlineItem] = []
         func visit(_ outline: PDFOutline, level: Int) {
             for idx in 0..<outline.numberOfChildren {
@@ -283,6 +284,7 @@ struct IPadPDFHighlightItem: Identifiable {
     let annotation: PDFAnnotation
 
     static func extract(from document: PDFDocument) -> [IPadPDFHighlightItem] {
+        guard !document.isLocked else { return [] }
         var items: [IPadPDFHighlightItem] = []
         for idx in 0..<document.pageCount {
             guard let page = document.page(at: idx) else { continue }
@@ -797,6 +799,7 @@ extension IPadPDFDocumentHelpers {
         guard let pdf, pdf.pageCount > 0 else {
             return LoadedDocumentResult(document: nil, studyNoteURL: resolvedNote, outlines: [], highlights: [])
         }
+        guard !pdf.isLocked else { return LoadedDocumentResult(document: pdf, studyNoteURL: resolvedNote, outlines: [], highlights: []) }
         let sidecarRecords = LeafspanPDFAnnotationInterop.loadSidecarRecords(
             for: targetURL,
             in: workspaceRoot
@@ -808,6 +811,7 @@ extension IPadPDFDocumentHelpers {
     }
 
     static func search(in doc: PDFDocument, query trimmed: String) -> [IPadPDFSearchHit] {
+        guard !doc.isLocked else { return [] }
         let rawMatches = doc.findString(trimmed, withOptions: .caseInsensitive)
         guard !Task.isCancelled else { return [] }
         var collected: [IPadPDFSearchHit] = []
@@ -867,6 +871,7 @@ extension IPadPDFDocumentHelpers {
     }
 
     static func clearInk(onPage currentPage: Int, in doc: PDFDocument) -> [(PDFPage, PDFAnnotation)] {
+        guard !doc.isLocked else { return [] }
         let index = min(max(0, currentPage - 1), max(0, doc.pageCount - 1))
         guard let page = doc.page(at: index) else { return [] }
         let inks = page.annotations.filter { $0.type == "Ink" && !isTransientOverlayAnnotation($0) }
@@ -905,6 +910,7 @@ extension IPadPDFDocumentHelpers {
 
     @MainActor
     static func cleanDataRepresentation(of doc: PDFDocument) -> Data? {
+        guard !doc.isLocked else { return nil }
         var detached: [(PDFPage, PDFAnnotation)] = []
         for idx in 0..<doc.pageCount {
             guard let page = doc.page(at: idx) else { continue }
@@ -924,6 +930,7 @@ extension IPadPDFDocumentHelpers {
     }
 
     static func persistPDFDocument(_ doc: PDFDocument, to targetURL: URL) async -> Bool {
+        guard !doc.isLocked else { return false }
         let ok: Bool
         if let cleanData = await cleanDataRepresentation(of: doc) {
             ok = await IPadPDFWriteCoordinator.shared.writeData(cleanData, to: targetURL)

@@ -144,4 +144,28 @@ final class PDFAnnotationInteropBoundaryTests: XCTestCase {
         let extracted = LeafspanPDFAnnotationInterop.extractEmbeddedRecords(from: doc, pdfKey: "sample.pdf")
         XCTAssertTrue(extracted.isEmpty)
     }
+
+    func testExtractEmbeddedRecordsReturnsEmptyForLockedPDF() throws {
+        let doc = try makeSamplePDFDocument()
+        let page = try XCTUnwrap(doc.page(at: 0))
+        let highlight = PDFAnnotation(bounds: CGRect(x: 20, y: 20, width: 80, height: 18), forType: .highlight, withProperties: nil)
+        highlight.contents = "Locked note"
+        page.addAnnotation(highlight)
+
+        let tmpURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("leafspan-locked-interop-\(UUID().uuidString).pdf")
+        defer { try? FileManager.default.removeItem(at: tmpURL) }
+
+        XCTAssertTrue(doc.write(
+            to: tmpURL,
+            withOptions: [
+                .ownerPasswordOption: "owner-secret",
+                .userPasswordOption: "user-secret"
+            ]
+        ))
+
+        let locked = try XCTUnwrap(PDFDocument(url: tmpURL))
+        XCTAssertTrue(locked.isLocked)
+        XCTAssertTrue(LeafspanPDFAnnotationInterop.extractEmbeddedRecords(from: locked, pdfKey: "locked.pdf").isEmpty)
+    }
 }

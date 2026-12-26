@@ -328,6 +328,7 @@ public enum LeafspanPDFAnnotationInterop {
         pdfKey: String,
         excluding existingSidecar: [LeafspanPDFStudyRecord] = []
     ) -> [LeafspanPDFStudyRecord] {
+        guard !document.isLocked else { return [] }
         let existingIDs = Set(existingSidecar.map(\.id))
         let existingFingerprints: Set<String> = Set(existingSidecar.compactMap { record in
             if let fp = record.anchor?.fingerprint {

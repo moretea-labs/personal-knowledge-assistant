@@ -465,7 +465,7 @@ final class PDFReaderController: ObservableObject {
             guard !Task.isCancelled,
                   self.pdfView === view, self.document === document,
                   self.documentURL == url else { return }
-            let nextOutline = await Self.flattenOutline(document.outlineRoot, in: document)
+            let nextOutline = document.isLocked ? [] : await Self.flattenOutline(document.outlineRoot, in: document)
             guard !Task.isCancelled,
                   self.pdfView === view, self.document === document,
                   self.documentURL == url else { return }
@@ -807,7 +807,7 @@ final class PDFReaderController: ObservableObject {
         let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
         cancelSearch()
 
-        guard !text.isEmpty else { return }
+        guard !text.isEmpty, !document.isLocked else { return }
 
         searchGeneration &+= 1
         let generation = searchGeneration

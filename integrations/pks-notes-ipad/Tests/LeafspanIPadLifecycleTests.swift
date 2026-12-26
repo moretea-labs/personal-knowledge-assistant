@@ -3698,4 +3698,47 @@ final class LeafspanIPadLifecycleTests: XCTestCase {
         XCTAssertEqual(resolved.richBlocks, blocks)
         XCTAssertEqual(resolved.segments, segments)
     }
+
+    func testPDFSupportGuardsLockedPDFMetadataAndSearch() async throws {
+        IPadPDFDocumentMemoryCache.shared.evictAll()
+        defer { IPadPDFDocumentMemoryCache.shared.evictAll() }
+
+        let renderer = UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 200, height: 200))
+        let pdfData = renderer.pdfData { ctx in
+            ctx.beginPage()
+            let text = "Leafspan Locked Search Token" as NSString
+            text.draw(at: CGPoint(x: 16, y: 24), withAttributes: [.font: UIFont.systemFont(ofSize: 12)])
+        }
+
+        let unlocked = try XCTUnwrap(PDFDocument(data: pdfData))
+        let lockedURL = tempWorkspace.appendingPathComponent("LockedSupport.pdf")
+        let ownerSecret = "owner-lock-key"
+        let userSecret = "user-lock-key"
+        let wrote = unlocked.write(
+            to: lockedURL,
+            withOptions: [
+                .ownerPasswordOption: ownerSecret,
+                .userPasswordOption: userSecret
+            ]
+        )
+        XCTAssertTrue(wrote)
+
+        let loadedResult = IPadPDFDocumentHelpers.loadDocumentAndMetadata(
+            url: lockedURL,
+            workspaceRoot: tempWorkspace,
+            storedStudyNotePath: nil
+        )
+        let lockedDoc = try XCTUnwrap(loadedResult.document)
+        XCTAssertTrue(lockedDoc.isLocked)
+        XCTAssertTrue(loadedResult.outlines.isEmpty)
+        XCTAssertTrue(loadedResult.highlights.isEmpty)
+        XCTAssertTrue(IPadPDFOutlineItem.extract(from: lockedDoc).isEmpty)
+        XCTAssertTrue(IPadPDFHighlightItem.extract(from: lockedDoc).isEmpty)
+        XCTAssertTrue(IPadPDFDocumentHelpers.search(in: lockedDoc, query: "Leafspan").isEmpty)
+        XCTAssertTrue(IPadPDFDocumentHelpers.clearInk(onPage: 1, in: lockedDoc).isEmpty)
+        let cleanData = await MainActor.run { IPadPDFDocumentHelpers.cleanDataRepresentation(of: lockedDoc) }
+        XCTAssertNil(cleanData)
+        let persisted = await IPadPDFDocumentHelpers.persistPDFDocument(lockedDoc, to: lockedURL)
+        XCTAssertFalse(persisted)
+    }
 }
