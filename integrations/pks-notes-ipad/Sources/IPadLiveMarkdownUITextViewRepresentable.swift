@@ -116,11 +116,14 @@ struct IPadLiveMarkdownUITextViewRepresentable: UIViewRepresentable {
 
         textView.onCheckboxToggled = { [weak coordinator = context.coordinator, weak textView] result in
             guard let coordinator, let textView else { return }
+            coordinator.lastSyncedText = result.text
             coordinator.parent.text = result.text
             coordinator.restyle(textView)
         }
 
         textView.text = text
+        context.coordinator.lastSyncedText = text
+        context.coordinator.lastTintColorRawValue = theme.rawValue
         context.coordinator.lastNoteURL = currentNoteURL
         context.coordinator.restyle(textView)
         if isScrollEnabled {
@@ -244,11 +247,15 @@ struct IPadLiveMarkdownUITextViewRepresentable: UIViewRepresentable {
 
     func updateUIView(_ textView: LiveMarkdownUITextView, context: Context) {
         context.coordinator.parent = self
-        textView.tintColor = UIColor(theme.accent)
+        if context.coordinator.lastTintColorRawValue != theme.rawValue {
+            context.coordinator.lastTintColorRawValue = theme.rawValue
+            textView.tintColor = UIColor(theme.accent)
+        }
         applyContainerLayout(to: textView)
 
         let noteChanged = context.coordinator.lastNoteURL != currentNoteURL
-        if noteChanged || (textView.markedTextRange == nil && !textView.isScribbleWriting && textView.text != text) {
+        let bindingDiverged = context.coordinator.lastSyncedText != text
+        if noteChanged || (bindingDiverged && textView.markedTextRange == nil && !textView.isScribbleWriting && textView.text != text) {
             if noteChanged { context.coordinator.lastNoteURL = currentNoteURL }
             context.coordinator.isProgrammaticUpdate = true
             let finalRange: NSRange
@@ -266,8 +273,9 @@ struct IPadLiveMarkdownUITextViewRepresentable: UIViewRepresentable {
                 }
                 finalRange = textView.applyExternalTextPreservingUndo(text, selection: chosen, registerUndo: isScrollEnabled)
             }
+            context.coordinator.lastSyncedText = text
             context.coordinator.isProgrammaticUpdate = false
-            context.coordinator.restyle(textView)
+            context.coordinator.restyle(textView, forceFullRestyle: noteChanged)
             let globalFinal = NSRange(location: finalRange.location + segmentOffset, length: finalRange.length)
             if selectionRange != globalFinal {
                 let scheduledNoteURL = currentNoteURL
@@ -297,6 +305,8 @@ struct IPadLiveMarkdownUITextViewRepresentable: UIViewRepresentable {
         var lastNoteURL: URL?
         var isProgrammaticUpdate = false
         private var isRestyling = false
+        var lastSyncedText: String = ""
+        var lastTintColorRawValue: String = ""
         private var lastThemeSignature: String = ""
         private var lastFittedHeight: CGFloat = 0
         private var lastStyledTextHash: Int = 0
@@ -359,6 +369,7 @@ struct IPadLiveMarkdownUITextViewRepresentable: UIViewRepresentable {
                 return
             }
             let updated = tv.text ?? ""
+            lastSyncedText = updated
             if parent.text != updated {
                 parent.text = updated
             }
@@ -398,6 +409,7 @@ struct IPadLiveMarkdownUITextViewRepresentable: UIViewRepresentable {
                 let safeLoc = min(continued.selection.location, maxLen)
                 let nextRange = NSRange(location: safeLoc, length: 0)
                 tv.selectedRange = nextRange
+                lastSyncedText = continued.text
                 parent.text = continued.text
                 let globalNext = NSRange(location: nextRange.location + parent.segmentOffset, length: nextRange.length)
                 let globalDoc: String
@@ -565,7 +577,7 @@ struct IPadLiveMarkdownUITextViewRepresentable: UIViewRepresentable {
             textView.typingAttributes = resolvedTyping
         }
 
-        func restyle(_ textView: LiveMarkdownUITextView, focusedOverride: Bool? = nil) {
+        func restyle(_ textView: LiveMarkdownUITextView, focusedOverride: Bool? = nil, forceFullRestyle: Bool = false) {
             guard !isRestyling else { return }
             isRestyling = true
             defer { isRestyling = false }
@@ -574,6 +586,13 @@ struct IPadLiveMarkdownUITextViewRepresentable: UIViewRepresentable {
             let savedOffset = textView.contentOffset
             let currentText = textView.text ?? ""
             let isFocused = focusedOverride ?? textView.isFirstResponder
+            let prevDoc = forceFullRestyle ? nil : cachedDocument
+            let prevSelection = lastStyledSelection
+            let prevFocused = lastStyledFocused
+            let prevThemeSig = lastThemeSignature
+            let newThemeSig = themeSignature()
+
+            lastSyncedText = currentText
             lastStyledTextHash = currentText.hashValue
             lastStyledLength = (currentText as NSString).length
             lastStyledSelection = savedSelection
@@ -581,7 +600,7 @@ struct IPadLiveMarkdownUITextViewRepresentable: UIViewRepresentable {
             lastStyledActiveBounds = isFocused
                 ? LeafspanLiveMarkdownEngine.activeLineBounds(in: currentText, selection: savedSelection)
                 : nil
-            lastThemeSignature = themeSignature()
+            lastThemeSignature = newThemeSig
 
             let externalRefs = parent.externalReferenceDefinitions
             let liveTheme = makeLiveTheme()
@@ -590,7 +609,12 @@ struct IPadLiveMarkdownUITextViewRepresentable: UIViewRepresentable {
                 selection: savedSelection,
                 theme: liveTheme,
                 externalReferenceDefinitions: externalRefs,
-                isFocused: isFocused
+                isFocused: isFocused,
+                previousDocument: prevDoc,
+                previousSelection: prevSelection,
+                previousIsFocused: prevFocused,
+                previousThemeSignature: prevThemeSig,
+                themeSignature: newThemeSig
             )
             if NSMaxRange(savedSelection) <= textView.textStorage.length,
                textView.selectedRange != savedSelection {

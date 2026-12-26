@@ -3370,4 +3370,91 @@ final class LeafspanIPadLifecycleTests: XCTestCase {
         XCTAssertTrue(replaced.contains("|   | 20 |   |"))
         XCTAssertTrue(replaced.hasSuffix("\n\nOutro"))
     }
+
+    func testLiveMarkdownIncrementalStylingTouchesOnlyEditedLine() {
+        let theme = IPadLiveMarkdownUITextViewRepresentable.makeLiveTheme(
+            theme: IPadActiveTheme.from(preset: .leafspan),
+            fontSize: 16,
+            lineSpacing: 6,
+            useSerifFont: false
+        )
+        let original = """
+        # Heading
+
+        First paragraph stays untouched.
+
+        Second paragraph is **bold** here.
+
+        Third paragraph stays untouched.
+        """
+        let storage = NSTextStorage(string: original)
+        let initialSelection = NSRange(location: 0, length: 0)
+        var restyledCount = 0
+        let initialDoc = IPadLiveMarkdownStyler.applyLiveStyling(
+            to: storage,
+            selection: initialSelection,
+            theme: theme,
+            isFocused: true,
+            lastRestyledLineCount: &restyledCount
+        )
+        XCTAssertNotNil(initialDoc)
+
+        // Insert plain characters inside the first paragraph while keeping the caret on the same line.
+        let editLoc = (original as NSString).range(of: "untouched").location
+        storage.replaceCharacters(in: NSRange(location: editLoc, length: 0), with: "totally ")
+        let editedSelection = NSRange(location: editLoc + 8, length: 0)
+        var incrementalCount = 0
+        let updatedDoc = IPadLiveMarkdownStyler.applyLiveStyling(
+            to: storage,
+            selection: editedSelection,
+            theme: theme,
+            isFocused: true,
+            previousDocument: initialDoc,
+            previousSelection: initialSelection,
+            previousIsFocused: true,
+            previousThemeSignature: "sig-v1",
+            themeSignature: "sig-v1",
+            lastRestyledLineCount: &incrementalCount
+        )
+        XCTAssertNotNil(updatedDoc)
+        XCTAssertLessThanOrEqual(incrementalCount, 2, "Single-line typing should only restyle the edited line and any newly deactivated line")
+        XCTAssertLessThan(incrementalCount, updatedDoc?.lines.count ?? 0)
+    }
+
+    func testLiveMarkdownIncrementalStylingRestylesLinesAfterCodeFenceToggle() {
+        let theme = IPadLiveMarkdownUITextViewRepresentable.makeLiveTheme(
+            theme: IPadActiveTheme.from(preset: .leafspan),
+            fontSize: 16,
+            lineSpacing: 6,
+            useSerifFont: false
+        )
+        let initial = "Intro\n```swift\nlet value = 1\n```\nOutro"
+        let storage = NSTextStorage(string: initial)
+        let initialDoc = IPadLiveMarkdownStyler.applyLiveStyling(
+            to: storage,
+            selection: NSRange(location: 0, length: 0),
+            theme: theme,
+            isFocused: false
+        )
+        XCTAssertNotNil(initialDoc)
+
+        // Change fence language from swift to python -> code line below must be included in incremental changes.
+        let langRange = (initial as NSString).range(of: "swift")
+        storage.replaceCharacters(in: langRange, with: "python")
+        let nextDoc = LeafspanLiveMarkdownEngine.parse(storage.string)
+        let changes = IPadLiveMarkdownIncrementalDiff.changedLines(
+            oldDocument: initialDoc!,
+            oldSelection: NSRange(location: 0, length: 0),
+            oldIsFocused: false,
+            newDocument: nextDoc,
+            newSelection: NSRange(location: 0, length: 0),
+            newIsFocused: false
+        )
+        XCTAssertNotNil(changes)
+        let changedIndices = Set(changes!.map { ch in
+            nextDoc.lines.firstIndex(where: { $0.lineRange == ch.line.lineRange }) ?? -1
+        })
+        XCTAssertTrue(changedIndices.contains(1), "Fence opening line must be restyled")
+        XCTAssertTrue(changedIndices.contains(2), "Code line inside fence must be restyled when language changes")
+    }
 }

@@ -22,7 +22,13 @@ enum IPadLiveMarkdownStyler {
         selection: NSRange,
         theme: IPadLiveMarkdownTheme,
         externalReferenceDefinitions: [String: String] = [:],
-        isFocused: Bool = true
+        isFocused: Bool = true,
+        previousDocument: LeafspanLiveMarkdownDocument? = nil,
+        previousSelection: NSRange? = nil,
+        previousIsFocused: Bool = false,
+        previousThemeSignature: String? = nil,
+        themeSignature: String? = nil,
+        lastRestyledLineCount: UnsafeMutablePointer<Int>? = nil
     ) -> LeafspanLiveMarkdownDocument? {
         let totalRange = NSRange(location: 0, length: textStorage.length)
         guard totalRange.length > 0 else { return nil }
@@ -34,51 +40,76 @@ enum IPadLiveMarkdownStyler {
         let baseFont = IPadLiveMarkdownFontCache.makeBodyFont(size: theme.bodyFontSize, serif: theme.useSerifFont, bold: false, italic: false)
         let monoFont = IPadLiveMarkdownFontCache.cachedMonospacedFont(size: max(12, theme.bodyFontSize - 1.5), weight: .regular)
         let hiddenFont = IPadLiveMarkdownFontCache.cachedSystemFont(size: 0.01)
-
-        let baseParagraph = makeBaseParagraph(lineSpacing: theme.lineSpacing)
-
-        textStorage.beginEditing()
-        defer { textStorage.endEditing() }
-
-        textStorage.setAttributes([
+        let baseAttrs: [NSAttributedString.Key: Any] = [
             .font: baseFont,
             .foregroundColor: theme.inkColor,
-            .paragraphStyle: baseParagraph
-        ], range: totalRange)
-
-        applyFrontmatter(doc.frontmatter, to: textStorage, selection: selection, isFocused: isFocused, theme: theme, monoFont: monoFont, hiddenFont: hiddenFont)
-
+            .paragraphStyle: makeBaseParagraph(lineSpacing: theme.lineSpacing)
+        ]
         let nsText = textStorage.string as NSString
-        var activeCodeLanguage: String? = nil
 
+        if let previousDocument, let previousSelection, let previousThemeSignature, let themeSignature,
+           previousThemeSignature == themeSignature,
+           let changes = IPadLiveMarkdownIncrementalDiff.changedLines(
+               oldDocument: previousDocument,
+               oldSelection: previousSelection,
+               oldIsFocused: previousIsFocused,
+               newDocument: doc,
+               newSelection: selection,
+               newIsFocused: isFocused
+           ) {
+            lastRestyledLineCount?.pointee = changes.count
+            guard !changes.isEmpty else { return doc }
+            applyLineChanges(changes, to: textStorage, nsText: nsText, baseAttrs: baseAttrs, theme: theme, monoFont: monoFont, hiddenFont: hiddenFont)
+            return doc
+        }
+
+        lastRestyledLineCount?.pointee = doc.lines.count
+        textStorage.beginEditing()
+        defer { textStorage.endEditing() }
+        textStorage.setAttributes(baseAttrs, range: totalRange)
+        applyFrontmatter(doc.frontmatter, to: textStorage, selection: selection, isFocused: isFocused, theme: theme, monoFont: monoFont, hiddenFont: hiddenFont)
+        var activeCodeLanguage: String? = nil
         for line in doc.lines where line.kind != .frontmatter {
             let isActive = isFocused && line.isActive(selection: selection)
-            applyLineStyle(
-                line,
-                to: textStorage,
-                nsText: nsText,
-                activeCodeLanguage: &activeCodeLanguage,
-                isActive: isActive,
-                theme: theme,
-                monoFont: monoFont,
-                hiddenFont: hiddenFont
-            )
-            let lineFontSize = fontSize(for: line.kind, theme: theme)
-            let isHeadingLine: Bool = if case .heading = line.kind { true } else { false }
-            for span in line.inlineSpans {
-                applyInlineSpan(
-                    span,
-                    to: textStorage,
-                    isActiveLine: isActive,
-                    baseFontSize: lineFontSize,
-                    preserveBold: isHeadingLine,
-                    theme: theme,
-                    hiddenFont: hiddenFont,
-                    monoFont: monoFont
-                )
-            }
+            applySingleLine(line, to: textStorage, nsText: nsText, activeCodeLanguage: &activeCodeLanguage, isActive: isActive, theme: theme, monoFont: monoFont, hiddenFont: hiddenFont)
         }
         return doc
+    }
+
+    private static func applyLineChanges(
+        _ changes: [IPadLiveMarkdownIncrementalDiff.LineChange],
+        to textStorage: NSTextStorage,
+        nsText: NSString,
+        baseAttrs: [NSAttributedString.Key: Any],
+        theme: IPadLiveMarkdownTheme,
+        monoFont: UIFont,
+        hiddenFont: UIFont
+    ) {
+        textStorage.beginEditing()
+        defer { textStorage.endEditing() }
+        for entry in changes {
+            textStorage.setAttributes(baseAttrs, range: entry.line.fullLineRange)
+            var lineCodeLang = entry.codeLanguageBeforeLine
+            applySingleLine(entry.line, to: textStorage, nsText: nsText, activeCodeLanguage: &lineCodeLang, isActive: entry.isActive, theme: theme, monoFont: monoFont, hiddenFont: hiddenFont)
+        }
+    }
+
+    private static func applySingleLine(
+        _ line: LeafspanLiveMarkdownLine,
+        to textStorage: NSTextStorage,
+        nsText: NSString,
+        activeCodeLanguage: inout String?,
+        isActive: Bool,
+        theme: IPadLiveMarkdownTheme,
+        monoFont: UIFont,
+        hiddenFont: UIFont
+    ) {
+        applyLineStyle(line, to: textStorage, nsText: nsText, activeCodeLanguage: &activeCodeLanguage, isActive: isActive, theme: theme, monoFont: monoFont, hiddenFont: hiddenFont)
+        let lineFontSize = fontSize(for: line.kind, theme: theme)
+        let isHeadingLine: Bool = if case .heading = line.kind { true } else { false }
+        for span in line.inlineSpans {
+            applyInlineSpan(span, to: textStorage, isActiveLine: isActive, baseFontSize: lineFontSize, preserveBold: isHeadingLine, theme: theme, hiddenFont: hiddenFont, monoFont: monoFont)
+        }
     }
 
     /// Incrementally restyles ONLY the lines whose active syntax-reveal state changed
