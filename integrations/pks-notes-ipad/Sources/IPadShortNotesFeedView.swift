@@ -110,6 +110,14 @@ struct IPadShortNotesFeedView: View {
     let onQuickCapture: (_ voice: Bool) -> Void
     let onShowToast: (String) -> Void
 
+    enum FeedFilter: Equatable, Hashable {
+        case all
+        case pinned
+        case voice
+        case tag(String)
+    }
+
+    @State private var activeFilter: FeedFilter = .all
     @State private var isSelectingForMerge = false
     @State private var mergeSelection: Set<URL> = []
     @State private var showsLegacyMigrationBanner = false
@@ -121,6 +129,44 @@ struct IPadShortNotesFeedView: View {
         return f
     }()
 
+    private var availableTags: [String] {
+        var counts: [String: Int] = [:]
+        for note in workspace.shortNotes {
+            for tag in note.tags {
+                counts[tag, default: 0] += 1
+            }
+        }
+        return counts.sorted { lhs, rhs in
+            if lhs.value != rhs.value { return lhs.value > rhs.value }
+            return lhs.key.localizedCaseInsensitiveCompare(rhs.key) == .orderedAscending
+        }.prefix(8).map(\.key)
+    }
+
+    private var hasPinnedNotes: Bool {
+        workspace.shortNotes.contains(where: \.isPinned)
+    }
+
+    private var hasVoiceNotes: Bool {
+        workspace.shortNotes.contains { $0.source?.hasPrefix("voice") == true }
+    }
+
+    private var filteredShortNotes: [LeafspanShortNote] {
+        switch activeFilter {
+        case .all:
+            return workspace.shortNotes
+        case .pinned:
+            return workspace.shortNotes.filter(\.isPinned)
+        case .voice:
+            return workspace.shortNotes.filter { $0.source?.hasPrefix("voice") == true }
+        case .tag(let tag):
+            return workspace.shortNotes.filter { $0.tags.contains(tag) }
+        }
+    }
+
+    private var showsFilterBar: Bool {
+        !isBatchSelecting && !isSelectingForMerge && !workspace.shortNotes.isEmpty
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             if isSelectingForMerge {
@@ -128,6 +174,11 @@ struct IPadShortNotesFeedView: View {
                     .padding(.horizontal, isCompact ? 16 : 24)
                     .padding(.top, 10)
                     .padding(.bottom, 6)
+            } else if showsFilterBar {
+                filterAndActionBar
+                    .padding(.horizontal, isCompact ? 16 : 24)
+                    .padding(.top, 10)
+                    .padding(.bottom, 4)
             }
 
             ScrollView {
@@ -138,14 +189,16 @@ struct IPadShortNotesFeedView: View {
 
                     if workspace.shortNotes.isEmpty {
                         emptyStateView
+                    } else if filteredShortNotes.isEmpty {
+                        filteredEmptyStateView
                     } else {
-                        ForEach(workspace.shortNotes) { note in
+                        ForEach(filteredShortNotes) { note in
                             shortNoteCard(note)
                         }
                     }
                 }
                 .padding(.horizontal, isCompact ? 16 : 24)
-                .padding(.top, 14)
+                .padding(.top, showsFilterBar ? 8 : 14)
                 .padding(.bottom, (isCompact || isBatchSelecting) ? 88 : 24)
             }
         }
@@ -166,6 +219,13 @@ struct IPadShortNotesFeedView: View {
             }
         }
         .onChange(of: workspace.shortNotes) { _, notes in
+            if case .tag(let tag) = activeFilter, !notes.contains(where: { $0.tags.contains(tag) }) {
+                activeFilter = .all
+            } else if activeFilter == .pinned, !notes.contains(where: \.isPinned) {
+                activeFilter = .all
+            } else if activeFilter == .voice, !notes.contains(where: { $0.source?.hasPrefix("voice") == true }) {
+                activeFilter = .all
+            }
             guard isSelectingForMerge else { return }
             let validURLs = Set(notes.compactMap { documentForNote($0)?.url.standardizedFileURL })
             mergeSelection.formIntersection(validURLs)
@@ -174,6 +234,112 @@ struct IPadShortNotesFeedView: View {
                 mergeSelection.removeAll()
             }
         }
+    }
+
+    private var filterAndActionBar: some View {
+        HStack(spacing: 8) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    filterChip(title: String(localized: "All"), isSelected: activeFilter == .all) {
+                        activeFilter = .all
+                    }
+                    if hasPinnedNotes {
+                        filterChip(
+                            title: String(localized: "Pinned"),
+                            systemImage: "pin.fill",
+                            isSelected: activeFilter == .pinned
+                        ) {
+                            activeFilter = activeFilter == .pinned ? .all : .pinned
+                        }
+                    }
+                    if hasVoiceNotes {
+                        filterChip(
+                            title: String(localized: "Voice"),
+                            systemImage: "waveform",
+                            isSelected: activeFilter == .voice
+                        ) {
+                            activeFilter = activeFilter == .voice ? .all : .voice
+                        }
+                    }
+                    ForEach(availableTags, id: \.self) { tag in
+                        filterChip(
+                            title: "#\(tag)",
+                            isSelected: activeFilter == .tag(tag)
+                        ) {
+                            activeFilter = activeFilter == .tag(tag) ? .all : .tag(tag)
+                        }
+                    }
+                }
+            }
+
+            if workspace.shortNotes.count >= 2 {
+                Button {
+                    withAnimation(.easeInOut(duration: 0.15)) {
+                        isSelectingForMerge = true
+                        mergeSelection.removeAll()
+                    }
+                } label: {
+                    Label(String(localized: "Merge"), systemImage: "doc.on.doc")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(appearance.theme.ink)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .background(Capsule(style: .continuous).fill(appearance.theme.surface))
+                        .overlay(Capsule(style: .continuous).strokeBorder(appearance.theme.hairline, lineWidth: 0.75))
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("leafspan.shortNotes.startMerge")
+            }
+        }
+    }
+
+    private func filterChip(
+        title: String,
+        systemImage: String? = nil,
+        isSelected: Bool,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack(spacing: 4) {
+                if let systemImage {
+                    Image(systemName: systemImage)
+                        .font(.system(size: 10, weight: .semibold))
+                }
+                Text(title)
+                    .font(.caption.weight(isSelected ? .semibold : .medium))
+            }
+            .foregroundStyle(isSelected ? Color.white : appearance.theme.secondaryInk)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .background(
+                Capsule(style: .continuous)
+                    .fill(isSelected ? appearance.theme.accent : appearance.theme.surface)
+            )
+            .overlay(
+                Capsule(style: .continuous)
+                    .strokeBorder(isSelected ? Color.clear : appearance.theme.hairline, lineWidth: 0.75)
+            )
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var filteredEmptyStateView: some View {
+        VStack(spacing: 12) {
+            Image(systemName: "line.3.horizontal.decrease.circle")
+                .font(.system(size: 26, weight: .medium))
+                .foregroundStyle(appearance.theme.mutedInk)
+            Text(String(localized: "No matching short notes"))
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(appearance.theme.ink)
+            Button(String(localized: "Clear Filter")) {
+                activeFilter = .all
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            .accessibilityIdentifier("leafspan.shortNotes.clearFilter")
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 44)
     }
 
     private var legacyMigrationBanner: some View {
@@ -350,7 +516,7 @@ struct IPadShortNotesFeedView: View {
 
                     if !note.tags.isEmpty {
                         HStack(spacing: 4) {
-                            ForEach(note.tags.prefix(3), id: \.self) { tag in
+                            ForEach(note.tags.prefix(2), id: \.self) { tag in
                                 Text("#\(tag)")
                                     .font(.caption2.weight(.medium))
                                     .foregroundStyle(appearance.theme.secondaryInk)
@@ -358,6 +524,58 @@ struct IPadShortNotesFeedView: View {
                                     .padding(.vertical, 2)
                                     .background(Capsule().fill(appearance.theme.canvas))
                             }
+                        }
+                    }
+
+                    if !showSelectionIndicator, let doc {
+                        let isItemBusy = mutationGate.isItemInFlight(doc.url)
+                        HStack(spacing: 2) {
+                            Button {
+                                let url = doc.url
+                                guard mutationGate.beginItemMutation(url) else { return }
+                                Task {
+                                    defer { mutationGate.endItemMutation(url) }
+                                    do {
+                                        let pinned = try await IPadShortNoteService.togglePinSerialized(at: url)
+                                        workspace.refreshShortNotes()
+                                        onShowToast(pinned ? String(localized: "Pinned to Widget") : String(localized: "Unpinned"))
+                                    } catch {
+                                        workspace.errorMessage = error.localizedDescription
+                                    }
+                                }
+                            } label: {
+                                Image(systemName: note.isPinned ? "pin.fill" : "pin")
+                                    .font(.system(size: 11, weight: .semibold))
+                                    .foregroundStyle(note.isPinned ? appearance.theme.accent : appearance.theme.mutedInk)
+                                    .frame(width: 26, height: 24)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(isItemBusy)
+                            .accessibilityLabel(note.isPinned ? String(localized: "Unpin") : String(localized: "Pin to Widget"))
+
+                            Button {
+                                let url = doc.url
+                                guard mutationGate.beginItemMutation(url) else { return }
+                                Task {
+                                    defer { mutationGate.endItemMutation(url) }
+                                    guard let promotedDoc = await workspace.promoteShortNote(doc, selectImmediately: false) else {
+                                        return
+                                    }
+                                    mergeSelection.remove(url.standardizedFileURL)
+                                    onShowToast(String(localized: "Promoted to Long Note"))
+                                    onOpenDocument(promotedDoc)
+                                }
+                            } label: {
+                                Image(systemName: "arrow.up.doc")
+                                    .font(.system(size: 11, weight: .semibold))
+                                    .foregroundStyle(appearance.theme.mutedInk)
+                                    .frame(width: 26, height: 24)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(isItemBusy)
+                            .accessibilityLabel(String(localized: "Promote to Long Note"))
                         }
                     }
                 }

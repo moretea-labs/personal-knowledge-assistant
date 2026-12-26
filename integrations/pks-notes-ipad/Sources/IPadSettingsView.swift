@@ -451,13 +451,6 @@ struct IPadSettingsView: View {
                     .fontWeight(.medium)
             }
 
-            if !isProActive {
-                Button { showingProPaywall = true } label: {
-                    Label(String(localized: "Upgrade to Leafspan Pro"), systemImage: "sparkles")
-                }
-                .accessibilityIdentifier("leafspan.settings.upgradePro")
-            }
-
             if !purchases.isLocalQA {
                 Button {
                     Task {

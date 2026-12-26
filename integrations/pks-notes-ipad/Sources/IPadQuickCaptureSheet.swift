@@ -14,11 +14,24 @@ struct IPadQuickCaptureSheet: View {
     @State private var titleText = ""
     @State private var bodyText = ""
     @State private var selectedTags: Set<String> = []
+    @State private var customTagDraft = ""
     @State private var showsTagPicker = false
     @State private var usedVoice = false
     @State private var isSaving = false
     @State private var voiceStartTask: Task<Void, Never>?
     @FocusState private var bodyFocused: Bool
+
+    private var allDisplayTags: [String] {
+        var seen = Set<String>()
+        var ordered: [String] = []
+        for tag in selectedTags.sorted() where seen.insert(tag).inserted {
+            ordered.append(tag)
+        }
+        for tag in suggestedTags where seen.insert(tag).inserted {
+            ordered.append(tag)
+        }
+        return ordered
+    }
 
     private var canSave: Bool {
         !isSaving && !bodyText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -34,7 +47,7 @@ struct IPadQuickCaptureSheet: View {
                     .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(appearance.theme.surface))
                     .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(appearance.theme.hairline, lineWidth: 0.75))
 
-                if showsTagPicker, !suggestedTags.isEmpty {
+                if showsTagPicker {
                     tagStrip
                 }
 
@@ -90,22 +103,58 @@ struct IPadQuickCaptureSheet: View {
         }
     }
 
+    private func addCustomTag() {
+        let cleaned = customTagDraft
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .trimmingCharacters(in: CharacterSet(charactersIn: "#"))
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleaned.isEmpty else { return }
+        selectedTags.insert(cleaned)
+        customTagDraft = ""
+    }
+
     private var tagStrip: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 6) {
-                ForEach(suggestedTags, id: \.self) { tag in
-                    let active = selectedTags.contains(tag)
-                    Button {
-                        if active { selectedTags.remove(tag) } else { selectedTags.insert(tag) }
-                    } label: {
-                        Text("#\(tag)")
-                            .font(.caption.weight(active ? .semibold : .medium))
-                            .foregroundStyle(active ? Color.white : appearance.theme.secondaryInk)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 5)
-                            .background(Capsule(style: .continuous).fill(active ? appearance.theme.accent : appearance.theme.surface))
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                TextField(String(localized: "New tag…"), text: $customTagDraft)
+                    .font(.caption)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .submitLabel(.done)
+                    .onSubmit(addCustomTag)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(appearance.theme.surface))
+                    .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(appearance.theme.hairline, lineWidth: 0.75))
+                    .accessibilityIdentifier("leafspan.quickCapture.newTagInput")
+
+                Button(String(localized: "Add"), action: addCustomTag)
+                    .font(.caption.weight(.semibold))
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .disabled(customTagDraft.trimmingCharacters(in: CharacterSet(charactersIn: "# \t\n")).isEmpty)
+                    .accessibilityIdentifier("leafspan.quickCapture.addTagButton")
+            }
+
+            if !allDisplayTags.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach(allDisplayTags, id: \.self) { tag in
+                            let active = selectedTags.contains(tag)
+                            Button {
+                                if active { selectedTags.remove(tag) } else { selectedTags.insert(tag) }
+                            } label: {
+                                Text("#\(tag)")
+                                    .font(.caption.weight(active ? .semibold : .medium))
+                                    .foregroundStyle(active ? Color.white : appearance.theme.secondaryInk)
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 5)
+                                    .background(Capsule(style: .continuous).fill(active ? appearance.theme.accent : appearance.theme.surface))
+                                    .overlay(Capsule(style: .continuous).strokeBorder(active ? Color.clear : appearance.theme.hairline, lineWidth: 0.75))
+                            }
+                            .buttonStyle(.plain)
+                        }
                     }
-                    .buttonStyle(.plain)
                 }
             }
         }
@@ -196,20 +245,31 @@ struct IPadQuickCaptureSheet: View {
             .buttonStyle(.plain)
             .accessibilityLabel(String(localized: "Voice Capture"))
 
-            if !suggestedTags.isEmpty {
-                Button {
-                    showsTagPicker.toggle()
-                } label: {
-                    Image(systemName: selectedTags.isEmpty ? "number" : "number.circle.fill")
+            Button {
+                showsTagPicker.toggle()
+            } label: {
+                ZStack(alignment: .topTrailing) {
+                    Image(systemName: (selectedTags.isEmpty && !showsTagPicker) ? "number" : "number.circle.fill")
                         .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(selectedTags.isEmpty ? appearance.theme.ink : appearance.theme.accent)
+                        .foregroundStyle((selectedTags.isEmpty && !showsTagPicker) ? appearance.theme.ink : appearance.theme.accent)
                         .frame(width: 44, height: 42)
                         .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(appearance.theme.surface))
-                        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(appearance.theme.hairline, lineWidth: 0.75))
+                        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder((selectedTags.isEmpty && !showsTagPicker) ? appearance.theme.hairline : appearance.theme.accent.opacity(0.45), lineWidth: 0.75))
+
+                    if !selectedTags.isEmpty {
+                        Text("\(selectedTags.count)")
+                            .font(.system(size: 9, weight: .bold).monospacedDigit())
+                            .foregroundStyle(Color.white)
+                            .padding(.horizontal, 4)
+                            .padding(.vertical, 1)
+                            .background(Capsule().fill(appearance.theme.accent))
+                            .offset(x: 4, y: -4)
+                    }
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel(String(localized: "Tags"))
             }
+            .buttonStyle(.plain)
+            .accessibilityLabel(String(localized: "Tags"))
+            .accessibilityIdentifier("leafspan.quickCapture.tagsToggle")
 
             Button {
                 saveAndDismiss(openAfterSave: false)

@@ -643,3 +643,8 @@
 "Cited passage moved · p. %d" = "引用选区已变动，已跳转第 %d 页";
 "Jumped to p. %d" = "已跳转至第 %d 页";
 "Page %d is out of range" = "第 %d 页超出范围";
+"Voice" = "语音";
+"Merge" = "合并";
+"New tag…" = "新建标签…";
+"No matching short notes" = "没有匹配的短笔记";
+"Clear Filter" = "清除筛选";
