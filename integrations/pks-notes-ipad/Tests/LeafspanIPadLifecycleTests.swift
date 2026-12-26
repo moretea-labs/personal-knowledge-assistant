@@ -3194,4 +3194,14 @@ final class LeafspanIPadLifecycleTests: XCTestCase {
             .empty
         )
     }
+
+    func testHandwrittenDockLayoutPolicyEnforces44ptTargetAndIdentifiers() {
+        XCTAssertGreaterThanOrEqual(IPadHandwrittenDockLayoutPolicy.minimumInteractiveTarget, 44)
+        XCTAssertEqual(IPadHandwrittenDockLayoutPolicy.topToolSpacing(isCompact: true), 2)
+        XCTAssertEqual(IPadHandwrittenDockLayoutPolicy.topToolSpacing(isCompact: false), 0)
+        XCTAssertEqual(IPadHandwrittenDockLayoutPolicy.toolAccessibilityIdentifier(for: .pen), "leafspan.handwritten.tool.pen")
+        XCTAssertEqual(IPadHandwrittenDockLayoutPolicy.toolAccessibilityIdentifier(for: .highlighter), "leafspan.handwritten.tool.highlighter")
+        XCTAssertEqual(IPadHandwrittenDockLayoutPolicy.toolAccessibilityIdentifier(for: .eraser), "leafspan.handwritten.tool.eraser")
+        XCTAssertEqual(IPadHandwrittenDockLayoutPolicy.toolAccessibilityIdentifier(for: .lasso), "leafspan.handwritten.tool.lasso")
+    }
 }

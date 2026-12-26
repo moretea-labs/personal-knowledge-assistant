@@ -1674,13 +1674,75 @@ final class LeafspanIPadUITests: XCTestCase {
         handCard.tap()
 
         let shapesMenu = app.buttons["leafspan.handwritten.shapes"]
+        let selectShapes = app.buttons["leafspan.handwritten.selectShapes"]
+        let penTool = app.buttons["leafspan.handwritten.tool.pen"]
+        let highlighterTool = app.buttons["leafspan.handwritten.tool.highlighter"]
+        let eraserTool = app.buttons["leafspan.handwritten.tool.eraser"]
+        let lassoTool = app.buttons["leafspan.handwritten.tool.lasso"]
         let shareButton = app.buttons["leafspan.handwritten.share"]
         let undoButton = app.buttons["leafspan.handwritten.undo"]
+        let prevPageButton = app.buttons["leafspan.handwritten.prevPage"]
+        let nextPageButton = app.buttons["leafspan.handwritten.nextPage"]
         let addPageButton = app.buttons["leafspan.handwritten.addPage"]
         let pagesButton = app.buttons["leafspan.handwritten.pages"]
         XCTAssertTrue(shapesMenu.waitForExistence(timeout: 8))
+        XCTAssertTrue(selectShapes.waitForExistence(timeout: 4))
+        XCTAssertTrue(penTool.waitForExistence(timeout: 4))
+        XCTAssertTrue(highlighterTool.exists)
+        XCTAssertTrue(eraserTool.exists)
+        XCTAssertTrue(lassoTool.exists)
         XCTAssertTrue(shareButton.waitForExistence(timeout: 4))
         XCTAssertTrue(pagesButton.waitForExistence(timeout: 4))
+        XCTAssertTrue(prevPageButton.exists)
+        XCTAssertTrue(nextPageButton.exists)
+
+        for (name, control) in [
+            ("Pen", penTool),
+            ("Highlighter", highlighterTool),
+            ("Eraser", eraserTool),
+            ("Lasso", lassoTool),
+            ("Select Shapes", selectShapes),
+            ("Shapes", shapesMenu),
+            ("Undo", undoButton),
+            ("Previous Page", prevPageButton),
+            ("Pages", pagesButton),
+            ("Next Page", nextPageButton),
+            ("Add Page", addPageButton),
+            ("Share", shareButton),
+        ] {
+            XCTAssertGreaterThanOrEqual(control.frame.width, 43.5, "\(name) must meet 44pt width target")
+            XCTAssertGreaterThanOrEqual(control.frame.height, 43.5, "\(name) must meet 44pt height target")
+        }
+        XCTAssertFalse(penTool.frame.intersects(highlighterTool.frame), "Tool buttons must not overlap")
+        XCTAssertFalse(selectShapes.frame.intersects(shapesMenu.frame), "Select Shapes and Shapes must not overlap")
+        XCTAssertFalse(pagesButton.frame.intersects(nextPageButton.frame), "Pages and Next Page must not overlap")
+        let windowFrame = app.windows.firstMatch.frame
+        XCTAssertGreaterThanOrEqual(penTool.frame.minX, 0, "Top dock leading edge must stay inside viewport")
+        XCTAssertLessThanOrEqual(shareButton.frame.maxX, windowFrame.maxX + 1, "Bottom dock trailing edge must not clip viewport")
+
+        XCTAssertTrue(penTool.isSelected, "Pen tool should start selected")
+        XCTAssertFalse(eraserTool.isSelected)
+        eraserTool.tap()
+        XCTAssertTrue(eraserTool.isSelected, "Tapping Eraser must update selected trait")
+        XCTAssertFalse(penTool.isSelected)
+        let strokeChip = app.buttons["leafspan.handwritten.eraser.stroke"]
+        let precisionChip = app.buttons["leafspan.handwritten.eraser.precision"]
+        XCTAssertTrue(strokeChip.waitForExistence(timeout: 3))
+        XCTAssertGreaterThanOrEqual(strokeChip.frame.height, 43.5, "Stroke eraser chip must meet 44pt height target")
+        XCTAssertTrue(precisionChip.exists)
+        XCTAssertGreaterThanOrEqual(precisionChip.frame.height, 43.5, "Precision eraser chip must meet 44pt height target")
+        selectShapes.tap()
+        XCTAssertTrue(selectShapes.isSelected, "Tapping Select Shapes must update selected trait")
+        penTool.tap()
+        XCTAssertTrue(penTool.isSelected)
+        XCTAssertFalse(selectShapes.isSelected)
+
+        if let shotDir = ProcessInfo.processInfo.environment["LEAFSPAN_UI_SHOT_DIR"], !shotDir.isEmpty {
+            let dirURL = URL(fileURLWithPath: shotDir, isDirectory: true)
+            try FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
+            try XCUIScreen.main.screenshot().pngRepresentation
+                .write(to: dirURL.appendingPathComponent("handwritten_dock_44pt.png"), options: .atomic)
+        }
 
         // Add a shape so the page has diagram content, then clear the Undo stack via page switch or verify Clear Page pushes pageClear undo.
         shapesMenu.tap()

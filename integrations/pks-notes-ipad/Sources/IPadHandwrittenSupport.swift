@@ -1,6 +1,28 @@
 import LeafspanShared
 import SwiftUI
 
+enum IPadHandwrittenDockLayoutPolicy {
+    static let minimumInteractiveTarget: CGFloat = LeafspanDesignMetrics.minimumInteractiveTarget
+
+    static func topToolSpacing(isCompact: Bool) -> CGFloat {
+        isCompact ? 2 : 0
+    }
+
+    static func toolAccessibilityIdentifier(for kind: LeafspanInkToolKind) -> String {
+        "leafspan.handwritten.tool.\(String(describing: kind))"
+    }
+}
+
+extension View {
+    func handwrittenDockTarget(
+        minWidth: CGFloat? = IPadHandwrittenDockLayoutPolicy.minimumInteractiveTarget,
+        minHeight: CGFloat = IPadHandwrittenDockLayoutPolicy.minimumInteractiveTarget
+    ) -> some View {
+        frame(minWidth: minWidth, minHeight: minHeight)
+            .contentShape(Rectangle())
+    }
+}
+
 enum IPadHandwrittenPagesPresentationKind: Equatable {
     case sheet
     case popover

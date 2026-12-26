@@ -690,7 +690,7 @@ struct IPadHandwrittenNoteView: View {
     private var topToolDock: some View {
         IPadFloatingGlassPill(cornerRadius: 20) {
             ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 4) {
+            HStack(spacing: IPadHandwrittenDockLayoutPolicy.topToolSpacing(isCompact: horizontalSizeClass == .compact)) {
                 toolButton(.pen, symbol: "pencil.tip", label: String(localized: "Pen"))
                 toolButton(.highlighter, symbol: "highlighter", label: String(localized: "Highlighter"))
                 toolButton(.eraser, symbol: "eraser", label: String(localized: "Eraser"))
@@ -706,14 +706,17 @@ struct IPadHandwrittenNoteView: View {
                     Image(systemName: isShapeSelectMode ? "cursorarrow.rays" : "cursorarrow")
                         .font(.system(size: 14.5, weight: .semibold))
                         .foregroundStyle(isShapeSelectMode ? appearance.theme.accent : appearance.theme.ink)
-                        .frame(width: 38, height: 38)
+                        .frame(width: 36, height: 36)
                         .background(
                             RoundedRectangle(cornerRadius: 10, style: .continuous)
                                 .fill(isShapeSelectMode ? appearance.theme.selectionFill : Color.clear)
                         )
+                        .handwrittenDockTarget()
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(String(localized: "Select Shapes"))
+                .accessibilityAddTraits(isShapeSelectMode ? .isSelected : [])
+                .accessibilityIdentifier("leafspan.handwritten.selectShapes")
 
                 Menu {
                     Button { addFlowchartNode(shape: .rectangle, defaultTitle: String(localized: "Process")) } label: {
@@ -747,8 +750,7 @@ struct IPadHandwrittenNoteView: View {
                     Image(systemName: "square.on.circle")
                         .font(.system(size: 14.5, weight: .medium))
                         .foregroundStyle(appearance.theme.ink)
-                        .frame(width: 36, height: 36)
-                        .contentShape(Rectangle())
+                        .handwrittenDockTarget()
                 }
                 .accessibilityLabel(String(localized: "Shapes"))
                 .accessibilityIdentifier("leafspan.handwritten.shapes")
@@ -756,11 +758,19 @@ struct IPadHandwrittenNoteView: View {
                 if !isShapeSelectMode && inkState.tool.kind == .eraser {
                     dividerBar
                     HStack(spacing: 3) {
-                        eraserModeChip(title: String(localized: "Stroke"), active: !inkState.usesPixelEraser) {
+                        eraserModeChip(
+                            title: String(localized: "Stroke"),
+                            active: !inkState.usesPixelEraser,
+                            identifier: "leafspan.handwritten.eraser.stroke"
+                        ) {
                             inkState.usesPixelEraser = false
                             showTransientStatus(String(localized: "Stroke eraser · Removes whole strokes"))
                         }
-                        eraserModeChip(title: String(localized: "Precision"), active: inkState.usesPixelEraser) {
+                        eraserModeChip(
+                            title: String(localized: "Precision"),
+                            active: inkState.usesPixelEraser,
+                            identifier: "leafspan.handwritten.eraser.precision"
+                        ) {
                             inkState.usesPixelEraser = true
                             showTransientStatus(String(localized: "Precision eraser · Erases by pixel"))
                         }
@@ -849,11 +859,7 @@ struct IPadHandwrittenNoteView: View {
                                 RoundedRectangle(cornerRadius: 10, style: .continuous)
                                     .fill(inkState.inputPolicy.fingerDraws ? appearance.theme.selectionFill : Color.clear)
                             )
-                            .frame(
-                                minWidth: LeafspanDesignMetrics.minimumInteractiveTarget,
-                                minHeight: LeafspanDesignMetrics.minimumInteractiveTarget
-                            )
-                            .contentShape(Rectangle())
+                            .handwrittenDockTarget()
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(String(localized: "Draw with Finger"))
@@ -868,11 +874,7 @@ struct IPadHandwrittenNoteView: View {
                     Image(systemName: "arrow.uturn.backward")
                         .font(.system(size: 14, weight: .medium))
                         .foregroundStyle(canUndoAny ? appearance.theme.ink : appearance.theme.mutedInk)
-                        .frame(
-                            minWidth: LeafspanDesignMetrics.minimumInteractiveTarget,
-                            minHeight: LeafspanDesignMetrics.minimumInteractiveTarget
-                        )
-                        .contentShape(Rectangle())
+                        .handwrittenDockTarget()
                 }
                 .buttonStyle(.plain)
                 .disabled(!canUndoAny)
@@ -886,11 +888,7 @@ struct IPadHandwrittenNoteView: View {
                     Image(systemName: "arrow.uturn.forward")
                         .font(.system(size: 14, weight: .medium))
                         .foregroundStyle(canRedoAny ? appearance.theme.ink : appearance.theme.mutedInk)
-                        .frame(
-                            minWidth: LeafspanDesignMetrics.minimumInteractiveTarget,
-                            minHeight: LeafspanDesignMetrics.minimumInteractiveTarget
-                        )
-                        .contentShape(Rectangle())
+                        .handwrittenDockTarget()
                 }
                 .buttonStyle(.plain)
                 .disabled(!canRedoAny)
@@ -909,11 +907,7 @@ struct IPadHandwrittenNoteView: View {
                     Image(systemName: "arrow.up.left.and.arrow.down.right")
                         .font(.system(size: 13, weight: .medium))
                         .foregroundStyle(appearance.theme.secondaryInk)
-                        .frame(
-                            minWidth: LeafspanDesignMetrics.minimumInteractiveTarget,
-                            minHeight: LeafspanDesignMetrics.minimumInteractiveTarget
-                        )
-                        .contentShape(Rectangle())
+                        .handwrittenDockTarget()
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(String(localized: "Hide Toolbars"))
@@ -966,11 +960,7 @@ struct IPadHandwrittenNoteView: View {
                         Image(systemName: "chevron.left")
                             .font(.system(size: 13, weight: .semibold))
                             .foregroundStyle(currentPageIndex > 0 ? appearance.theme.ink : appearance.theme.mutedInk)
-                            .frame(
-                                minWidth: LeafspanDesignMetrics.minimumInteractiveTarget,
-                                minHeight: LeafspanDesignMetrics.minimumInteractiveTarget
-                            )
-                            .contentShape(Rectangle())
+                        .handwrittenDockTarget()
                     }
                     .buttonStyle(.plain)
                     .disabled(currentPageIndex <= 0)
@@ -1028,7 +1018,7 @@ struct IPadHandwrittenNoteView: View {
                         Image(systemName: "chevron.right")
                             .font(.system(size: 13, weight: .semibold))
                             .foregroundStyle(currentPageIndex + 1 < activePageCount ? appearance.theme.ink : appearance.theme.mutedInk)
-                            .frame(width: 36, height: 36)
+                        .handwrittenDockTarget()
                     }
                     .buttonStyle(.plain)
                     .disabled(currentPageIndex + 1 >= activePageCount)
@@ -1195,14 +1185,14 @@ struct IPadHandwrittenNoteView: View {
                     Image(systemName: "square.and.arrow.up")
                         .font(.system(size: 14, weight: .medium))
                         .foregroundStyle(appearance.theme.ink)
-                        .frame(width: 36, height: 36)
+                        .handwrittenDockTarget()
                 }
                 .disabled(isExporting)
                 .accessibilityLabel(String(localized: "Share"))
                 .accessibilityIdentifier("leafspan.handwritten.share")
             }
             .padding(.horizontal, 8)
-            .padding(.vertical, 4)
+            .padding(.vertical, 0)
             }
             .scrollDisabled(horizontalSizeClass != .compact)
             .fixedSize(horizontal: horizontalSizeClass != .compact, vertical: true)
@@ -1917,7 +1907,7 @@ struct IPadHandwrittenNoteView: View {
         }
     }
 
-    private func eraserModeChip(title: String, active: Bool, action: @escaping () -> Void) -> some View {
+    private func eraserModeChip(title: String, active: Bool, identifier: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(title)
                 .font(.caption.weight(active ? .semibold : .medium))
@@ -1928,8 +1918,11 @@ struct IPadHandwrittenNoteView: View {
                     RoundedRectangle(cornerRadius: 8, style: .continuous)
                         .fill(active ? appearance.theme.selectionFill : Color.clear)
                 )
+                .handwrittenDockTarget(minWidth: nil)
         }
         .buttonStyle(.plain)
+        .accessibilityAddTraits(active ? .isSelected : [])
+        .accessibilityIdentifier(identifier)
     }
 
     private var infiniteCanvasMinimap: some View {
@@ -1991,7 +1984,7 @@ struct IPadHandwrittenNoteView: View {
         Rectangle()
             .fill(appearance.theme.hairline)
             .frame(width: 1, height: 20)
-            .padding(.horizontal, 3)
+            .padding(.horizontal, 2)
     }
 
     private func toolButton(_ kind: LeafspanInkToolKind, symbol: String, label: String) -> some View {
@@ -2007,14 +2000,17 @@ struct IPadHandwrittenNoteView: View {
             Image(systemName: symbol)
                 .font(.system(size: 15, weight: .semibold))
                 .foregroundStyle(selected ? appearance.theme.accent : appearance.theme.ink)
-                .frame(width: 38, height: 38)
+                .frame(width: 36, height: 36)
                 .background(
                     RoundedRectangle(cornerRadius: 10, style: .continuous)
                         .fill(selected ? appearance.theme.selectionFill : Color.clear)
                 )
+                .handwrittenDockTarget()
         }
         .buttonStyle(.plain)
         .accessibilityLabel(label)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityIdentifier(IPadHandwrittenDockLayoutPolicy.toolAccessibilityIdentifier(for: kind))
     }
 
     private var paperBackdrop: some View {
@@ -2936,11 +2932,11 @@ private struct IPadZoomResetBadge: View {
                         .font(.caption.weight(.semibold).monospacedDigit())
                         .foregroundStyle(isZoomed ? appearance.theme.accent : appearance.theme.secondaryInk)
                         .padding(.horizontal, 8)
-                        .frame(height: 36)
-                        .contentShape(Rectangle())
+                        .handwrittenDockTarget()
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(String(localized: "Reset Zoom"))
+                .accessibilityIdentifier("leafspan.handwritten.zoomReset")
             }
         }
     }
