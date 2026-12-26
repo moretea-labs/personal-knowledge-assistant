@@ -608,6 +608,17 @@ struct GlobalSearchSettingsView: View {
     }
 }
 
+enum AttachmentPreviewImageLoader {
+    static func isCloudEvicted(_ url: URL) -> Bool {
+        WorkspaceFiles.isDataless(url) || LeafspanCloudFileInspector.hasEvictedPlaceholder(at: url)
+    }
+
+    static func loadImage(at url: URL) -> NSImage? {
+        guard !isCloudEvicted(url) else { return nil }
+        return NSImage(contentsOf: url)
+    }
+}
+
 private struct AttachmentPreviewSheet: View {
     let item: AttachmentPreviewItem
     let chinese: Bool
@@ -633,7 +644,26 @@ private struct AttachmentPreviewSheet: View {
                 .foregroundStyle(.secondary)
             }
 
-            if let image = NSImage(contentsOf: item.url) {
+            if AttachmentPreviewImageLoader.isCloudEvicted(item.url) {
+                HStack(spacing: 10) {
+                    Image(systemName: "icloud.and.arrow.down")
+                        .font(.system(size: 24))
+                        .foregroundStyle(.secondary)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(chinese ? "此附件仅在 iCloud 中" : "Stored in iCloud")
+                            .font(.subheadline.weight(.medium))
+                        Text(chinese
+                            ? "尚未下载到本地，请在 Finder 中下载后再预览。"
+                            : "Not downloaded locally. Download it in Finder to preview.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .padding()
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color.secondary.opacity(0.08))
+                .clipShape(RoundedRectangle(cornerRadius: 8))
+            } else if let image = AttachmentPreviewImageLoader.loadImage(at: item.url) {
                 Image(nsImage: image)
                     .resizable()
                     .scaledToFit()

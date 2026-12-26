@@ -2487,6 +2487,8 @@ final class PKSNotesTests: XCTestCase {
         try Data("placeholder".utf8).write(to: placeholder)
         XCTAssertNil(LocalAttachmentImageMetadata.inspect(evicted))
         XCTAssertNil(LocalAttachmentImageDecoder.decodeStatic(evicted))
+        XCTAssertTrue(AttachmentPreviewImageLoader.isCloudEvicted(evicted))
+        XCTAssertNil(AttachmentPreviewImageLoader.loadImage(at: evicted))
     }
     func testLocalAttachmentStaticDecoderDownsamplesLargeImagesBeforeDisplay() throws {
         let fm = FileManager.default
