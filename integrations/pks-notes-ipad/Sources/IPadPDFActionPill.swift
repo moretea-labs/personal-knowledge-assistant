@@ -14,6 +14,34 @@ enum IPadPDFSearchPresentationPolicy {
     }
 }
 
+enum IPadPDFActionPillLayoutPolicy {
+    static var minimumInteractiveTarget: CGFloat {
+        LeafspanDesignMetrics.minimumInteractiveTarget
+    }
+
+    static func spacing(isCompact: Bool) -> CGFloat {
+        isCompact ? 0 : 2
+    }
+
+    static func horizontalPadding(isCompact: Bool) -> CGFloat {
+        isCompact ? 6 : 8
+    }
+
+    static func dividerHorizontalPadding(isCompact: Bool) -> CGFloat {
+        isCompact ? 2 : 4
+    }
+}
+
+private extension View {
+    func pdfPillInteractiveTarget() -> some View {
+        frame(
+            minWidth: IPadPDFActionPillLayoutPolicy.minimumInteractiveTarget,
+            minHeight: IPadPDFActionPillLayoutPolicy.minimumInteractiveTarget
+        )
+        .contentShape(Rectangle())
+    }
+}
+
 struct IPadPDFActionPill<SearchPopover: View, OutlinePopover: View, HighlightsPopover: View>: View {
     let currentPage: Int
     let pageCount: Int
@@ -72,7 +100,7 @@ struct IPadPDFActionPill<SearchPopover: View, OutlinePopover: View, HighlightsPo
     var body: some View {
         IPadFloatingGlassPill(cornerRadius: 20) {
             if isCompact {
-                HStack(spacing: 4) {
+                HStack(spacing: IPadPDFActionPillLayoutPolicy.spacing(isCompact: true)) {
                     pageNavigationControls
                     divider
                     highlightMenu
@@ -88,8 +116,8 @@ struct IPadPDFActionPill<SearchPopover: View, OutlinePopover: View, HighlightsPo
                     searchButton
                     compactMoreMenu
                 }
-                .padding(.horizontal, 8)
-                .padding(.vertical, 4)
+                .padding(.horizontal, IPadPDFActionPillLayoutPolicy.horizontalPadding(isCompact: true))
+                .padding(.vertical, 2)
                 .background {
                     Color.clear
                         .sheet(isPresented: isOutlinePresented) {
@@ -119,7 +147,7 @@ struct IPadPDFActionPill<SearchPopover: View, OutlinePopover: View, HighlightsPo
                         }
                 }
             } else {
-                HStack(spacing: 4) {
+                HStack(spacing: IPadPDFActionPillLayoutPolicy.spacing(isCompact: false)) {
                     pageNavigationControls
                     if hasPageReference {
                         divider
@@ -149,8 +177,8 @@ struct IPadPDFActionPill<SearchPopover: View, OutlinePopover: View, HighlightsPo
                     divider
                     studyNoteMenu
                 }
-                .padding(.horizontal, 8)
-                .padding(.vertical, 4)
+                .padding(.horizontal, IPadPDFActionPillLayoutPolicy.horizontalPadding(isCompact: false))
+                .padding(.vertical, 2)
                 .fixedSize(horizontal: true, vertical: true)
             }
         }
@@ -285,7 +313,7 @@ struct IPadPDFActionPill<SearchPopover: View, OutlinePopover: View, HighlightsPo
             Image(systemName: "ellipsis.circle")
                 .font(.system(size: 15, weight: .semibold))
                 .foregroundStyle((isPDFInkMode || isRegionExcerptMode || showsStudyNote) ? theme.accent : theme.ink)
-                .frame(width: 38, height: 38)
+                .pdfPillInteractiveTarget()
         }
         .accessibilityLabel(String(localized: "More Actions"))
         .accessibilityIdentifier("leafspan.pdf.more")
@@ -295,7 +323,7 @@ struct IPadPDFActionPill<SearchPopover: View, OutlinePopover: View, HighlightsPo
         Rectangle()
             .fill(theme.hairline)
             .frame(width: 1, height: 18)
-            .padding(.horizontal, 4)
+            .padding(.horizontal, IPadPDFActionPillLayoutPolicy.dividerHorizontalPadding(isCompact: isCompact))
     }
 
     @ViewBuilder
@@ -306,11 +334,7 @@ struct IPadPDFActionPill<SearchPopover: View, OutlinePopover: View, HighlightsPo
         } label: {
             Image(systemName: "chevron.left")
                 .font(.system(size: 14, weight: .semibold))
-                .frame(
-                    minWidth: LeafspanDesignMetrics.minimumInteractiveTarget,
-                    minHeight: LeafspanDesignMetrics.minimumInteractiveTarget
-                )
-                .contentShape(Rectangle())
+                .pdfPillInteractiveTarget()
         }
         .buttonStyle(.plain)
         .disabled(currentPage <= 1)
@@ -328,11 +352,7 @@ struct IPadPDFActionPill<SearchPopover: View, OutlinePopover: View, HighlightsPo
         } label: {
             Image(systemName: "chevron.right")
                 .font(.system(size: 14, weight: .semibold))
-                .frame(
-                    minWidth: LeafspanDesignMetrics.minimumInteractiveTarget,
-                    minHeight: LeafspanDesignMetrics.minimumInteractiveTarget
-                )
-                .contentShape(Rectangle())
+                .pdfPillInteractiveTarget()
         }
         .buttonStyle(.plain)
         .disabled(currentPage >= pageCount)
@@ -380,11 +400,12 @@ struct IPadPDFActionPill<SearchPopover: View, OutlinePopover: View, HighlightsPo
             Image(systemName: "magnifyingglass")
                 .font(.system(size: 14, weight: .semibold))
                 .foregroundStyle(showsPDFSearch ? theme.accent : theme.ink)
-                .frame(width: 38, height: 38)
+                .pdfPillInteractiveTarget()
         }
         .buttonStyle(.plain)
         .conditionalKeyboardShortcut(isPDFPaneActive, "f", modifiers: .command)
         .accessibilityLabel(String(localized: "Search PDF"))
+        .accessibilityAddTraits(showsPDFSearch ? .isSelected : [])
         .accessibilityIdentifier("leafspan.pdf.search")
         .popover(
             isPresented: Binding(
@@ -406,11 +427,13 @@ struct IPadPDFActionPill<SearchPopover: View, OutlinePopover: View, HighlightsPo
         } label: {
             Image(systemName: "list.bullet.indent")
                 .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(theme.ink)
-                .frame(width: 38, height: 38)
+                .foregroundStyle(isOutlinePresented.wrappedValue ? theme.accent : theme.ink)
+                .pdfPillInteractiveTarget()
         }
         .buttonStyle(.plain)
         .accessibilityLabel(String(localized: "Outline"))
+        .accessibilityAddTraits(isOutlinePresented.wrappedValue ? .isSelected : [])
+        .accessibilityIdentifier("leafspan.pdf.outline")
         .popover(isPresented: isOutlinePresented) {
             outlinePopover().frame(width: 320, height: 420)
         }
@@ -539,7 +562,7 @@ struct IPadPDFActionPill<SearchPopover: View, OutlinePopover: View, HighlightsPo
             Image(systemName: "highlighter")
                 .font(.system(size: 14, weight: .semibold))
                 .foregroundStyle(hasSelectedAnnotation ? theme.accent : theme.ink)
-                .frame(width: 38, height: 38)
+                .pdfPillInteractiveTarget()
         } primaryAction: {
             onPrimaryInteraction?()
             onPrimaryHighlight()
@@ -567,11 +590,12 @@ struct IPadPDFActionPill<SearchPopover: View, OutlinePopover: View, HighlightsPo
             Image(systemName: isRegionExcerptMode ? "crop.rotate" : "crop")
                 .font(.system(size: 14, weight: .semibold))
                 .foregroundStyle(isRegionExcerptMode ? theme.accent : theme.ink)
-                .frame(width: 38, height: 38)
+                .pdfPillInteractiveTarget()
         }
         .buttonStyle(.plain)
         .conditionalKeyboardShortcut(isPDFPaneActive, "e", modifiers: [.command, .shift])
         .accessibilityLabel(String(localized: "Box Excerpt"))
+        .accessibilityAddTraits(isRegionExcerptMode ? .isSelected : [])
         .accessibilityIdentifier("leafspan.pdf.regionExcerpt")
     }
 
@@ -583,11 +607,7 @@ struct IPadPDFActionPill<SearchPopover: View, OutlinePopover: View, HighlightsPo
             Image(systemName: isPDFInkMode ? "pencil.tip.crop.circle.fill" : "pencil.tip.crop.circle")
                 .font(.system(size: 15, weight: .semibold))
                 .foregroundStyle(isPDFInkMode ? theme.accent : theme.ink)
-                .frame(
-                    minWidth: LeafspanDesignMetrics.minimumInteractiveTarget,
-                    minHeight: LeafspanDesignMetrics.minimumInteractiveTarget
-                )
-                .contentShape(Rectangle())
+                .pdfPillInteractiveTarget()
         }
         .buttonStyle(.plain)
         .accessibilityLabel(String(localized: "Draw on PDF"))
@@ -603,11 +623,7 @@ struct IPadPDFActionPill<SearchPopover: View, OutlinePopover: View, HighlightsPo
             Image(systemName: pdfDarkComfort ? "moon.stars.fill" : "moon.stars")
                 .font(.system(size: 14, weight: .semibold))
                 .foregroundStyle(pdfDarkComfort ? theme.accent : theme.ink)
-                .frame(
-                    minWidth: LeafspanDesignMetrics.minimumInteractiveTarget,
-                    minHeight: LeafspanDesignMetrics.minimumInteractiveTarget
-                )
-                .contentShape(Rectangle())
+                .pdfPillInteractiveTarget()
         }
         .buttonStyle(.plain)
         .accessibilityLabel(String(localized: "PDF Dark Comfort"))
@@ -669,11 +685,7 @@ struct IPadPDFActionPill<SearchPopover: View, OutlinePopover: View, HighlightsPo
             Image(systemName: showsStudyNote ? "rectangle.split.2x1.fill" : "rectangle.split.2x1")
                 .font(.system(size: 14, weight: .semibold))
                 .foregroundStyle(showsStudyNote ? theme.accent : theme.ink)
-                .frame(
-                    minWidth: LeafspanDesignMetrics.minimumInteractiveTarget,
-                    minHeight: LeafspanDesignMetrics.minimumInteractiveTarget
-                )
-                .contentShape(Rectangle())
+                .pdfPillInteractiveTarget()
         } primaryAction: {
             if hasStudyNote {
                 onToggleStudyNote()

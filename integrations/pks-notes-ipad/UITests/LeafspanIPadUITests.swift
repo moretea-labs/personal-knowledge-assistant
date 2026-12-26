@@ -204,13 +204,58 @@ final class LeafspanIPadUITests: XCTestCase {
         }
         let pdfHighlight = app.buttons["leafspan.pdf.highlight"]
         let pdfInk = app.buttons["leafspan.pdf.ink"]
+        let pdfRegionExcerpt = app.buttons["leafspan.pdf.regionExcerpt"]
+        let pdfDarkComfort = app.buttons["leafspan.pdf.darkComfort"]
+        let pdfStudyNote = app.buttons["leafspan.pdf.studyNote"]
+        let pdfDictate = app.buttons["leafspan.pdf.dictate"]
         let pdfMore = app.buttons["leafspan.pdf.more"]
         XCTAssertTrue(pdfSearch.waitForExistence(timeout: 8))
+        XCTAssertGreaterThanOrEqual(pdfSearch.frame.width, 43.5, "PDF Search button must meet 44pt width target")
+        XCTAssertGreaterThanOrEqual(pdfSearch.frame.height, 43.5, "PDF Search button must meet 44pt height target")
+        XCTAssertTrue(pdfHighlight.exists)
+        XCTAssertGreaterThanOrEqual(pdfHighlight.frame.width, 43.5, "PDF Highlight button must meet 44pt width target")
+        XCTAssertGreaterThanOrEqual(pdfHighlight.frame.height, 43.5, "PDF Highlight button must meet 44pt height target")
+        XCTAssertFalse(pdfHighlight.frame.intersects(pdfSearch.frame), "PDF pill controls must not overlap")
+        if pdfDictate.exists {
+            XCTAssertGreaterThanOrEqual(pdfDictate.frame.width, 43.5, "PDF Dictate button must meet 44pt width target")
+            XCTAssertGreaterThanOrEqual(pdfDictate.frame.height, 43.5, "PDF Dictate button must meet 44pt height target")
+        }
         if pdfInk.exists {
-            XCTAssertTrue(pdfHighlight.exists)
+            XCTAssertGreaterThanOrEqual(pdfInk.frame.width, 43.5, "PDF Ink button must meet 44pt width target")
+            XCTAssertGreaterThanOrEqual(pdfInk.frame.height, 43.5, "PDF Ink button must meet 44pt height target")
+            XCTAssertTrue(pdfRegionExcerpt.exists)
+            XCTAssertGreaterThanOrEqual(pdfRegionExcerpt.frame.width, 43.5, "PDF Box Excerpt button must meet 44pt width target")
+            XCTAssertGreaterThanOrEqual(pdfRegionExcerpt.frame.height, 43.5, "PDF Box Excerpt button must meet 44pt height target")
+            XCTAssertFalse(pdfRegionExcerpt.isSelected)
+            pdfRegionExcerpt.tap()
+            XCTAssertTrue(pdfRegionExcerpt.isSelected, "Tapping Box Excerpt must toggle selected trait")
+            pdfRegionExcerpt.tap()
+            XCTAssertFalse(pdfRegionExcerpt.isSelected)
+            XCTAssertTrue(pdfDarkComfort.exists)
+            XCTAssertGreaterThanOrEqual(pdfDarkComfort.frame.width, 43.5, "PDF Dark Comfort button must meet 44pt width target")
+            XCTAssertTrue(pdfStudyNote.exists)
+            XCTAssertGreaterThanOrEqual(pdfStudyNote.frame.width, 43.5, "PDF Study Note button must meet 44pt width target")
+            if let shotDir = ProcessInfo.processInfo.environment["LEAFSPAN_UI_SHOT_DIR"], !shotDir.isEmpty {
+                let dirURL = URL(fileURLWithPath: shotDir, isDirectory: true)
+                try? FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
+                try? XCUIScreen.main.screenshot().pngRepresentation
+                    .write(to: dirURL.appendingPathComponent("pdf_action_pill_44pt.png"), options: .atomic)
+            }
             pdfInk.tap()
         } else {
             XCTAssertTrue(pdfMore.waitForExistence(timeout: 4))
+            XCTAssertGreaterThanOrEqual(pdfMore.frame.width, 43.5, "Compact PDF More button must meet 44pt width target")
+            XCTAssertGreaterThanOrEqual(pdfMore.frame.height, 43.5, "Compact PDF More button must meet 44pt height target")
+            XCTAssertFalse(pdfSearch.frame.intersects(pdfMore.frame), "Compact PDF Search and More must not overlap")
+            let windowFrame = app.windows.firstMatch.frame
+            XCTAssertGreaterThanOrEqual(pdfHighlight.frame.minX, 0, "Compact PDF pill must stay inside leading viewport edge")
+            XCTAssertLessThanOrEqual(pdfMore.frame.maxX, windowFrame.maxX + 1, "Compact PDF pill must fit within viewport width without clipping")
+            if let shotDir = ProcessInfo.processInfo.environment["LEAFSPAN_UI_SHOT_DIR"], !shotDir.isEmpty {
+                let dirURL = URL(fileURLWithPath: shotDir, isDirectory: true)
+                try? FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
+                try? XCUIScreen.main.screenshot().pngRepresentation
+                    .write(to: dirURL.appendingPathComponent("pdf_action_pill_44pt_compact.png"), options: .atomic)
+            }
             pdfMore.tap()
             let drawItem = app.buttons.matching(NSPredicate(format: "label CONTAINS[cd] %@ OR label CONTAINS[cd] %@", "Draw on PDF", "涂鸦")).firstMatch
             XCTAssertTrue(drawItem.waitForExistence(timeout: 4))

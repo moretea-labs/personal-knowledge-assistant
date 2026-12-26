@@ -587,4 +587,12 @@ final class LeafspanIPadPDFStudyNoteTests: XCTestCase {
         XCTAssertEqual(IPadQuickOpenSearchPolicy.filterHits(all, by: .pdfs, resolveKind: { _ in nil }).map(\.documentId), ["p1"])
         XCTAssertEqual(IPadQuickOpenSearchPolicy.filterHits(all, by: .mindMaps, resolveKind: { _ in nil }).map(\.documentId), ["m1"])
     }
+
+    func testPDFActionPillLayoutPolicyEnforces44ptTargetAndCompactBudget() {
+        XCTAssertGreaterThanOrEqual(IPadPDFActionPillLayoutPolicy.minimumInteractiveTarget, 44)
+        XCTAssertEqual(IPadPDFActionPillLayoutPolicy.spacing(isCompact: true), 0)
+        XCTAssertEqual(IPadPDFActionPillLayoutPolicy.spacing(isCompact: false), 2)
+        XCTAssertEqual(IPadPDFActionPillLayoutPolicy.horizontalPadding(isCompact: true), 6)
+        XCTAssertEqual(IPadPDFActionPillLayoutPolicy.horizontalPadding(isCompact: false), 8)
+    }
 }
