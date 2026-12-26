@@ -1,3 +1,4 @@
+import LeafspanShared
 import XCTest
 @testable import PKSNotes
 
@@ -29,5 +30,59 @@ final class SidebarShortNotesGateTests: XCTestCase {
         XCTAssertTrue(gate.beginItemMutation(noteA))
         gate.endItemMutation(noteA)
         gate.endItemMutation(noteB)
+    }
+
+    func testSidebarShortNotesFilterSupportsPinnedVoiceCaseInsensitiveTagsAndMergeReset() {
+        let now = Date()
+        let entry1 = LeafspanShortNoteStore.Entry(
+            url: URL(fileURLWithPath: "/tmp/vault/Short Notes/1.md"),
+            note: LeafspanShortNote(
+                id: "Short Notes/1.md",
+                relativePath: "Short Notes/1.md",
+                title: "Pinned Voice",
+                body: "Pinned Voice",
+                previewText: "Pinned Voice",
+                tags: ["Work", "idea"],
+                isPinned: true,
+                createdAt: now,
+                modifiedAt: now,
+                source: "voice-macos"
+            )
+        )
+        let entry2 = LeafspanShortNoteStore.Entry(
+            url: URL(fileURLWithPath: "/tmp/vault/Short Notes/2.md"),
+            note: LeafspanShortNote(
+                id: "Short Notes/2.md",
+                relativePath: "Short Notes/2.md",
+                title: "Regular",
+                body: "Regular",
+                previewText: "Regular",
+                tags: ["work"],
+                isPinned: false,
+                createdAt: now,
+                modifiedAt: now,
+                source: "macos"
+            )
+        )
+        let entries = [entry1, entry2]
+
+        XCTAssertEqual(SidebarShortNotesFilter.filter(entries, by: .all).count, 2)
+        XCTAssertEqual(SidebarShortNotesFilter.filter(entries, by: .pinned).count, 1)
+        XCTAssertEqual(SidebarShortNotesFilter.filter(entries, by: .voice).count, 1)
+        XCTAssertEqual(SidebarShortNotesFilter.filter(entries, by: .tag("WORK")).count, 2)
+
+        // Entering merge mode from a filter with < 2 matches resets to .all
+        XCTAssertEqual(
+            SidebarShortNotesFilter.filterForEnteringMerge(current: .pinned, entries: entries),
+            .all
+        )
+        XCTAssertEqual(
+            SidebarShortNotesFilter.filterForEnteringMerge(current: .tag("work"), entries: entries),
+            .tag("work")
+        )
+
+        // Reconciling drops stale filters
+        XCTAssertEqual(SidebarShortNotesFilter.reconciled(.voice, for: [entry2]), .all)
+        XCTAssertEqual(SidebarShortNotesFilter.reconciled(.tag("WORK"), for: [entry2]), .tag("WORK"))
     }
 }

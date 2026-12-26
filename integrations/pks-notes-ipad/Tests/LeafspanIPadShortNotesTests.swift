@@ -1025,4 +1025,98 @@ final class LeafspanIPadShortNotesTests: XCTestCase {
         gate.endItemMutation(noteB)
         XCTAssertFalse(gate.isItemInFlight(noteB))
     }
+
+    func testQuickCaptureTagDraftHelperCommitsPendingMultiTagsAndDeduplicatesCaseInsensitively() {
+        let suggested = ["work", "reading", "ideas"]
+
+        // Multi-tag parsing with '#', English/Chinese commas, semicolons, and whitespace
+        XCTAssertEqual(
+            IPadQuickCaptureTagDraftHelper.parseDraft(" #Work, ideas，#Reading;  work  #swift "),
+            ["Work", "ideas", "Reading", "swift"]
+        )
+
+        // Pending draft is automatically committed on save and canonicalized against suggestedTags
+        var selected: Set<String> = ["ideas"]
+        let merged = IPadQuickCaptureTagDraftHelper.mergedTags(
+            selected: selected,
+            pendingDraft: "#WORK, #NewTag",
+            suggestedTags: suggested
+        )
+        XCTAssertEqual(merged, ["ideas", "NewTag", "work"])
+
+        // Case-insensitive toggle removes existing tag rather than inserting duplicate
+        IPadQuickCaptureTagDraftHelper.toggle("IDEAS", in: &selected, suggestedTags: suggested)
+        XCTAssertTrue(selected.isEmpty)
+        IPadQuickCaptureTagDraftHelper.toggle("WORK", in: &selected, suggestedTags: suggested)
+        XCTAssertTrue(IPadQuickCaptureTagDraftHelper.contains("work", in: selected))
+        XCTAssertEqual(selected, ["work"])
+
+        // Display tags stay deduplicated case-insensitively with selected first
+        let display = IPadQuickCaptureTagDraftHelper.displayTags(selected: selected, suggestedTags: suggested)
+        XCTAssertEqual(display, ["work", "reading", "ideas"])
+    }
+
+    func testShortNotesFeedFilterPolicyCaseInsensitiveTagsAndMergeEntryReset() {
+        let now = Date()
+        let note1 = LeafspanShortNote(
+            id: "Short Notes/1.md",
+            relativePath: "Short Notes/1.md",
+            title: "One",
+            body: "One",
+            previewText: "One",
+            tags: ["Work", "idea"],
+            isPinned: true,
+            createdAt: now,
+            modifiedAt: now,
+            source: "voice"
+        )
+        let note2 = LeafspanShortNote(
+            id: "Short Notes/2.md",
+            relativePath: "Short Notes/2.md",
+            title: "Two",
+            body: "Two",
+            previewText: "Two",
+            tags: ["work"],
+            isPinned: false,
+            createdAt: now,
+            modifiedAt: now,
+            source: "quick-capture"
+        )
+        let notes = [note1, note2]
+
+        // Case-insensitive tag aggregation collapses "Work" + "work" into one top tag
+        let top = IPadShortNotesFeedFilterPolicy.topTags(from: notes)
+        XCTAssertEqual(top.count, 2)
+        XCTAssertEqual(top.first?.lowercased(), "work")
+
+        // Case-insensitive filtering matches both notes for "work"
+        XCTAssertEqual(IPadShortNotesFeedFilterPolicy.filter(notes, by: .tag("work")).count, 2)
+        XCTAssertEqual(IPadShortNotesFeedFilterPolicy.filter(notes, by: .pinned).count, 1)
+        XCTAssertEqual(IPadShortNotesFeedFilterPolicy.filter(notes, by: .voice).count, 1)
+
+        // Entering merge mode from a 1-item filter resets to .all so user is never stranded
+        XCTAssertEqual(
+            IPadShortNotesFeedFilterPolicy.filterForEnteringMerge(current: .pinned, notes: notes),
+            .all
+        )
+        XCTAssertEqual(
+            IPadShortNotesFeedFilterPolicy.filterForEnteringMerge(current: .tag("idea"), notes: notes),
+            .all
+        )
+        // Entering merge mode from a >=2-item filter preserves the filter
+        XCTAssertEqual(
+            IPadShortNotesFeedFilterPolicy.filterForEnteringMerge(current: .tag("work"), notes: notes),
+            .tag("work")
+        )
+
+        // Reconcile resets stale filters when matching notes disappear
+        XCTAssertEqual(
+            IPadShortNotesFeedFilterPolicy.reconciledFilter(.pinned, for: [note2]),
+            .all
+        )
+        XCTAssertEqual(
+            IPadShortNotesFeedFilterPolicy.reconciledFilter(.tag("WORK"), for: [note2]),
+            .tag("WORK")
+        )
+    }
 }

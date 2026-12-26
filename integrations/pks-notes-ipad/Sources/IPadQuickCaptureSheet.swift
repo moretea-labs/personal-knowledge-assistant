@@ -2,6 +2,88 @@ import LeafspanShared
 import SwiftUI
 import UIKit
 
+enum IPadQuickCaptureTagDraftHelper {
+    /// Splits a raw tag draft supporting `#tag`, commas (English/Chinese), semicolons, and whitespace,
+    /// returning trimmed non-empty tags deduplicated case-insensitively while preserving order.
+    static func parseDraft(_ raw: String) -> [String] {
+        let separators = CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: ",，;；"))
+        var seenLower: Set<String> = []
+        var result: [String] = []
+        for token in raw.components(separatedBy: separators) {
+            let cleaned = token
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+                .trimmingCharacters(in: CharacterSet(charactersIn: "#"))
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !cleaned.isEmpty else { continue }
+            let lower = cleaned.lowercased()
+            if seenLower.insert(lower).inserted {
+                result.append(cleaned)
+            }
+        }
+        return result
+    }
+
+    static func canonicalTag(_ tag: String, suggestedTags: [String]) -> String {
+        if let match = suggestedTags.first(where: { $0.caseInsensitiveCompare(tag) == .orderedSame }) {
+            return match
+        }
+        return tag
+    }
+
+    static func contains(_ tag: String, in selected: Set<String>) -> Bool {
+        selected.contains { $0.caseInsensitiveCompare(tag) == .orderedSame }
+    }
+
+    static func toggle(_ tag: String, in selected: inout Set<String>, suggestedTags: [String]) {
+        if let existing = selected.first(where: { $0.caseInsensitiveCompare(tag) == .orderedSame }) {
+            selected.remove(existing)
+        } else {
+            selected.insert(canonicalTag(tag, suggestedTags: suggestedTags))
+        }
+    }
+
+    static func insertDraft(_ raw: String, into selected: inout Set<String>, suggestedTags: [String]) {
+        for parsed in parseDraft(raw) {
+            let canonical = canonicalTag(parsed, suggestedTags: suggestedTags)
+            if let existing = selected.first(where: { $0.caseInsensitiveCompare(canonical) == .orderedSame }) {
+                selected.remove(existing)
+            }
+            selected.insert(canonical)
+        }
+    }
+
+    static func mergedTags(selected: Set<String>, pendingDraft: String, suggestedTags: [String]) -> [String] {
+        var combined = selected
+        insertDraft(pendingDraft, into: &combined, suggestedTags: suggestedTags)
+        var seenLower: Set<String> = []
+        var result: [String] = []
+        for tag in combined.sorted(by: { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }) {
+            let canonical = canonicalTag(tag, suggestedTags: suggestedTags)
+            if seenLower.insert(canonical.lowercased()).inserted {
+                result.append(canonical)
+            }
+        }
+        return result
+    }
+
+    static func displayTags(selected: Set<String>, suggestedTags: [String]) -> [String] {
+        var seenLower: Set<String> = []
+        var ordered: [String] = []
+        for tag in selected.sorted(by: { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }) {
+            let canonical = canonicalTag(tag, suggestedTags: suggestedTags)
+            if seenLower.insert(canonical.lowercased()).inserted {
+                ordered.append(canonical)
+            }
+        }
+        for tag in suggestedTags {
+            if seenLower.insert(tag.lowercased()).inserted {
+                ordered.append(tag)
+            }
+        }
+        return ordered
+    }
+}
+
 struct IPadQuickCaptureSheet: View {
     let suggestedTags: [String]
     var initialVoiceMode: Bool = false
@@ -22,15 +104,10 @@ struct IPadQuickCaptureSheet: View {
     @FocusState private var bodyFocused: Bool
 
     private var allDisplayTags: [String] {
-        var seen = Set<String>()
-        var ordered: [String] = []
-        for tag in selectedTags.sorted() where seen.insert(tag).inserted {
-            ordered.append(tag)
-        }
-        for tag in suggestedTags where seen.insert(tag).inserted {
-            ordered.append(tag)
-        }
-        return ordered
+        IPadQuickCaptureTagDraftHelper.displayTags(
+            selected: selectedTags,
+            suggestedTags: suggestedTags
+        )
     }
 
     private var canSave: Bool {
@@ -104,12 +181,13 @@ struct IPadQuickCaptureSheet: View {
     }
 
     private func addCustomTag() {
-        let cleaned = customTagDraft
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-            .trimmingCharacters(in: CharacterSet(charactersIn: "#"))
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !cleaned.isEmpty else { return }
-        selectedTags.insert(cleaned)
+        let parsed = IPadQuickCaptureTagDraftHelper.parseDraft(customTagDraft)
+        guard !parsed.isEmpty else { return }
+        IPadQuickCaptureTagDraftHelper.insertDraft(
+            customTagDraft,
+            into: &selectedTags,
+            suggestedTags: suggestedTags
+        )
         customTagDraft = ""
     }
 
@@ -132,7 +210,7 @@ struct IPadQuickCaptureSheet: View {
                     .font(.caption.weight(.semibold))
                     .buttonStyle(.bordered)
                     .controlSize(.small)
-                    .disabled(customTagDraft.trimmingCharacters(in: CharacterSet(charactersIn: "# \t\n")).isEmpty)
+                    .disabled(IPadQuickCaptureTagDraftHelper.parseDraft(customTagDraft).isEmpty)
                     .accessibilityIdentifier("leafspan.quickCapture.addTagButton")
             }
 
@@ -140,9 +218,13 @@ struct IPadQuickCaptureSheet: View {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 6) {
                         ForEach(allDisplayTags, id: \.self) { tag in
-                            let active = selectedTags.contains(tag)
+                            let active = IPadQuickCaptureTagDraftHelper.contains(tag, in: selectedTags)
                             Button {
-                                if active { selectedTags.remove(tag) } else { selectedTags.insert(tag) }
+                                IPadQuickCaptureTagDraftHelper.toggle(
+                                    tag,
+                                    in: &selectedTags,
+                                    suggestedTags: suggestedTags
+                                )
                             } label: {
                                 Text("#\(tag)")
                                     .font(.caption.weight(active ? .semibold : .medium))
@@ -311,10 +393,15 @@ struct IPadQuickCaptureSheet: View {
         voiceStartTask = nil
         voiceEngine.stopRecording()
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        let finalTags = IPadQuickCaptureTagDraftHelper.mergedTags(
+            selected: selectedTags,
+            pendingDraft: customTagDraft,
+            suggestedTags: suggestedTags
+        )
         onCapture(
             bodyText,
             titleText,
-            Array(selectedTags).sorted(),
+            finalTags,
             openAfterSave,
             usedVoice ? "voice" : "quick-capture"
         )
