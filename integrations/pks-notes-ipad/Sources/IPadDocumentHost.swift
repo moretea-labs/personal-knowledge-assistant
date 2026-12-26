@@ -578,8 +578,15 @@ struct IPadDocumentHost: View {
                 Capsule(style: .continuous)
                     .strokeBorder(appearance.theme.hairline, lineWidth: 0.75)
             )
+            .frame(
+                minWidth: LeafspanDesignMetrics.minimumInteractiveTarget,
+                minHeight: LeafspanDesignMetrics.minimumInteractiveTarget
+            )
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .accessibilityLabel(document.name)
+        .accessibilityAddTraits(.isButton)
         .accessibilityIdentifier("leafspan.host.documentSwitcher")
         .simultaneousGesture(
             DragGesture(minimumDistance: 28)

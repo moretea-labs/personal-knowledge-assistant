@@ -1,6 +1,26 @@
 import LeafspanShared
 import SwiftUI
 
+enum IPadDocumentSwitcherControlPolicy {
+    static let minimumInteractiveTarget: CGFloat = LeafspanDesignMetrics.minimumInteractiveTarget
+
+    static func isPrimaryRow(_ docID: String, currentID: String) -> Bool {
+        docID == currentID
+    }
+
+    static func isCompanionRow(
+        _ docID: String,
+        companionID: String?,
+        isSplit: Bool
+    ) -> Bool {
+        isSplit && companionID == docID
+    }
+
+    static func isTabActive(_ tabID: String, activeDocumentID: String?) -> Bool {
+        tabID == activeDocumentID
+    }
+}
+
 struct IPadDocumentSwitcherPopoverView: View {
     let current: LeafspanDocument
     let onSelectPrimary: (LeafspanDocument) -> Void
@@ -61,8 +81,11 @@ struct IPadDocumentSwitcherPopoverView: View {
                         .padding(.horizontal, 10)
                         .padding(.vertical, 7)
                         .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(appearance.theme.surface))
+                        .frame(minHeight: IPadDocumentSwitcherControlPolicy.minimumInteractiveTarget)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityAddTraits(.isButton)
                 .accessibilityIdentifier("leafspan.documentSwitcher.quickOpen")
 
                 Spacer(minLength: 0)
@@ -73,20 +96,28 @@ struct IPadDocumentSwitcherPopoverView: View {
                     Label(String(localized: "Document Info"), systemImage: "info.circle")
                         .font(.caption.weight(.medium))
                         .foregroundStyle(appearance.theme.secondaryInk)
+                        .padding(.horizontal, 6)
+                        .frame(minHeight: IPadDocumentSwitcherControlPolicy.minimumInteractiveTarget)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityAddTraits(.isButton)
                 .accessibilityIdentifier("leafspan.documentSwitcher.documentInfo")
             }
             .padding(.horizontal, 12)
-            .padding(.vertical, 10)
+            .padding(.vertical, 4)
         }
         .adaptivePopoverFrame(width: 320, height: 390)
         .background(appearance.theme.canvas)
     }
 
     private func switcherRow(doc: LeafspanDocument) -> some View {
-        let isPrimary = doc.id == current.id
-        let isCompanion = foundation.interaction.companionDocumentID == doc.id && foundation.isSplit
+        let isPrimary = IPadDocumentSwitcherControlPolicy.isPrimaryRow(doc.id, currentID: current.id)
+        let isCompanion = IPadDocumentSwitcherControlPolicy.isCompanionRow(
+            doc.id,
+            companionID: foundation.interaction.companionDocumentID,
+            isSplit: foundation.isSplit
+        )
         return HStack(spacing: 8) {
             Button {
                 onSelectPrimary(doc)
@@ -113,9 +144,15 @@ struct IPadDocumentSwitcherPopoverView: View {
                             .foregroundStyle(appearance.theme.accent)
                     }
                 }
+                .frame(
+                    maxWidth: .infinity,
+                    minHeight: IPadDocumentSwitcherControlPolicy.minimumInteractiveTarget,
+                    alignment: .leading
+                )
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .accessibilityAddTraits(isPrimary ? [.isButton, .isSelected] : [.isButton])
 
             if !isPrimary {
                 Button {
@@ -130,8 +167,8 @@ struct IPadDocumentSwitcherPopoverView: View {
                                 .fill(isCompanion ? appearance.theme.selectionFill : appearance.theme.surface)
                         )
                         .frame(
-                            minWidth: LeafspanDesignMetrics.minimumInteractiveTarget,
-                            minHeight: LeafspanDesignMetrics.minimumInteractiveTarget
+                            minWidth: IPadDocumentSwitcherControlPolicy.minimumInteractiveTarget,
+                            minHeight: IPadDocumentSwitcherControlPolicy.minimumInteractiveTarget
                         )
                         .contentShape(Rectangle())
                 }
@@ -141,11 +178,12 @@ struct IPadDocumentSwitcherPopoverView: View {
                         ? String(localized: "Close Companion")
                         : String(localized: "Set as Companion")
                 )
+                .accessibilityAddTraits(isCompanion ? [.isButton, .isSelected] : [.isButton])
                 .accessibilityIdentifier("leafspan.documentSwitcher.setCompanion.\(doc.url.lastPathComponent)")
             }
         }
         .padding(.horizontal, 10)
-        .padding(.vertical, 7)
+        .padding(.vertical, 2)
         .background(
             RoundedRectangle(cornerRadius: 9, style: .continuous)
                 .fill(isPrimary ? appearance.theme.selectionFill : Color.clear)
@@ -169,7 +207,7 @@ struct IPadOpenTabsStrip: View {
                 }
             }
             .padding(.horizontal, 14)
-            .padding(.vertical, 6)
+            .padding(.vertical, 1)
         }
         .background(appearance.theme.sidebarCanvas.opacity(0.95))
         .overlay(alignment: .bottom) {
@@ -180,8 +218,8 @@ struct IPadOpenTabsStrip: View {
     }
 
     private func openTabChip(for tab: LeafspanDocument) -> some View {
-        let isActive = tab.id == activeDocumentID
-        return HStack(spacing: 6) {
+        let isActive = IPadDocumentSwitcherControlPolicy.isTabActive(tab.id, activeDocumentID: activeDocumentID)
+        return HStack(spacing: 0) {
             Button {
                 if workspace.selectedDocument?.id != tab.id {
                     workspace.selectedDocument = tab
@@ -197,9 +235,14 @@ struct IPadOpenTabsStrip: View {
                         .lineLimit(1)
                         .frame(maxWidth: 160, alignment: .leading)
                 }
+                .padding(.leading, 12)
+                .padding(.trailing, 4)
+                .frame(minHeight: IPadDocumentSwitcherControlPolicy.minimumInteractiveTarget)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .accessibilityAddTraits(isActive ? [.isButton, .isSelected] : [.isButton])
+            .accessibilityIdentifier("leafspan.document.tab.select.\(tab.url.lastPathComponent)")
 
             Button {
                 closeTab(tab)
@@ -207,23 +250,28 @@ struct IPadOpenTabsStrip: View {
                 Image(systemName: "xmark")
                     .font(.system(size: 9.5, weight: .bold))
                     .foregroundStyle(appearance.theme.mutedInk)
-                    .frame(minWidth: 32, minHeight: 32)
+                    .frame(width: 24, height: 24)
+                    .frame(
+                        minWidth: IPadDocumentSwitcherControlPolicy.minimumInteractiveTarget,
+                        minHeight: IPadDocumentSwitcherControlPolicy.minimumInteractiveTarget
+                    )
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel(String(localized: "Close Tab"))
+            .accessibilityHint(tab.name)
+            .accessibilityAddTraits(.isButton)
             .accessibilityIdentifier("leafspan.document.tab.close.\(tab.id)")
         }
-        .padding(.leading, 10)
-        .padding(.trailing, 2)
-        .padding(.vertical, 2)
         .background(
             Capsule(style: .continuous)
                 .fill(isActive ? appearance.theme.canvas : appearance.theme.surface.opacity(0.65))
+                .padding(.vertical, 5)
         )
         .overlay(
             Capsule(style: .continuous)
                 .strokeBorder(isActive ? appearance.theme.accent.opacity(0.35) : appearance.theme.hairline, lineWidth: 0.75)
+                .padding(.vertical, 5)
         )
         .hoverEffect(.highlight)
         .contextMenu {

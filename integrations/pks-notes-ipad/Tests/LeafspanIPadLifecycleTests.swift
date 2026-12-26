@@ -2373,6 +2373,41 @@ final class LeafspanIPadLifecycleTests: XCTestCase {
         XCTAssertFalse(regularClear.shouldSchedulePopoverFollowUp)
     }
 
+    func testDocumentSwitcherControlPolicyTargetsAndSelectionStates() {
+        XCTAssertGreaterThanOrEqual(
+            IPadDocumentSwitcherControlPolicy.minimumInteractiveTarget,
+            44
+        )
+        XCTAssertTrue(IPadDocumentSwitcherControlPolicy.isPrimaryRow("doc-a", currentID: "doc-a"))
+        XCTAssertFalse(IPadDocumentSwitcherControlPolicy.isPrimaryRow("doc-b", currentID: "doc-a"))
+
+        XCTAssertTrue(
+            IPadDocumentSwitcherControlPolicy.isCompanionRow(
+                "doc-b",
+                companionID: "doc-b",
+                isSplit: true
+            )
+        )
+        XCTAssertFalse(
+            IPadDocumentSwitcherControlPolicy.isCompanionRow(
+                "doc-b",
+                companionID: "doc-b",
+                isSplit: false
+            )
+        )
+        XCTAssertFalse(
+            IPadDocumentSwitcherControlPolicy.isCompanionRow(
+                "doc-a",
+                companionID: "doc-b",
+                isSplit: true
+            )
+        )
+
+        XCTAssertTrue(IPadDocumentSwitcherControlPolicy.isTabActive("doc-a", activeDocumentID: "doc-a"))
+        XCTAssertFalse(IPadDocumentSwitcherControlPolicy.isTabActive("doc-b", activeDocumentID: "doc-a"))
+        XCTAssertFalse(IPadDocumentSwitcherControlPolicy.isTabActive("doc-a", activeDocumentID: nil))
+    }
+
     func testCompanionHeaderPolicyCoversSideBySideAndCompactCloseVisibility() {
         XCTAssertTrue(
             IPadCompanionHeaderPolicy.shouldShowSideBySideHeader(

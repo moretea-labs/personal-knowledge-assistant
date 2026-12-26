@@ -1520,6 +1520,8 @@ final class LeafspanIPadUITests: XCTestCase {
             backButton.frame.intersects(anyTabClose.frame),
             "Revealed Back button (\(backButton.frame)) must not overlap open tab strip (\(anyTabClose.frame))"
         )
+        XCTAssertGreaterThanOrEqual(anyTabClose.frame.width, 44.0, "Open tab close button width must meet 44pt target")
+        XCTAssertGreaterThanOrEqual(anyTabClose.frame.height, 44.0, "Open tab close button height must meet 44pt target")
 
         if let shotDir = ProcessInfo.processInfo.environment["LEAFSPAN_UI_SHOT_DIR"], !shotDir.isEmpty {
             let dirURL = URL(fileURLWithPath: shotDir, isDirectory: true)
@@ -1529,8 +1531,13 @@ final class LeafspanIPadUITests: XCTestCase {
         }
 
         // 4. Switch tab back to Welcome Note and return to Library
-        let welcomeTab = app.buttons["Welcome Note"]
+        let welcomeTab = app.buttons["leafspan.document.tab.select.Welcome Note.md"]
+        let pdfTab = app.buttons["leafspan.document.tab.select.Sample Paper.pdf"]
         XCTAssertTrue(welcomeTab.waitForExistence(timeout: 4))
+        XCTAssertTrue(pdfTab.waitForExistence(timeout: 4))
+        XCTAssertGreaterThanOrEqual(welcomeTab.frame.height, 44.0, "Open tab chip height must meet 44pt target")
+        XCTAssertTrue(pdfTab.isSelected, "Active PDF tab chip must report selected state")
+        XCTAssertFalse(welcomeTab.isSelected, "Inactive Welcome Note tab chip must not report selected state")
         welcomeTab.tap()
         XCTAssertTrue(backButton.waitForExistence(timeout: 6))
         backButton.tap()
@@ -1547,6 +1554,8 @@ final class LeafspanIPadUITests: XCTestCase {
 
         let switcherButton = app.buttons["leafspan.host.documentSwitcher"]
         XCTAssertTrue(switcherButton.waitForExistence(timeout: 8))
+        XCTAssertGreaterThanOrEqual(switcherButton.frame.width, 43.5, "Document switcher toolbar pill width must meet 44pt target")
+        XCTAssertGreaterThanOrEqual(switcherButton.frame.height, 43.5, "Document switcher toolbar pill height must meet 44pt target")
         switcherButton.tap()
 
         let switcherDone = app.buttons["leafspan.documentSwitcher.done"]
@@ -1555,6 +1564,9 @@ final class LeafspanIPadUITests: XCTestCase {
         XCTAssertTrue(switcherDone.waitForExistence(timeout: 5), "Compact Document Switcher sheet should appear")
         XCTAssertTrue(quickOpenButton.waitForExistence(timeout: 5))
         XCTAssertTrue(docInfoButton.waitForExistence(timeout: 5))
+        // Note: iOS .medium sheet detent scales the sheet card by ~0.96x in screen coordinates (44pt -> 42.25pt).
+        XCTAssertGreaterThanOrEqual(quickOpenButton.frame.height, 42.0, "Document Switcher Quick Open button must meet 44pt layout target")
+        XCTAssertGreaterThanOrEqual(docInfoButton.frame.height, 42.0, "Document Switcher Document Info button must meet 44pt layout target")
 
         if let shotDir = ProcessInfo.processInfo.environment["LEAFSPAN_UI_SHOT_DIR"], !shotDir.isEmpty {
             let dirURL = URL(fileURLWithPath: shotDir, isDirectory: true)
