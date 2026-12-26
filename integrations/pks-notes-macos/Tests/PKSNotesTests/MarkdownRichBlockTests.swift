@@ -57,7 +57,8 @@ final class MarkdownRichBlockTests: XCTestCase {
             palette: palette
         )
         XCTAssertTrue(html.contains(displayStyle))
-        XCTAssertTrue(html.contains("width: max-content;"))
+        XCTAssertTrue(html.contains("width: 100%;"))
+        XCTAssertFalse(html.contains("width: max-content;"))
         XCTAssertTrue(html.contains("justify-content: safe center;"))
         XCTAssertTrue(html.contains("flex: 0 0 auto;"))
 
@@ -67,8 +68,8 @@ final class MarkdownRichBlockTests: XCTestCase {
             palette: palette,
             interactionMode: .interactive
         )
-        XCTAssertTrue(interactiveHTML.contains("width: max-content;"))
-        XCTAssertTrue(interactiveHTML.contains("justify-content: safe center;"))
+        XCTAssertTrue(interactiveHTML.contains("window.__leafspanCanvas"))
+        XCTAssertTrue(interactiveHTML.contains("fitToViewport"))
         XCTAssertTrue(interactiveHTML.contains("max-width: none;"))
 
         let svg = """
@@ -121,5 +122,100 @@ final class MarkdownRichBlockTests: XCTestCase {
         pool.release(second)
         pool.drain()
         XCTAssertEqual(pool.idleCount, 0)
+    }
+
+    func testReadPreviewLinkRendererDifferentiatesAllThreeKinds() throws {
+        let md = "Web [Site](https://moretea-lab.tech), Internal [欢迎](01-欢迎使用%20Leafspan), Anchor [第5节](#5-对齐宽表格与嵌套清单)."
+        let styled = try XCTUnwrap(
+            MarkdownPreviewLinkRenderer.attributedString(
+                fromMarkdown: md,
+                theme: .leafspan,
+                bodySize: 15
+            )
+        )
+
+        var seenKinds: [LeafspanLinkKind: (hasUnderline: Bool, hasBackground: Bool)] = [:]
+        for run in styled.runs {
+            guard let link = run.link else { continue }
+            let kind = LeafspanLinkKind.classify(url: link, rawString: link.absoluteString)
+            seenKinds[kind] = (
+                hasUnderline: run.underlineStyle != nil,
+                hasBackground: run.backgroundColor != nil
+            )
+        }
+
+        XCTAssertEqual(seenKinds.count, 3)
+        XCTAssertEqual(seenKinds[.externalWeb]?.hasUnderline, true)
+        XCTAssertEqual(seenKinds[.externalWeb]?.hasBackground, false)
+        XCTAssertEqual(seenKinds[.sameDocumentAnchor]?.hasUnderline, true)
+        XCTAssertEqual(seenKinds[.sameDocumentAnchor]?.hasBackground, false)
+        XCTAssertEqual(seenKinds[.internalWorkspace]?.hasUnderline, true)
+        XCTAssertEqual(seenKinds[.internalWorkspace]?.hasBackground, true)
+    }
+
+    func testReadPreviewLinkRendererSkipsImagesAndPreservesCodeSpans() {
+        XCTAssertFalse(MarkdownPreviewLinkRenderer.canRender("Just plain prose without links."))
+        XCTAssertFalse(MarkdownPreviewLinkRenderer.canRender("![diagram](assets/flow.png)"))
+        let normalized = MarkdownPreviewLinkRenderer.normalizeLinkDestinations(
+            in: "Keep `[not a link](foo bar)` and encode [anchor](#5-中文标题)"
+        )
+        XCTAssertTrue(normalized.contains("`[not a link](foo bar)`"))
+        XCTAssertTrue(normalized.contains("[anchor](#5-%E4%B8%AD%E6%96%87%E6%A0%87%E9%A2%98)"))
+    }
+
+    func testLiveMarkdownLinkClickHandlerResolvesWikiAnchorAndExternalLinks() {
+        let wikiURL = LeafspanWikiLinkCodec.wikiLinkURL(for: "Guide#section-2")!
+        var opened: [URL] = []
+        let handler: (URL) -> Bool = { url in
+            opened.append(url)
+            return true
+        }
+
+        XCTAssertTrue(LiveMarkdownLinkClickHandler.handle(link: wikiURL, onOpenLink: handler))
+        XCTAssertTrue(LiveMarkdownLinkClickHandler.handle(link: URL(string: "https://moretea-lab.tech")!, onOpenLink: handler))
+        XCTAssertTrue(LiveMarkdownLinkClickHandler.handle(link: "#5-table", onOpenLink: handler))
+        XCTAssertFalse(LiveMarkdownLinkClickHandler.handle(link: "   ", onOpenLink: handler))
+        XCTAssertFalse(LiveMarkdownLinkClickHandler.handle(link: URL(string: "https://moretea-lab.tech")!, onOpenLink: nil))
+
+        XCTAssertEqual(opened.count, 3)
+        XCTAssertEqual(opened[0].relativeString, "Guide#section-2")
+        XCTAssertEqual(opened[1].absoluteString, "https://moretea-lab.tech")
+        XCTAssertEqual(opened[2].relativeString, "#5-table")
+    }
+
+    func testExpandedRichBlockZoomPolicyAndIdentifiers() {
+        XCTAssertEqual(LeafspanExpandedRichBlock.mermaid(source: "graph TD").accessibilityIdentifier, "pks-diagram-content-expanded")
+        XCTAssertEqual(LeafspanExpandedRichBlock.math(source: "x^2").accessibilityIdentifier, "pks-rich-block-content-expanded")
+        XCTAssertEqual(LeafspanExpandedRichBlock.table(markdown: "| A | B |").accessibilityIdentifier, "pks-rich-block-content-expanded")
+        XCTAssertEqual(LeafspanExpandedRichBlock.image(url: URL(fileURLWithPath: "/tmp/a.png"), title: "a.png").accessibilityIdentifier, "pks-rich-block-content-expanded")
+
+        XCTAssertEqual(LeafspanRichBlockZoomPolicy.zoomIn(2.4, max: LeafspanRichBlockZoomPolicy.tableMaxZoom), LeafspanRichBlockZoomPolicy.tableMaxZoom)
+        XCTAssertEqual(LeafspanRichBlockZoomPolicy.zoomOut(0.52, min: LeafspanRichBlockZoomPolicy.tableMinZoom), LeafspanRichBlockZoomPolicy.tableMinZoom)
+        let fit = LeafspanRichBlockZoomPolicy.fitScale(content: CGSize(width: 2000, height: 1000), viewport: CGSize(width: 1072, height: 672))
+        XCTAssertEqual(fit, 0.5, accuracy: 0.001)
+
+        // Multi-tick pinch zoom from a captured base scale must not exponentially compound
+        // and must preserve prior zoom levels across sequential gestures.
+        let baseAfterFirstPinch = LeafspanRichBlockZoomPolicy.pinchZoom(
+            baseScale: 1.0,
+            magnification: 1.5,
+            min: LeafspanRichBlockZoomPolicy.tableMinZoom,
+            max: LeafspanRichBlockZoomPolicy.tableMaxZoom
+        )
+        XCTAssertEqual(baseAfterFirstPinch, 1.5, accuracy: 0.001)
+        let secondPinchTick = LeafspanRichBlockZoomPolicy.pinchZoom(
+            baseScale: baseAfterFirstPinch,
+            magnification: 1.2,
+            min: LeafspanRichBlockZoomPolicy.tableMinZoom,
+            max: LeafspanRichBlockZoomPolicy.tableMaxZoom
+        )
+        XCTAssertEqual(secondPinchTick, 1.8, accuracy: 0.001)
+        let invalidPinch = LeafspanRichBlockZoomPolicy.pinchZoom(
+            baseScale: 1.4,
+            magnification: .nan,
+            min: LeafspanRichBlockZoomPolicy.imageMinZoom,
+            max: LeafspanRichBlockZoomPolicy.imageMaxZoom
+        )
+        XCTAssertEqual(invalidPinch, 1.4, accuracy: 0.001)
     }
 }

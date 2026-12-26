@@ -1,4 +1,5 @@
 import Foundation
+import LeafspanShared
 
 /// Preserve a moved Markdown note's own outgoing links without touching any
 /// other file. Markdown is the sole source of truth; no alias database or index.
@@ -7,6 +8,8 @@ enum WorkspaceLinkRelocation {
         let original: String
         let updated: String
         let sourceStamp: WorkspaceFileStamp
+        let encoding: LeafspanTextEncodingKind
+        let lineEnding: LeafspanLineEnding
     }
 
     struct RelatedEdit: Sendable {
@@ -15,6 +18,8 @@ enum WorkspaceLinkRelocation {
         let original: String
         let updated: String
         let sourceStamp: WorkspaceFileStamp
+        let encoding: LeafspanTextEncodingKind
+        let lineEnding: LeafspanLineEnding
     }
 
     struct RelatedPlan: Sendable {
@@ -55,8 +60,8 @@ enum WorkspaceLinkRelocation {
             throw CocoaError(.fileReadNoPermission)
         }
 
-        let snapshot = try await WorkspaceFiles.readUTF8ForOpening(source)
-        let original = snapshot.content
+        let (decoded, stamp) = try await WorkspaceFiles.readDecodedForOpening(source)
+        let original = decoded.textNormalizedLF
 
         let movedBetweenFolders =
             source.deletingLastPathComponent().standardizedFileURL
@@ -87,7 +92,13 @@ enum WorkspaceLinkRelocation {
             ) else { continue }
             updated = changed
         }
-        return .init(original: original, updated: updated, sourceStamp: snapshot.stamp)
+        return .init(
+            original: original,
+            updated: updated,
+            sourceStamp: stamp,
+            encoding: decoded.encoding,
+            lineEnding: decoded.originalLineEnding
+        )
     }
 
     /// Prepare Markdown sources whose link semantics change when a file or
@@ -111,7 +122,7 @@ enum WorkspaceLinkRelocation {
     }
 
     private enum RelatedSourceReadResult {
-        case loaded(content: String, stamp: WorkspaceFileStamp)
+        case loaded(decoded: LeafspanDecodedText, stamp: WorkspaceFileStamp)
         case skippedCloud
         case skippedUnavailable
     }
@@ -143,7 +154,7 @@ enum WorkspaceLinkRelocation {
                 if !movingIsDirectory && source == movingSource { continue }
 
                 let sourceMoves = isInsideSubtree(source, root: movingSource)
-                let original: String
+                let decoded: LeafspanDecodedText
                 let stamp: WorkspaceFileStamp
                 switch try await readRelatedSource(source, mustHydrate: movingIsDirectory && sourceMoves) {
                 case .skippedCloud:
@@ -152,10 +163,11 @@ enum WorkspaceLinkRelocation {
                 case .skippedUnavailable:
                     skippedUnavailable += 1
                     continue
-                case .loaded(let content, let loadedStamp):
-                    original = content
+                case .loaded(let loadedDecoded, let loadedStamp):
+                    decoded = loadedDecoded
                     stamp = loadedStamp
                 }
+                let original = decoded.textNormalizedLF
 
                 let rewritten = rewriteRelatedLinks(
                     in: original,
@@ -176,7 +188,9 @@ enum WorkspaceLinkRelocation {
                         destination: rebaseURL(source, from: movingSource, to: movingDestination),
                         original: original,
                         updated: rewritten.updated,
-                        sourceStamp: stamp
+                        sourceStamp: stamp,
+                        encoding: decoded.encoding,
+                        lineEnding: decoded.originalLineEnding
                     ))
                 }
             }
@@ -226,7 +240,8 @@ enum WorkspaceLinkRelocation {
                 let source = rawSource.standardizedFileURL
                 guard isInsideSubtree(source, root: copyingSource) else { continue }
 
-                let (original, stamp) = try await readHydratedSource(source)
+                let (decoded, stamp) = try await readHydratedSource(source)
+                let original = decoded.textNormalizedLF
                 let updated = rewriteCopiedLinks(
                     in: original,
                     source: source,
@@ -242,7 +257,9 @@ enum WorkspaceLinkRelocation {
                         destination: rebaseURL(source, from: copyingSource, to: copyingDestination),
                         original: original,
                         updated: updated,
-                        sourceStamp: stamp
+                        sourceStamp: stamp,
+                        encoding: decoded.encoding,
+                        lineEnding: decoded.originalLineEnding
                     ))
                 }
             }
@@ -271,16 +288,16 @@ enum WorkspaceLinkRelocation {
 
     private static func readHydratedSource(
         _ source: URL
-    ) async throws -> (content: String, stamp: WorkspaceFileStamp) {
+    ) async throws -> (decoded: LeafspanDecodedText, stamp: WorkspaceFileStamp) {
         if let currentStamp = WorkspaceFiles.fileStamp(source),
            currentStamp.size > maxRelocationFileBytes {
             throw CocoaError(.fileReadUnknown)
         }
-        let snapshot = try await WorkspaceFiles.readUTF8ForOpening(source)
+        let snapshot = try await WorkspaceFiles.readDecodedForOpening(source)
         guard snapshot.stamp.size <= maxRelocationFileBytes else {
             throw CocoaError(.fileReadUnknown)
         }
-        return (snapshot.content, snapshot.stamp)
+        return (snapshot.decoded, snapshot.stamp)
     }
 
     private static func readRelatedSource(
@@ -288,19 +305,20 @@ enum WorkspaceLinkRelocation {
         mustHydrate: Bool
     ) async throws -> RelatedSourceReadResult {
         if mustHydrate {
-            let (content, stamp) = try await readHydratedSource(source)
-            return .loaded(content: content, stamp: stamp)
+            let (decoded, stamp) = try await readHydratedSource(source)
+            return .loaded(decoded: decoded, stamp: stamp)
         }
         if WorkspaceFiles.isDataless(source) {
             return .skippedCloud
         }
         guard let currentStamp = WorkspaceFiles.fileStamp(source),
               currentStamp.size <= maxRelocationFileBytes,
-              let contents = try? String(contentsOf: source, encoding: .utf8),
+              let data = try? Data(contentsOf: source),
+              case .success(let decoded) = LeafspanTextEncodingPolicy.decode(data),
               WorkspaceFiles.fileStamp(source) == currentStamp else {
             return .skippedUnavailable
         }
-        return .loaded(content: contents, stamp: currentStamp)
+        return .loaded(decoded: decoded, stamp: currentStamp)
     }
 
     private static func decodedLinkPath(from raw: String) -> String {
@@ -449,18 +467,61 @@ enum WorkspaceLinkRelocation {
         }
     }
 
+    private static func matchesOnDisk(
+        url: URL,
+        expectedText: String,
+        encoding: LeafspanTextEncodingKind,
+        lineEnding: LeafspanLineEnding
+    ) -> Bool {
+        guard let stamp = WorkspaceFiles.fileStamp(url),
+              !WorkspaceFiles.isDataless(url),
+              let data = try? Data(contentsOf: url),
+              case .success(let current) = LeafspanTextEncodingPolicy.decode(data),
+              current.textNormalizedLF == expectedText,
+              current.encoding == encoding,
+              current.originalLineEnding == lineEnding,
+              WorkspaceFiles.fileStamp(url) == stamp else {
+            return false
+        }
+        return true
+    }
+
+    private static func writeEncoded(
+        _ text: String,
+        encoding: LeafspanTextEncodingKind,
+        lineEnding: LeafspanLineEnding,
+        to destination: URL
+    ) throws {
+        let data = LeafspanTextEncodingPolicy.encode(
+            text,
+            preservingLineEnding: lineEnding,
+            encoding: encoding
+        )
+        try data.write(to: destination, options: .atomic)
+    }
+
     /// Preflight every destination before writing any repair. The filesystem
     /// move remains authoritative; if another editor changed one source during
     /// the operation, fail closed instead of overwriting it.
     static func apply(_ plan: RelatedPlan) -> Bool {
         for edit in plan.edits {
-            guard !WorkspaceFiles.isDataless(edit.destination),
-                  let current = try? String(contentsOf: edit.destination, encoding: .utf8),
-                  current == edit.original else { return false }
+            guard matchesOnDisk(
+                url: edit.destination,
+                expectedText: edit.original,
+                encoding: edit.encoding,
+                lineEnding: edit.lineEnding
+            ) else {
+                return false
+            }
         }
         do {
             for edit in plan.edits {
-                try edit.updated.write(to: edit.destination, atomically: true, encoding: .utf8)
+                try writeEncoded(
+                    edit.updated,
+                    encoding: edit.encoding,
+                    lineEnding: edit.lineEnding,
+                    to: edit.destination
+                )
             }
             return true
         } catch {
@@ -477,14 +538,22 @@ enum WorkspaceLinkRelocation {
     /// Verify the moved file still contains the source we planned against.
     /// Fail closed on concurrent edits/iCloud changes; never overwrite blindly.
     static func apply(_ prepared: Prepared, to destination: URL) -> Bool {
-        guard let stamp = WorkspaceFiles.fileStamp(destination),
-              !WorkspaceFiles.isDataless(destination),
-              let current = try? String(contentsOf: destination, encoding: .utf8),
-              current == prepared.original,
-              WorkspaceFiles.fileStamp(destination) == stamp else { return false }
+        guard matchesOnDisk(
+            url: destination,
+            expectedText: prepared.original,
+            encoding: prepared.encoding,
+            lineEnding: prepared.lineEnding
+        ) else {
+            return false
+        }
         if prepared.updated == prepared.original { return true }
         do {
-            try prepared.updated.write(to: destination, atomically: true, encoding: .utf8)
+            try writeEncoded(
+                prepared.updated,
+                encoding: prepared.encoding,
+                lineEnding: prepared.lineEnding,
+                to: destination
+            )
             return true
         } catch {
             return false

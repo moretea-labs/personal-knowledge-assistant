@@ -208,6 +208,162 @@ final class WorkspaceLinkResolutionTests: XCTestCase {
         ))
     }
 
+    func testLocalMarkdownImageProviderResolvesCrossFolderAssetsExcerptAndRejectsSymlinks() throws {
+        let base = FileManager.default.temporaryDirectory
+            .appendingPathComponent("Leafspan-Img-Resolve-\(UUID().uuidString)", isDirectory: true)
+        let root = base.appendingPathComponent("Workspace", isDirectory: true)
+        let note = root.appendingPathComponent("Drafts/Summary.md")
+        let excerpt = root.appendingPathComponent("Reading/assets/excerpt-1.png")
+        let decoy = root.appendingPathComponent("Other/excerpt-1.png")
+        let outside = base.appendingPathComponent("secret.png")
+        let symlinkExcerpt = root.appendingPathComponent("Reading/assets/evil.png")
+        let directSymlink = root.appendingPathComponent("Drafts/assets/escape.png")
+        try write("# Summary", to: note)
+        try write("png-bytes", to: excerpt)
+        try write("decoy-bytes", to: decoy)
+        try write("secret-bytes", to: outside)
+        try FileManager.default.createSymbolicLink(at: symlinkExcerpt, withDestinationURL: outside)
+        try FileManager.default.createDirectory(at: directSymlink.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(at: directSymlink, withDestinationURL: outside)
+        defer { try? FileManager.default.removeItem(at: base) }
+
+        let resolved = LocalMarkdownImageProvider.resolveLocalAttachment(
+            URL(string: "assets/excerpt-1.png")!,
+            from: note,
+            in: root
+        )
+        XCTAssertEqual(
+            resolved?.resolvingSymlinksInPath().standardizedFileURL.path,
+            excerpt.resolvingSymlinksInPath().standardizedFileURL.path
+        )
+
+        let dotRelative = LocalMarkdownImageProvider.resolveLocalAttachment(
+            URL(string: "./assets/excerpt-1.png")!,
+            from: note,
+            in: root
+        )
+        XCTAssertEqual(
+            dotRelative?.resolvingSymlinksInPath().standardizedFileURL.path,
+            excerpt.resolvingSymlinksInPath().standardizedFileURL.path
+        )
+
+        let parentRelative = LocalMarkdownImageProvider.resolveLocalAttachment(
+            URL(string: "../OtherFolder/assets/excerpt-1.png")!,
+            from: note,
+            in: root
+        )
+        XCTAssertEqual(
+            parentRelative?.resolvingSymlinksInPath().standardizedFileURL.path,
+            excerpt.resolvingSymlinksInPath().standardizedFileURL.path
+        )
+
+        // A dangling symlink at the direct path must be rejected rather than falling through.
+        let danglingDirect = root.appendingPathComponent("Drafts/assets/excerpt-1.png")
+        try FileManager.default.createSymbolicLink(
+            at: danglingDirect,
+            withDestinationURL: base.appendingPathComponent("nonexistent-target.png")
+        )
+        XCTAssertNil(LocalMarkdownImageProvider.resolveLocalAttachment(
+            URL(string: "assets/excerpt-1.png")!,
+            from: note,
+            in: root
+        ))
+
+        XCTAssertNil(LocalMarkdownImageProvider.resolveLocalAttachment(
+            URL(string: "assets/evil.png")!,
+            from: note,
+            in: root
+        ))
+        XCTAssertNil(LocalMarkdownImageProvider.resolveLocalAttachment(
+            URL(string: "assets/escape.png")!,
+            from: note,
+            in: root
+        ))
+    }
+
+    func testResolveLocalPathHandlesPercentEncodedSpaceCJKAngleBracketsAndBareCrossFolderImages() throws {
+        let base = try makeWorkspace()
+        let root = base.appendingPathComponent("Vault", isDirectory: true)
+        let outside = base.appendingPathComponent("outside.png")
+        let note = root.appendingPathComponent("Notes/Study.md")
+        let encodedExcerpt = root.appendingPathComponent("Papers/assets/My Paper p1.png")
+        let cjkExcerpt = root.appendingPathComponent("Papers/assets/图 1.png")
+        let bareDiagram = root.appendingPathComponent("Attachments/diagram.png")
+        let leafnote = root.appendingPathComponent("Sketches/My Sketch.leafnote")
+        try write("# Study", to: note)
+        try write("png-bytes", to: encodedExcerpt)
+        try write("cjk-bytes", to: cjkExcerpt)
+        try write("bare-bytes", to: bareDiagram)
+        try write("outside", to: outside)
+        try FileManager.default.createDirectory(at: leafnote, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: base) }
+
+        // Already percent-encoded paths must not be double-encoded into %2520.
+        let resolvedEncoded = LocalMarkdownImageProvider.resolveLocalPath(
+            "assets/My%20Paper%20p1.png",
+            from: note,
+            in: root
+        )
+        XCTAssertEqual(
+            resolvedEncoded?.resolvingSymlinksInPath().standardizedFileURL.path,
+            encodedExcerpt.resolvingSymlinksInPath().standardizedFileURL.path
+        )
+
+        let resolvedCJK = LocalMarkdownImageProvider.resolveLocalPath(
+            "assets/%E5%9B%BE%201.png",
+            from: note,
+            in: root
+        )
+        XCTAssertEqual(
+            resolvedCJK?.resolvingSymlinksInPath().standardizedFileURL.path,
+            cjkExcerpt.resolvingSymlinksInPath().standardizedFileURL.path
+        )
+
+        // Angle-bracketed raw paths and encoded .leafnote embeds resolve cleanly.
+        let resolvedAngle = LocalMarkdownImageProvider.resolveLocalPath(
+            "<../Papers/assets/My Paper p1.png>",
+            from: note,
+            in: root
+        )
+        XCTAssertEqual(
+            resolvedAngle?.resolvingSymlinksInPath().standardizedFileURL.path,
+            encodedExcerpt.resolvingSymlinksInPath().standardizedFileURL.path
+        )
+
+        let resolvedLeafnote = LocalMarkdownImageProvider.resolveLocalPath(
+            "My%20Sketch.leafnote#page-2",
+            from: note,
+            in: root
+        )
+        XCTAssertEqual(
+            resolvedLeafnote?.resolvingSymlinksInPath().standardizedFileURL.path,
+            leafnote.resolvingSymlinksInPath().standardizedFileURL.path
+        )
+
+        // Bare image filename embeds (e.g. authored on iPad across folders) resolve inside root.
+        let resolvedBare = LocalMarkdownImageProvider.resolveLocalPath(
+            "diagram.png",
+            from: note,
+            in: root
+        )
+        XCTAssertEqual(
+            resolvedBare?.resolvingSymlinksInPath().standardizedFileURL.path,
+            bareDiagram.resolvingSymlinksInPath().standardizedFileURL.path
+        )
+
+        // Non-file schemes and outside file:// URLs must never fall back to workspace scan.
+        XCTAssertNil(LocalMarkdownImageProvider.resolveLocalPath(
+            "https://example.com/assets/My%20Paper%20p1.png",
+            from: note,
+            in: root
+        ))
+        XCTAssertNil(LocalMarkdownImageProvider.resolveLocalPath(
+            outside.absoluteString,
+            from: note,
+            in: root
+        ))
+    }
+
     private func makeWorkspace() throws -> URL {
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent("Leafspan-Link-Resolution-\(UUID().uuidString)", isDirectory: true)

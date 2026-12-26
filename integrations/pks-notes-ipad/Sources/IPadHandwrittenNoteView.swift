@@ -33,7 +33,9 @@ private enum IPadPaperTemplate: String, CaseIterable, Identifiable {
 
 struct IPadHandwrittenNoteView: View {
     let url: URL
+    var initialPage: Int? = nil
     var isActive: Bool = true
+    var onActivate: (() -> Void)? = nil
 
     @EnvironmentObject private var appearance: IPadAppearanceStore
     @EnvironmentObject private var purchases: LeafspanProPurchases
@@ -72,8 +74,6 @@ struct IPadHandwrittenNoteView: View {
     /// `replaceDrawingPayload` succeeded for that page and cleared while a page is
     /// loading, so ink is never saved to a layer looked up by a (possibly stale) index.
     @State private var loadedLayer: LeafspanInkLayerDescriptor?
-    /// Tail of the serial store-write queue; every package write waits for the previous one.
-    @State private var storeWriteTask: Task<Void, Never>?
     /// Bumped by `loadPackage` so a debounced save can tell the document was reloaded.
     @State private var packageGeneration = 0
     @State private var loadErrorMessage: String?
@@ -82,8 +82,9 @@ struct IPadHandwrittenNoteView: View {
     @State private var statusMessage: String?
     @State private var isExporting = false
     @State private var showsPagesPopover = false
-    @State private var confirmsClearPage = false
-    @State private var pendingDeletePageIndex: Int?
+    @State private var activePageConfirmation: IPadHandwrittenPageConfirmation?
+    @StateObject private var pagesFollowUp = IPadHandwrittenPagesFollowUpController()
+    @StateObject private var ocrFollowUp = IPadHandwrittenOCRFollowUpController()
     @State private var selectedNodeID: String?
     @State private var connectingFromNodeID: String?
     @State private var pendingConnectorStyle: LeafspanCanvasConnectorStyle = .curved
@@ -124,6 +125,26 @@ struct IPadHandwrittenNoteView: View {
 
     private var paperPreferenceKey: String {
         "leafspan.ipad.paperTemplate." + url.standardizedFileURL.path
+    }
+
+    private static func inkSwatchLabel(for name: String) -> String {
+        switch name {
+        case "Ink": return String(localized: "Ink Black")
+        case "Blue": return String(localized: "Blue")
+        case "Emerald": return String(localized: "Green")
+        case "Amber": return String(localized: "Orange")
+        case "Crimson": return String(localized: "Red")
+        case "Violet": return String(localized: "Violet")
+        default: return name
+        }
+    }
+
+    private static func inkStrokeLabel(for tier: Int) -> String {
+        switch tier {
+        case 0: return String(localized: "Fine Stroke")
+        case 1: return String(localized: "Medium Stroke")
+        default: return String(localized: "Bold Stroke")
+        }
     }
 
     private var inkSwatches: [(name: String, color: LeafspanInkColor, display: Color)] {
@@ -247,11 +268,17 @@ struct IPadHandwrittenNoteView: View {
                                 Image(systemName: "pencil.tip.crop.circle")
                                     .font(.system(size: 16, weight: .semibold))
                                     .foregroundStyle(appearance.theme.accent)
-                                    .frame(width: 40, height: 40)
+                                    .frame(
+                                        minWidth: LeafspanDesignMetrics.minimumInteractiveTarget,
+                                        minHeight: LeafspanDesignMetrics.minimumInteractiveTarget
+                                    )
+                                    .contentShape(Rectangle())
                             }
                         }
                         .buttonStyle(.plain)
                         .keyboardShortcut(.cancelAction)
+                        .accessibilityLabel(String(localized: "Show Toolbars"))
+                        .accessibilityIdentifier("leafspan.handwritten.showToolbars")
                         .padding(.top, 10)
                         .padding(.trailing, 14)
                     }
@@ -377,7 +404,7 @@ struct IPadHandwrittenNoteView: View {
             ) { packageReloadToken &+= 1 }
         }
         .toolbar {
-            if horizontalSizeClass != .compact {
+            if horizontalSizeClass != .compact && isActive {
                 ToolbarItem(placement: .principal) {
                     handwrittenModePill
                 }
@@ -398,7 +425,10 @@ struct IPadHandwrittenNoteView: View {
             fingerDrawsPreference = newValue
         }
         .onChange(of: currentPageIndex) { _, newIndex in handleCurrentPageIndexChange(newIndex) }
+        .onChange(of: initialPage) { _, newPage in syncExternalInitialPage(newPage) }
         .onDisappear {
+            pagesFollowUp.cancelPending()
+            ocrFollowUp.cancelPending()
             saveTask?.cancel()
             pageLoadTask?.cancel()
             ocrTask?.cancel()
@@ -406,6 +436,16 @@ struct IPadHandwrittenNoteView: View {
             programmaticInkResetTask?.cancel()
             programmaticInkResetTask = nil
             flushCurrentPageSync()
+        }
+        .onChange(of: showsPagesPopover) { _, isPresented in
+            if isPresented {
+                pagesFollowUp.cancelPending()
+            }
+        }
+        .onChange(of: showsRecognizedTextSheet) { _, isPresented in
+            if isPresented {
+                ocrFollowUp.cancelPending()
+            }
         }
         .onChange(of: scenePhase) { _, phase in
             if phase == .background || phase == .inactive {
@@ -416,36 +456,13 @@ struct IPadHandwrittenNoteView: View {
         .onChange(of: paperTemplate) { _, newValue in
             UserDefaults.standard.set(newValue.rawValue, forKey: paperPreferenceKey)
         }
-        .confirmationDialog(
-            String(localized: "Clear Page"),
-            isPresented: $confirmsClearPage,
-            titleVisibility: .visible
-        ) {
-            Button(String(localized: "Clear Page"), role: .destructive) {
-                clearCurrentPage()
-            }
-            Button(String(localized: "Cancel"), role: .cancel) {}
-        }
-        .confirmationDialog(
-            String(localized: "Delete Page?"),
-            isPresented: Binding(
-                get: { pendingDeletePageIndex != nil },
-                set: { if !$0 { pendingDeletePageIndex = nil } }
-            ),
-            titleVisibility: .visible
-        ) {
-            Button(String(localized: "Delete Page"), role: .destructive) {
-                if let idx = pendingDeletePageIndex {
-                    pendingDeletePageIndex = nil
-                    deletePage(at: idx)
-                }
-            }
-            Button(String(localized: "Cancel"), role: .cancel) {
-                pendingDeletePageIndex = nil
-            }
-        } message: {
-            Text(String(localized: "This removes all ink and shapes on this page."))
-        }
+        .modifier(
+            IPadHandwrittenPageConfirmationModifier(
+                activeConfirmation: $activePageConfirmation,
+                onClearPage: clearCurrentPage,
+                onDeletePage: deletePage(at:)
+            )
+        )
         .sheet(item: $editingNode) { node in
             NavigationStack {
                 VStack(alignment: .leading, spacing: 12) {
@@ -526,69 +543,51 @@ struct IPadHandwrittenNoteView: View {
             .presentationDetents([.medium, .large])
         }
         .sheet(isPresented: $showingProPaywall) {
-            IPadProPaywallView()
+            IPadProPaywallView(highlightedFeature: .whiteboardStudio)
                 .environmentObject(purchases)
                 .environmentObject(appearance)
         }
-        .sheet(isPresented: $showsRecognizedTextSheet) {
-            NavigationStack {
-                VStack(spacing: 12) {
-                    TextEditor(text: $recognizedTextDraft)
-                        .font(.body)
-                        .foregroundStyle(appearance.theme.ink)
-                        .scrollContentBackground(.hidden)
-                        .padding(12)
-                        .background(appearance.theme.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-
-                    HStack(spacing: 10) {
-                        Button {
-                            platform.copyText(recognizedTextDraft)
-                            showTransientStatus(String(localized: "Copied"))
-                        } label: {
-                            Label(String(localized: "Copy"), systemImage: "doc.on.doc")
-                                .font(.subheadline.weight(.medium))
-                                .frame(maxWidth: .infinity, minHeight: 40)
-                        }
-                        .buttonStyle(.bordered)
-
-                        Button {
-                            createMarkdownNoteFromOCR()
-                            showsRecognizedTextSheet = false
-                        } label: {
-                            Label(String(localized: "Create Linked Note"), systemImage: "doc.badge.plus")
-                                .font(.subheadline.weight(.semibold))
-                                .frame(maxWidth: .infinity, minHeight: 40)
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .tint(appearance.theme.accent)
-                        .disabled(recognizedTextDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    }
-                }
-                .padding(16)
-                .background(appearance.theme.canvas)
-                .navigationTitle(String(localized: "Recognized Handwriting"))
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) {
-                        Button(String(localized: "Close")) {
-                            showsRecognizedTextSheet = false
-                        }
-                    }
-                    ToolbarItem(placement: .confirmationAction) {
-                        Button(String(localized: "Save")) {
-                            if let pageKey = recognizedTextPageID, var updated = descriptor {
-                                updated.recognizedTextByPage[pageKey] = recognizedTextDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-                                descriptor = updated
-                                persistDescriptor(updated)
-                                showTransientStatus(String(localized: "Saved to search index"))
-                            }
-                            showsRecognizedTextSheet = false
-                        }
-                        .fontWeight(.semibold)
-                    }
-                }
+        .sheet(
+            isPresented: $showsRecognizedTextSheet,
+            onDismiss: {
+                ocrFollowUp.handleSheetDismissed()
             }
-            .presentationDetents([.medium, .large])
+        ) {
+            IPadHandwrittenRecognizedTextSheet(
+                draft: $recognizedTextDraft,
+                onCopy: {
+                    platform.copyText(recognizedTextDraft)
+                    showTransientStatus(String(localized: "Copied"))
+                },
+                onCreateLinkedNote: {
+                    ocrFollowUp.requestCreateLinkedNote(
+                        draft: recognizedTextDraft,
+                        pageIndex: currentPageIndex,
+                        dismissSheet: { showsRecognizedTextSheet = false },
+                        perform: { request in
+                            createMarkdownNoteFromOCR(
+                                draft: request.draft,
+                                pageIndex: request.pageIndex
+                            )
+                        }
+                    )
+                },
+                onClose: {
+                    ocrFollowUp.cancelPending()
+                    showsRecognizedTextSheet = false
+                },
+                onSave: {
+                    ocrFollowUp.cancelPending()
+                    if let pageKey = recognizedTextPageID, var updated = descriptor {
+                        updated.recognizedTextByPage[pageKey] = recognizedTextDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+                        descriptor = updated
+                        persistDescriptor(updated)
+                        showTransientStatus(String(localized: "Saved to search index"))
+                    }
+                    showsRecognizedTextSheet = false
+                }
+            )
+            .environmentObject(appearance)
         }
         .sheet(item: $editingConnector) { conn in
             NavigationStack {
@@ -691,7 +690,7 @@ struct IPadHandwrittenNoteView: View {
     private var topToolDock: some View {
         IPadFloatingGlassPill(cornerRadius: 20) {
             ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 4) {
+            HStack(spacing: IPadHandwrittenDockLayoutPolicy.topToolSpacing(isCompact: horizontalSizeClass == .compact)) {
                 toolButton(.pen, symbol: "pencil.tip", label: String(localized: "Pen"))
                 toolButton(.highlighter, symbol: "highlighter", label: String(localized: "Highlighter"))
                 toolButton(.eraser, symbol: "eraser", label: String(localized: "Eraser"))
@@ -707,14 +706,17 @@ struct IPadHandwrittenNoteView: View {
                     Image(systemName: isShapeSelectMode ? "cursorarrow.rays" : "cursorarrow")
                         .font(.system(size: 14.5, weight: .semibold))
                         .foregroundStyle(isShapeSelectMode ? appearance.theme.accent : appearance.theme.ink)
-                        .frame(width: 38, height: 38)
+                        .frame(width: 36, height: 36)
                         .background(
                             RoundedRectangle(cornerRadius: 10, style: .continuous)
                                 .fill(isShapeSelectMode ? appearance.theme.selectionFill : Color.clear)
                         )
+                        .handwrittenDockTarget()
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(String(localized: "Select Shapes"))
+                .accessibilityAddTraits(isShapeSelectMode ? .isSelected : [])
+                .accessibilityIdentifier("leafspan.handwritten.selectShapes")
 
                 Menu {
                     Button { addFlowchartNode(shape: .rectangle, defaultTitle: String(localized: "Process")) } label: {
@@ -748,8 +750,7 @@ struct IPadHandwrittenNoteView: View {
                     Image(systemName: "square.on.circle")
                         .font(.system(size: 14.5, weight: .medium))
                         .foregroundStyle(appearance.theme.ink)
-                        .frame(width: 36, height: 36)
-                        .contentShape(Rectangle())
+                        .handwrittenDockTarget()
                 }
                 .accessibilityLabel(String(localized: "Shapes"))
                 .accessibilityIdentifier("leafspan.handwritten.shapes")
@@ -757,11 +758,19 @@ struct IPadHandwrittenNoteView: View {
                 if !isShapeSelectMode && inkState.tool.kind == .eraser {
                     dividerBar
                     HStack(spacing: 3) {
-                        eraserModeChip(title: String(localized: "Stroke"), active: !inkState.usesPixelEraser) {
+                        eraserModeChip(
+                            title: String(localized: "Stroke"),
+                            active: !inkState.usesPixelEraser,
+                            identifier: "leafspan.handwritten.eraser.stroke"
+                        ) {
                             inkState.usesPixelEraser = false
                             showTransientStatus(String(localized: "Stroke eraser · Removes whole strokes"))
                         }
-                        eraserModeChip(title: String(localized: "Precision"), active: inkState.usesPixelEraser) {
+                        eraserModeChip(
+                            title: String(localized: "Precision"),
+                            active: inkState.usesPixelEraser,
+                            identifier: "leafspan.handwritten.eraser.precision"
+                        ) {
                             inkState.usesPixelEraser = true
                             showTransientStatus(String(localized: "Precision eraser · Erases by pixel"))
                         }
@@ -772,8 +781,9 @@ struct IPadHandwrittenNoteView: View {
                 if !isShapeSelectMode && (inkState.tool.kind == .pen || inkState.tool.kind == .highlighter) {
                     dividerBar
 
-                    HStack(spacing: 7) {
+                    HStack(spacing: 0) {
                         ForEach(Array(inkSwatches.enumerated()), id: \.offset) { idx, swatch in
+                            let isSelected = selectedSwatchIndex == idx
                             Button {
                                 selectedSwatchIndex = idx
                                 applyToolSettings()
@@ -783,36 +793,50 @@ struct IPadHandwrittenNoteView: View {
                                     .frame(width: 20, height: 20)
                                     .overlay(
                                         Circle()
-                                            .strokeBorder(appearance.theme.canvas, lineWidth: selectedSwatchIndex == idx ? 2 : 0)
+                                            .strokeBorder(appearance.theme.canvas, lineWidth: isSelected ? 2 : 0)
                                     )
                                     .overlay(
                                         Circle()
-                                            .strokeBorder(appearance.theme.accent, lineWidth: selectedSwatchIndex == idx ? 1.8 : 0)
+                                            .strokeBorder(appearance.theme.accent, lineWidth: isSelected ? 1.8 : 0)
                                             .padding(-2.5)
                                     )
-                                    .frame(width: 28, height: 36)
+                                    .frame(
+                                        minWidth: 34,
+                                        minHeight: LeafspanDesignMetrics.minimumInteractiveTarget
+                                    )
+                                    .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
+                            .accessibilityLabel(Self.inkSwatchLabel(for: swatch.name))
+                            .accessibilityAddTraits(isSelected ? .isSelected : [])
+                            .accessibilityIdentifier("leafspan.handwritten.ink.color.\(idx)")
                         }
                     }
-                    .padding(.horizontal, 4)
+                    .padding(.horizontal, 2)
 
                     dividerBar
 
-                    HStack(spacing: 2) {
+                    HStack(spacing: 0) {
                         ForEach(0..<3, id: \.self) { tier in
                             let diameter: CGFloat = tier == 0 ? 5 : (tier == 1 ? 8 : 12)
+                            let isSelected = strokeWidthTier == tier
                             Button {
                                 strokeWidthTier = tier
                                 applyToolSettings()
                             } label: {
                                 Circle()
-                                    .fill(strokeWidthTier == tier ? appearance.theme.accent : appearance.theme.secondaryInk)
+                                    .fill(isSelected ? appearance.theme.accent : appearance.theme.secondaryInk)
                                     .frame(width: diameter, height: diameter)
-                                    .frame(width: 30, height: 36)
+                                    .frame(
+                                        minWidth: 34,
+                                        minHeight: LeafspanDesignMetrics.minimumInteractiveTarget
+                                    )
                                     .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
+                            .accessibilityLabel(Self.inkStrokeLabel(for: tier))
+                            .accessibilityAddTraits(isSelected ? .isSelected : [])
+                            .accessibilityIdentifier("leafspan.handwritten.ink.width.\(tier)")
                         }
                     }
                 }
@@ -835,9 +859,11 @@ struct IPadHandwrittenNoteView: View {
                                 RoundedRectangle(cornerRadius: 10, style: .continuous)
                                     .fill(inkState.inputPolicy.fingerDraws ? appearance.theme.selectionFill : Color.clear)
                             )
+                            .handwrittenDockTarget()
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(String(localized: "Draw with Finger"))
+                    .accessibilityAddTraits(inkState.inputPolicy.fingerDraws ? .isSelected : [])
                 }
 
                 dividerBar
@@ -848,7 +874,7 @@ struct IPadHandwrittenNoteView: View {
                     Image(systemName: "arrow.uturn.backward")
                         .font(.system(size: 14, weight: .medium))
                         .foregroundStyle(canUndoAny ? appearance.theme.ink : appearance.theme.mutedInk)
-                        .frame(width: 36, height: 38)
+                        .handwrittenDockTarget()
                 }
                 .buttonStyle(.plain)
                 .disabled(!canUndoAny)
@@ -862,7 +888,7 @@ struct IPadHandwrittenNoteView: View {
                     Image(systemName: "arrow.uturn.forward")
                         .font(.system(size: 14, weight: .medium))
                         .foregroundStyle(canRedoAny ? appearance.theme.ink : appearance.theme.mutedInk)
-                        .frame(width: 36, height: 38)
+                        .handwrittenDockTarget()
                 }
                 .buttonStyle(.plain)
                 .disabled(!canRedoAny)
@@ -881,13 +907,13 @@ struct IPadHandwrittenNoteView: View {
                     Image(systemName: "arrow.up.left.and.arrow.down.right")
                         .font(.system(size: 13, weight: .medium))
                         .foregroundStyle(appearance.theme.secondaryInk)
-                        .frame(width: 34, height: 36)
+                        .handwrittenDockTarget()
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(String(localized: "Hide Toolbars"))
             }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 4)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 0)
             }
             .scrollDisabled(horizontalSizeClass != .compact)
             .fixedSize(horizontal: horizontalSizeClass != .compact, vertical: true)
@@ -922,7 +948,7 @@ struct IPadHandwrittenNoteView: View {
                         }
                         .foregroundStyle(appearance.theme.ink)
                         .padding(.horizontal, 10)
-                        .frame(height: 36)
+                        .frame(minHeight: LeafspanDesignMetrics.minimumInteractiveTarget)
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -934,7 +960,7 @@ struct IPadHandwrittenNoteView: View {
                         Image(systemName: "chevron.left")
                             .font(.system(size: 13, weight: .semibold))
                             .foregroundStyle(currentPageIndex > 0 ? appearance.theme.ink : appearance.theme.mutedInk)
-                            .frame(width: 36, height: 36)
+                        .handwrittenDockTarget()
                     }
                     .buttonStyle(.plain)
                     .disabled(currentPageIndex <= 0)
@@ -953,12 +979,36 @@ struct IPadHandwrittenNoteView: View {
                         }
                         .foregroundStyle(appearance.theme.ink)
                         .padding(.horizontal, 8)
-                        .frame(height: 36)
+                        .frame(minHeight: LeafspanDesignMetrics.minimumInteractiveTarget)
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .accessibilityIdentifier("leafspan.handwritten.pages")
-                    .popover(isPresented: $showsPagesPopover) {
+                    .popover(
+                        isPresented: Binding(
+                            get: {
+                                IPadHandwrittenPagesFollowUpPolicy.presentationKind(
+                                    isCompact: horizontalSizeClass == .compact
+                                ) == .popover && showsPagesPopover
+                            },
+                            set: { showsPagesPopover = $0 }
+                        )
+                    ) {
+                        pagesPopover
+                    }
+                    .sheet(
+                        isPresented: Binding(
+                            get: {
+                                IPadHandwrittenPagesFollowUpPolicy.presentationKind(
+                                    isCompact: horizontalSizeClass == .compact
+                                ) == .sheet && showsPagesPopover
+                            },
+                            set: { showsPagesPopover = $0 }
+                        ),
+                        onDismiss: {
+                            pagesFollowUp.handlePagesDismissed()
+                        }
+                    ) {
                         pagesPopover
                     }
 
@@ -968,7 +1018,7 @@ struct IPadHandwrittenNoteView: View {
                         Image(systemName: "chevron.right")
                             .font(.system(size: 13, weight: .semibold))
                             .foregroundStyle(currentPageIndex + 1 < activePageCount ? appearance.theme.ink : appearance.theme.mutedInk)
-                            .frame(width: 36, height: 36)
+                        .handwrittenDockTarget()
                     }
                     .buttonStyle(.plain)
                     .disabled(currentPageIndex + 1 >= activePageCount)
@@ -988,7 +1038,7 @@ struct IPadHandwrittenNoteView: View {
                             }
                             .foregroundStyle(appearance.theme.accent)
                             .padding(.horizontal, horizontalSizeClass == .compact ? 8 : 10)
-                            .frame(height: 36)
+                            .frame(minHeight: LeafspanDesignMetrics.minimumInteractiveTarget)
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
@@ -1062,7 +1112,8 @@ struct IPadHandwrittenNoteView: View {
                     }
                     .foregroundStyle(appearance.theme.ink)
                     .padding(.horizontal, 8)
-                    .frame(height: 36)
+                    .frame(minHeight: LeafspanDesignMetrics.minimumInteractiveTarget)
+                    .contentShape(Rectangle())
                 }
                 .accessibilityLabel(String(localized: "Paper"))
                 dividerBar
@@ -1124,22 +1175,24 @@ struct IPadHandwrittenNoteView: View {
                     if !isReadOnly {
                         Divider()
                         Button(role: .destructive) {
-                            confirmsClearPage = true
+                            activePageConfirmation = .clearPage
                         } label: {
                             Label(String(localized: "Clear Page"), systemImage: "eraser.line.dashed")
                         }
+                        .accessibilityIdentifier("leafspan.handwritten.clearPage")
                     }
                 } label: {
                     Image(systemName: "square.and.arrow.up")
                         .font(.system(size: 14, weight: .medium))
                         .foregroundStyle(appearance.theme.ink)
-                        .frame(width: 36, height: 36)
+                        .handwrittenDockTarget()
                 }
                 .disabled(isExporting)
                 .accessibilityLabel(String(localized: "Share"))
+                .accessibilityIdentifier("leafspan.handwritten.share")
             }
             .padding(.horizontal, 8)
-            .padding(.vertical, 4)
+            .padding(.vertical, 0)
             }
             .scrollDisabled(horizontalSizeClass != .compact)
             .fixedSize(horizontal: horizontalSizeClass != .compact, vertical: true)
@@ -1480,6 +1533,7 @@ struct IPadHandwrittenNoteView: View {
         defaultTitle: String,
         atCanvasPoint customPoint: CGPoint? = nil
     ) {
+        onActivate?()
         guard var current = descriptor else { return }
         pushDiagramUndoSnapshot(from: current)
         let existingCount = activePageNodes.count
@@ -1514,6 +1568,7 @@ struct IPadHandwrittenNoteView: View {
     }
 
     private func handleNodeTap(_ id: String) {
+        onActivate?()
         if let sourceID = connectingFromNodeID, sourceID != id {
             guard var current = descriptor else { return }
             var draft = current
@@ -1739,27 +1794,21 @@ struct IPadHandwrittenNoteView: View {
     }
 
     private func persistDescriptor(_ updated: LeafspanInkDocumentDescriptor) {
-        let targetStore = store
-        enqueueStoreWrite(invalidating: url) {
+        enqueueStoreWrite(invalidating: url) { targetStore in
             try await targetStore.saveDocument(updated)
         }
     }
 
-    /// Runs package writes one after another, in the order they were requested, so an
-    /// older descriptor snapshot can never land on disk after a newer one.
+    /// Runs package writes one after another per canonical bundle path across view
+    /// instances so an older snapshot can never land on disk after a newer one.
     private func enqueueStoreWrite(
         invalidating targetURL: URL,
-        _ write: @escaping @MainActor () async throws -> Void
+        _ write: @escaping @MainActor (LeafspanInkPackageStore) async throws -> Void
     ) {
-        let previous = storeWriteTask
-        storeWriteTask = Task { @MainActor in
-            _ = await previous?.value
-            do {
-                try await write()
-                IPadShelfThumbnailCache.shared.invalidate(url: targetURL)
-            } catch {
-                showTransientStatus(error.localizedDescription)
-            }
+        IPadInkPackageSaveCoordinator.shared.enqueueWrite(for: targetURL) { resolvedURL in
+            try await write(LeafspanInkPackageStore(rootURL: resolvedURL))
+        } onError: { error in
+            showTransientStatus(error.localizedDescription)
         }
     }
 
@@ -1772,6 +1821,8 @@ struct IPadHandwrittenNoteView: View {
             inkColor: appearance.theme.ink,
             secondaryInkColor: appearance.theme.secondaryInk,
             onSelectRead: {
+                onActivate?()
+                pagesFollowUp.cancelPending()
                 withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
                     isReadOnly = true
                     isShapeSelectMode = false
@@ -1779,11 +1830,11 @@ struct IPadHandwrittenNoteView: View {
                     connectingFromNodeID = nil
                     editingNode = nil
                     editingConnector = nil
-                    confirmsClearPage = false
-                    pendingDeletePageIndex = nil
+                    activePageConfirmation = nil
                 }
             },
             onSelectEdit: {
+                onActivate?()
                 withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) { isReadOnly = false }
             }
         )
@@ -1856,7 +1907,7 @@ struct IPadHandwrittenNoteView: View {
         }
     }
 
-    private func eraserModeChip(title: String, active: Bool, action: @escaping () -> Void) -> some View {
+    private func eraserModeChip(title: String, active: Bool, identifier: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(title)
                 .font(.caption.weight(active ? .semibold : .medium))
@@ -1867,8 +1918,11 @@ struct IPadHandwrittenNoteView: View {
                     RoundedRectangle(cornerRadius: 8, style: .continuous)
                         .fill(active ? appearance.theme.selectionFill : Color.clear)
                 )
+                .handwrittenDockTarget(minWidth: nil)
         }
         .buttonStyle(.plain)
+        .accessibilityAddTraits(active ? .isSelected : [])
+        .accessibilityIdentifier(identifier)
     }
 
     private var infiniteCanvasMinimap: some View {
@@ -1930,12 +1984,13 @@ struct IPadHandwrittenNoteView: View {
         Rectangle()
             .fill(appearance.theme.hairline)
             .frame(width: 1, height: 20)
-            .padding(.horizontal, 3)
+            .padding(.horizontal, 2)
     }
 
     private func toolButton(_ kind: LeafspanInkToolKind, symbol: String, label: String) -> some View {
         let selected = !isShapeSelectMode && inkState.tool.kind == kind
         return Button {
+            onActivate?()
             isShapeSelectMode = false
             selectedNodeID = nil
             connectingFromNodeID = nil
@@ -1945,14 +2000,17 @@ struct IPadHandwrittenNoteView: View {
             Image(systemName: symbol)
                 .font(.system(size: 15, weight: .semibold))
                 .foregroundStyle(selected ? appearance.theme.accent : appearance.theme.ink)
-                .frame(width: 38, height: 38)
+                .frame(width: 36, height: 36)
                 .background(
                     RoundedRectangle(cornerRadius: 10, style: .continuous)
                         .fill(selected ? appearance.theme.selectionFill : Color.clear)
                 )
+                .handwrittenDockTarget()
         }
         .buttonStyle(.plain)
         .accessibilityLabel(label)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityIdentifier(IPadHandwrittenDockLayoutPolicy.toolAccessibilityIdentifier(for: kind))
     }
 
     private var paperBackdrop: some View {
@@ -2047,6 +2105,7 @@ struct IPadHandwrittenNoteView: View {
                     programmaticInkResetTask = nil
                 }
             } else {
+                onActivate?()
                 editUndoOrder.append(.ink)
                 if editUndoOrder.count > 80 {
                     editUndoOrder.removeFirst(editUndoOrder.count - 80)
@@ -2061,6 +2120,8 @@ struct IPadHandwrittenNoteView: View {
 
         let packageStore = store
         do {
+            await IPadInkPackageSaveCoordinator.shared.waitForPendingWrites(at: url)
+            guard !Task.isCancelled else { return }
             if let existing = try await packageStore.loadDocument(), !existing.pages.isEmpty {
                 descriptor = existing
                 if let report = try? await packageStore.verifyPackageIntegrity(),
@@ -2071,35 +2132,29 @@ struct IPadHandwrittenNoteView: View {
                     packageIntegrityReport = nil
                 }
             } else {
-                let pageID = LeafspanInkPageID(rawValue: "page-1")
-                let initialLayer = LeafspanInkLayerDescriptor(
-                    id: LeafspanInkLayerID(rawValue: "layer-page-1"),
-                    pageID: pageID
-                )
-                let initial = LeafspanInkDocumentDescriptor(
-                    pages: [
-                        LeafspanInkPageDescriptor(
-                            id: pageID,
-                            coordinateSpace: LeafspanInkCoordinateSpace(
-                                canvasSize: LeafspanInkCanvasSize(width: 1024, height: 1366)
-                            )
-                        )
-                    ],
-                    layers: [initialLayer]
-                )
-                try await packageStore.saveDocument(initial)
-                try await packageStore.savePayload(Data(), for: initialLayer)
-                descriptor = initial
+                let seed = IPadHandwrittenPageNavigationPolicy.makeDefaultDocumentDescriptor()
+                try await packageStore.saveDocument(seed.descriptor)
+                try await packageStore.savePayload(Data(), for: seed.initialLayer)
+                descriptor = seed.descriptor
                 packageIntegrityReport = nil
             }
-            let savedPage = workspace.document(at: url).flatMap { foundation.session(for: $0).viewport.page } ?? 1
-            let pageCount = max(1, descriptor?.pages.count ?? 1)
-            let restoredIndex = min(max(0, savedPage - 1), pageCount - 1)
-            currentPageIndex = restoredIndex
-            await loadPagePayload(at: restoredIndex)
+            currentPageIndex = IPadHandwrittenPageNavigationPolicy.initialPageIndex(explicitPage: initialPage, sessionPage: workspace.document(at: url).flatMap { foundation.session(for: $0).viewport.page }, pageCount: descriptor?.pages.count ?? 1)
+            await loadPagePayload(at: currentPageIndex)
         } catch {
             loadErrorMessage = error.localizedDescription
             statusMessage = error.localizedDescription
+        }
+    }
+
+    private func syncExternalInitialPage(_ newPage: Int?) {
+        let sessionPage = workspace.document(at: url).flatMap { foundation.session(for: $0).viewport.page }
+        if let target = IPadHandwrittenPageNavigationPolicy.externalPageIndex(
+            requestedPage: newPage,
+            currentIndex: currentPageIndex,
+            pageCount: descriptor?.pages.count ?? 0,
+            latestSessionPage: sessionPage
+        ) {
+            currentPageIndex = target
         }
     }
 
@@ -2116,9 +2171,9 @@ struct IPadHandwrittenNoteView: View {
             inkState.replaceDrawingPayload(Data())
             return
         }
-        // Let queued writes (e.g. the ink of the page just left, or a duplicated
-        // page's copy) land before reading the payload back.
-        _ = await storeWriteTask?.value
+        // Let queued writes (e.g. the ink of the page just left, a duplicated
+        // page's copy, or a just-closed view's flush) land before reading back.
+        await IPadInkPackageSaveCoordinator.shared.waitForPendingWrites(at: url)
         let payload = (try? await store.loadPayload(for: layer)) ?? Data()
         guard !Task.isCancelled,
               layerForPage(at: currentPageIndex)?.pageID == layer.pageID else { return }
@@ -2181,7 +2236,6 @@ struct IPadHandwrittenNoteView: View {
         guard let layer = loadedLayer,
               let scheduledDoc = descriptor else { return }
         let generation = packageGeneration
-        let packageStore = store
         let targetURL = url
         saveTask = Task {
             try? await Task.sleep(for: .milliseconds(450))
@@ -2190,7 +2244,7 @@ struct IPadHandwrittenNoteView: View {
             // so shape/paper edits made in the meantime are not rolled back on disk.
             // If the package was reloaded meanwhile, fall back to the scheduled snapshot.
             let doc = (generation == packageGeneration ? descriptor : nil) ?? scheduledDoc
-            enqueueStoreWrite(invalidating: targetURL) {
+            enqueueStoreWrite(invalidating: targetURL) { packageStore in
                 try await packageStore.savePayload(payload, for: layer)
                 try await packageStore.saveDocument(doc)
             }
@@ -2229,8 +2283,7 @@ struct IPadHandwrittenNoteView: View {
         guard let layer = loadedLayer,
               let doc = descriptor else { return }
         let payload = inkState.drawingPayload
-        let packageStore = store
-        enqueueStoreWrite(invalidating: url) {
+        enqueueStoreWrite(invalidating: url) { packageStore in
             try await packageStore.savePayload(payload, for: layer)
             try await packageStore.saveDocument(doc)
         }
@@ -2317,13 +2370,13 @@ struct IPadHandwrittenNoteView: View {
         }
     }
 
-    private func createMarkdownNoteFromOCR() {
-        let cleaned = recognizedTextDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+    private func createMarkdownNoteFromOCR(draft: String, pageIndex: Int) {
+        let cleaned = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleaned.isEmpty else { return }
         let baseName = url.deletingPathExtension().lastPathComponent
         let markdown = LeafspanInkDocumentDescriptor.linkedOCRMarkdown(
             noteTitleBase: baseName, leafnoteFilename: url.lastPathComponent,
-            pageIndex: currentPageIndex, recognizedText: cleaned
+            pageIndex: pageIndex, recognizedText: cleaned
         )
         let isPrimary = workspace.selectedDocument?.url.standardizedFileURL == url.standardizedFileURL
         guard let created = workspace.createNewNote(
@@ -2404,119 +2457,50 @@ struct IPadHandwrittenNoteView: View {
     }
 
     private var pagesPopover: some View {
-        NavigationStack {
-            ScrollView {
-                LazyVGrid(
-                    columns: [
-                        GridItem(.flexible(), spacing: 12),
-                        GridItem(.flexible(), spacing: 12),
-                    ],
-                    spacing: 14
-                ) {
-                    ForEach(0..<activePageCount, id: \.self) { index in
-                        if let desc = descriptor, desc.pages.indices.contains(index) {
-                            let page = desc.pages[index]
-                            let isCurrent = index == currentPageIndex
-                            VStack(spacing: 6) {
-                                Button {
-                                    currentPageIndex = index
-                                    showsPagesPopover = false
-                                } label: {
-                                    IPadHandwrittenPageThumb(
-                                        documentPath: url.standardizedFileURL.path,
-                                        store: store,
-                                        page: page,
-                                        layer: desc.layers.first { $0.pageID == page.id },
-                                        livePayload: isCurrent ? inkState.drawingPayload : nil,
-                                        nodes: desc.nodes.filter { $0.pageID == page.id },
-                                        connectors: desc.connectors.filter { $0.pageID == page.id },
-                                        isCurrent: isCurrent
-                                    )
-                                }
-                                .buttonStyle(.plain)
-
-                                HStack(spacing: 4) {
-                                    Text("\(index + 1)")
-                                        .font(.caption.weight(isCurrent ? .bold : .medium).monospacedDigit())
-                                        .foregroundStyle(isCurrent ? appearance.theme.accent : appearance.theme.secondaryInk)
-                                    Spacer()
-                                    if !isReadOnly {
-                                    if index > 0 {
-                                        Button {
-                                            movePage(from: index, to: index - 1)
-                                        } label: {
-                                            Image(systemName: "arrow.left")
-                                                .font(.system(size: 10.5, weight: .semibold))
-                                                .foregroundStyle(appearance.theme.secondaryInk)
-                                                .frame(width: 24, height: 24)
-                                        }
-                                        .buttonStyle(.plain)
-                                        .accessibilityLabel(String(localized: "Move Page Earlier"))
-                                    }
-                                    if index + 1 < activePageCount {
-                                        Button {
-                                            movePage(from: index, to: index + 1)
-                                        } label: {
-                                            Image(systemName: "arrow.right")
-                                                .font(.system(size: 10.5, weight: .semibold))
-                                                .foregroundStyle(appearance.theme.secondaryInk)
-                                                .frame(width: 24, height: 24)
-                                        }
-                                        .buttonStyle(.plain)
-                                        .accessibilityLabel(String(localized: "Move Page Later"))
-                                    }
-                                    Button {
-                                        duplicatePage(at: index)
-                                    } label: {
-                                        Image(systemName: "doc.on.doc")
-                                            .font(.system(size: 10.5, weight: .medium))
-                                            .foregroundStyle(appearance.theme.secondaryInk)
-                                            .frame(width: 24, height: 24)
-                                    }
-                                    .buttonStyle(.plain)
-                                    .accessibilityLabel(String(localized: "Duplicate Page"))
-
-                                    if activePageCount > 1 {
-                                        Button(role: .destructive) {
-                                            pendingDeletePageIndex = index
-                                            showsPagesPopover = false
-                                        } label: {
-                                            Image(systemName: "trash")
-                                                .font(.system(size: 10.5, weight: .medium))
-                                                .foregroundStyle(.red.opacity(0.8))
-                                                .frame(width: 24, height: 24)
-                                        }
-                                        .buttonStyle(.plain)
-                                        .accessibilityLabel(String(localized: "Delete Page"))
-                                    }
-                                    }
-                                }
-                                .padding(.horizontal, 4)
-                            }
-                        }
-                    }
-                }
-                .padding(14)
+        IPadHandwrittenPagesSheet(
+            pages: descriptor?.pages ?? [],
+            currentPageIndex: currentPageIndex,
+            isReadOnly: isReadOnly,
+            onSelectPage: { index in
+                pagesFollowUp.cancelPending()
+                currentPageIndex = index
+                showsPagesPopover = false
+            },
+            onMovePage: { from, to in
+                movePage(from: from, to: to)
+            },
+            onDuplicatePage: { index in
+                duplicatePage(at: index)
+            },
+            onDeletePage: { index in
+                pagesFollowUp.requestDeletePage(
+                    at: index,
+                    isCompact: horizontalSizeClass == .compact,
+                    dismissPages: { showsPagesPopover = false },
+                    presentConfirmation: { activePageConfirmation = $0 }
+                )
+            },
+            onAddPage: {
+                pagesFollowUp.cancelPending()
+                addNewPage()
+                showsPagesPopover = false
+            },
+            onDone: {
+                pagesFollowUp.cancelPending()
+                showsPagesPopover = false
             }
-            .background(appearance.theme.canvas)
-            .navigationTitle(String(localized: "Pages"))
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                if !isReadOnly {
-                    ToolbarItem(placement: .topBarTrailing) {
-                        Button {
-                            addNewPage()
-                            showsPagesPopover = false
-                        } label: {
-                            Image(systemName: "plus")
-                        }
-                        .accessibilityLabel(String(localized: "Add Page"))
-                        .accessibilityIdentifier("leafspan.handwritten.pages.add")
-                    }
-                }
-            }
+        ) { page, _, isCurrent in
+            IPadHandwrittenPageThumb(
+                documentPath: url.standardizedFileURL.path,
+                store: store,
+                page: page,
+                layer: descriptor?.layers.first { $0.pageID == page.id },
+                livePayload: isCurrent ? inkState.drawingPayload : nil,
+                nodes: descriptor?.nodes.filter { $0.pageID == page.id } ?? [],
+                connectors: descriptor?.connectors.filter { $0.pageID == page.id } ?? [],
+                isCurrent: isCurrent
+            )
         }
-        .adaptivePopoverFrame(width: 360, height: 460)
     }
 
     private func movePage(from sourceIndex: Int, to destinationIndex: Int) {
@@ -2559,16 +2543,13 @@ struct IPadHandwrittenNoteView: View {
                     diagram: DiagramSnapshot(nodes: current.nodes, connectors: current.connectors)
                 )
             )
-            if pageClearUndoStack.count > 20 {
-                pageClearUndoStack.removeFirst(pageClearUndoStack.count - 20)
-            }
+            if pageClearUndoStack.count > 20 { pageClearUndoStack.removeFirst(pageClearUndoStack.count - 20) }
             pageClearRedoStack.removeAll()
             diagramRedoStack.removeAll()
             editRedoOrder.removeAll()
+            editUndoOrder.removeAll { $0 == .ink }
             editUndoOrder.append(.pageClear)
-            if editUndoOrder.count > 80 {
-                editUndoOrder.removeFirst(editUndoOrder.count - 80)
-            }
+            if editUndoOrder.count > 80 { editUndoOrder.removeFirst(editUndoOrder.count - 80) }
         }
 
         inkState.replaceDrawingPayload(Data())
@@ -2596,11 +2577,10 @@ struct IPadHandwrittenNoteView: View {
         let sourceLayer = result.sourceLayer
         let newLayer = result.newLayer
         let snapshot = current
-        let packageStore = store
         descriptor = current
         showsPagesPopover = false
 
-        enqueueStoreWrite(invalidating: url) {
+        enqueueStoreWrite(invalidating: url) { packageStore in
             if let previousLayer {
                 try await packageStore.savePayload(previousPayload, for: previousLayer)
             }
@@ -2621,6 +2601,8 @@ struct IPadHandwrittenNoteView: View {
         // never points at a different page than the one shown. The load waits for the
         // queued copy above.
         loadedLayer = nil
+        pagesFollowUp.cancelPending()
+        showsPagesPopover = false
         showPage(at: result.insertIndex)
     }
 
@@ -2640,9 +2622,8 @@ struct IPadHandwrittenNoteView: View {
         connectingFromNodeID = nil
         resetEditHistory()
 
-        let packageStore = store
         let snapshot = current
-        enqueueStoreWrite(invalidating: url) {
+        enqueueStoreWrite(invalidating: url) { packageStore in
             if let flushLayer {
                 try await packageStore.savePayload(flushPayload, for: flushLayer)
             }
@@ -2829,10 +2810,10 @@ private struct IPadHandwrittenPageThumb: View {
             hasher.combine(n.id)
             hasher.combine(n.title)
             hasher.combine(n.shape.rawValue)
-            hasher.combine(Int(n.x.rounded()))
-            hasher.combine(Int(n.y.rounded()))
-            hasher.combine(Int(n.width.rounded()))
-            hasher.combine(Int(n.height.rounded()))
+            hasher.combine(n.x.isFinite ? n.x.rounded() : 0)
+            hasher.combine(n.y.isFinite ? n.y.rounded() : 0)
+            hasher.combine(n.width.isFinite ? n.width.rounded() : 0)
+            hasher.combine(n.height.isFinite ? n.height.rounded() : 0)
             hasher.combine(n.fillColorHex)
             hasher.combine(n.effectiveFillStyle.rawValue)
             hasher.combine(n.effectiveFontFamily.rawValue)
@@ -2951,11 +2932,11 @@ private struct IPadZoomResetBadge: View {
                         .font(.caption.weight(.semibold).monospacedDigit())
                         .foregroundStyle(isZoomed ? appearance.theme.accent : appearance.theme.secondaryInk)
                         .padding(.horizontal, 8)
-                        .frame(height: 36)
-                        .contentShape(Rectangle())
+                        .handwrittenDockTarget()
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(String(localized: "Reset Zoom"))
+                .accessibilityIdentifier("leafspan.handwritten.zoomReset")
             }
         }
     }

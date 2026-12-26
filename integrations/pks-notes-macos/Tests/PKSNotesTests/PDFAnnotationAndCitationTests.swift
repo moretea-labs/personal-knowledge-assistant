@@ -252,6 +252,33 @@ final class PDFAnnotationAndCitationTests: XCTestCase {
         XCTAssertFalse(compacted.contains("📄"))
     }
 
+    func testReferenceCitationAndCompactPreviewNormalizeCRLFAndCR() {
+        let initial = "# Reading Notes\r\n\r\nBody line\r\n\r\n[pdf-1]: /papers/Old.pdf#page=1\r"
+        let appended = PDFCitationReferenceComposer.appendingReferenceCitation(
+            quote: "Line A\r\nLine B\rLine C",
+            destination: "/papers/New.pdf#page=4",
+            page: 4,
+            to: initial
+        )
+        XCTAssertFalse(appended.contains("\r"))
+        XCTAssertTrue(appended.contains("> Line A\n> Line B\n> Line C [p.4][pdf-2]"))
+        XCTAssertTrue(appended.contains("[pdf-1]: /papers/Old.pdf#page=1\n[pdf-2]: /papers/New.pdf#page=4\n"))
+
+        let crlfDetached = [
+            "[Guide.pdf · p. 3](/Guide.pdf#page=3)",
+            "",
+            "> First quoted line",
+            "> Second quoted line",
+            "",
+            "[Guide.pdf · p. 5](/Guide.pdf#page=5)",
+            "Follow-up note"
+        ].joined(separator: "\r\n")
+        let compacted = PDFCitationReferenceComposer.compactPDFLinksForPreview(in: crlfDetached)
+        XCTAssertFalse(compacted.contains("\r"))
+        XCTAssertTrue(compacted.contains("> Second quoted line  [↗ Guide · p.3](/Guide.pdf#page=3)"))
+        XCTAssertTrue(compacted.contains("Follow-up note  [↗ Guide · p.5](/Guide.pdf#page=5)"))
+    }
+
     @MainActor
     func testPDFAnnotationStoreMergesEmbeddedIPadAnnotationsWithoutPollutingSidecar() throws {
         let root = try makeTempWorkspace()
@@ -291,4 +318,782 @@ final class PDFAnnotationAndCitationTests: XCTestCase {
         let sidecarURL = root.appendingPathComponent(".leafspan/pdf-annotations.json")
         XCTAssertFalse(FileManager.default.fileExists(atPath: sidecarURL.path))
     }
+
+    @MainActor
+    func testPDFAnnotationStorePreservesInFlightAddEditAndPathMutationDuringAsyncLoad() async throws {
+        let root = try makeTempWorkspace()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let oldFolder = root.appendingPathComponent("Old", isDirectory: true)
+        let newFolder = root.appendingPathComponent("New", isDirectory: true)
+        try FileManager.default.createDirectory(at: oldFolder, withIntermediateDirectories: true)
+        let paperA = root.appendingPathComponent("PaperA.pdf")
+        let oldPaper = oldFolder.appendingPathComponent("PaperC.pdf")
+        let newPaper = newFolder.appendingPathComponent("PaperC.pdf")
+        let paperB = root.appendingPathComponent("PaperB.pdf")
+        try Data("%PDF-1.4\n".utf8).write(to: paperA)
+        try Data("%PDF-1.4\n".utf8).write(to: oldPaper)
+        try Data("%PDF-1.4\n".utf8).write(to: paperB)
+
+        let existingID = UUID()
+        let movedID = UUID()
+        let sidecarDir = root.appendingPathComponent(".leafspan", isDirectory: true)
+        try FileManager.default.createDirectory(at: sidecarDir, withIntermediateDirectories: true)
+        let sidecarJSON = """
+        {
+          "version": 1,
+          "annotations": {
+            "PaperA.pdf": [
+              {
+                "id": "\(existingID.uuidString)",
+                "pdfKey": "PaperA.pdf",
+                "page": 1,
+                "quote": "Existing A",
+                "note": "From disk",
+                "color": "yellow",
+                "createdAt": 0
+              }
+            ],
+            "Old/PaperC.pdf": [
+              {
+                "id": "\(movedID.uuidString)",
+                "pdfKey": "Old/PaperC.pdf",
+                "page": 3,
+                "quote": "Existing C",
+                "note": "",
+                "color": "blue",
+                "createdAt": 0
+              }
+            ]
+          }
+        }
+        """
+        let sidecarURL = sidecarDir.appendingPathComponent("pdf-annotations.json")
+        try Data(sidecarJSON.utf8).write(to: sidecarURL)
+
+        let store = PDFAnnotationStore()
+        store.load(for: root)
+        let addedB = store.add(pdf: paperB, in: root, page: 2, quote: "In-flight B", note: "Added before load", anchor: nil)
+        store.replacePath(oldFolder, with: newFolder, in: root)
+
+        for _ in 0..<80 where store.annotations(for: paperA, in: root).isEmpty {
+            try await Task.sleep(for: .milliseconds(25))
+        }
+
+        XCTAssertEqual(store.annotations(for: paperA, in: root).map(\.id), [existingID])
+        XCTAssertEqual(store.annotations(for: paperB, in: root).map(\.id), [addedB.id])
+        XCTAssertTrue(store.annotations(for: oldPaper, in: root).isEmpty)
+        let rebased = store.annotations(for: newPaper, in: root)
+        XCTAssertEqual(rebased.map(\.id), [movedID])
+        XCTAssertEqual(rebased.first?.pdfKey, "New/PaperC.pdf")
+
+        // Verify merged state is persisted cleanly to disk.
+        try await Task.sleep(for: .milliseconds(150))
+        let reloaded = PDFAnnotationStore()
+        reloaded.load(for: root)
+        for _ in 0..<80 where reloaded.annotations(for: paperB, in: root).isEmpty {
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        XCTAssertEqual(reloaded.annotations(for: paperA, in: root).map(\.id), [existingID])
+        XCTAssertEqual(reloaded.annotations(for: paperB, in: root).map(\.id), [addedB.id])
+        XCTAssertEqual(reloaded.annotations(for: newPaper, in: root).map(\.id), [movedID])
+    }
+
+    @MainActor
+    func testPDFAnnotationStoreDecodesUTF8BOMAndUTF16SidecarsAndRejectsSymlinkAndEvictedPlaceholders() async throws {
+        let root = try makeTempWorkspace()
+        let outside = try makeTempWorkspace()
+        defer {
+            try? FileManager.default.removeItem(at: root)
+            try? FileManager.default.removeItem(at: outside)
+        }
+
+        let pdfURL = root.appendingPathComponent("Paper.pdf")
+        try Data("%PDF-1.4\n".utf8).write(to: pdfURL)
+
+        let sidecarDir = root.appendingPathComponent(".leafspan", isDirectory: true)
+        try FileManager.default.createDirectory(at: sidecarDir, withIntermediateDirectories: true)
+        let sidecarURL = sidecarDir.appendingPathComponent("pdf-annotations.json")
+
+        let bomID = UUID()
+        let jsonString = """
+        {
+          "version": 1,
+          "annotations": {
+            "Paper.pdf": [
+              {
+                "id": "\(bomID.uuidString)",
+                "pdfKey": "Paper.pdf",
+                "page": 5,
+                "quote": "UTF-16 注释",
+                "note": "Saved with BOM",
+                "color": "green",
+                "createdAt": 0
+              }
+            ]
+          }
+        }
+        """
+        let utf16Data = LeafspanTextEncodingPolicy.encode(
+            jsonString,
+            preservingLineEnding: .crlf,
+            encoding: .utf16LittleEndian
+        )
+        try utf16Data.write(to: sidecarURL)
+
+        let utf16Store = PDFAnnotationStore()
+        utf16Store.load(for: root)
+        for _ in 0..<80 where utf16Store.annotations(for: pdfURL, in: root).isEmpty {
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        XCTAssertEqual(utf16Store.annotations(for: pdfURL, in: root).map(\.id), [bomID])
+        XCTAssertEqual(utf16Store.annotations(for: pdfURL, in: root).first?.quote, "UTF-16 注释")
+
+        // Evicted .icloud placeholder must not be read.
+        try FileManager.default.removeItem(at: sidecarURL)
+        let placeholderURL = sidecarDir.appendingPathComponent(".pdf-annotations.json.icloud")
+        try Data("placeholder".utf8).write(to: placeholderURL)
+        let evictedStore = PDFAnnotationStore()
+        evictedStore.load(for: root)
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertTrue(evictedStore.annotations(for: pdfURL, in: root).isEmpty)
+        try FileManager.default.removeItem(at: placeholderURL)
+
+        // Symlinked sidecar escaping workspace must be rejected on both read and write.
+        let outsideFile = outside.appendingPathComponent("external.json")
+        try Data(jsonString.utf8).write(to: outsideFile)
+        try FileManager.default.createSymbolicLink(at: sidecarURL, withDestinationURL: outsideFile)
+
+        let symlinkStore = PDFAnnotationStore()
+        symlinkStore.load(for: root)
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertTrue(symlinkStore.annotations(for: pdfURL, in: root).isEmpty)
+
+        _ = symlinkStore.add(pdf: pdfURL, in: root, page: 1, quote: "Should not overwrite outside target", anchor: nil)
+        try await Task.sleep(for: .milliseconds(150))
+        let outsideContents = try String(contentsOf: outsideFile, encoding: .utf8)
+        XCTAssertFalse(outsideContents.contains("Should not overwrite outside target"))
+    }
+
+    @MainActor
+    func testPDFAnnotationStoreExportHandlesEmptyQuoteAndMultilineCRLFQuotes() throws {
+        let root = try makeTempWorkspace()
+        let outside = try makeTempWorkspace()
+        defer {
+            try? FileManager.default.removeItem(at: root)
+            try? FileManager.default.removeItem(at: outside)
+        }
+
+        let pdfInRoot = root.appendingPathComponent("Inside.pdf")
+        try Data("%PDF-1.4\n".utf8).write(to: pdfInRoot)
+        let pdfOutside = outside.appendingPathComponent("Outside.pdf")
+        try Data("%PDF-1.4\n".utf8).write(to: pdfOutside)
+
+        let store = PDFAnnotationStore()
+        _ = store.add(pdf: pdfInRoot, in: root, page: 3, quote: "", note: "Bookmark only", anchor: nil)
+        _ = store.add(pdf: pdfInRoot, in: root, page: 4, quote: "Line A\r\nLine B\rLine C", note: "", anchor: nil)
+        let exportedInside = store.exportMarkdown(for: pdfInRoot, in: root, chinese: false)
+        XCTAssertTrue(exportedInside.contains("- [p.3][pdf-1]"))
+        XCTAssertFalse(exportedInside.contains(">  [p.3][pdf-1]"))
+        XCTAssertTrue(exportedInside.contains("> Line A\n> Line B\n> Line C [p.4][pdf-2]"))
+
+        _ = store.add(pdf: pdfOutside, in: root, page: 1, quote: "First\r\nSecond\rThird", note: "", anchor: nil)
+        let exportedOutside = store.exportMarkdown(for: pdfOutside, in: root, chinese: false)
+        XCTAssertTrue(exportedOutside.contains("> First\n> Second\n> Third"))
+        XCTAssertFalse(exportedOutside.contains("\r"))
+    }
+
+    @MainActor
+    func testPDFAnnotationStoreDefersSaveDuringAsyncLoadAndSerializesConsecutiveWrites() async throws {
+        let root = try makeTempWorkspace()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let paperA = root.appendingPathComponent("PaperA.pdf")
+        let paperB = root.appendingPathComponent("PaperB.pdf")
+        try Data("%PDF-1.4\n".utf8).write(to: paperA)
+        try Data("%PDF-1.4\n".utf8).write(to: paperB)
+
+        let existingID = UUID()
+        let sidecarDir = root.appendingPathComponent(".leafspan", isDirectory: true)
+        try FileManager.default.createDirectory(at: sidecarDir, withIntermediateDirectories: true)
+        let sidecarURL = sidecarDir.appendingPathComponent("pdf-annotations.json")
+        let initialJSON = """
+        {
+          "version": 1,
+          "annotations": {
+            "PaperA.pdf": [
+              {
+                "id": "\(existingID.uuidString)",
+                "pdfKey": "PaperA.pdf",
+                "page": 1,
+                "quote": "Persisted A",
+                "note": "Keep me",
+                "color": "yellow",
+                "createdAt": 0
+              }
+            ]
+          }
+        }
+        """
+        try Data(initialJSON.utf8).write(to: sidecarURL)
+
+        let store = PDFAnnotationStore()
+        store.load(for: root)
+
+        // Mutate immediately while async load is still in flight; disk sidecar must not lose PaperA.
+        let addedB = store.add(pdf: paperB, in: root, page: 2, quote: "Added B", note: "Initial", anchor: nil)
+        store.updateNote(id: addedB.id, for: paperB, in: root, note: "Edited in-flight")
+        store.updateColor(id: addedB.id, for: paperB, in: root, color: .green)
+
+        // Yield briefly to let any premature save run if the guard were missing.
+        try await Task.sleep(for: .milliseconds(20))
+        let midDiskText = try String(contentsOf: sidecarURL, encoding: .utf8)
+        XCTAssertTrue(midDiskText.contains(existingID.uuidString))
+
+        for _ in 0..<80 where store.annotations(for: paperA, in: root).isEmpty {
+            try await Task.sleep(for: .milliseconds(25))
+        }
+
+        // Rapid post-load mutations must serialize without an older snapshot overwriting the final state.
+        let tempC = store.add(pdf: paperB, in: root, page: 5, quote: "Transient", note: "", anchor: nil)
+        store.delete(id: tempC.id, for: paperB, in: root)
+        store.updateNote(id: addedB.id, for: paperB, in: root, note: "Final persisted note")
+
+        for _ in 0..<60 {
+            if let diskText = try? String(contentsOf: sidecarURL, encoding: .utf8),
+               diskText.contains("Final persisted note") {
+                break
+            }
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        let reloaded = PDFAnnotationStore()
+        reloaded.load(for: root)
+        for _ in 0..<80 where reloaded.annotations(for: paperA, in: root).isEmpty {
+            try await Task.sleep(for: .milliseconds(25))
+        }
+
+        XCTAssertEqual(reloaded.annotations(for: paperA, in: root).map(\.id), [existingID])
+        let reloadedB = reloaded.annotations(for: paperB, in: root)
+        XCTAssertEqual(reloadedB.map(\.id), [addedB.id])
+        XCTAssertEqual(reloadedB.first?.note, "Final persisted note")
+        XCTAssertEqual(reloadedB.first?.color, .green)
+    }
+
+    func testMacPDFJumpArrivalMessageAndCitedAnnotationRendererCoverage() throws {
+        let anchor = try XCTUnwrap(PDFSourceAnchor(
+            page: 2,
+            normalizedRects: [CGRect(x: 0.1, y: 0.2, width: 0.5, height: 0.05)],
+            fingerprint: "0123456789abcdef"
+        ))
+
+        XCTAssertEqual(
+            MacPDFJumpArrivalMessage.resolve(
+                requestedPage: 2,
+                requestedAnchor: anchor,
+                invalidRequestedSelection: false,
+                invalidRequestedPage: nil,
+                citedPageCounts: [2: 1],
+                isChinese: true
+            ),
+            "已定位至第 2 页引用选区"
+        )
+        XCTAssertEqual(
+            MacPDFJumpArrivalMessage.resolve(
+                requestedPage: 2,
+                requestedAnchor: anchor,
+                invalidRequestedSelection: false,
+                invalidRequestedPage: nil,
+                citedPageCounts: [2: 1],
+                isChinese: false
+            ),
+            "Jumped to cited passage · p. 2"
+        )
+        XCTAssertEqual(
+            MacPDFJumpArrivalMessage.resolve(
+                requestedPage: 2,
+                requestedAnchor: nil,
+                invalidRequestedSelection: false,
+                invalidRequestedPage: nil,
+                citedPageCounts: [2: 3],
+                isChinese: true
+            ),
+            "已跳转至第 2 页 · 本页 3 处引用"
+        )
+        XCTAssertEqual(
+            MacPDFJumpArrivalMessage.resolve(
+                requestedPage: 1,
+                requestedAnchor: nil,
+                invalidRequestedSelection: false,
+                invalidRequestedPage: nil,
+                citedPageCounts: [:],
+                isChinese: false
+            ),
+            "Jumped to p. 1"
+        )
+        XCTAssertNil(
+            MacPDFJumpArrivalMessage.resolve(
+                requestedPage: 99,
+                requestedAnchor: nil,
+                invalidRequestedSelection: false,
+                invalidRequestedPage: 99,
+                citedPageCounts: [:],
+                isChinese: true
+            )
+        )
+        XCTAssertEqual(
+            MacPDFJumpArrivalMessage.resolve(
+                requestedPage: 2,
+                requestedAnchor: anchor,
+                invalidRequestedSelection: true,
+                invalidRequestedPage: nil,
+                citedPageCounts: [2: 2],
+                isChinese: true
+            ),
+            "已跳转至第 2 页 · 本页 2 处引用"
+        )
+        XCTAssertNil(
+            MacPDFJumpArrivalMessage.resolve(
+                requestedPage: 2,
+                requestedAnchor: anchor,
+                invalidRequestedSelection: true,
+                invalidRequestedPage: 2,
+                citedPageCounts: [2: 2],
+                isChinese: false
+            )
+        )
+
+        let document = PDFDocument()
+        let page1 = PDFPage()
+        let page2 = PDFPage()
+        document.insert(page1, at: 0)
+        document.insert(page2, at: 1)
+
+        let region = PDFCitedRegion(
+            id: "cited-1",
+            sourceNote: URL(fileURLWithPath: "/tmp/note.md"),
+            sourceTitle: "Study Note",
+            lineIndex: 1,
+            anchor: anchor
+        )
+        let counts = MacPDFCitedAnnotationRenderer.render(citedRegions: [region], in: document)
+        XCTAssertEqual(counts, [2: 1])
+        let page2Annotations = document.page(at: 1)?.annotations ?? []
+        XCTAssertEqual(page2Annotations.count, 2)
+        XCTAssertTrue(page2Annotations.allSatisfy { $0.userName == "leafspan-cited:cited-1" })
+
+        XCTAssertTrue(
+            MacPDFJumpFeedbackRecovery.shouldPresentOnInvalidPageCleared(
+                newInvalidRequestedPage: nil,
+                hasPendingJump: true,
+                requestedPage: 2,
+                requestedAnchor: nil
+            )
+        )
+        XCTAssertFalse(
+            MacPDFJumpFeedbackRecovery.shouldPresentOnInvalidPageCleared(
+                newInvalidRequestedPage: 99,
+                hasPendingJump: true,
+                requestedPage: 2,
+                requestedAnchor: nil
+            )
+        )
+        XCTAssertFalse(
+            MacPDFJumpFeedbackRecovery.shouldPresentOnInvalidPageCleared(
+                newInvalidRequestedPage: nil,
+                hasPendingJump: false,
+                requestedPage: 2,
+                requestedAnchor: nil
+            )
+        )
+
+        let coordinator = StandaloneSecondaryPDFView.Coordinator()
+        coordinator.recordNavigation(sequence: 1, page: 1, anchor: nil)
+        coordinator.recordNavigation(sequence: 2, page: 2, anchor: anchor)
+        XCTAssertEqual(coordinator.lastNavigationSequence, 2)
+        XCTAssertEqual(coordinator.pendingRequestedPage, 2)
+        XCTAssertEqual(coordinator.pendingRequestedAnchor, anchor)
+    }
+
+    @MainActor
+    func testPDFReaderControllerPublishesAndClearsCitedRegionsForInspectorPanel() throws {
+        let document = PDFDocument()
+        document.insert(PDFPage(), at: 0)
+        document.insert(PDFPage(), at: 1)
+
+        let controller = PDFReaderController()
+        let pdfView = StudyPDFView()
+        let tempURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("leafspan-cited-inspector-\(UUID().uuidString).pdf")
+        defer { try? FileManager.default.removeItem(at: tempURL) }
+        XCTAssertTrue(document.write(to: tempURL))
+
+        controller.attach(
+            view: pdfView,
+            document: document,
+            url: tempURL,
+            requestedPage: nil,
+            requestedAnchor: nil,
+            navigationSequence: 0
+        )
+
+        let anchor = try XCTUnwrap(PDFSourceAnchor(
+            page: 2,
+            normalizedRects: [CGRect(x: 0.1, y: 0.2, width: 0.5, height: 0.04)],
+            fingerprint: "1122334455667788"
+        ))
+        let region = PDFCitedRegion(
+            id: "cited-inspector-1",
+            sourceNote: URL(fileURLWithPath: "/tmp/reading-notes.md"),
+            sourceTitle: "Reading Notes",
+            lineIndex: 7,
+            anchor: anchor
+        )
+        controller.syncOverlayAnnotations(highlights: [], citedRegions: [region])
+        XCTAssertEqual(controller.citedRegions, [region])
+        XCTAssertEqual(controller.citedRegionCount, 1)
+        XCTAssertEqual(controller.citedPageCounts, [2: 1])
+
+        controller.syncOverlayAnnotations(highlights: [], citedRegions: [])
+        XCTAssertTrue(controller.citedRegions.isEmpty)
+        XCTAssertEqual(controller.citedRegionCount, 0)
+        XCTAssertTrue(controller.citedPageCounts.isEmpty)
+    }
+
+    @MainActor
+    func testOverlaySyncCachedBacklinksGuardRejectsEmptyAndCrossPaneStaleBacklinks() {
+        let primaryPDF = URL(fileURLWithPath: "/tmp/vault/Paper.pdf")
+        let secondaryNote = URL(fileURLWithPath: "/tmp/vault/Notes.md")
+        let sampleStamp = WorkspaceFileStamp(device: 0, inode: 0, size: 1, modificationSeconds: 0, modificationNanoseconds: 0, changeSeconds: 0, changeNanoseconds: 0)
+        let sampleBacklink = NoteBacklink(source: secondaryNote, sourceStamp: sampleStamp, locations: [])
+
+        XCTAssertNil(
+            MacPDFOverlaySyncCoordinator.cachedBacklinksIfMatching(
+                targetPDF: primaryPDF,
+                inspectedDocumentURL: primaryPDF,
+                backlinks: []
+            ),
+            "Empty cached backlinks must return nil so WorkspaceBacklinks.scan runs instead of silently dropping cited regions"
+        )
+        XCTAssertNil(
+            MacPDFOverlaySyncCoordinator.cachedBacklinksIfMatching(
+                targetPDF: primaryPDF,
+                inspectedDocumentURL: secondaryNote,
+                backlinks: [sampleBacklink]
+            ),
+            "Backlinks belonging to another inspected pane must not be fed into the primary PDF cited-region extractor"
+        )
+        XCTAssertEqual(
+            MacPDFOverlaySyncCoordinator.cachedBacklinksIfMatching(
+                targetPDF: primaryPDF,
+                inspectedDocumentURL: primaryPDF,
+                backlinks: [sampleBacklink]
+            )?.count,
+            1
+        )
+    }
+
+    func testExtractCitedRegionsSupportsAngleBracketAndUnencodedSpacePDFLinks() throws {
+        let root = try makeTempWorkspace()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let pdfURL = root.appendingPathComponent("Study Paper 2026.pdf")
+        try Data("%PDF-1.4\n".utf8).write(to: pdfURL)
+
+        let anchor1 = try XCTUnwrap(PDFSourceAnchor(
+            page: 1,
+            normalizedRects: [CGRect(x: 0.1, y: 0.2, width: 0.4, height: 0.05)],
+            fingerprint: "aabbccdd11223344"
+        ))
+        let anchor2 = try XCTUnwrap(PDFSourceAnchor(
+            page: 2,
+            normalizedRects: [CGRect(x: 0.15, y: 0.3, width: 0.35, height: 0.04)],
+            fingerprint: "55667788aabbccdd"
+        ))
+        let anchor3 = try XCTUnwrap(PDFSourceAnchor(
+            page: 3,
+            normalizedRects: [CGRect(x: 0.2, y: 0.4, width: 0.3, height: 0.04)],
+            fingerprint: "1122334455667788"
+        ))
+
+        let noteURL = root.appendingPathComponent("Study Notes.md")
+        let markdown = """
+        # Notes
+        - Angle bracket link: [p.1](<Study Paper 2026.pdf#\(anchor1.fragment)>)
+        - Unencoded space link: [p.2](Study Paper 2026.pdf#\(anchor2.fragment))
+        - Angle bracket ref: [p.3][ref-space]
+
+        [ref-space]: <Study Paper 2026.pdf#\(anchor3.fragment)>
+        """
+        try markdown.write(to: noteURL, atomically: true, encoding: .utf8)
+
+        let stamp = WorkspaceFileStamp(device: 0, inode: 0, size: 1, modificationSeconds: 0, modificationNanoseconds: 0, changeSeconds: 0, changeNanoseconds: 0)
+        let backlinks = [NoteBacklink(source: noteURL, sourceStamp: stamp, locations: [])]
+        let regions = PDFCitationReferenceComposer.extractCitedRegions(
+            for: pdfURL,
+            in: root,
+            backlinks: backlinks
+        )
+        XCTAssertEqual(regions.count, 3)
+        XCTAssertEqual(regions.map { $0.anchor.page }, [1, 2, 3])
+    }
+
+    @MainActor
+    func testBacklinksAndNavigationSupportAngleBracketAndMixedEncodedCJKPDFLinks() throws {
+        let root = try makeTempWorkspace()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let folder = root.appendingPathComponent("Leafspan 上手指南", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let pdfURL = folder.appendingPathComponent("02-PDF批注样本.pdf")
+        try Data("%PDF-1.4\n".utf8).write(to: pdfURL)
+
+        let anchor1 = try XCTUnwrap(PDFSourceAnchor(
+            page: 1,
+            normalizedRects: [CGRect(x: 0.1, y: 0.68, width: 0.8, height: 0.12)],
+            fingerprint: "1111222233334444"
+        ))
+        let anchor2 = try XCTUnwrap(PDFSourceAnchor(
+            page: 2,
+            normalizedRects: [CGRect(x: 0.1, y: 0.72, width: 0.8, height: 0.10)],
+            fingerprint: "5555666677778888"
+        ))
+
+        let angleOnlyNote = root.appendingPathComponent("AngleOnly.md")
+        try "- [第1页](<Leafspan 上手指南/02-PDF批注样本.pdf#\(anchor1.fragment)>)\n".write(
+            to: angleOnlyNote,
+            atomically: true,
+            encoding: .utf8
+        )
+
+        let mixedNote = root.appendingPathComponent("MixedEncoded.md")
+        let mixedTarget = "Leafspan%20上手指南/02-PDF%E6%89%B9%E6%B3%A8%E6%A0%B7%E6%9C%AC.pdf#\(anchor2.fragment)"
+        try "- [第2页](\(mixedTarget))\n".write(
+            to: mixedNote,
+            atomically: true,
+            encoding: .utf8
+        )
+
+        let items = [NoteItem(url: angleOnlyNote, children: nil), NoteItem(url: mixedNote, children: nil)]
+        let backlinks = WorkspaceBacklinks.scan(target: pdfURL, root: root, files: items).backlinks
+        XCTAssertEqual(Set(backlinks.map { $0.source.lastPathComponent }), ["AngleOnly.md", "MixedEncoded.md"])
+
+        let regions = PDFCitationReferenceComposer.extractCitedRegions(for: pdfURL, in: root, backlinks: backlinks)
+        XCTAssertEqual(Set(regions.map { $0.anchor.page }), [1, 2])
+
+        let angleLinkURL = try XCTUnwrap(WorkspaceRelationshipCoordinator.encodedLinkURL(
+            from: "<Leafspan 上手指南/02-PDF批注样本.pdf#\(anchor1.fragment)>"
+        ))
+        XCTAssertEqual(
+            WorkspaceFiles.resolve(angleLinkURL, from: angleOnlyNote, in: root)?.standardizedFileURL.resolvingSymlinksInPath(),
+            pdfURL.standardizedFileURL.resolvingSymlinksInPath()
+        )
+
+        let mixedLinkURL = try XCTUnwrap(WorkspaceRelationshipCoordinator.encodedLinkURL(from: mixedTarget))
+        XCTAssertEqual(
+            WorkspaceFiles.resolve(mixedLinkURL, from: mixedNote, in: root)?.standardizedFileURL.resolvingSymlinksInPath(),
+            pdfURL.standardizedFileURL.resolvingSymlinksInPath()
+        )
+        XCTAssertEqual(PDFPageReference.anchor(from: mixedLinkURL)?.page, 2)
+    }
+
+    func testCitedRegionExcerptExtractsHumanReadableQuoteAndLinkLabel() {
+        XCTAssertEqual(
+            PDFCitationReferenceComposer.citedRegionExcerpt(
+                fromLine: "> Leafspan 将标准 Markdown 与 PDF 统一在同一目录。[p.1][pdf-1]"
+            ),
+            "Leafspan 将标准 Markdown 与 PDF 统一在同一目录。"
+        )
+        XCTAssertEqual(
+            PDFCitationReferenceComposer.citedRegionExcerpt(
+                fromLine: "- [第1页摘录](<Leafspan 上手指南/02-PDF批注样本.pdf#page=1&rects=0.1,0.2,0.3,0.1>)"
+            ),
+            "第1页摘录"
+        )
+        XCTAssertEqual(
+            PDFCitationReferenceComposer.citedRegionExcerpt(
+                fromLine: "- Key finding [p.2](<Papers/Study (2026).pdf#page=2&rects=0.1,0.2,0.3,0.1> \"Section 2\")"
+            ),
+            "Key finding"
+        )
+    }
+
+    @MainActor
+    func testCitedRegionsSupportParenthesizedPDFNamesAndLinkTitles() throws {
+        let root = try makeTempWorkspace()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let pdfURL = root.appendingPathComponent("Study Paper (2026).pdf")
+        try Data("%PDF-1.4\n".utf8).write(to: pdfURL)
+
+        let anchor1 = try XCTUnwrap(PDFSourceAnchor(
+            page: 1,
+            normalizedRects: [CGRect(x: 0.1, y: 0.2, width: 0.4, height: 0.05)],
+            fingerprint: "1111222233334444"
+        ))
+        let anchor2 = try XCTUnwrap(PDFSourceAnchor(
+            page: 2,
+            normalizedRects: [CGRect(x: 0.15, y: 0.3, width: 0.4, height: 0.05)],
+            fingerprint: "5555666677778888"
+        ))
+        let anchorCode = try XCTUnwrap(PDFSourceAnchor(
+            page: 8,
+            normalizedRects: [CGRect(x: 0.1, y: 0.1, width: 0.2, height: 0.03)],
+            fingerprint: "8888888888888888"
+        ))
+
+        let noteURL = root.appendingPathComponent("Citations.md")
+        let markdown = """
+        - [第1页摘录](<Study Paper (2026).pdf#\(anchor1.fragment)>)
+        - Key finding [p.2](<Study Paper (2026).pdf#\(anchor2.fragment)> "Section 2")
+        - Ignore inline code `[p.8](<Study Paper (2026).pdf#\(anchorCode.fragment)>)`
+        """
+        try markdown.write(to: noteURL, atomically: true, encoding: .utf8)
+
+        let stamp = WorkspaceFileStamp(device: 0, inode: 0, size: 1, modificationSeconds: 0, modificationNanoseconds: 0, changeSeconds: 0, changeNanoseconds: 0)
+        let backlinks = [NoteBacklink(source: noteURL, sourceStamp: stamp, locations: [])]
+        let regions = PDFCitationReferenceComposer.extractCitedRegions(
+            for: pdfURL,
+            in: root,
+            backlinks: backlinks
+        )
+        XCTAssertEqual(regions.map(\.anchor.page), [1, 2])
+        XCTAssertEqual(regions[0].excerpt, "第1页摘录")
+        XCTAssertEqual(regions[1].excerpt, "Key finding")
+    }
+
+    @MainActor
+    func testMacPDFOverlaySyncPolicyAndSaveNotificationResyncCitedRegions() async throws {
+        let base = FileManager.default.temporaryDirectory
+            .appendingPathComponent("leafspan-mac-overlay-sync-\(UUID().uuidString)", isDirectory: true)
+        let root = base.appendingPathComponent("Vault", isDirectory: true)
+        let sub = root.appendingPathComponent("Notes", isDirectory: true)
+        let outside = base.appendingPathComponent("Outside", isDirectory: true)
+        try FileManager.default.createDirectory(at: sub, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: outside, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: base) }
+
+        let noteURL = sub.appendingPathComponent("Study.md")
+        let markdownAltURL = sub.appendingPathComponent("Alt.markdown")
+        let txtURL = sub.appendingPathComponent("Plain.txt")
+        let outsideURL = outside.appendingPathComponent("External.md")
+        let symlinkURL = root.appendingPathComponent("Escape.md")
+        try "# Study\n".write(to: noteURL, atomically: true, encoding: .utf8)
+        try "# Alt\n".write(to: markdownAltURL, atomically: true, encoding: .utf8)
+        try "hello\n".write(to: txtURL, atomically: true, encoding: .utf8)
+        try "# Outside\n".write(to: outsideURL, atomically: true, encoding: .utf8)
+        try FileManager.default.createSymbolicLink(at: symlinkURL, withDestinationURL: outsideURL)
+
+        XCTAssertTrue(MacPDFOverlaySyncPolicy.shouldRescan(savedURL: noteURL, workspaceRoot: root))
+        XCTAssertTrue(MacPDFOverlaySyncPolicy.shouldRescan(savedURL: markdownAltURL, workspaceRoot: root))
+        XCTAssertFalse(MacPDFOverlaySyncPolicy.shouldRescan(savedURL: nil, workspaceRoot: root))
+        XCTAssertFalse(MacPDFOverlaySyncPolicy.shouldRescan(savedURL: noteURL, workspaceRoot: nil))
+        XCTAssertFalse(MacPDFOverlaySyncPolicy.shouldRescan(savedURL: txtURL, workspaceRoot: root))
+        XCTAssertFalse(MacPDFOverlaySyncPolicy.shouldRescan(savedURL: outsideURL, workspaceRoot: root))
+        XCTAssertFalse(MacPDFOverlaySyncPolicy.shouldRescan(savedURL: symlinkURL, workspaceRoot: root))
+
+        let pdfURL = root.appendingPathComponent("Paper.pdf")
+        let document = PDFDocument()
+        document.insert(PDFPage(), at: 0)
+        XCTAssertTrue(document.write(to: pdfURL))
+
+        let stamp = try XCTUnwrap(WorkspaceFiles.fileStamp(noteURL))
+        let sampleBacklink = NoteBacklink(source: noteURL, sourceStamp: stamp, locations: [])
+        XCTAssertNil(
+            MacPDFOverlaySyncCoordinator.cachedBacklinksIfMatching(
+                targetPDF: pdfURL,
+                inspectedDocumentURL: pdfURL,
+                backlinks: [sampleBacklink],
+                forceRescan: true
+            ),
+            "forceRescan must bypass cached model.backlinks after a Markdown save"
+        )
+
+        let recorder = SaveNotificationRecorder()
+        let observer = NotificationCenter.default.addObserver(
+            forName: .leafspanMacMarkdownDidSave,
+            object: nil,
+            queue: .main
+        ) { notification in
+            if let url = notification.object as? URL {
+                MainActor.assumeIsolated {
+                    recorder.urls.append(url.standardizedFileURL)
+                }
+            }
+        }
+        defer { NotificationCenter.default.removeObserver(observer) }
+
+        let session = DocumentSession(
+            fileURL: noteURL,
+            draft: "# Study\n",
+            readingMode: .edit
+        )
+        let cleanCount = recorder.urls.count
+        let cleanFlush = await DocumentSessionPersistence.flush(session)
+        XCTAssertEqual(cleanFlush, .saved)
+        XCTAssertEqual(recorder.urls.count, cleanCount)
+
+        let anchor = try XCTUnwrap(PDFSourceAnchor(
+            page: 1,
+            normalizedRects: [CGRect(x: 0.1, y: 0.2, width: 0.4, height: 0.05)],
+            fingerprint: "1234567890abcdef"
+        ))
+        session.updateDraft("# Study\n\n- [Key claim](../Paper.pdf#\(anchor.fragment))\n")
+        let dirtyFlush = await DocumentSessionPersistence.flush(session)
+        XCTAssertEqual(dirtyFlush, .saved)
+        XCTAssertTrue(recorder.urls.contains(noteURL.standardizedFileURL))
+
+        let controller = PDFReaderController()
+        let pdfView = StudyPDFView()
+        controller.attach(
+            view: pdfView,
+            document: document,
+            url: pdfURL,
+            requestedPage: nil,
+            requestedAnchor: nil,
+            navigationSequence: 0
+        )
+        let annotationStore = PDFAnnotationStore()
+        let workspaceFiles = [
+            NoteItem(url: noteURL, children: nil),
+            NoteItem(url: pdfURL, children: nil)
+        ]
+
+        let addTask = MacPDFOverlaySyncCoordinator.sync(
+            pdf: pdfURL,
+            root: root,
+            controller: controller,
+            annotationStore: annotationStore,
+            cachedBacklinks: nil,
+            workspaceFiles: workspaceFiles,
+            preserveExistingCitedRegions: true,
+            isStillCurrent: { true }
+        )
+        await addTask?.value
+        XCTAssertEqual(controller.citedRegions.count, 1)
+        XCTAssertEqual(controller.citedPageCounts, [1: 1])
+
+        session.updateDraft("# Study\n\nCitation removed.\n")
+        let removeFlush = await DocumentSessionPersistence.flush(session)
+        XCTAssertEqual(removeFlush, .saved)
+
+        let removeTask = MacPDFOverlaySyncCoordinator.sync(
+            pdf: pdfURL,
+            root: root,
+            controller: controller,
+            annotationStore: annotationStore,
+            cachedBacklinks: nil,
+            workspaceFiles: workspaceFiles,
+            preserveExistingCitedRegions: true,
+            isStillCurrent: { true }
+        )
+        XCTAssertEqual(controller.citedRegions.count, 1, "preserveExistingCitedRegions avoids flicker before scan finishes")
+        await removeTask?.value
+        XCTAssertTrue(controller.citedRegions.isEmpty)
+        XCTAssertTrue(controller.citedPageCounts.isEmpty)
+    }
+}
+
+@MainActor
+private final class SaveNotificationRecorder {
+    var urls: [URL] = []
 }

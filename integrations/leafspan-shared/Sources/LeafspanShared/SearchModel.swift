@@ -34,7 +34,7 @@ public struct LeafspanSearchHit: Decodable, Identifiable, Sendable, Equatable {
     public var id: String { chunkId ?? documentId }
 
     public var localFileURL: URL? {
-        guard ["local", "managed"].contains(sourceType?.lowercased() ?? ""),
+        guard ["local", "local-pdf", "managed"].contains(sourceType?.lowercased() ?? ""),
               uri.hasPrefix("/"),
               !uri.hasPrefix("//"),
               !uri.contains("\0") else {

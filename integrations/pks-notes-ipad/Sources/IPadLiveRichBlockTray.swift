@@ -80,6 +80,8 @@ struct IPadLiveInlineRichBlockCard: View {
     let onToggleEditSource: () -> Void
     let onUpdateSource: (String) -> Void
     let onEditTable: (LeafspanLiveMarkdownTable) -> Void
+    var onOpenLeafnote: ((LeafspanDocument, Int) -> Void)? = nil
+    var onSplitLeafnote: ((LeafspanDocument, Int) -> Void)? = nil
 
     @Environment(\.colorScheme) private var colorScheme
     @State private var draftSource: String = ""
@@ -94,8 +96,8 @@ struct IPadLiveInlineRichBlockCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
-                Label(titleForKind(block.kind), systemImage: iconForKind(block.kind))
+            HStack(spacing: 2) {
+                Label(kindDisplayTitle(block.kind), systemImage: kindIconName(block.kind))
                     .font(.system(size: 11.5, weight: .semibold))
                     .foregroundStyle(theme.ink.opacity(0.68))
                     .lineLimit(1)
@@ -109,6 +111,9 @@ struct IPadLiveInlineRichBlockCard: View {
                         Text(String(localized: "Edit Table"))
                             .font(.system(size: 11.5, weight: .medium))
                             .foregroundStyle(theme.accent)
+                            .padding(.horizontal, 8)
+                            .frame(minHeight: LeafspanDesignMetrics.minimumInteractiveTarget)
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .accessibilityIdentifier("leafspan.liveRichBlock.editTable")
@@ -123,8 +128,13 @@ struct IPadLiveInlineRichBlockCard: View {
                         Image(systemName: didCopySource ? "checkmark" : "doc.on.doc")
                             .font(.system(size: 11.5, weight: .medium))
                             .foregroundStyle(didCopySource ? theme.accent : theme.ink.opacity(0.68))
-                            .padding(5)
+                            .frame(width: 26, height: 26)
                             .background(Circle().fill(theme.canvas.opacity(0.75)))
+                            .frame(
+                                minWidth: LeafspanDesignMetrics.minimumInteractiveTarget,
+                                minHeight: LeafspanDesignMetrics.minimumInteractiveTarget
+                            )
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(String(localized: "Copy"))
@@ -138,8 +148,13 @@ struct IPadLiveInlineRichBlockCard: View {
                         Image(systemName: "arrow.up.left.and.arrow.down.right")
                             .font(.system(size: 11.5, weight: .medium))
                             .foregroundStyle(theme.ink.opacity(0.68))
-                            .padding(5)
+                            .frame(width: 26, height: 26)
                             .background(Circle().fill(theme.canvas.opacity(0.75)))
+                            .frame(
+                                minWidth: LeafspanDesignMetrics.minimumInteractiveTarget,
+                                minHeight: LeafspanDesignMetrics.minimumInteractiveTarget
+                            )
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(String(localized: "Expand"))
@@ -155,8 +170,10 @@ struct IPadLiveInlineRichBlockCard: View {
                             .font(.system(size: 11.5, weight: .medium))
                             .foregroundStyle(theme.ink.opacity(0.64))
                             .padding(.horizontal, 8)
-                            .padding(.vertical, 3)
+                            .padding(.vertical, 4)
                             .background(Capsule(style: .continuous).fill(theme.canvas.opacity(0.75)))
+                            .frame(minHeight: LeafspanDesignMetrics.minimumInteractiveTarget)
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .keyboardShortcut(isSourceEditorFocused ? KeyboardShortcut(.escape, modifiers: []) : nil)
@@ -183,8 +200,10 @@ struct IPadLiveInlineRichBlockCard: View {
                     }
                     .foregroundStyle(isEditingSource ? theme.accent : theme.ink.opacity(0.64))
                     .padding(.horizontal, 8)
-                    .padding(.vertical, 3)
+                    .padding(.vertical, 4)
                     .background(Capsule(style: .continuous).fill(theme.canvas.opacity(0.75)))
+                    .frame(minHeight: LeafspanDesignMetrics.minimumInteractiveTarget)
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .keyboardShortcut((isEditingSource && isSourceEditorFocused) ? KeyboardShortcut(.return, modifiers: [.command, .shift]) : nil)
@@ -278,8 +297,8 @@ struct IPadLiveInlineRichBlockCard: View {
                 caption: caption.isEmpty ? nil : caption,
                 pageAnchor: pageIndex > 0 ? "page-\(pageIndex + 1)" : nil,
                 sourceURL: currentNoteURL,
-                onOpen: nil,
-                onSplit: nil
+                onOpen: onOpenLeafnote.map { handler in { handler($0, pageIndex) } },
+                onSplit: onSplitLeafnote.map { handler in { handler($0, pageIndex) } }
             )
         case .math(let source):
             IPadLiveWebRichBlockCard(
@@ -302,34 +321,41 @@ struct IPadLiveInlineRichBlockCard: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(Rectangle())
                 .onTapGesture { onEditTable(table) }
+                .accessibilityElement(children: .combine)
+                .accessibilityLabel(String(localized: "Edit Table"))
+                .accessibilityAddTraits(.isButton)
+                .accessibilityIdentifier("leafspan.liveRichBlock.tablePreview")
         }
     }
 
-    private func titleForKind(_ kind: LeafspanLiveRichBlockKind) -> String {
-        switch kind {
-        case .image(let alt, let path):
-            if !alt.isEmpty { return alt }
-            return URL(fileURLWithPath: path).lastPathComponent
-        case .leafnoteEmbed(let path, let pageIndex, let caption):
-            let base = caption.isEmpty ? URL(fileURLWithPath: path).deletingPathExtension().lastPathComponent : caption
-            return pageIndex > 0 ? "\(base) · P\(pageIndex + 1)" : base
-        case .math:
-            return "LaTeX"
-        case .mermaid:
-            return "Mermaid"
-        case .table:
-            return String(localized: "Table")
-        }
-    }
+}
 
-    private func iconForKind(_ kind: LeafspanLiveRichBlockKind) -> String {
-        switch kind {
-        case .image: "photo"
-        case .leafnoteEmbed: "pencil.and.scribble"
-        case .math: "function"
-        case .mermaid: "point.3.connected.trianglepath.dotted"
-        case .table: "tablecells"
-        }
+private func kindDisplayTitle(_ kind: LeafspanLiveRichBlockKind) -> String {
+    switch kind {
+    case .image(let alt, let path):
+        if !alt.isEmpty { return alt }
+        return LeafspanMarkdownAttachmentDestination.decodedDisplayFileName(path)
+    case .leafnoteEmbed(let path, let pageIndex, let caption):
+        let base = caption.isEmpty
+            ? LeafspanMarkdownAttachmentDestination.decodedDisplayFileName(path, strippingExtension: true)
+            : caption
+        return pageIndex > 0 ? "\(base) · P\(pageIndex + 1)" : base
+    case .math:
+        return "LaTeX"
+    case .mermaid:
+        return "Mermaid"
+    case .table:
+        return String(localized: "Table")
+    }
+}
+
+private func kindIconName(_ kind: LeafspanLiveRichBlockKind) -> String {
+    switch kind {
+    case .image: "photo"
+    case .leafnoteEmbed: "pencil.and.scribble"
+    case .math: "function"
+    case .mermaid: "point.3.connected.trianglepath.dotted"
+    case .table: "tablecells"
     }
 }
 
@@ -405,6 +431,8 @@ struct IPadLiveRichBlockTray: View {
     let workspaceRoot: URL?
     let currentNoteURL: URL?
     let onFocusRange: (NSRange) -> Void
+    var onOpenLeafnote: ((LeafspanDocument, Int) -> Void)? = nil
+    var onSplitLeafnote: ((LeafspanDocument, Int) -> Void)? = nil
 
     @Environment(\.colorScheme) private var colorScheme
     @State private var isCollapsed = false
@@ -508,7 +536,7 @@ struct IPadLiveRichBlockTray: View {
     private func blockCard(_ block: LeafspanLiveRichBlock) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
-                Label(titleForKind(block.kind), systemImage: iconForKind(block.kind))
+                Label(kindDisplayTitle(block.kind), systemImage: kindIconName(block.kind))
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(theme.ink.opacity(0.72))
                     .lineLimit(1)
@@ -570,8 +598,8 @@ struct IPadLiveRichBlockTray: View {
                     caption: caption.isEmpty ? nil : caption,
                     pageAnchor: pageIndex > 0 ? "page-\(pageIndex + 1)" : nil,
                     sourceURL: currentNoteURL,
-                    onOpen: nil,
-                    onSplit: nil
+                    onOpen: onOpenLeafnote.map { handler in { handler($0, pageIndex) } },
+                    onSplit: onSplitLeafnote.map { handler in { handler($0, pageIndex) } }
                 )
                 .frame(width: 270)
             case .math(let source):
@@ -595,6 +623,7 @@ struct IPadLiveRichBlockTray: View {
                     .frame(minWidth: 200, maxWidth: 280)
                     .contentShape(Rectangle())
                     .onTapGesture { editingTable = table }
+                    .accessibilityAddTraits(.isButton)
             }
         }
         .padding(10)
@@ -604,32 +633,6 @@ struct IPadLiveRichBlockTray: View {
         )
     }
 
-    private func titleForKind(_ kind: LeafspanLiveRichBlockKind) -> String {
-        switch kind {
-        case .image(let alt, let path):
-            if !alt.isEmpty { return alt }
-            return URL(fileURLWithPath: path).lastPathComponent
-        case .leafnoteEmbed(let path, let pageIndex, let caption):
-            let base = caption.isEmpty ? URL(fileURLWithPath: path).deletingPathExtension().lastPathComponent : caption
-            return pageIndex > 0 ? "\(base) · P\(pageIndex + 1)" : base
-        case .math:
-            return "LaTeX"
-        case .mermaid:
-            return "Mermaid"
-        case .table:
-            return String(localized: "Table")
-        }
-    }
-
-    private func iconForKind(_ kind: LeafspanLiveRichBlockKind) -> String {
-        switch kind {
-        case .image: "photo"
-        case .leafnoteEmbed: "pencil.and.scribble"
-        case .math: "function"
-        case .mermaid: "point.3.connected.trianglepath.dotted"
-        case .table: "tablecells"
-        }
-    }
 }
 
 private struct IPadLiveWebRichBlockCard: View {
@@ -673,31 +676,6 @@ private struct IPadLiveWebRichBlockCard: View {
             .opacity(readyRenderKey == key || IPadRichBlockCache.snapshot(for: key) == nil ? 1 : 0)
         }
         .frame(height: max(minHeight, resolvedHeight))
-    }
-}
-
-private enum IPadLiveImageThumbnailCache {
-    static let cache: NSCache<NSString, UIImage> = {
-        let c = NSCache<NSString, UIImage>()
-        c.countLimit = 32
-        c.totalCostLimit = 32 * 1024 * 1024
-        NotificationCenter.default.addObserver(
-            forName: UIApplication.didReceiveMemoryWarningNotification,
-            object: nil,
-            queue: nil
-        ) { [weak c] _ in
-            c?.removeAllObjects()
-        }
-        return c
-    }()
-
-    static func image(for key: String) -> UIImage? {
-        cache.object(forKey: key as NSString)
-    }
-
-    static func store(_ image: UIImage, for key: String) {
-        let cost = max(1, Int(image.size.width * image.scale * image.size.height * image.scale * 4))
-        cache.setObject(image, forKey: key as NSString, cost: cost)
     }
 }
 
@@ -747,45 +725,21 @@ private struct IPadLiveImageThumbnailView: View {
         .task(id: loadKey) {
             localImage = nil
             remoteURL = nil
-            if let url = URL(string: path), let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" {
-                remoteURL = url
+            if let remote = IPadLocalImageResolver.remoteURL(from: path) {
+                remoteURL = remote
                 return
             }
             isLoading = true
             let targetPath = path
-            let noteDir = currentNoteURL?.deletingLastPathComponent()
+            let note = currentNoteURL
             let root = workspaceRoot
             let decodedImage: UIImage? = await Task.detached(priority: .utility) {
-                var candidateURL: URL?
-                if let url = URL(string: targetPath), url.isFileURL {
-                    candidateURL = url
-                } else {
-                    let decoded = targetPath.removingPercentEncoding ?? targetPath
-                    if let noteDir {
-                        let c = noteDir.appendingPathComponent(decoded).standardizedFileURL
-                        if FileManager.default.fileExists(atPath: c.path) { candidateURL = c }
-                    }
-                    if candidateURL == nil, let root {
-                        let c = root.appendingPathComponent(decoded).standardizedFileURL
-                        if FileManager.default.fileExists(atPath: c.path) { candidateURL = c }
-                    }
-                }
-                guard let fileURL = candidateURL else { return nil }
-                let attrs = try? fileURL.resourceValues(forKeys: [.ubiquitousItemDownloadingStatusKey, .contentModificationDateKey, .fileSizeKey])
-                if attrs?.ubiquitousItemDownloadingStatus == .notDownloaded {
-                    return nil
-                }
-                let mtimeMs = Int64(((attrs?.contentModificationDate?.timeIntervalSince1970 ?? 0) * 1000).rounded())
-                let size = attrs?.fileSize ?? 0
-                let thumbKey = "\(fileURL.path)#\(mtimeMs)#\(size)"
-                if let cached = IPadLiveImageThumbnailCache.image(for: thumbKey) {
-                    return cached
-                }
-                guard let downsampled = IPadCoordinatedFileReader.loadDownsampledImage(from: fileURL, maxPixelSize: 1600) else {
-                    return nil
-                }
-                IPadLiveImageThumbnailCache.store(downsampled, for: thumbKey)
-                return downsampled
+                IPadLocalImageResolver.loadDownsampledImage(
+                    path: targetPath,
+                    noteURL: note,
+                    workspaceRoot: root,
+                    maxPixelSize: 1_600
+                )
             }.value
             guard !Task.isCancelled else { return }
             localImage = decodedImage
@@ -798,7 +752,8 @@ private struct IPadLiveImageThumbnailView: View {
             Image(systemName: "photo.badge.exclamationmark")
                 .font(.system(size: 18))
                 .foregroundStyle(theme.ink.opacity(0.45))
-            Text(alt.isEmpty ? path : alt)
+            let fallbackTitle = LeafspanMarkdownAttachmentDestination.decodedDisplayFileName(path)
+            Text(alt.isEmpty ? (fallbackTitle.isEmpty ? path : fallbackTitle) : alt)
                 .font(.system(size: 11))
                 .foregroundStyle(theme.ink.opacity(0.55))
                 .lineLimit(2)

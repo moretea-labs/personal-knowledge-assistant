@@ -17,6 +17,7 @@ enum WorkbenchSlot: String, Hashable, Sendable {
 final class DocumentSession: Identifiable {
     let id: UUID
     private var documentState: LeafspanMarkdownDocumentState
+    var textEncoding: LeafspanTextEncodingKind
     var lineEnding: LeafspanLineEnding
     var readingMode: ReadingMode
     var showingMindMap: Bool
@@ -34,6 +35,7 @@ final class DocumentSession: Identifiable {
         draft: String = "",
         baseline: String? = nil,
         revision: UInt64 = 0,
+        textEncoding: LeafspanTextEncodingKind = .utf8,
         lineEnding: LeafspanLineEnding = .lf,
         readingMode: ReadingMode = .read,
         showingMindMap: Bool = false
@@ -46,6 +48,7 @@ final class DocumentSession: Identifiable {
             baseline: baseline,
             revision: revision
         )
+        self.textEncoding = textEncoding
         self.lineEnding = lineEnding
         self.readingMode = readingMode
         self.showingMindMap = showingMindMap
@@ -75,8 +78,10 @@ final class DocumentSession: Identifiable {
         to url: URL?,
         content: String,
         anonymousDraftID: UUID? = nil,
+        textEncoding: LeafspanTextEncodingKind = .utf8,
         lineEnding: LeafspanLineEnding = .lf
     ) {
+        self.textEncoding = textEncoding
         self.lineEnding = lineEnding
         documentState.reset(to: url, content: content, anonymousDraftID: anonymousDraftID)
     }

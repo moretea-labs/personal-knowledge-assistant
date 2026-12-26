@@ -349,18 +349,19 @@ enum LeafspanMarkdownHTMLInlineRenderer {
     }
 
     private static func resolveResourceURL(_ raw: String, baseURL: URL?) -> String {
-        let lower = raw.lowercased()
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let lower = trimmed.lowercased()
         if lower.hasPrefix("http://") || lower.hasPrefix("https://")
             || lower.hasPrefix("data:") || lower.hasPrefix("file://")
-            || raw.hasPrefix("#") {
-            return raw
+            || trimmed.hasPrefix("#") {
+            return trimmed
         }
-        guard let baseURL else { return raw }
+        guard let baseURL else { return trimmed }
         let baseDir = baseURL.deletingLastPathComponent()
-        if let relativeURL = URL(string: raw, relativeTo: baseDir) {
+        if let relativeURL = URL(string: trimmed, relativeTo: baseDir) {
             return relativeURL.absoluteURL.standardizedFileURL.absoluteString
         }
-        return baseDir.appendingPathComponent(raw).standardizedFileURL.absoluteString
+        return baseDir.appendingPathComponent(trimmed).standardizedFileURL.absoluteString
     }
 
     private static func replaceRegex(

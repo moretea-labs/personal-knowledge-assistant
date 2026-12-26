@@ -1,6 +1,108 @@
 import LeafspanShared
 import SwiftUI
 
+enum IPadLocalGraphCanvasLayout {
+    static var minimumInteractiveTarget: CGFloat {
+        LeafspanDesignMetrics.minimumInteractiveTarget
+    }
+
+    static func point(for normalized: CGPoint, in size: CGSize) -> CGPoint {
+        LeafspanDocumentLinkGraphLayout.canvasPoint(for: normalized, in: size)
+    }
+}
+
+enum IPadLocalGraphIndexBuilder {
+    /// Rebuilds the workspace index and overlays the active center note's in-memory
+    /// draft so Local Graph reflects unsaved edits immediately without waiting for disk autosave.
+    static func buildIndex(
+        workspaceRoot: URL,
+        centerURL: URL,
+        centerMarkdown: String
+    ) -> LeafspanWorkspaceIndex {
+        let rootURL = workspaceRoot.standardizedFileURL
+        let rebuilt = LeafspanWorkspaceIndex.rebuild(workspaceRoot: rootURL)
+        return overlayCenterDraft(
+            into: rebuilt,
+            workspaceRoot: rootURL,
+            centerURL: centerURL,
+            centerMarkdown: centerMarkdown
+        )
+    }
+
+    /// Updates only the active center markdown document inside an existing workspace index,
+    /// avoiding a full disk rescan when the user edits the note while Local Graph is open.
+    static func overlayCenterDraft(
+        into existingIndex: LeafspanWorkspaceIndex,
+        workspaceRoot: URL,
+        centerURL: URL,
+        centerMarkdown: String
+    ) -> LeafspanWorkspaceIndex {
+        let rootURL = workspaceRoot.standardizedFileURL
+        guard existingIndex.workspaceRootPath == rootURL.path else {
+            return existingIndex
+        }
+        let ext = centerURL.pathExtension.lowercased()
+        guard (ext == "md" || ext == "markdown"),
+              let centerRelativePath = IPadLocalGraphPopover.relativePath(of: centerURL, in: rootURL) else {
+            return existingIndex
+        }
+        var updated = existingIndex
+        let existing = updated.document(at: centerRelativePath)
+        let fallbackTitle = URL(fileURLWithPath: centerRelativePath)
+            .deletingPathExtension()
+            .lastPathComponent
+        let parsed = LeafspanWorkspaceIndexParser.parseMarkdown(
+            centerMarkdown,
+            fallbackTitle: fallbackTitle
+        )
+        let liveDoc = LeafspanIndexedDocument(
+            relativePath: centerRelativePath,
+            title: parsed.title,
+            kind: .markdown,
+            fingerprint: LeafspanDocumentFingerprint(
+                fileSize: Int64(centerMarkdown.utf8.count),
+                modifiedAt: existing?.fingerprint.modifiedAt ?? 0
+            ),
+            headings: parsed.headings,
+            outgoingLinks: parsed.outgoingLinks,
+            searchableText: parsed.searchableText
+        )
+        updated.upsert(liveDoc)
+        return updated
+    }
+}
+
+enum IPadLocalGraphDisplayState: Equatable {
+    case locateResults
+    case loading
+    case graph(LeafspanDocumentLinkGraph)
+    case empty
+
+    static func resolve(
+        locateQuery: String,
+        hasWorkspaceRoot: Bool,
+        hasWorkspaceIndex: Bool,
+        documentGraph: LeafspanDocumentLinkGraph?
+    ) -> IPadLocalGraphDisplayState {
+        if !locateQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return .locateResults
+        }
+        if hasWorkspaceRoot && !hasWorkspaceIndex {
+            return .loading
+        }
+        if let documentGraph, !documentGraph.isEmpty {
+            return .graph(documentGraph)
+        }
+        return .empty
+    }
+
+    /// Avoids rendering a 210pt blank canvas box containing only the center dot
+    /// when a note has broken links but zero resolved neighbor documents.
+    static func shouldShowCanvas(for graph: LeafspanDocumentLinkGraph) -> Bool {
+        graph.nodes.contains(where: { !$0.isCenter })
+    }
+}
+
 /// Cross-document link graph for iPadOS popover & iPhone bottom sheet (`LINK-01` / `IOS-PHONE-04`).
 ///
 /// Powered by `LeafspanWorkspaceIndex` + `LeafspanDocumentLinkGraphBuilder`:
@@ -11,6 +113,7 @@ import SwiftUI
 /// - Native `.presentationDetents([.medium, .large])` on compact iPhone
 struct IPadLocalGraphPopover: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.dismiss) private var dismiss
 
     let centerURL: URL
     let centerTitle: String
@@ -29,11 +132,7 @@ struct IPadLocalGraphPopover: View {
     @State private var brokenLinkCreationError: String?
 
     static func relativePath(of url: URL, in root: URL) -> String? {
-        let rootPath = root.standardizedFileURL.resolvingSymlinksInPath().standardizedFileURL.path
-        let prefix = rootPath == "/" ? "/" : (rootPath.hasSuffix("/") ? rootPath : rootPath + "/")
-        let targetPath = url.standardizedFileURL.resolvingSymlinksInPath().standardizedFileURL.path
-        guard targetPath.hasPrefix(prefix) else { return nil }
-        return LeafspanWorkspaceIndex.normalizeRelativePath(String(targetPath.dropFirst(prefix.count)))
+        LeafspanDocumentLinkGraphLayout.relativePath(of: url, in: root)
     }
 
     private var activeCenterRelativePath: String? {
@@ -64,51 +163,114 @@ struct IPadLocalGraphPopover: View {
         return LeafspanDocumentLinkGraphBuilder.locateNodes(in: workspaceIndex, query: trimmed, limit: 8)
     }
 
+    private var displayState: IPadLocalGraphDisplayState {
+        IPadLocalGraphDisplayState.resolve(
+            locateQuery: locateQuery,
+            hasWorkspaceRoot: workspaceRoot != nil,
+            hasWorkspaceIndex: workspaceIndex != nil,
+            documentGraph: documentGraph
+        )
+    }
+
     var body: some View {
         NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 12) {
-                    if !locateQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                        locateResultsSection
-                    } else if let graph = documentGraph, !graph.isEmpty {
-                        graphCanvas(graph)
-                            .frame(height: horizontalSizeClass == .compact ? 220 : 210)
-                            .background(Color.secondary.opacity(0.06), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                            .padding(.horizontal, 14)
+            VStack(spacing: 0) {
+                locateSearchBar
+                Divider()
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 12) {
+                        switch displayState {
+                        case .locateResults:
+                            locateResultsSection
+                        case .loading:
+                            HStack {
+                                Spacer()
+                                ProgressView()
+                                    .accessibilityIdentifier("leafspan.localGraph.loading")
+                                Spacer()
+                            }
+                            .padding(.vertical, 48)
+                        case .graph(let graph):
+                            if IPadLocalGraphDisplayState.shouldShowCanvas(for: graph) {
+                                graphCanvas(graph)
+                                    .frame(maxWidth: .infinity)
+                                    .frame(height: horizontalSizeClass == .compact ? 220 : 210)
+                                    .background(Color.secondary.opacity(0.06), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                            .strokeBorder(Color.secondary.opacity(0.12), lineWidth: 0.75)
+                                    )
+                                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                    .padding(.horizontal, 14)
 
-                        neighborListSection(graph)
+                                neighborListSection(graph)
+                            }
 
-                        if !graph.brokenLinks.isEmpty {
-                            brokenLinksSection(graph.brokenLinks)
+                            if !graph.brokenLinks.isEmpty {
+                                brokenLinksSection(graph.brokenLinks)
+                            }
+                        case .empty:
+                            ContentUnavailableView {
+                                Label(String(localized: "Link Graph"), systemImage: "circle.hexagongrid")
+                            } description: {
+                                Text(String(localized: "Link to other notes using [[Note]] or Markdown links to see connections here."))
+                            }
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 24)
+                            .accessibilityIdentifier("leafspan.localGraph.empty")
                         }
-                    } else {
-                        ContentUnavailableView {
-                            Label(String(localized: "Link Graph"), systemImage: "circle.hexagongrid")
-                        } description: {
-                            Text(String(localized: "Link to other notes using [[Note]] or Markdown links to see connections here."))
-                        }
-                        .padding(.vertical, 24)
                     }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.vertical, 12)
                 }
-                .padding(.vertical, 12)
             }
-            .searchable(text: $locateQuery, prompt: String(localized: "Locate workspace document"))
             .navigationTitle(String(localized: "Link Graph"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                if !expandedPaths.isEmpty || focusedRelativePath != nil {
+                if IPadMarkdownCompactModalPolicy.shouldShowDoneButton(isCompact: horizontalSizeClass == .compact) {
                     ToolbarItem(placement: .topBarTrailing) {
+                        Button(String(localized: "Done")) {
+                            dismiss()
+                        }
+                        .accessibilityIdentifier("leafspan.localGraph.done")
+                    }
+                }
+                if !expandedPaths.isEmpty || focusedRelativePath != nil {
+                    let placement: ToolbarItemPlacement = IPadMarkdownCompactModalPolicy.localGraphResetPlacement(
+                        isCompact: horizontalSizeClass == .compact
+                    ) == .topBarLeading ? .topBarLeading : .topBarTrailing
+                    ToolbarItem(placement: placement) {
                         Button(String(localized: "Reset")) {
                             expandedPaths.removeAll()
                             focusedRelativePath = nil
                         }
+                        .accessibilityIdentifier("leafspan.localGraph.reset")
                     }
                 }
             }
         }
-        .adaptivePopoverFrame(width: 360, height: 460)
-        .presentationDetents([.medium, .large])
-        .presentationDragIndicator(.visible)
+        .adaptivePopoverFrame(width: 380, height: 480)
+        .onChange(of: centerURL) { _, newURL in
+            focusedRelativePath = nil
+            expandedPaths.removeAll()
+            if let workspaceRoot, let existing = workspaceIndex {
+                workspaceIndex = IPadLocalGraphIndexBuilder.overlayCenterDraft(
+                    into: existing,
+                    workspaceRoot: workspaceRoot,
+                    centerURL: newURL,
+                    centerMarkdown: markdown
+                )
+            }
+        }
+        .onChange(of: markdown) { _, newMarkdown in
+            guard let workspaceRoot, let existing = workspaceIndex else { return }
+            workspaceIndex = IPadLocalGraphIndexBuilder.overlayCenterDraft(
+                into: existing,
+                workspaceRoot: workspaceRoot,
+                centerURL: centerURL,
+                centerMarkdown: newMarkdown
+            )
+        }
         .alert(
             String(localized: "Action Failed"),
             isPresented: Binding(
@@ -122,18 +284,64 @@ struct IPadLocalGraphPopover: View {
         } message: {
             Text(brokenLinkCreationError ?? "")
         }
-        .task(id: "\(workspaceRoot?.standardizedFileURL.path ?? "")|\(centerURL.standardizedFileURL.path)|\(markdown.hashValue)") {
+        .task(id: workspaceRoot?.standardizedFileURL.path ?? "") {
             guard let workspaceRoot else {
                 workspaceIndex = nil
                 return
             }
             let rootURL = workspaceRoot.standardizedFileURL
+            let targetURL = centerURL
+            let liveMarkdown = markdown
             let rebuilt = await Task.detached(priority: .utility) {
-                LeafspanWorkspaceIndex.rebuild(workspaceRoot: rootURL)
+                IPadLocalGraphIndexBuilder.buildIndex(
+                    workspaceRoot: rootURL,
+                    centerURL: targetURL,
+                    centerMarkdown: liveMarkdown
+                )
             }.value
             guard !Task.isCancelled else { return }
-            workspaceIndex = rebuilt
+            workspaceIndex = IPadLocalGraphIndexBuilder.overlayCenterDraft(
+                into: rebuilt,
+                workspaceRoot: rootURL,
+                centerURL: centerURL,
+                centerMarkdown: markdown
+            )
         }
+    }
+
+    private var locateSearchBar: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+            TextField(String(localized: "Locate workspace document"), text: $locateQuery)
+                .textFieldStyle(.plain)
+                .autocorrectionDisabled()
+                .accessibilityIdentifier("leafspan.localGraph.searchField")
+            if !locateQuery.isEmpty {
+                Button {
+                    locateQuery = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .frame(
+                            minWidth: IPadLocalGraphCanvasLayout.minimumInteractiveTarget,
+                            minHeight: IPadLocalGraphCanvasLayout.minimumInteractiveTarget
+                        )
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(String(localized: "Clear Search"))
+                .accessibilityIdentifier("leafspan.localGraph.searchClear")
+            }
+        }
+        .padding(.leading, 12)
+        .padding(.trailing, locateQuery.isEmpty ? 12 : 4)
+        .frame(minHeight: IPadLocalGraphCanvasLayout.minimumInteractiveTarget)
+        .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
     }
 
     private var locateResultsSection: some View {
@@ -170,10 +378,16 @@ struct IPadLocalGraphPopover: View {
                                 .foregroundStyle(accentColor)
                         }
                         .padding(.horizontal, 14)
-                        .padding(.vertical, 8)
+                        .padding(.vertical, 6)
+                        .frame(
+                            maxWidth: .infinity,
+                            minHeight: IPadLocalGraphCanvasLayout.minimumInteractiveTarget,
+                            alignment: .leading
+                        )
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    .accessibilityIdentifier("leafspan.localGraph.locateResult.\(hit.relativePath)")
                 }
             }
         }
@@ -203,6 +417,11 @@ struct IPadLocalGraphPopover: View {
                             }
                             Spacer()
                         }
+                        .frame(
+                            maxWidth: .infinity,
+                            minHeight: IPadLocalGraphCanvasLayout.minimumInteractiveTarget,
+                            alignment: .leading
+                        )
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -215,7 +434,11 @@ struct IPadLocalGraphPopover: View {
                             Image(systemName: "rectangle.split.2x1")
                                 .font(.subheadline)
                                 .foregroundStyle(.secondary)
-                                .frame(width: 30, height: 32)
+                                .frame(
+                                    minWidth: LeafspanDesignMetrics.minimumInteractiveTarget,
+                                    minHeight: LeafspanDesignMetrics.minimumInteractiveTarget
+                                )
+                                .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel(String(localized: "Open Side by Side"))
@@ -228,7 +451,11 @@ struct IPadLocalGraphPopover: View {
                             Image(systemName: "plus.circle")
                                 .font(.subheadline)
                                 .foregroundStyle(accentColor)
-                                .frame(width: 32, height: 32)
+                                .frame(
+                                    minWidth: LeafspanDesignMetrics.minimumInteractiveTarget,
+                                    minHeight: LeafspanDesignMetrics.minimumInteractiveTarget
+                                )
+                                .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel(String(localized: "Expand connections"))
@@ -279,9 +506,16 @@ struct IPadLocalGraphPopover: View {
                                 .foregroundStyle(accentColor)
                         }
                         .padding(.horizontal, 14)
-                        .padding(.vertical, 3)
+                        .frame(
+                            maxWidth: .infinity,
+                            minHeight: IPadLocalGraphCanvasLayout.minimumInteractiveTarget,
+                            alignment: .leading
+                        )
+                        .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    .accessibilityLabel("\(String(localized: "Create")): \(item.link.rawTarget)")
+                    .accessibilityIdentifier("leafspan.localGraph.createBroken.\(item.link.rawTarget)")
                 } else {
                     Text(item.link.rawTarget)
                         .font(.caption.monospaced())
@@ -290,6 +524,13 @@ struct IPadLocalGraphPopover: View {
                         .lineLimit(1)
                 }
             }
+            if broken.count > 5 {
+                Text("+\(broken.count - 5)")
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 14)
+                    .accessibilityIdentifier("leafspan.localGraph.brokenOverflow")
+            }
         }
         .padding(.top, 4)
     }
@@ -297,49 +538,66 @@ struct IPadLocalGraphPopover: View {
     private func graphCanvas(_ graph: LeafspanDocumentLinkGraph) -> some View {
         GeometryReader { geo in
             let size = geo.size
-            let positionByPath = Dictionary(uniqueKeysWithValues: graph.nodes.map { node in
-                (node.relativePath, CGPoint(
-                    x: node.normalizedPosition.x * size.width,
-                    y: node.normalizedPosition.y * size.height
-                ))
-            })
+            if size.width > 1, size.height > 1 {
+                let positionByPath = Dictionary(
+                    graph.nodes.map { node in
+                        (node.relativePath, IPadLocalGraphCanvasLayout.point(for: node.normalizedPosition, in: size))
+                    },
+                    uniquingKeysWith: { existing, _ in existing }
+                )
 
-            ZStack {
-                Canvas { context, _ in
-                    for edge in graph.edges {
-                        guard let fromPt = positionByPath[edge.fromRelativePath],
-                              let toPt = positionByPath[edge.toRelativePath] else { continue }
-                        var path = Path()
-                        path.move(to: fromPt)
-                        path.addLine(to: toPt)
-                        context.stroke(path, with: .color(edgeColor(for: edge.direction).opacity(0.38)), lineWidth: 1.35)
-                    }
-                }
-                .allowsHitTesting(false)
-
-                ForEach(graph.nodes) { node in
-                    if let pt = positionByPath[node.relativePath] {
-                        Button {
-                            if node.isCenter { return }
-                            openNode(node)
-                        } label: {
-                            VStack(spacing: 2) {
-                                Circle()
-                                    .fill(nodeColor(for: node))
-                                    .frame(width: node.isCenter ? 11 : 9, height: node.isCenter ? 11 : 9)
-                                Text(node.title)
-                                    .font(node.isCenter ? .caption2.weight(.semibold) : .caption2)
-                                    .foregroundStyle(node.isCenter ? .primary : .secondary)
-                                    .lineLimit(1)
-                                    .frame(maxWidth: node.isCenter ? 96 : 76)
-                            }
+                ZStack {
+                    Canvas { context, _ in
+                        for edge in graph.edges {
+                            guard let fromPt = positionByPath[edge.fromRelativePath],
+                                  let toPt = positionByPath[edge.toRelativePath] else { continue }
+                            var path = Path()
+                            path.move(to: fromPt)
+                            path.addLine(to: toPt)
+                            context.stroke(path, with: .color(edgeColor(for: edge.direction).opacity(0.38)), lineWidth: 1.35)
                         }
-                        .buttonStyle(.plain)
-                        .position(pt)
+                    }
+                    .allowsHitTesting(false)
+
+                    ForEach(graph.nodes) { node in
+                        if let pt = positionByPath[node.relativePath] {
+                            Button {
+                                if node.isCenter { return }
+                                openNode(node)
+                            } label: {
+                                VStack(spacing: 2) {
+                                    ZStack {
+                                        if node.canExpand {
+                                            Circle()
+                                                .strokeBorder(nodeColor(for: node).opacity(0.45), lineWidth: 1)
+                                                .frame(width: 15, height: 15)
+                                        }
+                                        Circle()
+                                            .fill(nodeColor(for: node))
+                                            .frame(width: node.isCenter ? 11 : 9, height: node.isCenter ? 11 : 9)
+                                    }
+                                    Text(node.title)
+                                        .font(node.isCenter ? .caption2.weight(.semibold) : .caption2)
+                                        .foregroundStyle(node.isCenter ? .primary : .secondary)
+                                        .lineLimit(1)
+                                        .frame(maxWidth: node.isCenter ? 96 : 76)
+                                }
+                                .frame(
+                                    minWidth: IPadLocalGraphCanvasLayout.minimumInteractiveTarget,
+                                    minHeight: IPadLocalGraphCanvasLayout.minimumInteractiveTarget
+                                )
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(nodeAccessibilityLabel(for: node))
+                            .accessibilityAddTraits(node.isCenter ? .isSelected : [])
+                            .position(pt)
+                        }
                     }
                 }
             }
         }
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("leafspan.ipad.localGraph")
     }
 
@@ -376,7 +634,22 @@ struct IPadLocalGraphPopover: View {
         }
     }
 
+    private func nodeAccessibilityLabel(for node: LeafspanDocumentLinkNode) -> String {
+        Self.accessibilityLabel(for: node)
+    }
+
+    static func accessibilityLabel(for node: LeafspanDocumentLinkNode) -> String {
+        if node.isCenter {
+            return node.title
+        }
+        return "\(node.title), \(relationSubtitleText(for: node))"
+    }
+
     private func relationSubtitle(for node: LeafspanDocumentLinkNode) -> String {
+        Self.relationSubtitleText(for: node)
+    }
+
+    private static func relationSubtitleText(for node: LeafspanDocumentLinkNode) -> String {
         switch node.directionFromCenter {
         case .bidirectional: return String(localized: "Mutual Link")
         case .outgoing: return String(localized: "Outgoing Link")

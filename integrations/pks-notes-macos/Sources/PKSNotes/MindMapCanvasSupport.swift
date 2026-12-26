@@ -247,7 +247,9 @@ enum MindMapVisualStyle: String, CaseIterable, Identifiable, Equatable, Sendable
 
     func branchColor(_ index: Int) -> Color {
         guard usesBranchColors else { return .accentColor }
-        return Self.branchPalette[index % Self.branchPalette.count]
+        let count = Self.branchPalette.count
+        let normalized = ((index % count) + count) % count
+        return Self.branchPalette[normalized]
     }
 
     func fill(depth: Int, branch: Int, scheme: ColorScheme) -> Color {
@@ -315,19 +317,37 @@ enum MindMapTitleEmphasis {
         // wraps only its label, or the checkbox ceases to be valid Markdown.
         if let task = MindMapTaskNode.parse(title) {
             guard !task.title.isEmpty else { return title }
-            return String(title.prefix(3)) + " " + toggle(task.title, marker: marker)
+            return String(title.prefix(3)) + " " + togglePlainTitle(task.title, marker: marker)
         }
+        return togglePlainTitle(title, marker: marker)
+    }
+
+    private static func togglePlainTitle(_ title: String, marker: String) -> String {
         // Applying italic to an already bold title adds italic; a single
         // asterisk must not strip half of the existing double-asterisk pair.
         if marker == "*", title.hasPrefix("**"), title.hasSuffix("**"),
            !title.hasPrefix("***"), !title.hasSuffix("***") {
             return marker + title + marker
         }
-        if title.hasPrefix(marker), title.hasSuffix(marker),
-           title.count > marker.count * 2 {
+        if isSingleOuterSpan(title, marker: marker) {
             return String(title.dropFirst(marker.count).dropLast(marker.count))
         }
         return marker + title + marker
+    }
+
+    private static func isSingleOuterSpan(_ title: String, marker: String) -> Bool {
+        guard title.hasPrefix(marker), title.hasSuffix(marker),
+              title.count > marker.count * 2 else { return false }
+        let inner = title.dropFirst(marker.count).dropLast(marker.count)
+        if marker == "**" {
+            return !inner.contains("**")
+        }
+        // "***text***" carries bold "**" directly inside the italic "*" pair.
+        if title.hasPrefix("***"), title.hasSuffix("***"), title.count > 6 {
+            let core = title.dropFirst(3).dropLast(3)
+            return !core.contains("*")
+        }
+        return !inner.contains("*")
     }
 
     static func display(_ title: String) -> AttributedString {
@@ -359,7 +379,11 @@ enum MindMapExportBudget {
         let area = size.width * size.height
         guard area.isFinite, area > 0 else { return nil }
         let budgetScale = sqrt(maxRasterPixels / area)
-        let scale = min(pngScale, budgetScale)
+        var scale = min(pngScale, budgetScale)
+        guard scale.isFinite else { return nil }
+        while scale >= minimumPNGScale, !allowsPNG(size: size, scale: scale) {
+            scale = scale.nextDown
+        }
         guard scale.isFinite, scale >= minimumPNGScale else { return nil }
         return scale
     }
@@ -369,7 +393,10 @@ enum MindMapExportBudget {
               size.width.isFinite, size.height.isFinite, scale.isFinite else {
             return false
         }
-        return size.width * size.height * scale * scale <= maxRasterPixels
+        let area = size.width * size.height
+        guard area.isFinite, area > 0 else { return false }
+        let pixels = area * scale * scale
+        return pixels.isFinite && pixels <= maxRasterPixels
     }
 }
 
@@ -641,6 +668,7 @@ struct MindMapLayoutCacheKey: Hashable, Sendable {
     let nodesDigest: UInt64
     let nodeCount: Int
     let collapsedDigest: UInt64
+    let collapsedCount: Int
     let density: MindMapLayoutDensity
     let style: MindMapVisualStyle
 
@@ -656,6 +684,8 @@ struct MindMapLayoutCacheKey: Hashable, Sendable {
             nHash &*= 1099511628211
             nHash ^= UInt64(bitPattern: Int64(node.depth))
             nHash &*= 1099511628211
+            nHash ^= UInt64(bitPattern: Int64(node.title.utf8.count))
+            nHash &*= 1099511628211
             for byte in node.title.utf8 {
                 nHash ^= UInt64(byte)
                 nHash &*= 1099511628211
@@ -669,6 +699,7 @@ struct MindMapLayoutCacheKey: Hashable, Sendable {
         self.nodesDigest = nHash
         self.nodeCount = nodes.count
         self.collapsedDigest = cHash
+        self.collapsedCount = collapsed.count
         self.density = density
         self.style = style
     }

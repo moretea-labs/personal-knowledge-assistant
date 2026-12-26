@@ -515,3 +515,36 @@ public enum LeafspanBrokenLinkNoteCreator: Sendable {
         return targetURL
     }
 }
+
+/// Shared canvas inset layout and symlink-safe relative path resolution for
+/// cross-document Link Graph views on macOS and iPadOS (`LINK-01`).
+public enum LeafspanDocumentLinkGraphLayout: Sendable {
+    public static func canvasPoint(
+        for normalized: CGPoint,
+        in size: CGSize,
+        horizontalInsetMax: CGFloat = 44,
+        verticalInsetMax: CGFloat = 24
+    ) -> CGPoint {
+        guard size.width > 1, size.height > 1 else { return .zero }
+        let horizontalInset = min(horizontalInsetMax, size.width * 0.16)
+        let verticalInset = min(verticalInsetMax, size.height * 0.14)
+        let usableWidth = max(1, size.width - horizontalInset * 2)
+        let usableHeight = max(1, size.height - verticalInset * 2)
+        let clampedX = min(1, max(0, normalized.x))
+        let clampedY = min(1, max(0, normalized.y))
+        return CGPoint(
+            x: horizontalInset + clampedX * usableWidth,
+            y: verticalInset + clampedY * usableHeight
+        )
+    }
+
+    public static func relativePath(of url: URL, in root: URL) -> String? {
+        let rootPath = root.standardizedFileURL.resolvingSymlinksInPath().standardizedFileURL.path
+        let prefix = rootPath == "/" ? "/" : (rootPath.hasSuffix("/") ? rootPath : rootPath + "/")
+        let targetPath = url.standardizedFileURL.resolvingSymlinksInPath().standardizedFileURL.path
+        guard targetPath.hasPrefix(prefix) else { return nil }
+        let rel = String(targetPath.dropFirst(prefix.count))
+        guard !rel.isEmpty else { return nil }
+        return LeafspanWorkspaceIndex.normalizeRelativePath(rel)
+    }
+}

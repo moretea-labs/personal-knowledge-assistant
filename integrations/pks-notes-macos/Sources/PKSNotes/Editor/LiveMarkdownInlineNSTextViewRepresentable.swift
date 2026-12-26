@@ -13,6 +13,7 @@ struct LiveMarkdownInlineNSTextViewRepresentable: NSViewRepresentable {
     var hasFollowingRichBlock: Bool = false
     var currentNoteURL: URL? = nil
     var documentIdentity: String = ""
+    var segmentStableID: String = ""
     let onOpenLink: ((URL) -> Bool)?
 
     var effectiveDocumentIdentity: String {
@@ -134,6 +135,14 @@ struct LiveMarkdownInlineNSTextViewRepresentable: NSViewRepresentable {
         coord.lastMeasuredTrimmedTrailing = hasFollowingRichBlock
         coord.lastMeasuredCaretInTrailingBlank = caretInTrailingBlank
         coord.lastMeasuredHeight = height
+        if !segmentStableID.isEmpty {
+            LiveMarkdownSegmentHeightCache.store(
+                height,
+                documentIdentity: effectiveDocumentIdentity,
+                stableID: segmentStableID,
+                text: current
+            )
+        }
         return CGSize(width: targetWidth, height: height)
     }
 
@@ -355,14 +364,7 @@ struct LiveMarkdownInlineNSTextViewRepresentable: NSViewRepresentable {
         }
 
         func textView(_ textView: NSTextView, clickedOnLink link: Any, at charIndex: Int) -> Bool {
-            if let url = link as? URL, let handler = parent.onOpenLink {
-                if url.scheme == LeafspanWikiLinkCodec.scheme,
-                   let relativeURL = LeafspanWikiLinkCodec.relativeURL(fromWikiLink: url) {
-                    return handler(relativeURL)
-                }
-                return handler(url)
-            }
-            return false
+            LiveMarkdownLinkClickHandler.handle(link: link, onOpenLink: parent.onOpenLink)
         }
 
         func restyleIfNeeded(_ textView: LiveMarkdownNSTextView, isFocusedOverride: Bool? = nil) {

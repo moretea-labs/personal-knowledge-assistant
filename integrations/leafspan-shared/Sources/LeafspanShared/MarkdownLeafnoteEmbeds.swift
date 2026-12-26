@@ -20,11 +20,12 @@ public enum LeafspanMarkdownLeafnoteEmbeds {
         return allowed
     }()
 
-    /// Parses a `#page-N`, `#page=N`, `#pN`, `#p-N`, `#p.N`, or `#N` fragment into a 0-based page index.
-    public static func pageIndex(fromFragment fragment: String?) -> Int {
-        guard let fragment else { return 0 }
+    /// Parses a `#page-N`, `#page=N`, `#pN`, `#p-N`, `#p.N`, or `#N` fragment into a 0-based page index,
+    /// returning `nil` when the fragment is absent or not a valid 1-based page anchor.
+    public static func optionalPageIndex(fromFragment fragment: String?) -> Int? {
+        guard let fragment else { return nil }
         let trimmed = fragment.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard !trimmed.isEmpty else { return 0 }
+        guard !trimmed.isEmpty else { return nil }
 
         let parts = trimmed.split(separator: "&").map { String($0).trimmingCharacters(in: .whitespaces) }
         for part in parts {
@@ -32,7 +33,12 @@ public enum LeafspanMarkdownLeafnoteEmbeds {
                 return index
             }
         }
-        return 0
+        return nil
+    }
+
+    /// Parses a `#page-N`, `#page=N`, `#pN`, `#p-N`, `#p.N`, or `#N` fragment into a 0-based page index.
+    public static func pageIndex(fromFragment fragment: String?) -> Int {
+        optionalPageIndex(fromFragment: fragment) ?? 0
     }
 
     private static func parsePageToken(_ token: String, allowBareDigits: Bool) -> Int? {
@@ -266,5 +272,45 @@ public enum LeafspanMarkdownLeafnoteEmbeds {
             result.append(ch)
         }
         return result
+    }
+}
+
+/// Normalizes Markdown image and `.leafnote` attachment destinations across macOS and iPadOS
+/// without double-decoding or exposing raw percent-escapes in UI titles.
+public enum LeafspanMarkdownAttachmentDestination {
+    /// Trims outer whitespace and strips matching CommonMark `<...>` angle brackets.
+    /// Returns an empty string if the input is blank or contains a NUL byte.
+    public static func normalizedDestination(_ raw: String) -> String {
+        var trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.hasPrefix("<"), trimmed.hasSuffix(">"), trimmed.count >= 2 {
+            trimmed = String(trimmed.dropFirst().dropLast()).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        guard !trimmed.isEmpty, !trimmed.contains("\0") else { return "" }
+        return trimmed
+    }
+
+    /// Splits a normalized destination into `(path, fragment)` at the first `#`.
+    public static func splitPathAndFragment(_ raw: String) -> (path: String, fragment: String?) {
+        let normalized = normalizedDestination(raw)
+        guard !normalized.isEmpty else { return ("", nil) }
+        guard let hashIndex = normalized.firstIndex(of: "#") else {
+            return (normalized, nil)
+        }
+        let pathPart = String(normalized[..<hashIndex]).trimmingCharacters(in: .whitespacesAndNewlines)
+        let rawFragment = String(normalized[normalized.index(after: hashIndex)...])
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return (pathPart, rawFragment.isEmpty ? nil : rawFragment)
+    }
+
+    /// Returns a human-readable, percent-decoded file name (or stem when `strippingExtension` is true)
+    /// for image cards, placeholders, and rich-block tray headers.
+    public static func decodedDisplayFileName(_ raw: String, strippingExtension: Bool = false) -> String {
+        let (pathPart, _) = splitPathAndFragment(raw)
+        guard !pathPart.isEmpty else { return "" }
+        let decoded = pathPart.removingPercentEncoding ?? pathPart
+        let fileURL = URL(fileURLWithPath: decoded)
+        return strippingExtension
+            ? fileURL.deletingPathExtension().lastPathComponent
+            : fileURL.lastPathComponent
     }
 }

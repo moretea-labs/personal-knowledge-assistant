@@ -973,4 +973,25 @@ extension MindMapViewportTests {
         XCTAssertFalse(guardState.shouldSuppressLayoutReveal(contentVersion: 4, selectedID: 9))
         XCTAssertFalse(guardState.shouldSuppressSelectionReveal(9))
     }
+
+    @MainActor
+    func testSanitizedScrollDeltaGuardsNonFiniteAndZeroValues() {
+        XCTAssertNil(MindMapWheelCapture.sanitizedScrollDelta(deltaX: 0, deltaY: 0, hasPreciseDeltas: true))
+        XCTAssertNil(MindMapWheelCapture.sanitizedScrollDelta(deltaX: .nan, deltaY: .infinity, hasPreciseDeltas: true))
+        XCTAssertNil(MindMapWheelCapture.sanitizedScrollDelta(deltaX: -.infinity, deltaY: .nan, hasPreciseDeltas: false))
+        XCTAssertNil(MindMapWheelCapture.sanitizedScrollDelta(deltaX: .greatestFiniteMagnitude, deltaY: 0, hasPreciseDeltas: false))
+
+        XCTAssertEqual(
+            MindMapWheelCapture.sanitizedScrollDelta(deltaX: 2.5, deltaY: -3.5, hasPreciseDeltas: true),
+            CGSize(width: 2.5, height: -3.5)
+        )
+        XCTAssertEqual(
+            MindMapWheelCapture.sanitizedScrollDelta(deltaX: 2, deltaY: .nan, hasPreciseDeltas: false),
+            CGSize(width: 32, height: 0)
+        )
+        XCTAssertEqual(
+            MindMapWheelCapture.sanitizedScrollDelta(deltaX: .infinity, deltaY: -1, hasPreciseDeltas: false),
+            CGSize(width: 0, height: -16)
+        )
+    }
 }

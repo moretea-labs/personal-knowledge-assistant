@@ -1,3 +1,4 @@
+import LeafspanShared
 import PDFKit
 import SwiftUI
 import UIKit
@@ -5,26 +6,126 @@ import UIKit
 @MainActor
 final class IPadPDFAnnotationSession: ObservableObject {
     @Published var highlights: [IPadPDFHighlightItem] = []
+    @Published var citedRegions: [LeafspanPDFCitedRegion] = []
+    @Published var citedPageCounts: [Int: Int] = [:]
+    @Published var citedRegionsRevision: UInt64 = 0
     @Published var selectedAnnotation: IPadSelectedPDFAnnotation?
+    @Published var selectionRevision: UInt64 = 0
     @Published var undoStack: [IPadPDFAnnotationUndoEntry] = []
     @Published var redoStack: [IPadPDFAnnotationUndoEntry] = []
     @Published var statusMessage: String?
+    @Published var saveErrorMessage: String?
+    private(set) var hasPendingSave = false
 
     private var statusTask: Task<Void, Never>?
+    private var saveTask: Task<Void, Never>?
+    private var saveGeneration: UInt64 = 0
+    private var pendingSaveTargetURL: URL?
 
     var canUndo: Bool { !undoStack.isEmpty }
     var canRedo: Bool { !redoStack.isEmpty }
 
     func reset(highlights: [IPadPDFHighlightItem]) {
+        saveTask?.cancel()
+        saveTask = nil
+        saveGeneration &+= 1
+        self.hasPendingSave = false
+        self.pendingSaveTargetURL = nil
         self.highlights = highlights
+        self.citedRegions = []
+        self.citedPageCounts = [:]
+        self.citedRegionsRevision &+= 1
         self.selectedAnnotation = nil
+        self.selectionRevision &+= 1
         self.undoStack = []
         self.redoStack = []
+        self.saveErrorMessage = nil
     }
 
     func cancelTasks() {
         statusTask?.cancel()
         statusTask = nil
+    }
+
+    func scheduleSave(
+        _ doc: PDFDocument,
+        to targetURL: URL,
+        debounceMilliseconds: Int = 300,
+        persist: @escaping @Sendable (PDFDocument, URL) async -> Bool = { await IPadPDFDocumentHelpers.persistPDFDocument($0, to: $1) },
+        onMilestone: @escaping @MainActor () -> Void = { AppReviewPromptPolicy.shared.recordPositiveMilestone() }
+    ) {
+        performSave(
+            doc,
+            to: targetURL,
+            debounceMilliseconds: debounceMilliseconds,
+            persist: persist,
+            onMilestone: onMilestone
+        )
+    }
+
+    func flushPendingSave(
+        _ doc: PDFDocument?,
+        to targetURL: URL,
+        persist: @escaping @Sendable (PDFDocument, URL) async -> Bool = { await IPadPDFDocumentHelpers.persistPDFDocument($0, to: $1) }
+    ) {
+        guard hasPendingSave, let doc else { return }
+        if let pendingSaveTargetURL,
+           pendingSaveTargetURL.standardizedFileURL.path != targetURL.standardizedFileURL.path {
+            return
+        }
+        performSave(
+            doc,
+            to: targetURL,
+            debounceMilliseconds: 0,
+            persistOnDeallocation: true,
+            persist: persist,
+            onMilestone: nil
+        )
+    }
+
+    private func performSave(
+        _ doc: PDFDocument,
+        to targetURL: URL,
+        debounceMilliseconds: Int,
+        persistOnDeallocation: Bool = false,
+        persist: @escaping @Sendable (PDFDocument, URL) async -> Bool,
+        onMilestone: (@MainActor () -> Void)?
+    ) {
+        saveTask?.cancel()
+        saveGeneration &+= 1
+        let generation = saveGeneration
+        let normalizedURL = targetURL.standardizedFileURL
+        if persistOnDeallocation {
+            // Clear pending flags synchronously so duplicate same-turn flushes
+            // (e.g. onDisappear + scenePhase change) do not launch duplicate persists.
+            hasPendingSave = false
+            pendingSaveTargetURL = nil
+        } else {
+            hasPendingSave = true
+            pendingSaveTargetURL = normalizedURL
+        }
+        saveTask = Task { @MainActor [weak self] in
+            if debounceMilliseconds > 0 {
+                try? await Task.sleep(for: .milliseconds(debounceMilliseconds))
+                guard !Task.isCancelled, let self, self.saveGeneration == generation else { return }
+            } else if !persistOnDeallocation {
+                guard !Task.isCancelled, let self, self.saveGeneration == generation else { return }
+            }
+            if !persistOnDeallocation, let self, self.saveGeneration == generation {
+                self.hasPendingSave = false
+            }
+            let ok = await persist(doc, normalizedURL)
+            guard let self, self.saveGeneration == generation else { return }
+            if ok {
+                self.pendingSaveTargetURL = nil
+                self.saveErrorMessage = nil
+                onMilestone?()
+            } else {
+                self.hasPendingSave = true
+                self.pendingSaveTargetURL = normalizedURL
+                self.saveErrorMessage = String(localized: "Could not write PDF annotations to disk.")
+            }
+        }
     }
 
     func pushUndo(_ entry: IPadPDFAnnotationUndoEntry) {
@@ -38,6 +139,7 @@ final class IPadPDFAnnotationSession: ObservableObject {
     func undo(in doc: PDFDocument, onSave: (PDFDocument) -> Void) {
         guard let last = undoStack.popLast() else { return }
         let inverse = IPadPDFDocumentHelpers.applyUndoEntry(last, selectedAnnotation: &selectedAnnotation)
+        selectionRevision &+= 1
         redoStack.append(inverse)
         highlights = IPadPDFHighlightItem.extract(from: doc)
         onSave(doc)
@@ -47,6 +149,7 @@ final class IPadPDFAnnotationSession: ObservableObject {
     func redo(in doc: PDFDocument, onSave: (PDFDocument) -> Void) {
         guard let last = redoStack.popLast() else { return }
         let inverse = IPadPDFDocumentHelpers.applyUndoEntry(last, selectedAnnotation: &selectedAnnotation)
+        selectionRevision &+= 1
         undoStack.append(inverse)
         highlights = IPadPDFHighlightItem.extract(from: doc)
         onSave(doc)
@@ -65,6 +168,7 @@ final class IPadPDFAnnotationSession: ObservableObject {
             ? swatchColor.withAlphaComponent(0.35)
             : swatchColor
         active.annotation.color = targetColor
+        selectionRevision &+= 1
         pushUndo(.colorChanged(page: active.page, annotation: active.annotation, oldColor: oldColor, newColor: targetColor))
         highlights = IPadPDFHighlightItem.extract(from: doc)
         onSave(doc)
@@ -81,6 +185,7 @@ final class IPadPDFAnnotationSession: ObservableObject {
         let border = active.annotation.border ?? PDFBorder()
         border.lineWidth = width
         active.annotation.border = border
+        selectionRevision &+= 1
         pushUndo(.borderWidthChanged(page: active.page, annotation: active.annotation, oldWidth: oldW, newWidth: width))
         onSave(doc)
     }
@@ -145,5 +250,66 @@ final class IPadPDFAnnotationSession: ObservableObject {
                 }
             }
         }
+    }
+}
+
+@MainActor
+final class IPadPDFSearchSession: ObservableObject {
+    @Published var query = ""
+    @Published var hits: [IPadPDFSearchHit] = []
+    private var searchTask: Task<Void, Never>?
+
+    func reset() {
+        searchTask?.cancel()
+        searchTask = nil
+        query = ""
+        hits = []
+    }
+
+    func cancel() {
+        searchTask?.cancel()
+        searchTask = nil
+    }
+
+    func runSearch(in doc: PDFDocument, query rawQuery: String) {
+        searchTask?.cancel()
+        let trimmed = rawQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            hits = []
+            return
+        }
+        searchTask = Task {
+            try? await Task.sleep(for: .milliseconds(120))
+            guard !Task.isCancelled else { return }
+            let worker = Task.detached(priority: .userInitiated) { () -> [IPadPDFSearchHit] in
+                IPadPDFDocumentHelpers.search(in: doc, query: trimmed)
+            }
+            let results = await withTaskCancellationHandler {
+                await worker.value
+            } onCancel: {
+                worker.cancel()
+            }
+            guard !Task.isCancelled else { return }
+            hits = results
+        }
+    }
+}
+
+enum IPadPDFStudyNoteTarget: Equatable {
+    case markdown(URL)
+    case handwritten(URL)
+    case needsCreate
+
+    static func resolve(
+        currentURL: URL?,
+        fileExists: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) }
+    ) -> IPadPDFStudyNoteTarget {
+        guard let currentURL, fileExists(currentURL.path) else {
+            return .needsCreate
+        }
+        if currentURL.pathExtension.lowercased() == "leafnote" {
+            return .handwritten(currentURL)
+        }
+        return .markdown(currentURL)
     }
 }

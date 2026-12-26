@@ -153,3 +153,16 @@ extension MindMapVisualStyleTests {
         )
     }
 }
+
+extension MindMapVisualStyleTests {
+    func testBranchColorWrapsNegativeAndMinimumIndicesWithoutCrashing() {
+        let style = MindMapVisualStyle.colorful
+        XCTAssertEqual(style.branchColor(-1), style.branchColor(5))
+        XCTAssertEqual(style.branchColor(-6), style.branchColor(0))
+        XCTAssertEqual(style.branchColor(Int.min), style.branchColor(4))
+        XCTAssertEqual(style.branchColor(6), style.branchColor(0))
+        XCTAssertEqual(style.branchColor(7), style.branchColor(1))
+        XCTAssertEqual(MindMapVisualStyle.classic.branchColor(-1), .accentColor)
+        XCTAssertEqual(MindMapVisualStyle.minimal.branchColor(Int.min), .accentColor)
+    }
+}

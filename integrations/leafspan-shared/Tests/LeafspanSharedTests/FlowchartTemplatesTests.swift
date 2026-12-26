@@ -49,7 +49,8 @@ final class FlowchartTemplatesTests: XCTestCase {
         XCTAssertEqual(first.lastPathComponent, "登录流程.leafnote")
         XCTAssertEqual(second.lastPathComponent, "登录流程 2.leafnote")
 
-        let loadedOptional = try await LeafspanInkPackageStore(rootURL: first).loadDocument()
+        let store = LeafspanInkPackageStore(rootURL: first)
+        let loadedOptional = try await store.loadDocument()
         let loaded = try XCTUnwrap(loadedOptional)
         XCTAssertEqual(loaded.canvasMode, .infinite)
         XCTAssertEqual(loaded.paperPreset, .infinite)
@@ -57,6 +58,9 @@ final class FlowchartTemplatesTests: XCTestCase {
         XCTAssertFalse(loaded.nodes.isEmpty)
         XCTAssertFalse(loaded.connectors.isEmpty)
         XCTAssertEqual(loaded.nodes.first?.title, "开始")
+        let integrity = try await store.verifyPackageIntegrity()
+        XCTAssertTrue(integrity.isComplete)
+        XCTAssertTrue(integrity.missingLayerIDs.isEmpty)
     }
 
     func testCreateEmbeddedFlowchartPackageSanitizesDotAndControlTitles() async throws {

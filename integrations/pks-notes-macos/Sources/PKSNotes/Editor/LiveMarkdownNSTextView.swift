@@ -1,6 +1,42 @@
 import AppKit
 import LeafspanShared
 
+enum LiveMarkdownBulletGeometry {
+    static func bulletDotRect(
+        firstLineRect: NSRect,
+        origin: NSPoint,
+        padding: CGFloat,
+        level: Int,
+        contentLineHeight: CGFloat? = nil
+    ) -> NSRect {
+        let clampedLevel = max(0, level)
+        let size: CGFloat = clampedLevel >= 2 ? 4.8 : 5.4
+        let cx = origin.x + padding + 12.0 + CGFloat(clampedLevel) * 18.0
+        let visibleHeight = contentLineHeight.map { min(firstLineRect.height, max(size, $0)) } ?? firstLineRect.height
+        let cy = origin.y + firstLineRect.minY + visibleHeight * 0.52
+        return NSRect(x: cx - size / 2, y: cy - size / 2, width: size, height: size)
+    }
+
+    static func contentLineHeight(
+        after attrRange: NSRange,
+        in textStorage: NSTextStorage,
+        nsText: NSString
+    ) -> CGFloat? {
+        var sampleIdx = NSMaxRange(attrRange)
+        while sampleIdx < textStorage.length {
+            let ch = nsText.character(at: sampleIdx)
+            if ch == 10 || ch == 13 { break }
+            if ch != 32 && ch != 9,
+               let font = textStorage.attribute(.font, at: sampleIdx, effectiveRange: nil) as? NSFont,
+               font.pointSize >= 1.0 {
+                return ceil(font.ascender - font.descender + font.leading)
+            }
+            sampleIdx += 1
+        }
+        return nil
+    }
+}
+
 private final class CodeBlockCopyButton: NSButton {
     var codeBody: String = ""
     var blockRange: NSRange = NSRange(location: 0, length: 0)
@@ -39,11 +75,34 @@ final class LiveMarkdownNSTextView: NSTextView {
     private var lastLayoutCopiedRange: NSRange?
     private var lastLayoutChineseLocale: Bool = false
     private var codeButtonsDirty: Bool = true
+    private let copyButtonScrollTracker = LiveMarkdownCopyButtonScrollTracker()
+    private let linkHoverController = LiveMarkdownLinkHoverController()
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         if window != nil {
+            updateCopyButtonScrollObserver()
             onDidMoveToWindow?()
+        } else {
+            copyButtonScrollTracker.detach()
+            linkHoverController.hide()
+        }
+    }
+
+    private func updateCopyButtonScrollObserver() {
+        // Only full-document scrollable text views need deferred viewport copy-button updates.
+        // Inline segments inside SwiftUI ScrollView are bounded slices and must never thrash
+        // subviews during outer scroll.
+        let ownScrollView = (window != nil && enclosingScrollView?.documentView === self)
+            ? enclosingScrollView
+            : nil
+        copyButtonScrollTracker.update(
+            scrollView: ownScrollView,
+            active: !cachedCodeBlocks.isEmpty && ownScrollView != nil
+        ) { [weak self] in
+            guard let self else { return }
+            self.codeButtonsDirty = true
+            self.repositionCodeBlockCopyButtons()
         }
     }
 
@@ -186,6 +245,7 @@ final class LiveMarkdownNSTextView: NSTextView {
             cachedCodeBlocks = LiveMarkdownCodeBlockExtractor.extract(from: current)
             codeButtonsDirty = true
         }
+        updateCopyButtonScrollObserver()
         repositionCodeBlockCopyButtons()
     }
 
@@ -219,21 +279,32 @@ final class LiveMarkdownNSTextView: NSTextView {
         lastLayoutChineseLocale = isChineseLocale
         codeButtonsDirty = false
 
+        let visibleCharFilter = LiveMarkdownGlyphGeometry.nearVisibleCharacterRange(
+            in: self,
+            textStorage: textStorage,
+            layoutManager: layoutManager,
+            textContainer: textContainer
+        )
+
         var validBlocks: [(LiveMarkdownFencedCodeBlock, NSRect)] = []
         let totalLen = textStorage.length
         for block in cachedCodeBlocks {
             guard block.fullRange.location >= 0,
                   NSMaxRange(block.fullRange) <= totalLen,
                   block.fullRange.length > 0 else { continue }
+            if let filter = visibleCharFilter {
+                if filter.length == 0 { continue }
+                if NSMaxRange(block.fullRange) < filter.location { continue }
+                if block.fullRange.location > NSMaxRange(filter) { break }
+            }
             let glyphRange = layoutManager.glyphRange(forCharacterRange: block.fullRange, actualCharacterRange: nil)
-            guard glyphRange.length > 0 else { continue }
-            let bounding = layoutManager.boundingRect(forGlyphRange: glyphRange, in: textContainer)
-            guard bounding.height > 12 else { continue }
+            guard let span = LiveMarkdownGlyphGeometry.verticalSpan(forGlyphRange: glyphRange, in: layoutManager),
+                  (span.maxY - span.minY) > 12 else { continue }
             let cardRect = NSRect(
                 x: origin.x + padding,
-                y: origin.y + bounding.minY - 4,
+                y: origin.y + span.minY - 4,
                 width: cardWidth,
-                height: bounding.height + 8
+                height: (span.maxY - span.minY) + 8
             )
             validBlocks.append((block, cardRect))
         }
@@ -353,14 +424,12 @@ final class LiveMarkdownNSTextView: NSTextView {
             guard effective.length > 0, NSMaxRange(effective) > lastDrawnEnd else { return }
             lastDrawnEnd = NSMaxRange(effective)
             let glyphRange = layoutManager.glyphRange(forCharacterRange: effective, actualCharacterRange: nil)
-            guard glyphRange.length > 0 else { return }
-            let bounding = layoutManager.boundingRect(forGlyphRange: glyphRange, in: textContainer)
-            guard bounding.height > 0 else { return }
+            guard let span = LiveMarkdownGlyphGeometry.verticalSpan(forGlyphRange: glyphRange, in: layoutManager) else { return }
             let cardRect = NSRect(
                 x: origin.x + padding,
-                y: origin.y + bounding.minY - 4,
+                y: origin.y + span.minY - 4,
                 width: cardWidth,
-                height: bounding.height + 8
+                height: (span.maxY - span.minY) + 8
             )
             guard cardRect.intersects(rect) else { return }
             let path = NSBezierPath(roundedRect: cardRect, xRadius: 8, yRadius: 8)
@@ -420,25 +489,24 @@ final class LiveMarkdownNSTextView: NSTextView {
     private func drawBulletMarkers(in rect: NSRect, visibleCharRange: NSRange) {
         guard let textStorage, let layoutManager, let textContainer, textStorage.length > 0 else { return }
         let origin = textContainerOrigin
+        let padding = textContainer.lineFragmentPadding
+        let nsText = textStorage.string as NSString
 
         textStorage.enumerateAttribute(.leafspanBulletMarker, in: visibleCharRange, options: []) { value, attrRange, _ in
             guard let marker = value as? LiveMarkdownBulletMarker, attrRange.length > 0 else { return }
             let glyphRange = layoutManager.glyphRange(forCharacterRange: attrRange, actualCharacterRange: nil)
-            guard glyphRange.length > 0 else { return }
-            let bounding = layoutManager.boundingRect(forGlyphRange: glyphRange, in: textContainer)
-            guard bounding.height > 0 else { return }
-            let hitRect = NSRect(
-                x: origin.x + bounding.minX - 4,
-                y: origin.y + bounding.minY - 2,
-                width: max(16, bounding.width + 8),
-                height: bounding.height + 4
+            guard glyphRange.length > 0, glyphRange.location < layoutManager.numberOfGlyphs else { return }
+            let firstLineRect = layoutManager.lineFragmentRect(forGlyphAt: glyphRange.location, effectiveRange: nil)
+            guard firstLineRect.height > 0 else { return }
+            let lineHeight = LiveMarkdownBulletGeometry.contentLineHeight(after: attrRange, in: textStorage, nsText: nsText)
+            let dotRect = LiveMarkdownBulletGeometry.bulletDotRect(
+                firstLineRect: firstLineRect,
+                origin: origin,
+                padding: padding,
+                level: marker.level,
+                contentLineHeight: lineHeight
             )
-            guard hitRect.intersects(rect) else { return }
-
-            let cx = origin.x + bounding.minX + 5.0
-            let cy = origin.y + bounding.minY + bounding.height * 0.52
-            let size: CGFloat = marker.level >= 2 ? 4.8 : 5.4
-            let dotRect = NSRect(x: cx - size / 2, y: cy - size / 2, width: size, height: size)
+            guard dotRect.insetBy(dx: -4, dy: -4).intersects(rect) else { return }
             if marker.level == 0 {
                 marker.color.withAlphaComponent(0.88).setFill()
                 NSBezierPath(ovalIn: dotRect).fill()
@@ -507,11 +575,9 @@ final class LiveMarkdownNSTextView: NSTextView {
             guard effective.length > 0, NSMaxRange(effective) > lastDrawnEnd else { return }
             lastDrawnEnd = NSMaxRange(effective)
             let glyphRange = layoutManager.glyphRange(forCharacterRange: effective, actualCharacterRange: nil)
-            guard glyphRange.length > 0 else { return }
-            let bounding = layoutManager.boundingRect(forGlyphRange: glyphRange, in: textContainer)
-            guard bounding.height > 0 else { return }
-            let yMin = origin.y + bounding.minY + 1
-            let height = max(10, bounding.height - 2)
+            guard let span = LiveMarkdownGlyphGeometry.verticalSpan(forGlyphRange: glyphRange, in: layoutManager) else { return }
+            let yMin = origin.y + span.minY + 1
+            let height = max(10, (span.maxY - span.minY) - 2)
             bar.color.setFill()
             for level in 0..<max(1, bar.depth) {
                 let barRect = NSRect(
@@ -536,9 +602,8 @@ final class LiveMarkdownNSTextView: NSTextView {
         textStorage.enumerateAttribute(.leafspanHorizontalRule, in: visibleCharRange, options: []) { value, attrRange, _ in
             guard let color = value as? NSColor, attrRange.length > 0 else { return }
             let glyphRange = layoutManager.glyphRange(forCharacterRange: attrRange, actualCharacterRange: nil)
-            guard glyphRange.length > 0 else { return }
-            let bounding = layoutManager.boundingRect(forGlyphRange: glyphRange, in: textContainer)
-            let y = floor(origin.y + bounding.midY) + 0.5
+            guard let span = LiveMarkdownGlyphGeometry.verticalSpan(forGlyphRange: glyphRange, in: layoutManager) else { return }
+            let y = floor(origin.y + (span.minY + span.maxY) * 0.5) + 0.5
             let ruleRect = NSRect(x: origin.x + padding, y: y, width: width, height: 1)
             guard ruleRect.insetBy(dx: 0, dy: -2).intersects(rect) else { return }
             color.setFill()
@@ -619,6 +684,10 @@ final class LiveMarkdownNSTextView: NSTextView {
         }
         super.mouseDown(with: event)
     }
+
+    override func updateTrackingAreas() { super.updateTrackingAreas(); linkHoverController.installTrackingArea(on: self) }
+    override func mouseMoved(with event: NSEvent) { linkHoverController.update(in: self, event: event, isChineseLocale: isChineseLocale); super.mouseMoved(with: event) }
+    override func mouseExited(with event: NSEvent) { linkHoverController.hide(); super.mouseExited(with: event) }
 
     override func doCommand(by selector: Selector) {
         if !hasMarkedText() {

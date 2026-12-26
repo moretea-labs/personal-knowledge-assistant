@@ -19,27 +19,31 @@ enum MindMapOutline {
 
     /// Escape plain text before embedding it in Markdown structure.
     static func escapeInlineText(_ text: String) -> String {
-        let flattened = text.components(separatedBy: .newlines)
+        let normalizedNewlines = text.replacingOccurrences(of: "\r\n", with: "\n")
+        let flattened = normalizedNewlines.components(separatedBy: .newlines)
             .joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
         let entitySafe = flattened.replacingOccurrences(
             of: #"&(?=[A-Za-z#][A-Za-z0-9#xX]*;)"#,
             with: "&amp;", options: .regularExpression
         )
-        let startsOrderedList = flattened.range(
-            of: #"^\d{1,9}[.)]\s"#,
+        let orderedDelimiterOffset: Int? = flattened.range(
+            of: #"^\d{1,9}[.)](?=\s)"#,
             options: .regularExpression
-        ) != nil
+        ).flatMap { match in
+            let prefixLength = flattened.distance(from: flattened.startIndex, to: match.upperBound)
+            return prefixLength > 0 ? prefixLength - 1 : nil
+        }
         let markdownPunctuation: Set<Character> = [
             "\\", "`", "*", "_", "{", "}", "[", "]",
             "#", "+", "-", "!", "|", "~"
         ]
         var escaped = ""
-        for character in entitySafe {
+        for (index, character) in entitySafe.enumerated() {
             switch character {
             case "<": escaped += "&lt;"
             case ">": escaped += "&gt;"
             default:
-                let orderedListMarker = startsOrderedList && (character == "." || character == ")")
+                let orderedListMarker = index == orderedDelimiterOffset
                 if markdownPunctuation.contains(character) || orderedListMarker {
                     escaped.append("\\")
                 }
@@ -53,6 +57,9 @@ enum MindMapOutline {
     /// Ampersands are escaped first so entity-like filenames remain literal.
     static func escapeMarkdownLinkLabel(_ label: String) -> String {
         label
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .components(separatedBy: .newlines)
+            .joined(separator: " ")
             .replacingOccurrences(of: "&", with: "&amp;")
             .replacingOccurrences(of: "<", with: "&lt;")
             .replacingOccurrences(of: ">", with: "&gt;")

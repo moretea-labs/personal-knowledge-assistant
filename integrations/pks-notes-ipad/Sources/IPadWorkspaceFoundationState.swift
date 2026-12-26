@@ -2,16 +2,33 @@ import Foundation
 import LeafspanShared
 import SwiftUI
 
+struct IPadPendingPDFNavigation: Equatable, Sendable {
+    let token: UInt64
+    let documentID: String
+    let target: LeafspanPDFNavigationTarget
+}
+
+struct IPadPendingMarkdownAnchor: Equatable, Sendable {
+    let token: UInt64
+    let documentID: String
+    let fragment: String
+}
+
 @MainActor
 final class IPadWorkspaceFoundationState: ObservableObject {
     @Published private(set) var interaction = LeafspanWorkspaceInteractionState()
     @Published private(set) var sessions: [String: LeafspanDocumentSessionState] = [:]
+    @Published private(set) var isCompanionBoundToPrimaryStudyNote = false
+    @Published private(set) var pendingPDFNavigationByDocumentID: [String: IPadPendingPDFNavigation] = [:]
+    @Published private(set) var pendingMarkdownAnchorByDocumentID: [String: IPadPendingMarkdownAnchor] = [:]
 
     private var workspaceRoot: URL?
     private var workspaceNamespace: String?
     private var knownDocuments: [String: LeafspanDocument] = [:]
     private var pendingRestoration: PersistedWorkspaceContext?
     private var persistTask: Task<Void, Never>?
+    private var nextPDFNavigationToken: UInt64 = 0
+    private var nextMarkdownAnchorToken: UInt64 = 0
 
     var isContentFocused: Bool {
         interaction.layout == .focus || interaction.navigation == .hidden
@@ -42,6 +59,8 @@ final class IPadWorkspaceFoundationState: ObservableObject {
             workspaceRoot = root.standardizedFileURL
             workspaceNamespace = namespace
             sessions = [:]
+            pendingPDFNavigationByDocumentID = [:]
+            pendingMarkdownAnchorByDocumentID = [:]
             interaction = LeafspanWorkspaceInteractionState()
             pendingRestoration = loadPersistedContext(namespace: namespace)
         } else {
@@ -83,15 +102,18 @@ final class IPadWorkspaceFoundationState: ObservableObject {
 
     func activatePrimary(_ document: LeafspanDocument?) {
         let targetID = document?.id
+        let primaryChanged = interaction.primaryDocumentID != targetID
         let conflictsWithCompanion = interaction.companionDocumentID != nil
-            && (targetID == nil || targetID == interaction.companionDocumentID)
+            && (targetID == nil
+                || targetID == interaction.companionDocumentID
+                || (primaryChanged && isCompanionBoundToPrimaryStudyNote))
         if interaction.primaryDocumentID == targetID,
            interaction.focusedPane == .primary,
            !conflictsWithCompanion,
            (targetID == nil || sessions[targetID!] != nil) {
             return
         }
-        if interaction.primaryDocumentID != targetID {
+        if primaryChanged {
             interaction.closeInspector()
         }
         interaction.primaryDocumentID = targetID
@@ -110,6 +132,7 @@ final class IPadWorkspaceFoundationState: ObservableObject {
               let currentCompanion = interaction.companionDocumentID,
               currentPrimary != currentCompanion else { return }
         interaction.closeInspector()
+        isCompanionBoundToPrimaryStudyNote = false
         interaction.primaryDocumentID = currentCompanion
         interaction.companionDocumentID = currentPrimary
         interaction.layout = .split
@@ -118,7 +141,7 @@ final class IPadWorkspaceFoundationState: ObservableObject {
         schedulePersistWorkspaceContext()
     }
 
-    func activateCompanion(_ document: LeafspanDocument?) {
+    func activateCompanion(_ document: LeafspanDocument?, isPDFStudyNote: Bool = false) {
         if let document, document.id == interaction.primaryDocumentID {
             return
         }
@@ -127,6 +150,7 @@ final class IPadWorkspaceFoundationState: ObservableObject {
         }
         interaction.companionDocumentID = document?.id
         guard let document else {
+            isCompanionBoundToPrimaryStudyNote = false
             if interaction.layout == .split {
                 interaction.layout = .browse
                 interaction.navigation = .shown
@@ -136,6 +160,7 @@ final class IPadWorkspaceFoundationState: ObservableObject {
             return
         }
 
+        isCompanionBoundToPrimaryStudyNote = isPDFStudyNote
         ensureSession(for: document)
         interaction.layout = .split
         interaction.focusedPane = .companion
@@ -216,6 +241,50 @@ final class IPadWorkspaceFoundationState: ObservableObject {
             ?? LeafspanDocumentSessionState(documentID: document.id, kind: document.kind)
     }
 
+    func enqueuePDFNavigation(
+        target: LeafspanPDFNavigationTarget,
+        for document: LeafspanDocument
+    ) {
+        nextPDFNavigationToken &+= 1
+        pendingPDFNavigationByDocumentID[document.id] = IPadPendingPDFNavigation(
+            token: nextPDFNavigationToken,
+            documentID: document.id,
+            target: target
+        )
+    }
+
+    func pendingPDFNavigation(for document: LeafspanDocument) -> IPadPendingPDFNavigation? {
+        pendingPDFNavigationByDocumentID[document.id]
+    }
+
+    func consumePDFNavigation(token: UInt64, for document: LeafspanDocument) {
+        guard pendingPDFNavigationByDocumentID[document.id]?.token == token else { return }
+        pendingPDFNavigationByDocumentID.removeValue(forKey: document.id)
+    }
+
+    func enqueueMarkdownAnchor(
+        fragment: String,
+        for document: LeafspanDocument
+    ) {
+        let trimmed = fragment.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        nextMarkdownAnchorToken &+= 1
+        pendingMarkdownAnchorByDocumentID[document.id] = IPadPendingMarkdownAnchor(
+            token: nextMarkdownAnchorToken,
+            documentID: document.id,
+            fragment: trimmed
+        )
+    }
+
+    func pendingMarkdownAnchor(for document: LeafspanDocument) -> IPadPendingMarkdownAnchor? {
+        pendingMarkdownAnchorByDocumentID[document.id]
+    }
+
+    func consumeMarkdownAnchor(token: UInt64, for document: LeafspanDocument) {
+        guard pendingMarkdownAnchorByDocumentID[document.id]?.token == token else { return }
+        pendingMarkdownAnchorByDocumentID.removeValue(forKey: document.id)
+    }
+
     func migrateDocumentLocation(from oldURL: URL, to newURL: URL?) {
         let oldPath = oldURL.standardizedFileURL.path
         let oldPrefix = oldPath.hasSuffix("/") ? oldPath : oldPath + "/"
@@ -250,6 +319,28 @@ final class IPadWorkspaceFoundationState: ObservableObject {
         }
         sessions = nextSessions
 
+        var nextPendingPDF: [String: IPadPendingPDFNavigation] = [:]
+        for (key, value) in pendingPDFNavigationByDocumentID {
+            guard let nextID = mappedID(key) else { continue }
+            nextPendingPDF[nextID] = IPadPendingPDFNavigation(
+                token: value.token,
+                documentID: nextID,
+                target: value.target
+            )
+        }
+        pendingPDFNavigationByDocumentID = nextPendingPDF
+
+        var nextPendingMarkdown: [String: IPadPendingMarkdownAnchor] = [:]
+        for (key, value) in pendingMarkdownAnchorByDocumentID {
+            guard let nextID = mappedID(key) else { continue }
+            nextPendingMarkdown[nextID] = IPadPendingMarkdownAnchor(
+                token: value.token,
+                documentID: nextID,
+                fragment: value.fragment
+            )
+        }
+        pendingMarkdownAnchorByDocumentID = nextPendingMarkdown
+
         if let primaryID = interaction.primaryDocumentID {
             interaction.primaryDocumentID = mappedID(primaryID)
         }
@@ -258,16 +349,20 @@ final class IPadWorkspaceFoundationState: ObservableObject {
             let validCompanion = (interaction.primaryDocumentID != nil
                 && nextCompanion != interaction.primaryDocumentID) ? nextCompanion : nil
             interaction.companionDocumentID = validCompanion
-            if validCompanion == nil && interaction.layout == .split {
-                interaction.layout = .browse
-                interaction.navigation = .shown
-                interaction.focusedPane = .primary
+            if validCompanion == nil {
+                isCompanionBoundToPrimaryStudyNote = false
+                if interaction.layout == .split {
+                    interaction.layout = .browse
+                    interaction.navigation = .shown
+                    interaction.focusedPane = .primary
+                }
             }
         }
         schedulePersistWorkspaceContext()
     }
 
     private func clearCompanionSplitState() {
+        isCompanionBoundToPrimaryStudyNote = false
         interaction.companionDocumentID = nil
         if interaction.layout == .split {
             interaction.layout = .browse
@@ -290,6 +385,9 @@ final class IPadWorkspaceFoundationState: ObservableObject {
         knownDocuments = [:]
         pendingRestoration = nil
         sessions = [:]
+        pendingPDFNavigationByDocumentID = [:]
+        pendingMarkdownAnchorByDocumentID = [:]
+        isCompanionBoundToPrimaryStudyNote = false
         interaction = LeafspanWorkspaceInteractionState()
     }
 
@@ -320,6 +418,12 @@ final class IPadWorkspaceFoundationState: ObservableObject {
             nextSessions[id] = liveSession
         }
         sessions = nextSessions
+        pendingPDFNavigationByDocumentID = pendingPDFNavigationByDocumentID.filter {
+            knownDocuments[$0.key] != nil
+        }
+        pendingMarkdownAnchorByDocumentID = pendingMarkdownAnchorByDocumentID.filter {
+            knownDocuments[$0.key] != nil
+        }
 
         if let livePrimaryID, let livePrimary = knownDocuments[livePrimaryID] {
             let liveCompanion = liveCompanionID
@@ -510,4 +614,125 @@ private struct PersistedSession: Codable {
     let kind: LeafspanDocumentKind
     let presentationMode: LeafspanDocumentPresentationMode
     let page: Int?
+}
+
+enum IPadDocumentHostChromePolicy {
+    static func shouldHideCompactPDFChrome(
+        isCompact: Bool,
+        documentKind: LeafspanDocumentKind?,
+        isCompactChromeVisible: Bool,
+        isPDFStudyNoteActive: Bool,
+        isSplit: Bool
+    ) -> Bool {
+        isCompact
+            && documentKind == .pdf
+            && !isCompactChromeVisible
+            && !isPDFStudyNoteActive
+            && !isSplit
+    }
+
+    static func shouldShowOpenTabsStrip(
+        openTabCount: Int,
+        hidesCompactPDFChrome: Bool
+    ) -> Bool {
+        openTabCount >= 2 && !hidesCompactPDFChrome
+    }
+
+    static func resolvedCompactChromeVisibilityAfterSplitChange(
+        isCompactChromeVisible: Bool,
+        isSplit: Bool
+    ) -> Bool {
+        isSplit ? isCompactChromeVisible : false
+    }
+}
+
+enum IPadDocumentSwitcherFollowUp: Equatable {
+    case quickOpen
+    case documentInfo
+    case setCompanion(LeafspanDocument)
+    case clearCompanion
+}
+
+enum IPadDocumentSwitcherFollowUpPolicy {
+    struct RequestPlan: Equatable {
+        let shouldDismissSwitcher: Bool
+        let pendingFollowUp: IPadDocumentSwitcherFollowUp?
+        let immediateFollowUp: IPadDocumentSwitcherFollowUp?
+        let shouldSchedulePopoverFollowUp: Bool
+    }
+
+    static func planRequest(
+        _ followUp: IPadDocumentSwitcherFollowUp,
+        isCompact: Bool
+    ) -> RequestPlan {
+        if isCompact {
+            return RequestPlan(
+                shouldDismissSwitcher: true,
+                pendingFollowUp: followUp,
+                immediateFollowUp: nil,
+                shouldSchedulePopoverFollowUp: false
+            )
+        }
+        switch followUp {
+        case .setCompanion, .clearCompanion:
+            return RequestPlan(
+                shouldDismissSwitcher: true,
+                pendingFollowUp: nil,
+                immediateFollowUp: followUp,
+                shouldSchedulePopoverFollowUp: false
+            )
+        case .quickOpen, .documentInfo:
+            return RequestPlan(
+                shouldDismissSwitcher: true,
+                pendingFollowUp: followUp,
+                immediateFollowUp: nil,
+                shouldSchedulePopoverFollowUp: true
+            )
+        }
+    }
+
+    static func consumePending(
+        _ pending: inout IPadDocumentSwitcherFollowUp?
+    ) -> IPadDocumentSwitcherFollowUp? {
+        defer { pending = nil }
+        return pending
+    }
+}
+
+enum IPadDocumentHostModalFollowUp: Equatable {
+    case openPrimary(LeafspanDocument)
+    case openSplit(LeafspanDocument)
+}
+
+enum IPadDocumentHostModalFollowUpPolicy {
+    struct RequestPlan: Equatable {
+        let shouldDismissModal: Bool
+        let pendingFollowUp: IPadDocumentHostModalFollowUp?
+        let immediateFollowUp: IPadDocumentHostModalFollowUp?
+    }
+
+    static func planRequest(
+        _ followUp: IPadDocumentHostModalFollowUp,
+        isCompact: Bool
+    ) -> RequestPlan {
+        if isCompact {
+            return RequestPlan(
+                shouldDismissModal: true,
+                pendingFollowUp: followUp,
+                immediateFollowUp: nil
+            )
+        }
+        return RequestPlan(
+            shouldDismissModal: true,
+            pendingFollowUp: nil,
+            immediateFollowUp: followUp
+        )
+    }
+
+    static func consumePending(
+        _ pending: inout IPadDocumentHostModalFollowUp?
+    ) -> IPadDocumentHostModalFollowUp? {
+        defer { pending = nil }
+        return pending
+    }
 }

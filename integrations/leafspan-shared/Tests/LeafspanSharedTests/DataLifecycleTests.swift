@@ -113,6 +113,22 @@ final class DataLifecycleTests: XCTestCase {
         XCTAssertEqual(try String(contentsOf: conflict, encoding: .utf8), "# V2 Local")
     }
 
+    func testAdvanceDiskModifiedAtPreservesDirtyDraftWhileUpdatingTimestamp() {
+        let initialDate = Date(timeIntervalSince1970: 1_700_000_000)
+        let newerDate = Date(timeIntervalSince1970: 1_700_000_020)
+        let url = URL(fileURLWithPath: "/tmp/Note.md")
+        var state = LeafspanMarkdownDocumentState(fileURL: url, draft: "Initial", diskModifiedAt: initialDate)
+        state.updateDraft("Edited")
+        XCTAssertTrue(state.isDirty)
+
+        state.advanceDiskModifiedAt(newerDate)
+        XCTAssertEqual(state.diskModifiedAt, newerDate)
+        XCTAssertTrue(state.isDirty)
+
+        state.advanceDiskModifiedAt(nil)
+        XCTAssertEqual(state.diskModifiedAt, newerDate)
+    }
+
 
     func testSafeFileWriterPreservesExistingFileOnPermissionDeniedFault() throws {
         let fm = FileManager.default
@@ -138,6 +154,102 @@ final class DataLifecycleTests: XCTestCase {
         // Ensure no stray temp files were left behind in the directory.
         let entries = try fm.contentsOfDirectory(atPath: root.path)
         XCTAssertEqual(entries, ["Protected.md"])
+    }
+
+    func testMarkdownFileIOPreservesUTF16AndUTF8BOMAndCRLFAndRejectsBinary() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("Leafspan-MDFileIOEncoding-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+
+        let cases: [(name: String, encoding: LeafspanTextEncodingKind, ending: LeafspanLineEnding)] = [
+            ("utf16le.md", .utf16LittleEndian, .crlf),
+            ("utf16be.md", .utf16BigEndian, .lf),
+            ("utf8bom.md", .utf8BOM, .crlf)
+        ]
+
+        for testCase in cases {
+            let noteURL = root.appendingPathComponent(testCase.name)
+            let initial = "---\ntags: [alpha]\n---\n\n# 标题\nLine 1"
+            let initialData = LeafspanTextEncodingPolicy.encode(
+                initial,
+                preservingLineEnding: testCase.ending,
+                encoding: testCase.encoding
+            )
+            try initialData.write(to: noteURL, options: .atomic)
+
+            var state = try LeafspanMarkdownFileIO.load(from: noteURL)
+            XCTAssertEqual(state.draft, initial, "Loaded draft should strip BOM and normalize LF for \(testCase.name)")
+            XCTAssertEqual(state.textEncoding, testCase.encoding)
+            XCTAssertEqual(state.lineEnding, testCase.ending)
+
+            state.updateDraft(initial + "\nLine 2")
+            let saved = try LeafspanMarkdownFileIO.save(state)
+            XCTAssertNil(saved.lastConflictCopyURL)
+
+            let diskData = try Data(contentsOf: noteURL)
+            let redecoded = try LeafspanTextEncodingPolicy.decode(diskData).get()
+            XCTAssertEqual(redecoded.encoding, testCase.encoding)
+            XCTAssertEqual(redecoded.originalLineEnding, testCase.ending)
+            XCTAssertEqual(redecoded.textNormalizedLF, initial + "\nLine 2")
+        }
+
+        // Binary payload with NUL bytes (non-UTF-16) must fail closed.
+        let binaryURL = root.appendingPathComponent("binary.md")
+        try Data([0x23, 0x20, 0x00, 0x41, 0x42]).write(to: binaryURL, options: .atomic)
+        XCTAssertThrowsError(try LeafspanMarkdownFileIO.load(from: binaryURL))
+    }
+
+    func testSafeFileWriterAvoidsFalseConflictOnUTF16AndBOMStampDriftAndDetectsRealConflict() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("Leafspan-SafeWriteEncodingConflict-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+
+        let leURL = root.appendingPathComponent("NoteLE.md")
+        let body = "# Note\nSecond line"
+        try LeafspanTextEncodingPolicy.encode(body, preservingLineEnding: .crlf, encoding: .utf16LittleEndian)
+            .write(to: leURL, options: .atomic)
+        let originalMod = try XCTUnwrap((try fm.attributesOfItem(atPath: leURL.path)[.modificationDate]) as? Date)
+        let driftedMod = originalMod.addingTimeInterval(30)
+        try fm.setAttributes([.modificationDate: driftedMod], ofItemAtPath: leURL.path)
+
+        // Identical logical text with drifted mtime must not create a false conflict copy.
+        let sameOutcome = try LeafspanSafeFileWriter.writeTextAtomically(
+            body,
+            to: leURL,
+            expectedModifiedAt: originalMod,
+            encoding: .utf16LittleEndian,
+            lineEnding: .crlf
+        )
+        guard case .written = sameOutcome else {
+            return XCTFail("Expected .written without false conflict copy on UTF-16LE CRLF mtime drift")
+        }
+        XCTAssertEqual(try fm.contentsOfDirectory(atPath: root.path), ["NoteLE.md"])
+
+        // Real external modification in UTF-16LE must still be preserved and save a UTF-16LE conflict copy.
+        let externalBody = "# Note\nExternal line"
+        try LeafspanTextEncodingPolicy.encode(externalBody, preservingLineEnding: .crlf, encoding: .utf16LittleEndian)
+            .write(to: leURL, options: .atomic)
+        let externalMod = driftedMod.addingTimeInterval(30)
+        try fm.setAttributes([.modificationDate: externalMod], ofItemAtPath: leURL.path)
+
+        let conflictOutcome = try LeafspanSafeFileWriter.writeTextAtomically(
+            "# Note\nLocal line",
+            to: leURL,
+            expectedModifiedAt: driftedMod,
+            encoding: .utf16LittleEndian,
+            lineEnding: .crlf
+        )
+        guard case .conflictSaved(let conflictURL, _) = conflictOutcome else {
+            return XCTFail("Expected .conflictSaved when UTF-16LE file was externally modified")
+        }
+        let diskDecoded = try LeafspanTextEncodingPolicy.decode(try Data(contentsOf: leURL)).get()
+        XCTAssertEqual(diskDecoded.textNormalizedLF, externalBody)
+        let conflictDecoded = try LeafspanTextEncodingPolicy.decode(try Data(contentsOf: conflictURL)).get()
+        XCTAssertEqual(conflictDecoded.encoding, .utf16LittleEndian)
+        XCTAssertEqual(conflictDecoded.originalLineEnding, .crlf)
+        XCTAssertEqual(conflictDecoded.textNormalizedLF, "# Note\nLocal line")
     }
 
     func testWorkspaceInteractionInspectorStateMachineScopesToFocusedPane() {
@@ -477,6 +589,32 @@ final class DataLifecycleTests: XCTestCase {
         XCTAssertEqual(governor.currentBudget().cacheScaleFactor, 1.0)
     }
 
+    private actor AsyncGate {
+        private var signalled = false
+        private var waiters: [CheckedContinuation<Void, Never>] = []
+
+        func signal() {
+            guard !signalled else { return }
+            signalled = true
+            let pending = waiters
+            waiters.removeAll()
+            for waiter in pending {
+                waiter.resume()
+            }
+        }
+
+        func wait() async {
+            if signalled { return }
+            await withCheckedContinuation { continuation in
+                if signalled {
+                    continuation.resume()
+                } else {
+                    waiters.append(continuation)
+                }
+            }
+        }
+    }
+
     func testInFlightCoalescerDeduplicatesConcurrentWork() async {
         let coalescer = LeafspanInFlightCoalescer<String, Int>()
         final class Counter: @unchecked Sendable {
@@ -490,18 +628,27 @@ final class DataLifecycleTests: XCTestCase {
             }
         }
         let counter = Counter()
+        let firstEntered = AsyncGate()
+        let allowFinish = AsyncGate()
 
         let results = await withTaskGroup(of: Int.self) { group in
             for _ in 0..<5 {
                 group.addTask {
                     await coalescer.run(key: "shared-doc-rev-1") {
-                        try? await Task.sleep(nanoseconds: 40_000_000)
+                        await firstEntered.signal()
+                        await allowFinish.wait()
                         return counter.increment()
                     }
                 }
             }
+            group.addTask {
+                await firstEntered.wait()
+                try? await Task.sleep(for: .milliseconds(50))
+                await allowFinish.signal()
+                return -1
+            }
             var collected: [Int] = []
-            for await val in group {
+            for await val in group where val != -1 {
                 collected.append(val)
             }
             return collected
@@ -564,37 +711,53 @@ final class DataLifecycleTests: XCTestCase {
             }
         }
         let state = State()
+        let firstEntered = AsyncGate()
+        let allowFirstFinish = AsyncGate()
+        let secondEntered = AsyncGate()
+        let allowSecondFinish = AsyncGate()
 
         let firstTask = Task {
             await coalescer.run(key: "doc-key") {
                 _ = state.nextRun()
-                // Ignore cancellation briefly so it finishes AFTER replacement starts.
-                try? await Task.sleep(nanoseconds: 120_000_000)
+                await firstEntered.signal()
+                // Wait until replacement run is active, ignoring cancellation briefly.
+                await allowFirstFinish.wait()
                 state.markFirstFinished()
                 return 1
             }
         }
 
-        try? await Task.sleep(nanoseconds: 25_000_000)
+        await firstEntered.wait()
         coalescer.cancel(key: "doc-key")
 
         let secondTask = Task {
             await coalescer.run(key: "doc-key") {
                 _ = state.nextRun()
-                try? await Task.sleep(nanoseconds: 220_000_000)
+                await secondEntered.signal()
+                await allowSecondFinish.wait()
                 return 2
             }
         }
 
+        await secondEntered.wait()
+        await allowFirstFinish.signal()
+
         // Wait until the first cancelled task has exited and tried to clean up.
-        _ = await firstTask.value
+        let firstResult = await firstTask.value
+        XCTAssertEqual(firstResult, 1)
         XCTAssertTrue(state.firstFinished)
 
         // Third caller arriving while secondTask is still running must coalesce onto secondTask, not start a 3rd run.
-        let thirdResult = await coalescer.run(key: "doc-key") {
-            _ = state.nextRun()
-            return 3
+        let thirdTask = Task(priority: .high) {
+            await coalescer.run(key: "doc-key") {
+                _ = state.nextRun()
+                return 3
+            }
         }
+        try? await Task.sleep(for: .milliseconds(50))
+        await allowSecondFinish.signal()
+
+        let thirdResult = await thirdTask.value
         let secondResult = await secondTask.value
         XCTAssertEqual(secondResult, 2)
         XCTAssertEqual(thirdResult, 2)
@@ -2062,6 +2225,33 @@ final class DataLifecycleTests: XCTestCase {
         XCTAssertEqual(utf16Decoded.originalLineEnding, .crlf)
         XCTAssertEqual(utf16Decoded.textNormalizedLF, "中文 🌱\nline2")
 
+        // Prefix decoding survives truncated UTF-8 CJK, UTF-8 BOM, odd UTF-16LE/BE, and split surrogate pairs
+        let utf8Prefix = try LeafspanTextEncodingPolicy.decodePrefix(Data("第一行笔记正文".utf8).dropLast(1)).get()
+        XCTAssertEqual(utf8Prefix.textNormalizedLF, "第一行笔记正")
+
+        let bomPrefixData = LeafspanTextEncodingPolicy.encode("标题\r\n正文", preservingLineEnding: .crlf, encoding: .utf8BOM).dropLast(2)
+        let bomPrefix = try LeafspanTextEncodingPolicy.decodePrefix(Data(bomPrefixData)).get()
+        XCTAssertEqual(bomPrefix.encoding, .utf8BOM)
+        XCTAssertEqual(bomPrefix.textNormalizedLF, "标题\n正")
+
+        let leWithEmoji = LeafspanTextEncodingPolicy.encode("笔记🌱", preservingLineEnding: .crlf, encoding: .utf16LittleEndian)
+        // Cut 1 byte (splits low surrogate) and 3 bytes (cuts into high surrogate)
+        XCTAssertEqual(try LeafspanTextEncodingPolicy.decodePrefix(Data(leWithEmoji.dropLast(1))).get().textNormalizedLF, "笔记")
+        XCTAssertEqual(try LeafspanTextEncodingPolicy.decodePrefix(Data(leWithEmoji.dropLast(3))).get().textNormalizedLF, "笔记")
+
+        let beText = LeafspanTextEncodingPolicy.encode("Hello 世界\r\nLine2", preservingLineEnding: .crlf, encoding: .utf16BigEndian)
+        XCTAssertEqual(try LeafspanTextEncodingPolicy.decodePrefix(Data(beText.dropLast(1))).get().textNormalizedLF, "Hello 世界\nLine")
+
+        // Binary / UTF-32 NUL data is still rejected by decodePrefix
+        XCTAssertEqual(
+            LeafspanTextEncodingPolicy.decodePrefix(Data([0xFF, 0xFE, 0x00, 0x00, 0x41, 0x00, 0x00, 0x00])),
+            .failure(.binaryDataDetected)
+        )
+        XCTAssertEqual(
+            LeafspanTextEncodingPolicy.decodePrefix(Data([0x41, 0x00, 0x42])),
+            .failure(.binaryDataDetected)
+        )
+
         let fm = FileManager.default
         let tempBase = fm.temporaryDirectory.appendingPathComponent("leafspan-dl13-ignore-\(UUID().uuidString)", isDirectory: true)
         let workspace = tempBase.appendingPathComponent("workspace", isDirectory: true)
@@ -2155,6 +2345,119 @@ final class DataLifecycleTests: XCTestCase {
         XCTAssertEqual(ocrResult.ocrPagesProcessed, 1)
         XCTAssertTrue(ocrResult.text?.contains("足够长的原生PDF第一页正文内容") == true)
         XCTAssertTrue(ocrResult.text?.contains("第二页扫描件OCR识别文本") == true)
+    }
+
+    func testDL14PDFContentExtractorRejectsSymlinksEvictedPlaceholdersAndEmptyPDFs() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("leafspan-dl14-pdf-guard-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let outsideRoot = FileManager.default.temporaryDirectory
+            .appendingPathComponent("leafspan-dl14-pdf-outside-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: outsideRoot, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: outsideRoot) }
+
+        let realPDF = outsideRoot.appendingPathComponent("real.pdf")
+        try Data("%PDF-1.4 real content".utf8).write(to: realPDF)
+
+        // 1. Symlink rejected both with workspaceRoot == nil and with workspaceRoot != nil.
+        final class CallFlag: @unchecked Sendable {
+            private let lock = NSLock()
+            private var value = false
+            func mark() { lock.lock(); value = true; lock.unlock() }
+            var called: Bool { lock.lock(); defer { lock.unlock() }; return value }
+        }
+        let providerFlag = CallFlag()
+
+        let symlinkInside = root.appendingPathComponent("link.pdf")
+        try FileManager.default.createSymbolicLink(at: symlinkInside, withDestinationURL: realPDF)
+        let symlinkNoRoot = LeafspanPDFContentExtractor.extract(
+            from: symlinkInside,
+            workspaceRoot: nil,
+            policy: .nativeAndOCR,
+            nativePageProvider: { _, _ in
+                providerFlag.mark()
+                return (1, ["Should not be read"])
+            }
+        )
+        XCTAssertEqual(symlinkNoRoot.indexStatus, .skippedUnsafePath)
+        XCTAssertNil(symlinkNoRoot.text)
+        XCTAssertFalse(providerFlag.called)
+
+        let symlinkWithRoot = LeafspanPDFContentExtractor.extract(
+            from: symlinkInside,
+            workspaceRoot: root,
+            policy: .nativeAndOCR,
+            nativePageProvider: { _, _ in
+                providerFlag.mark()
+                return (1, ["Should not be read"])
+            }
+        )
+        XCTAssertEqual(symlinkWithRoot.indexStatus, .skippedUnsafePath)
+        XCTAssertNil(symlinkWithRoot.text)
+        XCTAssertFalse(providerFlag.called)
+
+        // 2. Evicted .icloud placeholder detected even when caller passes default isDataless: false.
+        let evictedTarget = root.appendingPathComponent("cloud-only.pdf")
+        let evictedPlaceholder = root.appendingPathComponent(".cloud-only.pdf.icloud")
+        try Data("bplist00".utf8).write(to: evictedPlaceholder)
+        let evictedResult = LeafspanPDFContentExtractor.extract(
+            from: evictedTarget,
+            workspaceRoot: root,
+            policy: .nativeAndOCR,
+            isDataless: false,
+            nativePageProvider: { _, _ in
+                providerFlag.mark()
+                return (1, ["Should not be read"])
+            }
+        )
+        XCTAssertEqual(evictedResult.indexStatus, .skippedDataless)
+        XCTAssertNil(evictedResult.text)
+        XCTAssertFalse(providerFlag.called)
+
+        // 3. 0-byte empty PDF and directory masquerading as .pdf are skipped safely.
+        let emptyPDF = root.appendingPathComponent("empty.pdf")
+        try Data().write(to: emptyPDF)
+        let emptyResult = LeafspanPDFContentExtractor.extract(
+            from: emptyPDF,
+            workspaceRoot: root,
+            policy: .nativeAndOCR,
+            nativePageProvider: { _, _ in
+                providerFlag.mark()
+                return (1, ["Should not be read"])
+            }
+        )
+        XCTAssertEqual(emptyResult.indexStatus, .noExtractableTextMetadataOnly)
+        XCTAssertNil(emptyResult.text)
+        XCTAssertEqual(emptyResult.pageCount, 0)
+        XCTAssertFalse(providerFlag.called)
+
+        let dirPDF = root.appendingPathComponent("folder.pdf")
+        try FileManager.default.createDirectory(at: dirPDF, withIntermediateDirectories: true)
+        let dirResult = LeafspanPDFContentExtractor.extract(
+            from: dirPDF,
+            workspaceRoot: root,
+            policy: .nativeAndOCR,
+            nativePageProvider: { _, _ in
+                providerFlag.mark()
+                return (1, ["Should not be read"])
+            }
+        )
+        XCTAssertEqual(dirResult.indexStatus, .noExtractableTextMetadataOnly)
+        XCTAssertNil(dirResult.text)
+        XCTAssertFalse(providerFlag.called)
+
+        // 4. Valid standalone regular PDF without workspaceRoot still extracts cleanly.
+        let standaloneResult = LeafspanPDFContentExtractor.extract(
+            from: realPDF,
+            workspaceRoot: nil,
+            policy: .nativeOnly,
+            nativePageProvider: { _, _ in (1, ["Standalone PDF body"]) }
+        )
+        XCTAssertEqual(standaloneResult.indexStatus, .indexedNative)
+        XCTAssertEqual(standaloneResult.nativePagesExtracted, 1)
+        XCTAssertTrue(standaloneResult.text?.contains("Standalone PDF body") == true)
     }
 
     func testDL14ChineseWordSegmentationAndWorkspaceSearch() throws {
@@ -2690,5 +2993,132 @@ final class DataLifecycleTests: XCTestCase {
         XCTAssertEqual(stored.relativePath, "attachments/image-2.png")
         XCTAssertTrue(fm.fileExists(atPath: evictedPlaceholder.path))
         XCTAssertFalse(fm.fileExists(atPath: attDir.appendingPathComponent("image.png").path))
+    }
+
+    func testAttachmentAuditorScansLeafnoteManifestEmbeddedRefsAndBOMUTF16Sidecars() async throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("Leafspan-AttachLeafnoteManifest-\(UUID().uuidString)", isDirectory: true)
+        let attDir = root.appendingPathComponent("attachments", isDirectory: true)
+        let notesDir = root.appendingPathComponent("Notes", isDirectory: true)
+        let packageDir = notesDir.appendingPathComponent("Sketch.leafnote", isDirectory: true)
+        let sidecarDir = root.appendingPathComponent(".leafspan", isDirectory: true)
+        try fm.createDirectory(at: attDir, withIntermediateDirectories: true)
+        try fm.createDirectory(at: packageDir, withIntermediateDirectories: true)
+        try fm.createDirectory(at: sidecarDir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+
+        try Data([0x89, 0x50, 0x4E, 0x47]).write(to: attDir.appendingPathComponent("diagram.png"))
+        try Data([0x25, 0x50, 0x44, 0x46]).write(to: attDir.appendingPathComponent("spec.pdf"))
+        try Data([0x89, 0x50, 0x4E, 0x47]).write(to: attDir.appendingPathComponent("bom-annotated.png"))
+        try Data([0x89, 0x50, 0x4E, 0x47]).write(to: attDir.appendingPathComponent("utf16-sidecar.png"))
+        try Data([0x89, 0x50, 0x4E, 0x47]).write(to: attDir.appendingPathComponent("real-orphan.png"))
+
+        let pageID = LeafspanInkPageID(rawValue: "page-1")
+        let descriptor = LeafspanInkDocumentDescriptor(
+            pages: [LeafspanInkPageDescriptor(id: pageID, coordinateSpace: LeafspanInkCoordinateSpace(canvasSize: LeafspanInkCanvasSize(width: 840, height: 1188)))],
+            layers: [],
+            nodes: [
+                LeafspanCanvasNode(
+                    pageID: pageID,
+                    title: "See ![Flow](../attachments/diagram.png)",
+                    x: 40,
+                    y: 40
+                ),
+                LeafspanCanvasNode(
+                    pageID: pageID,
+                    title: "Reference [[spec.pdf|Spec]]",
+                    x: 40,
+                    y: 160
+                )
+            ]
+        )
+        let store = LeafspanInkPackageStore(rootURL: packageDir)
+        try await store.saveDocument(descriptor)
+
+        let bomSidecar = LeafspanTextEncodingPolicy.encode(
+            #"{"annotations":{"attachments/bom-annotated.png":[]}}"#,
+            preservingLineEnding: .lf,
+            encoding: .utf8BOM
+        )
+        try bomSidecar.write(to: sidecarDir.appendingPathComponent("bom.json"))
+
+        let utf16Sidecar = LeafspanTextEncodingPolicy.encode(
+            #"{"refs":["attachments/utf16-sidecar.png"]}"#,
+            preservingLineEnding: .crlf,
+            encoding: .utf16LittleEndian
+        )
+        try utf16Sidecar.write(to: sidecarDir.appendingPathComponent("utf16.json"))
+
+        let report = LeafspanAttachmentAuditor.audit(workspaceRoot: root)
+        XCTAssertEqual(report.scannedSidecars, 3)
+        XCTAssertEqual(report.scannedAttachments, 5)
+        XCTAssertFalse(report.isCloudAuditIncomplete)
+        XCTAssertEqual(report.orphanedAttachments.map(\.relativePath), ["attachments/real-orphan.png"])
+        XCTAssertEqual(
+            report.referenceGraph.referencingSources(forAttachmentRelativePath: "attachments/diagram.png"),
+            ["Notes/Sketch.leafnote/manifest.json"]
+        )
+        XCTAssertEqual(
+            report.referenceGraph.referencingSources(forAttachmentRelativePath: "attachments/spec.pdf"),
+            ["Notes/Sketch.leafnote/manifest.json"]
+        )
+        XCTAssertEqual(
+            report.referenceGraph.referencingSources(forAttachmentRelativePath: "attachments/bom-annotated.png"),
+            [".leafspan/bom.json"]
+        )
+        XCTAssertEqual(
+            report.referenceGraph.referencingSources(forAttachmentRelativePath: "attachments/utf16-sidecar.png"),
+            [".leafspan/utf16.json"]
+        )
+    }
+
+    func testAttachmentAuditorSuppressesOrphansOnEvictedLeafnoteManifestAndWholeBundlePlaceholder() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("Leafspan-AttachEvictedBundle-\(UUID().uuidString)", isDirectory: true)
+        let attDir = root.appendingPathComponent("attachments", isDirectory: true)
+        let bundleDir = root.appendingPathComponent("Canvas.leafnote", isDirectory: true)
+        try fm.createDirectory(at: attDir, withIntermediateDirectories: true)
+        try fm.createDirectory(at: bundleDir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+
+        try Data([0x89, 0x50, 0x4E, 0x47]).write(to: attDir.appendingPathComponent("kept.png"))
+        try Data("icloud-manifest".utf8).write(to: bundleDir.appendingPathComponent(".manifest.json.icloud"))
+        try Data("icloud-bundle".utf8).write(to: root.appendingPathComponent(".Board.leafnote.icloud"))
+
+        let report = LeafspanAttachmentAuditor.audit(workspaceRoot: root)
+        XCTAssertEqual(report.scannedAttachments, 1)
+        XCTAssertEqual(report.skippedCloudPlaceholderCount, 2)
+        XCTAssertTrue(report.isCloudAuditIncomplete)
+        XCTAssertTrue(report.orphanedAttachments.isEmpty)
+    }
+
+    func testAttachmentAuditorRejectsSymlinkedManifestAndSuppressesOrphansOnCorruptManifest() throws {
+        let fm = FileManager.default
+        let base = fm.temporaryDirectory.appendingPathComponent("Leafspan-AttachManifestSec-\(UUID().uuidString)", isDirectory: true)
+        let root = base.appendingPathComponent("vault", isDirectory: true)
+        let outside = base.appendingPathComponent("outside", isDirectory: true)
+        let attDir = root.appendingPathComponent("attachments", isDirectory: true)
+        let symlinkBundle = root.appendingPathComponent("Symlink.leafnote", isDirectory: true)
+        try fm.createDirectory(at: attDir, withIntermediateDirectories: true)
+        try fm.createDirectory(at: symlinkBundle, withIntermediateDirectories: true)
+        try fm.createDirectory(at: outside, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: base) }
+
+        try Data([1, 2, 3]).write(to: attDir.appendingPathComponent("target.png"))
+        let outsideManifest = outside.appendingPathComponent("manifest.json")
+        try #"{"assets":["attachments/target.png"]}"#.write(to: outsideManifest, atomically: true, encoding: .utf8)
+        try fm.createSymbolicLink(at: symlinkBundle.appendingPathComponent("manifest.json"), withDestinationURL: outsideManifest)
+
+        let symlinkReport = LeafspanAttachmentAuditor.audit(workspaceRoot: root)
+        XCTAssertEqual(symlinkReport.scannedSidecars, 0)
+        XCTAssertEqual(symlinkReport.orphanedAttachments.map(\.relativePath), ["attachments/target.png"])
+
+        let corruptBundle = root.appendingPathComponent("Corrupt.leafnote", isDirectory: true)
+        try fm.createDirectory(at: corruptBundle, withIntermediateDirectories: true)
+        try Data("{not-valid-json".utf8).write(to: corruptBundle.appendingPathComponent("manifest.json"))
+
+        let corruptReport = LeafspanAttachmentAuditor.audit(workspaceRoot: root)
+        XCTAssertEqual(corruptReport.scannedSidecars, 1)
+        XCTAssertTrue(corruptReport.orphanedAttachments.isEmpty)
     }
 }

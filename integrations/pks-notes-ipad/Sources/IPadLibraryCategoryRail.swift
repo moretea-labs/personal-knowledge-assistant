@@ -36,7 +36,10 @@ struct IPadLibraryCategoryRail: View {
                     Image(systemName: "folder.badge.gearshape")
                         .font(.system(size: 14, weight: .medium))
                         .foregroundStyle(appearance.theme.secondaryInk)
-                        .frame(width: 30, height: 30)
+                        .frame(
+                            minWidth: LeafspanDesignMetrics.minimumInteractiveTarget,
+                            minHeight: LeafspanDesignMetrics.minimumInteractiveTarget
+                        )
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -132,7 +135,7 @@ struct IPadLibraryCategoryRail: View {
                     Image(systemName: "arrow.clockwise")
                         .font(.system(size: 13.5, weight: .medium))
                         .foregroundStyle(appearance.theme.secondaryInk)
-                        .frame(width: 28, height: 32)
+                        .frame(minWidth: 34, minHeight: LeafspanDesignMetrics.minimumInteractiveTarget)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -142,7 +145,7 @@ struct IPadLibraryCategoryRail: View {
                     Image(systemName: "textformat.size")
                         .font(.system(size: 13.5, weight: .medium))
                         .foregroundStyle(appearance.theme.secondaryInk)
-                        .frame(width: 28, height: 32)
+                        .frame(minWidth: 34, minHeight: LeafspanDesignMetrics.minimumInteractiveTarget)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -157,7 +160,7 @@ struct IPadLibraryCategoryRail: View {
                     Image(systemName: "gearshape")
                         .font(.system(size: 13.5, weight: .medium))
                         .foregroundStyle(appearance.theme.secondaryInk)
-                        .frame(width: 32, height: 32)
+                        .frame(minWidth: 34, minHeight: LeafspanDesignMetrics.minimumInteractiveTarget)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)

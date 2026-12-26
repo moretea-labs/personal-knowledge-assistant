@@ -73,9 +73,11 @@ public enum LeafspanSketchGeometry {
         seed: String,
         roughness: CGFloat = 1.0
     ) -> [LeafspanSketchPath] {
-        guard rect.width > 4, rect.height > 4 else { return [] }
+        guard rect.origin.x.isFinite, rect.origin.y.isFinite,
+              rect.width.isFinite, rect.height.isFinite,
+              rect.width > 4, rect.height > 4 else { return [] }
         var rng = SeededRNG(seed: seed)
-        let r = max(0, min(2.0, roughness))
+        let r = roughness.isFinite ? max(0, min(2.0, roughness)) : 1.0
         let maxOffset = max(0.35, min(2.2, min(rect.width, rect.height) * 0.024)) * r
 
         switch shape {
@@ -194,9 +196,10 @@ public enum LeafspanSketchGeometry {
                 if scale <= 0 {
                     self.outlines.removeAllObjects()
                     self.hachures.removeAllObjects()
-                } else {
-                    let costLimit = max(1024, Int(Double(Self.baseCostLimit) * scale))
-                    let countLimit = max(16, Int(Double(Self.baseCountLimit) * scale))
+                } else if scale.isFinite {
+                    let clampedScale = min(scale, 16.0)
+                    let costLimit = max(1024, Int(Double(Self.baseCostLimit) * clampedScale))
+                    let countLimit = max(16, Int(Double(Self.baseCountLimit) * clampedScale))
                     self.outlines.totalCostLimit = costLimit
                     self.outlines.countLimit = countLimit
                     self.hachures.totalCostLimit = costLimit
@@ -219,16 +222,23 @@ public enum LeafspanSketchGeometry {
         seed: String,
         roughness: CGFloat = 1.0
     ) -> [CGPath] {
-        guard rect.width > 4, rect.height > 4 else { return [] }
+        guard rect.origin.x.isFinite, rect.origin.y.isFinite,
+              rect.width.isFinite, rect.height.isFinite,
+              rect.width > 4, rect.height > 4 else { return [] }
+        let safeRoughness = roughness.isFinite ? max(0, min(2.0, roughness)) : 1.0
         let qw = (rect.width * 2).rounded() / 2
         let qh = (rect.height * 2).rounded() / 2
-        let qr = Int((max(0, min(2.0, roughness)) * 20).rounded())
+        let maxCacheCoord = CGFloat(Int32.max)
+        guard qw.isFinite, qh.isFinite, qw * 2 <= maxCacheCoord, qh * 2 <= maxCacheCoord else {
+            return shapePaths(for: shape, in: rect, seed: seed, roughness: safeRoughness).map { $0.cgPath() }
+        }
+        let qr = Int((safeRoughness * 20).rounded())
         let key = "\(shape.rawValue)|\(Int(qw * 2))|\(Int(qh * 2))|\(qr)|\(seed)" as NSString
         if let hit = SketchCGPathCache.shared.outlines.object(forKey: key) {
             return translated(hit.paths, origin: rect.origin)
         }
         let localRect = CGRect(x: 0, y: 0, width: qw, height: qh)
-        let built = shapePaths(for: shape, in: localRect, seed: seed, roughness: roughness).map { $0.cgPath() }
+        let built = shapePaths(for: shape, in: localRect, seed: seed, roughness: safeRoughness).map { $0.cgPath() }
         SketchCGPathCache.shared.outlines.setObject(CachedCGPathsEntry(built), forKey: key, cost: max(128, built.count * 512))
         return translated(built, origin: rect.origin)
     }
@@ -242,11 +252,32 @@ public enum LeafspanSketchGeometry {
         roughness: CGFloat = 1.0,
         spacing: CGFloat? = nil
     ) -> CGPath {
-        guard rect.width > 10, rect.height > 10 else { return CGMutablePath() }
+        guard rect.origin.x.isFinite, rect.origin.y.isFinite,
+              rect.width.isFinite, rect.height.isFinite,
+              rect.width > 10, rect.height > 10 else { return CGMutablePath() }
+        let safeRoughness = roughness.isFinite ? max(0, min(2.0, roughness)) : 1.0
+        let safeSpacing: CGFloat? = spacing.flatMap { $0.isFinite ? $0 : nil }
         let qw = (rect.width * 2).rounded() / 2
         let qh = (rect.height * 2).rounded() / 2
-        let qr = Int((max(0, min(2.0, roughness)) * 20).rounded())
-        let qs = spacing.map { Int(($0 * 2).rounded()) } ?? -1
+        let maxCacheCoord = CGFloat(Int32.max)
+        guard qw.isFinite, qh.isFinite, qw * 2 <= maxCacheCoord, qh * 2 <= maxCacheCoord else {
+            return hachurePath(
+                for: shape,
+                in: rect,
+                seed: seed,
+                crossHatch: crossHatch,
+                roughness: safeRoughness,
+                spacing: safeSpacing
+            ).cgPath()
+        }
+        let qr = Int((safeRoughness * 20).rounded())
+        let qs: Int
+        if let safeSpacing {
+            let doubled = (safeSpacing * 2).rounded()
+            qs = (doubled >= Double(Int32.min) && doubled <= Double(Int32.max)) ? Int(doubled) : -1
+        } else {
+            qs = -1
+        }
         let key = "\(shape.rawValue)|\(Int(qw * 2))|\(Int(qh * 2))|\(crossHatch ? 1 : 0)|\(qr)|\(qs)|\(seed)" as NSString
         if let hit = SketchCGPathCache.shared.hachures.object(forKey: key), let first = hit.paths.first {
             return translated([first], origin: rect.origin).first ?? first
@@ -257,8 +288,8 @@ public enum LeafspanSketchGeometry {
             in: localRect,
             seed: seed,
             crossHatch: crossHatch,
-            roughness: roughness,
-            spacing: spacing
+            roughness: safeRoughness,
+            spacing: safeSpacing
         ).cgPath()
         SketchCGPathCache.shared.hachures.setObject(CachedCGPathsEntry([built]), forKey: key, cost: 1024)
         return translated([built], origin: rect.origin).first ?? built
@@ -273,10 +304,15 @@ public enum LeafspanSketchGeometry {
         roughness: CGFloat = 1.0,
         arrowLength: CGFloat = 11.0
     ) -> (curve: LeafspanSketchPath, arrowhead: LeafspanSketchPath, tipAngle: CGFloat) {
+        guard start.x.isFinite, start.y.isFinite,
+              end.x.isFinite, end.y.isFinite else {
+            return (LeafspanSketchPath(ops: []), LeafspanSketchPath(ops: []), 0)
+        }
         var rng = SeededRNG(seed: "conn:" + seed)
         let dist = hypot(end.x - start.x, end.y - start.y)
-        let r = max(0, min(2.0, roughness))
-        guard dist > 2 else {
+        let r = roughness.isFinite ? max(0, min(2.0, roughness)) : 1.0
+        let safeArrowLength = arrowLength.isFinite ? max(0, arrowLength) : 11.0
+        guard dist.isFinite, dist > 2 else {
             return (
                 LeafspanSketchPath(ops: [.move(p(start)), .line(p(end))]),
                 LeafspanSketchPath(ops: []),
@@ -322,12 +358,12 @@ public enum LeafspanSketchGeometry {
 
         let wingAngle: CGFloat = .pi / 6.4
         let leftTip = CGPoint(
-            x: end.x - arrowLength * cos(tipAngle - wingAngle),
-            y: end.y - arrowLength * sin(tipAngle - wingAngle)
+            x: end.x - safeArrowLength * cos(tipAngle - wingAngle),
+            y: end.y - safeArrowLength * sin(tipAngle - wingAngle)
         )
         let rightTip = CGPoint(
-            x: end.x - arrowLength * cos(tipAngle + wingAngle),
-            y: end.y - arrowLength * sin(tipAngle + wingAngle)
+            x: end.x - safeArrowLength * cos(tipAngle + wingAngle),
+            y: end.y - safeArrowLength * sin(tipAngle + wingAngle)
         )
         var headOps: [LeafspanSketchOp] = []
         appendSketchLineOps(from: end, to: leftTip, maxOffset: 0.65 * r, bowing: 0.5 * r, overshoot: 0, into: &headOps, rng: &rng)
@@ -344,7 +380,8 @@ public enum LeafspanSketchGeometry {
         roughness: CGFloat = 1.0,
         arrowLength: CGFloat = 11.0
     ) -> (curve: LeafspanSketchPath, arrowhead: LeafspanSketchPath, tipAngle: CGFloat) {
-        guard waypoints.count >= 2 else {
+        guard waypoints.count >= 2,
+              waypoints.allSatisfy({ $0.x.isFinite && $0.y.isFinite }) else {
             return (LeafspanSketchPath(ops: []), LeafspanSketchPath(ops: []), 0)
         }
         if waypoints.count == 2 {
@@ -364,13 +401,14 @@ public enum LeafspanSketchGeometry {
         let prev = waypoints[waypoints.count - 2]
         let tipAngle = atan2(end.y - prev.y, end.x - prev.x)
         let spread: CGFloat = 0.44
+        let safeArrowLength = arrowLength.isFinite ? max(0, arrowLength) : 11.0
         let leftTip = CGPoint(
-            x: end.x - arrowLength * cos(tipAngle - spread),
-            y: end.y - arrowLength * sin(tipAngle - spread)
+            x: end.x - safeArrowLength * cos(tipAngle - spread),
+            y: end.y - safeArrowLength * sin(tipAngle - spread)
         )
         let rightTip = CGPoint(
-            x: end.x - arrowLength * cos(tipAngle + spread),
-            y: end.y - arrowLength * sin(tipAngle + spread)
+            x: end.x - safeArrowLength * cos(tipAngle + spread),
+            y: end.y - safeArrowLength * sin(tipAngle + spread)
         )
         let arrowOps: [LeafspanSketchOp] = [
             .move(p(leftTip)),
@@ -398,7 +436,7 @@ public enum LeafspanSketchGeometry {
             let v2 = CGPoint(x: next.x - curr.x, y: next.y - curr.y)
             let len1 = hypot(v1.x, v1.y)
             let len2 = hypot(v2.x, v2.y)
-            if len1 < 1 || len2 < 1 {
+            if !len1.isFinite || !len2.isFinite || len1 < 1 || len2 < 1 {
                 ops.append(.line(p(curr)))
                 continue
             }
@@ -503,13 +541,17 @@ public enum LeafspanSketchGeometry {
         seed: String,
         roughness: CGFloat = 1.0
     ) -> LeafspanSketchStroke {
+        guard start.x.isFinite, start.y.isFinite, end.x.isFinite, end.y.isFinite else {
+            return LeafspanSketchStroke(points: [], closed: false)
+        }
+        let safeRoughness = roughness.isFinite ? max(0, roughness) : 1.0
         var rng = SeededRNG(seed: "conn:" + seed)
         let dist = hypot(end.x - start.x, end.y - start.y)
-        guard dist > 2 else {
+        guard dist.isFinite, dist > 2 else {
             return LeafspanSketchStroke(points: [LeafspanSketchPoint(x: start.x, y: start.y), LeafspanSketchPoint(x: end.x, y: end.y)], closed: false)
         }
-        let steps = max(6, min(20, Int(dist / 26)))
-        let amp = max(0.5, min(2.2, dist * 0.008)) * roughness
+        let steps = max(6, min(20, Int(min(dist / 26, 20))))
+        let amp = max(0.5, min(2.2, dist * 0.008)) * safeRoughness
         var pts: [LeafspanSketchPoint] = []
         pts.reserveCapacity(steps + 1)
 

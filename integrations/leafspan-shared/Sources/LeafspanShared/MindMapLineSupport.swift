@@ -51,7 +51,7 @@ enum LeafspanMindMapLineSupport {
         in source: String,
         lines: [String]
     ) -> Int {
-        lines.count - (endsWithLineBreak(source) ? 1 : 0)
+        max(0, lines.count - (endsWithLineBreak(source) ? 1 : 0))
     }
 
     /// `"\r\n"` is one grapheme, so `hasSuffix("\n")` misses CRLF line breaks.
@@ -65,6 +65,7 @@ enum LeafspanMindMapLineSupport {
         _ range: Range<Int>,
         from lines: inout [String]
     ) {
+        guard range.lowerBound >= 0, range.upperBound <= lines.count else { return }
         let removesUnterminatedTail = range.upperBound == lines.count
         lines.removeSubrange(range)
         if removesUnterminatedTail,
@@ -79,6 +80,7 @@ enum LeafspanMindMapLineSupport {
         nodes parsed: [LeafspanMindMapNode],
         lineCount: Int
     ) -> Int {
+        guard parsed.indices.contains(position) else { return max(0, lineCount) }
         let node = parsed[position]
         return parsed.dropFirst(position + 1)
             .first(where: { $0.depth <= node.depth })?.id
@@ -91,7 +93,8 @@ enum LeafspanMindMapLineSupport {
         at position: Int,
         nodes parsed: [LeafspanMindMapNode]
     ) -> Int? {
-        guard position + 1 < parsed.count,
+        guard parsed.indices.contains(position),
+              position + 1 < parsed.count,
               parsed[position + 1].depth > parsed[position].depth else {
             return nil
         }
@@ -102,6 +105,10 @@ enum LeafspanMindMapLineSupport {
         _ context: LeafspanMindMapLineSupport.EditContext
     ) -> Int {
         var structuralEnd = context.lines.count
+        guard context.parsed.indices.contains(context.position),
+              context.lines.indices.contains(context.node.id) else {
+            return structuralEnd
+        }
         if context.position + 1 < context.parsed.count {
             for candidate in context.parsed[
                 (context.position + 1)...
@@ -134,8 +141,12 @@ enum LeafspanMindMapLineSupport {
         lineCount: Int,
         lineProvider: (Int) -> String?
     ) -> Int? {
+        guard parsed.indices.contains(position) else { return nil }
         let node = parsed[position]
-        guard let itemLine = lineProvider(node.id),
+        guard node.id >= 0,
+              lineCount >= 0,
+              node.id < lineCount,
+              let itemLine = lineProvider(node.id),
               let contentIndent = listContinuationIndent(in: itemLine) else {
             return nil
         }
@@ -144,14 +155,15 @@ enum LeafspanMindMapLineSupport {
             nodes: parsed,
             lineCount: lineCount
         )
-        guard subtreeEnd > node.id + 1 else { return nil }
+        let (scanStart, scanOverflow) = node.id.addingReportingOverflow(1)
+        guard !scanOverflow, subtreeEnd > scanStart, subtreeEnd <= lineCount else { return nil }
 
         var nestedContentIndents: [Int] = []
         var fence: (marker: Character, length: Int)?
         var sawBlank = false
         var lastContentLine = node.id
         var stopLine: Int?
-        for index in (node.id + 1)..<subtreeEnd {
+        for index in scanStart..<subtreeEnd {
             guard let text = lineProvider(index) else { return nil }
             if let open = fence {
                 if closesFence(text, marker: open.marker, length: open.length) {
@@ -195,7 +207,8 @@ enum LeafspanMindMapLineSupport {
                 lastContentLine = index
                 continue
             }
-            if indent >= container + 4 {
+            let (indentedCodeThreshold, thresholdOverflow) = container.addingReportingOverflow(4)
+            if !thresholdOverflow, indent >= indentedCodeThreshold {
                 lastContentLine = index
                 continue
             }
@@ -227,7 +240,7 @@ enum LeafspanMindMapLineSupport {
     static func openingFence(
         in line: String
     ) -> (marker: Character, length: Int)? {
-        let trimmed = line.trimmingCharacters(in: .whitespaces)
+        let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let marker = trimmed.first,
               marker == "\u{0060}" || marker == "~" else {
             return nil
@@ -245,7 +258,7 @@ enum LeafspanMindMapLineSupport {
         marker: Character,
         length: Int
     ) -> Bool {
-        let trimmed = line.trimmingCharacters(in: .whitespaces)
+        let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
         guard trimmed.first == marker else { return false }
         let count = trimmed.prefix(while: { $0 == marker }).count
         guard count >= length else { return false }
@@ -267,7 +280,7 @@ enum LeafspanMindMapLineSupport {
         originalLineCount: Int,
         intendedParentID: Int?
     ) -> Bool {
-        guard insertion >= 0, insertion <= originalLineCount else { return false }
+        guard originalLineCount >= 0, insertion >= 0, insertion <= originalLineCount else { return false }
         var lineOrigins: [Int?] = (0..<originalLineCount).map { Optional($0) }
         lineOrigins.insert(nil, at: insertion)
         return editPreservesHierarchy(
@@ -288,6 +301,7 @@ enum LeafspanMindMapLineSupport {
         insertedAt insertion: Int,
         targetID: Int
     ) -> Bool {
+        guard lineCount >= 0 else { return false }
         var lineOrigins: [Int?] = (0..<lineCount).map { Optional($0) }
         guard movedRange.lowerBound >= 0,
               movedRange.upperBound <= lineOrigins.count else {
@@ -433,10 +447,18 @@ enum LeafspanMindMapLineSupport {
         guard let marker = listMarker(in: String(content)) else {
             return nil
         }
+        let rawMarkerWidth: Int
+        switch marker {
+        case .bullet:
+            rawMarkerWidth = 2
+        case .ordered:
+            let digitsCount = content.prefix { $0 >= "0" && $0 <= "9" }.count
+            rawMarkerWidth = digitsCount + 2
+        }
         return bom
             + String(leading)
             + prefix
-            + content.dropFirst(marker.markdownPrefix.count)
+            + content.dropFirst(rawMarkerWidth)
     }
 
 
@@ -521,10 +543,12 @@ enum LeafspanMindMapLineSupport {
     ) -> Bool {
         let lineCount = contentLineCount(in: source, lineStartOffsets: lineStartOffsets)
         guard start >= 0, start <= end, end <= lineCount else { return false }
+        let (fallbackContinuation, fallbackOverflow) = max(0, baseIndent).addingReportingOverflow(2)
+        let safeFallbackContinuation = fallbackOverflow ? Int.max : fallbackContinuation
         let continuationIndent = start > 0
             ? (lineAt(start - 1, in: source, lineStartOffsets: lineStartOffsets)
-                .flatMap(listContinuationIndent(in:)) ?? (baseIndent + 2))
-            : baseIndent + 2
+                .flatMap(listContinuationIndent(in:)) ?? safeFallbackContinuation)
+            : safeFallbackContinuation
         for index in start..<end {
             guard let line = lineAt(index, in: source, lineStartOffsets: lineStartOffsets) else {
                 return false
@@ -550,10 +574,12 @@ enum LeafspanMindMapLineSupport {
               end <= lines.count else {
             return false
         }
+        let (fallbackContinuation, fallbackOverflow) = max(0, baseIndent).addingReportingOverflow(2)
+        let safeFallbackContinuation = fallbackOverflow ? Int.max : fallbackContinuation
         let continuationIndent = start > 0
             ? (listContinuationIndent(in: lines[start - 1])
-                ?? (baseIndent + 2))
-            : baseIndent + 2
+                ?? safeFallbackContinuation)
+            : safeFallbackContinuation
         for line in lines[start..<end] {
             if line.trimmingCharacters(
                 in: .whitespacesAndNewlines
@@ -572,11 +598,14 @@ enum LeafspanMindMapLineSupport {
         in whitespace: String,
         startingAt initial: Int = 0
     ) -> Int {
-        var column = initial
+        var column = max(0, initial)
         for character in whitespace {
-            column += character == "\t"
+            let step = character == "\t"
                 ? 4 - column % 4
                 : 1
+            let (next, overflow) = column.addingReportingOverflow(step)
+            if overflow { return Int.max }
+            column = next
         }
         return column
     }
@@ -604,8 +633,8 @@ enum LeafspanMindMapLineSupport {
         let currentIndent = indentationColumns(
             in: String(leading)
         )
-        let nextIndent = currentIndent + delta
-        guard nextIndent >= 0 else { return nil }
+        let (nextIndent, overflow) = currentIndent.addingReportingOverflow(delta)
+        guard !overflow, nextIndent >= 0 else { return nil }
         return bom
             + String(repeating: " ", count: nextIndent)
             + body.dropFirst(leading.count)
@@ -628,16 +657,19 @@ enum LeafspanMindMapLineSupport {
         let markerWidth = content.prefix(
             while: { !$0.isWhitespace }
         ).count
-        let markerEnd = baseIndent + markerWidth
+        let (markerEnd, endOverflow) = baseIndent.addingReportingOverflow(markerWidth)
+        let safeMarkerEnd = endOverflow ? Int.max : markerEnd
+        let (minContinuation, minOverflow) = safeMarkerEnd.addingReportingOverflow(1)
+        let safeMinContinuation = minOverflow ? Int.max : minContinuation
         let padding = content.dropFirst(markerWidth)
             .prefix(while: {
                 $0 == " " || $0 == "\t"
             })
         return max(
-            markerEnd + 1,
+            safeMinContinuation,
             indentationColumns(
                 in: String(padding),
-                startingAt: markerEnd
+                startingAt: safeMarkerEnd
             )
         )
     }

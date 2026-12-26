@@ -643,6 +643,7 @@ enum MindNodePackage {
             of: "<[^>]*>", with: "", options: .regularExpression
         )
         let decoded = decodeHTMLEntities(stripped)
+            .replacingOccurrences(of: "\r\n", with: "\n")
         return decoded.components(separatedBy: .newlines)
             .joined(separator: " ")
             .trimmingCharacters(in: .whitespacesAndNewlines)

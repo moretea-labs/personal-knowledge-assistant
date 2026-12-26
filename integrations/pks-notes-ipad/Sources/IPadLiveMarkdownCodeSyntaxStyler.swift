@@ -1,3 +1,4 @@
+import LeafspanShared
 import UIKit
 
 enum IPadLiveMarkdownCodeSyntaxStyler {
@@ -142,6 +143,156 @@ enum IPadLiveMarkdownCodeSyntaxStyler {
         for match in regex.matches(in: line, range: localFull) {
             guard !stringRanges.contains(where: { match.range.location >= $0.location && match.range.location < NSMaxRange($0) }) else { continue }
             storage.addAttribute(.foregroundColor, value: color, range: NSRange(location: offset + match.range.location, length: match.range.length))
+        }
+    }
+}
+
+
+enum IPadLiveMarkdownIncrementalDiff {
+    struct LineChange {
+        let line: LeafspanLiveMarkdownLine
+        let isActive: Bool
+        let codeLanguageBeforeLine: String?
+    }
+
+    static func changedLines(
+        oldDocument: LeafspanLiveMarkdownDocument,
+        oldSelection: NSRange,
+        oldIsFocused: Bool,
+        newDocument: LeafspanLiveMarkdownDocument,
+        newSelection: NSRange,
+        newIsFocused: Bool
+    ) -> [LineChange]? {
+        guard canDiff(oldDocument: oldDocument, oldSelection: oldSelection, oldIsFocused: oldIsFocused, newDocument: newDocument, newSelection: newSelection, newIsFocused: newIsFocused) else {
+            return nil
+        }
+        let oldNS = oldDocument.source as NSString
+        let newNS = newDocument.source as NSString
+        let diffSpan = utf16DiffSpan(oldNS: oldNS, newNS: newNS, sameSource: oldDocument.source == newDocument.source)
+        var oldFence: NSRange?
+        var newFence: NSRange?
+        var changes: [LineChange] = []
+
+        for idx in 0..<newDocument.lines.count {
+            let oldLine = oldDocument.lines[idx]
+            let newLine = newDocument.lines[idx]
+            if oldLine.kind == .frontmatter || newLine.kind == .frontmatter {
+                if oldLine.kind != newLine.kind { return nil }
+                continue
+            }
+            guard let oldState = advanceFence(line: oldLine, fence: &oldFence, ns: oldNS),
+                  let newState = advanceFence(line: newLine, fence: &newFence, ns: newNS),
+                  NSMaxRange(newLine.fullLineRange) <= newNS.length else {
+                return nil
+            }
+            let wasActive = oldIsFocused && oldLine.isActive(selection: oldSelection)
+            let isActive = newIsFocused && newLine.isActive(selection: newSelection)
+            if lineNeedsRestyle(oldLine: oldLine, newLine: newLine, oldLang: oldState.effectiveLang, newLang: newState.effectiveLang, wasActive: wasActive, isActive: isActive, diffSpan: diffSpan) {
+                changes.append(LineChange(line: newLine, isActive: isActive, codeLanguageBeforeLine: newState.langBefore))
+            }
+        }
+        return changes
+    }
+
+    private static func canDiff(
+        oldDocument: LeafspanLiveMarkdownDocument,
+        oldSelection: NSRange,
+        oldIsFocused: Bool,
+        newDocument: LeafspanLiveMarkdownDocument,
+        newSelection: NSRange,
+        newIsFocused: Bool
+    ) -> Bool {
+        guard oldDocument.frontmatter == newDocument.frontmatter,
+              oldDocument.lines.count == newDocument.lines.count,
+              !newDocument.lines.isEmpty else {
+            return false
+        }
+        if let fm = newDocument.frontmatter {
+            let wasFmActive = oldIsFocused && LeafspanLiveMarkdownEngine.selectionIntersects(oldSelection, range: fm.range)
+            let isFmActive = newIsFocused && LeafspanLiveMarkdownEngine.selectionIntersects(newSelection, range: fm.range)
+            return wasFmActive == isFmActive
+        }
+        return true
+    }
+
+    private static func utf16DiffSpan(oldNS: NSString, newNS: NSString, sameSource: Bool) -> (same: Bool, start: Int, oldEnd: Int) {
+        if sameSource { return (true, oldNS.length, 0) }
+        let oldLen = oldNS.length
+        let newLen = newNS.length
+        let minLen = min(oldLen, newLen)
+        var prefix = 0
+        while prefix < minLen && oldNS.character(at: prefix) == newNS.character(at: prefix) { prefix += 1 }
+        var suffix = 0
+        while suffix < (minLen - prefix) && oldNS.character(at: oldLen - 1 - suffix) == newNS.character(at: newLen - 1 - suffix) { suffix += 1 }
+        return (false, prefix, oldLen - suffix)
+    }
+
+    private static func advanceFence(line: LeafspanLiveMarkdownLine, fence: inout NSRange?, ns: NSString) -> (langBefore: String?, effectiveLang: String?)? {
+        let beforeRange = fence
+        if case .codeFence(let isOpening) = line.kind {
+            if isOpening {
+                guard line.lineRange.location >= 0, NSMaxRange(line.lineRange) <= ns.length else { return nil }
+                fence = line.lineRange
+            } else {
+                fence = nil
+            }
+        }
+        let langBefore = beforeRange.map { IPadLiveMarkdownCodeSyntaxStyler.parseFenceLanguage(from: ns.substring(with: $0)) }
+        if case .codeFence(let isOpening) = line.kind {
+            return (langBefore, isOpening ? nil : (langBefore ?? ""))
+        }
+        return (langBefore, langBefore)
+    }
+
+    private static func lineNeedsRestyle(
+        oldLine: LeafspanLiveMarkdownLine,
+        newLine: LeafspanLiveMarkdownLine,
+        oldLang: String?,
+        newLang: String?,
+        wasActive: Bool,
+        isActive: Bool,
+        diffSpan: (same: Bool, start: Int, oldEnd: Int)
+    ) -> Bool {
+        if wasActive != isActive || oldLang != newLang || oldLine.kind != newLine.kind { return true }
+        if !diffSpan.same && !(NSMaxRange(oldLine.fullLineRange) <= diffSpan.start || oldLine.fullLineRange.location >= diffSpan.oldEnd) {
+            return true
+        }
+        return oldLine.fullLineRange.length != newLine.fullLineRange.length
+            || oldLine.lineRange.length != newLine.lineRange.length
+            || !relativeSyntaxAndSpansEqual(oldLine: oldLine, newLine: newLine)
+    }
+
+    private static func relativeSyntaxAndSpansEqual(oldLine: LeafspanLiveMarkdownLine, newLine: LeafspanLiveMarkdownLine) -> Bool {
+        let oldBase = oldLine.lineRange.location
+        let newBase = newLine.lineRange.location
+        let oldPrefix = oldLine.syntaxPrefixRange.map { NSRange(location: $0.location - oldBase, length: $0.length) }
+        let newPrefix = newLine.syntaxPrefixRange.map { NSRange(location: $0.location - newBase, length: $0.length) }
+        if oldPrefix != newPrefix || oldLine.inlineSpans.count != newLine.inlineSpans.count { return false }
+        let delta = newBase - oldBase
+        if delta == 0 { return oldLine.inlineSpans == newLine.inlineSpans }
+        for (oldSpan, newSpan) in zip(oldLine.inlineSpans, newLine.inlineSpans) {
+            if shifted(oldSpan, by: delta) != newSpan { return false }
+        }
+        return true
+    }
+
+    private static func shift(_ r: NSRange, by delta: Int) -> NSRange {
+        NSRange(location: r.location + delta, length: r.length)
+    }
+
+    private static func shifted(_ span: LeafspanLiveMarkdownInlineSpan, by delta: Int) -> LeafspanLiveMarkdownInlineSpan {
+        switch span {
+        case .bold(let c, let l, let t): return .bold(contentRange: shift(c, by: delta), leadingSyntax: shift(l, by: delta), trailingSyntax: shift(t, by: delta))
+        case .italic(let c, let l, let t): return .italic(contentRange: shift(c, by: delta), leadingSyntax: shift(l, by: delta), trailingSyntax: shift(t, by: delta))
+        case .boldItalic(let c, let l, let t): return .boldItalic(contentRange: shift(c, by: delta), leadingSyntax: shift(l, by: delta), trailingSyntax: shift(t, by: delta))
+        case .strikethrough(let c, let l, let t): return .strikethrough(contentRange: shift(c, by: delta), leadingSyntax: shift(l, by: delta), trailingSyntax: shift(t, by: delta))
+        case .highlight(let c, let l, let t): return .highlight(contentRange: shift(c, by: delta), leadingSyntax: shift(l, by: delta), trailingSyntax: shift(t, by: delta))
+        case .inlineCode(let c, let l, let t): return .inlineCode(contentRange: shift(c, by: delta), leadingSyntax: shift(l, by: delta), trailingSyntax: shift(t, by: delta))
+        case .inlineMath(let c, let l, let t): return .inlineMath(contentRange: shift(c, by: delta), leadingSyntax: shift(l, by: delta), trailingSyntax: shift(t, by: delta))
+        case .image(let a, let path, let l, let t): return .image(altRange: shift(a, by: delta), path: path, leadingSyntax: shift(l, by: delta), trailingSyntax: shift(t, by: delta))
+        case .link(let a, let url, let l, let t): return .link(labelRange: shift(a, by: delta), urlString: url, leadingSyntax: shift(l, by: delta), trailingSyntax: shift(t, by: delta))
+        case .wikiLink(let a, let target, let l, let t): return .wikiLink(labelRange: shift(a, by: delta), target: target, leadingSyntax: shift(l, by: delta), trailingSyntax: shift(t, by: delta))
+        case .footnoteReference(let a, let l, let t): return .footnoteReference(labelRange: shift(a, by: delta), leadingSyntax: shift(l, by: delta), trailingSyntax: shift(t, by: delta))
         }
     }
 }

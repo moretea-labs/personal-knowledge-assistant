@@ -322,6 +322,8 @@ struct LiveMarkdownFindBar: View {
                     }
                     .buttonStyle(.plain)
                     .help(isChinese ? "清空" : "Clear")
+                    .accessibilityLabel(isChinese ? "清空" : "Clear")
+                    .accessibilityIdentifier("live-markdown-find-clear")
                 }
             }
             .padding(.horizontal, 8)
@@ -408,6 +410,7 @@ struct LiveMarkdownTagCapsuleBar: View {
                 }
                 .buttonStyle(.plain)
                 .disabled(onTap == nil)
+                .accessibilityLabel(AppLanguage.current.text("Properties"))
 
                 ForEach(frontmatter.tags, id: \.self) { tag in
                     Button {

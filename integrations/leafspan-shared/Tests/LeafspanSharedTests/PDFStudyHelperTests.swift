@@ -291,4 +291,55 @@ struct PDFStudyHelperTests {
         #expect(decodedHash.target == "C# Notes")
         #expect(decodedHash.fragment == nil)
     }
+
+    @Test("Allows toggling PDF Dark Comfort off and back on when Auto-Dark is active in Dark Appearance")
+    func togglesDarkComfortWithAutoFollowInDarkAppearance() {
+        let initial = LeafspanPDFDarkComfortPolicy.State(
+            manualEnabled: false,
+            autoFollowsDarkAppearance: true,
+            isDarkAppearance: true
+        )
+        #expect(initial.isAutoDarkActive)
+        #expect(initial.isEffectiveDarkComfort)
+
+        let toggledOff = LeafspanPDFDarkComfortPolicy.toggled(initial)
+        #expect(!toggledOff.isEffectiveDarkComfort)
+        #expect(toggledOff.sessionOverride == false)
+        #expect(!toggledOff.manualEnabled)
+
+        let toggledBackOn = LeafspanPDFDarkComfortPolicy.toggled(toggledOff)
+        #expect(toggledBackOn.isEffectiveDarkComfort)
+        #expect(toggledBackOn.sessionOverride == true)
+        #expect(!toggledBackOn.manualEnabled)
+
+        let alsoManual = LeafspanPDFDarkComfortPolicy.State(
+            manualEnabled: true,
+            autoFollowsDarkAppearance: true,
+            isDarkAppearance: true
+        )
+        let manualToggledOff = LeafspanPDFDarkComfortPolicy.toggled(alsoManual)
+        #expect(!manualToggledOff.isEffectiveDarkComfort)
+        #expect(manualToggledOff.sessionOverride == false)
+    }
+
+    @Test("Toggles persistent manual preference when Auto-Dark is inactive or in Light Appearance")
+    func togglesManualDarkComfortOutsideAutoDark() {
+        let lightMode = LeafspanPDFDarkComfortPolicy.State(
+            manualEnabled: false,
+            autoFollowsDarkAppearance: true,
+            isDarkAppearance: false,
+            sessionOverride: false
+        )
+        #expect(!lightMode.isAutoDarkActive)
+
+        let turnedOn = LeafspanPDFDarkComfortPolicy.toggled(lightMode)
+        #expect(turnedOn.isEffectiveDarkComfort)
+        #expect(turnedOn.manualEnabled)
+        #expect(turnedOn.sessionOverride == nil)
+
+        let turnedOff = LeafspanPDFDarkComfortPolicy.toggled(turnedOn)
+        #expect(!turnedOff.isEffectiveDarkComfort)
+        #expect(!turnedOff.manualEnabled)
+        #expect(turnedOff.sessionOverride == nil)
+    }
 }

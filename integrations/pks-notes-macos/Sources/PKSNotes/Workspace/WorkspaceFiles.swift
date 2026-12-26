@@ -22,10 +22,12 @@ struct NoteItem: Identifiable, Hashable, Sendable {
     let url: URL
     let children: [NoteItem]?
     let knownHasChildren: Bool
+    let isCloudOnly: Bool
 
-    init(url: URL, children: [NoteItem]?, hasChildren: Bool? = nil) {
+    init(url: URL, children: [NoteItem]?, hasChildren: Bool? = nil, isCloudOnly: Bool = false) {
         self.url = url
         self.children = children
+        self.isCloudOnly = isCloudOnly
         if let hasChildren {
             self.knownHasChildren = hasChildren
         } else if let children {
@@ -160,6 +162,37 @@ enum WorkspaceFiles {
     /// allow a few short metadata-settling attempts instead of failing instantly
     /// when File Provider updates ctime during the read.
     static func readUTF8ForOpening(_ url: URL) async throws -> (content: String, stamp: WorkspaceFileStamp) {
+        let (data, stamp) = try await readStableDataForOpening(url)
+        guard let content = String(data: data, encoding: .utf8) else {
+            throw CocoaError(.fileReadInapplicableStringEncoding)
+        }
+        return (content, stamp)
+    }
+
+    /// Synchronously reads and decodes a regular Markdown file (UTF-8, UTF-8 BOM,
+    /// UTF-16LE, or UTF-16BE) into LF-normalized text, rejecting non-regular files,
+    /// dataless placeholders, and binary/unsupported encodings.
+    static func readDecodedMarkdownSync(at url: URL) -> LeafspanDecodedText? {
+        var info = Darwin.stat()
+        guard url.path.withCString({ Darwin.lstat($0, &info) }) == 0,
+              (info.st_mode & mode_t(S_IFMT)) == mode_t(S_IFREG),
+              (info.st_flags & UInt32(SF_DATALESS)) == 0,
+              let data = try? Data(contentsOf: url),
+              case .success(let decoded) = LeafspanTextEncodingPolicy.decode(data) else {
+            return nil
+        }
+        return decoded
+    }
+
+    /// Reads and decodes UTF-8, UTF-8 BOM, UTF-16LE, or UTF-16BE Markdown
+    /// while preserving encoding and line-ending metadata for lossless round-trips.
+    static func readDecodedForOpening(_ url: URL) async throws -> (decoded: LeafspanDecodedText, stamp: WorkspaceFileStamp) {
+        let (data, stamp) = try await readStableDataForOpening(url)
+        let decoded = try LeafspanTextEncodingPolicy.decode(data).get()
+        return (decoded, stamp)
+    }
+
+    private static func readStableDataForOpening(_ url: URL) async throws -> (data: Data, stamp: WorkspaceFileStamp) {
         if isDataless(url) {
             try await hydrateUbiquitousItemIfNeeded(url)
         }
@@ -167,9 +200,9 @@ enum WorkspaceFiles {
         for attempt in 0..<4 {
             try Task.checkCancellation()
             guard let before = fileStamp(url) else { throw CocoaError(.fileReadNoSuchFile) }
-            let content = try String(contentsOf: url, encoding: .utf8)
+            let data = try Data(contentsOf: url)
             guard let after = fileStamp(url) else { throw CocoaError(.fileReadNoSuchFile) }
-            if before == after { return (content, after) }
+            if before == after { return (data, after) }
             if attempt < 3 {
                 try await Task.sleep(for: .milliseconds(40))
             }
@@ -388,13 +421,13 @@ enum WorkspaceFiles {
             switch entry.kind {
             case .directory:
                 if isOpaqueDocumentPackage(entry.url) {
-                    return NoteItem(url: entry.url, children: nil)
+                    return NoteItem(url: entry.url, children: nil, isCloudOnly: isDataless(entry.url))
                 }
                 let children = recursive ? tree(in: entry.url, recursive: true) : []
                 let hasChildren = recursive ? !children.isEmpty : hasVisibleEntries(in: entry.url)
                 return NoteItem(url: entry.url, children: children, hasChildren: hasChildren)
             case .regular:
-                return NoteItem(url: entry.url, children: nil)
+                return NoteItem(url: entry.url, children: nil, isCloudOnly: isDataless(entry.url))
             }
         }.sorted { a, b in
             if a.isFolder != b.isFolder { return a.isFolder }
@@ -428,7 +461,7 @@ enum WorkspaceFiles {
     static func flatFiles(in root: URL) -> [NoteItem] {
         var result: [NoteItem] = []
         visitFlatFiles(in: root) { url in
-            result.append(NoteItem(url: url, children: nil))
+            result.append(NoteItem(url: url, children: nil, isCloudOnly: isDataless(url)))
         }
         return result
     }
@@ -440,9 +473,10 @@ enum WorkspaceFiles {
         _ fresh: [NoteItem],
         from previous: [NoteItem]
     ) -> [NoteItem] {
-        let previousByPath = Dictionary(uniqueKeysWithValues: previous.map {
-            ($0.url.standardizedFileURL.path, $0)
-        })
+        let previousByPath = Dictionary(
+            previous.map { ($0.url.standardizedFileURL.path, $0) },
+            uniquingKeysWith: { existing, _ in existing }
+        )
         return fresh.map { item in
             guard item.isFolder,
                   let old = previousByPath[item.url.standardizedFileURL.path],
@@ -453,6 +487,47 @@ enum WorkspaceFiles {
                 hasChildren: loaded.isEmpty ? item.knownHasChildren : true
             )
         }
+    }
+
+    /// Clear the cloud-only flag on one document after it has been downloaded locally,
+    /// without triggering a recursive directory rescan.
+    static func clearingCloudOnly(in items: [NoteItem], for url: URL) -> [NoteItem] {
+        let target = url.standardizedFileURL.path
+        return items.map { item in
+            let itemPath = item.url.standardizedFileURL.path
+            if itemPath == target {
+                guard item.isCloudOnly else { return item }
+                return NoteItem(
+                    url: item.url,
+                    children: item.children,
+                    hasChildren: item.knownHasChildren,
+                    isCloudOnly: false
+                )
+            }
+            guard target.hasPrefix(itemPath + "/"), let current = item.children else {
+                return item
+            }
+            let updated = clearingCloudOnly(in: current, for: url)
+            return NoteItem(
+                url: item.url,
+                children: updated,
+                hasChildren: item.knownHasChildren,
+                isCloudOnly: item.isCloudOnly
+            )
+        }
+    }
+
+    /// Check the cached sidebar tree for a known cloud-only flag without doing filesystem I/O.
+    static func isKnownCloudOnly(_ url: URL, in items: [NoteItem]) -> Bool {
+        let target = url.standardizedFileURL.path
+        for item in items {
+            let itemPath = item.url.standardizedFileURL.path
+            if itemPath == target { return item.isCloudOnly }
+            if target.hasPrefix(itemPath + "/"), let current = item.children {
+                return isKnownCloudOnly(url, in: current)
+            }
+        }
+        return false
     }
 
     /// Replace one loaded folder while preserving every other loaded subtree and
@@ -582,11 +657,9 @@ enum WorkspaceFiles {
               ["md", "markdown"].contains(file.pathExtension.lowercased())
         else { return nil }
 
-        var info = Darwin.stat()
-        guard file.path.withCString({ Darwin.lstat($0, &info) }) == 0,
-              (info.st_mode & mode_t(S_IFMT)) == mode_t(S_IFREG),
-              let source = try? String(contentsOf: file, encoding: .utf8)
-        else { return nil }
+        guard let source = readDecodedMarkdownSync(at: file)?.textNormalizedLF else {
+            return nil
+        }
         return MarkdownOutline.linkableHeadings(in: source)
     }
 
@@ -600,7 +673,10 @@ enum WorkspaceFiles {
 
     /// Extracts a local path while preserving encoded path separators and removing navigation hints.
     private static func localLinkPath(_ rawTarget: String) -> String? {
-        let trimmed = rawTarget.trimmingCharacters(in: .whitespacesAndNewlines)
+        var trimmed = rawTarget.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.hasPrefix("<"), trimmed.hasSuffix(">"), trimmed.count >= 2 {
+            trimmed = String(trimmed.dropFirst().dropLast()).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
         guard !trimmed.isEmpty else { return nil }
 
         let withoutFragment = String(trimmed.split(

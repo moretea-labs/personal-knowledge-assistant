@@ -26,13 +26,21 @@ public struct LeafspanInkDocumentPoint: Codable, Equatable, Sendable {
     }
 }
 
+private func clampUnitInterval(_ value: Double) -> Double {
+    guard value.isFinite else {
+        if value.isNaN { return 0 }
+        return value > 0 ? 1 : 0
+    }
+    return min(max(0, value), 1)
+}
+
 public struct LeafspanInkNormalizedPoint: Codable, Equatable, Sendable {
     public var x: Double
     public var y: Double
 
     public init(x: Double, y: Double) {
-        self.x = min(max(0, x), 1)
-        self.y = min(max(0, y), 1)
+        self.x = clampUnitInterval(x)
+        self.y = clampUnitInterval(y)
     }
 }
 
@@ -41,8 +49,8 @@ public struct LeafspanInkCanvasSize: Codable, Equatable, Sendable {
     public var height: Double
 
     public init(width: Double, height: Double) {
-        self.width = max(1, width)
-        self.height = max(1, height)
+        self.width = max(1, width.isFinite ? width : 1)
+        self.height = max(1, height.isFinite ? height : 1)
     }
 }
 
@@ -56,18 +64,23 @@ public struct LeafspanInkCoordinateSpace: Codable, Equatable, Sendable {
     public func normalize(
         _ point: LeafspanInkDocumentPoint
     ) -> LeafspanInkNormalizedPoint {
-        LeafspanInkNormalizedPoint(
-            x: point.x / canvasSize.width,
-            y: point.y / canvasSize.height
-        )
+        let safeW = canvasSize.width.isFinite && canvasSize.width > 0 ? canvasSize.width : 1
+        let safeH = canvasSize.height.isFinite && canvasSize.height > 0 ? canvasSize.height : 1
+        let nx = point.x.isFinite ? point.x / safeW : (point.x.isNaN ? 0 : (point.x > 0 ? 1 : 0))
+        let ny = point.y.isFinite ? point.y / safeH : (point.y.isNaN ? 0 : (point.y > 0 ? 1 : 0))
+        return LeafspanInkNormalizedPoint(x: nx, y: ny)
     }
 
     public func denormalize(
         _ point: LeafspanInkNormalizedPoint
     ) -> LeafspanInkDocumentPoint {
-        LeafspanInkDocumentPoint(
-            x: point.x * canvasSize.width,
-            y: point.y * canvasSize.height
+        let safeW = canvasSize.width.isFinite && canvasSize.width > 0 ? canvasSize.width : 1
+        let safeH = canvasSize.height.isFinite && canvasSize.height > 0 ? canvasSize.height : 1
+        let dx = clampUnitInterval(point.x) * safeW
+        let dy = clampUnitInterval(point.y) * safeH
+        return LeafspanInkDocumentPoint(
+            x: dx.isFinite ? dx : 0,
+            y: dy.isFinite ? dy : 0
         )
     }
 }
@@ -91,10 +104,10 @@ public struct LeafspanInkColor: Codable, Equatable, Sendable {
         blue: Double,
         alpha: Double = 1
     ) {
-        self.red = min(max(0, red), 1)
-        self.green = min(max(0, green), 1)
-        self.blue = min(max(0, blue), 1)
-        self.alpha = min(max(0, alpha), 1)
+        self.red = clampUnitInterval(red)
+        self.green = clampUnitInterval(green)
+        self.blue = clampUnitInterval(blue)
+        self.alpha = clampUnitInterval(alpha)
     }
 
     public static let black = LeafspanInkColor(
@@ -118,8 +131,8 @@ public struct LeafspanInkToolState: Codable, Equatable, Sendable {
     ) {
         self.kind = kind
         self.color = color
-        self.width = max(0.5, width)
-        self.opacity = min(max(0, opacity), 1)
+        self.width = max(0.5, width.isFinite ? width : 3)
+        self.opacity = clampUnitInterval(opacity)
     }
 
     public static let defaultPen = LeafspanInkToolState()
@@ -284,7 +297,8 @@ public struct LeafspanCanvasNode: Identifiable, Codable, Equatable, Sendable {
     }
 
     public var effectiveRoughness: Double {
-        max(0, min(2.0, roughness ?? 1.0))
+        guard let roughness, roughness.isFinite else { return 1.0 }
+        return max(0, min(2.0, roughness))
     }
 
     public init(
@@ -306,15 +320,15 @@ public struct LeafspanCanvasNode: Identifiable, Codable, Equatable, Sendable {
         self.pageID = pageID
         self.shape = shape
         self.title = title
-        self.x = x
-        self.y = y
-        self.width = max(80, width)
-        self.height = max(40, height)
+        self.x = x.isFinite ? x : 0
+        self.y = y.isFinite ? y : 0
+        self.width = max(80, width.isFinite ? width : 160)
+        self.height = max(40, height.isFinite ? height : 64)
         self.fillColorHex = fillColorHex
         self.strokeColorHex = strokeColorHex
         self.fillStyle = fillStyle
         self.fontFamily = fontFamily
-        self.roughness = roughness
+        self.roughness = roughness.flatMap { $0.isFinite ? $0 : nil }
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -327,15 +341,19 @@ public struct LeafspanCanvasNode: Identifiable, Codable, Equatable, Sendable {
         pageID = try c.decode(LeafspanInkPageID.self, forKey: .pageID)
         shape = try c.decode(LeafspanCanvasNodeShape.self, forKey: .shape)
         title = try c.decode(String.self, forKey: .title)
-        x = try c.decode(Double.self, forKey: .x)
-        y = try c.decode(Double.self, forKey: .y)
-        width = max(80, try c.decode(Double.self, forKey: .width))
-        height = max(40, try c.decode(Double.self, forKey: .height))
+        let decodedX = try c.decode(Double.self, forKey: .x)
+        let decodedY = try c.decode(Double.self, forKey: .y)
+        let decodedW = try c.decode(Double.self, forKey: .width)
+        let decodedH = try c.decode(Double.self, forKey: .height)
+        x = decodedX.isFinite ? decodedX : 0
+        y = decodedY.isFinite ? decodedY : 0
+        width = max(80, decodedW.isFinite ? decodedW : 160)
+        height = max(40, decodedH.isFinite ? decodedH : 64)
         fillColorHex = try c.decodeIfPresent(String.self, forKey: .fillColorHex)
         strokeColorHex = try c.decodeIfPresent(String.self, forKey: .strokeColorHex)
         fillStyle = try c.decodeIfPresent(LeafspanCanvasFillStyle.self, forKey: .fillStyle)
         fontFamily = try c.decodeIfPresent(LeafspanCanvasFontFamily.self, forKey: .fontFamily)
-        roughness = try c.decodeIfPresent(Double.self, forKey: .roughness)
+        roughness = (try c.decodeIfPresent(Double.self, forKey: .roughness)).flatMap { $0.isFinite ? $0 : nil }
     }
 }
 
@@ -521,7 +539,15 @@ public extension LeafspanInkDocumentDescriptor {
         recognizedText: String
     ) -> String {
         let cleaned = recognizedText.trimmingCharacters(in: .whitespacesAndNewlines)
-        let pageRef = "#page-\(max(1, pageIndex + 1))"
+        let pageNumber: Int
+        if pageIndex < 0 {
+            pageNumber = 1
+        } else if pageIndex == Int.max {
+            pageNumber = Int.max
+        } else {
+            pageNumber = pageIndex + 1
+        }
+        let pageRef = "#page-\(pageNumber)"
         return "# \(noteTitleBase)\n\n![[\(leafnoteFilename)\(pageRef)]]\n\n\(cleaned)\n"
     }
 }

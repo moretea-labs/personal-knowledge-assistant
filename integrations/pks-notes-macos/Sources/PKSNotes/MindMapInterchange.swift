@@ -81,10 +81,32 @@ enum MindMapInterchange {
     }
 
     private static func xmlAttribute(_ text: String) -> String {
-        text.replacingOccurrences(of: "&", with: "&amp;")
-            .replacingOccurrences(of: "<", with: "&lt;")
-            .replacingOccurrences(of: ">", with: "&gt;")
-            .replacingOccurrences(of: "\"", with: "&quot;")
-            .replacingOccurrences(of: "'", with: "&apos;")
+        var output = ""
+        output.reserveCapacity(text.utf8.count)
+        for scalar in text.unicodeScalars {
+            switch scalar.value {
+            case 0x00...0x08, 0x0B, 0x0C, 0x0E...0x1F:
+                continue
+            case 0x09:
+                output += "&#9;"
+            case 0x0A:
+                output += "&#10;"
+            case 0x0D:
+                output += "&#13;"
+            case 0x26:
+                output += "&amp;"
+            case 0x3C:
+                output += "&lt;"
+            case 0x3E:
+                output += "&gt;"
+            case 0x22:
+                output += "&quot;"
+            case 0x27:
+                output += "&apos;"
+            default:
+                output.unicodeScalars.append(scalar)
+            }
+        }
+        return output
     }
 }

@@ -7,15 +7,14 @@ struct IPadMindMapPreview: View {
     @Binding var selectionRequest: Int?
     let onCommit: (LeafspanMindMapEditTransaction) -> Void
     var isActive: Bool = true
-
-    private enum CompactMindMapDisplayMode: String, CaseIterable {
-        case outline
-        case canvas
-    }
+    var canUndo: Bool? = nil
+    var canRedo: Bool? = nil
+    var onUndo: (() -> Void)? = nil
+    var onRedo: (() -> Void)? = nil
 
     @Environment(\.undoManager) private var undoManager
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
-    @State private var compactDisplayMode: CompactMindMapDisplayMode = .outline
+    @State private var compactDisplayMode: IPadCompactMindMapDisplayMode = .outline
     @EnvironmentObject private var appearance: IPadAppearanceStore
     @State private var nodes: [LeafspanMindMapNode] = []
     @State private var layout = LeafspanMindMapLayoutGeometry(
@@ -82,13 +81,22 @@ struct IPadMindMapPreview: View {
                 .padding(32)
             } else if horizontalSizeClass == .compact {
                 VStack(spacing: 0) {
-                    compactModeHeader
+                    IPadCompactMindMapHeaderBar(
+                        displayMode: $compactDisplayMode,
+                        theme: appearance.theme,
+                        canUndo: canUndo ?? (undoManager?.canUndo == true),
+                        canRedo: canRedo ?? (undoManager?.canRedo == true),
+                        onUndo: { if let onUndo { onUndo() } else { undoManager?.undo() } },
+                        onRedo: { if let onRedo { onRedo() } else { undoManager?.redo() } }
+                    )
                     if compactDisplayMode == .outline {
                         IPadCompactMindMapOutlineView(
                             nodes: nodes,
                             selectedID: $selectedID,
                             collapsed: $collapsed,
                             theme: appearance.theme,
+                            selectedAvailability: selectedAvailability,
+                            canDeleteSelectedBranch: canDeleteSelectedBranch,
                             onSelectNode: { id in
                                 selectedID = id
                                 refreshSelectedActions()
@@ -100,7 +108,13 @@ struct IPadMindMapPreview: View {
                             },
                             onAddChild: { addChildToSelected() },
                             onAddSibling: { addSiblingToSelected() },
-                            onBeginRename: { beginRenameSelectedNode() }
+                            onBeginRename: { beginRenameSelectedNode() },
+                            onMoveUp: { moveSelected(.up) },
+                            onMoveDown: { moveSelected(.down) },
+                            onPromote: { shiftSelected(deeper: false) },
+                            onDemote: { shiftSelected(deeper: true) },
+                            onDeleteLeaf: { deleteSelectedLeaf() },
+                            onRequestBranchDeletion: { requestBranchDeletion() }
                         )
                     } else {
                         GeometryReader { canvasGeometry in
@@ -223,11 +237,9 @@ struct IPadMindMapPreview: View {
             width: viewportOffset.width + dragTranslation.width,
             height: viewportOffset.height + dragTranslation.height
         )
-        let placementsByID = Dictionary(
-            uniqueKeysWithValues: layout.placements.map { ($0.id, $0) }
-        )
+        let placementsByID = Dictionary(layout.placements.map { ($0.id, $0) }, uniquingKeysWith: { existing, _ in existing })
         let parentIDs = LeafspanMindMapProjection.parentIDs(in: nodes)
-        let nodesByID = Dictionary(uniqueKeysWithValues: nodes.map { ($0.id, $0) })
+        let nodesByID = Dictionary(nodes.map { ($0.id, $0) }, uniquingKeysWith: { existing, _ in existing })
         let branchColorByID = IPadMindMapBranchColorResolver.resolve(placements: layout.placements, placementsByID: placementsByID, palette: appearance.theme.mindMapBranchPalette)
 
         return ZStack {
@@ -312,7 +324,10 @@ struct IPadMindMapPreview: View {
         IPadMindMapCanvasOverlay(
             isActive: isActive,
             theme: appearance.theme,
-            undoManager: undoManager,
+            canUndo: canUndo ?? (undoManager?.canUndo == true),
+            canRedo: canRedo ?? (undoManager?.canRedo == true),
+            onUndo: { if let onUndo { onUndo() } else { undoManager?.undo() } },
+            onRedo: { if let onRedo { onRedo() } else { undoManager?.redo() } },
             hasCollapsedNodes: !collapsed.isEmpty,
             hasSelection: selectedID != nil,
             selectedAvailability: selectedAvailability,
@@ -805,27 +820,6 @@ struct IPadMindMapPreview: View {
 
     private func clampedZoom(_ value: CGFloat) -> CGFloat {
         min(2.2, max(0.32, value))
-    }
-
-    // MARK: - iPhone Compact Outline-First Mode (IOS-PHONE-03)
-
-    private var compactModeHeader: some View {
-        HStack(spacing: 10) {
-            Picker(String(localized: "Mind Map View"), selection: $compactDisplayMode) {
-                Text(String(localized: "Outline")).tag(CompactMindMapDisplayMode.outline)
-                Text(String(localized: "Canvas")).tag(CompactMindMapDisplayMode.canvas)
-            }
-            .pickerStyle(.segmented)
-            .accessibilityIdentifier("leafspan.mindmap.compactModePicker")
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 8)
-        .background(appearance.theme.sidebarCanvas)
-        .overlay(alignment: .bottom) {
-            Rectangle()
-                .fill(appearance.theme.hairline)
-                .frame(height: 0.5)
-        }
     }
 }
 

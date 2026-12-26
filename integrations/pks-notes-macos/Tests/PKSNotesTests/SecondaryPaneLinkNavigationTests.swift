@@ -119,6 +119,178 @@ final class SecondaryPaneLinkNavigationTests: XCTestCase {
         XCTAssertEqual(capturedFragment, "page=9")
     }
 
+    func testSecondaryNoteLinkPolicyHandlesMailtoAnchorsMissingHeadingsAndUnresolvedLinks() throws {
+        let draft = """
+        # Top
+        ## 第一章 概述
+        Body
+        """
+        let noteURL = URL(fileURLWithPath: "/tmp/vault/Secondary.md")
+
+        // 1. mailto: and https: both route as external web in Read Preview & Editor.
+        let mailto = try XCTUnwrap(URL(string: "mailto:hi@moretea-lab.tech"))
+        XCTAssertEqual(
+            SecondaryNoteLinkPolicy.previewOpenDisposition(
+                for: mailto,
+                draft: draft,
+                sourceURL: noteURL,
+                onJumpToHeading: { _ in XCTFail("Unexpected heading jump") },
+                onHeadingNotFound: { XCTFail("Unexpected missing heading") },
+                onOpenInternalLink: { _, _ in XCTFail("Unexpected internal nav"); return false }
+            ),
+            .systemAction
+        )
+        var openedExternal: URL?
+        XCTAssertTrue(
+            SecondaryNoteLinkPolicy.editorOpenHandled(
+                for: mailto,
+                draft: draft,
+                sourceURL: noteURL,
+                onJumpToHeading: { _ in },
+                onHeadingNotFound: {},
+                onOpenInternalLink: { _, _ in false },
+                openExternal: { openedExternal = $0; return true }
+            )
+        )
+        XCTAssertEqual(openedExternal, mailto)
+
+        // 2. Percent-encoded CJK #anchor resolves to matching heading.
+        let cjkAnchor = try XCTUnwrap(URL(string: "#%E7%AC%AC%E4%B8%80%E7%AB%A0%20%E6%A6%82%E8%BF%B0"))
+        var jumpedTitle: String?
+        XCTAssertEqual(
+            SecondaryNoteLinkPolicy.previewOpenDisposition(
+                for: cjkAnchor,
+                draft: draft,
+                sourceURL: noteURL,
+                onJumpToHeading: { jumpedTitle = $0.title },
+                onHeadingNotFound: { XCTFail("Should find CJK heading") },
+                onOpenInternalLink: { _, _ in false }
+            ),
+            .handled
+        )
+        XCTAssertEqual(jumpedTitle, "第一章 概述")
+
+        // 3. Missing #anchor invokes onHeadingNotFound and discards / returns false.
+        let missingAnchor = try XCTUnwrap(URL(string: "#nonexistent-section"))
+        var missingCount = 0
+        XCTAssertEqual(
+            SecondaryNoteLinkPolicy.previewOpenDisposition(
+                for: missingAnchor,
+                draft: draft,
+                sourceURL: noteURL,
+                onJumpToHeading: { _ in XCTFail("Should not jump") },
+                onHeadingNotFound: { missingCount += 1 },
+                onOpenInternalLink: { _, _ in false }
+            ),
+            .discarded
+        )
+        XCTAssertFalse(
+            SecondaryNoteLinkPolicy.editorOpenHandled(
+                for: missingAnchor,
+                draft: draft,
+                sourceURL: noteURL,
+                onJumpToHeading: { _ in XCTFail("Should not jump") },
+                onHeadingNotFound: { missingCount += 1 },
+                onOpenInternalLink: { _, _ in false },
+                openExternal: { _ in false }
+            )
+        )
+        XCTAssertEqual(missingCount, 2)
+
+        // 4. Unresolved internal links discard in preview & return false in editor.
+        let unresolved = try XCTUnwrap(URL(string: "MissingNote.md"))
+        XCTAssertEqual(
+            SecondaryNoteLinkPolicy.previewOpenDisposition(
+                for: unresolved,
+                draft: draft,
+                sourceURL: noteURL,
+                onJumpToHeading: { _ in },
+                onHeadingNotFound: {},
+                onOpenInternalLink: { _, _ in false }
+            ),
+            .discarded
+        )
+        XCTAssertFalse(
+            SecondaryNoteLinkPolicy.editorOpenHandled(
+                for: unresolved,
+                draft: draft,
+                sourceURL: noteURL,
+                onJumpToHeading: { _ in },
+                onHeadingNotFound: {},
+                onOpenInternalLink: { _, _ in false },
+                openExternal: { _ in false }
+            )
+        )
+    }
+
+    func testInPlaceSecondaryAnchorHandlesLiveUnsavedDraftAndOptionOverride() {
+        let currentURL = URL(fileURLWithPath: "/tmp/vault/Secondary.md")
+        let otherURL = URL(fileURLWithPath: "/tmp/vault/Other.md")
+        let liveUnsavedDraft = """
+        # Secondary
+        ## Unsaved Live Section
+        """
+
+        let matched = SecondaryNoteLinkPolicy.resolveInPlaceSecondaryAnchor(
+            resolvedURL: currentURL,
+            fragment: "Unsaved Live Section",
+            openInPrimary: false,
+            currentSecondaryURL: currentURL,
+            currentDraft: liveUnsavedDraft
+        )
+        if case .jumpToHeading(let heading) = matched {
+            XCTAssertEqual(heading.title, "Unsaved Live Section")
+        } else {
+            XCTFail("Expected .jumpToHeading, got \(matched)")
+        }
+
+        XCTAssertEqual(
+            SecondaryNoteLinkPolicy.resolveInPlaceSecondaryAnchor(
+                resolvedURL: currentURL,
+                fragment: "Missing",
+                openInPrimary: false,
+                currentSecondaryURL: currentURL,
+                currentDraft: liveUnsavedDraft
+            ),
+            .headingNotFound
+        )
+
+        XCTAssertEqual(
+            SecondaryNoteLinkPolicy.resolveInPlaceSecondaryAnchor(
+                resolvedURL: currentURL,
+                fragment: nil,
+                openInPrimary: false,
+                currentSecondaryURL: currentURL,
+                currentDraft: liveUnsavedDraft
+            ),
+            .clearMessage
+        )
+
+        // Option-click must bypass in-place handling to open in primary pane.
+        XCTAssertEqual(
+            SecondaryNoteLinkPolicy.resolveInPlaceSecondaryAnchor(
+                resolvedURL: currentURL,
+                fragment: "Unsaved Live Section",
+                openInPrimary: true,
+                currentSecondaryURL: currentURL,
+                currentDraft: liveUnsavedDraft
+            ),
+            .notCurrentSecondary
+        )
+
+        // Different document URL must proceed to cross-document open.
+        XCTAssertEqual(
+            SecondaryNoteLinkPolicy.resolveInPlaceSecondaryAnchor(
+                resolvedURL: otherURL,
+                fragment: "Heading",
+                openInPrimary: false,
+                currentSecondaryURL: currentURL,
+                currentDraft: liveUnsavedDraft
+            ),
+            .notCurrentSecondary
+        )
+    }
+
     private func waitForNote(_ model: NotesModel, _ url: URL) async {
         let wanted = url.standardizedFileURL.resolvingSymlinksInPath()
         for _ in 0..<200 {

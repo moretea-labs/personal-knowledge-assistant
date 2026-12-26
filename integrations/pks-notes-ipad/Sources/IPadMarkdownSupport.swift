@@ -3,6 +3,10 @@ import SwiftUI
 import UIKit
 
 final class IPadMindMapUndoTarget: NSObject, ObservableObject {
+    @Published private(set) var canUndo = false
+    @Published private(set) var canRedo = false
+
+    private let fallbackUndoManager = UndoManager()
     var apply: ((LeafspanMindMapEditTransaction) -> Void)?
 
     func registerUndo(
@@ -10,15 +14,47 @@ final class IPadMindMapUndoTarget: NSObject, ObservableObject {
         undoManager: UndoManager?,
         actionName: String
     ) {
-        guard let undoManager else { return }
-        undoManager.registerUndo(withTarget: self) { target in
+        let manager = resolvedManager(undoManager)
+        manager.registerUndo(withTarget: self) { target in
             target.perform(
                 transaction.reversed,
-                undoManager: undoManager,
+                undoManager: manager,
                 actionName: actionName
             )
         }
-        undoManager.setActionName(actionName)
+        manager.setActionName(actionName)
+        syncCapabilities(using: manager)
+    }
+
+    func undo(using undoManager: UndoManager?) {
+        let manager = resolvedManager(undoManager)
+        guard manager.canUndo else { return }
+        manager.undo()
+        syncCapabilities(using: manager)
+    }
+
+    func redo(using undoManager: UndoManager?) {
+        let manager = resolvedManager(undoManager)
+        guard manager.canRedo else { return }
+        manager.redo()
+        syncCapabilities(using: manager)
+    }
+
+    func reset(undoManager: UndoManager?) {
+        undoManager?.removeAllActions(withTarget: self)
+        fallbackUndoManager.removeAllActions()
+        apply = nil
+        canUndo = false
+        canRedo = false
+    }
+
+    private func syncCapabilities(using manager: UndoManager) {
+        canUndo = manager.canUndo
+        canRedo = manager.canRedo
+    }
+
+    private func resolvedManager(_ undoManager: UndoManager?) -> UndoManager {
+        undoManager ?? fallbackUndoManager
     }
 
     private func perform(
@@ -27,11 +63,15 @@ final class IPadMindMapUndoTarget: NSObject, ObservableObject {
         actionName: String
     ) {
         apply?(transaction)
-        registerUndo(
-            for: transaction,
-            undoManager: undoManager,
-            actionName: actionName
-        )
+        undoManager.registerUndo(withTarget: self) { target in
+            target.perform(
+                transaction.reversed,
+                undoManager: undoManager,
+                actionName: actionName
+            )
+        }
+        undoManager.setActionName(actionName)
+        syncCapabilities(using: undoManager)
     }
 }
 
@@ -107,93 +147,6 @@ enum IPadMarkdownPresentation {
     case document
     case studyNote
 }
-
-final class IPadMarkdownMemoryCache: @unchecked Sendable {
-    static let shared = IPadMarkdownMemoryCache()
-
-    private final class Box {
-        let state: LeafspanMarkdownDocumentState
-        init(_ state: LeafspanMarkdownDocumentState) { self.state = state }
-    }
-
-    private let cache: NSCache<NSString, Box> = {
-        let c = NSCache<NSString, Box>()
-        c.countLimit = 16
-        c.totalCostLimit = 8 * 1024 * 1024
-        return c
-    }()
-    private let lock = NSLock()
-    private var keysByPath: [String: Set<NSString>] = [:]
-    private var latestByPath: [String: Box] = [:]
-    private var memoryWarningObserver: NSObjectProtocol?
-
-    private init() {
-        memoryWarningObserver = NotificationCenter.default.addObserver(
-            forName: UIApplication.didReceiveMemoryWarningNotification,
-            object: nil,
-            queue: nil
-        ) { [weak self] _ in
-            self?.evictAll()
-        }
-    }
-
-    private func cacheKey(for url: URL) -> NSString {
-        let path = url.standardizedFileURL.path
-        let values = try? url.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey])
-        let mtimeMs = Int64(((values?.contentModificationDate?.timeIntervalSince1970 ?? 0) * 1000).rounded())
-        let size = values?.fileSize ?? 0
-        return "\(path)#\(mtimeMs)#\(size)" as NSString
-    }
-
-    /// Zero-I/O cache lookup keyed solely by normalized path for SwiftUI `init()`.
-    /// Disk freshness is reconciled asynchronously by `.task(id:)`.
-    func cachedFast(for url: URL) -> LeafspanMarkdownDocumentState? {
-        let path = url.standardizedFileURL.path
-        lock.lock()
-        let box = latestByPath[path]
-        lock.unlock()
-        return box?.state
-    }
-
-    func cached(for url: URL) -> LeafspanMarkdownDocumentState? {
-        cache.object(forKey: cacheKey(for: url))?.state
-    }
-
-    func store(_ state: LeafspanMarkdownDocumentState, for url: URL) {
-        let path = url.standardizedFileURL.path
-        let key = cacheKey(for: url)
-        let box = Box(state)
-        let cost = max(1, state.draft.utf8.count)
-        cache.setObject(box, forKey: key, cost: cost)
-        lock.lock()
-        keysByPath[path, default: []].insert(key)
-        if latestByPath.count >= 16, latestByPath[path] == nil {
-            latestByPath.removeAll(keepingCapacity: true)
-        }
-        latestByPath[path] = box
-        lock.unlock()
-    }
-
-    func invalidate(url: URL) {
-        let path = url.standardizedFileURL.path
-        lock.lock()
-        let keys = keysByPath.removeValue(forKey: path) ?? []
-        latestByPath.removeValue(forKey: path)
-        lock.unlock()
-        for key in keys {
-            cache.removeObject(forKey: key)
-        }
-    }
-
-    func evictAll() {
-        cache.removeAllObjects()
-        lock.lock()
-        keysByPath.removeAll()
-        latestByPath.removeAll()
-        lock.unlock()
-    }
-}
-
 
 struct IPadMarkdownAssetPickerSheet: View {
     let documents: [LeafspanDocument]
@@ -427,7 +380,12 @@ enum IPadMarkdownSnippetHelper {
         return (updated, selectionBox)
     }
 
-    static func appendingBlock(_ block: String, to current: String) -> String {
+    struct AppendedBlockResult: Equatable {
+        let updated: String
+        let insertedRange: NSRange
+    }
+
+    static func appendingBlockWithRange(_ block: String, to current: String) -> AppendedBlockResult {
         let separator: String
         if current.isEmpty || current.hasSuffix("\n\n") {
             separator = ""
@@ -436,7 +394,17 @@ enum IPadMarkdownSnippetHelper {
         } else {
             separator = "\n\n"
         }
-        return current + separator + block + "\n"
+        let prefixLength = ((current + separator) as NSString).length
+        let updated = current + separator + block + "\n"
+        let blockLength = (block as NSString).length
+        return AppendedBlockResult(
+            updated: updated,
+            insertedRange: NSRange(location: prefixLength, length: blockLength)
+        )
+    }
+
+    static func appendingBlock(_ block: String, to current: String) -> String {
+        appendingBlockWithRange(block, to: current).updated
     }
 }
 
@@ -452,6 +420,11 @@ struct IPadCompactTagToolbarButton: View {
                 .foregroundStyle(appearance.theme.ink)
                 .frame(width: 32, height: 32)
                 .background(Circle().fill(appearance.theme.surface))
+                .frame(
+                    minWidth: LeafspanDesignMetrics.minimumInteractiveTarget,
+                    minHeight: LeafspanDesignMetrics.minimumInteractiveTarget
+                )
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel(String(localized: "Manage Tags"))
@@ -503,7 +476,7 @@ struct IPadMarkdownV14SheetsModifier: ViewModifier {
     func body(content: Content) -> some View {
         content
             .sheet(isPresented: $showsProPaywall) {
-                IPadProPaywallView()
+                IPadProPaywallView(highlightedFeature: .whiteboardStudio)
                     .environmentObject(purchases)
                     .environmentObject(appearance)
             }
@@ -633,182 +606,22 @@ extension IPadMarkdownSnippetHelper {
     }
 }
 
-/// Consistency-guarded snapshot undo history for programmatic Markdown transforms
-/// (quick-insert snippets, dropped citations) when no `UITextView` undo manager owns the edit.
-struct IPadMarkdownUndoHistory: Equatable {
-    struct Entry: Equatable {
-        let before: String
-        let after: String
+enum IPadMarkdownCompactModalPolicy {
+    enum ResetPlacement: Equatable {
+        case topBarLeading
+        case topBarTrailing
     }
 
-    private(set) var undoStack: [Entry] = []
-    private(set) var redoStack: [Entry] = []
-
-    func canUndo(for current: String) -> Bool {
-        undoStack.last?.after == current
+    static func shouldShowDoneButton(isCompact: Bool) -> Bool {
+        isCompact
     }
 
-    func canRedo(for current: String) -> Bool {
-        redoStack.last?.before == current
+    static func localGraphResetPlacement(isCompact: Bool) -> ResetPlacement {
+        isCompact ? .topBarLeading : .topBarTrailing
     }
 
-    mutating func push(before: String, after: String) {
-        guard before != after else { return }
-        if undoStack.last?.after != before {
-            undoStack.removeAll()
-        }
-        undoStack.append(Entry(before: before, after: after))
-        if undoStack.count > 40 {
-            undoStack.removeFirst(undoStack.count - 40)
-        }
-        redoStack.removeAll()
-    }
-
-    mutating func invalidateIfDiverged(current: String) {
-        if let topUndo = undoStack.last, topUndo.after != current {
-            undoStack.removeAll()
-        }
-        if let topRedo = redoStack.last, topRedo.before != current {
-            redoStack.removeAll()
-        }
-    }
-
-    mutating func popUndo(current: String) -> String? {
-        guard let entry = undoStack.last, entry.after == current else {
-            undoStack.removeAll()
-            return nil
-        }
-        undoStack.removeLast()
-        redoStack.append(entry)
-        return entry.before
-    }
-
-    mutating func popRedo(current: String) -> String? {
-        guard let entry = redoStack.last, entry.before == current else {
-            redoStack.removeAll()
-            return nil
-        }
-        redoStack.removeLast()
-        undoStack.append(entry)
-        return entry.after
-    }
-
-    mutating func reset() {
-        undoStack.removeAll()
-        redoStack.removeAll()
-    }
-}
-
-/// Bridges the active `UITextView.undoManager` into SwiftUI toolbar controls
-/// without triggering state publication during view update passes.
-@MainActor
-final class IPadMarkdownEditorUndoBridge: ObservableObject {
-    @Published private(set) var canUndo = false
-    @Published private(set) var canRedo = false
-
-    private weak var activeTextView: UITextView?
-    private weak var observedUndoManager: UndoManager?
-    private var observers: [NSObjectProtocol] = []
-
-    deinit {
-        for token in observers {
-            NotificationCenter.default.removeObserver(token)
-        }
-    }
-
-    func attach(to textView: UITextView) {
-        if activeTextView !== textView {
-            activeTextView = textView
-        }
-        rebindUndoManager(textView.undoManager)
-        refresh()
-    }
-
-    func scheduleAttach(to textView: UITextView) {
-        if activeTextView !== textView {
-            activeTextView = textView
-        }
-        rebindUndoManager(textView.undoManager)
-        scheduleRefresh()
-    }
-
-    func scheduleDetach(ifMatching textView: UITextView) {
-        guard activeTextView === textView else { return }
-        activeTextView = nil
-        rebindUndoManager(nil)
-        scheduleRefresh()
-    }
-
-    func scheduleRefresh(for textView: UITextView? = nil) {
-        if let textView {
-            guard activeTextView == nil || activeTextView === textView || textView.isFirstResponder else {
-                return
-            }
-            if activeTextView !== textView {
-                activeTextView = textView
-            }
-            rebindUndoManager(textView.undoManager)
-        }
-        Task { @MainActor [weak self] in
-            self?.refresh()
-        }
-    }
-
-    func refresh() {
-        let um = activeTextView?.undoManager
-        let nextUndo = um?.canUndo ?? false
-        let nextRedo = um?.canRedo ?? false
-        if canUndo != nextUndo { canUndo = nextUndo }
-        if canRedo != nextRedo { canRedo = nextRedo }
-    }
-
-    func reset() {
-        activeTextView?.undoManager?.removeAllActions()
-        refresh()
-    }
-
-    @discardableResult
-    func undo() -> Bool {
-        guard let um = activeTextView?.undoManager, um.canUndo else { return false }
-        um.undo()
-        refresh()
-        return true
-    }
-
-    @discardableResult
-    func redo() -> Bool {
-        guard let um = activeTextView?.undoManager, um.canRedo else { return false }
-        um.redo()
-        refresh()
-        return true
-    }
-
-    private func rebindUndoManager(_ undoManager: UndoManager?) {
-        guard observedUndoManager !== undoManager else { return }
-        for token in observers {
-            NotificationCenter.default.removeObserver(token)
-        }
-        observers.removeAll()
-        observedUndoManager = undoManager
-        guard let undoManager else { return }
-        let names: [Notification.Name] = [
-            .NSUndoManagerDidUndoChange,
-            .NSUndoManagerDidRedoChange,
-            .NSUndoManagerDidCloseUndoGroup,
-            .NSUndoManagerCheckpoint
-        ]
-        for name in names {
-            let token = NotificationCenter.default.addObserver(
-                forName: name,
-                object: undoManager,
-                queue: .main
-            ) { [weak self] _ in
-                Task { @MainActor [weak self] in
-                    self?.refresh()
-                }
-            }
-            observers.append(token)
-        }
+    static var compactMoreHitTarget: CGFloat {
+        LeafspanDesignMetrics.minimumInteractiveTarget
     }
 }
 
@@ -822,6 +635,8 @@ struct IPadMarkdownCompactMoreMenu<OutlinePopover: View, GraphPopover: View>: Vi
     @Binding var showsLocalGraph: Bool
     let onToggleOutline: () -> Void
     let onManageTags: () -> Void
+    var onOutlineDismiss: (() -> Void)? = nil
+    var onLocalGraphDismiss: (() -> Void)? = nil
     @ViewBuilder let outlinePopover: () -> OutlinePopover
     @ViewBuilder let localGraphPopover: () -> GraphPopover
 
@@ -832,7 +647,10 @@ struct IPadMarkdownCompactMoreMenu<OutlinePopover: View, GraphPopover: View>: Vi
     var body: some View {
         Menu {
             if canShowOutline {
-                Button(action: onToggleOutline) {
+                Button {
+                    showsLocalGraph = false
+                    onToggleOutline()
+                } label: {
                     Label(String(localized: "Outline"), systemImage: "list.bullet.indent")
                 }
             }
@@ -840,6 +658,7 @@ struct IPadMarkdownCompactMoreMenu<OutlinePopover: View, GraphPopover: View>: Vi
                 Label(String(localized: "Manage Tags"), systemImage: "tag")
             }
             Button {
+                isOutlinePresented = false
                 showsLocalGraph.toggle()
             } label: {
                 Label(String(localized: "Local Graph"), systemImage: "circle.hexagongrid")
@@ -865,14 +684,25 @@ struct IPadMarkdownCompactMoreMenu<OutlinePopover: View, GraphPopover: View>: Vi
                 .foregroundStyle(theme.ink)
                 .frame(width: 32, height: 32)
                 .background(Circle().fill(theme.surface))
+                .frame(
+                    minWidth: IPadMarkdownCompactModalPolicy.compactMoreHitTarget,
+                    minHeight: IPadMarkdownCompactModalPolicy.compactMoreHitTarget
+                )
+                .contentShape(Rectangle())
         }
         .accessibilityLabel(String(localized: "More"))
         .accessibilityIdentifier("leafspan.markdown.compactMore")
-        .popover(isPresented: $isOutlinePresented) {
-            outlinePopover()
+        .background {
+            Color.clear
+                .sheet(isPresented: $isOutlinePresented, onDismiss: onOutlineDismiss) {
+                    outlinePopover()
+                }
         }
-        .popover(isPresented: $showsLocalGraph) {
-            localGraphPopover()
+        .background {
+            Color.clear
+                .sheet(isPresented: $showsLocalGraph, onDismiss: onLocalGraphDismiss) {
+                    localGraphPopover()
+                }
         }
     }
 }

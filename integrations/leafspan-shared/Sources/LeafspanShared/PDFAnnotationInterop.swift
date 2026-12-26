@@ -48,6 +48,7 @@ public enum LeafspanPDFHighlightColor: String, CaseIterable, Codable, Sendable, 
     #endif
 
     public static func nearest(r: CGFloat, g: CGFloat, b: CGFloat) -> LeafspanPDFHighlightColor {
+        guard r.isFinite, g.isFinite, b.isFinite else { return .yellow }
         var best: LeafspanPDFHighlightColor = .yellow
         var bestDist = CGFloat.greatestFiniteMagnitude
         for candidate in Self.allCases {
@@ -134,6 +135,23 @@ public struct LeafspanPDFStudyRecord: Identifiable, Codable, Equatable, Sendable
         self.createdAt = createdAt
         self.kind = kind
     }
+
+    private enum CodingKeys: String, CodingKey {
+        case id, pdfKey, page, quote, note, color, anchorFragment, createdAt, kind
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.id = try container.decode(UUID.self, forKey: .id)
+        self.pdfKey = try container.decode(String.self, forKey: .pdfKey)
+        self.page = max(1, try container.decode(Int.self, forKey: .page))
+        self.quote = try container.decode(String.self, forKey: .quote)
+        self.note = try container.decode(String.self, forKey: .note)
+        self.color = try container.decode(LeafspanPDFHighlightColor.self, forKey: .color)
+        self.anchorFragment = try container.decodeIfPresent(String.self, forKey: .anchorFragment)
+        self.createdAt = try container.decode(Date.self, forKey: .createdAt)
+        self.kind = try container.decodeIfPresent(LeafspanPDFMarkupKind.self, forKey: .kind)
+    }
 }
 
 /// Cross-platform bridge between macOS sidecar annotations (`.leafspan/pdf-annotations.json`)
@@ -183,7 +201,9 @@ public enum LeafspanPDFAnnotationInterop {
             || LeafspanCloudFileInspector.isDataless(validatedURL)
         guard existsOnDisk,
               let data = try? LeafspanCoordinatedFileIO.coordinatedRead(from: validatedURL),
-              let envelope = try? JSONDecoder().decode(SidecarEnvelope.self, from: data) else {
+              case .success(let decoded) = LeafspanTextEncodingPolicy.decode(data),
+              let utf8Data = decoded.textNormalizedLF.data(using: .utf8),
+              let envelope = try? JSONDecoder().decode(SidecarEnvelope.self, from: utf8Data) else {
             return []
         }
         let key = pdfKey(for: pdfURL, in: workspaceRoot)
@@ -238,9 +258,8 @@ public enum LeafspanPDFAnnotationInterop {
         var addedCount = 0
 
         for record in records {
-            let pageIndex = record.page - 1
-            guard pageIndex >= 0, pageIndex < document.pageCount,
-                  let page = document.page(at: pageIndex) else { continue }
+            guard record.page >= 1, record.page <= document.pageCount,
+                  let page = document.page(at: record.page - 1) else { continue }
 
             let tag = "\(bridgedSidecarPrefix)\(record.id.uuidString)"
             if page.annotations.contains(where: { $0.userName == tag }) {
@@ -267,8 +286,15 @@ public enum LeafspanPDFAnnotationInterop {
                        userName.hasPrefix(citedRegionPrefix) || userName.hasPrefix(sidecarOverlayPrefix) {
                         return false
                     }
+                    guard rect.width.isFinite, rect.height.isFinite,
+                          existing.bounds.width.isFinite, existing.bounds.height.isFinite else {
+                        return false
+                    }
                     let intersection = existing.bounds.intersection(rect)
-                    guard !intersection.isNull else { return false }
+                    guard !intersection.isNull, !intersection.isEmpty,
+                          intersection.width.isFinite, intersection.height.isFinite else {
+                        return false
+                    }
                     let rectArea = max(1, rect.width * rect.height)
                     let existingArea = max(1, existing.bounds.width * existing.bounds.height)
                     return (intersection.width * intersection.height) / max(rectArea, existingArea) >= 0.65
@@ -326,7 +352,7 @@ public enum LeafspanPDFAnnotationInterop {
             var standalone: [PDFAnnotation] = []
 
             for ann in page.annotations {
-                guard let kind = LeafspanPDFMarkupKind(pdfTypeName: ann.type) else { continue }
+                guard LeafspanPDFMarkupKind(pdfTypeName: ann.type) != nil else { continue }
                 if let userName = ann.userName {
                     if userName.hasPrefix(sidecarOverlayPrefix) || userName.hasPrefix(citedRegionPrefix) {
                         continue
@@ -340,7 +366,6 @@ public enum LeafspanPDFAnnotationInterop {
                         }
                     }
                 }
-                _ = kind
                 standalone.append(ann)
             }
 
@@ -433,8 +458,19 @@ public enum LeafspanPDFAnnotationInterop {
         }
 
         let normalizedRects: [CGRect] = annotations.compactMap { ann in
+            guard pageBounds.minX.isFinite, pageBounds.minY.isFinite,
+                  pageBounds.width.isFinite, pageBounds.height.isFinite,
+                  ann.bounds.minX.isFinite, ann.bounds.minY.isFinite,
+                  ann.bounds.width.isFinite, ann.bounds.height.isFinite else {
+                return nil
+            }
             let rect = ann.bounds.intersection(pageBounds)
-            guard !rect.isNull, rect.width > 0.5, rect.height > 0.5 else { return nil }
+            guard !rect.isNull, !rect.isEmpty,
+                  rect.minX.isFinite, rect.minY.isFinite,
+                  rect.width.isFinite, rect.height.isFinite,
+                  rect.width > 0.5, rect.height > 0.5 else {
+                return nil
+            }
             let nx = max(0, min(1, (rect.minX - pageBounds.minX) / pageBounds.width))
             let ny = max(0, min(1, (rect.minY - pageBounds.minY) / pageBounds.height))
             let nw = max(0.0001, min(1 - nx, rect.width / pageBounds.width))

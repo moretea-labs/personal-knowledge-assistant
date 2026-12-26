@@ -1328,4 +1328,23 @@ extension PDFCitationDragTests {
             "Page-only PDF capture must preserve the destination note's CRLF line endings."
         )
     }
+
+    func testCitationForInsertionNormalizesCRAndUnicodeNewlines() {
+        let citation = "Line 1\rLine 2\u{2028}Line 3\u{2029}Line 4\u{0085}Line 5"
+
+        let crlfMarkdown = "# Root\r\nSummary\r\n"
+        let adapted = PDFCitationDropTarget.citationForInsertion(
+            citation, in: crlfMarkdown, at: 10
+        )
+        XCTAssertEqual(adapted, "Line 1\r\nLine 2\r\nLine 3\r\nLine 4\r\nLine 5")
+
+        let listMarkdown = "- Item\n"
+        let indented = PDFCitationDropTarget.citationForInsertion(
+            citation, in: listMarkdown, at: 2
+        )
+        XCTAssertEqual(
+            indented,
+            "  Line 1\n  Line 2\n  Line 3\n  Line 4\n  Line 5"
+        )
+    }
 }

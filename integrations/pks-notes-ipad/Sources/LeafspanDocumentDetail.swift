@@ -9,7 +9,11 @@ struct LeafspanDocumentDetail: View {
     let workspaceRoot: URL?
     var initialPresentationMode: LeafspanDocumentPresentationMode? = nil
     var onPresentationModeChange: ((LeafspanDocumentPresentationMode) -> Void)? = nil
+    var pendingMarkdownAnchor: IPadPendingMarkdownAnchor? = nil
+    var onConsumeMarkdownAnchor: ((UInt64) -> Void)? = nil
     var initialPDFPage: Int? = nil
+    var pendingPDFNavigation: IPadPendingPDFNavigation? = nil
+    var onConsumePDFNavigation: ((UInt64) -> Void)? = nil
     var onPDFPageChange: ((Int) -> Void)? = nil
     var onStudyModeChange: ((Bool) -> Void)? = nil
     var onCompactHUDVisibilityChange: ((Bool) -> Void)? = nil
@@ -25,6 +29,8 @@ struct LeafspanDocumentDetail: View {
                         url: document.url,
                         initialPresentationMode: initialPresentationMode,
                         onPresentationModeChange: onPresentationModeChange,
+                        pendingMarkdownAnchor: pendingMarkdownAnchor,
+                        onConsumeMarkdownAnchor: onConsumeMarkdownAnchor,
                         isActive: isActive,
                         onActivate: onActivate
                     )
@@ -33,17 +39,26 @@ struct LeafspanDocumentDetail: View {
                         url: document.url,
                         workspaceRoot: workspaceRoot,
                         initialPage: initialPDFPage,
+                        pendingNavigation: pendingPDFNavigation,
+                        onConsumeNavigation: onConsumePDFNavigation,
                         onPageChange: onPDFPageChange,
                         onStudyModeChange: onStudyModeChange,
                         onCompactHUDVisibilityChange: onCompactHUDVisibilityChange,
-                        isActive: isActive
+                        isActive: isActive,
+                        onActivate: onActivate
                     )
+                    .id(document.url.standardizedFileURL)
                 case .image:
                     LocalImagePreview(url: document.url, isActive: isActive)
                 case .mindMap:
                     ExternalMindMapImportView(url: document.url)
                 case .handwritten:
-                    IPadHandwrittenNoteView(url: document.url, isActive: isActive)
+                    IPadHandwrittenNoteView(
+                        url: document.url,
+                        initialPage: initialPDFPage,
+                        isActive: isActive,
+                        onActivate: onActivate
+                    )
                 case .folder, .other:
                     ContentUnavailableView(
                         String(localized: "Select a Document"),

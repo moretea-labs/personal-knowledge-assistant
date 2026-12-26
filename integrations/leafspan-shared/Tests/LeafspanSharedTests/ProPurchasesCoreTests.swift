@@ -1,0 +1,264 @@
+import Foundation
+import StoreKit
+import XCTest
+@testable import LeafspanShared
+
+@MainActor
+final class ProPurchasesCoreTests: XCTestCase {
+    private enum StubError: Error {
+        case failed
+    }
+
+    private func makeBackend(
+        fetchProduct: @escaping @MainActor @Sendable () async throws -> Product? = { nil },
+        checkEntitlement: @escaping @MainActor @Sendable () async -> Bool = { false },
+        syncAppStore: @escaping @MainActor @Sendable () async throws -> Void = {}
+    ) -> LeafspanProPurchases.StoreBackend {
+        LeafspanProPurchases.StoreBackend(
+            observeUpdates: { _, _ in Task {} },
+            fetchProduct: fetchProduct,
+            checkEntitlement: checkEntitlement,
+            purchaseProduct: { _ in .userCancelled },
+            syncAppStore: syncAppStore
+        )
+    }
+
+    func testAccessRulesAndBadgesRespectUnlockedAndLocalQA() {
+        for feature in LeafspanProFeature.allCases {
+            XCTAssertFalse(LeafspanProAccess.allows(feature, unlocked: false, isLocalQA: false))
+            XCTAssertTrue(LeafspanProAccess.shouldShowProBadge(for: feature, unlocked: false, isLocalQA: false))
+
+            XCTAssertTrue(LeafspanProAccess.allows(feature, unlocked: true, isLocalQA: false))
+            XCTAssertFalse(LeafspanProAccess.shouldShowProBadge(for: feature, unlocked: true, isLocalQA: false))
+
+            XCTAssertTrue(LeafspanProAccess.allows(feature, unlocked: false, isLocalQA: true))
+            XCTAssertFalse(LeafspanProAccess.shouldShowProBadge(for: feature, unlocked: false, isLocalQA: true))
+        }
+        XCTAssertEqual(LeafspanProAccess.productID, "com.moretea.pks.notes.pro")
+    }
+
+    func testStaticCatalogHasLocalizedNonEmptyUniqueEntries() {
+        XCTAssertEqual(
+            Set(LeafspanProAccess.trustHighlights.map(\.id)).count,
+            LeafspanProAccess.trustHighlights.count
+        )
+        for item in LeafspanProAccess.trustHighlights {
+            XCTAssertFalse(item.title(chinese: false).isEmpty)
+            XCTAssertFalse(item.title(chinese: true).isEmpty)
+        }
+
+        XCTAssertEqual(
+            Set(LeafspanProAccess.benefits.map(\.id)).count,
+            LeafspanProAccess.benefits.count
+        )
+        for benefit in LeafspanProAccess.benefits {
+            XCTAssertFalse(benefit.title(chinese: false).isEmpty)
+            XCTAssertFalse(benefit.title(chinese: true).isEmpty)
+            XCTAssertFalse(benefit.detail(chinese: false).isEmpty)
+            XCTAssertFalse(benefit.detail(chinese: true).isEmpty)
+        }
+
+        XCTAssertEqual(
+            Set(LeafspanProAccess.tierComparisonRows.map(\.id)).count,
+            LeafspanProAccess.tierComparisonRows.count
+        )
+        for row in LeafspanProAccess.tierComparisonRows {
+            XCTAssertFalse(row.capability(chinese: false).isEmpty)
+            XCTAssertFalse(row.capability(chinese: true).isEmpty)
+            XCTAssertFalse(row.freeTier(chinese: false).isEmpty)
+            XCTAssertFalse(row.freeTier(chinese: true).isEmpty)
+            XCTAssertFalse(row.proTier(chinese: false).isEmpty)
+            XCTAssertFalse(row.proTier(chinese: true).isEmpty)
+        }
+    }
+
+    func testStatusMessagesLocalizeInEnglishAndChinese() {
+        for status in LeafspanProPurchaseStatusMessage.allCases {
+            XCTAssertEqual(status.localized(chinese: false), status.rawValue)
+            XCTAssertFalse(status.localized(chinese: true).isEmpty)
+            XCTAssertNotEqual(status.localized(chinese: true), status.rawValue)
+        }
+    }
+
+    func testStartAndLoadProductHandleUnavailableAndFailureWithoutCrashing() async {
+        let unavailable = LeafspanProPurchases(
+            isLocalQA: false,
+            backend: makeBackend(fetchProduct: { nil }, checkEntitlement: { false })
+        )
+        await unavailable.start()
+        XCTAssertFalse(unavailable.unlocked)
+        XCTAssertEqual(unavailable.statusMessage, .productUnavailable)
+        XCTAssertEqual(unavailable.message, LeafspanProPurchaseStatusMessage.productUnavailable.rawValue)
+        XCTAssertEqual(
+            unavailable.localizedMessage(chinese: true),
+            LeafspanProPurchaseStatusMessage.productUnavailable.localized(chinese: true)
+        )
+
+        let failing = LeafspanProPurchases(
+            isLocalQA: false,
+            backend: makeBackend(fetchProduct: { throw StubError.failed }, checkEntitlement: { false })
+        )
+        await failing.loadProduct()
+        XCTAssertEqual(failing.statusMessage, .productLoadFailed)
+    }
+
+    func testRefreshEntitlementClearsStaleStatusOnTransitions() async {
+        @MainActor
+        final class Flag {
+            var value = false
+        }
+        let entitled = Flag()
+        let store = LeafspanProPurchases(
+            isLocalQA: false,
+            backend: makeBackend(
+                fetchProduct: { nil },
+                checkEntitlement: { entitled.value }
+            )
+        )
+
+        await store.loadProduct()
+        XCTAssertEqual(store.statusMessage, .productUnavailable)
+
+        entitled.value = true
+        await store.refreshEntitlement()
+        XCTAssertTrue(store.unlocked)
+        XCTAssertNil(store.statusMessage)
+
+        await store.restore()
+        XCTAssertEqual(store.statusMessage, .purchaseRestored)
+
+        entitled.value = false
+        await store.refreshEntitlement()
+        XCTAssertFalse(store.unlocked)
+        XCTAssertNil(store.statusMessage)
+    }
+
+    func testRestoreReportsNoPurchaseOrFailureAndSkipsWhenLocalQA() async {
+        let noPurchase = LeafspanProPurchases(
+            isLocalQA: false,
+            backend: makeBackend(checkEntitlement: { false })
+        )
+        await noPurchase.restore()
+        XCTAssertFalse(noPurchase.unlocked)
+        XCTAssertEqual(noPurchase.statusMessage, .noPurchaseFound)
+
+        let failingRestore = LeafspanProPurchases(
+            isLocalQA: false,
+            backend: makeBackend(
+                checkEntitlement: { false },
+                syncAppStore: { throw StubError.failed }
+            )
+        )
+        await failingRestore.restore()
+        XCTAssertFalse(failingRestore.unlocked)
+        XCTAssertEqual(failingRestore.statusMessage, .restoreFailed)
+
+        @MainActor
+        final class CallCounter {
+            var count = 0
+        }
+        let calls = CallCounter()
+        let qaStore = LeafspanProPurchases(
+            isLocalQA: true,
+            backend: makeBackend(
+                fetchProduct: {
+                    calls.count += 1
+                    return nil
+                },
+                syncAppStore: {
+                    calls.count += 1
+                }
+            )
+        )
+        await qaStore.start()
+        await qaStore.loadProduct()
+        await qaStore.restore()
+        XCTAssertEqual(calls.count, 0)
+        XCTAssertTrue(qaStore.allows(.mindMap))
+        XCTAssertFalse(qaStore.shouldShowProBadge(for: .mindMap))
+    }
+
+    func testContextualPitchAndOrderedBenefitsHighlightTargetFeature() {
+        for feature in LeafspanProFeature.allCases {
+            let pitch = LeafspanProAccess.contextualPitch(for: feature)
+            XCTAssertEqual(pitch.feature, feature)
+            XCTAssertFalse(pitch.headline(chinese: false).isEmpty)
+            XCTAssertFalse(pitch.headline(chinese: true).isEmpty)
+            XCTAssertFalse(pitch.body(chinese: false).isEmpty)
+            XCTAssertFalse(pitch.body(chinese: true).isEmpty)
+
+            let ordered = LeafspanProAccess.orderedBenefits(highlighting: feature)
+            XCTAssertEqual(ordered.count, LeafspanProAccess.benefits.count)
+            XCTAssertEqual(ordered.first?.feature, feature)
+        }
+
+        // International-market-first copy guardrails: no stale v1.4 tags or raw jargon in EN copy.
+        for benefit in LeafspanProAccess.benefits {
+            XCTAssertFalse(benefit.title(chinese: false).contains(".leafnote"))
+            XCTAssertFalse(benefit.detail(chinese: false).contains(".leafnote"))
+            XCTAssertFalse(benefit.title(chinese: false).contains("Mistake"))
+            XCTAssertFalse(benefit.detail(chinese: false).contains("Mistake"))
+            XCTAssertFalse(benefit.badge(chinese: false)?.contains("v1.4") ?? false)
+        }
+        XCTAssertFalse(LeafspanProAccess.heroHeadline(chinese: false).isEmpty)
+        XCTAssertFalse(LeafspanProAccess.heroSubheadline(chinese: false).isEmpty)
+        XCTAssertFalse(LeafspanProAccess.pricingReassurance(chinese: false).isEmpty)
+    }
+
+    func testCTAStatePreventsUnavailableFlashWhileProductLoads() async {
+        // Before loadProduct finishes, CTA must show loading state rather than unavailable error.
+        XCTAssertEqual(
+            LeafspanProAccess.ctaState(
+                isLocalQA: false, unlocked: false, busy: false,
+                isLoadingProduct: false, hasAttemptedProductLoad: false, displayPrice: nil
+            ),
+            .loadingPrice
+        )
+        XCTAssertEqual(
+            LeafspanProAccess.ctaState(
+                isLocalQA: false, unlocked: false, busy: false,
+                isLoadingProduct: true, hasAttemptedProductLoad: true, displayPrice: nil
+            ),
+            .loadingPrice
+        )
+        XCTAssertEqual(
+            LeafspanProAccess.ctaState(
+                isLocalQA: false, unlocked: false, busy: false,
+                isLoadingProduct: false, hasAttemptedProductLoad: true, displayPrice: "$13.99"
+            ),
+            .ready(displayPrice: "$13.99")
+        )
+        XCTAssertEqual(
+            LeafspanProAccess.ctaState(
+                isLocalQA: false, unlocked: false, busy: false,
+                isLoadingProduct: false, hasAttemptedProductLoad: true, displayPrice: nil
+            ),
+            .unavailable
+        )
+        XCTAssertEqual(
+            LeafspanProAccess.ctaState(
+                isLocalQA: false, unlocked: true, busy: false,
+                isLoadingProduct: false, hasAttemptedProductLoad: false, displayPrice: nil
+            ),
+            .unlocked
+        )
+        XCTAssertEqual(
+            LeafspanProAccess.ctaState(
+                isLocalQA: true, unlocked: false, busy: false,
+                isLoadingProduct: false, hasAttemptedProductLoad: false, displayPrice: nil
+            ),
+            .localQA
+        )
+
+        let store = LeafspanProPurchases(
+            isLocalQA: false,
+            backend: makeBackend(fetchProduct: { nil }, checkEntitlement: { false })
+        )
+        XCTAssertEqual(store.ctaState, .loadingPrice)
+        XCTAssertFalse(store.hasAttemptedProductLoad)
+        await store.loadProduct()
+        XCTAssertFalse(store.isLoadingProduct)
+        XCTAssertTrue(store.hasAttemptedProductLoad)
+        XCTAssertEqual(store.ctaState, .unavailable)
+    }
+}

@@ -1,7 +1,146 @@
 import LeafspanShared
 import SwiftUI
 
+enum IPadQuickOpenFollowUp: Equatable {
+    case openSplit(LeafspanDocument)
+}
+
+enum IPadQuickOpenFollowUpPolicy {
+    struct RequestPlan: Equatable {
+        let shouldDismissSheet: Bool
+        let pendingFollowUp: IPadQuickOpenFollowUp?
+        let immediateFollowUp: IPadQuickOpenFollowUp?
+    }
+
+    static func planRequest(
+        _ followUp: IPadQuickOpenFollowUp,
+        isCompact: Bool
+    ) -> RequestPlan {
+        if isCompact {
+            return RequestPlan(
+                shouldDismissSheet: true,
+                pendingFollowUp: followUp,
+                immediateFollowUp: nil
+            )
+        }
+        return RequestPlan(
+            shouldDismissSheet: true,
+            pendingFollowUp: nil,
+            immediateFollowUp: followUp
+        )
+    }
+
+    static func consumePending(_ pending: inout IPadQuickOpenFollowUp?) -> IPadQuickOpenFollowUp? {
+        defer { pending = nil }
+        return pending
+    }
+}
+
+enum IPadQuickOpenSplitPolicy {
+    static var minimumTargetSize: CGFloat {
+        LeafspanDesignMetrics.minimumInteractiveTarget
+    }
+
+    static func canOpenInSplitView(
+        selectedPrimary: LeafspanDocument?,
+        candidate: LeafspanDocument?
+    ) -> Bool {
+        guard let selectedPrimary, let candidate else { return false }
+        return selectedPrimary.id != candidate.id
+    }
+
+    static func matchedPDFPage(for hit: LeafspanSearchHit, resolvedKind: LeafspanDocumentKind) -> Int? {
+        LeafspanPDFSearchNavigator.matchedPDFPage(for: hit, isPDF: resolvedKind == .pdf)
+    }
+}
+
+enum IPadQuickOpenTypeFilter: String, CaseIterable, Identifiable, Equatable {
+    case all
+    case notes
+    case pdfs
+    case mindMaps
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .all: String(localized: "All")
+        case .notes: String(localized: "Notes")
+        case .pdfs: String(localized: "PDFs")
+        case .mindMaps: String(localized: "Mind Maps")
+        }
+    }
+
+    func includes(hit: LeafspanSearchHit, resolvedKind: LeafspanDocumentKind?) -> Bool {
+        let fallbackExt: String = {
+            if let ext = hit.localFileURL?.pathExtension, !ext.isEmpty { return ext.lowercased() }
+            if let url = URL(string: hit.uri), !url.pathExtension.isEmpty { return url.pathExtension.lowercased() }
+            return URL(fileURLWithPath: hit.uri).pathExtension.lowercased()
+        }()
+        switch self {
+        case .all:
+            return true
+        case .notes:
+            if let resolvedKind {
+                return resolvedKind == .markdown || resolvedKind == .handwritten
+            }
+            return ["md", "markdown", "leafnote"].contains(fallbackExt)
+        case .pdfs:
+            if let resolvedKind {
+                return resolvedKind == .pdf
+            }
+            return fallbackExt == "pdf"
+        case .mindMaps:
+            if let resolvedKind {
+                return resolvedKind == .mindMap
+            }
+            return ["mindnode", "xmind", "opml"].contains(fallbackExt)
+        }
+    }
+}
+
+enum IPadQuickOpenSearchPolicy {
+    static func filterHits(
+        _ hits: [LeafspanSearchHit],
+        by filter: IPadQuickOpenTypeFilter,
+        resolveKind: (LeafspanSearchHit) -> LeafspanDocumentKind?
+    ) -> [LeafspanSearchHit] {
+        guard filter != .all else { return hits }
+        return hits.filter { filter.includes(hit: $0, resolvedKind: resolveKind($0)) }
+    }
+    static func resolvedEntries(
+        indexedEntries: [LeafspanSearchEntry],
+        fallbackDocuments: [LeafspanDocument]
+    ) -> [LeafspanSearchEntry] {
+        if !indexedEntries.isEmpty {
+            return indexedEntries
+        }
+        guard !fallbackDocuments.isEmpty else { return [] }
+        return LeafspanSearchEntry.entries(from: fallbackDocuments)
+    }
+
+    static func mergeHits(
+        searchHits: [LeafspanSearchHit],
+        instantHits: [LeafspanSearchHit],
+        searchedEntryURIs: Set<String>
+    ) -> [LeafspanSearchHit] {
+        guard !searchHits.isEmpty else {
+            return instantHits
+        }
+        let existingURIs = Set(searchHits.map(\.uri))
+        let unindexedInstantHits = instantHits.filter { hit in
+            !existingURIs.contains(hit.uri) && !searchedEntryURIs.contains(hit.uri)
+        }
+        guard !unindexedInstantHits.isEmpty else {
+            return searchHits
+        }
+        return unindexedInstantHits + searchHits
+    }
+}
+
 struct IPadQuickOpenSheet: View {
+    var onRequestSplitView: ((LeafspanDocument) -> Void)? = nil
+
     @EnvironmentObject private var workspace: IPadWorkspaceCoordinator
     @EnvironmentObject private var foundation: IPadWorkspaceFoundationState
     @EnvironmentObject private var appearance: IPadAppearanceStore
@@ -9,6 +148,7 @@ struct IPadQuickOpenSheet: View {
 
     @State private var query = ""
     @State private var results: [LeafspanSearchHit] = []
+    @State private var typeFilter: IPadQuickOpenTypeFilter = .all
     @State private var visibleLimit = 20
     @State private var isSearching = false
     @State private var searchTask: Task<Void, Never>?
@@ -16,6 +156,13 @@ struct IPadQuickOpenSheet: View {
 
     private var trimmedQuery: String {
         query.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private var filteredResults: [LeafspanSearchHit] {
+        IPadQuickOpenSearchPolicy.filterHits(results, by: typeFilter) { hit in
+            (workspace.document(withID: hit.uri)
+                ?? hit.localFileURL.flatMap { workspace.document(at: $0) })?.kind
+        }
     }
 
     var body: some View {
@@ -44,6 +191,11 @@ struct IPadQuickOpenSheet: View {
                         } label: {
                             Image(systemName: "xmark.circle.fill")
                                 .foregroundStyle(appearance.theme.mutedInk)
+                                .frame(
+                                    minWidth: IPadQuickOpenSplitPolicy.minimumTargetSize,
+                                    minHeight: IPadQuickOpenSplitPolicy.minimumTargetSize
+                                )
+                                .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel(String(localized: "Clear Search"))
@@ -56,7 +208,11 @@ struct IPadQuickOpenSheet: View {
                 .clipShape(RoundedRectangle(cornerRadius: 13, style: .continuous))
                 .padding(.horizontal, 18)
                 .padding(.top, 14)
-                .padding(.bottom, 12)
+                .padding(.bottom, trimmedQuery.isEmpty ? 12 : 8)
+
+                if !trimmedQuery.isEmpty {
+                    typeFilterBar
+                }
 
                 Rectangle()
                     .fill(appearance.theme.hairline)
@@ -70,7 +226,30 @@ struct IPadQuickOpenSheet: View {
                         ProgressView()
                         Spacer()
                     }
-                } else if results.isEmpty {
+                } else if filteredResults.isEmpty && !results.isEmpty && typeFilter != .all {
+                    VStack(spacing: 12) {
+                        Spacer()
+                        Image(systemName: "line.3.horizontal.decrease.circle")
+                            .font(.system(size: 28, weight: .light))
+                            .foregroundStyle(appearance.theme.mutedInk)
+                        Text(String(localized: "No Results"))
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(appearance.theme.ink)
+                        Button {
+                            typeFilter = .all
+                        } label: {
+                            Text(String(localized: "All Types"))
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(Color.white)
+                                .padding(.horizontal, 16)
+                                .padding(.vertical, 9)
+                                .background(Capsule(style: .continuous).fill(appearance.theme.accent))
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("leafspan.quickOpen.resetFilter")
+                        Spacer()
+                    }
+                } else if filteredResults.isEmpty {
                     VStack(spacing: 12) {
                         Spacer()
                         Image(systemName: "magnifyingglass")
@@ -81,7 +260,9 @@ struct IPadQuickOpenSheet: View {
                             .foregroundStyle(appearance.theme.ink)
                         if workspace.root != nil {
                             Button {
-                                _ = workspace.createNewNote(title: trimmedQuery)
+                                if let created = workspace.createNewNote(title: trimmedQuery) {
+                                    foundation.updateSession(document: created) { $0.presentationMode = .edit }
+                                }
                                 dismiss()
                             } label: {
                                 Label(
@@ -166,19 +347,11 @@ struct IPadQuickOpenSheet: View {
                         }
                         .buttonStyle(.plain)
 
-                        if let selected = workspace.selectedDocument, selected.kind != .pdf, selected.id != doc.id {
-                            Button {
-                                foundation.activateCompanion(doc)
-                                dismiss()
-                            } label: {
-                                Image(systemName: "rectangle.split.2x1")
-                                    .font(.caption.weight(.semibold))
-                                    .foregroundStyle(appearance.theme.secondaryInk)
-                                    .frame(width: 30, height: 30)
-                                    .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel(String(localized: "Open in Split View"))
+                        if IPadQuickOpenSplitPolicy.canOpenInSplitView(
+                            selectedPrimary: workspace.selectedDocument,
+                            candidate: doc
+                        ) {
+                            splitViewButton(for: doc)
                         }
                     }
                     .padding(.horizontal, 12)
@@ -196,13 +369,44 @@ struct IPadQuickOpenSheet: View {
         }
     }
 
+    private var typeFilterBar: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(IPadQuickOpenTypeFilter.allCases) { filter in
+                    let selected = typeFilter == filter
+                    Button {
+                        typeFilter = filter
+                        visibleLimit = 20
+                    } label: {
+                        Text(filter.title)
+                            .font(.caption.weight(selected ? .semibold : .medium))
+                            .foregroundStyle(selected ? Color.white : appearance.theme.secondaryInk)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 6)
+                            .background(
+                                Capsule(style: .continuous)
+                                    .fill(selected ? appearance.theme.accent : appearance.theme.surface)
+                            )
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(selected ? .isSelected : [])
+                    .accessibilityIdentifier("leafspan.quickOpen.filter.\(filter.rawValue)")
+                }
+            }
+            .padding(.horizontal, 18)
+            .padding(.bottom, 10)
+        }
+    }
+
     private var searchHitsList: some View {
-        let slice = results.prefix(visibleLimit)
+        let currentHits = filteredResults
+        let slice = currentHits.prefix(visibleLimit)
         let prefetchIdx = max(0, slice.count - 4)
         return ScrollView {
             LazyVStack(alignment: .leading, spacing: 6) {
                 ForEach(Array(slice.enumerated()), id: \.element.id) { idx, hit in
                     let resolvedDoc = workspace.document(withID: hit.uri)
+                        ?? hit.localFileURL.flatMap { workspace.document(at: $0) }
                     HStack(spacing: 8) {
                         Button {
                             openSearchHitWithPDFPage(hit)
@@ -232,21 +436,15 @@ struct IPadQuickOpenSheet: View {
                         .buttonStyle(.plain)
 
                         if let resolvedDoc,
-                           let selected = workspace.selectedDocument,
-                           selected.kind != .pdf,
-                           selected.id != resolvedDoc.id {
-                            Button {
-                                foundation.activateCompanion(resolvedDoc)
-                                dismiss()
-                            } label: {
-                                Image(systemName: "rectangle.split.2x1")
-                                    .font(.caption.weight(.semibold))
-                                    .foregroundStyle(appearance.theme.secondaryInk)
-                                    .frame(width: 30, height: 30)
-                                    .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel(String(localized: "Open in Split View"))
+                           IPadQuickOpenSplitPolicy.canOpenInSplitView(
+                            selectedPrimary: workspace.selectedDocument,
+                            candidate: resolvedDoc
+                           ) {
+                            let matchedPage = IPadQuickOpenSplitPolicy.matchedPDFPage(
+                                for: hit,
+                                resolvedKind: resolvedDoc.kind
+                            )
+                            splitViewButton(for: resolvedDoc, matchedPage: matchedPage)
                         }
                     }
                     .padding(.horizontal, 12)
@@ -258,8 +456,8 @@ struct IPadQuickOpenSheet: View {
                     )
                     .hoverEffect(.highlight)
                     .onAppear {
-                        if idx >= prefetchIdx && visibleLimit < results.count {
-                            visibleLimit = min(results.count, visibleLimit + 20)
+                        if idx >= prefetchIdx && visibleLimit < currentHits.count {
+                            visibleLimit = min(currentHits.count, visibleLimit + 20)
                         }
                     }
                 }
@@ -274,6 +472,7 @@ struct IPadQuickOpenSheet: View {
         let cleaned = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleaned.isEmpty, let root = workspace.root else {
             results = []
+            typeFilter = .all
             isSearching = false
             return
         }
@@ -306,8 +505,9 @@ struct IPadQuickOpenSheet: View {
         }
         results = Array(instantHits.prefix(40))
 
-        let entries = workspace.searchEntries
-        guard !entries.isEmpty else {
+        let indexedEntries = workspace.searchEntries
+        let fallbackDocuments = indexedEntries.isEmpty ? workspace.documents : []
+        guard !indexedEntries.isEmpty || !fallbackDocuments.isEmpty else {
             results = Array(instantHits.prefix(40))
             isSearching = false
             return
@@ -317,39 +517,70 @@ struct IPadQuickOpenSheet: View {
         searchTask = Task {
             try? await Task.sleep(for: .milliseconds(100))
             guard !Task.isCancelled else { return }
-            let mergedHits = await Task.detached(priority: .userInitiated) { () -> [LeafspanSearchHit] in
-                let result = LeafspanWorkspaceSearch.search(entries: entries, root: root, query: cleaned)
-                let existingURIs = Set(result.hits.map(\.uri))
-                let pdfHits = LeafspanPDFSearchNavigator.searchWorkspacePDFs(
-                    entries: entries,
+            let (mergedHits, searchedURIs) = await Task.detached(priority: .userInitiated) { () -> ([LeafspanSearchHit], Set<String>) in
+                let effectiveEntries = IPadQuickOpenSearchPolicy.resolvedEntries(
+                    indexedEntries: indexedEntries,
+                    fallbackDocuments: fallbackDocuments
+                )
+                let hits = LeafspanPDFSearchNavigator.searchWorkspaceWithPDFs(
+                    entries: effectiveEntries,
                     root: root,
                     query: cleaned,
-                    excludingURIs: existingURIs
-                )
-                return result.hits + pdfHits
+                    cache: LeafspanWorkspaceSearchCache.shared
+                ).hits
+                return (hits, Set(effectiveEntries.map(\.id)))
             }.value
             guard !Task.isCancelled else { return }
-            if !mergedHits.isEmpty || instantHits.isEmpty {
-                results = mergedHits
-            }
+            results = IPadQuickOpenSearchPolicy.mergeHits(
+                searchHits: mergedHits,
+                instantHits: Array(instantHits.prefix(40)),
+                searchedEntryURIs: searchedURIs
+            )
             isSearching = false
         }
     }
 
+    private func splitViewButton(for doc: LeafspanDocument, matchedPage: Int? = nil) -> some View {
+        Button {
+            if let matchedPage {
+                foundation.updateSession(document: doc) { session in
+                    session.viewport.page = matchedPage
+                }
+            }
+            if let onRequestSplitView {
+                onRequestSplitView(doc)
+            } else {
+                foundation.activateCompanion(doc)
+                dismiss()
+            }
+        } label: {
+            Image(systemName: "rectangle.split.2x1")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(appearance.theme.secondaryInk)
+                .frame(
+                    width: IPadQuickOpenSplitPolicy.minimumTargetSize,
+                    height: IPadQuickOpenSplitPolicy.minimumTargetSize
+                )
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(String(localized: "Open in Split View"))
+        .accessibilityIdentifier("leafspan.quickOpen.split.\(doc.url.lastPathComponent)")
+    }
+
     private func openSearchHitWithPDFPage(_ hit: LeafspanSearchHit) {
-        if let resolvedDoc = workspace.document(withID: hit.uri),
-           resolvedDoc.kind == .pdf,
-           let snippet = hit.snippet,
-           let page = LeafspanPDFSearchNavigator.extractPageNumber(fromSnippet: snippet) {
+        if let resolvedDoc = workspace.document(withID: hit.uri)
+            ?? hit.localFileURL.flatMap({ workspace.document(at: $0) }),
+           let page = IPadQuickOpenSplitPolicy.matchedPDFPage(for: hit, resolvedKind: resolvedDoc.kind) {
             foundation.updateSession(document: resolvedDoc) { session in
-                session.viewport.page = max(1, page)
+                session.viewport.page = page
             }
         }
         workspace.openSearchHit(hit)
     }
 
     private func openTopMatch() {
-        if let first = results.first {
+        if let first = filteredResults.first {
             openSearchHitWithPDFPage(first)
             dismiss()
         } else if trimmedQuery.isEmpty, let first = workspace.recentDocuments.first {

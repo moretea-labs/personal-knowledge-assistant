@@ -9,8 +9,11 @@ struct MarkdownFilePreview: View {
     var onOpenLink: ((URL) -> Bool)? = nil
     var initialPresentationMode: LeafspanDocumentPresentationMode? = nil
     var onPresentationModeChange: ((LeafspanDocumentPresentationMode) -> Void)? = nil
+    var pendingMarkdownAnchor: IPadPendingMarkdownAnchor? = nil
+    var onConsumeMarkdownAnchor: ((UInt64) -> Void)? = nil
     var isActive: Bool = true
     var onActivate: (() -> Void)? = nil
+    var onCloseStudyNote: (() -> Void)? = nil
 
     @Environment(\.undoManager) private var undoManager
     @Environment(\.scenePhase) private var scenePhase
@@ -30,7 +33,6 @@ struct MarkdownFilePreview: View {
     @State private var mode: IPadMarkdownMode = .read
     @State private var expandedRichBlock: IPadExpandedRichBlock?
     @State private var autosaveTask: Task<Void, Never>?
-    @State private var saveInFlightTask: Task<Void, Never>?
     @State private var isLoadingDocument = false
     @State private var loadFailed = false
     @State private var loadErrorDetail: String?
@@ -44,17 +46,25 @@ struct MarkdownFilePreview: View {
     @State private var showsAssetPicker = false
     @State private var isKeyboardVisible = false
     @State private var showsLocalGraph = false
+    @State private var modalCoordinator = IPadMarkdownCompactModalCoordinator()
     @State private var showsTagEditor = false
     @State private var showsProPaywall = false
     @State private var mermaidConversionError: String?
     @State private var editorSelectionBox: Any?
+    @State private var scrollToInsertionRange: NSRange?
     @State private var isCitationDropTargeted = false
-    @State private var returnToLivePreviewOnSplitExit = false
     @AppStorage(LeafspanMarkdownEditorEngineMode.userDefaultsKey)
     private var editorEngineModeRaw = LeafspanMarkdownEditorEngineMode.livePreview.rawValue
 
     private var isLivePreviewEngine: Bool {
         LeafspanMarkdownEditorEngineMode.restored(from: editorEngineModeRaw) == .livePreview
+    }
+
+    private var isUsingLivePreviewEditor: Bool {
+        IPadMarkdownSplitTransition.usesLivePreviewEditor(
+            mode: mode,
+            isLivePreviewEngine: isLivePreviewEngine
+        )
     }
 
     init(
@@ -64,8 +74,11 @@ struct MarkdownFilePreview: View {
         onOpenLink: ((URL) -> Bool)? = nil,
         initialPresentationMode: LeafspanDocumentPresentationMode? = nil,
         onPresentationModeChange: ((LeafspanDocumentPresentationMode) -> Void)? = nil,
+        pendingMarkdownAnchor: IPadPendingMarkdownAnchor? = nil,
+        onConsumeMarkdownAnchor: ((UInt64) -> Void)? = nil,
         isActive: Bool = true,
-        onActivate: (() -> Void)? = nil
+        onActivate: (() -> Void)? = nil,
+        onCloseStudyNote: (() -> Void)? = nil
     ) {
         self.url = url
         self.presentation = presentation
@@ -73,8 +86,11 @@ struct MarkdownFilePreview: View {
         self.onOpenLink = onOpenLink
         self.initialPresentationMode = initialPresentationMode
         self.onPresentationModeChange = onPresentationModeChange
+        self.pendingMarkdownAnchor = pendingMarkdownAnchor
+        self.onConsumeMarkdownAnchor = onConsumeMarkdownAnchor
         self.isActive = isActive
         self.onActivate = onActivate
+        self.onCloseStudyNote = onCloseStudyNote
         if let cached = IPadMarkdownMemoryCache.shared.cachedFast(for: url) {
             _document = State(initialValue: cached)
             _loadedURL = State(initialValue: url)
@@ -99,14 +115,21 @@ struct MarkdownFilePreview: View {
                     ),
                     selectionRequest: $mindMapSelectionRequest,
                     onCommit: commitMindMapTransaction,
-                    isActive: isActive
+                    isActive: isActive,
+                    canUndo: mindMapUndoTarget.canUndo,
+                    canRedo: mindMapUndoTarget.canRedo,
+                    onUndo: { mindMapUndoTarget.undo(using: undoManager) },
+                    onRedo: { mindMapUndoTarget.redo(using: undoManager) }
                 ).id(url.standardizedFileURL)
             } else if mode == .split {
                 IPadCompanionHost(
                     activePane: $splitActivePane,
                     primaryTitle: String(localized: "Edit"),
                     companionTitle: String(localized: "Read"),
-                    splitThreshold: 760
+                    splitThreshold: 760,
+                    onCloseCompanion: {
+                        setMode(isLivePreviewEngine ? .edit : .read)
+                    }
                 ) {
                     editorSurface
                 } companion: {
@@ -114,18 +137,12 @@ struct MarkdownFilePreview: View {
                 }
             } else if mode == .edit {
                 editorSurface
-            } else if let expandedRichBlock {
-                IPadRichBlockExpandedView(
-                    block: expandedRichBlock,
-                    onClose: {
-                        self.expandedRichBlock = nil
-                    }
-                )
             } else {
                 readerSurface
             }
         }
         .background(appearance.theme.canvas)
+        .modifier(IPadExpandedRichBlockOverlayModifier(expandedRichBlock: $expandedRichBlock, mode: mode, noteURL: url))
         .overlay {
             IPadMarkdownLoadOverlay(
                 isLoading: isLoadingDocument,
@@ -148,7 +165,7 @@ struct MarkdownFilePreview: View {
             if loadedURL != url {
                 loadedURL = nil
             }
-            undoManager?.removeAllActions(withTarget: mindMapUndoTarget)
+            mindMapUndoTarget.reset(undoManager: undoManager)
             mindMapSelectionRequest = nil
             configureMindMapUndoTarget()
             if loadedURL == url, !document.draft.isEmpty {
@@ -156,6 +173,8 @@ struct MarkdownFilePreview: View {
             }
             do {
                 let targetURL = url
+                await IPadMarkdownSaveCoordinator.shared.waitForPendingSaves(at: targetURL)
+                guard !Task.isCancelled else { return }
                 let loaded = try await Task.detached(priority: .userInitiated) {
                     try LeafspanPerfSignpost.measure(.markdownLoad, label: "IPadMarkdownLoad") {
                         try IPadCoordinatedFileReader.loadMarkdown(from: targetURL)
@@ -163,7 +182,7 @@ struct MarkdownFilePreview: View {
                 }.value
                 guard !Task.isCancelled else { return }
                 IPadMarkdownMemoryCache.shared.store(loaded, for: targetURL)
-                if loadedURL != url || !document.isDirty {
+                if loadedURL != url || !document.isDirty || document.draft == loaded.draft {
                     document = loaded
                     markdownUndoHistory.reset()
                     editorUndoBridge.reset()
@@ -188,6 +207,7 @@ struct MarkdownFilePreview: View {
                 loadedURL = url
                 isLoadingDocument = false
                 applyPendingReference()
+                applyPendingMarkdownAnchorIfNeeded()
             } catch {
                 guard !Task.isCancelled else { return }
                 document = LeafspanMarkdownDocumentState()
@@ -198,6 +218,10 @@ struct MarkdownFilePreview: View {
         }
         .onChange(of: insertionRequest?.wrappedValue) { _, _ in
             applyPendingReference()
+        }
+        .onAppear { applyPendingMarkdownAnchorIfNeeded() }
+        .onChange(of: pendingMarkdownAnchor?.token) { _, _ in
+            applyPendingMarkdownAnchorIfNeeded()
         }
         .safeAreaInset(edge: .top, spacing: 0) {
             if presentation == .studyNote {
@@ -211,7 +235,8 @@ struct MarkdownFilePreview: View {
                     voiceEngine: liveVoiceEngine,
                     onSelectMode: { setMode($0) },
                     onToggleVoice: toggleLiveVoiceRecording,
-                    onSave: save
+                    onSave: save,
+                    onClose: onCloseStudyNote
                 )
             } else if presentation == .document && horizontalSizeClass == .compact {
                 HStack(spacing: 8) {
@@ -233,7 +258,17 @@ struct MarkdownFilePreview: View {
                         ),
                         showsLocalGraph: $showsLocalGraph,
                         onToggleOutline: { foundation.toggleInspector(.outline, forDocumentURL: url) },
-                        onManageTags: { showsTagEditor = true },
+                        onManageTags: { openTagEditor() },
+                        onOutlineDismiss: {
+                            if let followUp = modalCoordinator.consumeOutlineDismissal() {
+                                performMarkdownModalFollowUp(followUp)
+                            }
+                        },
+                        onLocalGraphDismiss: {
+                            if let followUp = modalCoordinator.consumeLocalGraphDismissal() {
+                                performMarkdownModalFollowUp(followUp)
+                            }
+                        },
                         outlinePopover: { outlinePopover },
                         localGraphPopover: { localGraphPopover }
                     )
@@ -249,7 +284,7 @@ struct MarkdownFilePreview: View {
             }
         }
         .toolbar {
-            if presentation == .document && horizontalSizeClass != .compact {
+            if presentation == .document && horizontalSizeClass != .compact && isActive {
                 ToolbarItem(placement: .principal) {
                     modeSegmentedPill(compact: horizontalSizeClass == .compact)
                 }
@@ -285,7 +320,7 @@ struct MarkdownFilePreview: View {
 
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
-                        showsTagEditor = true
+                        openTagEditor()
                     } label: {
                         Image(systemName: "tag")
                     }
@@ -326,7 +361,6 @@ struct MarkdownFilePreview: View {
         }
         .onChange(of: editorEngineModeRaw) { _, _ in
             guard isLivePreviewEngine else { return }
-            returnToLivePreviewOnSplitExit = false
             if mode != .mindMap && mode != .edit { setMode(.edit) }
         }
         .modifier(
@@ -365,14 +399,28 @@ struct MarkdownFilePreview: View {
             \.leafspanDocumentCommands,
             isActive ? documentCommandActions : nil
         )
+        .onChange(of: showsLocalGraph) { _, isPresented in
+            if isPresented {
+                modalCoordinator.clearLocalGraphPending()
+            }
+        }
+        .onChange(of: foundation.interaction.inspector) { _, inspector in
+            if inspector == .outline {
+                modalCoordinator.clearOutlinePending()
+            }
+        }
         .onDisappear {
             autosaveTask?.cancel()
+            stopLiveVoiceCapture()
+            modalCoordinator.clearAll()
             if document.isDirty && !loadFailed {
                 save()
             }
-            undoManager?.removeAllActions(withTarget: mindMapUndoTarget)
-            mindMapUndoTarget.apply = nil
+            mindMapUndoTarget.reset(undoManager: undoManager)
             commandTarget.clear()
+        }
+        .onChange(of: url) { _, _ in
+            stopLiveVoiceCapture()
         }
         .onChange(of: scenePhase) { _, phase in
             if (phase == .background || phase == .inactive), document.isDirty && !loadFailed {
@@ -382,11 +430,18 @@ struct MarkdownFilePreview: View {
         }
     }
 
-    private func toggleLiveVoiceRecording() {
-        if liveVoiceEngine.isListeningOrPaused || liveVoiceStartTask != nil {
-            liveVoiceStartTask?.cancel()
-            liveVoiceStartTask = nil
+    private func stopLiveVoiceCapture() {
+        liveVoiceStartTask?.cancel()
+        liveVoiceStartTask = nil
+        if liveVoiceEngine.isListeningOrPaused || liveVoiceEngine.state == .requestingPermission {
             liveVoiceEngine.stopRecording()
+        }
+    }
+
+    private func toggleLiveVoiceRecording() {
+        onActivate?()
+        if liveVoiceEngine.isListeningOrPaused || liveVoiceStartTask != nil {
+            stopLiveVoiceCapture()
         } else {
             if mode != .edit && mode != .split { setMode(.edit) }
             let seedText = document.draft
@@ -425,17 +480,24 @@ struct MarkdownFilePreview: View {
             text: Binding(get: { document.draft }, set: { document.updateDraft($0) }),
             selectionBox: $editorSelectionBox,
             appearance: appearance,
-            onOpenTags: { showsTagEditor = true },
+            onOpenTags: { openTagEditor() },
             onOpenLink: { link in
                 if onOpenLink?(link) == true { return true }
                 return openInternalNoteLink(link)
             },
+            forceClassicSource: mode == .split,
             workspaceRoot: workspace.root,
             currentNoteURL: url,
             wikiLinkCandidates: workspace.wikiLinkCandidates,
             headings: headings,
             scrollToHeadingID: $scrollToHeadingID,
-            undoBridge: editorUndoBridge
+            scrollToRange: $scrollToInsertionRange,
+            undoBridge: editorUndoBridge,
+            onCommitProgrammaticEdit: { before, after in
+                commitProgrammaticDraftEdit(before: before, after: after)
+            },
+            onOpenLeafnote: { IPadMarkdownLinkResolver.openLeafnote($0, pageIndex: $1, workspace: workspace, foundation: foundation) },
+            onSplitLeafnote: { IPadMarkdownLinkResolver.splitLeafnote($0, pageIndex: $1, foundation: foundation) }
         )
     }
 
@@ -446,11 +508,7 @@ struct MarkdownFilePreview: View {
             .foregroundStyle(appearance.theme.ink)
             .lineSpacing(appearance.readingScale.lineSpacing - 1)
             .scrollContentBackground(.hidden)
-            .frame(maxWidth: 760)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .padding(.horizontal, horizontalSizeClass == .compact ? 16 : 24)
-            .padding(.top, 16)
-            .padding(.bottom, 76)
             .background(appearance.theme.canvas)
             .accessibilityLabel(String(localized: "Markdown Editor"))
 
@@ -513,10 +571,10 @@ struct MarkdownFilePreview: View {
     private var editorQuickInsertBar: some View {
         IPadMarkdownQuickInsertBar(
             theme: appearance.theme,
-            canUndo: editorUndoBridge.canUndo || markdownUndoHistory.canUndo(for: document.draft) || (!isLivePreviewEngine && undoManager?.canUndo == true),
-            canRedo: editorUndoBridge.canRedo || markdownUndoHistory.canRedo(for: document.draft) || (!isLivePreviewEngine && undoManager?.canRedo == true),
-            onUndo: { performMarkdownUndo() },
-            onRedo: { performMarkdownRedo() },
+            canUndo: editorUndoBridge.canUndo || markdownUndoHistory.canUndo(for: document.draft) || (!isUsingLivePreviewEditor && undoManager?.canUndo == true),
+            canRedo: editorUndoBridge.canRedo || markdownUndoHistory.canRedo(for: document.draft) || (!isUsingLivePreviewEditor && undoManager?.canRedo == true),
+            onUndo: { IPadMarkdownUndoRouter.executeUndo(document: &document, history: &markdownUndoHistory, editorBridge: editorUndoBridge, allowsSystemUndoManager: !isUsingLivePreviewEditor, undoManager: undoManager) },
+            onRedo: { IPadMarkdownUndoRouter.executeRedo(document: &document, history: &markdownUndoHistory, editorBridge: editorUndoBridge, allowsSystemUndoManager: !isUsingLivePreviewEditor, undoManager: undoManager) },
             onInsertSnippet: { appendMarkdownSnippet($0) },
             onInsertSketch: { insertLinkedSketch(template: $0) },
             onShowAssetPicker: { showsAssetPicker = true },
@@ -524,24 +582,11 @@ struct MarkdownFilePreview: View {
         )
     }
 
-    private func performMarkdownUndo() {
-        if editorUndoBridge.undo() {
-            markdownUndoHistory.invalidateIfDiverged(current: document.draft)
-        } else if let prev = markdownUndoHistory.popUndo(current: document.draft) {
-            document.updateDraft(prev)
-        } else if !isLivePreviewEngine {
-            undoManager?.undo()
-        }
-    }
-
-    private func performMarkdownRedo() {
-        if editorUndoBridge.redo() {
-            markdownUndoHistory.invalidateIfDiverged(current: document.draft)
-        } else if let next = markdownUndoHistory.popRedo(current: document.draft) {
-            document.updateDraft(next)
-        } else if !isLivePreviewEngine {
-            undoManager?.redo()
-        }
+    private func commitProgrammaticDraftEdit(before: String, after: String) {
+        guard before != after else { return }
+        onActivate?()
+        markdownUndoHistory.push(before: before, after: after, prefersDocumentUndo: true)
+        document.updateDraft(after)
     }
 
     private func appendMarkdownSnippet(_ snippet: String) {
@@ -550,9 +595,11 @@ struct MarkdownFilePreview: View {
     }
 
     private func applyMarkdownTransform(_ transform: (String, Any?) -> IPadMarkdownSnippetHelper.EditOutput?) {
+        onActivate?()
         let current = document.draft
         guard let result = transform(current, editorSelectionBox) else { return }
-        markdownUndoHistory.push(before: current, after: result.updated)
+        let prefersDocumentUndo = !isUsingLivePreviewEditor || editorUndoBridge.isSegmentedMode || !editorUndoBridge.hasAttachedTextView
+        markdownUndoHistory.push(before: current, after: result.updated, prefersDocumentUndo: prefersDocumentUndo)
         document.updateDraft(result.updated)
         editorSelectionBox = result.nextSelectionBox
     }
@@ -563,48 +610,33 @@ struct MarkdownFilePreview: View {
             markdown: document.draft, workspaceRoot: workspace.root,
             markdownDocuments: workspace.markdownDocuments, tagIndex: workspace.tagIndex,
             accentColor: appearance.theme.accent,
-            onSelectPath: { showsLocalGraph = false; workspace.selectDocument(at: URL(fileURLWithPath: $0)) },
-            onOpenSideBySide: { showsLocalGraph = false; if let doc = workspace.document(at: URL(fileURLWithPath: $0)) { foundation.activateCompanion(doc) } }
+            onSelectPath: { requestLocalGraphFollowUp(.selectGraphDocument(path: $0)) },
+            onOpenSideBySide: { requestLocalGraphFollowUp(.openGraphSideBySide(path: $0)) }
         )
     }
 
     private func insertExistingAsset(_ asset: LeafspanDocument, openInSplit: Bool) {
-        let embed = IPadMarkdownSnippetHelper.embedSnippet(for: asset, relativeTo: url)
-        appendMarkdownSnippet(embed)
-        if openInSplit {
-            foundation.activateCompanion(asset)
-        }
+        IPadMarkdownPreviewActionRouter.insertExistingAsset(
+            asset, relativeTo: url, openInSplit: openInSplit,
+            foundation: foundation, appendSnippet: { appendMarkdownSnippet($0) }
+        )
     }
 
     private func insertLinkedSketch(template: LeafspanHandwrittenStarterTemplate = .flowchart) {
-        let suffix = template == .flowchart ? " Flowchart" : " Sketch"
-        let baseTitle = url.deletingPathExtension().lastPathComponent + suffix
-        let folder = url.deletingLastPathComponent()
-        Task {
-            if let created = await workspace.createNewHandwrittenNote(
-                title: baseTitle,
-                canvasMode: .infinite,
-                paperPreset: .infinite,
-                orientation: .landscape,
-                starterTemplate: template,
-                inDirectory: folder,
-                selectImmediately: false
-            ) {
-                let embedLine = "\n![[\(created.url.lastPathComponent)]]\n"
-                appendMarkdownSnippet(embedLine)
-                foundation.activateCompanion(created)
-            }
-        }
+        IPadMarkdownPreviewActionRouter.insertLinkedSketch(
+            template: template, sourceURL: url, workspace: workspace,
+            foundation: foundation, appendSnippet: { appendMarkdownSnippet($0) }
+        )
     }
 
     private func convertMermaidToInteractiveCanvas(_ mermaidSource: String) {
-        guard purchases.allows(.whiteboardStudio) else { showsProPaywall = true; return }
-        Task { @MainActor in
-            do {
-                let doc = try await IPadMermaidCanvasBridge.convert(mermaidSource: mermaidSource, sourceMarkdownURL: url, workspace: workspace, appendSnippet: { appendMarkdownSnippet($0) })
-                if horizontalSizeClass == .compact { workspace.selectedDocument = doc } else { foundation.activateCompanion(doc) }
-            } catch { mermaidConversionError = error.localizedDescription }
-        }
+        IPadMarkdownPreviewActionRouter.convertMermaidToInteractiveCanvas(
+            mermaidSource, sourceURL: url, isCompact: horizontalSizeClass == .compact,
+            workspace: workspace, foundation: foundation, purchases: purchases,
+            showProPaywall: { showsProPaywall = true },
+            appendSnippet: { appendMarkdownSnippet($0) },
+            onError: { mermaidConversionError = $0 }
+        )
     }
 
     private var outlinePopover: some View {
@@ -612,14 +644,28 @@ struct MarkdownFilePreview: View {
             headings: headings,
             theme: appearance.theme,
             onSelectHeading: { idx in
-                foundation.closeInspector()
-                if !isLivePreviewEngine && mode != .read {
-                    setMode(.read)
-                } else if isLivePreviewEngine && mode == .mindMap {
-                    setMode(.edit)
-                }
-                scrollToHeadingID = idx
+                requestOutlineFollowUp(.selectOutlineHeading(index: idx))
             }
+        )
+    }
+
+    private func requestLocalGraphFollowUp(_ followUp: IPadMarkdownModalFollowUp) {
+        let plan = modalCoordinator.requestLocalGraphFollowUp(followUp, isCompact: horizontalSizeClass == .compact)
+        if plan.shouldDismissModal { showsLocalGraph = false }
+        if let immediate = plan.immediateFollowUp { performMarkdownModalFollowUp(immediate) }
+    }
+
+    private func requestOutlineFollowUp(_ followUp: IPadMarkdownModalFollowUp) {
+        let plan = modalCoordinator.requestOutlineFollowUp(followUp, isCompact: horizontalSizeClass == .compact)
+        if plan.shouldDismissModal { foundation.closeInspector() }
+        if let immediate = plan.immediateFollowUp { performMarkdownModalFollowUp(immediate) }
+    }
+
+    private func performMarkdownModalFollowUp(_ followUp: IPadMarkdownModalFollowUp) {
+        IPadMarkdownPreviewActionRouter.handleFollowUp(
+            followUp, workspace: workspace, foundation: foundation,
+            mode: mode, isLivePreviewEngine: isLivePreviewEngine,
+            setMode: setMode, setScrollToHeadingID: { scrollToHeadingID = $0 }
         )
     }
 
@@ -629,16 +675,13 @@ struct MarkdownFilePreview: View {
             sourceURL: url,
             scrollToHeadingID: $scrollToHeadingID,
             onToggleTaskOccurrence: { index in
-                if let updated = IPadMarkdownBlockParser.toggleTaskOccurrence(index, in: document.draft) {
-                    document.updateDraft(updated)
+                let before = document.draft
+                if let updated = IPadMarkdownBlockParser.toggleTaskOccurrence(index, in: before) {
+                    commitProgrammaticDraftEdit(before: before, after: updated)
                 }
             },
-            onOpenLeafnote: { targetDoc in
-                workspace.selectedDocument = targetDoc
-            },
-            onSplitLeafnote: { targetDoc in
-                foundation.activateCompanion(targetDoc)
-            },
+            onOpenLeafnote: { IPadMarkdownLinkResolver.openLeafnote($0, pageIndex: $1, workspace: workspace, foundation: foundation) },
+            onSplitLeafnote: { IPadMarkdownLinkResolver.splitLeafnote($0, pageIndex: $1, foundation: foundation) },
             onConvertMermaidToCanvas: { mermaidSource in
                 convertMermaidToInteractiveCanvas(mermaidSource)
             },
@@ -649,13 +692,11 @@ struct MarkdownFilePreview: View {
         .environment(
             \.openURL,
             OpenURLAction { link in
-                if onOpenLink?(link) == true {
-                    return .handled
-                }
-                if openInternalNoteLink(link) {
-                    return .handled
-                }
-                return .systemAction
+                IPadMarkdownLinkResolver.openURLActionResult(
+                    for: link,
+                    onOpenLink: onOpenLink,
+                    openInternal: openInternalNoteLink
+                )
             }
         )
         .overlay {
@@ -674,45 +715,28 @@ struct MarkdownFilePreview: View {
     }
 
     private func handleDroppedCitation(_ items: [String]) -> Bool {
-        guard loadedURL == url, !loadFailed else { return false }
-        let merged = items
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter { !$0.isEmpty && !$0.hasPrefix("leafspan-mindmap-node:") }
-            .joined(separator: "\n\n")
-        guard !merged.isEmpty else { return false }
+        guard loadedURL == url, !loadFailed,
+              let merged = IPadMarkdownPreviewActionRouter.droppedCitationMergedText(items) else { return false }
         applyMarkdownTransform { current, _ in
-            let updated = IPadMarkdownSnippetHelper.appendingBlock(merged, to: current)
-            let endSelection = IPadMarkdownSnippetHelper.selectionBox(
-                for: NSRange(location: (updated as NSString).length, length: 0),
-                in: updated,
-                fallback: editorSelectionBox
+            IPadMarkdownPreviewActionRouter.droppedCitationOutput(
+                merged: merged, current: current, fallbackSelection: editorSelectionBox
             )
-            return IPadMarkdownSnippetHelper.EditOutput(updated: updated, nextSelectionBox: endSelection)
         }
         onActivate?()
         return true
     }
 
     private func openInternalNoteLink(_ link: URL) -> Bool {
-        IPadMarkdownLinkResolver.open(
-            link: link,
-            sourceURL: url,
-            workspace: workspace,
-            foundation: foundation
+        IPadMarkdownLinkResolver.openOrScrollToAnchor(
+            link: link, sourceURL: url, draft: document.draft, cachedHeadings: cachedHeadings,
+            workspace: workspace, foundation: foundation, scrollToHeading: { scrollToHeadingID = $0 }
         )
     }
 
     private var documentCommandActions: IPadDocumentCommandActions {
-        commandTarget.save = save
-        commandTarget.toggleEditing = toggleEditingMode
-        commandTarget.toggleSplit = toggleSplitMode
-        commandTarget.toggleMindMap = toggleMindMapMode
-        return IPadDocumentCommandActions(
-            target: commandTarget,
-            canSave: document.isDirty && !loadFailed,
-            isSplitActive: mode == .split,
-            isLivePreview: isLivePreviewEngine
-        )
+        commandTarget.save = save; commandTarget.toggleEditing = toggleEditingMode
+        commandTarget.toggleSplit = toggleSplitMode; commandTarget.toggleMindMap = toggleMindMapMode
+        return IPadDocumentCommandActions(target: commandTarget, canSave: document.isDirty && !loadFailed, isSplitActive: mode == .split, isLivePreview: isLivePreviewEngine)
     }
 
     private func dismissKeyboard() {
@@ -721,42 +745,23 @@ struct MarkdownFilePreview: View {
 
     private func setMode(_ newMode: IPadMarkdownMode) {
         guard !loadFailed else { return }
-        if newMode != .split { returnToLivePreviewOnSplitExit = false }
-        let resolved: IPadMarkdownMode = (isLivePreviewEngine && newMode != .mindMap) ? .edit : newMode
+        let resolved = IPadMarkdownSplitTransition.resolvedMode(requested: newMode, isLivePreviewEngine: isLivePreviewEngine)
         if resolved != .edit && resolved != .split { dismissKeyboard() }
-        onActivate?()
-        expandedRichBlock = nil
-        mode = resolved
+        onActivate?(); expandedRichBlock = nil; mode = resolved
         onPresentationModeChange?(resolved.sharedMode)
     }
 
     private func toggleEditingMode() {
-        guard !isLivePreviewEngine else {
-            if mode == .mindMap { setMode(.edit) }
-            return
-        }
+        guard !isLivePreviewEngine else { if mode == .mindMap || mode == .split { setMode(.edit) }; return }
         setMode(mode == .edit ? .read : .edit)
     }
 
     private func toggleSplitMode() {
         guard !loadFailed else { return }
-        if isLivePreviewEngine {
-            returnToLivePreviewOnSplitExit = true
-            editorEngineModeRaw = LeafspanMarkdownEditorEngineMode.classicSource.rawValue
-            setMode(.split)
-        } else if mode == .split && returnToLivePreviewOnSplitExit {
-            returnToLivePreviewOnSplitExit = false
-            editorEngineModeRaw = LeafspanMarkdownEditorEngineMode.livePreview.rawValue
-            setMode(.edit)
-        } else {
-            returnToLivePreviewOnSplitExit = false
-            setMode(mode == .split ? .read : .split)
-        }
+        setMode(IPadMarkdownSplitTransition.toggledSplitMode(currentMode: mode, isLivePreviewEngine: isLivePreviewEngine))
     }
 
-    private func toggleMindMapMode() {
-        setMode(mode == .mindMap ? (isLivePreviewEngine ? .edit : .read) : .mindMap)
-    }
+    private func toggleMindMapMode() { setMode(mode == .mindMap ? (isLivePreviewEngine ? .edit : .read) : .mindMap) }
 
     private func configureMindMapUndoTarget() {
         mindMapUndoTarget.apply = { transaction in
@@ -765,19 +770,23 @@ struct MarkdownFilePreview: View {
         }
     }
 
-    private func commitMindMapTransaction(
-        _ transaction: LeafspanMindMapEditTransaction
-    ) {
-        mindMapUndoTarget.registerUndo(
-            for: transaction,
-            undoManager: undoManager,
-            actionName: IPadMermaidCanvasBridge.mindMapUndoActionName(transaction.action)
-        )
+    private func commitMindMapTransaction(_ transaction: LeafspanMindMapEditTransaction) {
+        mindMapUndoTarget.registerUndo(for: transaction, undoManager: undoManager, actionName: IPadMermaidCanvasBridge.mindMapUndoActionName(transaction.action))
         document.updateDraft(transaction.afterSource)
         mindMapSelectionRequest = transaction.afterSelectionID
     }
 
 
+
+    private func applyPendingMarkdownAnchorIfNeeded() {
+        IPadMarkdownLinkResolver.applyPendingAnchor(
+            pendingMarkdownAnchor, loadedURL: loadedURL, documentURL: url,
+            loadFailed: loadFailed, draft: document.draft, cachedHeadings: cachedHeadings,
+            mode: mode, isLivePreviewEngine: isLivePreviewEngine,
+            setMode: setMode, scrollToHeading: { scrollToHeadingID = $0 },
+            consumeToken: onConsumeMarkdownAnchor
+        )
+    }
 
     private func applyPendingReference() {
         guard loadedURL == url, !loadFailed,
@@ -785,9 +794,15 @@ struct MarkdownFilePreview: View {
               let reference = insertionRequest.wrappedValue,
               !reference.isEmpty else { return }
 
-        document.updateDraft(IPadMarkdownSnippetHelper.appendingBlock(reference, to: document.draft))
+        let before = document.draft
+        let appended = IPadMarkdownSnippetHelper.appendingBlockWithRange(reference, to: before)
+        commitProgrammaticDraftEdit(before: before, after: appended.updated)
         insertionRequest.wrappedValue = nil
         setMode(.edit)
+        if #available(iOS 18.0, *) {
+            editorSelectionBox = TextSelection(insertionPoint: appended.updated.endIndex)
+        }
+        scrollToInsertionRange = appended.insertedRange
     }
 
     private func scheduleAutosave() {
@@ -801,19 +816,20 @@ struct MarkdownFilePreview: View {
         }
     }
 
+    private func openTagEditor() {
+        if document.isDirty && !loadFailed {
+            autosaveTask?.cancel()
+            save()
+        }
+        showsTagEditor = true
+    }
+
     private func save() {
         let snapshot = document
         let targetURL = url
-        let previousSave = saveInFlightTask
-        saveInFlightTask = Task { @MainActor in
-            await previousSave?.value
-            do {
-                let saved = try await Task.detached(priority: .utility) {
-                    try LeafspanMarkdownFileIO.save(snapshot)
-                }.value
-                IPadShelfThumbnailCache.shared.invalidate(url: targetURL)
-                IPadMarkdownMemoryCache.shared.invalidate(url: targetURL)
-                IPadMarkdownMemoryCache.shared.store(saved, for: targetURL)
+        IPadMarkdownSaveCoordinator.shared.enqueueSave(snapshot, for: targetURL) { result in
+            switch result {
+            case .success(let saved):
                 if document.revision == snapshot.revision {
                     document = saved
                 }
@@ -823,7 +839,7 @@ struct MarkdownFilePreview: View {
                 }
                 saveFailed = false
                 AppReviewPromptPolicy.shared.recordPositiveMilestone()
-            } catch {
+            case .failure:
                 saveFailed = true
             }
         }

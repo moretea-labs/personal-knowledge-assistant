@@ -81,7 +81,20 @@ struct LiveMarkdownTextEditor: View {
     }
 
     nonisolated static func mightContainRichBlock(_ value: String) -> Bool {
-        value.contains("![") || value.contains("$$") || value.contains("```") || value.contains("~~~") || value.contains("|")
+        if value.contains("![") || value.contains("$$") || value.contains("|") {
+            return true
+        }
+        guard value.contains("```") || value.contains("~~~") else { return false }
+        // Plain code blocks (Swift, Python, JS, JSON, etc.) render natively inside
+        // LiveMarkdownNSTextView without splitting into SwiftUI segments. Only rich
+        // fence languages (Mermaid / Math) produce rich block segments.
+        let lower = value.lowercased()
+        return lower.contains("mermaid")
+            || lower.contains("math")
+            || lower.contains("latex")
+            || lower.contains("katex")
+            || lower.contains("```tex")
+            || lower.contains("~~~tex")
     }
 
     private func applyStructureSyncResult(_ result: StructureSyncResult) {
@@ -116,7 +129,7 @@ struct LiveMarkdownTextEditor: View {
             if !editingBlockIDs.isEmpty { editingBlockIDs.removeAll() }
             return
         }
-        let parsedBlocks = LeafspanLiveMarkdownEngine.parse(current).richBlocks
+        let parsedBlocks = LiveMarkdownParsedDocumentCache.parse(current).richBlocks
         if parsedBlocks != cachedRichBlocks { editingBlockIDs = LeafspanLiveRichBlock.remappingShiftedEditingIDs(editingBlockIDs, previousBlocks: cachedRichBlocks, updatedBlocks: parsedBlocks); cachedRichBlocks = parsedBlocks }
         let nextSegments = parsedBlocks.isEmpty ? [] : MacLiveDocumentSegment.split(text: current, richBlocks: parsedBlocks)
         if nextSegments != cachedSegments {
@@ -266,7 +279,55 @@ struct LiveMarkdownTextEditor: View {
         }
     }
 
+    struct ActiveSegmentState: Equatable {
+        let richBlocks: [LeafspanLiveRichBlock]
+        let segments: [MacLiveDocumentSegment]
+        let referenceDefinitions: [String: String]
+    }
+
+    /// Resolves the exact segment state for the current `effectiveDocumentIdentity` on Frame 1
+    /// before `.onChange(of: effectiveDocumentIdentity)` fires, preventing a 1-frame flash of
+    /// the previous document's segments or raw plain-text editor when switching notes.
+    static func resolveActiveSegmentState(
+        text: String,
+        effectiveDocumentIdentity: String,
+        cachedSegmentsDocumentIdentity: String,
+        cachedRichBlocks: [LeafspanLiveRichBlock],
+        cachedSegments: [MacLiveDocumentSegment],
+        cachedReferenceDefinitions: [String: String]
+    ) -> ActiveSegmentState {
+        if cachedSegmentsDocumentIdentity == effectiveDocumentIdentity {
+            let resolvedSegments = (!cachedRichBlocks.isEmpty && cachedSegments.isEmpty)
+                ? MacLiveDocumentSegment.split(text: text, richBlocks: cachedRichBlocks)
+                : cachedSegments
+            return ActiveSegmentState(
+                richBlocks: cachedRichBlocks,
+                segments: resolvedSegments,
+                referenceDefinitions: cachedReferenceDefinitions
+            )
+        }
+        guard mightContainRichBlock(text) else {
+            return ActiveSegmentState(richBlocks: [], segments: [], referenceDefinitions: [:])
+        }
+        let parsedBlocks = LiveMarkdownParsedDocumentCache.parse(text).richBlocks
+        let nextSegments = parsedBlocks.isEmpty ? [] : MacLiveDocumentSegment.split(text: text, richBlocks: parsedBlocks)
+        let nextRefs = text.contains("]:") ? LeafspanLiveMarkdownEngine.extractReferenceDefinitions(in: text) : [:]
+        return ActiveSegmentState(
+            richBlocks: parsedBlocks,
+            segments: nextSegments,
+            referenceDefinitions: nextRefs
+        )
+    }
+
     var body: some View {
+        let activeState = Self.resolveActiveSegmentState(
+            text: text,
+            effectiveDocumentIdentity: effectiveDocumentIdentity,
+            cachedSegmentsDocumentIdentity: cachedSegmentsDocumentIdentity,
+            cachedRichBlocks: cachedRichBlocks,
+            cachedSegments: cachedSegments,
+            cachedReferenceDefinitions: cachedReferenceDefinitions
+        )
         VStack(alignment: .leading, spacing: 0) {
             if showingFindBar {
                 LiveMarkdownFindBar(
@@ -276,10 +337,10 @@ struct LiveMarkdownTextEditor: View {
                     onDismiss: { showingFindBar = false; findJumpRequest = nil }
                 )
             }
-            if let frontmatter = cachedFrontmatter {
+            if let frontmatter = cachedFrontmatter, cachedSegmentsDocumentIdentity == effectiveDocumentIdentity {
                 LiveMarkdownTagCapsuleBar(frontmatter: frontmatter, accentColor: theme.linkColor, inkColor: theme.ink, surfaceColor: theme.codeBackground, onTap: onOpenTags)
             }
-            if cachedRichBlocks.isEmpty {
+            if activeState.richBlocks.isEmpty {
                 LiveMarkdownNSTextViewRepresentable(
                     text: $text, requestedFocusRange: $requestedFocusRange,
                     requestedFocusClaimsFirstResponder: requestedFocusClaimsFirstResponder,
@@ -289,7 +350,10 @@ struct LiveMarkdownTextEditor: View {
                     onResolveDroppedFileURLs: onResolveDroppedFileURLs, onFocusDidBegin: onFocusDidBegin
                 )
             } else {
-                segmentedLiveEditor
+                segmentedLiveEditor(
+                    segments: activeState.segments,
+                    referenceDefinitions: activeState.referenceDefinitions
+                )
             }
         }
         .onAppear {
@@ -374,12 +438,13 @@ struct LiveMarkdownTextEditor: View {
         }
     }
 
-    static let eagerSegmentThreshold = 36
+    nonisolated static let eagerSegmentThreshold = 28
 
-    private var segmentedLiveEditor: some View {
-        let segments = cachedSegments.isEmpty ? MacLiveDocumentSegment.split(text: text, richBlocks: cachedRichBlocks) : cachedSegments
+    private func segmentedLiveEditor(
+        segments: [MacLiveDocumentSegment],
+        referenceDefinitions: [String: String]
+    ) -> some View {
         let indexedSegments = segments.enumerated().map { (ordinal: $0.offset, segment: $0.element, stableID: MacLiveDocumentSegment.stableID(for: $0.element, ordinal: $0.offset)) }
-        let referenceDefinitions = cachedReferenceDefinitions
         let ns = text as NSString
         return ScrollViewReader { proxy in
             ScrollView(.vertical, showsIndicators: true) {
@@ -397,6 +462,7 @@ struct LiveMarkdownTextEditor: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.bottom, 32)
             }
+            .id(effectiveDocumentIdentity)
             .onAppear {
                 let targetSegments = cachedSegments.isEmpty ? segments : cachedSegments
                 if let req = jumpRequest, req.sequence != lastHandledJumpSequence {
@@ -450,6 +516,13 @@ struct LiveMarkdownTextEditor: View {
                         if case .rich = indexedSegments[nextIndex].segment { return true }
                         return false
                     }()
+                    let cachedMinHeight: CGFloat? = (indexedSegments.count > Self.eagerSegmentThreshold)
+                        ? LiveMarkdownSegmentHeightCache.height(
+                            documentIdentity: effectiveDocumentIdentity,
+                            stableID: item.stableID,
+                            text: slice
+                        )
+                        : nil
                     LiveMarkdownInlineNSTextViewRepresentable(
                         text: Binding(
                             get: { slice },
@@ -458,9 +531,10 @@ struct LiveMarkdownTextEditor: View {
                         theme: theme, fontSize: fontSize, lineSpacing: lineSpacing, isChinese: isChinese,
                         externalReferenceDefinitions: referenceDefinitions, pendingFocus: segmentFocus,
                         hasFollowingRichBlock: hasFollowingRichBlock, currentNoteURL: currentNoteURL,
-                        documentIdentity: effectiveDocumentIdentity,
+                        documentIdentity: effectiveDocumentIdentity, segmentStableID: item.stableID,
                         onOpenLink: onOpenLink, onResolveDroppedFileURLs: onResolveDroppedFileURLs, onFocusDidBegin: onFocusDidBegin
                     )
+                    .frame(minHeight: cachedMinHeight)
                 case .rich(let block):
                     let safeLoc = min(max(0, block.range.location), ns.length)
                     let safeLen = min(max(0, block.range.length), ns.length - safeLoc)

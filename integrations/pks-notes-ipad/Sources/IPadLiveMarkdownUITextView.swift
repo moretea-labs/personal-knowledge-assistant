@@ -8,6 +8,47 @@ import UIKit
 final class LiveMarkdownUITextView: UITextView {
     var onCheckboxToggled: ((MarkdownEditResult) -> Void)?
     var isScribbleWriting = false
+    var centeredColumnMaxWidth: CGFloat? = nil {
+        didSet {
+            if oldValue != centeredColumnMaxWidth {
+                syncTextContainerInsetIfNeeded()
+                setNeedsLayout()
+            }
+        }
+    }
+    var minimumHorizontalPadding: CGFloat = 0 {
+        didSet {
+            if oldValue != minimumHorizontalPadding {
+                syncTextContainerInsetIfNeeded()
+                setNeedsLayout()
+            }
+        }
+    }
+    var baseContentInset: UIEdgeInsets = UIEdgeInsets(top: 4, left: 0, bottom: 24, right: 0) {
+        didSet {
+            if oldValue != baseContentInset {
+                syncTextContainerInsetIfNeeded()
+                setNeedsLayout()
+            }
+        }
+    }
+
+    func syncTextContainerInsetIfNeeded() {
+        let resolved = IPadMarkdownReadingColumnLayout.textContainerInset(
+            viewportWidth: bounds.width,
+            maxColumnWidth: centeredColumnMaxWidth,
+            minimumPadding: minimumHorizontalPadding,
+            baseInset: baseContentInset
+        )
+        if textContainerInset != resolved {
+            textContainerInset = resolved
+        }
+    }
+
+    override func layoutSubviews() {
+        syncTextContainerInsetIfNeeded()
+        super.layoutSubviews()
+    }
 
     static func makeConfigured() -> LiveMarkdownUITextView {
         let storage = NSTextStorage()
@@ -34,8 +75,14 @@ final class LiveMarkdownUITextView: UITextView {
         }
     }
 
-    func applyExternalTextPreservingUndo(_ newText: String, selection: NSRange) -> NSRange {
-        replaceTextPreservingUndo(newText)
+    func applyExternalTextPreservingUndo(_ newText: String, selection: NSRange, registerUndo: Bool = true) -> NSRange {
+        if !registerUndo, let um = undoManager {
+            um.disableUndoRegistration()
+            defer { um.enableUndoRegistration() }
+            replaceTextPreservingUndo(newText)
+        } else {
+            replaceTextPreservingUndo(newText)
+        }
         let maxLen = ((text ?? "") as NSString).length
         let clampedLoc = min(max(0, selection.location), maxLen)
         let clampedLen = min(max(0, selection.length), maxLen - clampedLoc)

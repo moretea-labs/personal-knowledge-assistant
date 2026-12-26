@@ -1,6 +1,10 @@
 import LeafspanShared
 import SwiftUI
 
+typealias SidebarShortNotesMutationGate = LeafspanShortNotesMutationGate
+
+typealias SidebarShortNotesFilter = LeafspanShortNotesFilter
+
 /// Self-contained macOS sidebar stream for Short Notes:
 /// instant inline capture, tag filtering, pin/promote, and multi-note merge into a long Markdown note.
 struct SidebarShortNotesView: View {
@@ -9,20 +13,26 @@ struct SidebarShortNotesView: View {
 
     let root: URL?
     let selectedURL: URL?
+    var workspaceRevision: UInt64 = 0
     let theme: NotesTheme
     let onOpenFile: (URL) -> Void
     let onPrefetchFile: (URL) -> Void
+    var onTogglePin: ((URL) async throws -> Bool)? = nil
+    var onPromoteToLongNote: ((URL) async throws -> URL)? = nil
+    var onDeleteShortNote: ((URL) async -> Bool)? = nil
+    var onPrepareReadShortNotes: (([URL]) async throws -> Void)? = nil
     let onWorkspaceMutated: () -> Void
     let onShowMessage: (String) -> Void
 
     @State private var entries: [LeafspanShortNoteStore.Entry] = []
     @State private var isLoading = false
     @State private var composerText = ""
-    @State private var selectedTag: String?
+    @State private var activeFilter: SidebarShortNotesFilter = .all
     @State private var mergeSelection: Set<URL> = []
     @State private var isSelectingForMerge = false
     @State private var reloadNonce = 0
     @State private var showsLegacyMigrationBanner = false
+    @State private var mutationGate = SidebarShortNotesMutationGate()
 
     private static let relativeDateFormatterChinese: RelativeDateTimeFormatter = {
         let f = RelativeDateTimeFormatter()
@@ -51,11 +61,20 @@ struct SidebarShortNotesView: View {
         LeafspanFrontmatterTagEditor.normalizedTags(entries.flatMap { $0.note.tags })
     }
 
+    private var hasPinnedEntries: Bool {
+        entries.contains { $0.note.isPinned }
+    }
+
+    private var hasVoiceEntries: Bool {
+        entries.contains { $0.note.source?.hasPrefix("voice") == true }
+    }
+
+    private var showsFilterBar: Bool {
+        !entries.isEmpty && (hasPinnedEntries || hasVoiceEntries || !allTags.isEmpty)
+    }
+
     private var filteredEntries: [LeafspanShortNoteStore.Entry] {
-        guard let selectedTag else { return entries }
-        return entries.filter { entry in
-            entry.note.tags.contains { $0.caseInsensitiveCompare(selectedTag) == .orderedSame }
-        }
+        SidebarShortNotesFilter.filter(entries, by: activeFilter)
     }
 
     var body: some View {
@@ -70,7 +89,7 @@ struct SidebarShortNotesView: View {
                 mergeActionBar
             }
 
-            if !allTags.isEmpty {
+            if showsFilterBar && !isSelectingForMerge {
                 tagFilterRow
             }
 
@@ -95,8 +114,26 @@ struct SidebarShortNotesView: View {
             }
         }
         .padding(.vertical, 6)
-        .task(id: "\(root?.path ?? ""):\(reloadNonce)") {
+        .task(id: SidebarShortNotesSyncPolicy.reloadTaskKey(root: root, workspaceRevision: workspaceRevision, reloadNonce: reloadNonce)) {
             await loadShortNotes()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .leafspanMacMarkdownDidSave)) { notification in
+            guard let savedURL = notification.object as? URL,
+                  let activeRoot = root else { return }
+            let knownURLs = Set(entries.map { $0.url.standardizedFileURL })
+            Task {
+                let shouldReload = await Task.detached(priority: .utility) {
+                    SidebarShortNotesSyncPolicy.shouldReloadForSavedMarkdown(
+                        url: savedURL,
+                        workspaceRoot: activeRoot,
+                        knownShortNoteURLs: knownURLs
+                    )
+                }.value
+                guard !Task.isCancelled,
+                      shouldReload,
+                      root?.standardizedFileURL == activeRoot.standardizedFileURL else { return }
+                reloadNonce &+= 1
+            }
         }
     }
 
@@ -124,17 +161,29 @@ struct SidebarShortNotesView: View {
 
             HStack(spacing: 6) {
                 Button {
+                    guard SidebarShortNotesFilter.canEnterMerge(itemCount: entries.count) else { return }
                     withAnimation(.easeInOut(duration: 0.15)) {
+                        if !isSelectingForMerge {
+                            activeFilter = SidebarShortNotesFilter.filterForEnteringMerge(
+                                current: activeFilter,
+                                entries: entries
+                            )
+                        }
                         isSelectingForMerge.toggle()
                         if !isSelectingForMerge { mergeSelection.removeAll() }
                     }
                 } label: {
                     Image(systemName: isSelectingForMerge ? "checkmark.circle.fill" : "doc.on.doc")
                         .font(.system(size: 11.5, weight: .medium))
-                        .foregroundStyle(isSelectingForMerge ? theme.brandAccent : .secondary)
+                        .foregroundStyle(
+                            isSelectingForMerge
+                                ? theme.brandAccent
+                                : (SidebarShortNotesFilter.canEnterMerge(itemCount: entries.count) ? Color.secondary : Color.secondary.opacity(0.45))
+                        )
                         .frame(width: 24, height: 22)
                 }
                 .buttonStyle(.plain)
+                .disabled(!isSelectingForMerge && !SidebarShortNotesFilter.canEnterMerge(itemCount: entries.count))
                 .help(isChinese ? "多选短笔记合并为长文档" : "Select multiple short notes to merge into a long note")
                 .accessibilityLabel(isChinese ? "多选短笔记合并为长文档" : "Select multiple short notes to merge")
                 .accessibilityAddTraits(isSelectingForMerge ? .isSelected : [])
@@ -175,7 +224,7 @@ struct SidebarShortNotesView: View {
                         )
                 }
                 .buttonStyle(.plain)
-                .disabled(root == nil || composerText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .disabled(root == nil || mutationGate.isSavingInline || composerText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 .keyboardShortcut(.return, modifiers: .command)
                 .accessibilityIdentifier("leafspan.shortNotes.capture")
             }
@@ -185,6 +234,16 @@ struct SidebarShortNotesView: View {
 
     private var mergeActionBar: some View {
         HStack(spacing: 6) {
+            Button(isChinese ? "取消" : "Cancel") {
+                withAnimation(.easeInOut(duration: 0.15)) {
+                    isSelectingForMerge = false
+                    mergeSelection.removeAll()
+                }
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.mini)
+            .accessibilityIdentifier("leafspan.shortNotes.mergeCancel")
+
             Text(isChinese ? "已选 \(mergeSelection.count) 条" : "\(mergeSelection.count) selected")
                 .font(.caption.weight(.medium))
                 .foregroundStyle(.secondary)
@@ -194,7 +253,7 @@ struct SidebarShortNotesView: View {
             }
             .buttonStyle(.borderedProminent)
             .controlSize(.mini)
-            .disabled(mergeSelection.count < 2)
+            .disabled(mergeSelection.count < 2 || mutationGate.isMerging)
             .accessibilityIdentifier("leafspan.shortNotes.mergeConfirm")
         }
         .padding(.horizontal, 10)
@@ -217,6 +276,7 @@ struct SidebarShortNotesView: View {
             }
             .buttonStyle(.bordered)
             .controlSize(.mini)
+            .disabled(mutationGate.isMigratingLegacy)
             .accessibilityIdentifier("leafspan.shortNotes.migrateLegacy")
         }
         .padding(.horizontal, 10)
@@ -228,27 +288,82 @@ struct SidebarShortNotesView: View {
     private var tagFilterRow: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 5) {
-                ForEach(allTags.prefix(12), id: \.self) { tag in
-                    let active = selectedTag?.caseInsensitiveCompare(tag) == .orderedSame
-                    Button {
-                        selectedTag = active ? nil : tag
-                    } label: {
-                        Text("#\(tag)")
-                            .font(.system(size: 11, weight: active ? .semibold : .regular))
-                            .foregroundStyle(active ? Color.white : .secondary)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 3)
-                            .background(
-                                active ? theme.brandAccent : Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.05),
-                                in: Capsule()
-                            )
+                sidebarFilterChip(
+                    title: isChinese ? "全部" : "All",
+                    isSelected: activeFilter == .all,
+                    accessibilityID: "leafspan.shortNotes.filter.all"
+                ) {
+                    activeFilter = .all
+                }
+                if hasPinnedEntries {
+                    sidebarFilterChip(
+                        title: isChinese ? "置顶" : "Pinned",
+                        systemImage: "pin.fill",
+                        isSelected: activeFilter == .pinned,
+                        accessibilityID: "leafspan.shortNotes.filter.pinned"
+                    ) {
+                        activeFilter = activeFilter == .pinned ? .all : .pinned
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityAddTraits(active ? .isSelected : [])
-                    .accessibilityIdentifier("leafspan.shortNotes.tag.\(tag)")
+                }
+                if hasVoiceEntries {
+                    sidebarFilterChip(
+                        title: isChinese ? "语音" : "Voice",
+                        systemImage: "waveform",
+                        isSelected: activeFilter == .voice,
+                        accessibilityID: "leafspan.shortNotes.filter.voice"
+                    ) {
+                        activeFilter = activeFilter == .voice ? .all : .voice
+                    }
+                }
+                ForEach(allTags.prefix(12), id: \.self) { tag in
+                    let active = SidebarShortNotesFilter.matchesTag(activeFilter, tag: tag)
+                    sidebarFilterChip(
+                        title: "#\(tag)",
+                        isSelected: active,
+                        accessibilityID: "leafspan.shortNotes.tag.\(tag)"
+                    ) {
+                        activeFilter = active ? .all : .tag(tag)
+                    }
                 }
             }
             .padding(.horizontal, 8)
+        }
+    }
+
+    private func sidebarFilterChip(
+        title: String,
+        systemImage: String? = nil,
+        isSelected: Bool,
+        accessibilityID: String,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack(spacing: 3) {
+                if let systemImage {
+                    Image(systemName: systemImage)
+                        .font(.system(size: 9.5, weight: .semibold))
+                }
+                Text(title)
+                    .font(.system(size: 11, weight: isSelected ? .semibold : .regular))
+            }
+            .foregroundStyle(isSelected ? Color.white : .secondary)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3)
+            .background(
+                isSelected ? theme.brandAccent : Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.05),
+                in: Capsule()
+            )
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .accessibilityIdentifier(accessibilityID)
+    }
+
+    private func handleRowTap(_ entry: LeafspanShortNoteStore.Entry) {
+        if isSelectingForMerge {
+            toggleMergeSelection(entry.url)
+        } else {
+            onOpenFile(entry.url)
         }
     }
 
@@ -256,14 +371,10 @@ struct SidebarShortNotesView: View {
         let isSelected = selectedURL?.standardizedFileURL == entry.url.standardizedFileURL
         let isChecked = mergeSelection.contains(entry.url.standardizedFileURL)
         return LeafspanHoverContainer { isHovered in
-            Button {
-                if isSelectingForMerge {
-                    toggleMergeSelection(entry.url)
-                } else {
-                    onOpenFile(entry.url)
-                }
-            } label: {
-                VStack(alignment: .leading, spacing: 5) {
+            VStack(alignment: .leading, spacing: 5) {
+                Button {
+                    handleRowTap(entry)
+                } label: {
                     HStack(alignment: .top, spacing: 6) {
                         if isSelectingForMerge {
                             Image(systemName: isChecked ? "checkmark.circle.fill" : "circle")
@@ -278,47 +389,32 @@ struct SidebarShortNotesView: View {
                             .multilineTextAlignment(.leading)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
-
-                    HStack(spacing: 6) {
-                        if entry.note.isPinned {
-                            Image(systemName: "pin.fill")
-                                .font(.system(size: 9.5))
-                                .foregroundStyle(theme.brandAccent)
-                        }
-                        if entry.note.source?.hasPrefix("voice") == true {
-                            Image(systemName: "waveform")
-                                .font(.system(size: 9.5))
-                                .foregroundStyle(.secondary)
-                        }
-                        Text(formattedRelativeDate(entry.note.createdAt))
-                            .font(.system(size: 10.5))
-                            .foregroundStyle(.tertiary)
-                        Spacer(minLength: 4)
-                        ForEach(entry.note.tags.prefix(2), id: \.self) { tag in
-                            Text("#\(tag)")
-                                .font(.system(size: 10, weight: .medium))
-                                .foregroundStyle(.secondary)
-                        }
-                    }
+                    .contentShape(Rectangle())
                 }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 8)
-                .background(
-                    isSelected || isChecked
-                        ? theme.brandAccent.opacity(colorScheme == .dark ? 0.16 : 0.10)
-                        : (isHovered ? Color.primary.opacity(colorScheme == .dark ? 0.06 : 0.04) : Color.primary.opacity(colorScheme == .dark ? 0.03 : 0.02)),
-                    in: RoundedRectangle(cornerRadius: 8, style: .continuous)
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .strokeBorder(
-                            entry.note.isPinned ? theme.brandAccent.opacity(0.32) : Color.primary.opacity(0.06),
-                            lineWidth: 0.5
-                        )
-                )
-                .contentShape(Rectangle())
+                .buttonStyle(.plain)
+
+                shortNoteRowFooter(entry, isHovered: isHovered)
             }
-            .buttonStyle(.plain)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
+            .background(
+                isSelected || isChecked
+                    ? theme.brandAccent.opacity(colorScheme == .dark ? 0.16 : 0.10)
+                    : (isHovered ? Color.primary.opacity(colorScheme == .dark ? 0.06 : 0.04) : Color.primary.opacity(colorScheme == .dark ? 0.03 : 0.02)),
+                in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .strokeBorder(
+                        entry.note.isPinned ? theme.brandAccent.opacity(0.32) : Color.primary.opacity(0.06),
+                        lineWidth: 0.5
+                    )
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .onTapGesture {
+                handleRowTap(entry)
+            }
+            .accessibilityAddTraits(.isButton)
             .onHover { hovering in
                 if hovering { onPrefetchFile(entry.url) }
             }
@@ -329,8 +425,66 @@ struct SidebarShortNotesView: View {
         .pointingHandCursor()
     }
 
+    private func shortNoteRowFooter(_ entry: LeafspanShortNoteStore.Entry, isHovered: Bool) -> some View {
+        HStack(spacing: 6) {
+            if entry.note.isPinned {
+                Image(systemName: "pin.fill")
+                    .font(.system(size: 9.5))
+                    .foregroundStyle(theme.brandAccent)
+            }
+            if entry.note.source?.hasPrefix("voice") == true {
+                Image(systemName: "waveform")
+                    .font(.system(size: 9.5))
+                    .foregroundStyle(.secondary)
+            }
+            Text(formattedRelativeDate(entry.note.createdAt))
+                .font(.system(size: 10.5))
+                .foregroundStyle(.tertiary)
+            Spacer(minLength: 4)
+            if isHovered && !isSelectingForMerge {
+                let isItemBusy = mutationGate.isItemInFlight(entry.url)
+                HStack(spacing: 2) {
+                    Button {
+                        togglePin(entry)
+                    } label: {
+                        Image(systemName: entry.note.isPinned ? "pin.fill" : "pin")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(entry.note.isPinned ? theme.brandAccent : .secondary)
+                            .frame(width: 20, height: 18)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(isItemBusy)
+                    .help(entry.note.isPinned ? (isChinese ? "取消置顶" : "Unpin") : (isChinese ? "置顶" : "Pin"))
+                    .accessibilityLabel(entry.note.isPinned ? (isChinese ? "取消置顶" : "Unpin") : (isChinese ? "置顶" : "Pin"))
+
+                    Button {
+                        promoteToLongNote(entry)
+                    } label: {
+                        Image(systemName: "arrow.up.doc")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 20, height: 18)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(isItemBusy)
+                    .help(isChinese ? "转为长笔记" : "Promote to Long Note")
+                    .accessibilityLabel(isChinese ? "转为长笔记" : "Promote to Long Note")
+                }
+            } else {
+                ForEach(entry.note.tags.prefix(2), id: \.self) { tag in
+                    Text("#\(tag)")
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+
     @ViewBuilder
     private func shortNoteContextMenu(_ entry: LeafspanShortNoteStore.Entry) -> some View {
+        let isItemBusy = mutationGate.isItemInFlight(entry.url)
         Button {
             togglePin(entry)
         } label: {
@@ -341,18 +495,26 @@ struct SidebarShortNotesView: View {
                 systemImage: entry.note.isPinned ? "pin.slash" : "pin"
             )
         }
+        .disabled(isItemBusy)
 
         Button {
             promoteToLongNote(entry)
         } label: {
             Label(isChinese ? "转为长笔记" : "Promote to Long Note", systemImage: "arrow.up.doc")
         }
+        .disabled(isItemBusy)
 
-        Button {
-            isSelectingForMerge = true
-            toggleMergeSelection(entry.url)
-        } label: {
-            Label(isChinese ? "加入合并" : "Select for Merge", systemImage: "doc.on.doc")
+        if SidebarShortNotesFilter.canEnterMerge(itemCount: entries.count) {
+            Button {
+                activeFilter = SidebarShortNotesFilter.filterForEnteringMerge(
+                    current: activeFilter,
+                    entries: entries
+                )
+                isSelectingForMerge = true
+                toggleMergeSelection(entry.url)
+            } label: {
+                Label(isChinese ? "加入合并" : "Select for Merge", systemImage: "doc.on.doc")
+            }
         }
 
         Divider()
@@ -362,19 +524,32 @@ struct SidebarShortNotesView: View {
         } label: {
             Label(isChinese ? "删除" : "Delete", systemImage: "trash")
         }
+        .disabled(isItemBusy)
     }
 
     private var emptyState: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(isChinese ? "暂无短笔记" : "No Short Notes Yet")
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(.secondary)
-            Text(isChinese
-                 ? "在上方输入框随手记录灵感，或由 iPhone/iPad 小组件与语音速记同步而来。支持随时置顶、转为长笔记或多选合并。"
-                 : "Capture fleeting thoughts above or sync from iPhone/iPad widgets and voice capture. Pin, promote, or merge into long notes anytime.")
-                .font(.caption)
-                .foregroundStyle(.tertiary)
-                .fixedSize(horizontal: false, vertical: true)
+            if !entries.isEmpty && activeFilter != .all {
+                Text(isChinese ? "没有匹配的短笔记" : "No matching short notes")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(.secondary)
+                Button(isChinese ? "清除筛选" : "Clear Filter") {
+                    activeFilter = .all
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.mini)
+                .accessibilityIdentifier("leafspan.shortNotes.clearFilter")
+            } else {
+                Text(isChinese ? "暂无短笔记" : "No Short Notes Yet")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(.secondary)
+                Text(isChinese
+                     ? "在上方输入框随手记录灵感，或由 iPhone/iPad 小组件与语音速记同步而来。支持随时置顶、转为长笔记或多选合并。"
+                     : "Capture fleeting thoughts above or sync from iPhone/iPad widgets and voice capture. Pin, promote, or merge into long notes anytime.")
+                    .font(.caption)
+                    .foregroundStyle(.tertiary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
@@ -383,7 +558,11 @@ struct SidebarShortNotesView: View {
     private func loadShortNotes() async {
         guard let root else {
             entries = []
+            mergeSelection.removeAll()
+            isSelectingForMerge = false
+            activeFilter = .all
             showsLegacyMigrationBanner = false
+            isLoading = false
             return
         }
         isLoading = true
@@ -395,15 +574,23 @@ struct SidebarShortNotesView: View {
         }.value
         guard !Task.isCancelled else { return }
         entries = result.0
+        let validURLs = Set(entries.map { $0.url.standardizedFileURL })
+        mergeSelection.formIntersection(validURLs)
+        if isSelectingForMerge && validURLs.count < 2 {
+            isSelectingForMerge = false
+            mergeSelection.removeAll()
+        }
+        activeFilter = SidebarShortNotesFilter.reconciled(activeFilter, for: entries)
         showsLegacyMigrationBanner = result.1
         isLoading = false
     }
 
     private func saveInlineShortNote() {
         let trimmed = composerText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let root, !trimmed.isEmpty else { return }
+        guard let root, !trimmed.isEmpty, mutationGate.beginInlineSave() else { return }
         composerText = ""
         Task {
+            defer { mutationGate.endInlineSave() }
             do {
                 _ = try await Task.detached(priority: .userInitiated) {
                     try LeafspanShortNoteStore.createShortNote(
@@ -416,7 +603,9 @@ struct SidebarShortNotesView: View {
                 onWorkspaceMutated()
                 onShowMessage(isChinese ? "已保存短笔记" : "Saved Short Note")
             } catch {
-                composerText = trimmed
+                if composerText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    composerText = trimmed
+                }
                 onShowMessage(error.localizedDescription)
             }
         }
@@ -424,11 +613,18 @@ struct SidebarShortNotesView: View {
 
     private func togglePin(_ entry: LeafspanShortNoteStore.Entry) {
         let url = entry.url
+        guard mutationGate.beginItemMutation(url) else { return }
         Task {
+            defer { mutationGate.endItemMutation(url) }
             do {
-                let pinned = try await Task.detached(priority: .userInitiated) {
-                    try LeafspanShortNoteStore.togglePin(at: url)
-                }.value
+                let pinned: Bool
+                if let onTogglePin {
+                    pinned = try await onTogglePin(url)
+                } else {
+                    pinned = try await Task.detached(priority: .userInitiated) {
+                        try LeafspanShortNoteStore.togglePin(at: url)
+                    }.value
+                }
                 reloadNonce &+= 1
                 onShowMessage(pinned ? (isChinese ? "已置顶" : "Pinned") : (isChinese ? "已取消置顶" : "Unpinned"))
             } catch {
@@ -440,13 +636,24 @@ struct SidebarShortNotesView: View {
     private func promoteToLongNote(_ entry: LeafspanShortNoteStore.Entry) {
         guard let root else { return }
         let url = entry.url
+        guard mutationGate.beginItemMutation(url) else { return }
         Task {
+            defer { mutationGate.endItemMutation(url) }
             do {
-                let newURL = try await Task.detached(priority: .userInitiated) {
-                    try LeafspanShortNoteStore.promoteToLongNote(at: url, workspaceRoot: root)
-                }.value
+                let newURL: URL
+                let handledByCoordinator = onPromoteToLongNote != nil
+                if let onPromoteToLongNote {
+                    newURL = try await onPromoteToLongNote(url)
+                } else {
+                    newURL = try await Task.detached(priority: .userInitiated) {
+                        try LeafspanShortNoteStore.promoteToLongNote(at: url, workspaceRoot: root)
+                    }.value
+                }
+                mergeSelection.remove(url.standardizedFileURL)
                 reloadNonce &+= 1
-                onWorkspaceMutated()
+                if !handledByCoordinator {
+                    onWorkspaceMutated()
+                }
                 onOpenFile(newURL)
                 onShowMessage(isChinese ? "已转为长笔记" : "Promoted to Long Note")
             } catch {
@@ -460,10 +667,14 @@ struct SidebarShortNotesView: View {
         let selectedURLs = entries
             .map(\.url)
             .filter { mergeSelection.contains($0.standardizedFileURL) }
-        guard selectedURLs.count >= 2 else { return }
+        guard selectedURLs.count >= 2, mutationGate.beginMerge() else { return }
         let defaultTitle = isChinese ? "短笔记汇编" : "Short Notes Synthesis"
         Task {
+            defer { mutationGate.endMerge() }
             do {
+                if let onPrepareReadShortNotes {
+                    try await onPrepareReadShortNotes(selectedURLs)
+                }
                 let mergedURL = try await Task.detached(priority: .userInitiated) {
                     try LeafspanShortNoteStore.mergeToLongNote(
                         urls: selectedURLs,
@@ -486,7 +697,16 @@ struct SidebarShortNotesView: View {
 
     private func deleteShortNote(_ entry: LeafspanShortNoteStore.Entry) {
         let url = entry.url
+        guard mutationGate.beginItemMutation(url) else { return }
         Task {
+            defer { mutationGate.endItemMutation(url) }
+            if let onDeleteShortNote {
+                guard await onDeleteShortNote(url) else { return }
+                mergeSelection.remove(url.standardizedFileURL)
+                reloadNonce &+= 1
+                onShowMessage(isChinese ? "已移至废纸篓" : "Moved to Trash")
+                return
+            }
             do {
                 try await Task.detached(priority: .userInitiated) {
                     try FileManager.default.trashItem(at: url, resultingItemURL: nil)
@@ -502,8 +722,9 @@ struct SidebarShortNotesView: View {
     }
 
     private func migrateLegacyQuickCapture() {
-        guard let root else { return }
+        guard let root, mutationGate.beginLegacyMigration() else { return }
         Task {
+            defer { mutationGate.endLegacyMigration() }
             do {
                 let count = try await Task.detached(priority: .userInitiated) {
                     try LeafspanShortNoteStore.migrateLegacyQuickCaptureIfNeeded(workspaceRoot: root)

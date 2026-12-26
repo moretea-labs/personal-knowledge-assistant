@@ -94,45 +94,11 @@ struct SemanticCache {
 }
 
 // Bounded single-view cache for the Han-script literal substring fallback in
-// fts() below. At large corpus scale (220k+ chunks) that fallback is a full
-// chunks.text scan (instr(c.text,?)>0); without a cache, repeated identical
-// short-Chinese-term queries re-ran that scan every time (including "warm"
-// repeats through the persistent native handle used by the long-running PKS
-// server process). Same revision-invalidation discipline as SemanticCache:
-// SQLite remains canonical, this is purely a derived, rebuildable view.
+// fts() and the metadata() catalog scan used by auto-mode search. Same
+// revision-invalidation discipline as SemanticCache: SQLite remains canonical,
+// these are purely derived, rebuildable views.
 mod literal_cache;
-use literal_cache::{LiteralCache, LiteralCandidate};
-
-// Bounded single-view cache for the metadata() catalog scan used by every
-// auto-mode search. At real corpus scale (7,500+ documents) this is a full
-// documents-table + corrections-table (aliases) read on every single call,
-// including repeated identical queries through the persistent native handle
-// used by the long-running PKS server process. Same revision-invalidation
-// discipline as SemanticCache/LiteralCache: cached rows are unfiltered (the
-// existing per-row source/type/date/pdf/needle filtering below still runs
-// fresh every call against the cached rows), so correctness is unchanged.
-#[derive(Debug, Clone)]
-struct CatalogRow {
-    id: String,
-    title: String,
-    uri: String,
-    source_id: String,
-    source_type: String,
-    document_type: Option<String>,
-    modified_at: Option<String>,
-    index_status: Option<String>,
-    title_key: String,
-    path_key: String,
-    is_pdf: bool,
-    aliases: Vec<String>,
-    tags: Vec<String>,
-}
-
-#[derive(Debug)]
-struct CatalogCache {
-    revision: (i64, i64),
-    rows: Vec<CatalogRow>,
-}
+use literal_cache::{CatalogCache, CatalogRow, LiteralCache, LiteralCandidate};
 
 pub struct PksHandle {
     db: Connection,
@@ -217,11 +183,12 @@ impl PksHandle {
             .catalog_cache
             .borrow()
             .as_ref()
-            .is_some_and(|cache| cache.revision == catalog_revision);
+            .is_some_and(|cache| cache.is_fresh(catalog_revision));
         if !cache_hit {
             let catalog_rows = search_helpers::load_catalog_rows(&self.db)?;
             *self.catalog_cache.borrow_mut() = Some(CatalogCache {
                 revision: catalog_revision,
+                cached_at: std::time::Instant::now(),
                 rows: catalog_rows,
             });
         }
@@ -396,71 +363,13 @@ impl PksHandle {
         Ok((total_changes, data_version))
     }
 
-    fn rank_semantic_candidates(
-        &self,
-        req: &SearchRequest,
-        limit: usize,
-        query_vector: &[f64],
-        candidates: &[SemanticCandidate],
-    ) -> Vec<SearchResult> {
-        let q_norm = vector_norm_f64(query_vector);
-        let mut ranked: Vec<SearchResult> = Vec::with_capacity(limit.min(32));
-        for candidate in candidates {
-            if req.exclude_uri.as_deref() == Some(candidate.uri.as_str())
-                || !matches_filters(
-                    req,
-                    &candidate.source_id,
-                    candidate.document_type.as_deref(),
-                    candidate.modified_at.as_deref(),
-                )
-            {
-                continue;
-            }
-            let similarity =
-                cosine_with_norms(query_vector, q_norm, &candidate.vector, candidate.norm);
-            if similarity <= 0.12 {
-                continue;
-            }
-            let weighted = similarity * 0.82;
-            if ranked.len() >= limit && weighted <= ranked.last().unwrap().score {
-                continue;
-            }
-            let idx = ranked.partition_point(|existing| existing.score >= weighted);
-            if idx >= limit {
-                continue;
-            }
-            ranked.insert(
-                idx,
-                SearchResult {
-                    document_id: candidate.document_id.clone(),
-                    chunk_id: Some(candidate.chunk_id.clone()),
-                    title: candidate.title.clone(),
-                    uri: candidate.uri.clone(),
-                    source_type: candidate.source_type.clone(),
-                    document_type: candidate.document_type.clone(),
-                    modified_at: candidate.modified_at.clone(),
-                    snippet: make_snippet(&candidate.text, &req.query),
-                    score: weighted,
-                    reasons: vec!["semantic_hash".into()],
-                    page: candidate.page,
-                    heading_path: candidate.heading_path.clone(),
-                    index_status: candidate.index_status.clone(),
-                },
-            );
-            if ranked.len() > limit {
-                ranked.pop();
-            }
-        }
-        ranked
-    }
-
     fn semantic(&self, req: &SearchRequest, limit: usize) -> rusqlite::Result<Vec<SearchResult>> {
         let revision = self.semantic_revision()?;
         {
             let cache = self.semantic_cache.borrow();
             if let Some(cache) = cache.as_ref().filter(|cache| cache.revision == revision) {
                 let query_vector = hash_embedding(&req.query, cache.dimensions as usize);
-                return Ok(self.rank_semantic_candidates(
+                return Ok(search_helpers::rank_semantic_candidates(
                     req,
                     limit,
                     &query_vector,
@@ -511,22 +420,22 @@ impl PksHandle {
                     continue;
                 };
                 vector_bytes += vec_bytes;
-                if cache_eligible {
-                    if total_scanned > 5000 || vector_bytes > SEMANTIC_CACHE_VECTOR_BUDGET_BYTES {
-                        cache_eligible = false;
-                        small_corpus_cache.clear();
-                    } else {
-                        small_corpus_cache.push(candidate.clone());
-                    }
-                }
                 search_helpers::consider_semantic_candidate(
                     req,
                     limit,
                     &query_vector,
                     q_norm,
-                    candidate,
+                    &candidate,
                     &mut top_k,
                 );
+                if cache_eligible {
+                    if total_scanned > 5000 || vector_bytes > SEMANTIC_CACHE_VECTOR_BUDGET_BYTES {
+                        cache_eligible = false;
+                        small_corpus_cache.clear();
+                    } else {
+                        small_corpus_cache.push(candidate);
+                    }
+                }
             }
             if batch_count < batch_size {
                 break;

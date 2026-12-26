@@ -250,6 +250,20 @@ struct MindMapWheelCapture: NSViewRepresentable {
         return view.bounds.contains(view.convert(screenPoint, from: nil))
     }
 
+    static func sanitizedScrollDelta(
+        deltaX: CGFloat,
+        deltaY: CGFloat,
+        hasPreciseDeltas: Bool
+    ) -> CGSize? {
+        let multiplier: CGFloat = hasPreciseDeltas ? 1 : 16
+        let width = deltaX * multiplier
+        let height = deltaY * multiplier
+        let safeWidth = width.isFinite ? width : 0
+        let safeHeight = height.isFinite ? height : 0
+        guard safeWidth != 0 || safeHeight != 0 else { return nil }
+        return CGSize(width: safeWidth, height: safeHeight)
+    }
+
     func makeNSView(context: Context) -> WheelView {
         let view = WheelView()
         view.onScroll = onScroll
@@ -277,12 +291,13 @@ struct MindMapWheelCapture: NSViewRepresentable {
                       MindMapWheelCapture.contains(event.locationInWindow, in: self, window: window) else {
                     return event
                 }
-                let multiplier: CGFloat = event.hasPreciseScrollingDeltas ? 1 : 16
-                let delta = CGSize(
-                    width: event.scrollingDeltaX * multiplier,
-                    height: event.scrollingDeltaY * multiplier
-                )
-                if delta != .zero { self.onScroll(delta) }
+                if let delta = MindMapWheelCapture.sanitizedScrollDelta(
+                    deltaX: event.scrollingDeltaX,
+                    deltaY: event.scrollingDeltaY,
+                    hasPreciseDeltas: event.hasPreciseScrollingDeltas
+                ) {
+                    self.onScroll(delta)
+                }
                 // This event belongs to the hovered canvas, not a surrounding scroll view.
                 return nil
             }

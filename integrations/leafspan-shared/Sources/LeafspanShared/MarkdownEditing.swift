@@ -601,9 +601,9 @@ public enum MarkdownEditing {
         let selected = ns.substring(with: range)
         let delimiter = inlineCodeDelimiter(for: selected)
         let normalized = selected
-            .replacingOccurrences(of: "\r\n", with: " ")
-            .replacingOccurrences(of: "\r", with: " ")
-            .replacingOccurrences(of: "\n", with: " ")
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .components(separatedBy: .newlines)
+            .joined(separator: " ")
         let preservesBoundarySpaces = normalized.hasPrefix(" ") && normalized.hasSuffix(" ")
             && normalized.contains(where: { $0 != " " })
         let separatesBoundaryBackticks = selected.hasPrefix("`") || selected.hasSuffix("`")
@@ -633,6 +633,9 @@ public enum MarkdownEditing {
 
     private static func escapedLinkLabel(_ text: String) -> String {
         text
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .components(separatedBy: .newlines)
+            .joined(separator: " ")
             .replacingOccurrences(of: "&", with: "&amp;")
             .replacingOccurrences(of: "\\", with: "&#92;")
             .replacingOccurrences(of: "<", with: "&lt;")

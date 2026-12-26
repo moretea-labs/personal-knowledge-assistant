@@ -315,4 +315,113 @@ final class MarkdownOutlineTests: XCTestCase {
         XCTAssertNotEqual(headings[1].sectionID, headings[2].sectionID)
         XCTAssertNotEqual(headings[1].utf16Offset, headings[2].utf16Offset)
     }
+
+    func testLineRangeHandlesCRLFAndStandaloneCRWithoutTrailingCR() throws {
+        let crlf = "# Title 😀\r\nSecond\r\n"
+        let nsCRLF = crlf as NSString
+        XCTAssertEqual(
+            nsCRLF.substring(with: try XCTUnwrap(MarkdownOutline.lineRange(in: crlf, lineIndex: 0))),
+            "# Title 😀"
+        )
+        XCTAssertEqual(
+            nsCRLF.substring(with: try XCTUnwrap(MarkdownOutline.lineRange(in: crlf, lineIndex: 1))),
+            "Second"
+        )
+        XCTAssertEqual(MarkdownOutline.lineRange(in: crlf, lineIndex: 2), NSRange(location: nsCRLF.length, length: 0))
+        XCTAssertNil(MarkdownOutline.lineRange(in: crlf, lineIndex: 3))
+        XCTAssertNil(MarkdownOutline.lineRange(in: crlf, lineIndex: -1))
+
+        let crOnly = "First\rSecond"
+        let nsCR = crOnly as NSString
+        XCTAssertEqual(
+            nsCR.substring(with: try XCTUnwrap(MarkdownOutline.lineRange(in: crOnly, lineIndex: 0))),
+            "First"
+        )
+        XCTAssertEqual(
+            nsCR.substring(with: try XCTUnwrap(MarkdownOutline.lineRange(in: crOnly, lineIndex: 1))),
+            "Second"
+        )
+        XCTAssertNil(MarkdownOutline.lineRange(in: crOnly, lineIndex: 2))
+    }
+
+    func testPreviewSectionStartLinesMatchBetweenLFAndCRLFIncludingLargeChunking() throws {
+        let lfSmall = "# Title\nIntro\n## First\nBody 1\n\n## Second\nBody 2\n"
+        let crlfSmall = lfSmall.replacingOccurrences(of: "\n", with: "\r\n")
+        let lfSmallStarts = MarkdownOutline.previewSectionStartLines(in: lfSmall)
+        let crlfSmallStarts = MarkdownOutline.previewSectionStartLines(in: crlfSmall)
+        XCTAssertEqual(crlfSmallStarts, lfSmallStarts)
+        XCTAssertEqual(lfSmallStarts, [0, 2, 5])
+
+        let paragraph = String(repeating: "Alpha beta gamma delta. ", count: 40)
+        let lfLarge = Array(repeating: paragraph, count: 20).joined(separator: "\n\n") + "\n\n"
+        let crlfLarge = lfLarge.replacingOccurrences(of: "\n", with: "\r\n")
+        let lfLargeStarts = MarkdownOutline.previewSectionStartLines(in: lfLarge)
+        let crlfLargeStarts = MarkdownOutline.previewSectionStartLines(in: crlfLarge)
+        XCTAssertGreaterThan(lfLargeStarts.count, 1)
+        XCTAssertEqual(crlfLargeStarts, lfLargeStarts)
+
+        for startLine in crlfLargeStarts {
+            XCTAssertNotNil(MarkdownOutline.lineRange(in: crlfLarge, lineIndex: startLine))
+        }
+    }
+
+    func testEffectiveAuxiliaryPresentationFallsBackToSheetWhenNarrow() {
+        XCTAssertEqual(
+            NotesGeometry.effectiveAuxiliaryPresentation(
+                preference: "pane",
+                availableWidth: 800,
+                minimumMainWidth: 640
+            ),
+            "sheet",
+            "Narrow windows that present the inspector as a modal sheet must report sheet presentation so heading/link/annotation jumps auto-dismiss."
+        )
+        XCTAssertEqual(
+            NotesGeometry.effectiveAuxiliaryPresentation(
+                preference: "pane",
+                availableWidth: 1200,
+                minimumMainWidth: 640
+            ),
+            "pane"
+        )
+        XCTAssertEqual(
+            NotesGeometry.effectiveAuxiliaryPresentation(
+                preference: "sheet",
+                availableWidth: 1600,
+                minimumMainWidth: 640
+            ),
+            "sheet"
+        )
+    }
+
+    func testMenuBarKeyboardShortcutsHaveNoCommandCollisions() throws {
+        let appURL = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .appendingPathComponent("Sources/PKSNotes/PKSNotesApp.swift")
+        let source = try String(contentsOf: appURL, encoding: .utf8)
+        let lines = source.components(separatedBy: .newlines)
+        guard let commandsStart = lines.firstIndex(where: { $0.contains(".commands {") }),
+              let commandsEnd = lines[commandsStart...].firstIndex(where: { $0.contains("private struct SearchStateInvalidationHost") }) else {
+            return XCTFail("Could not locate .commands block in PKSNotesApp.swift")
+        }
+
+        let regex = try NSRegularExpression(pattern: #"\.keyboardShortcut\(([^)]+)\)"#)
+        var seen: [String: Int] = [:]
+        for idx in commandsStart..<commandsEnd {
+            let line = lines[idx]
+            let range = NSRange(line.startIndex..., in: line)
+            for match in regex.matches(in: line, range: range) {
+                guard let cap = Range(match.range(at: 1), in: line) else { continue }
+                let normalized = line[cap].replacingOccurrences(of: " ", with: "")
+                if let firstLine = seen[normalized] {
+                    XCTFail("Duplicate menu keyboard shortcut \(normalized) at lines \(firstLine + 1) and \(idx + 1)")
+                } else {
+                    seen[normalized] = idx
+                }
+            }
+        }
+        XCTAssertNotNil(seen[#""p",modifiers:.command"#], "Quick Open must own Cmd+P")
+        XCTAssertNotNil(seen[#""v",modifiers:[.command,.shift]"#], "Paste as Plain Text must own Cmd+Shift+V")
+    }
 }

@@ -94,4 +94,81 @@ final class LeafspanIPadImagePreviewTests: XCTestCase {
         XCTAssertTrue(drawing.strokes.isEmpty)
         XCTAssertTrue(coordinator.lastKnownDrawing.strokes.isEmpty)
     }
+
+    func testImageInkCanvasIsolatesUndoManagerAndClearsOnSync() throws {
+        var drawing = PKDrawing()
+        let binding = Binding(get: { drawing }, set: { drawing = $0 })
+        let inkCanvas = IPadImageInkCanvas(
+            drawing: binding,
+            tool: PKInkingTool(.pen, color: .systemRed, width: 3.5),
+            onStrokeCommitted: { _, _ in }
+        )
+        let coordinator = inkCanvas.makeCoordinator()
+        let canvas = LeafspanPKCanvasView()
+        let externalWindowUndo = UndoManager()
+        var externalValue = 0
+        externalWindowUndo.registerUndo(withTarget: canvas) { _ in
+            externalValue = 42
+        }
+
+        let canvasUndo = try XCTUnwrap(canvas.undoManager)
+        XCTAssertFalse(canvasUndo === externalWindowUndo)
+        XCTAssertTrue(externalWindowUndo.canUndo)
+
+        canvasUndo.registerUndo(withTarget: canvas) { _ in }
+        XCTAssertTrue(canvasUndo.canUndo)
+
+        let stroke = makeStroke(yOffset: 10)
+        drawing = PKDrawing(strokes: [stroke])
+        IPadImageInkCanvas.syncCanvas(canvas, drawing: drawing, coordinator: coordinator)
+
+        XCTAssertFalse(canvasUndo.canUndo, "External canvas sync must clear dedicated canvas undo stack")
+        XCTAssertTrue(externalWindowUndo.canUndo, "External window undo stack must remain isolated and untouched")
+        XCTAssertEqual(externalValue, 0)
+    }
+
+    func testAnnotationSessionStateRejectsStaleSaveAfterReloadOrDisappear() {
+        let session = IPadImageAnnotationSessionState()
+        let gen1 = session.beginLoadGeneration()
+        XCTAssertTrue(session.isCurrent(gen1))
+
+        // Refresh / reload advances generation -> in-flight gen1 save must be treated as stale.
+        let gen2 = session.beginLoadGeneration()
+        XCTAssertNotEqual(gen1, gen2)
+        XCTAssertFalse(session.isCurrent(gen1))
+        XCTAssertTrue(session.isCurrent(gen2))
+
+        // Disappearing invalidates current generation until re-appearing.
+        session.markDisappeared()
+        XCTAssertFalse(session.isCurrent(gen2))
+
+        session.markAppeared()
+        XCTAssertTrue(session.isCurrent(gen2))
+    }
+
+    func testImageAnnotationToolbarPolicyEnforcesTargetsSaveGateSelectionAndZoomFormatting() {
+        XCTAssertGreaterThanOrEqual(IPadImageAnnotationToolbarPolicy.minimumInteractiveTarget, 44)
+
+        XCTAssertFalse(IPadImageAnnotationToolbarPolicy.canSave(strokeCount: 0, isSaving: false))
+        XCTAssertFalse(IPadImageAnnotationToolbarPolicy.canSave(strokeCount: 2, isSaving: true))
+        XCTAssertTrue(IPadImageAnnotationToolbarPolicy.canSave(strokeCount: 1, isSaving: false))
+
+        XCTAssertTrue(IPadImageAnnotationToolbarPolicy.showsColorSwatches(toolKind: 0))
+        XCTAssertTrue(IPadImageAnnotationToolbarPolicy.showsColorSwatches(toolKind: 1))
+        XCTAssertFalse(IPadImageAnnotationToolbarPolicy.showsColorSwatches(toolKind: 2))
+
+        XCTAssertTrue(IPadImageAnnotationToolbarPolicy.showsStrokeWidthTiers(toolKind: 0))
+        XCTAssertFalse(IPadImageAnnotationToolbarPolicy.showsStrokeWidthTiers(toolKind: 1))
+        XCTAssertFalse(IPadImageAnnotationToolbarPolicy.showsStrokeWidthTiers(toolKind: 2))
+
+        XCTAssertTrue(IPadImageAnnotationToolbarPolicy.isToolSelected(0, activeToolKind: 0))
+        XCTAssertFalse(IPadImageAnnotationToolbarPolicy.isToolSelected(1, activeToolKind: 0))
+        XCTAssertTrue(IPadImageAnnotationToolbarPolicy.isSwatchSelected(2, activeColorIndex: 2))
+        XCTAssertFalse(IPadImageAnnotationToolbarPolicy.isSwatchSelected(0, activeColorIndex: 2))
+        XCTAssertTrue(IPadImageAnnotationToolbarPolicy.isWidthTierSelected(1, activeWidthTier: 1))
+        XCTAssertFalse(IPadImageAnnotationToolbarPolicy.isWidthTierSelected(0, activeWidthTier: 1))
+
+        XCTAssertEqual(IPadImageAnnotationToolbarPolicy.zoomPercentageText(effectiveScale: 1.5), "150%")
+        XCTAssertEqual(IPadImageAnnotationToolbarPolicy.zoomPercentageText(effectiveScale: 2.2), "220%")
+    }
 }

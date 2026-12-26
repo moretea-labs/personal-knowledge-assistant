@@ -151,7 +151,7 @@ enum MacLiveMarkdownStyler {
 
         let source = textStorage.string
         let nsText = source as NSString
-        let doc = LeafspanLiveMarkdownEngine.parse(
+        let doc = LiveMarkdownParsedDocumentCache.parse(
             source,
             externalReferenceDefinitions: externalReferenceDefinitions
         )
@@ -197,13 +197,17 @@ enum MacLiveMarkdownStyler {
             }
             if !presentDecorations.contains(.inlineCodePills) {
                 for span in line.inlineSpans {
-                    if case .inlineCode = span {
+                    switch span {
+                    case .inlineCode, .inlineMath, .wikiLink:
                         presentDecorations.insert(.inlineCodePills)
-                        break
-                    } else if case .inlineMath = span {
-                        presentDecorations.insert(.inlineCodePills)
+                    case .link(_, let urlString, _, _):
+                        if LeafspanLinkKind.classify(urlString: urlString) == .internalWorkspace {
+                            presentDecorations.insert(.inlineCodePills)
+                        }
+                    default:
                         break
                     }
+                    if presentDecorations.contains(.inlineCodePills) { break }
                 }
             }
             let isActive = isFocused && line.isActive(selection: selection)
@@ -447,12 +451,21 @@ enum MacLiveMarkdownStyler {
         let isOrdered: Bool = if case .orderedList = line.kind { true } else { false }
         let extraChars = max(0, (line.syntaxPrefixRange?.length ?? 0) - 3)
         let orderedExtra: CGFloat = isOrdered ? CGFloat(extraChars) * 8 : 0
-        let p = cachedParagraph(key: "list:\(theme.lineSpacing):\(levelInt):\(isOrdered):\(extraChars)") {
+        let contentIndent = (isOrdered ? 28 + orderedExtra : 24) + level * 18
+        let firstIndent = (!isActive && !isOrdered) ? contentIndent : (8 + level * 18)
+        let isPrefixOnly = !isActive
+            && !isOrdered
+            && (line.syntaxPrefixRange.map { NSMaxRange($0) >= NSMaxRange(line.lineRange) } ?? false)
+        let p = cachedParagraph(key: "list:\(theme.lineSpacing):\(levelInt):\(isOrdered):\(extraChars):\(isActive):\(isPrefixOnly):\(Int((theme.bodyFontSize * 10).rounded()))") {
             let p = NSMutableParagraphStyle()
             p.lineSpacing = theme.lineSpacing
             p.paragraphSpacing = max(3, theme.lineSpacing * 0.5)
-            p.firstLineHeadIndent = 8 + level * 18
-            p.headIndent = (isOrdered ? 28 + orderedExtra : 24) + level * 18
+            p.firstLineHeadIndent = firstIndent
+            p.headIndent = contentIndent
+            if isPrefixOnly {
+                let bodyFont = makeBodyFont(size: theme.bodyFontSize, serif: theme.useSerifFont, bold: false, italic: false)
+                p.minimumLineHeight = ceil(bodyFont.ascender - bodyFont.descender + bodyFont.leading)
+            }
             return p
         }
         storage.addAttribute(.paragraphStyle, value: p, range: line.lineRange)
@@ -472,6 +485,7 @@ enum MacLiveMarkdownStyler {
             ], range: prefix)
         } else {
             storage.addAttributes([
+                .font: hiddenFont,
                 .foregroundColor: NSColor.clear,
                 .leafspanBulletMarker: LiveMarkdownBulletMarker(level: levelInt, color: theme.accentColor)
             ], range: prefix)
@@ -682,11 +696,25 @@ enum MacLiveMarkdownStyler {
             }
             storage.addAttributes(attrs, range: line.lineRange)
         case .referenceDefinition:
-            let refFont = NSFont.monospacedSystemFont(ofSize: max(11, theme.bodyFontSize - 2.5), weight: .regular)
-            storage.addAttributes([
-                .font: refFont,
-                .foregroundColor: isActive ? theme.syntaxRevealColor : theme.mutedInkColor.withAlphaComponent(0.50)
-            ], range: line.lineRange)
+            if isActive {
+                let refFont = NSFont.monospacedSystemFont(ofSize: max(11, theme.bodyFontSize - 2.5), weight: .regular)
+                storage.addAttributes([
+                    .font: refFont,
+                    .foregroundColor: theme.syntaxRevealColor
+                ], range: line.lineRange)
+            } else {
+                let collapsed = NSMutableParagraphStyle()
+                collapsed.minimumLineHeight = 0.01
+                collapsed.maximumLineHeight = 0.01
+                collapsed.lineSpacing = 0
+                collapsed.paragraphSpacing = 0
+                collapsed.paragraphSpacingBefore = 0
+                storage.addAttributes([
+                    .font: hiddenFont,
+                    .foregroundColor: NSColor.clear,
+                    .paragraphStyle: collapsed
+                ], range: line.fullLineRange)
+            }
         case .footnoteDefinition:
             applyFootnoteDefinitionStyle(line, to: storage, isActive: isActive, theme: theme)
         }
@@ -957,7 +985,8 @@ enum MacLiveMarkdownInlineStyler {
             storage.addAttributes([.font: spanMonoFont, .foregroundColor: theme.codeTextColor, .leafspanInlineCodeBackground: theme.codeBackgroundColor], range: content)
             styleMarker(lead); styleMarker(trail)
         case .inlineMath(let content, let lead, let trail):
-            storage.addAttributes([.font: spanMonoFont, .foregroundColor: theme.accentColor, .leafspanInlineCodeBackground: theme.codeBackgroundColor.withAlphaComponent(0.55)], range: content)
+            let mathFont = LiveMarkdownFontCache.bodyFont(size: baseFontSize, serif: true, bold: preserveBold, italic: true)
+            storage.addAttributes([.font: mathFont, .foregroundColor: theme.inkColor, .leafspanInlineCodeBackground: theme.codeBackgroundColor.withAlphaComponent(0.28)], range: content)
             styleMarker(lead); styleMarker(trail)
         case .image(let alt, _, let lead, let trail):
             if alt.length > 0 {
@@ -972,18 +1001,10 @@ enum MacLiveMarkdownInlineStyler {
                 storage.addAttributes([.font: monoFont, .foregroundColor: isActiveLine ? theme.syntaxRevealColor : theme.mutedInkColor], range: trail)
             }
         case .link(let label, let urlString, let lead, let trail):
-            var attrs: [NSAttributedString.Key: Any] = [.foregroundColor: theme.linkColor, .underlineStyle: NSUnderlineStyle.single.rawValue]
-            if let url = LeafspanWikiLinkCodec.linkURL(for: urlString) {
-                attrs[.link] = url
-            }
-            storage.addAttributes(attrs, range: label)
+            storage.addAttributes(LiveMarkdownLinkStyleHelper.attributes(forURLString: urlString, theme: theme), range: label)
             styleMarker(lead); styleMarker(trail)
         case .wikiLink(let label, let target, let lead, let trail):
-            var attrs: [NSAttributedString.Key: Any] = [.foregroundColor: theme.linkColor, .underlineStyle: NSUnderlineStyle.single.rawValue]
-            if let url = LeafspanWikiLinkCodec.wikiLinkURL(for: target) {
-                attrs[.link] = url
-            }
-            storage.addAttributes(attrs, range: label)
+            storage.addAttributes(LiveMarkdownLinkStyleHelper.wikiLinkAttributes(forTarget: target, theme: theme), range: label)
             styleMarker(lead); styleMarker(trail)
         case .footnoteReference(let label, let lead, let trail):
             let fnFont = NSFont.systemFont(ofSize: max(10, baseFontSize - 4), weight: .semibold)

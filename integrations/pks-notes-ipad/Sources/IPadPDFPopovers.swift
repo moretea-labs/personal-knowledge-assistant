@@ -3,6 +3,9 @@ import PDFKit
 import SwiftUI
 
 struct IPadPDFOutlineSheet: View {
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.dismiss) private var dismiss
+
     let items: [IPadPDFOutlineItem]
     let theme: IPadActiveTheme
     let onSelectPage: (Int) -> Void
@@ -33,6 +36,7 @@ struct IPadPDFOutlineSheet: View {
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
+                        .accessibilityIdentifier("leafspan.pdf.outline.item.\(item.id)")
                     }
                 }
                 .padding(12)
@@ -40,6 +44,14 @@ struct IPadPDFOutlineSheet: View {
             .background(theme.canvas)
             .navigationTitle(String(localized: "Outline"))
             .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                if horizontalSizeClass == .compact {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button(String(localized: "Done")) { dismiss() }
+                            .accessibilityIdentifier("leafspan.pdf.outline.done")
+                    }
+                }
+            }
         }
         .adaptivePopoverFrame(width: 320, height: 420)
         .presentationDetents([.medium, .large])
@@ -47,6 +59,9 @@ struct IPadPDFOutlineSheet: View {
 }
 
 struct IPadPDFSearchSheet: View {
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.dismiss) private var dismiss
+
     @Binding var query: String
     let hits: [IPadPDFSearchHit]
     let theme: IPadActiveTheme
@@ -71,14 +86,20 @@ struct IPadPDFSearchSheet: View {
                         Button(action: onClear) {
                             Image(systemName: "xmark.circle.fill")
                                 .foregroundStyle(theme.mutedInk)
+                                .frame(
+                                    minWidth: LeafspanDesignMetrics.minimumInteractiveTarget,
+                                    minHeight: LeafspanDesignMetrics.minimumInteractiveTarget
+                                )
+                                .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel(String(localized: "Clear Search"))
                         .accessibilityIdentifier("leafspan.pdf.search.clear")
                     }
                 }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 9)
+                .padding(.leading, 12)
+                .padding(.trailing, 4)
+                .frame(minHeight: LeafspanDesignMetrics.minimumInteractiveTarget)
                 .background(theme.surface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                 .padding(12)
 
@@ -89,6 +110,14 @@ struct IPadPDFSearchSheet: View {
             .background(theme.canvas)
             .navigationTitle(String(localized: "Search PDF"))
             .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                if horizontalSizeClass == .compact {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button(String(localized: "Done")) { dismiss() }
+                            .accessibilityIdentifier("leafspan.pdf.search.done")
+                    }
+                }
+            }
             .onChange(of: query) { _, newValue in
                 onSearch(newValue)
             }
@@ -131,9 +160,16 @@ struct IPadPDFSearchSheet: View {
                             }
                             .padding(.horizontal, 12)
                             .padding(.vertical, 8)
+                            .frame(
+                                maxWidth: .infinity,
+                                minHeight: LeafspanDesignMetrics.minimumInteractiveTarget,
+                                alignment: .leading
+                            )
+                            .contentShape(Rectangle())
                             .background(theme.surface.opacity(0.6), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                         }
                         .buttonStyle(.plain)
+                        .accessibilityIdentifier("leafspan.pdf.search.hit.\(hit.id)")
                     }
                 }
                 .padding(12)
@@ -143,19 +179,26 @@ struct IPadPDFSearchSheet: View {
 }
 
 struct IPadPDFHighlightsSheet: View {
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.dismiss) private var dismiss
+
     let highlights: [IPadPDFHighlightItem]
+    var citedRegions: [LeafspanPDFCitedRegion] = []
+    var isInPopover: Bool = false
     let theme: IPadActiveTheme
-    let formatCitation: (String?, Int) -> String
+    let formatCitation: (IPadPDFHighlightItem) -> String
     let onSelectHighlight: (IPadPDFHighlightItem) -> Void
     let onEditNote: (IPadPDFHighlightItem) -> Void
     let onQuoteToNote: (IPadPDFHighlightItem) -> Void
     let onDeleteHighlight: (IPadPDFHighlightItem) -> Void
     let onCopyAll: () -> Void
+    var onSelectCitedRegion: (LeafspanPDFCitedRegion) -> Void = { _ in }
+    var onOpenCitingNote: (LeafspanPDFCitedRegion) -> Void = { _ in }
 
     var body: some View {
         NavigationStack {
             Group {
-                if highlights.isEmpty {
+                if highlights.isEmpty && citedRegions.isEmpty {
                     VStack(spacing: 10) {
                         Image(systemName: "highlighter")
                             .font(.system(size: 28, weight: .light))
@@ -168,8 +211,26 @@ struct IPadPDFHighlightsSheet: View {
                 } else {
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 8) {
-                            ForEach(highlights) { item in
-                                highlightRow(item)
+                            if !citedRegions.isEmpty {
+                                Text(String(localized: "Cited in Notes"))
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(theme.secondaryInk)
+                                    .padding(.horizontal, 4)
+                                ForEach(citedRegions) { region in
+                                    citedRegionRow(region)
+                                }
+                            }
+                            if !highlights.isEmpty {
+                                if !citedRegions.isEmpty {
+                                    Text(String(localized: "Highlights"))
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(theme.secondaryInk)
+                                        .padding(.top, 6)
+                                        .padding(.horizontal, 4)
+                                }
+                                ForEach(highlights) { item in
+                                    highlightRow(item)
+                                }
                             }
                         }
                         .padding(12)
@@ -180,6 +241,12 @@ struct IPadPDFHighlightsSheet: View {
             .navigationTitle(String(localized: "Highlights"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                if horizontalSizeClass == .compact && !isInPopover {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button(String(localized: "Done")) { dismiss() }
+                            .accessibilityIdentifier("leafspan.pdf.highlights.done")
+                    }
+                }
                 if !highlights.isEmpty {
                     ToolbarItem(placement: .topBarTrailing) {
                         Button(String(localized: "Copy All"), action: onCopyAll)
@@ -189,12 +256,64 @@ struct IPadPDFHighlightsSheet: View {
                 }
             }
         }
-        .adaptivePopoverFrame(width: 340, height: 420)
-        .presentationDetents([.medium, .large])
+        .modifier(IPadHighlightsAdaptiveFrameModifier(isInPopover: isInPopover))
+    }
+
+    private func citedRegionRow(_ region: LeafspanPDFCitedRegion) -> some View {
+        HStack(alignment: .top, spacing: 4) {
+            Button {
+                onSelectCitedRegion(region)
+            } label: {
+                HStack(alignment: .top, spacing: 8) {
+                    Image(systemName: "text.quote")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(theme.accent)
+                        .frame(width: 18, height: 18)
+                        .padding(.top, 2)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(
+                            region.excerpt.isEmpty
+                                ? String(format: String(localized: "Page %d citation"), region.anchor.page)
+                                : region.excerpt
+                        )
+                            .font(.subheadline)
+                            .foregroundStyle(theme.ink)
+                            .lineLimit(3)
+                            .multilineTextAlignment(.leading)
+                        Text("\(region.sourceTitle) · p.\(region.anchor.page)")
+                            .font(.caption2)
+                            .foregroundStyle(theme.mutedInk)
+                    }
+                    Spacer(minLength: 4)
+                }
+                .frame(
+                    maxWidth: .infinity,
+                    minHeight: LeafspanDesignMetrics.minimumInteractiveTarget,
+                    alignment: .topLeading
+                )
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("leafspan.pdf.cited.item")
+
+            highlightIconButton(
+                systemName: "doc.text",
+                font: .caption.weight(.medium),
+                foregroundStyle: theme.accent,
+                accessibilityLabel: String(localized: "Open Citing Note"),
+                identifier: "leafspan.pdf.cited.openNote"
+            ) {
+                onOpenCitingNote(region)
+            }
+        }
+        .padding(.leading, 10)
+        .padding(.trailing, 4)
+        .padding(.vertical, 8)
+        .background(theme.selectionFill.opacity(0.45), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
     }
 
     private func highlightRow(_ item: IPadPDFHighlightItem) -> some View {
-        HStack(alignment: .top, spacing: 10) {
+        HStack(alignment: .top, spacing: 4) {
             Button {
                 onSelectHighlight(item)
             } label: {
@@ -223,49 +342,91 @@ struct IPadPDFHighlightsSheet: View {
                     }
                     Spacer(minLength: 4)
                 }
+                .frame(
+                    maxWidth: .infinity,
+                    minHeight: LeafspanDesignMetrics.minimumInteractiveTarget,
+                    alignment: .topLeading
+                )
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .accessibilityIdentifier("leafspan.pdf.highlights.item")
 
-            Button {
-                onEditNote(item)
-            } label: {
-                Image(systemName: "note.text")
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(theme.secondaryInk)
-                    .frame(width: 28, height: 30)
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(String(localized: "Edit Note"))
-            .accessibilityIdentifier("leafspan.pdf.highlights.editNote")
+            HStack(spacing: 0) {
+                highlightIconButton(
+                    systemName: "note.text",
+                    font: .caption.weight(.medium),
+                    foregroundStyle: theme.secondaryInk,
+                    accessibilityLabel: String(localized: "Edit Note"),
+                    identifier: "leafspan.pdf.highlights.editNote"
+                ) {
+                    onEditNote(item)
+                }
 
-            Button {
-                onQuoteToNote(item)
-            } label: {
-                Image(systemName: "quote.bubble")
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(theme.accent)
-                    .frame(width: 28, height: 30)
-            }
-            .buttonStyle(.plain)
-            .draggable(formatCitation(item.excerpt, item.pageNumber))
-            .accessibilityLabel(String(localized: "Quote to Note"))
-            .accessibilityIdentifier("leafspan.pdf.highlights.quoteToNote")
+                highlightIconButton(
+                    systemName: "quote.bubble",
+                    font: .caption.weight(.medium),
+                    foregroundStyle: theme.accent,
+                    accessibilityLabel: String(localized: "Quote to Note"),
+                    identifier: "leafspan.pdf.highlights.quoteToNote"
+                ) {
+                    onQuoteToNote(item)
+                }
+                .draggable(formatCitation(item))
 
-            Button(role: .destructive) {
-                onDeleteHighlight(item)
-            } label: {
-                Image(systemName: "trash")
-                    .font(.caption)
-                    .foregroundStyle(.red.opacity(0.8))
-                    .frame(width: 28, height: 30)
+                highlightIconButton(
+                    systemName: "trash",
+                    font: .caption,
+                    foregroundStyle: .red.opacity(0.8),
+                    role: .destructive,
+                    accessibilityLabel: String(localized: "Delete"),
+                    identifier: "leafspan.pdf.highlights.delete"
+                ) {
+                    onDeleteHighlight(item)
+                }
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel(String(localized: "Delete"))
-            .accessibilityIdentifier("leafspan.pdf.highlights.delete")
         }
-        .padding(10)
+        .padding(.leading, 10)
+        .padding(.trailing, 4)
+        .padding(.vertical, 8)
         .background(theme.surface.opacity(0.7), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+    }
+
+    /// Standard 44x44pt icon action button for PDF cited-region and highlight rows.
+    private func highlightIconButton(
+        systemName: String,
+        font: Font,
+        foregroundStyle: Color,
+        role: ButtonRole? = nil,
+        accessibilityLabel: String,
+        identifier: String,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(role: role, action: action) {
+            Image(systemName: systemName)
+                .font(font)
+                .foregroundStyle(foregroundStyle)
+                .frame(
+                    minWidth: LeafspanDesignMetrics.minimumInteractiveTarget,
+                    minHeight: LeafspanDesignMetrics.minimumInteractiveTarget
+                )
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(accessibilityLabel)
+        .accessibilityIdentifier(identifier)
+    }
+}
+
+private struct IPadHighlightsAdaptiveFrameModifier: ViewModifier {
+    let isInPopover: Bool
+
+    func body(content: Content) -> some View {
+        if isInPopover {
+            content.frame(width: 340, height: 420)
+        } else {
+            content.adaptivePopoverFrame(width: 340, height: 420)
+        }
     }
 }
 
@@ -316,6 +477,40 @@ struct IPadPDFNoteEditorSheet: View {
     }
 }
 
+@MainActor
+final class IPadPDFDeferredSheetActionController: ObservableObject {
+    private var pendingAction: (() -> Void)?
+
+    var hasPendingAction: Bool {
+        pendingAction != nil
+    }
+
+    func request(
+        deferUntilDismiss: Bool,
+        dismiss: () -> Void,
+        perform: @escaping () -> Void
+    ) {
+        cancelPending()
+        guard deferUntilDismiss else {
+            dismiss()
+            perform()
+            return
+        }
+        pendingAction = perform
+        dismiss()
+    }
+
+    func handleDismissed() {
+        guard let action = pendingAction else { return }
+        pendingAction = nil
+        action()
+    }
+
+    func cancelPending() {
+        pendingAction = nil
+    }
+}
+
 struct IPadPDFModalsModifier: ViewModifier {
     @Binding var isChoosingStudyNote: Bool
     let availableNotes: [LeafspanDocument]
@@ -327,12 +522,31 @@ struct IPadPDFModalsModifier: ViewModifier {
     @Binding var pdfSaveErrorMessage: String?
     @Binding var studyNoteError: String?
 
+    @StateObject private var studyNotePickerFollowUp = IPadPDFDeferredSheetActionController()
+
     func body(content: Content) -> some View {
         content
-            .sheet(isPresented: $isChoosingStudyNote) {
+            .onChange(of: isChoosingStudyNote) { _, isPresented in
+                if isPresented {
+                    studyNotePickerFollowUp.cancelPending()
+                }
+            }
+            .onDisappear {
+                studyNotePickerFollowUp.cancelPending()
+            }
+            .sheet(
+                isPresented: $isChoosingStudyNote,
+                onDismiss: { studyNotePickerFollowUp.handleDismissed() }
+            ) {
                 IPadStudyNotePicker(
                     notes: availableNotes,
-                    onSelect: onChooseStudyNote
+                    onSelect: { selected in
+                        studyNotePickerFollowUp.request(
+                            deferUntilDismiss: true,
+                            dismiss: { isChoosingStudyNote = false },
+                            perform: { onChooseStudyNote(selected) }
+                        )
+                    }
                 )
             }
             .sheet(item: $editingPDFNoteTarget) { draft in
@@ -369,6 +583,60 @@ struct IPadPDFModalsModifier: ViewModifier {
             } message: {
                 Text(studyNoteError ?? "")
             }
+    }
+}
+
+struct IPadPDFModalCoordinationModifier: ViewModifier {
+    let url: URL
+    @ObservedObject var foundation: IPadWorkspaceFoundationState
+    @Binding var showsPDFSearch: Bool
+    @Binding var showsPDFHighlights: Bool
+    @Binding var showsPDFDictation: Bool
+    let onActivatePDFPane: () -> Void
+    let onCancelHighlightsFollowUp: () -> Void
+    var onCancelDictationFollowUp: (() -> Void)? = nil
+
+    func body(content: Content) -> some View {
+        content
+            .onChange(of: showsPDFSearch) { _, isPresented in
+                if isPresented {
+                    onActivatePDFPane()
+                    clearCompetingModals(for: .search)
+                }
+            }
+            .onChange(of: showsPDFDictation) { _, isPresented in
+                if isPresented {
+                    onActivatePDFPane()
+                    onCancelDictationFollowUp?()
+                    clearCompetingModals(for: .dictation)
+                }
+            }
+            .onChange(of: showsPDFHighlights) { _, isPresented in
+                if isPresented {
+                    onActivatePDFPane()
+                    onCancelHighlightsFollowUp()
+                    clearCompetingModals(for: .highlights)
+                }
+            }
+            .onChange(of: foundation.interaction.inspector) { _, _ in
+                if foundation.isInspectorPresented(.outline, forDocumentURL: url) {
+                    clearCompetingModals(for: .outline)
+                }
+            }
+    }
+
+    private func clearCompetingModals(for active: IPadPDFModalKind) {
+        var outline = foundation.isInspectorPresented(.outline, forDocumentURL: url)
+        IPadPDFModalCoordinationPolicy.clearCompetingModals(
+            for: active,
+            isOutlinePresented: &outline,
+            showsHighlights: &showsPDFHighlights,
+            showsSearch: &showsPDFSearch,
+            showsDictation: &showsPDFDictation
+        )
+        if !outline && foundation.isInspectorPresented(.outline, forDocumentURL: url) {
+            foundation.closeInspector()
+        }
     }
 }
 

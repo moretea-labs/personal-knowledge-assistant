@@ -70,14 +70,34 @@ enum MarkdownOutline {
     /// One UTF-16 line-position authority for native editor navigation.
     static func lineRange(in source: String, lineIndex: Int) -> NSRange? {
         guard lineIndex >= 0 else { return nil }
-        let lines = source.components(separatedBy: "\n")
-        guard lines.indices.contains(lineIndex) else { return nil }
+        let nsSource = source as NSString
+        let totalLength = nsSource.length
+        var currentLine = 0
+        var lineStart = 0
+        var cursor = 0
 
-        var location = 0
-        for index in 0..<lineIndex {
-            location += (lines[index] as NSString).length + 1
+        while cursor < totalLength {
+            let unit = nsSource.character(at: cursor)
+            if unit == 13 || unit == 10 {
+                if currentLine == lineIndex {
+                    return NSRange(location: lineStart, length: cursor - lineStart)
+                }
+                if unit == 13, cursor + 1 < totalLength, nsSource.character(at: cursor + 1) == 10 {
+                    cursor += 2
+                } else {
+                    cursor += 1
+                }
+                lineStart = cursor
+                currentLine += 1
+            } else {
+                cursor += 1
+            }
         }
-        return NSRange(location: location, length: (lines[lineIndex] as NSString).length)
+
+        if currentLine == lineIndex {
+            return NSRange(location: lineStart, length: totalLength - lineStart)
+        }
+        return nil
     }
 
     /// Build the compact raw-Markdown section locator used by editor→reader
@@ -105,7 +125,7 @@ enum MarkdownOutline {
         var firstLine = 0
         for section in sections {
             result.append(firstLine)
-            firstLine += section.markdown.components(separatedBy: "\n").count
+            firstLine += section.markdown.utf8.reduce(1) { $1 == 0x0A ? $0 + 1 : $0 }
         }
         return result
     }

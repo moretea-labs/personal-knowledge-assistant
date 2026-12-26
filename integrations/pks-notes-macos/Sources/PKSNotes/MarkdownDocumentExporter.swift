@@ -17,7 +17,13 @@ final class MarkdownDocumentExporter: NSObject, WKNavigationDelegate {
 
     private var webView: WKWebView?
     private var pendingAction: PendingAction?
+    private var activePrintOperation: NSPrintOperation?
+    private var activePrintCompletion: ((Result<Void, Error>) -> Void)?
     private var readyPollTask: Task<Void, Never>?
+
+    var hasActivePrintSessionForTesting: Bool {
+        activePrintOperation != nil || activePrintCompletion != nil
+    }
 
     func exportHTML(
         markdown: String,
@@ -189,13 +195,39 @@ final class MarkdownDocumentExporter: NSObject, WKNavigationDelegate {
             operation.showsPrintPanel = true
             operation.showsProgressPanel = true
             if let window {
-                operation.runModal(for: window, delegate: nil, didRun: nil, contextInfo: nil)
+                // runModal(for:delegate:didRun:contextInfo:) returns immediately while the
+                // print sheet stays open asynchronously; retain webView and operation until
+                // printOperationDidRun fires so printing never reads a deallocated WKWebView.
+                activePrintOperation = operation
+                activePrintCompletion = onComplete
+                operation.runModal(
+                    for: window,
+                    delegate: self,
+                    didRun: #selector(printOperationDidRun(_:success:contextInfo:)),
+                    contextInfo: nil
+                )
             } else {
                 operation.run()
+                self.webView = nil
+                onComplete(.success(()))
             }
-            self.webView = nil
-            onComplete(.success(()))
         }
+    }
+
+    @objc private func printOperationDidRun(
+        _ printOperation: NSPrintOperation,
+        success: Bool,
+        contextInfo: UnsafeMutableRawPointer?
+    ) {
+        finishModalPrintSession()
+    }
+
+    func finishModalPrintSession() {
+        let completion = activePrintCompletion
+        activePrintCompletion = nil
+        activePrintOperation = nil
+        webView = nil
+        completion?(.success(()))
     }
 
     private func finishWithError(_ error: Error) {

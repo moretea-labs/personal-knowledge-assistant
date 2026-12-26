@@ -234,7 +234,18 @@ public enum LeafspanMarkdownHTMLExporter {
         fallback: String
     ) -> String {
         guard let pair else { return fallback }
-        return isDark ? pair.dark : pair.light
+        return sanitizedHexColor(isDark ? pair.dark : pair.light, fallback: fallback)
+    }
+
+    private static func sanitizedHexColor(_ raw: String, fallback: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.range(
+            of: #"^#(?:[0-9A-Fa-f]{3}|[0-9A-Fa-f]{4}|[0-9A-Fa-f]{6}|[0-9A-Fa-f]{8})$"#,
+            options: .regularExpression
+        ) != nil else {
+            return fallback
+        }
+        return trimmed
     }
 
     // MARK: - Frontmatter & Reference Definitions
@@ -620,8 +631,8 @@ public enum LeafspanMarkdownHTMLExporter {
             if inline,
                let css = try? String(contentsOf: cssURL, encoding: .utf8),
                let js = try? String(contentsOf: jsURL, encoding: .utf8) {
-                tags.append("<style>\(css)</style>")
-                tags.append("<script>\(js)</script>")
+                tags.append("<style>\(escapeInlineRawText(css, tag: "style"))</style>")
+                tags.append("<script>\(escapeInlineRawText(js, tag: "script"))</script>")
             } else {
                 tags.append("<link rel=\"stylesheet\" href=\"katex.min.css\">")
                 tags.append("<script src=\"katex.min.js\"></script>")
@@ -631,12 +642,16 @@ public enum LeafspanMarkdownHTMLExporter {
             let mermaidURL = directory.appendingPathComponent("mermaid.min.js")
             if inline,
                let js = try? String(contentsOf: mermaidURL, encoding: .utf8) {
-                tags.append("<script>\(js)</script>")
+                tags.append("<script>\(escapeInlineRawText(js, tag: "script"))</script>")
             } else {
                 tags.append("<script src=\"mermaid.min.js\"></script>")
             }
         }
         return tags.joined(separator: "\n")
+    }
+
+    private static func escapeInlineRawText(_ raw: String, tag: String) -> String {
+        raw.replacingOccurrences(of: "</\(tag)", with: "<\\/\(tag)", options: .caseInsensitive)
     }
 
     private static func buildRichRenderScript(
@@ -658,11 +673,11 @@ public enum LeafspanMarkdownHTMLExporter {
             if (typeof katex !== 'undefined') {
               document.querySelectorAll('.leafspan-math-block').forEach((el) => {
                 const expr = el.getAttribute('data-math') || el.textContent || '';
-                katex.render(expr, el, { displayMode: true, throwOnError: false });
+                katex.render(expr, el, { displayMode: true, throwOnError: false, trust: false });
               });
               document.querySelectorAll('.leafspan-math-inline').forEach((el) => {
                 const expr = el.getAttribute('data-math') || el.textContent || '';
-                katex.render(expr, el, { displayMode: false, throwOnError: false });
+                katex.render(expr, el, { displayMode: false, throwOnError: false, trust: false });
               });
             }
             if (typeof mermaid !== 'undefined') {

@@ -180,29 +180,59 @@ final class IPadShelfThumbnailCache: @unchecked Sendable {
 
     func invalidate(url: URL) {
         let stdPath = url.standardizedFileURL.path
-        let key = stdPath as NSString
-        imageCache.removeObject(forKey: key)
-        excerptCache.removeObject(forKey: key)
+        removeCachedEntries(matching: [stdPath])
+    }
+
+    func invalidateSubtree(url: URL) {
+        let stdURL = url.standardizedFileURL
+        let stdPath = stdURL.path
+        let canonicalPath = stdURL.resolvingSymlinksInPath().standardizedFileURL.path
+        let candidates = Set([stdPath, canonicalPath])
+        let prefixes = candidates.map { $0 == "/" ? "/" : ($0.hasSuffix("/") ? $0 : $0 + "/") }
+
         stateLock.lock()
-        cachedImagePaths.remove(stdPath)
-        cachedExcerptPaths.remove(stdPath)
+        var matching = Set<String>([stdPath])
+        for path in cachedImagePaths where candidates.contains(path) || prefixes.contains(where: { path.hasPrefix($0) }) {
+            matching.insert(path)
+        }
+        for path in cachedExcerptPaths where candidates.contains(path) || prefixes.contains(where: { path.hasPrefix($0) }) {
+            matching.insert(path)
+        }
         stateLock.unlock()
-        let prefix = Self.fnv1aHex(stdPath) + "_"
+
+        removeCachedEntries(matching: Array(matching))
+    }
+
+    private func removeCachedEntries(matching paths: [String]) {
+        guard !paths.isEmpty else { return }
+        stateLock.lock()
+        for stdPath in paths {
+            let key = stdPath as NSString
+            imageCache.removeObject(forKey: key)
+            excerptCache.removeObject(forKey: key)
+            cachedImagePaths.remove(stdPath)
+            cachedExcerptPaths.remove(stdPath)
+        }
+        stateLock.unlock()
+
+        let prefixes = Set(paths.map { Self.fnv1aHex($0) + "_" })
         if let dir = diskCacheDirectory {
             Task.detached(priority: .background) {
                 let fm = FileManager.default
                 if let entries = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil) {
-                    for file in entries where file.lastPathComponent.hasPrefix(prefix) {
+                    for file in entries where prefixes.contains(where: { file.lastPathComponent.hasPrefix($0) }) {
                         try? fm.removeItem(at: file)
                     }
                 }
             }
         }
         DispatchQueue.main.async {
-            NotificationCenter.default.post(
-                name: .leafspanThumbnailDidInvalidate,
-                object: stdPath
-            )
+            for stdPath in paths {
+                NotificationCenter.default.post(
+                    name: .leafspanThumbnailDidInvalidate,
+                    object: stdPath
+                )
+            }
         }
     }
 
@@ -603,7 +633,7 @@ final class IPadShelfThumbnailCache: @unchecked Sendable {
         let raw = IPadCoordinatedFileReader.decodePrefixText(from: data)
         var lines: [String] = []
         var inFrontmatter = false
-        for (idx, rawLine) in raw.split(separator: "\n", omittingEmptySubsequences: false).enumerated() {
+        for (idx, rawLine) in raw.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).enumerated() {
             let trimmed = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
             if idx == 0 && trimmed == "---" {
                 inFrontmatter = true

@@ -86,62 +86,104 @@ public struct LeafspanDecodedText: Equatable, Sendable {
 
 public enum LeafspanTextEncodingPolicy: Sendable {
     public static func decode(_ data: Data) -> Result<LeafspanDecodedText, LeafspanTextEncodingError> {
+        decodeInternal(data, allowTrailingTruncation: false)
+    }
+
+    /// Decodes a fixed-size leading byte slice of a text file (UTF-8, UTF-8 BOM,
+    /// UTF-16LE, or UTF-16BE), safely trimming an incomplete trailing multi-byte
+    /// UTF-8 sequence, odd UTF-16 byte, or split UTF-16 surrogate pair at the slice boundary.
+    public static func decodePrefix(_ data: Data) -> Result<LeafspanDecodedText, LeafspanTextEncodingError> {
+        decodeInternal(data, allowTrailingTruncation: true)
+    }
+
+    private static func decodeInternal(
+        _ data: Data,
+        allowTrailingTruncation: Bool
+    ) -> Result<LeafspanDecodedText, LeafspanTextEncodingError> {
         if data.starts(with: [0xEF, 0xBB, 0xBF]) {
-            let payload = data.dropFirst(3)
-            guard !payload.contains(0x00) else { return .failure(.binaryDataDetected) }
-            guard let raw = String(data: Data(payload), encoding: .utf8) else {
-                return .failure(.unsupportedEncoding)
-            }
-            return .success(LeafspanDecodedText(
-                textNormalizedLF: LeafspanLineEnding.normalizeToLF(raw),
+            return decodeUTF8Payload(
+                Data(data.dropFirst(3)),
                 encoding: .utf8BOM,
-                originalLineEnding: LeafspanLineEnding.detect(in: raw)
-            ))
+                allowTrailingTruncation: allowTrailingTruncation
+            )
         }
 
         if data.starts(with: [0xFF, 0xFE]) {
-            guard data.count.isMultiple(of: 2),
-                  let raw = String(data: data, encoding: .utf16LittleEndian) else {
-                return .failure(.unsupportedEncoding)
-            }
-            let cleaned = raw.hasPrefix("\u{FEFF}") ? String(raw.dropFirst()) : raw
-            guard !cleaned.unicodeScalars.contains("\0") else {
-                return .failure(.binaryDataDetected)
-            }
-            return .success(LeafspanDecodedText(
-                textNormalizedLF: LeafspanLineEnding.normalizeToLF(cleaned),
-                encoding: .utf16LittleEndian,
-                originalLineEnding: LeafspanLineEnding.detect(in: cleaned)
-            ))
+            let slice = allowTrailingTruncation ? alignedUTF16Prefix(data, littleEndian: true) : data
+            return decodeUTF16(slice, encoding: .utf16LittleEndian, stringEncoding: .utf16LittleEndian)
         }
 
         if data.starts(with: [0xFE, 0xFF]) {
-            guard data.count.isMultiple(of: 2),
-                  let raw = String(data: data, encoding: .utf16BigEndian) else {
-                return .failure(.unsupportedEncoding)
-            }
-            let cleaned = raw.hasPrefix("\u{FEFF}") ? String(raw.dropFirst()) : raw
-            guard !cleaned.unicodeScalars.contains("\0") else {
-                return .failure(.binaryDataDetected)
-            }
+            let slice = allowTrailingTruncation ? alignedUTF16Prefix(data, littleEndian: false) : data
+            return decodeUTF16(slice, encoding: .utf16BigEndian, stringEncoding: .utf16BigEndian)
+        }
+
+        return decodeUTF8Payload(
+            data,
+            encoding: .utf8,
+            allowTrailingTruncation: allowTrailingTruncation
+        )
+    }
+
+    private static func decodeUTF8Payload(
+        _ payload: Data,
+        encoding: LeafspanTextEncodingKind,
+        allowTrailingTruncation: Bool
+    ) -> Result<LeafspanDecodedText, LeafspanTextEncodingError> {
+        guard !payload.contains(0x00) else { return .failure(.binaryDataDetected) }
+        if payload.isEmpty {
             return .success(LeafspanDecodedText(
-                textNormalizedLF: LeafspanLineEnding.normalizeToLF(cleaned),
-                encoding: .utf16BigEndian,
-                originalLineEnding: LeafspanLineEnding.detect(in: cleaned)
+                textNormalizedLF: "",
+                encoding: encoding,
+                originalLineEnding: .lf
             ))
         }
-
-        if data.contains(0x00) {
-            return .failure(.binaryDataDetected)
+        let minimumEnd = allowTrailingTruncation ? max(1, payload.count - 3) : payload.count
+        var end = payload.count
+        while end >= minimumEnd {
+            if let raw = String(data: payload.prefix(end), encoding: .utf8) {
+                return .success(LeafspanDecodedText(
+                    textNormalizedLF: LeafspanLineEnding.normalizeToLF(raw),
+                    encoding: encoding,
+                    originalLineEnding: LeafspanLineEnding.detect(in: raw)
+                ))
+            }
+            end -= 1
         }
+        return .failure(.unsupportedEncoding)
+    }
 
-        guard let raw = String(data: data, encoding: .utf8) else {
+    private static func alignedUTF16Prefix(_ data: Data, littleEndian: Bool) -> Data {
+        var end = data.count - (data.count % 2)
+        if end >= 4 {
+            let base = data.startIndex
+            let b0 = UInt16(data[base + end - 2])
+            let b1 = UInt16(data[base + end - 1])
+            let lastUnit = littleEndian ? (b0 | (b1 << 8)) : ((b0 << 8) | b1)
+            if (0xD800...0xDBFF).contains(lastUnit) {
+                end -= 2
+            }
+        }
+        return Data(data.prefix(end))
+    }
+
+    private static func decodeUTF16(
+        _ data: Data,
+        encoding: LeafspanTextEncodingKind,
+        stringEncoding: String.Encoding
+    ) -> Result<LeafspanDecodedText, LeafspanTextEncodingError> {
+        guard data.count.isMultiple(of: 2),
+              let raw = String(data: data, encoding: stringEncoding) else {
             return .failure(.unsupportedEncoding)
         }
+        let cleaned = raw.hasPrefix("\u{FEFF}") ? String(raw.dropFirst()) : raw
+        guard !cleaned.unicodeScalars.contains("\0") else {
+            return .failure(.binaryDataDetected)
+        }
         return .success(LeafspanDecodedText(
-            textNormalizedLF: LeafspanLineEnding.normalizeToLF(raw),
-            encoding: .utf8,
-            originalLineEnding: LeafspanLineEnding.detect(in: raw)
+            textNormalizedLF: LeafspanLineEnding.normalizeToLF(cleaned),
+            encoding: encoding,
+            originalLineEnding: LeafspanLineEnding.detect(in: cleaned)
         ))
     }
 

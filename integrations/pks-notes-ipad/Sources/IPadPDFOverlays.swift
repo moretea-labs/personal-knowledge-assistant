@@ -1,3 +1,4 @@
+import LeafspanShared
 import PDFKit
 import SwiftUI
 
@@ -18,16 +19,26 @@ struct IPadPDFInkToolbar: View {
     let onClearPageInk: () -> Void
     let onDone: () -> Void
 
-    private static let swatches: [(idx: Int, preview: Color)] = [
-        (0, Color(red: 0.12, green: 0.15, blue: 0.20)),
-        (1, .blue),
-        (2, .red),
-        (3, .orange),
+    private static let swatches: [(idx: Int, id: String, preview: Color)] = [
+        (0, "ink", Color(red: 0.12, green: 0.15, blue: 0.20)),
+        (1, "blue", .blue),
+        (2, "red", .red),
+        (3, "orange", .orange),
     ]
+
+    private static func swatchLabel(for id: String) -> String {
+        switch id {
+        case "ink": return String(localized: "Ink Black")
+        case "blue": return String(localized: "Blue")
+        case "red": return String(localized: "Red")
+        case "orange": return String(localized: "Orange")
+        default: return id
+        }
+    }
 
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
+            HStack(spacing: 6) {
                 toolSelectorGroup
                 if tool != .eraser {
                     Rectangle().fill(theme.hairline).frame(width: 1, height: 18)
@@ -40,8 +51,8 @@ struct IPadPDFInkToolbar: View {
                 Rectangle().fill(theme.hairline).frame(width: 1, height: 18)
                 actionButtonsGroup
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 7)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 2)
         }
         .scrollDisabled(horizontalSizeClass != .compact)
         .fixedSize(horizontal: horizontalSizeClass != .compact, vertical: true)
@@ -68,14 +79,17 @@ struct IPadPDFInkToolbar: View {
                 .foregroundStyle(tool == target ? theme.accent : theme.secondaryInk)
                 .frame(width: 30, height: 30)
                 .background(Circle().fill(tool == target ? theme.selectionFill : Color.clear))
+                .frame(minWidth: LeafspanDesignMetrics.minimumInteractiveTarget, minHeight: LeafspanDesignMetrics.minimumInteractiveTarget)
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel(label)
+        .accessibilityAddTraits(tool == target ? .isSelected : [])
         .accessibilityIdentifier("leafspan.pdf.ink.tool.\(String(describing: target))")
     }
 
     private var colorSwatchGroup: some View {
-        HStack(spacing: 7) {
+        HStack(spacing: 0) {
             ForEach(Self.swatches, id: \.idx) { swatch in
                 Button {
                     colorIndex = swatch.idx
@@ -88,14 +102,19 @@ struct IPadPDFInkToolbar: View {
                                 .strokeBorder(theme.accent, lineWidth: colorIndex == swatch.idx ? 2.2 : 0)
                                 .padding(-2.5)
                         )
+                        .frame(minWidth: LeafspanDesignMetrics.minimumInteractiveTarget, minHeight: LeafspanDesignMetrics.minimumInteractiveTarget)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel(Self.swatchLabel(for: swatch.id))
+                .accessibilityAddTraits(colorIndex == swatch.idx ? .isSelected : [])
+                .accessibilityIdentifier("leafspan.pdf.ink.color.\(swatch.id)")
             }
         }
     }
 
     private var widthTierGroup: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: 0) {
             ForEach(0..<2, id: \.self) { tier in
                 Button {
                     widthTier = tier
@@ -103,7 +122,8 @@ struct IPadPDFInkToolbar: View {
                     Circle()
                         .fill(widthTier == tier ? theme.accent : theme.secondaryInk)
                         .frame(width: tier == 0 ? 6 : 10, height: tier == 0 ? 6 : 10)
-                        .frame(width: 26, height: 26)
+                        .frame(minWidth: LeafspanDesignMetrics.minimumInteractiveTarget, minHeight: LeafspanDesignMetrics.minimumInteractiveTarget)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(tier == 0 ? String(localized: "Fine Stroke") : String(localized: "Medium Stroke"))
@@ -114,7 +134,7 @@ struct IPadPDFInkToolbar: View {
     }
 
     private var actionButtonsGroup: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 2) {
             if UIDevice.current.userInterfaceIdiom != .phone {
                 Button(action: onTogglePencilOnly) {
                     Image(systemName: pencilOnly ? "applepencil" : "hand.draw")
@@ -122,9 +142,12 @@ struct IPadPDFInkToolbar: View {
                         .foregroundStyle(pencilOnly ? theme.accent : theme.secondaryInk)
                         .frame(width: 28, height: 28)
                         .background(Circle().fill(pencilOnly ? theme.selectionFill : Color.clear))
+                        .frame(minWidth: LeafspanDesignMetrics.minimumInteractiveTarget, minHeight: LeafspanDesignMetrics.minimumInteractiveTarget)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel(String(localized: "Draw with Finger"))
+                .accessibilityLabel(String(localized: "Apple Pencil Only"))
+                .accessibilityAddTraits(pencilOnly ? .isSelected : [])
                 .accessibilityIdentifier("leafspan.pdf.ink.pencilOnly")
             }
 
@@ -132,7 +155,8 @@ struct IPadPDFInkToolbar: View {
                 Image(systemName: "arrow.uturn.backward")
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(canUndo ? theme.ink : theme.mutedInk)
-                    .frame(width: 28, height: 28)
+                    .frame(minWidth: LeafspanDesignMetrics.minimumInteractiveTarget, minHeight: LeafspanDesignMetrics.minimumInteractiveTarget)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .disabled(!canUndo)
@@ -144,7 +168,8 @@ struct IPadPDFInkToolbar: View {
                 Image(systemName: "arrow.uturn.forward")
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(canRedo ? theme.ink : theme.mutedInk)
-                    .frame(width: 28, height: 28)
+                    .frame(minWidth: LeafspanDesignMetrics.minimumInteractiveTarget, minHeight: LeafspanDesignMetrics.minimumInteractiveTarget)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .disabled(!canRedo)
@@ -156,7 +181,8 @@ struct IPadPDFInkToolbar: View {
                 Image(systemName: "trash")
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(.red.opacity(0.85))
-                    .frame(width: 28, height: 28)
+                    .frame(minWidth: LeafspanDesignMetrics.minimumInteractiveTarget, minHeight: LeafspanDesignMetrics.minimumInteractiveTarget)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel(String(localized: "Clear Page Ink"))
@@ -167,8 +193,10 @@ struct IPadPDFInkToolbar: View {
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(theme.accent)
                     .padding(.horizontal, 10)
-                    .padding(.vertical, 5)
+                    .padding(.vertical, 6)
                     .background(Capsule(style: .continuous).fill(theme.selectionFill))
+                    .frame(minHeight: LeafspanDesignMetrics.minimumInteractiveTarget)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .keyboardShortcut(.cancelAction)
@@ -177,10 +205,52 @@ struct IPadPDFInkToolbar: View {
     }
 }
 
+enum IPadPDFSelectedAnnotationStylePolicy {
+    static let minimumInteractiveTarget: CGFloat = LeafspanDesignMetrics.minimumInteractiveTarget
+
+    static func matchingSwatchID(
+        for color: UIColor?,
+        swatches: [(id: String, uiColor: UIColor)]
+    ) -> String? {
+        guard let target = srgbComponents(of: color) else { return nil }
+        var bestID: String?
+        var bestDistance = CGFloat.greatestFiniteMagnitude
+        for swatch in swatches {
+            guard let candidate = srgbComponents(of: swatch.uiColor) else { continue }
+            let dr = target.r - candidate.r
+            let dg = target.g - candidate.g
+            let db = target.b - candidate.b
+            let distance = sqrt(dr * dr + dg * dg + db * db)
+            if distance < bestDistance {
+                bestDistance = distance
+                bestID = swatch.id
+            }
+        }
+        return bestDistance <= 0.18 ? bestID : nil
+    }
+
+    private static func srgbComponents(of color: UIColor?) -> (r: CGFloat, g: CGFloat, b: CGFloat)? {
+        guard let color else { return nil }
+        if let srgbSpace = CGColorSpace(name: CGColorSpace.sRGB),
+           let converted = color.cgColor.converted(to: srgbSpace, intent: .defaultIntent, options: nil),
+           let components = converted.components,
+           components.count >= 3 {
+            return (components[0], components[1], components[2])
+        }
+        var r: CGFloat = 0
+        var g: CGFloat = 0
+        var b: CGFloat = 0
+        var a: CGFloat = 0
+        guard color.getRed(&r, green: &g, blue: &b, alpha: &a) else { return nil }
+        return (r, g, b)
+    }
+}
+
 struct IPadPDFSelectedAnnotationBar: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
     let active: IPadSelectedPDFAnnotation
+    var selectionRevision: UInt64 = 0
     let pageNumber: Int
     let citationText: String
     let theme: IPadActiveTheme
@@ -212,9 +282,28 @@ struct IPadPDFSelectedAnnotationBar: View {
         ]
     }
 
+    private static func swatchLabel(for id: String) -> String {
+        switch id {
+        case "ink": return String(localized: "Ink Black")
+        case "blue": return String(localized: "Blue")
+        case "red": return String(localized: "Red")
+        case "orange": return String(localized: "Orange")
+        case "yellow": return String(localized: "Yellow")
+        case "green": return String(localized: "Green")
+        case "pink": return String(localized: "Pink")
+        default: return id
+        }
+    }
+
+    private static func strokeLabel(for width: CGFloat) -> String {
+        if width < 3 { return String(localized: "Fine Stroke") }
+        if width < 6 { return String(localized: "Medium Stroke") }
+        return String(localized: "Bold Stroke")
+    }
+
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
+            HStack(spacing: 6) {
                 colorSwatchesRow
                 if isInk {
                     inkWidthsRow
@@ -226,8 +315,8 @@ struct IPadPDFSelectedAnnotationBar: View {
                 }
                 trailingButtons
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 8)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 2)
         }
         .scrollDisabled(horizontalSizeClass != .compact)
         .fixedSize(horizontal: horizontalSizeClass != .compact, vertical: true)
@@ -238,34 +327,61 @@ struct IPadPDFSelectedAnnotationBar: View {
     }
 
     private var colorSwatchesRow: some View {
-        HStack(spacing: 7) {
+        let _ = selectionRevision
+        let selectedID = IPadPDFSelectedAnnotationStylePolicy.matchingSwatchID(
+            for: active.annotation.color,
+            swatches: activeSwatches.map { ($0.id, $0.uiColor) }
+        )
+        return HStack(spacing: 0) {
             ForEach(activeSwatches, id: \.id) { swatch in
+                let isSelected = selectedID == swatch.id
                 Button {
                     onChangeColor(swatch.uiColor)
                 } label: {
                     Circle()
                         .fill(swatch.preview.opacity(isInk ? 0.95 : 0.75))
                         .frame(width: 22, height: 22)
-                        .overlay(Circle().strokeBorder(theme.ink.opacity(0.25), lineWidth: 1))
+                        .overlay(
+                            Circle()
+                                .strokeBorder(
+                                    isSelected ? theme.accent : theme.ink.opacity(0.25),
+                                    lineWidth: isSelected ? 2.2 : 1
+                                )
+                                .padding(isSelected ? -2.5 : 0)
+                        )
+                        .frame(
+                            minWidth: IPadPDFSelectedAnnotationStylePolicy.minimumInteractiveTarget,
+                            minHeight: IPadPDFSelectedAnnotationStylePolicy.minimumInteractiveTarget
+                        )
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel(Self.swatchLabel(for: swatch.id))
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
+                .accessibilityIdentifier("leafspan.pdf.selection.color.\(swatch.id)")
             }
         }
     }
 
     private var inkWidthsRow: some View {
-        HStack(spacing: 4) {
-            Rectangle().fill(theme.hairline).frame(width: 1, height: 18)
+        HStack(spacing: 0) {
+            Rectangle().fill(theme.hairline).frame(width: 1, height: 18).padding(.trailing, 2)
             ForEach([2.0, 4.5, 9.0], id: \.self) { width in
+                let _ = selectionRevision
+                let isSelected = abs((active.annotation.border?.lineWidth ?? 2.5) - width) < 0.8
                 Button {
                     onChangeWidth(width)
                 } label: {
                     Circle()
-                        .fill(abs((active.annotation.border?.lineWidth ?? 2.5) - width) < 0.8 ? theme.accent : theme.secondaryInk)
+                        .fill(isSelected ? theme.accent : theme.secondaryInk)
                         .frame(width: width < 3 ? 6 : (width < 6 ? 9 : 12), height: width < 3 ? 6 : (width < 6 ? 9 : 12))
-                        .frame(width: 24, height: 26)
+                        .frame(minWidth: LeafspanDesignMetrics.minimumInteractiveTarget, minHeight: LeafspanDesignMetrics.minimumInteractiveTarget)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel(Self.strokeLabel(for: width))
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
+                .accessibilityIdentifier("leafspan.pdf.selection.width.\(Int(width.rounded()))")
             }
         }
     }
@@ -280,6 +396,11 @@ struct IPadPDFSelectedAnnotationBar: View {
                     .padding(.horizontal, 8)
                     .padding(.vertical, 5)
                     .background(Capsule(style: .continuous).fill(theme.canvas))
+                    .frame(
+                        minWidth: IPadPDFSelectedAnnotationStylePolicy.minimumInteractiveTarget,
+                        minHeight: IPadPDFSelectedAnnotationStylePolicy.minimumInteractiveTarget
+                    )
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel(String(localized: "Edit Note"))
@@ -296,6 +417,11 @@ struct IPadPDFSelectedAnnotationBar: View {
                     .padding(.horizontal, 8)
                     .padding(.vertical, 5)
                     .background(Capsule(style: .continuous).fill(theme.selectionFill))
+                    .frame(
+                        minWidth: IPadPDFSelectedAnnotationStylePolicy.minimumInteractiveTarget,
+                        minHeight: IPadPDFSelectedAnnotationStylePolicy.minimumInteractiveTarget
+                    )
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .draggable(citationText)
@@ -306,7 +432,8 @@ struct IPadPDFSelectedAnnotationBar: View {
                 Image(systemName: "doc.on.doc")
                     .font(.system(size: 13.5, weight: .semibold))
                     .foregroundStyle(theme.ink)
-                    .frame(width: 30, height: 30)
+                    .frame(minWidth: LeafspanDesignMetrics.minimumInteractiveTarget, minHeight: LeafspanDesignMetrics.minimumInteractiveTarget)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel(String(localized: "Copy"))
@@ -315,7 +442,7 @@ struct IPadPDFSelectedAnnotationBar: View {
     }
 
     private var trailingButtons: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 4) {
             Button(role: .destructive, action: onRemove) {
                 Label(String(localized: "Remove"), systemImage: "trash")
                     .font(.caption.weight(.semibold))
@@ -323,6 +450,8 @@ struct IPadPDFSelectedAnnotationBar: View {
                     .padding(.horizontal, 8)
                     .padding(.vertical, 5)
                     .background(Capsule(style: .continuous).fill(Color.red.opacity(0.11)))
+                    .frame(minHeight: LeafspanDesignMetrics.minimumInteractiveTarget)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier("leafspan.pdf.selection.remove")
@@ -331,7 +460,8 @@ struct IPadPDFSelectedAnnotationBar: View {
                 Image(systemName: "xmark")
                     .font(.system(size: 11.5, weight: .bold))
                     .foregroundStyle(theme.mutedInk)
-                    .frame(width: 26, height: 26)
+                    .frame(minWidth: LeafspanDesignMetrics.minimumInteractiveTarget, minHeight: LeafspanDesignMetrics.minimumInteractiveTarget)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .keyboardShortcut(.cancelAction)
@@ -357,13 +487,20 @@ struct IPadPDFStatusToast: View {
                     Text(String(localized: "Undo"))
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(theme.accent)
+                        .padding(.horizontal, 8)
+                        .frame(
+                            minWidth: IPadPDFSelectedAnnotationStylePolicy.minimumInteractiveTarget,
+                            minHeight: IPadPDFSelectedAnnotationStylePolicy.minimumInteractiveTarget
+                        )
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("leafspan.pdf.toast.undo")
             }
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 8)
+        .padding(.leading, 14)
+        .padding(.trailing, canUndo ? 6 : 14)
+        .padding(.vertical, canUndo ? 0 : 8)
         .background(Capsule(style: .continuous).fill(theme.surface.opacity(0.96)))
         .overlay(Capsule(style: .continuous).strokeBorder(theme.hairline, lineWidth: 0.75))
         .shadow(color: Color.black.opacity(0.08), radius: 8, y: 3)
@@ -376,35 +513,69 @@ struct IPadPDFStudyNoteSplitView<PDFSurface: View>: View {
     @Binding var pendingPageReference: String?
     let isActive: Bool
     let onOpenStudyNoteLink: (URL) -> Bool
+    var onCloseStudyNote: (() -> Void)? = nil
     @ViewBuilder let pdfSurface: () -> PDFSurface
 
     var body: some View {
+        let isHandwrittenNote = studyNoteURL.pathExtension.lowercased() == "leafnote"
         IPadCompanionHost(
             activePane: $studyPane,
             primaryTitle: String(localized: "PDF"),
-            companionTitle: String(localized: "Notes")
+            companionTitle: studyNoteURL.deletingPathExtension().lastPathComponent,
+            showsSideBySideCompanionHeader: isHandwrittenNote,
+            onCloseCompanion: onCloseStudyNote
         ) {
             pdfSurface()
-        } companion: {
-            if studyNoteURL.pathExtension.lowercased() == "leafnote" {
-                IPadHandwrittenNoteView(
-                    url: studyNoteURL,
-                    isActive: isActive && studyPane == .companion
-                )
-                .id(studyNoteURL)
-            } else {
-                MarkdownFilePreview(
-                    url: studyNoteURL,
-                    presentation: .studyNote,
-                    insertionRequest: $pendingPageReference,
-                    onOpenLink: onOpenStudyNoteLink,
-                    isActive: isActive && studyPane == .companion,
-                    onActivate: {
-                        studyPane = .companion
+                .contentShape(Rectangle())
+                .simultaneousGesture(TapGesture().onEnded {
+                    let next = IPadPDFDocumentHelpers.paneForPrimaryInteraction(
+                        current: studyPane,
+                        showsStudyNote: true
+                    )
+                    if studyPane != next {
+                        studyPane = next
                     }
+                })
+        } companion: {
+            let companionActive = IPadPDFDocumentHelpers.isCompanionPaneActive(
+                hostActive: isActive,
+                showsStudyNote: true,
+                studyPane: studyPane
+            )
+            let activateCompanion = {
+                let next = IPadPDFDocumentHelpers.paneForCompanionInteraction(
+                    current: studyPane,
+                    showsStudyNote: true
                 )
-                .id(studyNoteURL)
+                if studyPane != next {
+                    studyPane = next
+                }
             }
+            Group {
+                if isHandwrittenNote {
+                    IPadHandwrittenNoteView(
+                        url: studyNoteURL,
+                        isActive: companionActive,
+                        onActivate: activateCompanion
+                    )
+                    .id(studyNoteURL)
+                } else {
+                    MarkdownFilePreview(
+                        url: studyNoteURL,
+                        presentation: .studyNote,
+                        insertionRequest: $pendingPageReference,
+                        onOpenLink: onOpenStudyNoteLink,
+                        isActive: companionActive,
+                        onActivate: activateCompanion,
+                        onCloseStudyNote: onCloseStudyNote
+                    )
+                    .id(studyNoteURL)
+                }
+            }
+            .contentShape(Rectangle())
+            .simultaneousGesture(TapGesture().onEnded {
+                activateCompanion()
+            })
         }
     }
 }
@@ -440,69 +611,85 @@ struct IPadPDFModeOverlayBar: View {
     let isPDFPaneActive: Bool
     let currentPage: Int
     let theme: IPadActiveTheme
-    let formatCitation: (String?, Int) -> String
+    let formatCitation: (String?, Int, LeafspanPDFSourceAnchor?) -> String
     let onSave: (PDFDocument) -> Void
     let onEditNote: (IPadPDFNoteDraft, String) -> Void
-    let onQuoteToNote: (String, Int) -> Void
+    let onQuoteToNote: (String, Int, LeafspanPDFSourceAnchor?) -> Void
     let onCopyExcerpt: (String) -> Void
 
     var body: some View {
-        if isPDFInkMode {
-            IPadPDFInkToolbar(
-                tool: $pdfInkTool,
-                colorIndex: $pdfInkColorIndex,
-                widthTier: $pdfInkWidthTier,
-                pencilOnly: Binding(
-                    get: { effectivePDFInkPencilOnly },
-                    set: { pdfInkPencilOnly = (UIDevice.current.userInterfaceIdiom == .phone) ? false : $0 }
-                ),
-                isPDFPaneActive: isPDFPaneActive,
-                canUndo: annotations.canUndo,
-                canRedo: annotations.canRedo,
-                theme: theme,
-                onTogglePencilOnly: {
-                    pdfInkPencilOnly.toggle()
-                    annotations.showStatus(
-                        pdfInkPencilOnly
-                            ? String(localized: "Apple Pencil only · Finger scrolls")
-                            : String(localized: "Finger drawing enabled")
-                    )
-                },
-                onUndo: { annotations.undo(in: document, onSave: onSave) },
-                onRedo: { annotations.redo(in: document, onSave: onSave) },
-                onClearPageInk: { annotations.clearInk(onPage: currentPage, in: document, onSave: onSave) },
-                onDone: { withAnimation(.spring(response: 0.24, dampingFraction: 0.85)) { isPDFInkMode = false } }
-            )
-            .transition(.move(edge: .bottom).combined(with: .opacity))
-        } else if let active = annotations.selectedAnnotation {
-            let isNote = active.annotation.type == "Text"
-            let pageNumber = max(1, document.index(for: active.page) + 1)
-            IPadPDFSelectedAnnotationBar(
-                active: active,
-                pageNumber: pageNumber,
-                citationText: formatCitation(active.excerpt, pageNumber),
-                theme: theme,
-                onChangeColor: { annotations.changeColor(for: active, to: $0, in: document, onSave: onSave) },
-                onChangeWidth: { annotations.changeWidth(for: active, to: $0, in: document, onSave: onSave) },
-                onEditNote: {
-                    onEditNote(
-                        IPadPDFNoteDraft(
-                            page: active.page,
-                            existingAnnotation: active.annotation,
-                            excerpt: isNote ? nil : (active.excerpt.isEmpty ? nil : active.excerpt)
-                        ),
-                        active.annotation.contents ?? ""
-                    )
-                },
-                onQuoteToNote: { onQuoteToNote(active.excerpt, pageNumber) },
-                onCopyExcerpt: {
-                    onCopyExcerpt(active.excerpt)
-                    annotations.showStatus(String(localized: "Copied highlight"))
-                },
-                onRemove: { annotations.removeAnnotation(page: active.page, annotation: active.annotation, in: document, onSave: onSave) },
-                onDismiss: { withAnimation(.easeInOut(duration: 0.15)) { annotations.selectedAnnotation = nil } }
-            )
-            .transition(.move(edge: .bottom).combined(with: .opacity))
+        VStack(spacing: 10) {
+            if let status = annotations.statusMessage {
+                IPadPDFStatusToast(
+                    message: status,
+                    canUndo: annotations.canUndo,
+                    theme: theme,
+                    onUndo: { annotations.undo(in: document, onSave: onSave) }
+                )
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+
+            if isPDFInkMode {
+                IPadPDFInkToolbar(
+                    tool: $pdfInkTool,
+                    colorIndex: $pdfInkColorIndex,
+                    widthTier: $pdfInkWidthTier,
+                    pencilOnly: Binding(
+                        get: { effectivePDFInkPencilOnly },
+                        set: { pdfInkPencilOnly = (UIDevice.current.userInterfaceIdiom == .phone) ? false : $0 }
+                    ),
+                    isPDFPaneActive: isPDFPaneActive,
+                    canUndo: annotations.canUndo,
+                    canRedo: annotations.canRedo,
+                    theme: theme,
+                    onTogglePencilOnly: {
+                        pdfInkPencilOnly.toggle()
+                        annotations.showStatus(
+                            pdfInkPencilOnly
+                                ? String(localized: "Apple Pencil only · Finger scrolls")
+                                : String(localized: "Finger drawing enabled")
+                        )
+                    },
+                    onUndo: { annotations.undo(in: document, onSave: onSave) },
+                    onRedo: { annotations.redo(in: document, onSave: onSave) },
+                    onClearPageInk: { annotations.clearInk(onPage: currentPage, in: document, onSave: onSave) },
+                    onDone: { withAnimation(.spring(response: 0.24, dampingFraction: 0.85)) { isPDFInkMode = false } }
+                )
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+            } else if let active = annotations.selectedAnnotation {
+                let isNote = active.annotation.type == "Text"
+                let pageNumber = max(1, document.index(for: active.page) + 1)
+                let anchor = isNote
+                    ? nil
+                    : IPadPDFAnchorHelper.sourceAnchor(for: active.page, bounds: active.annotation.bounds, pageNumber: pageNumber)
+                IPadPDFSelectedAnnotationBar(
+                    active: active,
+                    selectionRevision: annotations.selectionRevision,
+                    pageNumber: pageNumber,
+                    citationText: formatCitation(active.excerpt, pageNumber, anchor),
+                    theme: theme,
+                    onChangeColor: { annotations.changeColor(for: active, to: $0, in: document, onSave: onSave) },
+                    onChangeWidth: { annotations.changeWidth(for: active, to: $0, in: document, onSave: onSave) },
+                    onEditNote: {
+                        onEditNote(
+                            IPadPDFNoteDraft(
+                                page: active.page,
+                                existingAnnotation: active.annotation,
+                                excerpt: isNote ? nil : (active.excerpt.isEmpty ? nil : active.excerpt)
+                            ),
+                            active.annotation.contents ?? ""
+                        )
+                    },
+                    onQuoteToNote: { onQuoteToNote(active.excerpt, pageNumber, anchor) },
+                    onCopyExcerpt: {
+                        onCopyExcerpt(active.excerpt)
+                        annotations.showStatus(String(localized: "Copied highlight"))
+                    },
+                    onRemove: { annotations.removeAnnotation(page: active.page, annotation: active.annotation, in: document, onSave: onSave) },
+                    onDismiss: { withAnimation(.easeInOut(duration: 0.15)) { annotations.selectedAnnotation = nil } }
+                )
+                .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
         }
     }
 }

@@ -827,7 +827,7 @@ public extension LeafspanLiveMarkdownEngine {
         guard !editingIDs.isEmpty else { return editingIDs }
         let updatedEdited = updatedBlocks.first { $0.range.location == editedBlock.range.location }
         let delta = (replacementUTF16Length ?? updatedEdited?.range.length ?? 0) - editedBlock.range.length
-        let prevByID = Dictionary(uniqueKeysWithValues: previousBlocks.map { ($0.id, $0) })
+        let prevByID = Dictionary(previousBlocks.map { ($0.id, $0) }, uniquingKeysWith: { _, latest in latest })
         let updatedIDs = Set(updatedBlocks.map(\.id))
         var next: Set<String> = []
         for id in editingIDs {

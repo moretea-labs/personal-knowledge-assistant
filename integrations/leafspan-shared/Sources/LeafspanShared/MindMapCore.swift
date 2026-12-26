@@ -103,9 +103,10 @@ public enum LeafspanMindMapProjection {
         baseIndent: Int = 0
     ) -> [LeafspanMindMapNode] {
         guard !Task.isCancelled else { return [] }
+        let safeBaseIndent = max(0, baseIndent)
         let lines = markdown.components(separatedBy: "\n")
-        let bodyStartLineIndex = baseIndent == 0 ? LeafspanLiveFrontmatterSummary.bodyStartLineIndex(in: markdown) : 0
-        let result = structuralNodes(in: lines, baseIndent: baseIndent, startLineIndex: bodyStartLineIndex)
+        let bodyStartLineIndex = safeBaseIndent == 0 ? LeafspanLiveFrontmatterSummary.bodyStartLineIndex(in: markdown) : 0
+        let result = structuralNodes(in: lines, baseIndent: safeBaseIndent, startLineIndex: bodyStartLineIndex)
 
         var projected: [LeafspanMindMapNode] = []
         projected.reserveCapacity(result.count)
@@ -206,7 +207,7 @@ public enum LeafspanMindMapProjection {
     ) -> [Int: Int] {
         guard !oldNodes.isEmpty, !newNodes.isEmpty else { return [:] }
         if nodesMatchInPlace(oldNodes, newNodes) {
-            return Dictionary(uniqueKeysWithValues: zip(oldNodes, newNodes).map { ($0.id, $1.id) })
+            return Dictionary(zip(oldNodes, newNodes).map { ($0.id, $1.id) }, uniquingKeysWith: { _, latest in latest })
         }
 
         var result = diffBasedLineIndexMap(from: oldNodes, to: newNodes)
@@ -472,10 +473,11 @@ public enum LeafspanMindMapProjection {
         in line: String,
         baseIndent: Int = 0
     ) -> MarkdownFence? {
+        let safeBaseIndent = max(0, baseIndent)
         let indent = leadingIndentColumns(in: line)
-        guard indent >= baseIndent, indent - baseIndent <= 3 else { return nil }
-        let content = droppingIndentationColumns(from: line, count: baseIndent)
-        let trimmed = content.trimmingCharacters(in: .whitespaces)
+        guard indent >= safeBaseIndent, indent - safeBaseIndent <= 3 else { return nil }
+        let content = droppingIndentationColumns(from: line, count: safeBaseIndent)
+        let trimmed = content.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let marker = trimmed.first,
               marker == "\u{0060}" || marker == "~" else {
             return nil
@@ -485,20 +487,21 @@ public enum LeafspanMindMapProjection {
         if marker == "\u{0060}", trimmed.dropFirst(length).contains(marker) {
             return nil
         }
-        return .init(marker: marker, length: length, baseIndent: baseIndent)
+        return .init(marker: marker, length: length, baseIndent: safeBaseIndent)
     }
 
     private static func closesFence(
         _ line: String,
         matching fence: MarkdownFence
     ) -> Bool {
+        let safeBaseIndent = max(0, fence.baseIndent)
         let indent = leadingIndentColumns(in: line)
-        guard indent >= fence.baseIndent,
-              indent - fence.baseIndent <= 3 else {
+        guard indent >= safeBaseIndent,
+              indent - safeBaseIndent <= 3 else {
             return false
         }
-        let content = droppingIndentationColumns(from: line, count: fence.baseIndent)
-        let trimmed = content.trimmingCharacters(in: .whitespaces)
+        let content = droppingIndentationColumns(from: line, count: safeBaseIndent)
+        let trimmed = content.trimmingCharacters(in: .whitespacesAndNewlines)
         guard trimmed.first == fence.marker else { return false }
         let length = trimmed.prefix(while: { $0 == fence.marker }).count
         guard length >= fence.length else { return false }
@@ -557,16 +560,22 @@ public enum LeafspanMindMapProjection {
         _ line: String,
         containerIndent: Int
     ) -> Bool {
-        leadingIndentColumns(in: line) >= containerIndent + 4
+        let safeContainerIndent = max(0, containerIndent)
+        let (threshold, overflow) = safeContainerIndent.addingReportingOverflow(4)
+        guard !overflow else { return false }
+        return leadingIndentColumns(in: line) >= threshold
     }
 
     private static func indentationColumns(
         in whitespace: String,
         startingAt initial: Int = 0
     ) -> Int {
-        var column = initial
+        var column = max(0, initial)
         for character in whitespace {
-            column += character == "\t" ? 4 - column % 4 : 1
+            let step = character == "\t" ? 4 - column % 4 : 1
+            let (next, overflow) = column.addingReportingOverflow(step)
+            if overflow { return Int.max }
+            column = next
         }
         return column
     }
@@ -610,11 +619,14 @@ public enum LeafspanMindMapProjection {
         guard listMarker(in: line) != nil else { return nil }
         let content = line.dropFirst(leading.count)
         let markerWidth = content.prefix(while: { !$0.isWhitespace }).count
-        let markerEnd = baseIndent + markerWidth
+        let (markerEnd, markerOverflow) = baseIndent.addingReportingOverflow(markerWidth)
+        guard !markerOverflow else { return Int.max }
         let padding = content.dropFirst(markerWidth)
             .prefix(while: { $0 == " " || $0 == "\t" })
+        let (minContinuation, minOverflow) = markerEnd.addingReportingOverflow(1)
+        let minimum = minOverflow ? Int.max : minContinuation
         return max(
-            markerEnd + 1,
+            minimum,
             indentationColumns(in: String(padding), startingAt: markerEnd)
         )
     }
@@ -652,6 +664,8 @@ public enum LeafspanMindMapProjection {
         startLineIndex: Int = 0
     ) -> [LeafspanMindMapNode] {
         guard !Task.isCancelled else { return [] }
+        let safeBaseIndent = max(0, baseIndent)
+        let safeStartLineIndex = max(0, startLineIndex)
         var result: [LeafspanMindMapNode] = []
         var headingDepth = 0
         var listIndentStack: [(contentIndent: Int, depth: Int)] = []
@@ -660,7 +674,7 @@ public enum LeafspanMindMapProjection {
 
         for (index, rawLine) in lines.enumerated() {
             if index.isMultiple(of: 128), Task.isCancelled { return [] }
-            if index < startLineIndex { continue }
+            if index < safeStartLineIndex { continue }
             let line = (index == 0 && rawLine.hasPrefix("\u{FEFF}")) ? String(rawLine.dropFirst()) : rawLine
             let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
             if let fence = activeFence {
@@ -684,7 +698,7 @@ public enum LeafspanMindMapProjection {
             let fenceBaseIndent = listContainerIndent(
                 for: line,
                 in: listIndentStack,
-                baseIndent: baseIndent
+                baseIndent: safeBaseIndent
             )
             if let opening = openingFence(in: line, baseIndent: fenceBaseIndent) {
                 while let parent = listIndentStack.last,
@@ -711,10 +725,11 @@ public enum LeafspanMindMapProjection {
                 }
                 continue
             }
-            if let marker = listMarker(in: trimmed) {
+            if listMarker(in: trimmed) != nil {
                 guard !listItemStartsWithIndentedCode(line) else { continue }
+                let markerWidth = trimmed.prefix(while: { $0 != " " && $0 != "\t" }).count
                 let title = String(
-                    trimmed.dropFirst(marker.markdownPrefix.count)
+                    trimmed.dropFirst(markerWidth)
                 ).trimmingCharacters(in: .whitespacesAndNewlines)
                 if !title.isEmpty {
                     while let parent = listIndentStack.last,
@@ -766,12 +781,13 @@ public enum LeafspanMindMapProjection {
                 return nil
             }
             let line = lines[index]
-            let normalized = isBlank(line)
+            let raw = isBlank(line)
                 ? ""
                 : droppingIndentationColumns(
                     from: line,
                     count: commonIndent ?? 0
                 )
+            let normalized = raw.hasSuffix("\r") ? String(raw.dropLast()) : raw
             hasher.combine(normalized)
         }
         return hasher.finalize()

@@ -1,6 +1,115 @@
 import LeafspanShared
 import SwiftUI
 
+enum IPadCompactMindMapDisplayMode: String, CaseIterable {
+    case outline
+    case canvas
+}
+
+enum IPadCompactMindMapHeaderPolicy {
+    static func shouldShowOutlineUndoControls(
+        displayModeIsOutline: Bool,
+        canUndo: Bool,
+        canRedo: Bool
+    ) -> Bool {
+        displayModeIsOutline && (canUndo || canRedo)
+    }
+
+    static var minimumControlTarget: CGFloat {
+        LeafspanDesignMetrics.minimumInteractiveTarget
+    }
+}
+
+struct IPadCompactMindMapHeaderBar: View {
+    @Binding var displayMode: IPadCompactMindMapDisplayMode
+    let theme: IPadActiveTheme
+    let canUndo: Bool
+    let canRedo: Bool
+    let onUndo: () -> Void
+    let onRedo: () -> Void
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Picker(String(localized: "Mind Map View"), selection: $displayMode) {
+                Text(String(localized: "Outline")).tag(IPadCompactMindMapDisplayMode.outline)
+                Text(String(localized: "Canvas")).tag(IPadCompactMindMapDisplayMode.canvas)
+            }
+            .pickerStyle(.segmented)
+            .accessibilityIdentifier("leafspan.mindmap.compactModePicker")
+
+            if IPadCompactMindMapHeaderPolicy.shouldShowOutlineUndoControls(
+                displayModeIsOutline: displayMode == .outline,
+                canUndo: canUndo,
+                canRedo: canRedo
+            ) {
+                IPadCompactMindMapUndoControls(
+                    theme: theme,
+                    canUndo: canUndo,
+                    canRedo: canRedo,
+                    onUndo: onUndo,
+                    onRedo: onRedo
+                )
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 6)
+        .background(theme.sidebarCanvas)
+        .overlay(alignment: .bottom) {
+            Rectangle()
+                .fill(theme.hairline)
+                .frame(height: 0.5)
+        }
+    }
+}
+
+struct IPadCompactMindMapUndoControls: View {
+    let theme: IPadActiveTheme
+    let canUndo: Bool
+    let canRedo: Bool
+    let onUndo: () -> Void
+    let onRedo: () -> Void
+
+    var body: some View {
+        HStack(spacing: 0) {
+            Button(action: onUndo) {
+                Image(systemName: "arrow.uturn.backward")
+                    .frame(
+                        width: IPadCompactMindMapHeaderPolicy.minimumControlTarget,
+                        height: IPadCompactMindMapHeaderPolicy.minimumControlTarget
+                    )
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(!canUndo)
+            .foregroundStyle(canUndo ? theme.ink : theme.mutedInk)
+            .accessibilityLabel(String(localized: "Undo"))
+            .accessibilityIdentifier("leafspan.mindmap.outline.undo")
+
+            Button(action: onRedo) {
+                Image(systemName: "arrow.uturn.forward")
+                    .frame(
+                        width: IPadCompactMindMapHeaderPolicy.minimumControlTarget,
+                        height: IPadCompactMindMapHeaderPolicy.minimumControlTarget
+                    )
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(!canRedo)
+            .foregroundStyle(canRedo ? theme.ink : theme.mutedInk)
+            .accessibilityLabel(String(localized: "Redo"))
+            .accessibilityIdentifier("leafspan.mindmap.outline.redo")
+        }
+        .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(theme.surface)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .strokeBorder(theme.hairline, lineWidth: 0.75)
+        )
+    }
+}
+
 /// Compact iPhone outline-first Mind Map view (`IOS-PHONE-03`).
 ///
 /// Renders the canonical `LeafspanMindMapNode` hierarchy with single-hand 44pt
@@ -11,11 +120,19 @@ struct IPadCompactMindMapOutlineView: View {
     @Binding var selectedID: Int?
     @Binding var collapsed: Set<Int>
     let theme: IPadActiveTheme
+    let selectedAvailability: LeafspanMindMapActionAvailability
+    let canDeleteSelectedBranch: Bool
     let onSelectNode: (Int) -> Void
     let onToggleCollapse: (Int) -> Void
     let onAddChild: () -> Void
     let onAddSibling: () -> Void
     let onBeginRename: () -> Void
+    let onMoveUp: () -> Void
+    let onMoveDown: () -> Void
+    let onPromote: () -> Void
+    let onDemote: () -> Void
+    let onDeleteLeaf: () -> Void
+    let onRequestBranchDeletion: () -> Void
 
     private var visibleNodes: [LeafspanMindMapNode] {
         LeafspanMindMapProjection.visibleNodes(in: nodes, collapsed: collapsed)
@@ -28,7 +145,7 @@ struct IPadCompactMindMapOutlineView: View {
                 let isSelected = selectedID == node.id
                 let hasChildren = parentIDs.contains(node.id)
                 let isCollapsed = collapsed.contains(node.id)
-                HStack(spacing: 8) {
+                HStack(spacing: 6) {
                     if hasChildren {
                         Button {
                             onToggleCollapse(node.id)
@@ -36,7 +153,10 @@ struct IPadCompactMindMapOutlineView: View {
                             Image(systemName: isCollapsed ? "chevron.right" : "chevron.down")
                                 .font(.caption.weight(.semibold))
                                 .foregroundStyle(.secondary)
-                                .frame(width: 28, height: 28)
+                                .frame(
+                                    width: IPadCompactMindMapHeaderPolicy.minimumControlTarget,
+                                    height: IPadCompactMindMapHeaderPolicy.minimumControlTarget
+                                )
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
@@ -46,7 +166,7 @@ struct IPadCompactMindMapOutlineView: View {
                         Circle()
                             .fill(node.depth == 0 ? theme.accent : Color.secondary.opacity(0.45))
                             .frame(width: 6, height: 6)
-                            .frame(width: 28, height: 28)
+                            .frame(width: 24, height: IPadCompactMindMapHeaderPolicy.minimumControlTarget)
                     }
 
                     Button {
@@ -55,29 +175,86 @@ struct IPadCompactMindMapOutlineView: View {
                         Text(node.title)
                             .font(node.depth == 0 ? .headline : .body)
                             .foregroundStyle(isSelected ? theme.accent : theme.ink)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.vertical, 6)
+                            .frame(
+                                maxWidth: .infinity,
+                                minHeight: IPadCompactMindMapHeaderPolicy.minimumControlTarget,
+                                alignment: .leading
+                            )
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    .accessibilityIdentifier("leafspan.mindmap.outline.node.\(node.id)")
 
                     if isSelected {
                         Menu {
                             Button(action: onAddChild) {
                                 Label(String(localized: "Add Child"), systemImage: "plus.square.on.square")
                             }
+                            .accessibilityIdentifier("leafspan.mindmap.outline.addChild")
+
                             Button(action: onAddSibling) {
                                 Label(String(localized: "Add Sibling"), systemImage: "plus")
                             }
+                            .accessibilityIdentifier("leafspan.mindmap.outline.addSibling")
+
                             Button(action: onBeginRename) {
                                 Label(String(localized: "Rename"), systemImage: "pencil")
                             }
+                            .accessibilityIdentifier("leafspan.mindmap.outline.rename")
+
+                            Divider()
+
+                            Button(action: onMoveUp) {
+                                Label(String(localized: "Move Up"), systemImage: "arrow.up")
+                            }
+                            .disabled(!selectedAvailability.canMoveUp)
+                            .accessibilityIdentifier("leafspan.mindmap.outline.moveUp")
+
+                            Button(action: onMoveDown) {
+                                Label(String(localized: "Move Down"), systemImage: "arrow.down")
+                            }
+                            .disabled(!selectedAvailability.canMoveDown)
+                            .accessibilityIdentifier("leafspan.mindmap.outline.moveDown")
+
+                            Divider()
+
+                            Button(action: onPromote) {
+                                Label(String(localized: "Promote"), systemImage: "arrow.left")
+                            }
+                            .disabled(!selectedAvailability.canPromote)
+                            .accessibilityIdentifier("leafspan.mindmap.outline.promote")
+
+                            Button(action: onDemote) {
+                                Label(String(localized: "Demote"), systemImage: "arrow.right")
+                            }
+                            .disabled(!selectedAvailability.canDemote)
+                            .accessibilityIdentifier("leafspan.mindmap.outline.demote")
+
+                            Divider()
+
+                            Button(role: .destructive, action: onDeleteLeaf) {
+                                Label(String(localized: "Delete Node"), systemImage: "trash")
+                            }
+                            .disabled(!selectedAvailability.canDeleteLeaf)
+                            .accessibilityIdentifier("leafspan.mindmap.outline.deleteNode")
+
+                            Button(role: .destructive, action: onRequestBranchDeletion) {
+                                Label(String(localized: "Delete Branch"), systemImage: "trash.slash")
+                            }
+                            .disabled(!canDeleteSelectedBranch)
+                            .accessibilityIdentifier("leafspan.mindmap.outline.deleteBranch")
                         } label: {
                             Image(systemName: "ellipsis.circle")
                                 .font(.body)
                                 .foregroundStyle(theme.accent)
-                                .frame(width: 36, height: 36)
+                                .frame(
+                                    width: IPadCompactMindMapHeaderPolicy.minimumControlTarget,
+                                    height: IPadCompactMindMapHeaderPolicy.minimumControlTarget
+                                )
+                                .contentShape(Rectangle())
                         }
+                        .accessibilityLabel(String(localized: "More Actions"))
+                        .accessibilityIdentifier("leafspan.mindmap.outline.actions")
                     }
                 }
                 .padding(.leading, CGFloat(max(0, node.depth)) * 16)

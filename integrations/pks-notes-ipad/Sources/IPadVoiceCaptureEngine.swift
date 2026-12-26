@@ -3,123 +3,264 @@ import SwiftUI
 
 typealias IPadVoiceCaptureEngine = LeafspanVoiceCaptureEngine
 
-/// Reusable toolbar dictation summary button & popover for Markdown documents and PDFs on iPad/iPhone.
+enum IPadVoiceCaptureSubmissionGate {
+    static func beginSubmission(
+        isSubmitting: inout Bool,
+        text: String
+    ) -> Bool {
+        guard !isSubmitting else { return false }
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return false
+        }
+        isSubmitting = true
+        return true
+    }
+}
+
+struct IPadHoldVoiceCaptureGate: Equatable {
+    private(set) var isRecording = false
+    private(set) var isCancelling = false
+    private(set) var isFinalizing = false
+    var transcript = ""
+
+    var canArmPress: Bool {
+        !isRecording && !isFinalizing
+    }
+
+    mutating func beginHold() -> Bool {
+        guard !isRecording, !isFinalizing else { return false }
+        isRecording = true
+        isCancelling = false
+        transcript = ""
+        return true
+    }
+
+    mutating func updateCancelling(_ cancelling: Bool) -> Bool {
+        guard isRecording, isCancelling != cancelling else { return false }
+        isCancelling = cancelling
+        return true
+    }
+
+    enum FinishAction: Equatable {
+        case none
+        case cancelled
+        case finalize
+    }
+
+    mutating func beginFinish(cancelled: Bool) -> FinishAction {
+        guard isRecording else { return .none }
+        isRecording = false
+        isCancelling = false
+        if cancelled {
+            transcript = ""
+            isFinalizing = false
+            return .cancelled
+        }
+        isFinalizing = true
+        return .finalize
+    }
+
+    mutating func completeFinish() -> String {
+        let captured = transcript.trimmingCharacters(in: .whitespacesAndNewlines)
+        transcript = ""
+        isFinalizing = false
+        return captured
+    }
+
+    mutating func reset() {
+        isRecording = false
+        isCancelling = false
+        isFinalizing = false
+        transcript = ""
+    }
+}
+
+enum IPadPDFDictationPresentationKind: Equatable {
+    case sheet
+    case popover
+}
+
+enum IPadPDFDictationPresentationPolicy {
+    static func presentationKind(isCompact: Bool) -> IPadPDFDictationPresentationKind {
+        isCompact ? .sheet : .popover
+    }
+}
+
+/// Reusable toolbar dictation summary button & adaptive sheet/popover for PDFs on iPad/iPhone.
 struct IPadDictationSummaryButton: View {
     let theme: IPadActiveTheme
     var compact: Bool = true
+    var isCompactLayout: Bool = false
+    var sourceTitle: String? = nil
+    var pageNumber: Int? = nil
+    @Binding var isPresented: Bool
+    var onPrimaryInteraction: (() -> Void)? = nil
+    let onInsertSummary: (String) -> Void
+
+    var body: some View {
+        Button {
+            onPrimaryInteraction?()
+            isPresented.toggle()
+        } label: {
+            Image(systemName: "mic.badge.plus")
+                .font(.system(size: compact ? 14 : 15, weight: .medium))
+                .foregroundStyle(isPresented ? theme.accent : theme.ink)
+                .frame(width: compact ? 38 : 34, height: compact ? 38 : 34)
+                .frame(
+                    minWidth: LeafspanDesignMetrics.minimumInteractiveTarget,
+                    minHeight: LeafspanDesignMetrics.minimumInteractiveTarget
+                )
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(String(localized: "Dictate Summary"))
+        .accessibilityIdentifier("leafspan.pdf.dictate")
+        .popover(
+            isPresented: Binding(
+                get: {
+                    IPadPDFDictationPresentationPolicy.presentationKind(isCompact: isCompactLayout) == .popover
+                        && isPresented
+                },
+                set: { isPresented = $0 }
+            )
+        ) {
+            IPadPDFDictationSheet(
+                theme: theme,
+                sourceTitle: sourceTitle,
+                pageNumber: pageNumber,
+                onInsertSummary: onInsertSummary
+            )
+        }
+    }
+}
+
+struct IPadPDFDictationSheet: View {
+    let theme: IPadActiveTheme
     var sourceTitle: String? = nil
     var pageNumber: Int? = nil
     let onInsertSummary: (String) -> Void
 
-    @State private var isPresented = false
+    @Environment(\.dismiss) private var dismiss
     @State private var transcript = ""
+    @State private var isSubmitting = false
     @StateObject private var engine = LeafspanVoiceCaptureEngine()
 
     var body: some View {
-        Button {
-            isPresented.toggle()
-        } label: {
-            Image(systemName: engine.isRecording ? "mic.fill" : "mic.badge.plus")
-                .font(.system(size: compact ? 14 : 15, weight: .medium))
-                .foregroundStyle(engine.isRecording ? Color.red : theme.ink)
-                .frame(width: compact ? 32 : 34, height: compact ? 32 : 34)
-                .background {
-                    if compact {
-                        Circle().fill(theme.surface)
-                    }
-                }
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(String(localized: "Dictate Summary"))
-        .popover(isPresented: $isPresented) {
-            dictationPopover
-        }
-    }
-
-    private var dictationPopover: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 8) {
-                Circle()
-                    .fill(engine.isRecording ? Color.red : (engine.isPaused ? Color.orange : theme.accent))
-                    .frame(width: 8, height: 8)
-                Text(pageNumber.map { String(format: String(localized: "Dictate Summary (p.%d)"), $0) } ?? String(localized: "Dictate Summary"))
-                    .font(.headline)
-                    .foregroundStyle(theme.ink)
-                Spacer()
-                Button {
-                    engine.togglePause(currentText: transcript) { updated in
-                        transcript = updated
-                    }
-                } label: {
-                    Label(
-                        engine.isRecording
-                            ? String(localized: "Pause")
-                            : (engine.isPaused ? String(localized: "Resume") : String(localized: "Record")),
-                        systemImage: engine.isRecording
-                            ? "pause.circle.fill"
-                            : (engine.isPaused ? "play.circle.fill" : "mic.circle.fill")
+        NavigationStack {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 8) {
+                    Circle()
+                        .fill(engine.isRecording ? Color.red : (engine.isPaused ? Color.orange : theme.accent))
+                        .frame(width: 8, height: 8)
+                    Text(
+                        pageNumber.map { String(format: String(localized: "Dictate Summary (p.%d)"), $0) }
+                            ?? String(localized: "Dictate Summary")
                     )
                     .font(.subheadline.weight(.semibold))
-                }
-                .buttonStyle(.borderedProminent)
-                .tint(engine.isRecording ? .red : (engine.isPaused ? .orange : theme.accent))
-            }
-
-            if case .error(let message) = engine.state, !message.isEmpty {
-                Text(message)
-                    .font(.caption)
-                    .foregroundStyle(.red)
-            }
-
-            TextEditor(text: $transcript)
-                .font(.body)
-                .scrollContentBackground(.hidden)
-                .padding(8)
-                .frame(minWidth: 280, minHeight: 110, maxHeight: 170)
-                .background(theme.surface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                .overlay(alignment: .topLeading) {
-                    if transcript.isEmpty {
-                        Text(String(localized: "Speak your summary or study takeaway…"))
-                            .font(.subheadline)
-                            .foregroundStyle(theme.mutedInk)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 14)
-                            .allowsHitTesting(false)
+                    .foregroundStyle(theme.ink)
+                    Spacer()
+                    Button {
+                        engine.togglePause(currentText: transcript) { updated in
+                            transcript = updated
+                        }
+                    } label: {
+                        Label(
+                            engine.isRecording
+                                ? String(localized: "Pause")
+                                : (engine.isPaused ? String(localized: "Resume") : String(localized: "Record")),
+                            systemImage: engine.isRecording
+                                ? "pause.circle.fill"
+                                : (engine.isPaused ? "play.circle.fill" : "mic.circle.fill")
+                        )
+                        .font(.subheadline.weight(.semibold))
                     }
+                    .buttonStyle(.borderedProminent)
+                    .tint(engine.isRecording ? .red : (engine.isPaused ? .orange : theme.accent))
+                    .disabled(isSubmitting)
+                    .accessibilityIdentifier("leafspan.pdf.dictate.record")
                 }
 
-            HStack {
-                Button(String(localized: "Clear")) {
-                    engine.stopRecording()
-                    transcript = ""
+                if case .error(let message) = engine.state, !message.isEmpty {
+                    Text(message)
+                        .font(.caption)
+                        .foregroundStyle(.red)
                 }
-                .disabled(transcript.isEmpty && !engine.isRecording)
 
-                Spacer()
+                TextEditor(text: $transcript)
+                    .font(.body)
+                    .scrollContentBackground(.hidden)
+                    .padding(8)
+                    .frame(minHeight: 110, maxHeight: 190)
+                    .background(theme.surface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .overlay(alignment: .topLeading) {
+                        if transcript.isEmpty {
+                            Text(String(localized: "Speak your summary or study takeaway…"))
+                                .font(.subheadline)
+                                .foregroundStyle(theme.mutedInk)
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 14)
+                                .allowsHitTesting(false)
+                        }
+                    }
+                    .accessibilityIdentifier("leafspan.pdf.dictate.transcript")
 
-                Button(String(localized: "Insert Summary")) {
-                    engine.stopRecording()
-                    let isChinese = Locale.preferredLanguages.first?.lowercased().hasPrefix("zh") == true
-                    let formatted = LeafspanVoiceCaptureFormatting.formatDictationSummary(
-                        transcript,
-                        sourceTitle: sourceTitle,
-                        pageNumber: pageNumber,
-                        chinese: isChinese
+                HStack {
+                    Button(String(localized: "Clear")) {
+                        engine.stopRecording()
+                        transcript = ""
+                    }
+                    .frame(
+                        minWidth: LeafspanDesignMetrics.minimumInteractiveTarget,
+                        minHeight: LeafspanDesignMetrics.minimumInteractiveTarget
                     )
-                    if !formatted.isEmpty {
-                        onInsertSummary(formatted)
+                    .contentShape(Rectangle())
+                    .disabled(isSubmitting || (transcript.isEmpty && !engine.isRecording))
+                    .accessibilityIdentifier("leafspan.pdf.dictate.clear")
+
+                    Spacer()
+
+                    Button(String(localized: "Insert Summary")) {
+                        guard IPadVoiceCaptureSubmissionGate.beginSubmission(
+                            isSubmitting: &isSubmitting,
+                            text: transcript
+                        ) else { return }
+                        engine.stopRecording()
+                        let isChinese = Locale.preferredLanguages.first?.lowercased().hasPrefix("zh") == true
+                        let formatted = LeafspanVoiceCaptureFormatting.formatDictationSummary(
+                            transcript,
+                            sourceTitle: sourceTitle,
+                            pageNumber: pageNumber,
+                            chinese: isChinese
+                        )
+                        if !formatted.isEmpty {
+                            onInsertSummary(formatted)
+                        }
+                        transcript = ""
+                        dismiss()
                     }
-                    transcript = ""
-                    isPresented = false
+                    .buttonStyle(.borderedProminent)
+                    .tint(theme.accent)
+                    .disabled(isSubmitting || transcript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .accessibilityIdentifier("leafspan.pdf.dictate.insert")
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(theme.accent)
-                .disabled(transcript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+            .padding(16)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .background(theme.canvas)
+            .navigationTitle(String(localized: "Dictate Summary"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(String(localized: "Cancel")) {
+                        engine.stopRecording()
+                        transcript = ""
+                        dismiss()
+                    }
+                    .accessibilityIdentifier("leafspan.pdf.dictate.cancel")
+                }
             }
         }
-        .padding(16)
-        .frame(minWidth: 320)
-        .background(theme.canvas)
+        .adaptivePopoverFrame(width: 340, height: 320)
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
         .task {
@@ -153,6 +294,11 @@ struct IPadLiveVoiceToolbarButton: View {
                 .background {
                     if compact { Circle().fill(theme.surface) }
                 }
+                .frame(
+                    minWidth: LeafspanDesignMetrics.minimumInteractiveTarget,
+                    minHeight: LeafspanDesignMetrics.minimumInteractiveTarget
+                )
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel(String(localized: "Voice Capture"))
@@ -188,12 +334,24 @@ struct IPadLiveVoiceStreamingBar: View {
             Button(engine.isRecording ? String(localized: "Pause") : String(localized: "Resume"), action: onTogglePause)
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(theme.accent)
+                .frame(
+                    minWidth: LeafspanDesignMetrics.minimumInteractiveTarget,
+                    minHeight: LeafspanDesignMetrics.minimumInteractiveTarget
+                )
+                .contentShape(Rectangle())
+                .accessibilityIdentifier("leafspan.markdown.voicePause")
             Button(String(localized: "Done"), action: onDone)
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(theme.secondaryInk)
+                .frame(
+                    minWidth: LeafspanDesignMetrics.minimumInteractiveTarget,
+                    minHeight: LeafspanDesignMetrics.minimumInteractiveTarget
+                )
+                .contentShape(Rectangle())
+                .accessibilityIdentifier("leafspan.markdown.voiceDone")
         }
         .padding(.horizontal, 12)
-        .padding(.vertical, 8)
+        .padding(.vertical, 2)
         .background(
             Capsule(style: .continuous)
                 .fill(theme.surface)

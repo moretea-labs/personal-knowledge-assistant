@@ -66,10 +66,10 @@ public enum LeafspanFeatureGuideCatalog {
         LeafspanFeatureGuideCard(
             id: "mermaidToCanvas",
             icon: "flowchart",
-            titleEN: "Mermaid → Interactive Flowchart Canvas",
-            titleZH: "Mermaid 一键转为交互式流程图画布",
-            summaryEN: "Turn any Mermaid flowchart block into a draggable .leafnote infinite canvas in one click, embed it back as ![[...]], and edit it side by side with your note.",
-            summaryZH: "在任意 Mermaid 流程图卡片点击「转为交互式流程图画布」，一键生成可拖拽编辑的 .leafnote 白板并自动嵌入当前笔记、分屏联动修改。",
+            titleEN: "Mermaid → Draggable Whiteboard (.leafnote)",
+            titleZH: "Mermaid 派生可拖拽白板并嵌入",
+            summaryEN: "Click \"Create Draggable Whiteboard & Embed (.leafnote)\" on any Mermaid card to create a draggable whiteboard in the same folder, embed it below the Mermaid block (original code kept), and edit side by side.",
+            summaryZH: "在任意 Mermaid 流程图卡片点击「生成可拖拽白板并嵌入 (.leafnote)」，在同目录生成白板并自动嵌入当前笔记下方（原 Mermaid 保留），分屏联动修改。",
             badgeEN: "v1.4 New",
             badgeZH: "v1.4 新增",
             isPro: true

@@ -51,6 +51,15 @@ struct LeafspanIPadRootView: View {
             case .rename: String(localized: "Save")
             }
         }
+
+        func canConfirm(_ raw: String) -> Bool {
+            switch self {
+            case .rename(let doc):
+                return IPadRootPromptValidation.canConfirmRename(raw, document: doc)
+            case .newNote, .newFolder, .newMindMap:
+                return true
+            }
+        }
     }
 
     @State private var activeTextPrompt: RootTextPrompt?
@@ -60,7 +69,9 @@ struct LeafspanIPadRootView: View {
     @State private var newFolderParentURL: URL?
     @State private var showsAppearancePopover = false
     @State private var showingProPaywall = false
+    @State private var proPaywallFeature: LeafspanProFeature?
     @State private var deletingDocument: LeafspanDocument?
+    @State private var pendingQuickOpenFollowUp: IPadQuickOpenFollowUp?
     @State private var pendingInitialDocumentURL: URL?
     @State private var hasSeenActiveScene = false
     @State private var reviewPromptTask: Task<Void, Never>?
@@ -203,10 +214,7 @@ struct LeafspanIPadRootView: View {
                         }
                     },
                     onCreateMindMap: { parentURL in
-                        guard purchases.allows(.mindMap) else {
-                            showingProPaywall = true
-                            return
-                        }
+                        guard purchases.allows(.mindMap) else { proPaywallFeature = .mindMap; showingProPaywall = true; return }
                         textPromptInput = ""
                         activeTextPrompt = .newMindMap(parentURL: parentURL)
                     },
@@ -230,16 +238,14 @@ struct LeafspanIPadRootView: View {
                     onDeleteDocument: { doc in
                         deletingDocument = doc
                     },
-                    onShowProPaywall: {
-                        showingProPaywall = true
-                    }
+                    onShowProPaywall: { proPaywallFeature = nil; showingProPaywall = true }
                 )
                 .transition(.opacity)
             }
         }
         .preferredColorScheme(appearance.preferredColorScheme)
-        .sheet(isPresented: $showingProPaywall) {
-            IPadProPaywallView()
+        .sheet(isPresented: $showingProPaywall, onDismiss: { proPaywallFeature = nil }) {
+            IPadProPaywallView(highlightedFeature: proPaywallFeature)
                 .environmentObject(purchases)
                 .environmentObject(appearance)
         }
@@ -380,10 +386,12 @@ struct LeafspanIPadRootView: View {
                     allowedContentTypes: [.item],
                     allowsMultipleSelection: false
                 ) { result in
+                    let targetDirectory = newFolderParentURL
+                    newFolderParentURL = nil
                     switch result {
                     case .success(let urls):
                         if let url = urls.first {
-                            workspace.importDocument(from: url, inDirectory: newFolderParentURL)
+                            workspace.importDocument(from: url, inDirectory: targetDirectory)
                         }
                     case .failure(let error):
                         workspace.errorMessage = error.localizedDescription
@@ -410,11 +418,11 @@ struct LeafspanIPadRootView: View {
         .sheet(item: $platform.shareRequest) { request in
             IPadActivityView(items: request.items)
         }
-        .sheet(isPresented: $platform.isQuickOpenPresented) {
-            IPadQuickOpenSheet()
-                .environmentObject(workspace)
-                .environmentObject(appearance)
-                .presentationDetents([.medium, .large])
+        .onChange(of: platform.isQuickOpenPresented) { _, isPresented in
+            if isPresented { pendingQuickOpenFollowUp = nil }
+        }
+        .sheet(isPresented: $platform.isQuickOpenPresented, onDismiss: handleQuickOpenDismiss) {
+            quickOpenSheetContent
         }
         .sheet(item: $activeTextPrompt) { prompt in
             IPadTextPromptSheet(
@@ -422,6 +430,7 @@ struct LeafspanIPadRootView: View {
                 placeholder: prompt.fieldPlaceholder,
                 confirmTitle: prompt.confirmTitle,
                 initialValue: textPromptInput,
+                validateInput: { prompt.canConfirm($0) },
                 onConfirm: { value in
                     textPromptInput = ""
                     activeTextPrompt = nil
@@ -452,7 +461,7 @@ struct LeafspanIPadRootView: View {
                 }
             )
             .environmentObject(appearance)
-            .presentationDetents([.medium])
+            .presentationDetents([.medium, .large])
         }
         .sheet(isPresented: $isCreatingHandwritten) {
             IPadNewHandwrittenSheet(
@@ -480,29 +489,69 @@ struct LeafspanIPadRootView: View {
                 }
             )
             .environmentObject(appearance)
-            .presentationDetents([.medium])
+            .presentationDetents([.medium, .large])
         }
         .confirmationDialog(
             String(localized: "Delete Document?"),
-            isPresented: Binding(
-                get: { deletingDocument != nil },
-                set: { if !$0 { deletingDocument = nil } }
-            ),
-            titleVisibility: .visible
-        ) {
-            Button(String(localized: "Delete"), role: .destructive) {
-                if let doc = deletingDocument {
-                    workspace.deleteDocument(doc)
-                }
-                deletingDocument = nil
+            isPresented: isDeleteDialogPresented,
+            titleVisibility: .visible,
+            actions: deleteDialogActions,
+            message: deleteDialogMessage
+        )
+    }
+
+    private var isDeleteDialogPresented: Binding<Bool> {
+        Binding(
+            get: { deletingDocument != nil },
+            set: { if !$0 { deletingDocument = nil } }
+        )
+    }
+
+    @ViewBuilder
+    private func deleteDialogActions() -> some View {
+        Button(String(localized: "Delete"), role: .destructive) {
+            if let doc = deletingDocument {
+                workspace.deleteDocument(doc)
             }
-            Button(String(localized: "Cancel"), role: .cancel) { deletingDocument = nil }
-        } message: {
-            if let doc = deletingDocument, doc.kind == .folder, !doc.children.isEmpty {
-                Text(String(format: String(localized: "Folder \"%@\" contains %d items and will be permanently deleted."), doc.name, doc.children.count))
-            } else {
-                Text(deletingDocument?.name ?? "")
-            }
+            deletingDocument = nil
+        }
+        Button(String(localized: "Cancel"), role: .cancel) { deletingDocument = nil }
+    }
+
+    @ViewBuilder
+    private func deleteDialogMessage() -> some View {
+        if let doc = deletingDocument, doc.kind == .folder, !doc.children.isEmpty {
+            Text(String(format: String(localized: "Folder \"%@\" contains %d items and will be permanently deleted."), doc.name, doc.children.count))
+        } else {
+            Text(deletingDocument?.name ?? "")
+        }
+    }
+
+    private var quickOpenSheetContent: some View {
+        IPadQuickOpenSheet(onRequestSplitView: handleQuickOpenSplitRequest)
+            .environmentObject(workspace)
+            .environmentObject(foundation)
+            .environmentObject(appearance)
+            .presentationDetents([.medium, .large])
+    }
+
+    private func handleQuickOpenSplitRequest(_ target: LeafspanDocument) {
+        let plan = IPadQuickOpenFollowUpPolicy.planRequest(
+            .openSplit(target),
+            isCompact: horizontalSizeClass == .compact
+        )
+        pendingQuickOpenFollowUp = plan.pendingFollowUp
+        if plan.shouldDismissSheet {
+            platform.isQuickOpenPresented = false
+        }
+        if case .openSplit(let immediate) = plan.immediateFollowUp {
+            foundation.activateCompanion(immediate)
+        }
+    }
+
+    private func handleQuickOpenDismiss() {
+        if case .openSplit(let target) = IPadQuickOpenFollowUpPolicy.consumePending(&pendingQuickOpenFollowUp) {
+            foundation.activateCompanion(target)
         }
     }
 
@@ -536,27 +585,45 @@ struct LeafspanIPadRootView: View {
     }
 }
 
+enum IPadRootPromptValidation {
+    static func canConfirmRename(_ raw: String, document: LeafspanDocument) -> Bool {
+        LeafspanWorkspacePathUtilities.sanitizedRenameFilename(
+            raw,
+            originalFilename: document.url.lastPathComponent,
+            isFolder: document.kind == .folder
+        ) != nil
+    }
+}
+
 private struct IPadTextPromptSheet: View {
     let title: String
     let placeholder: String
     let confirmTitle: String
+    let validateInput: (String) -> Bool
     let onConfirm: (String) -> Void
     let onCancel: () -> Void
 
     @EnvironmentObject private var appearance: IPadAppearanceStore
     @State private var text: String
+    @FocusState private var isFieldFocused: Bool
+
+    private var canSubmit: Bool {
+        validateInput(text)
+    }
 
     init(
         title: String,
         placeholder: String,
         confirmTitle: String,
         initialValue: String,
+        validateInput: @escaping (String) -> Bool = { _ in true },
         onConfirm: @escaping (String) -> Void,
         onCancel: @escaping () -> Void
     ) {
         self.title = title
         self.placeholder = placeholder
         self.confirmTitle = confirmTitle
+        self.validateInput = validateInput
         self.onConfirm = onConfirm
         self.onCancel = onCancel
         _text = State(initialValue: initialValue)
@@ -567,15 +634,23 @@ private struct IPadTextPromptSheet: View {
             Form {
                 Section {
                     TextField(placeholder, text: $text)
+                        .focused($isFieldFocused)
                         .accessibilityIdentifier("leafspan.prompt.textField")
                         .submitLabel(.done)
-                        .onSubmit { onConfirm(text) }
+                        .onSubmit {
+                            if canSubmit {
+                                onConfirm(text)
+                            }
+                        }
                 }
             }
             .scrollContentBackground(.hidden)
             .background(appearance.theme.canvas)
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
+            .onAppear {
+                isFieldFocused = true
+            }
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button(String(localized: "Cancel")) { onCancel() }
@@ -583,6 +658,7 @@ private struct IPadTextPromptSheet: View {
                 ToolbarItem(placement: .confirmationAction) {
                     Button(confirmTitle) { onConfirm(text) }
                         .fontWeight(.semibold)
+                        .disabled(!canSubmit)
                         .accessibilityIdentifier("leafspan.prompt.confirm")
                 }
             }
@@ -687,6 +763,7 @@ private struct IPadNewHandwrittenSheet: View {
 
     @EnvironmentObject private var appearance: IPadAppearanceStore
     @State private var title: String
+    @FocusState private var isTitleFocused: Bool
     @State private var canvasMode: LeafspanInkCanvasMode = .paged
     @State private var paperPreset: LeafspanInkPaperPreset = .a4
     @State private var orientation: LeafspanInkPageOrientation = .portrait
@@ -708,6 +785,7 @@ private struct IPadNewHandwrittenSheet: View {
             Form {
                 Section {
                     TextField(String(localized: "Handwritten Note Title"), text: $title)
+                        .focused($isTitleFocused)
                         .accessibilityIdentifier("leafspan.prompt.textField")
                         .submitLabel(.done)
                         .onSubmit {
@@ -731,7 +809,7 @@ private struct IPadNewHandwrittenSheet: View {
                             Text(tpl.localizedTitle).tag(tpl)
                         }
                     }
-                    .pickerStyle(.segmented)
+                    .pickerStyle(.menu)
                 }
 
                 if canvasMode == .paged {
@@ -754,6 +832,9 @@ private struct IPadNewHandwrittenSheet: View {
             }
             .navigationTitle(String(localized: "New Handwritten Note"))
             .navigationBarTitleDisplayMode(.inline)
+            .onAppear {
+                isTitleFocused = true
+            }
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button(String(localized: "Cancel"), action: onCancel)

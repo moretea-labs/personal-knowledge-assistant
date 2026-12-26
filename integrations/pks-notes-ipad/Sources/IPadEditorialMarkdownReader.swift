@@ -7,8 +7,8 @@ struct IPadEditorialMarkdownReader: View {
     var sourceURL: URL? = nil
     var scrollToHeadingID: Binding<Int?>? = nil
     var onToggleTaskOccurrence: ((Int) -> Void)? = nil
-    var onOpenLeafnote: ((LeafspanDocument) -> Void)? = nil
-    var onSplitLeafnote: ((LeafspanDocument) -> Void)? = nil
+    var onOpenLeafnote: ((LeafspanDocument, Int?) -> Void)? = nil
+    var onSplitLeafnote: ((LeafspanDocument, Int?) -> Void)? = nil
     var onConvertMermaidToCanvas: ((String) -> Void)? = nil
     let onExpand: (IPadExpandedRichBlock) -> Void
 
@@ -361,14 +361,23 @@ struct IPadEditorialMarkdownReader: View {
         case .table(let headers, let rows):
             IPadMarkdownTableCard(headers: headers, rows: rows)
 
+        case .image(let alt, let path):
+            IPadEditorialImageCard(
+                alt: alt,
+                path: path,
+                sourceURL: sourceURL,
+                workspaceRoot: workspace.root
+            )
+
         case .leafnoteEmbed(let target, let caption, let pageAnchor):
+            let pageIndex = IPadMarkdownLinkResolver.leafnotePageIndex(fromAnchor: pageAnchor)
             IPadInlineLeafnoteCard(
                 target: target,
                 caption: caption,
                 pageAnchor: pageAnchor,
                 sourceURL: sourceURL,
-                onOpen: onOpenLeafnote,
-                onSplit: onSplitLeafnote
+                onOpen: onOpenLeafnote.map { handler in { handler($0, pageIndex) } },
+                onSplit: onSplitLeafnote.map { handler in { handler($0, pageIndex) } }
             )
 
         case .thematicBreak:
@@ -423,11 +432,21 @@ struct IPadEditorialMarkdownReader: View {
                     Image(systemName: taskChecked ? "checkmark.square.fill" : "square")
                         .font(.system(size: appearance.readingScale.bodyPointSize, weight: .medium))
                         .foregroundStyle(taskChecked ? appearance.theme.accent : appearance.theme.mutedInk)
-                        .frame(width: 24, height: 24, alignment: .center)
+                        .frame(
+                            minWidth: 36,
+                            minHeight: LeafspanDesignMetrics.minimumInteractiveTarget,
+                            alignment: .center
+                        )
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .disabled(onToggleTaskOccurrence == nil)
+                .accessibilityLabel(
+                    taskChecked
+                        ? String(localized: "Mark task incomplete")
+                        : String(localized: "Mark task complete")
+                )
+                .accessibilityAddTraits(taskChecked ? .isSelected : [])
             } else {
                 Text(marker)
                     .font(appearance.bodyFont(weight: .semibold))
@@ -451,11 +470,11 @@ struct IPadEditorialMarkdownReader: View {
     }
 
     private func inlineAttributed(_ source: String) -> AttributedString {
-        Self.buildInlineAttributed(source)
+        Self.buildInlineAttributed(source, accentColor: appearance.theme.accent)
     }
 
-    static func buildInlineAttributed(_ source: String) -> AttributedString {
-        IPadEditorialInlineFormatter.buildInlineAttributed(source)
+    static func buildInlineAttributed(_ source: String, accentColor: Color? = nil) -> AttributedString {
+        IPadEditorialInlineFormatter.buildInlineAttributed(source, accentColor: accentColor)
     }
 }
 
@@ -542,7 +561,7 @@ private struct IPadMarkdownTableCard: View {
             Grid(alignment: .leading, horizontalSpacing: 0, verticalSpacing: 0) {
                 GridRow {
                     ForEach(Array(headers.enumerated()), id: \.offset) { _, header in
-                        Text(IPadEditorialMarkdownReader.buildInlineAttributed(header))
+                        Text(IPadEditorialMarkdownReader.buildInlineAttributed(header, accentColor: appearance.theme.accent))
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(appearance.theme.ink)
                             .textSelection(.enabled)
@@ -561,7 +580,7 @@ private struct IPadMarkdownTableCard: View {
                     GridRow {
                         ForEach(0..<headers.count, id: \.self) { colIndex in
                             let value = colIndex < row.count ? row[colIndex] : ""
-                            Text(IPadEditorialMarkdownReader.buildInlineAttributed(value))
+                            Text(IPadEditorialMarkdownReader.buildInlineAttributed(value, accentColor: appearance.theme.accent))
                                 .font(.subheadline)
                                 .foregroundStyle(appearance.theme.ink)
                                 .textSelection(.enabled)
@@ -644,7 +663,7 @@ struct IPadInlineLeafnoteCard: View {
     private var displayTitle: String {
         if let caption, !caption.isEmpty { return caption }
         if let doc = resolvedDocument { return doc.name }
-        return URL(fileURLWithPath: target).deletingPathExtension().lastPathComponent
+        return LeafspanMarkdownAttachmentDestination.decodedDisplayFileName(target, strippingExtension: true)
     }
 
     var body: some View {
@@ -774,6 +793,7 @@ struct IPadInlineLeafnoteCard: View {
                     onOpen?(doc)
                 }
             }
+            .accessibilityAddTraits(.isButton)
         }
         .background(appearance.theme.surface)
         .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))

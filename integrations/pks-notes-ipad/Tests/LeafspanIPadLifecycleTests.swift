@@ -25,7 +25,7 @@ final class LeafspanIPadLifecycleTests: XCTestCase {
     }
 
     private func waitUntilScanned(_ coordinator: IPadWorkspaceCoordinator) async {
-        for _ in 0..<60 {
+        for _ in 0..<200 {
             if !coordinator.isLoadingWorkspace && !coordinator.documents.isEmpty {
                 return
             }
@@ -365,8 +365,59 @@ final class LeafspanIPadLifecycleTests: XCTestCase {
         let launchScreen = try XCTUnwrap(info["UILaunchScreen"] as? [String: Any])
         XCTAssertEqual(launchScreen["UIColorName"] as? String, "LaunchBackground")
 
-        let privacyURL = bundle.url(forResource: "PrivacyInfo", withExtension: "xcprivacy")
-        XCTAssertNotNil(privacyURL, "PrivacyInfo.xcprivacy must be bundled in Leafspan.app")
+        let privacyURL = try XCTUnwrap(
+            bundle.url(forResource: "PrivacyInfo", withExtension: "xcprivacy"),
+            "PrivacyInfo.xcprivacy must be bundled in Leafspan.app"
+        )
+        try assertValidPrivacyManifest(at: privacyURL, label: "Leafspan.app")
+
+        if let plugInsURL = bundle.builtInPlugInsURL {
+            let widgetURL = plugInsURL.appendingPathComponent("LeafspanWidget.appex")
+            if FileManager.default.fileExists(atPath: widgetURL.path) {
+                let widgetPrivacyURL = widgetURL.appendingPathComponent("PrivacyInfo.xcprivacy")
+                XCTAssertTrue(
+                    FileManager.default.fileExists(atPath: widgetPrivacyURL.path),
+                    "PrivacyInfo.xcprivacy must be bundled in LeafspanWidget.appex"
+                )
+                try assertValidPrivacyManifest(at: widgetPrivacyURL, label: "LeafspanWidget.appex")
+            }
+        }
+    }
+
+    private func assertValidPrivacyManifest(at url: URL, label: String) throws {
+        let data = try Data(contentsOf: url)
+        let plist = try XCTUnwrap(
+            try PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
+            "\(label) PrivacyInfo.xcprivacy must be a dictionary"
+        )
+        XCTAssertEqual(plist["NSPrivacyTracking"] as? Bool, false, "\(label) must not enable tracking")
+        let collected = try XCTUnwrap(plist["NSPrivacyCollectedDataTypes"] as? [[String: Any]])
+        XCTAssertTrue(collected.isEmpty, "\(label) must not declare collected data types")
+
+        let apiTypes = try XCTUnwrap(plist["NSPrivacyAccessedAPITypes"] as? [[String: Any]])
+        var reasonsByCategory: [String: Set<String>] = [:]
+        for entry in apiTypes {
+            if let category = entry["NSPrivacyAccessedAPIType"] as? String,
+               let reasons = entry["NSPrivacyAccessedAPITypeReasons"] as? [String] {
+                reasonsByCategory[category, default: []].formUnion(reasons)
+            }
+        }
+
+        let expected: [String: [String]] = [
+            "NSPrivacyAccessedAPICategoryUserDefaults": ["CA92.1"],
+            "NSPrivacyAccessedAPICategoryFileTimestamp": ["C617.1", "3B52.1"],
+            "NSPrivacyAccessedAPICategorySystemBootTime": ["35F9.1"],
+            "NSPrivacyAccessedAPICategoryDiskSpace": ["E174.1"]
+        ]
+        for (category, requiredReasons) in expected {
+            let actualReasons = reasonsByCategory[category] ?? []
+            for reason in requiredReasons {
+                XCTAssertTrue(
+                    actualReasons.contains(reason),
+                    "\(label) PrivacyInfo.xcprivacy missing \(category) reason \(reason)"
+                )
+            }
+        }
     }
 
     func testLiveMarkdownStylerFocusAwareCollapseAndExpandedKeywords() throws {
@@ -516,7 +567,9 @@ final class LeafspanIPadLifecycleTests: XCTestCase {
                 foundation: foundation
             )
         )
-        XCTAssertEqual(foundation.session(for: resolvedDoc).viewport.page, 5)
+        let pendingNav = try XCTUnwrap(foundation.pendingPDFNavigation(for: resolvedDoc))
+        XCTAssertEqual(pendingNav.target.page, 5)
+        XCTAssertNil(foundation.session(for: resolvedDoc).viewport.page)
     }
 
     func testLivePreviewInternalLinkFilterAndHeadingOffsetMapping() throws {
@@ -554,6 +607,103 @@ final class LeafspanIPadLifecycleTests: XCTestCase {
             IPadPencilKitInkCanvas.effectiveDrawingPolicy(isReadOnly: false, fingerDraws: true),
             .anyInput
         )
+    }
+
+    func testHandwrittenCanvasIsolatesUndoManagerAndClearsOnPageSwitch() {
+        let canvasA = LeafspanPKCanvasView()
+        let canvasB = LeafspanPKCanvasView()
+        let externalWindowUndo = UndoManager()
+
+        guard let undoA = canvasA.undoManager, let undoB = canvasB.undoManager else {
+            return XCTFail("Expected dedicated UndoManager on LeafspanPKCanvasView")
+        }
+        XCTAssertFalse(undoA === undoB)
+        XCTAssertFalse(undoA === externalWindowUndo)
+
+        // Register an unrelated action on an external UndoManager (e.g., Mind Map / Markdown pane)
+        var externalValue = 0
+        externalWindowUndo.registerUndo(withTarget: canvasB) { _ in
+            externalValue = 99
+        }
+        XCTAssertTrue(externalWindowUndo.canUndo)
+
+        // Simulate ink stroke undo registration on Page 1 of canvasA
+        let host = IPadInkHostState()
+        host.bindUndoManager(undoA)
+        var pageOneStrokePresent = true
+        undoA.registerUndo(withTarget: canvasA) { _ in
+            pageOneStrokePresent = false
+        }
+        let dummyStrokePayload = Data([0x01, 0x02, 0x03])
+        host.acceptCanvasChange(dummyStrokePayload, undoManager: undoA)
+
+        XCTAssertTrue(host.canUndo)
+        XCTAssertFalse(host.canRedo)
+
+        // Switching to Page 2 calls replaceDrawingPayload(_:) — must clear ink undo/redo
+        // immediately so Page 1's undo stack cannot replay onto Page 2, while leaving
+        // externalWindowUndo untouched.
+        host.replaceDrawingPayload(Data())
+        XCTAssertFalse(host.canUndo)
+        XCTAssertFalse(host.canRedo)
+        XCTAssertFalse(undoA.canUndo)
+        XCTAssertFalse(undoA.canRedo)
+        XCTAssertTrue(pageOneStrokePresent)
+        XCTAssertTrue(externalWindowUndo.canUndo)
+        XCTAssertEqual(externalValue, 0)
+    }
+
+    func testInkHostStateCoalescesViewportUpdatesAndPreservesNonNilSize() {
+        let host = IPadInkHostState()
+        let initialSize = CGSize(width: 1024, height: 768)
+
+        host.updateViewport(offset: CGPoint(x: 12, y: 24), zoom: 1.5, viewport: initialSize)
+        host.updateViewport(offset: CGPoint(x: 48, y: 96), zoom: 2.0, viewport: nil)
+
+        // Updates are coalesced onto the next main runloop turn rather than applied synchronously.
+        XCTAssertEqual(host.contentOffset, .zero)
+        XCTAssertEqual(host.zoomScale, 1.0)
+
+        let flushed = expectation(description: "coalesced viewport update flushed")
+        DispatchQueue.main.async {
+            flushed.fulfill()
+        }
+        wait(for: [flushed], timeout: 1.0)
+
+        XCTAssertEqual(host.contentOffset.x, 48, accuracy: 0.01)
+        XCTAssertEqual(host.contentOffset.y, 96, accuracy: 0.01)
+        XCTAssertEqual(host.zoomScale, 2.0, accuracy: 0.001)
+        XCTAssertEqual(host.viewportSize.width, 1024, accuracy: 0.01)
+        XCTAssertEqual(host.viewportSize.height, 768, accuracy: 0.01)
+    }
+
+    func testInkHostStateAcceptCanvasChangeAvoidsRedundantObjectWillChange() {
+        let host = IPadInkHostState()
+        let undoManager = UndoManager()
+        let target = NSObject()
+        undoManager.registerUndo(withTarget: target) { _ in }
+        host.acceptCanvasChange(Data([0x01]), undoManager: undoManager)
+
+        var notifications = 0
+        let cancellable = host.objectWillChange.sink { notifications += 1 }
+        var callbackPayload: Data?
+        host.onDrawingChange = { callbackPayload = $0 }
+
+        let nextPayload = Data([0x01, 0x02, 0x03])
+        host.acceptCanvasChange(nextPayload, undoManager: undoManager)
+
+        XCTAssertEqual(host.drawingPayload, nextPayload)
+        XCTAssertEqual(callbackPayload, nextPayload)
+        XCTAssertEqual(notifications, 0)
+        cancellable.cancel()
+    }
+
+    func testPencilKitInkCanvasShouldApplyInsetsIgnoresSubPixelDrift() {
+        let current = UIEdgeInsets(top: 74, left: 32, bottom: 92, right: 32)
+        let subPixel = UIEdgeInsets(top: 74.2, left: 31.8, bottom: 92.1, right: 32.3)
+        let meaningful = UIEdgeInsets(top: 74, left: 34, bottom: 92, right: 32)
+        XCTAssertFalse(IPadPencilKitInkCanvas.shouldApplyInsets(current: current, target: subPixel))
+        XCTAssertTrue(IPadPencilKitInkCanvas.shouldApplyInsets(current: current, target: meaningful))
     }
 
     func testWorkspaceSwitchClearsStaleStateAndSanitizesMindMapAndStarterGuide() async throws {
@@ -1083,6 +1233,58 @@ final class LeafspanIPadLifecycleTests: XCTestCase {
         XCTAssertNil(deletedSync.studyNoteURL)
     }
 
+    func testSwitchingDocumentClearsPDFBoundStudyNoteCompanionWithoutDisturbingGenericSplit() async throws {
+        let pdfURL = tempWorkspace.appendingPathComponent("Paper.pdf")
+        let studyURL = tempWorkspace.appendingPathComponent("Paper Notes.md")
+        let otherURL = tempWorkspace.appendingPathComponent("Other Note.md")
+        try Data("%PDF-1.4\n".utf8).write(to: pdfURL)
+        try "# Paper Notes".write(to: studyURL, atomically: true, encoding: .utf8)
+        try "# Other".write(to: otherURL, atomically: true, encoding: .utf8)
+
+        let coordinator = IPadWorkspaceCoordinator()
+        let foundation = IPadWorkspaceFoundationState()
+        coordinator.openWorkspaceForUITest(tempWorkspace)
+        await waitUntilScanned(coordinator)
+        foundation.bindWorkspace(root: tempWorkspace, documents: coordinator.documents)
+
+        let pdfDoc = try XCTUnwrap(coordinator.document(at: pdfURL))
+        let studyDoc = try XCTUnwrap(coordinator.document(at: studyURL))
+        let otherDoc = try XCTUnwrap(coordinator.document(at: otherURL))
+
+        // 1. Opening PDF Study Note binds companion to the primary PDF.
+        foundation.activatePrimary(pdfDoc)
+        foundation.activateCompanion(studyDoc, isPDFStudyNote: true)
+        XCTAssertTrue(foundation.isSplit)
+        XCTAssertTrue(foundation.isCompanionBoundToPrimaryStudyNote)
+
+        // 2. Activating the same PDF again (e.g. clicking a [p.2] citation link inside Study Note) keeps Study Note open.
+        foundation.activatePrimary(pdfDoc)
+        XCTAssertTrue(foundation.isSplit)
+        XCTAssertEqual(foundation.interaction.companionDocumentID, studyDoc.id)
+        XCTAssertEqual(foundation.interaction.focusedPane, .primary)
+        XCTAssertTrue(foundation.isCompanionBoundToPrimaryStudyNote)
+
+        // 3. Switching to another primary document clears the PDF-bound Study Note instead of leaking a zombie split.
+        foundation.activatePrimary(otherDoc)
+        XCTAssertFalse(foundation.isSplit)
+        XCTAssertNil(foundation.interaction.companionDocumentID)
+        XCTAssertFalse(foundation.isCompanionBoundToPrimaryStudyNote)
+
+        // 4. Re-opening PDF Study Note then swapping panes promotes it to a generic split cleanly.
+        foundation.activatePrimary(pdfDoc)
+        foundation.activateCompanion(studyDoc, isPDFStudyNote: true)
+        foundation.swapPrimaryAndCompanion()
+        XCTAssertTrue(foundation.isSplit)
+        XCTAssertFalse(foundation.isCompanionBoundToPrimaryStudyNote)
+        XCTAssertEqual(foundation.interaction.primaryDocumentID, studyDoc.id)
+        XCTAssertEqual(foundation.interaction.companionDocumentID, pdfDoc.id)
+
+        // 5. Generic companion splits stay pinned across primary document switches.
+        foundation.activatePrimary(otherDoc)
+        XCTAssertTrue(foundation.isSplit)
+        XCTAssertEqual(foundation.interaction.companionDocumentID, pdfDoc.id)
+    }
+
     func testTwoPhaseScanPreservesSubfolderSessionsAndDeepLinkResolution() async throws {
         let projectsDir = tempWorkspace.appendingPathComponent("Projects", isDirectory: true)
         let pdfsDir = tempWorkspace.appendingPathComponent("PDFs", isDirectory: true)
@@ -1254,6 +1456,21 @@ final class LeafspanIPadLifecycleTests: XCTestCase {
         XCTAssertNotNil(cache.cachedImage(for: otherImageURL))
     }
 
+    func testShelfThumbnailExcerptStripsFrontmatterAndSplitsLinesOnCRLF() async throws {
+        let cache = IPadShelfThumbnailCache.shared
+        cache.clearMemoryCaches()
+        defer { cache.clearMemoryCaches() }
+
+        let noteURL = tempWorkspace.appendingPathComponent("CRLFExcerptNote.md")
+        let content = "---\r\ntitle: Secret Frontmatter\r\ntags: [hidden]\r\n---\r\n# Heading Line\r\nSecond line content.\r\nThird line content."
+        try content.write(to: noteURL, atomically: true, encoding: .utf8)
+
+        let doc = LeafspanDocument(url: noteURL, kind: .markdown)
+        let excerpt = await cache.loadMarkdownExcerpt(for: doc)
+
+        XCTAssertEqual(excerpt, "Heading Line\nSecond line content.\nThird line content.")
+    }
+
     func testBrokenLinkNoteCreationAndSelectDocumentAcrossSymlinkedWorkspace() async throws {
         let symlinkRoot = FileManager.default.temporaryDirectory
             .appendingPathComponent("LeafspanLinkGraphSymlink-\(UUID().uuidString)", isDirectory: true)
@@ -1328,5 +1545,1916 @@ final class LeafspanIPadLifecycleTests: XCTestCase {
 
         coordinator.selectDocument(at: outsideFile)
         XCTAssertNil(coordinator.selectedDocument)
+    }
+
+    func testMarkdownSaveCoordinatorSerializesSavesDetectsFirstSaveConflictsAndPreservesTagEdits() async throws {
+        IPadMarkdownMemoryCache.shared.evictAll()
+        let noteURL = tempWorkspace.appendingPathComponent("PersistenceRace.md")
+        try "# Initial Title\n\nBody v1".write(to: noteURL, atomically: true, encoding: .utf8)
+
+        // 1. IPadCoordinatedFileReader.loadMarkdown captures diskModifiedAt so first-save external edits conflict safely.
+        var state1 = try IPadCoordinatedFileReader.loadMarkdown(from: noteURL)
+        let loadedMod = try XCTUnwrap(state1.diskModifiedAt)
+
+        // 2. Two rapid back-to-back saves prime cache immediately, serialize FIFO, and chain mtime without false conflicts.
+        state1.updateDraft("# Initial Title\n\nBody v2")
+        var state2 = state1
+        state2.updateDraft("# Initial Title\n\nBody v3")
+
+        var completions: [Result<LeafspanMarkdownDocumentState, Error>] = []
+        IPadMarkdownSaveCoordinator.shared.enqueueSave(state1, for: noteURL) { completions.append($0) }
+        IPadMarkdownSaveCoordinator.shared.enqueueSave(state2, for: noteURL) { completions.append($0) }
+
+        // Synchronously primed fast cache reflects latest draft before background disk write finishes.
+        XCTAssertEqual(IPadMarkdownMemoryCache.shared.cachedFast(for: noteURL)?.draft, "# Initial Title\n\nBody v3")
+
+        await IPadMarkdownSaveCoordinator.shared.waitForPendingSaves(at: noteURL)
+        XCTAssertEqual(completions.count, 2)
+        for result in completions {
+            let saved = try result.get()
+            XCTAssertNil(saved.lastConflictCopyURL)
+            XCTAssertFalse(saved.isDirty)
+        }
+        let diskAfterChain = try String(contentsOf: noteURL, encoding: .utf8)
+        XCTAssertEqual(diskAfterChain, "# Initial Title\n\nBody v3")
+        XCTAssertEqual(IPadMarkdownMemoryCache.shared.cachedFast(for: noteURL)?.draft, "# Initial Title\n\nBody v3")
+
+        // 3. Tag mutation queued behind an in-flight body save preserves both body edits and new frontmatter tags.
+        var state3 = try IPadCoordinatedFileReader.loadMarkdown(from: noteURL)
+        state3.updateDraft("# Initial Title\n\nBody v4 before tag")
+        IPadMarkdownSaveCoordinator.shared.enqueueSave(state3, for: noteURL)
+
+        let taggedContent = try await IPadMarkdownSaveCoordinator.shared.performSerializedMutation(at: noteURL) { url in
+            try LeafspanFrontmatterTagEditor.saveTags(["release", "qa"], to: url)
+        }
+        XCTAssertTrue(taggedContent.contains("Body v4 before tag"))
+        XCTAssertTrue(taggedContent.contains("release"))
+        XCTAssertTrue(taggedContent.contains("qa"))
+        let reloadedAfterTag = try IPadCoordinatedFileReader.loadMarkdown(from: noteURL)
+        XCTAssertTrue(reloadedAfterTag.draft.contains("Body v4 before tag"))
+        XCTAssertTrue(reloadedAfterTag.draft.contains("release"))
+
+        // 4. First save after an external modification (using stale diskModifiedAt) writes a conflict copy instead of overwriting.
+        var staleOpen = try IPadCoordinatedFileReader.loadMarkdown(from: noteURL)
+        let baseMod = try XCTUnwrap(staleOpen.diskModifiedAt)
+        try "# External Update\n\nFrom another device".write(to: noteURL, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes(
+            [.modificationDate: max(baseMod, loadedMod).addingTimeInterval(20)],
+            ofItemAtPath: noteURL.path
+        )
+        staleOpen.updateDraft("# Local Unsaved Edit")
+        var conflictResult: LeafspanMarkdownDocumentState?
+        IPadMarkdownSaveCoordinator.shared.enqueueSave(staleOpen, for: noteURL) { result in
+            conflictResult = try? result.get()
+        }
+        await IPadMarkdownSaveCoordinator.shared.waitForPendingSaves(at: noteURL)
+        let conflictURL = try XCTUnwrap(conflictResult?.lastConflictCopyURL)
+        XCTAssertEqual(try String(contentsOf: noteURL, encoding: .utf8), "# External Update\n\nFrom another device")
+        XCTAssertEqual(try String(contentsOf: conflictURL, encoding: .utf8), "# Local Unsaved Edit")
+    }
+
+    func testInkPackageSaveCoordinatorSerializesWritesAndBlocksReopenReads() async throws {
+        let bundleURL = tempWorkspace.appendingPathComponent("SwapRace.leafnote", isDirectory: true)
+        let store = LeafspanInkPackageStore(rootURL: bundleURL)
+        let pageID = LeafspanInkPageID(rawValue: "page-1")
+        let layer = LeafspanInkLayerDescriptor(id: LeafspanInkLayerID(rawValue: "layer-page-1"), pageID: pageID)
+        let doc = LeafspanInkDocumentDescriptor(
+            pages: [
+                LeafspanInkPageDescriptor(
+                    id: pageID,
+                    coordinateSpace: LeafspanInkCoordinateSpace(
+                        canvasSize: LeafspanInkCanvasSize(width: 1024, height: 1366)
+                    )
+                )
+            ],
+            layers: [layer]
+        )
+        try await store.saveDocument(doc)
+        try await store.savePayload(Data("stroke-v1".utf8), for: layer)
+
+        // Simulate outgoing view `onDisappear` flushing stroke-v2 slowly while a
+        // freshly mounted view (reopen or Swap Panes) waits before reading back.
+        IPadInkPackageSaveCoordinator.shared.enqueueWrite(for: bundleURL) {
+            try await Task.sleep(for: .milliseconds(60))
+            try await store.savePayload(Data("stroke-v2".utf8), for: layer)
+            try await store.saveDocument(doc)
+        }
+        IPadInkPackageSaveCoordinator.shared.enqueueWrite(for: bundleURL) {
+            try await store.savePayload(Data("stroke-v3".utf8), for: layer)
+        }
+
+        await IPadInkPackageSaveCoordinator.shared.waitForPendingWrites(at: bundleURL)
+        let loadedData = try await store.loadPayload(for: layer)
+        let reloaded = try XCTUnwrap(loadedData)
+        XCTAssertEqual(String(data: reloaded, encoding: .utf8), "stroke-v3")
+    }
+
+    func testDeleteDocumentCancelsPendingMarkdownSaveClearsMemoryCacheAndAllowsRecreation() async throws {
+        IPadMarkdownMemoryCache.shared.evictAll()
+        let coordinator = IPadWorkspaceCoordinator()
+        coordinator.openWorkspaceForUITest(tempWorkspace)
+        await waitUntilScanned(coordinator)
+
+        let folder = try XCTUnwrap(coordinator.createNewFolder(name: "Projects"))
+        let note = try XCTUnwrap(coordinator.createNewNote(title: "Draft", inDirectory: folder.url, initialContent: "# v0"))
+        var state1 = try IPadCoordinatedFileReader.loadMarkdown(from: note.url)
+        state1.updateDraft("# v1 in-flight")
+        var state2 = state1
+        state2.updateDraft("# v2 queued")
+
+        // Queue two saves (second stays queued behind first) and delete the parent folder immediately.
+        IPadMarkdownSaveCoordinator.shared.enqueueSave(state1, for: note.url)
+        IPadMarkdownSaveCoordinator.shared.enqueueSave(state2, for: note.url)
+        XCTAssertNotNil(IPadMarkdownMemoryCache.shared.cachedFast(for: note.url))
+
+        XCTAssertTrue(coordinator.deleteDocument(folder))
+        XCTAssertNil(IPadMarkdownMemoryCache.shared.cachedFast(for: note.url))
+
+        await IPadMarkdownSaveCoordinator.shared.waitForPendingSaves(at: note.url)
+        try await Task.sleep(for: .milliseconds(80))
+
+        XCTAssertFalse(FileManager.default.fileExists(atPath: note.url.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: folder.url.path))
+        XCTAssertNil(IPadMarkdownMemoryCache.shared.cachedFast(for: note.url))
+
+        // Delete a single file with an in-flight save, then immediately recreate a file at the same path.
+        let recreatedTarget = try XCTUnwrap(coordinator.createNewNote(title: "Reborn", initialContent: "# Old"))
+        var oldEdit = try IPadCoordinatedFileReader.loadMarkdown(from: recreatedTarget.url)
+        oldEdit.updateDraft("# Stale Old Edit")
+        IPadMarkdownSaveCoordinator.shared.enqueueSave(oldEdit, for: recreatedTarget.url)
+        XCTAssertTrue(coordinator.deleteDocument(recreatedTarget))
+        let fresh = try XCTUnwrap(coordinator.createNewNote(title: "Reborn", initialContent: "# Fresh Content"))
+
+        await IPadMarkdownSaveCoordinator.shared.waitForPendingSaves(at: fresh.url)
+        try await Task.sleep(for: .milliseconds(80))
+
+        XCTAssertTrue(FileManager.default.fileExists(atPath: fresh.url.path))
+        XCTAssertEqual(try String(contentsOf: fresh.url, encoding: .utf8), "# Fresh Content")
+    }
+
+    func testRenameAndFolderMoveWithPendingMarkdownSavePreservesEditsWithoutGhostFiles() async throws {
+        IPadMarkdownMemoryCache.shared.evictAll()
+        let coordinator = IPadWorkspaceCoordinator()
+        coordinator.openWorkspaceForUITest(tempWorkspace)
+        await waitUntilScanned(coordinator)
+
+        let folderA = try XCTUnwrap(coordinator.createNewFolder(name: "FolderA"))
+        let note = try XCTUnwrap(coordinator.createNewNote(title: "Note", inDirectory: folderA.url, initialContent: "# Initial"))
+        let originalNoteURL = note.url
+
+        var state1 = try IPadCoordinatedFileReader.loadMarkdown(from: originalNoteURL)
+        state1.updateDraft("# Edit v1")
+        var state2 = state1
+        state2.updateDraft("# Edit v2")
+
+        var staleCallbacks = 0
+        IPadMarkdownSaveCoordinator.shared.enqueueSave(state1, for: originalNoteURL) { result in
+            if case .failure = result { staleCallbacks += 1 }
+        }
+        IPadMarkdownSaveCoordinator.shared.enqueueSave(state2, for: originalNoteURL) { result in
+            if case .failure = result { staleCallbacks += 1 }
+        }
+
+        // Immediately rename the note and then rename its parent folder while saves are in flight.
+        coordinator.renameDocument(note, to: "Renamed")
+        let renamedURL = folderA.url.appendingPathComponent("Renamed.md")
+        let renamedDoc = try XCTUnwrap(coordinator.document(at: renamedURL))
+        coordinator.renameDocument(folderA, to: "FolderB")
+
+        let folderBURL = tempWorkspace.appendingPathComponent("FolderB", isDirectory: true)
+        let finalURL = folderBURL.appendingPathComponent("Renamed.md")
+
+        await IPadMarkdownSaveCoordinator.shared.waitForPendingSaves(at: originalNoteURL)
+        await IPadMarkdownSaveCoordinator.shared.waitForPendingSaves(at: renamedURL)
+        await IPadMarkdownSaveCoordinator.shared.waitForPendingSaves(at: finalURL)
+        try await Task.sleep(for: .milliseconds(80))
+
+        XCTAssertEqual(staleCallbacks, 0)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: originalNoteURL.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: folderA.url.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: folderBURL.appendingPathComponent("Note.md").path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: finalURL.path))
+        XCTAssertEqual(try String(contentsOf: finalURL, encoding: .utf8), "# Edit v2")
+        XCTAssertNil(IPadMarkdownMemoryCache.shared.cachedFast(for: originalNoteURL))
+        XCTAssertEqual(IPadMarkdownMemoryCache.shared.cachedFast(for: finalURL)?.draft, "# Edit v2")
+        XCTAssertEqual(renamedDoc.name, "Renamed")
+    }
+
+    func testInkPackageDeleteAndRenameFenceInFlightWrites() async throws {
+        let coordinator = IPadWorkspaceCoordinator()
+        coordinator.openWorkspaceForUITest(tempWorkspace)
+        await waitUntilScanned(coordinator)
+
+        let eraseDocRaw = await coordinator.createNewHandwrittenNote(title: "EraseMe", selectImmediately: false)
+        let eraseDoc = try XCTUnwrap(eraseDocRaw)
+        let pageID = LeafspanInkPageID(rawValue: "page-1")
+        let layer = LeafspanInkLayerDescriptor(id: LeafspanInkLayerID(rawValue: "layer-page-1"), pageID: pageID)
+
+        IPadInkPackageSaveCoordinator.shared.enqueueWrite(for: eraseDoc.url) { resolvedURL in
+            try await Task.sleep(for: .milliseconds(50))
+            try await LeafspanInkPackageStore(rootURL: resolvedURL).savePayload(Data("resurrect-attempt".utf8), for: layer)
+        }
+        XCTAssertTrue(coordinator.deleteDocument(eraseDoc))
+        await IPadInkPackageSaveCoordinator.shared.waitForPendingWrites(at: eraseDoc.url)
+        try await Task.sleep(for: .milliseconds(80))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: eraseDoc.url.path))
+
+        let sketchDocRaw = await coordinator.createNewHandwrittenNote(title: "Sketch", selectImmediately: false)
+        let sketchDoc = try XCTUnwrap(sketchDocRaw)
+        IPadInkPackageSaveCoordinator.shared.enqueueWrite(for: sketchDoc.url) { resolvedURL in
+            try await Task.sleep(for: .milliseconds(50))
+            try await LeafspanInkPackageStore(rootURL: resolvedURL).savePayload(Data("stroke-after-rename".utf8), for: layer)
+        }
+        coordinator.renameDocument(sketchDoc, to: "Final Sketch")
+
+        let finalURL = tempWorkspace.appendingPathComponent("Final Sketch.leafnote", isDirectory: true)
+        await IPadInkPackageSaveCoordinator.shared.waitForPendingWrites(at: sketchDoc.url)
+        await IPadInkPackageSaveCoordinator.shared.waitForPendingWrites(at: finalURL)
+        try await Task.sleep(for: .milliseconds(80))
+
+        XCTAssertFalse(FileManager.default.fileExists(atPath: sketchDoc.url.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: finalURL.path))
+        let loaded = try await LeafspanInkPackageStore(rootURL: finalURL).loadPayload(for: layer)
+        XCTAssertEqual(String(data: try XCTUnwrap(loaded), encoding: .utf8), "stroke-after-rename")
+    }
+
+    func testPDFStudyNoteTargetDetectsMissingDiskFilesAndSessionHandlesSaveAndSearch() async throws {
+        let mdURL = tempWorkspace.appendingPathComponent("Paper Notes.md")
+        let inkURL = tempWorkspace.appendingPathComponent("Paper Sketch.leafnote", isDirectory: true)
+        try "# Notes".write(to: mdURL, atomically: true, encoding: .utf8)
+        try FileManager.default.createDirectory(at: inkURL, withIntermediateDirectories: true)
+
+        XCTAssertEqual(IPadPDFStudyNoteTarget.resolve(currentURL: mdURL), .markdown(mdURL))
+        XCTAssertEqual(IPadPDFStudyNoteTarget.resolve(currentURL: inkURL), .handwritten(inkURL))
+        XCTAssertEqual(IPadPDFStudyNoteTarget.resolve(currentURL: nil), .needsCreate)
+
+        try FileManager.default.removeItem(at: mdURL)
+        try FileManager.default.removeItem(at: inkURL)
+        XCTAssertEqual(IPadPDFStudyNoteTarget.resolve(currentURL: mdURL), .needsCreate)
+        XCTAssertEqual(IPadPDFStudyNoteTarget.resolve(currentURL: inkURL), .needsCreate)
+
+        let pdfURL = tempWorkspace.appendingPathComponent("Sample.pdf")
+        let renderer = UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 300, height: 400))
+        let pdfData = renderer.pdfData { ctx in
+            ctx.beginPage()
+            NSAttributedString(string: "Leafspan Quantum Search Token").draw(at: CGPoint(x: 24, y: 24))
+        }
+        try pdfData.write(to: pdfURL)
+        let pdfDoc = try XCTUnwrap(PDFDocument(data: pdfData))
+
+        let session = IPadPDFAnnotationSession()
+        var milestoneCount = 0
+        session.scheduleSave(pdfDoc, to: pdfURL, debounceMilliseconds: 500, persist: { _, _ in true }, onMilestone: {
+            milestoneCount += 1
+        })
+        XCTAssertTrue(session.hasPendingSave)
+
+        session.flushPendingSave(pdfDoc, to: pdfURL, persist: { _, _ in false })
+        try await Task.sleep(for: .milliseconds(40))
+        XCTAssertTrue(session.hasPendingSave)
+        XCTAssertNotNil(session.saveErrorMessage)
+
+        session.saveErrorMessage = nil
+        session.scheduleSave(pdfDoc, to: pdfURL, debounceMilliseconds: 10, persist: { _, _ in true }, onMilestone: {
+            milestoneCount += 1
+        })
+        try await Task.sleep(for: .milliseconds(60))
+        XCTAssertFalse(session.hasPendingSave)
+        XCTAssertNil(session.saveErrorMessage)
+        XCTAssertEqual(milestoneCount, 1)
+
+        let search = IPadPDFSearchSession()
+        search.query = "Quantum"
+        search.runSearch(in: pdfDoc, query: "Quantum")
+        for _ in 0..<200 where search.hits.isEmpty {
+            try await Task.sleep(for: .milliseconds(30))
+        }
+        XCTAssertFalse(search.hits.isEmpty)
+        search.reset()
+        XCTAssertEqual(search.query, "")
+        XCTAssertTrue(search.hits.isEmpty)
+    }
+
+    func testRootPromptRenameValidationRejectsEmptyDotAndExtensionOnlyNames() {
+        let noteURL = tempWorkspace.appendingPathComponent("Alpha.md")
+        let noteDoc = LeafspanDocument(url: noteURL, kind: .markdown)
+        XCTAssertFalse(IPadRootPromptValidation.canConfirmRename("", document: noteDoc))
+        XCTAssertFalse(IPadRootPromptValidation.canConfirmRename("   \n ", document: noteDoc))
+        XCTAssertFalse(IPadRootPromptValidation.canConfirmRename(".", document: noteDoc))
+        XCTAssertFalse(IPadRootPromptValidation.canConfirmRename("..", document: noteDoc))
+        XCTAssertFalse(IPadRootPromptValidation.canConfirmRename(".md", document: noteDoc))
+        XCTAssertTrue(IPadRootPromptValidation.canConfirmRename("Beta", document: noteDoc))
+        XCTAssertTrue(IPadRootPromptValidation.canConfirmRename("Beta.md", document: noteDoc))
+
+        let folderURL = tempWorkspace.appendingPathComponent("Folder", isDirectory: true)
+        let folderDoc = LeafspanDocument(url: folderURL, kind: .folder)
+        XCTAssertFalse(IPadRootPromptValidation.canConfirmRename("", document: folderDoc))
+        XCTAssertFalse(IPadRootPromptValidation.canConfirmRename("..", document: folderDoc))
+        XCTAssertTrue(IPadRootPromptValidation.canConfirmRename("Projects", document: folderDoc))
+    }
+
+    func testPDFAnnotationSessionSaveGenerationIgnoresStaleFailureAndTracksFlush() async throws {
+        let pdfURL = tempWorkspace.appendingPathComponent("Gen.pdf")
+        let renderer = UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 300, height: 400))
+        let pdfData = renderer.pdfData { ctx in
+            ctx.beginPage()
+            NSAttributedString(string: "Leafspan Save Gen").draw(at: CGPoint(x: 24, y: 24))
+        }
+        try pdfData.write(to: pdfURL)
+        let pdfDoc = try XCTUnwrap(PDFDocument(data: pdfData))
+
+        let session = IPadPDFAnnotationSession()
+        var milestoneCount = 0
+
+        // Save #1 enters persist and fails later after Save #2 supersedes it and succeeds.
+        session.scheduleSave(pdfDoc, to: pdfURL, debounceMilliseconds: 0, persist: { _, _ in
+            try? await Task.sleep(for: .milliseconds(90))
+            return false
+        }, onMilestone: {
+            milestoneCount += 1
+        })
+        try await Task.sleep(for: .milliseconds(15))
+        session.scheduleSave(pdfDoc, to: pdfURL, debounceMilliseconds: 0, persist: { _, _ in
+            true
+        }, onMilestone: {
+            milestoneCount += 1
+        })
+        try await Task.sleep(for: .milliseconds(130))
+        XCTAssertFalse(session.hasPendingSave)
+        XCTAssertNil(session.saveErrorMessage)
+        XCTAssertEqual(milestoneCount, 1)
+
+        // Flush #1 fails late after a newer save #3 supersedes it and succeeds.
+        session.scheduleSave(pdfDoc, to: pdfURL, debounceMilliseconds: 500, persist: { _, _ in true }, onMilestone: {
+            milestoneCount += 1
+        })
+        session.flushPendingSave(pdfDoc, to: pdfURL, persist: { _, _ in
+            try? await Task.sleep(for: .milliseconds(90))
+            return false
+        })
+        try await Task.sleep(for: .milliseconds(15))
+        session.scheduleSave(pdfDoc, to: pdfURL, debounceMilliseconds: 0, persist: { _, _ in
+            true
+        }, onMilestone: {
+            milestoneCount += 1
+        })
+        try await Task.sleep(for: .milliseconds(130))
+        XCTAssertFalse(session.hasPendingSave)
+        XCTAssertNil(session.saveErrorMessage)
+        XCTAssertEqual(milestoneCount, 2)
+    }
+
+    private final class LockedTestValue<Value: Sendable>: @unchecked Sendable {
+        private let lock = NSLock()
+        private var storage: Value
+
+        init(_ initialValue: Value) {
+            self.storage = initialValue
+        }
+
+        func withLock<R>(_ body: (inout Value) -> R) -> R {
+            lock.lock()
+            defer { lock.unlock() }
+            return body(&storage)
+        }
+
+        var value: Value {
+            lock.lock()
+            defer { lock.unlock() }
+            return storage
+        }
+    }
+
+    func testPDFAnnotationSessionResetCancelsPendingSaveAndGuardsCrossURLFlush() async throws {
+        let pdfURLA = tempWorkspace.appendingPathComponent("DocA.pdf")
+        let pdfURLB = tempWorkspace.appendingPathComponent("DocB.pdf")
+        let renderer = UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 300, height: 400))
+        let pdfData = renderer.pdfData { ctx in
+            ctx.beginPage()
+            NSAttributedString(string: "Leafspan Save Reset").draw(at: CGPoint(x: 24, y: 24))
+        }
+        try pdfData.write(to: pdfURLA)
+        try pdfData.write(to: pdfURLB)
+        let pdfDocA = try XCTUnwrap(PDFDocument(data: pdfData))
+        let pdfDocB = try XCTUnwrap(PDFDocument(data: pdfData))
+
+        let session = IPadPDFAnnotationSession()
+        let persistCount = LockedTestValue(0)
+
+        // 1. reset() cancels a pending debounced save and clears hasPendingSave.
+        session.scheduleSave(pdfDocA, to: pdfURLA, debounceMilliseconds: 80, persist: { _, _ in
+            persistCount.withLock { $0 += 1 }
+            return true
+        }, onMilestone: {})
+        XCTAssertTrue(session.hasPendingSave)
+        session.reset(highlights: [])
+        XCTAssertFalse(session.hasPendingSave)
+        XCTAssertNil(session.saveErrorMessage)
+        try await Task.sleep(for: .milliseconds(120))
+        XCTAssertEqual(persistCount.value, 0)
+
+        // 2. reset() ignores a late in-flight failure from before the reset.
+        session.scheduleSave(pdfDocA, to: pdfURLA, debounceMilliseconds: 0, persist: { _, _ in
+            try? await Task.sleep(for: .milliseconds(60))
+            return false
+        }, onMilestone: {})
+        try await Task.sleep(for: .milliseconds(15))
+        session.reset(highlights: [])
+        try await Task.sleep(for: .milliseconds(80))
+        XCTAssertFalse(session.hasPendingSave)
+        XCTAssertNil(session.saveErrorMessage)
+
+        // 3. flushPendingSave refuses to flush a pending save for DocA using DocB's URL.
+        session.scheduleSave(pdfDocA, to: pdfURLA, debounceMilliseconds: 500, persist: { _, _ in
+            persistCount.withLock { $0 += 1 }
+            return true
+        }, onMilestone: {})
+        let flushedURLs = LockedTestValue<[String]>([])
+        session.flushPendingSave(pdfDocB, to: pdfURLB, persist: { _, url in
+            flushedURLs.withLock { $0.append(url.lastPathComponent) }
+            return true
+        })
+        try await Task.sleep(for: .milliseconds(25))
+        XCTAssertTrue(flushedURLs.value.isEmpty)
+        XCTAssertTrue(session.hasPendingSave)
+
+        session.flushPendingSave(pdfDocA, to: pdfURLA, persist: { _, url in
+            flushedURLs.withLock { $0.append(url.lastPathComponent) }
+            return true
+        })
+        try await Task.sleep(for: .milliseconds(40))
+        XCTAssertEqual(flushedURLs.value, ["DocA.pdf"])
+        XCTAssertFalse(session.hasPendingSave)
+        XCTAssertNil(session.saveErrorMessage)
+    }
+
+    func testPDFAnnotationSessionFlushPersistsAfterDeallocationAndReset() async throws {
+        let pdfURLA = tempWorkspace.appendingPathComponent("DeallocDocA.pdf")
+        let renderer = UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 300, height: 400))
+        let pdfData = renderer.pdfData { ctx in
+            ctx.beginPage()
+            NSAttributedString(string: "Leafspan Flush Dealloc").draw(at: CGPoint(x: 24, y: 24))
+        }
+        try pdfData.write(to: pdfURLA)
+        let pdfDocA = try XCTUnwrap(PDFDocument(data: pdfData))
+
+        let persisted = LockedTestValue<[String]>([])
+
+        // 1. Flush on SwiftUI @StateObject teardown (session deallocated immediately after flush).
+        var ephemeralSession: IPadPDFAnnotationSession? = IPadPDFAnnotationSession()
+        ephemeralSession?.scheduleSave(pdfDocA, to: pdfURLA, debounceMilliseconds: 500, persist: { _, _ in
+            false
+        }, onMilestone: {})
+        ephemeralSession?.flushPendingSave(pdfDocA, to: pdfURLA, persist: { _, url in
+            persisted.withLock { $0.append(url.lastPathComponent) }
+            return true
+        })
+        ephemeralSession = nil
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertEqual(persisted.value, ["DeallocDocA.pdf"])
+
+        // 2. Flush followed immediately by reset() (same view reused across PDF switch) still persists DocA.
+        let reusedSession = IPadPDFAnnotationSession()
+        reusedSession.scheduleSave(pdfDocA, to: pdfURLA, debounceMilliseconds: 500, persist: { _, _ in
+            false
+        }, onMilestone: {})
+        reusedSession.flushPendingSave(pdfDocA, to: pdfURLA, persist: { _, url in
+            persisted.withLock { $0.append("reset:\(url.lastPathComponent)") }
+            return true
+        })
+        reusedSession.reset(highlights: [])
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertEqual(persisted.value, ["DeallocDocA.pdf", "reset:DeallocDocA.pdf"])
+        XCTAssertFalse(reusedSession.hasPendingSave)
+        XCTAssertNil(reusedSession.saveErrorMessage)
+
+        // 3. Flush for DocA superseded immediately by debounced save for DocB preserves DocB's hasPendingSave.
+        let pdfURLB = tempWorkspace.appendingPathComponent("DeallocDocB.pdf")
+        try pdfData.write(to: pdfURLB)
+        let pdfDocB = try XCTUnwrap(PDFDocument(data: pdfData))
+        let supersededSession = IPadPDFAnnotationSession()
+        supersededSession.scheduleSave(pdfDocA, to: pdfURLA, debounceMilliseconds: 500, persist: { _, _ in
+            false
+        }, onMilestone: {})
+        supersededSession.flushPendingSave(pdfDocA, to: pdfURLA, persist: { _, url in
+            persisted.withLock { $0.append("superseded:\(url.lastPathComponent)") }
+            return true
+        })
+        supersededSession.scheduleSave(pdfDocB, to: pdfURLB, debounceMilliseconds: 120, persist: { _, url in
+            persisted.withLock { $0.append("next:\(url.lastPathComponent)") }
+            return true
+        }, onMilestone: {})
+        try await Task.sleep(for: .milliseconds(40))
+        XCTAssertTrue(supersededSession.hasPendingSave)
+        try await Task.sleep(for: .milliseconds(150))
+        XCTAssertFalse(supersededSession.hasPendingSave)
+        XCTAssertNil(supersededSession.saveErrorMessage)
+        XCTAssertEqual(persisted.value, ["DeallocDocA.pdf", "reset:DeallocDocA.pdf", "superseded:DeallocDocA.pdf", "next:DeallocDocB.pdf"])
+    }
+
+    func testPDFAnnotationSessionDoubleFlushSameTurnPersistsOnce() async throws {
+        let pdfURL = tempWorkspace.appendingPathComponent("DoubleFlush.pdf")
+        let renderer = UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 300, height: 400))
+        let pdfData = renderer.pdfData { ctx in
+            ctx.beginPage()
+            NSAttributedString(string: "Leafspan Double Flush").draw(at: CGPoint(x: 24, y: 24))
+        }
+        try pdfData.write(to: pdfURL)
+        let pdfDoc = try XCTUnwrap(PDFDocument(data: pdfData))
+
+        let session = IPadPDFAnnotationSession()
+        let persisted = LockedTestValue<[String]>([])
+        session.scheduleSave(pdfDoc, to: pdfURL, debounceMilliseconds: 500, persist: { _, _ in
+            false
+        }, onMilestone: {})
+        XCTAssertTrue(session.hasPendingSave)
+
+        session.flushPendingSave(pdfDoc, to: pdfURL, persist: { _, url in
+            persisted.withLock { $0.append("first:\(url.lastPathComponent)") }
+            return true
+        })
+        XCTAssertFalse(session.hasPendingSave)
+        session.flushPendingSave(pdfDoc, to: pdfURL, persist: { _, url in
+            persisted.withLock { $0.append("second:\(url.lastPathComponent)") }
+            return true
+        })
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertEqual(persisted.value, ["first:DoubleFlush.pdf"])
+        XCTAssertFalse(session.hasPendingSave)
+        XCTAssertNil(session.saveErrorMessage)
+    }
+
+    func testCompanionHostSideBySideBreakpointMatchesCompactPortraitAndLandscapeRules() {
+        XCTAssertFalse(
+            IPadCompanionLayoutPolicy.shouldUseSideBySide(
+                size: CGSize(width: 393, height: 852),
+                isCompact: true,
+                splitThreshold: 820
+            )
+        )
+        XCTAssertTrue(
+            IPadCompanionLayoutPolicy.shouldUseSideBySide(
+                size: CGSize(width: 852, height: 393),
+                isCompact: true,
+                splitThreshold: 820
+            )
+        )
+        XCTAssertFalse(
+            IPadCompanionLayoutPolicy.shouldUseSideBySide(
+                size: CGSize(width: 500, height: 1024),
+                isCompact: true,
+                splitThreshold: 820
+            )
+        )
+        XCTAssertTrue(
+            IPadCompanionLayoutPolicy.shouldUseSideBySide(
+                size: CGSize(width: 820, height: 1024),
+                isCompact: false,
+                splitThreshold: 820
+            )
+        )
+    }
+
+    func testCompanionHostDrawerPresentationResetsOnSideBySideTransition() {
+        XCTAssertFalse(
+            IPadCompanionLayoutPolicy.resolvedDrawerPresentation(
+                useSideBySide: true,
+                activePane: .companion,
+                isCurrentlyPresented: true
+            )
+        )
+        XCTAssertFalse(
+            IPadCompanionLayoutPolicy.resolvedDrawerPresentation(
+                useSideBySide: true,
+                activePane: .primary,
+                isCurrentlyPresented: true
+            )
+        )
+        XCTAssertTrue(
+            IPadCompanionLayoutPolicy.resolvedDrawerPresentation(
+                useSideBySide: false,
+                activePane: .companion,
+                isCurrentlyPresented: false
+            )
+        )
+        XCTAssertTrue(
+            IPadCompanionLayoutPolicy.resolvedDrawerPresentation(
+                useSideBySide: false,
+                activePane: .primary,
+                isCurrentlyPresented: true
+            )
+        )
+        XCTAssertFalse(
+            IPadCompanionLayoutPolicy.resolvedDrawerPresentation(
+                useSideBySide: false,
+                activePane: .primary,
+                isCurrentlyPresented: false
+            )
+        )
+    }
+
+    func testCompanionHostActivePaneMatchesDrawerPresentationInCompactAndPreservesSideBySide() {
+        XCTAssertEqual(
+            IPadCompanionLayoutPolicy.resolvedActivePane(
+                useSideBySide: false,
+                isDrawerPresented: true,
+                currentPane: .primary
+            ),
+            .companion
+        )
+        XCTAssertEqual(
+            IPadCompanionLayoutPolicy.resolvedActivePane(
+                useSideBySide: false,
+                isDrawerPresented: false,
+                currentPane: .companion
+            ),
+            .primary
+        )
+        XCTAssertEqual(
+            IPadCompanionLayoutPolicy.resolvedActivePane(
+                useSideBySide: true,
+                isDrawerPresented: false,
+                currentPane: .companion
+            ),
+            .companion
+        )
+        XCTAssertEqual(
+            IPadCompanionLayoutPolicy.resolvedActivePane(
+                useSideBySide: true,
+                isDrawerPresented: true,
+                currentPane: .primary
+            ),
+            .primary
+        )
+    }
+
+    func testPDFStudyNotePaneFocusPolicySwitchesBetweenPrimaryAndCompanion() {
+        XCTAssertTrue(
+            IPadPDFDocumentHelpers.isPDFPaneActive(
+                hostActive: true,
+                showsStudyNote: false,
+                studyPane: .companion
+            )
+        )
+        XCTAssertFalse(
+            IPadPDFDocumentHelpers.isPDFPaneActive(
+                hostActive: true,
+                showsStudyNote: true,
+                studyPane: .companion
+            )
+        )
+        XCTAssertTrue(
+            IPadPDFDocumentHelpers.isCompanionPaneActive(
+                hostActive: true,
+                showsStudyNote: true,
+                studyPane: .companion
+            )
+        )
+        XCTAssertFalse(
+            IPadPDFDocumentHelpers.isCompanionPaneActive(
+                hostActive: false,
+                showsStudyNote: true,
+                studyPane: .companion
+            )
+        )
+
+        let afterPrimaryTap = IPadPDFDocumentHelpers.paneForPrimaryInteraction(
+            current: .companion,
+            showsStudyNote: true
+        )
+        XCTAssertEqual(afterPrimaryTap, .primary)
+        XCTAssertTrue(
+            IPadPDFDocumentHelpers.isPDFPaneActive(
+                hostActive: true,
+                showsStudyNote: true,
+                studyPane: afterPrimaryTap
+            )
+        )
+        XCTAssertFalse(
+            IPadPDFDocumentHelpers.isCompanionPaneActive(
+                hostActive: true,
+                showsStudyNote: true,
+                studyPane: afterPrimaryTap
+            )
+        )
+
+        let afterCompanionTap = IPadPDFDocumentHelpers.paneForCompanionInteraction(
+            current: afterPrimaryTap,
+            showsStudyNote: true
+        )
+        XCTAssertEqual(afterCompanionTap, .companion)
+        XCTAssertFalse(
+            IPadPDFDocumentHelpers.isPDFPaneActive(
+                hostActive: true,
+                showsStudyNote: true,
+                studyPane: afterCompanionTap
+            )
+        )
+        XCTAssertTrue(
+            IPadPDFDocumentHelpers.isCompanionPaneActive(
+                hostActive: true,
+                showsStudyNote: true,
+                studyPane: afterCompanionTap
+            )
+        )
+    }
+
+    func testCompactPDFChromeHidesOpenTabsStripToAvoidFloatingBackButtonOverlapAndSyncsSplitExit() {
+        let hiddenCompactPDF = IPadDocumentHostChromePolicy.shouldHideCompactPDFChrome(
+            isCompact: true,
+            documentKind: .pdf,
+            isCompactChromeVisible: false,
+            isPDFStudyNoteActive: false,
+            isSplit: false
+        )
+        XCTAssertTrue(hiddenCompactPDF)
+        XCTAssertFalse(
+            IPadDocumentHostChromePolicy.shouldShowOpenTabsStrip(
+                openTabCount: 2,
+                hidesCompactPDFChrome: hiddenCompactPDF
+            )
+        )
+
+        let revealedCompactPDF = IPadDocumentHostChromePolicy.shouldHideCompactPDFChrome(
+            isCompact: true,
+            documentKind: .pdf,
+            isCompactChromeVisible: true,
+            isPDFStudyNoteActive: false,
+            isSplit: false
+        )
+        XCTAssertFalse(revealedCompactPDF)
+        XCTAssertTrue(
+            IPadDocumentHostChromePolicy.shouldShowOpenTabsStrip(
+                openTabCount: 2,
+                hidesCompactPDFChrome: revealedCompactPDF
+            )
+        )
+        XCTAssertFalse(
+            IPadDocumentHostChromePolicy.shouldShowOpenTabsStrip(
+                openTabCount: 1,
+                hidesCompactPDFChrome: revealedCompactPDF
+            )
+        )
+
+        XCTAssertFalse(
+            IPadDocumentHostChromePolicy.shouldHideCompactPDFChrome(
+                isCompact: true,
+                documentKind: .pdf,
+                isCompactChromeVisible: false,
+                isPDFStudyNoteActive: true,
+                isSplit: false
+            )
+        )
+        XCTAssertFalse(
+            IPadDocumentHostChromePolicy.shouldHideCompactPDFChrome(
+                isCompact: true,
+                documentKind: .pdf,
+                isCompactChromeVisible: false,
+                isPDFStudyNoteActive: false,
+                isSplit: true
+            )
+        )
+        XCTAssertFalse(
+            IPadDocumentHostChromePolicy.shouldHideCompactPDFChrome(
+                isCompact: true,
+                documentKind: .markdown,
+                isCompactChromeVisible: false,
+                isPDFStudyNoteActive: false,
+                isSplit: false
+            )
+        )
+        XCTAssertFalse(
+            IPadDocumentHostChromePolicy.shouldHideCompactPDFChrome(
+                isCompact: false,
+                documentKind: .pdf,
+                isCompactChromeVisible: false,
+                isPDFStudyNoteActive: false,
+                isSplit: false
+            )
+        )
+
+        XCTAssertFalse(
+            IPadDocumentHostChromePolicy.resolvedCompactChromeVisibilityAfterSplitChange(
+                isCompactChromeVisible: true,
+                isSplit: false
+            )
+        )
+        XCTAssertTrue(
+            IPadDocumentHostChromePolicy.resolvedCompactChromeVisibilityAfterSplitChange(
+                isCompactChromeVisible: true,
+                isSplit: true
+            )
+        )
+    }
+
+    func testDocumentSwitcherFollowUpPolicyDefersCompactSheetsAndConsumesOnce() {
+        let companionDoc = LeafspanDocument(
+            url: URL(fileURLWithPath: "/tmp/Companion.md"),
+            kind: .markdown,
+            modifiedAt: Date()
+        )
+
+        let compactQuickOpen = IPadDocumentSwitcherFollowUpPolicy.planRequest(.quickOpen, isCompact: true)
+        XCTAssertTrue(compactQuickOpen.shouldDismissSwitcher)
+        XCTAssertEqual(compactQuickOpen.pendingFollowUp, .quickOpen)
+        XCTAssertNil(compactQuickOpen.immediateFollowUp)
+        XCTAssertFalse(compactQuickOpen.shouldSchedulePopoverFollowUp)
+
+        let compactInfo = IPadDocumentSwitcherFollowUpPolicy.planRequest(.documentInfo, isCompact: true)
+        XCTAssertTrue(compactInfo.shouldDismissSwitcher)
+        XCTAssertEqual(compactInfo.pendingFollowUp, .documentInfo)
+        XCTAssertNil(compactInfo.immediateFollowUp)
+        XCTAssertFalse(compactInfo.shouldSchedulePopoverFollowUp)
+
+        let compactSplit = IPadDocumentSwitcherFollowUpPolicy.planRequest(.setCompanion(companionDoc), isCompact: true)
+        XCTAssertTrue(compactSplit.shouldDismissSwitcher)
+        XCTAssertEqual(compactSplit.pendingFollowUp, .setCompanion(companionDoc))
+        XCTAssertNil(compactSplit.immediateFollowUp)
+        XCTAssertFalse(compactSplit.shouldSchedulePopoverFollowUp)
+
+        let regularSplit = IPadDocumentSwitcherFollowUpPolicy.planRequest(.setCompanion(companionDoc), isCompact: false)
+        XCTAssertTrue(regularSplit.shouldDismissSwitcher)
+        XCTAssertNil(regularSplit.pendingFollowUp)
+        XCTAssertEqual(regularSplit.immediateFollowUp, .setCompanion(companionDoc))
+        XCTAssertFalse(regularSplit.shouldSchedulePopoverFollowUp)
+
+        let regularQuickOpen = IPadDocumentSwitcherFollowUpPolicy.planRequest(.quickOpen, isCompact: false)
+        XCTAssertTrue(regularQuickOpen.shouldDismissSwitcher)
+        XCTAssertEqual(regularQuickOpen.pendingFollowUp, .quickOpen)
+        XCTAssertNil(regularQuickOpen.immediateFollowUp)
+        XCTAssertTrue(regularQuickOpen.shouldSchedulePopoverFollowUp)
+
+        var pending = compactInfo.pendingFollowUp
+        XCTAssertEqual(IPadDocumentSwitcherFollowUpPolicy.consumePending(&pending), .documentInfo)
+        XCTAssertNil(pending)
+        XCTAssertNil(IPadDocumentSwitcherFollowUpPolicy.consumePending(&pending))
+
+        let compactClear = IPadDocumentSwitcherFollowUpPolicy.planRequest(.clearCompanion, isCompact: true)
+        XCTAssertTrue(compactClear.shouldDismissSwitcher)
+        XCTAssertEqual(compactClear.pendingFollowUp, .clearCompanion)
+        XCTAssertNil(compactClear.immediateFollowUp)
+        XCTAssertFalse(compactClear.shouldSchedulePopoverFollowUp)
+
+        let regularClear = IPadDocumentSwitcherFollowUpPolicy.planRequest(.clearCompanion, isCompact: false)
+        XCTAssertTrue(regularClear.shouldDismissSwitcher)
+        XCTAssertNil(regularClear.pendingFollowUp)
+        XCTAssertEqual(regularClear.immediateFollowUp, .clearCompanion)
+        XCTAssertFalse(regularClear.shouldSchedulePopoverFollowUp)
+    }
+
+    func testDocumentSwitcherControlPolicyTargetsAndSelectionStates() {
+        XCTAssertGreaterThanOrEqual(
+            IPadDocumentSwitcherControlPolicy.minimumInteractiveTarget,
+            44
+        )
+        XCTAssertTrue(IPadDocumentSwitcherControlPolicy.isPrimaryRow("doc-a", currentID: "doc-a"))
+        XCTAssertFalse(IPadDocumentSwitcherControlPolicy.isPrimaryRow("doc-b", currentID: "doc-a"))
+
+        XCTAssertTrue(
+            IPadDocumentSwitcherControlPolicy.isCompanionRow(
+                "doc-b",
+                companionID: "doc-b",
+                isSplit: true
+            )
+        )
+        XCTAssertFalse(
+            IPadDocumentSwitcherControlPolicy.isCompanionRow(
+                "doc-b",
+                companionID: "doc-b",
+                isSplit: false
+            )
+        )
+        XCTAssertFalse(
+            IPadDocumentSwitcherControlPolicy.isCompanionRow(
+                "doc-a",
+                companionID: "doc-b",
+                isSplit: true
+            )
+        )
+
+        XCTAssertTrue(IPadDocumentSwitcherControlPolicy.isTabActive("doc-a", activeDocumentID: "doc-a"))
+        XCTAssertFalse(IPadDocumentSwitcherControlPolicy.isTabActive("doc-b", activeDocumentID: "doc-a"))
+        XCTAssertFalse(IPadDocumentSwitcherControlPolicy.isTabActive("doc-a", activeDocumentID: nil))
+    }
+
+    func testCompanionHeaderPolicyCoversSideBySideAndCompactCloseVisibility() {
+        XCTAssertTrue(
+            IPadCompanionHeaderPolicy.shouldShowSideBySideHeader(
+                useSideBySide: true,
+                showsSideBySideCompanionHeader: true,
+                hasCloseAction: true
+            )
+        )
+        XCTAssertFalse(
+            IPadCompanionHeaderPolicy.shouldShowSideBySideHeader(
+                useSideBySide: true,
+                showsSideBySideCompanionHeader: false,
+                hasCloseAction: true
+            )
+        )
+        XCTAssertFalse(
+            IPadCompanionHeaderPolicy.shouldShowSideBySideHeader(
+                useSideBySide: true,
+                showsSideBySideCompanionHeader: true,
+                hasCloseAction: false
+            )
+        )
+        XCTAssertFalse(
+            IPadCompanionHeaderPolicy.shouldShowSideBySideHeader(
+                useSideBySide: false,
+                showsSideBySideCompanionHeader: true,
+                hasCloseAction: true
+            )
+        )
+        XCTAssertTrue(
+            IPadCompanionHeaderPolicy.shouldShowCompactCloseButton(
+                useSideBySide: false,
+                hasCloseAction: true
+            )
+        )
+        XCTAssertFalse(
+            IPadCompanionHeaderPolicy.shouldShowCompactCloseButton(
+                useSideBySide: true,
+                hasCloseAction: true
+            )
+        )
+        XCTAssertFalse(
+            IPadCompanionHeaderPolicy.shouldShowCompactCloseButton(
+                useSideBySide: false,
+                hasCloseAction: false
+            )
+        )
+    }
+
+    func testHandwrittenPagesFollowUpPolicySeparatesCompactSheetAndRegularPopover() {
+        XCTAssertEqual(IPadHandwrittenPagesFollowUpPolicy.presentationKind(isCompact: true), .sheet)
+        XCTAssertEqual(IPadHandwrittenPagesFollowUpPolicy.presentationKind(isCompact: false), .popover)
+
+        let compactPlan = IPadHandwrittenPagesFollowUpPolicy.planDeletePage(at: 1, isCompact: true)
+        XCTAssertTrue(compactPlan.shouldDismissPages)
+        XCTAssertEqual(compactPlan.pendingConfirmation, .deletePage(index: 1))
+        XCTAssertFalse(compactPlan.shouldSchedulePopoverFollowUp)
+
+        let regularPlan = IPadHandwrittenPagesFollowUpPolicy.planDeletePage(at: 0, isCompact: false)
+        XCTAssertTrue(regularPlan.shouldDismissPages)
+        XCTAssertEqual(regularPlan.pendingConfirmation, .deletePage(index: 0))
+        XCTAssertTrue(regularPlan.shouldSchedulePopoverFollowUp)
+
+        var pending = compactPlan.pendingConfirmation
+        XCTAssertEqual(IPadHandwrittenPagesFollowUpPolicy.consumePending(&pending), .deletePage(index: 1))
+        XCTAssertNil(pending)
+        XCTAssertNil(IPadHandwrittenPagesFollowUpPolicy.consumePending(&pending))
+    }
+
+    @MainActor
+    func testHandwrittenPagesFollowUpControllerDefersCompactDeleteUntilDismissAndCancelsCleanly() async throws {
+        let controller = IPadHandwrittenPagesFollowUpController()
+        var dismissedPages = false
+        var presented: [IPadHandwrittenPageConfirmation] = []
+
+        controller.requestDeletePage(
+            at: 1,
+            isCompact: true,
+            dismissPages: { dismissedPages = true },
+            presentConfirmation: { presented.append($0) }
+        )
+
+        XCTAssertTrue(dismissedPages)
+        XCTAssertTrue(controller.hasPendingConfirmation)
+        XCTAssertTrue(presented.isEmpty, "Compact Delete Page dialog must wait until Pages sheet dismisses")
+
+        controller.handlePagesDismissed()
+        XCTAssertFalse(controller.hasPendingConfirmation)
+        XCTAssertEqual(presented, [.deletePage(index: 1)])
+
+        // Repeated dismiss callbacks must not re-present.
+        controller.handlePagesDismissed()
+        XCTAssertEqual(presented.count, 1)
+
+        // Regular popover schedules follow-up, and cancelPending prevents stale presentation.
+        controller.requestDeletePage(
+            at: 0,
+            isCompact: false,
+            dismissPages: {},
+            presentConfirmation: { presented.append($0) }
+        )
+        XCTAssertTrue(controller.hasPendingConfirmation)
+        controller.cancelPending()
+        XCTAssertFalse(controller.hasPendingConfirmation)
+
+        try await Task.sleep(for: .milliseconds(320))
+        XCTAssertEqual(presented.count, 1, "Cancelled Delete Page follow-up must not fire")
+    }
+
+    func testMarkdownCompactModalPolicyShowsDoneAndSeparatesResetOnCompact() {
+        XCTAssertTrue(IPadMarkdownCompactModalPolicy.shouldShowDoneButton(isCompact: true))
+        XCTAssertFalse(IPadMarkdownCompactModalPolicy.shouldShowDoneButton(isCompact: false))
+        XCTAssertEqual(IPadMarkdownCompactModalPolicy.localGraphResetPlacement(isCompact: true), .topBarLeading)
+        XCTAssertEqual(IPadMarkdownCompactModalPolicy.localGraphResetPlacement(isCompact: false), .topBarTrailing)
+        XCTAssertGreaterThanOrEqual(IPadMarkdownCompactModalPolicy.compactMoreHitTarget, 44)
+    }
+
+    func testMarkdownCompactModalCoordinatorDefersCompactFollowUpsUntilDismissal() {
+        var coordinator = IPadMarkdownCompactModalCoordinator()
+
+        let compactGraphPlan = coordinator.requestLocalGraphFollowUp(
+            .selectGraphDocument(path: "/tmp/note-a.md"),
+            isCompact: true
+        )
+        XCTAssertTrue(compactGraphPlan.shouldDismissModal)
+        XCTAssertNil(compactGraphPlan.immediateFollowUp)
+        XCTAssertEqual(compactGraphPlan.pendingFollowUp, .selectGraphDocument(path: "/tmp/note-a.md"))
+        XCTAssertEqual(coordinator.consumeLocalGraphDismissal(), .selectGraphDocument(path: "/tmp/note-a.md"))
+        XCTAssertNil(coordinator.consumeLocalGraphDismissal())
+
+        let regularGraphPlan = coordinator.requestLocalGraphFollowUp(
+            .openGraphSideBySide(path: "/tmp/note-b.md"),
+            isCompact: false
+        )
+        XCTAssertTrue(regularGraphPlan.shouldDismissModal)
+        XCTAssertNil(regularGraphPlan.pendingFollowUp)
+        XCTAssertEqual(regularGraphPlan.immediateFollowUp, .openGraphSideBySide(path: "/tmp/note-b.md"))
+        XCTAssertNil(coordinator.consumeLocalGraphDismissal())
+
+        let compactOutlinePlan = coordinator.requestOutlineFollowUp(
+            .selectOutlineHeading(index: 3),
+            isCompact: true
+        )
+        XCTAssertTrue(compactOutlinePlan.shouldDismissModal)
+        XCTAssertNil(compactOutlinePlan.immediateFollowUp)
+        XCTAssertEqual(compactOutlinePlan.pendingFollowUp, .selectOutlineHeading(index: 3))
+        XCTAssertEqual(coordinator.consumeOutlineDismissal(), .selectOutlineHeading(index: 3))
+        XCTAssertNil(coordinator.consumeOutlineDismissal())
+
+        _ = coordinator.requestOutlineFollowUp(.selectOutlineHeading(index: 1), isCompact: true)
+        _ = coordinator.requestLocalGraphFollowUp(.selectGraphDocument(path: "/tmp/note-c.md"), isCompact: true)
+        coordinator.clearAll()
+        XCTAssertNil(coordinator.consumeOutlineDismissal())
+        XCTAssertNil(coordinator.consumeLocalGraphDismissal())
+    }
+
+    func testCompactMindMapOutlineHeaderPolicyAndNodeActionParity() throws {
+        XCTAssertFalse(
+            IPadCompactMindMapHeaderPolicy.shouldShowOutlineUndoControls(
+                displayModeIsOutline: true,
+                canUndo: false,
+                canRedo: false
+            )
+        )
+        XCTAssertTrue(
+            IPadCompactMindMapHeaderPolicy.shouldShowOutlineUndoControls(
+                displayModeIsOutline: true,
+                canUndo: true,
+                canRedo: false
+            )
+        )
+        XCTAssertTrue(
+            IPadCompactMindMapHeaderPolicy.shouldShowOutlineUndoControls(
+                displayModeIsOutline: true,
+                canUndo: false,
+                canRedo: true
+            )
+        )
+        XCTAssertFalse(
+            IPadCompactMindMapHeaderPolicy.shouldShowOutlineUndoControls(
+                displayModeIsOutline: false,
+                canUndo: true,
+                canRedo: true
+            )
+        )
+        XCTAssertGreaterThanOrEqual(IPadCompactMindMapHeaderPolicy.minimumControlTarget, 44)
+
+        let source = "# Topic\n\n- Alpha\n- Beta\n  - Beta Child\n"
+        let nodes = LeafspanMindMapProjection.nodes(in: source)
+        let alpha = try XCTUnwrap(nodes.first(where: { $0.title == "Alpha" }))
+        let beta = try XCTUnwrap(nodes.first(where: { $0.title == "Beta" }))
+
+        let alphaAvail = LeafspanMindMapEditing.actionAvailability(in: source, nodeID: alpha.id)
+        XCTAssertFalse(alphaAvail.canMoveUp)
+        XCTAssertTrue(alphaAvail.canMoveDown)
+        XCTAssertFalse(alphaAvail.canPromote)
+        XCTAssertFalse(alphaAvail.canDemote)
+        XCTAssertTrue(alphaAvail.canDeleteLeaf)
+
+        let betaAvail = LeafspanMindMapEditing.actionAvailability(in: source, nodeID: beta.id)
+        XCTAssertTrue(betaAvail.canMoveUp)
+        XCTAssertFalse(betaAvail.canMoveDown)
+        XCTAssertTrue(betaAvail.canDemote)
+        XCTAssertFalse(betaAvail.canDeleteLeaf)
+        XCTAssertNotNil(LeafspanMindMapEditing.deleteNodeSubtree(in: source, nodeID: beta.id))
+
+        let undoTarget = IPadMindMapUndoTarget()
+        var appliedSources: [String] = []
+        undoTarget.apply = { appliedSources.append($0.afterSource) }
+        let moved = try XCTUnwrap(
+            LeafspanMindMapEditing.moveNodeToAdjacentSibling(
+                in: source,
+                nodeID: alpha.id,
+                direction: .down
+            )
+        )
+        let tx = try XCTUnwrap(
+            LeafspanMindMapEditTransaction(
+                beforeSource: source,
+                afterSource: moved.source,
+                beforeSelectionID: alpha.id,
+                afterSelectionID: moved.movedNodeID,
+                action: .move
+            )
+        )
+        undoTarget.registerUndo(for: tx, undoManager: nil, actionName: "Move")
+        XCTAssertTrue(undoTarget.canUndo)
+        XCTAssertFalse(undoTarget.canRedo)
+
+        undoTarget.undo(using: nil)
+        XCTAssertEqual(appliedSources.last, source)
+        XCTAssertFalse(undoTarget.canUndo)
+        XCTAssertTrue(undoTarget.canRedo)
+
+        undoTarget.redo(using: nil)
+        XCTAssertEqual(appliedSources.last, moved.source)
+        XCTAssertTrue(undoTarget.canUndo)
+    }
+
+    func testDocumentHostModalFollowUpPolicyDefersCompactModalTransitionsAndConsumesOnce() {
+        let targetDoc = LeafspanDocument(
+            url: URL(fileURLWithPath: "/tmp/Target.md"),
+            kind: .markdown,
+            modifiedAt: Date()
+        )
+
+        let compactSplit = IPadDocumentHostModalFollowUpPolicy.planRequest(.openSplit(targetDoc), isCompact: true)
+        XCTAssertTrue(compactSplit.shouldDismissModal)
+        XCTAssertEqual(compactSplit.pendingFollowUp, .openSplit(targetDoc))
+        XCTAssertNil(compactSplit.immediateFollowUp)
+
+        let compactPrimary = IPadDocumentHostModalFollowUpPolicy.planRequest(.openPrimary(targetDoc), isCompact: true)
+        XCTAssertTrue(compactPrimary.shouldDismissModal)
+        XCTAssertEqual(compactPrimary.pendingFollowUp, .openPrimary(targetDoc))
+        XCTAssertNil(compactPrimary.immediateFollowUp)
+
+        let regularSplit = IPadDocumentHostModalFollowUpPolicy.planRequest(.openSplit(targetDoc), isCompact: false)
+        XCTAssertTrue(regularSplit.shouldDismissModal)
+        XCTAssertNil(regularSplit.pendingFollowUp)
+        XCTAssertEqual(regularSplit.immediateFollowUp, .openSplit(targetDoc))
+
+        let regularPrimary = IPadDocumentHostModalFollowUpPolicy.planRequest(.openPrimary(targetDoc), isCompact: false)
+        XCTAssertTrue(regularPrimary.shouldDismissModal)
+        XCTAssertNil(regularPrimary.pendingFollowUp)
+        XCTAssertEqual(regularPrimary.immediateFollowUp, .openPrimary(targetDoc))
+
+        var pending = compactSplit.pendingFollowUp
+        XCTAssertEqual(IPadDocumentHostModalFollowUpPolicy.consumePending(&pending), .openSplit(targetDoc))
+        XCTAssertNil(pending)
+        XCTAssertNil(IPadDocumentHostModalFollowUpPolicy.consumePending(&pending))
+    }
+
+    func testQuickOpenFollowUpPolicyDefersCompactSplitAndAllowsPDFPrimary() {
+        let pdfDoc = LeafspanDocument(
+            url: URL(fileURLWithPath: "/tmp/Paper.pdf"),
+            kind: .pdf,
+            modifiedAt: Date()
+        )
+        let noteDoc = LeafspanDocument(
+            url: URL(fileURLWithPath: "/tmp/Study.md"),
+            kind: .markdown,
+            modifiedAt: Date()
+        )
+
+        XCTAssertEqual(IPadQuickOpenSplitPolicy.minimumTargetSize, LeafspanDesignMetrics.minimumInteractiveTarget)
+        XCTAssertTrue(IPadQuickOpenSplitPolicy.canOpenInSplitView(selectedPrimary: pdfDoc, candidate: noteDoc))
+        XCTAssertFalse(IPadQuickOpenSplitPolicy.canOpenInSplitView(selectedPrimary: pdfDoc, candidate: pdfDoc))
+        XCTAssertFalse(IPadQuickOpenSplitPolicy.canOpenInSplitView(selectedPrimary: nil, candidate: noteDoc))
+
+        let compactPlan = IPadQuickOpenFollowUpPolicy.planRequest(.openSplit(noteDoc), isCompact: true)
+        XCTAssertTrue(compactPlan.shouldDismissSheet)
+        XCTAssertEqual(compactPlan.pendingFollowUp, .openSplit(noteDoc))
+        XCTAssertNil(compactPlan.immediateFollowUp)
+
+        let regularPlan = IPadQuickOpenFollowUpPolicy.planRequest(.openSplit(noteDoc), isCompact: false)
+        XCTAssertTrue(regularPlan.shouldDismissSheet)
+        XCTAssertNil(regularPlan.pendingFollowUp)
+        XCTAssertEqual(regularPlan.immediateFollowUp, .openSplit(noteDoc))
+
+        var pending = compactPlan.pendingFollowUp
+        XCTAssertEqual(IPadQuickOpenFollowUpPolicy.consumePending(&pending), .openSplit(noteDoc))
+        XCTAssertNil(pending)
+        XCTAssertNil(IPadQuickOpenFollowUpPolicy.consumePending(&pending))
+    }
+
+    @MainActor
+    func testHandwrittenOCRFollowUpControllerDefersLinkedNoteUntilDismissAndCancelsCleanly() async throws {
+        let controller = IPadHandwrittenOCRFollowUpController()
+        let coordinator = IPadWorkspaceCoordinator()
+        let foundation = IPadWorkspaceFoundationState()
+        coordinator.openWorkspaceForUITest(tempWorkspace)
+        await waitUntilScanned(coordinator)
+
+        guard let handwritten = await coordinator.createNewHandwrittenNote(
+            title: "Geometry",
+            inDirectory: tempWorkspace,
+            selectImmediately: true
+        ) else {
+            return XCTFail("Expected handwritten note creation")
+        }
+        foundation.bindWorkspace(root: tempWorkspace, documents: coordinator.documents)
+        foundation.activatePrimary(handwritten)
+
+        var dismissed = false
+        controller.requestCreateLinkedNote(
+            draft: "  Pythagorean theorem  \n",
+            pageIndex: 1,
+            dismissSheet: { dismissed = true },
+            perform: { request in
+                let baseName = handwritten.url.deletingPathExtension().lastPathComponent
+                let markdown = LeafspanInkDocumentDescriptor.linkedOCRMarkdown(
+                    noteTitleBase: baseName,
+                    leafnoteFilename: handwritten.url.lastPathComponent,
+                    pageIndex: request.pageIndex,
+                    recognizedText: request.draft
+                )
+                if let created = coordinator.createNewNote(
+                    title: baseName + " Notes",
+                    inDirectory: handwritten.url.deletingLastPathComponent(),
+                    initialContent: markdown,
+                    selectImmediately: false
+                ) {
+                    foundation.activateCompanion(created)
+                }
+            }
+        )
+
+        XCTAssertTrue(dismissed)
+        XCTAssertTrue(controller.hasPendingRequest)
+        XCTAssertFalse(foundation.isSplit, "Compact companion drawer must not activate before OCR sheet dismisses")
+        XCTAssertEqual(foundation.interaction.focusedPane, .primary)
+        XCTAssertFalse(
+            IPadCompanionLayoutPolicy.resolvedDrawerPresentation(
+                useSideBySide: false,
+                activePane: foundation.interaction.focusedPane == .companion ? .companion : .primary,
+                isCurrentlyPresented: false
+            )
+        )
+
+        controller.handleSheetDismissed()
+        XCTAssertFalse(controller.hasPendingRequest)
+        XCTAssertEqual(coordinator.selectedDocument?.id, handwritten.id)
+        XCTAssertTrue(foundation.isSplit)
+        XCTAssertEqual(foundation.interaction.focusedPane, .companion)
+        XCTAssertTrue(
+            IPadCompanionLayoutPolicy.resolvedDrawerPresentation(
+                useSideBySide: false,
+                activePane: foundation.interaction.focusedPane == .companion ? .companion : .primary,
+                isCurrentlyPresented: false
+            )
+        )
+        let linkedURL = tempWorkspace.appendingPathComponent("Geometry Notes.md")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: linkedURL.path))
+        let linkedText = try String(contentsOf: linkedURL, encoding: .utf8)
+        XCTAssertEqual(linkedText, "# Geometry\n\n![[Geometry.leafnote#page-2]]\n\nPythagorean theorem\n")
+
+        // Repeated dismiss callbacks must remain idempotent.
+        controller.handleSheetDismissed()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: tempWorkspace.appendingPathComponent("Geometry Notes 2.md").path))
+
+        // Cancel / Close / Disappear clears pending requests, and whitespace-only drafts do not enqueue.
+        var staleCount = 0
+        controller.requestCreateLinkedNote(
+            draft: "Stale draft",
+            pageIndex: 0,
+            dismissSheet: {},
+            perform: { _ in staleCount += 1 }
+        )
+        XCTAssertTrue(controller.hasPendingRequest)
+        controller.cancelPending()
+        XCTAssertFalse(controller.hasPendingRequest)
+        controller.handleSheetDismissed()
+        XCTAssertEqual(staleCount, 0)
+
+        controller.requestCreateLinkedNote(
+            draft: "   \n\t ",
+            pageIndex: 0,
+            dismissSheet: { dismissed = true },
+            perform: { _ in staleCount += 1 }
+        )
+        XCTAssertFalse(controller.hasPendingRequest)
+        controller.handleSheetDismissed()
+        XCTAssertEqual(staleCount, 0)
+    }
+
+    @MainActor
+    func testQuickOpenPDFContentSearchHitOpensDocumentAndExtractsMatchedPage() async throws {
+        let pdfData = try LeafspanStarterGuideKit.generateSamplePDFData(isChinese: false)
+        let pdfURL = tempWorkspace.appendingPathComponent("Consensus.pdf")
+        try pdfData.write(to: pdfURL)
+
+        let coordinator = IPadWorkspaceCoordinator()
+        coordinator.openWorkspaceForUITest(tempWorkspace)
+        await waitUntilScanned(coordinator)
+
+        let entry = LeafspanSearchEntry(
+            item: LeafspanSearchDocument(url: pdfURL, name: "Consensus", isMarkdown: false),
+            insertionOrder: 0
+        )
+        let hits = LeafspanPDFSearchNavigator.searchWorkspacePDFs(
+            entries: [entry],
+            root: tempWorkspace,
+            query: "jump-back"
+        )
+        let hit = try XCTUnwrap(hits.first)
+        XCTAssertEqual(hit.sourceType, "local-pdf")
+        XCTAssertEqual(hit.localFileURL, pdfURL.standardizedFileURL)
+
+        let matchedPage = IPadQuickOpenSplitPolicy.matchedPDFPage(for: hit, resolvedKind: .pdf)
+        XCTAssertNotNil(matchedPage)
+        XCTAssertEqual(
+            IPadQuickOpenSplitPolicy.matchedPDFPage(for: hit, resolvedKind: .markdown),
+            nil
+        )
+
+        coordinator.openSearchHit(hit)
+        XCTAssertEqual(coordinator.selectedDocument?.url.standardizedFileURL, pdfURL.standardizedFileURL)
+    }
+
+    @MainActor
+    func testLibraryUpdateSearchSurfacesPDFContentHitWithoutDuplicateFilenameHits() async throws {
+        let pdfData = try LeafspanStarterGuideKit.generateSamplePDFData(isChinese: false)
+        let pdfURL = tempWorkspace.appendingPathComponent("LibraryPDF.pdf")
+        try pdfData.write(to: pdfURL)
+
+        let coordinator = IPadWorkspaceCoordinator()
+        coordinator.openWorkspaceForUITest(tempWorkspace)
+        await waitUntilScanned(coordinator)
+
+        coordinator.updateSearch("jump-back")
+        let deadline = Date().addingTimeInterval(3.0)
+        while Date() < deadline {
+            if !coordinator.isSearching && !coordinator.searchResult.hits.isEmpty {
+                break
+            }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+
+        let hit = try XCTUnwrap(coordinator.searchResult.hits.first)
+        XCTAssertEqual(hit.localFileURL, pdfURL.standardizedFileURL)
+        XCTAssertEqual(LeafspanPDFSearchNavigator.matchedPDFPage(for: hit, isPDF: true), 2)
+
+        let doc = try XCTUnwrap(coordinator.document(at: pdfURL))
+        let foundation = IPadWorkspaceFoundationState()
+        foundation.bindWorkspace(root: tempWorkspace, documents: coordinator.documents)
+        if let matchedPage = LeafspanPDFSearchNavigator.matchedPDFPage(for: hit, isPDF: doc.kind == .pdf) {
+            foundation.updateSession(document: doc) { $0.viewport.page = matchedPage }
+        }
+        XCTAssertEqual(foundation.session(for: doc).viewport.page, 2)
+
+        coordinator.updateSearch("")
+        XCTAssertTrue(coordinator.searchResult.hits.isEmpty)
+        XCTAssertFalse(coordinator.isSearching)
+    }
+
+    @MainActor
+    func testQuickOpenSearchPolicyFallsBackToDocumentsBeforeIndexBuildsAndPreservesUnindexedInstantHits() async throws {
+        let pdfData = try LeafspanStarterGuideKit.generateSamplePDFData(isChinese: false)
+        let pdfURL = tempWorkspace.appendingPathComponent("Paper.pdf")
+        try pdfData.write(to: pdfURL)
+
+        let noteURL = tempWorkspace.appendingPathComponent("Alpha.md")
+        try "# Alpha\n\nBody keyword quantum.\n".write(to: noteURL, atomically: true, encoding: .utf8)
+
+        let coordinator = IPadWorkspaceCoordinator()
+        coordinator.openWorkspaceForUITest(tempWorkspace)
+        await waitUntilScanned(coordinator)
+
+        // Before delayed background indexing finishes, searchEntries is still empty;
+        // Quick Open must fall back to workspace.documents so PDF/note content searches work.
+        let fallbackEntries = IPadQuickOpenSearchPolicy.resolvedEntries(
+            indexedEntries: [],
+            fallbackDocuments: coordinator.documents
+        )
+        XCTAssertEqual(Set(fallbackEntries.map(\.id)), Set([pdfURL.standardizedFileURL.path, noteURL.standardizedFileURL.path]))
+
+        let pdfContentHits = LeafspanPDFSearchNavigator.searchWorkspaceWithPDFs(
+            entries: fallbackEntries,
+            root: tempWorkspace,
+            query: "jump-back"
+        ).hits
+        let pdfHit = try XCTUnwrap(pdfContentHits.first(where: { $0.localFileURL == pdfURL.standardizedFileURL }))
+        XCTAssertEqual(IPadQuickOpenSplitPolicy.matchedPDFPage(for: pdfHit, resolvedKind: .pdf), 2)
+
+        // When a newly created document has not entered a stale searchEntries snapshot yet,
+        // mergeHits must keep its instant filename hit alongside indexed content hits without duplicating already-searched entries.
+        let freshDocURL = tempWorkspace.appendingPathComponent("Quantum Draft.md")
+        let freshInstantHit = LeafspanSearchHit(
+            documentId: freshDocURL.standardizedFileURL.path,
+            chunkId: nil,
+            title: "Quantum Draft",
+            uri: freshDocURL.standardizedFileURL.path,
+            sourceType: "local",
+            snippet: nil,
+            score: 1.0,
+            headingPath: nil
+        )
+        let alreadyIndexedInstantHit = LeafspanSearchHit(
+            documentId: pdfURL.standardizedFileURL.path,
+            chunkId: nil,
+            title: "Paper.pdf",
+            uri: pdfURL.standardizedFileURL.path,
+            sourceType: "local",
+            snippet: nil,
+            score: 1.0,
+            headingPath: nil
+        )
+        let contentHit = LeafspanSearchHit(
+            documentId: noteURL.standardizedFileURL.path,
+            chunkId: noteURL.standardizedFileURL.path,
+            title: "Alpha",
+            uri: noteURL.standardizedFileURL.path,
+            sourceType: "local",
+            snippet: "Body keyword quantum.",
+            score: 0.9,
+            headingPath: nil
+        )
+
+        let merged = IPadQuickOpenSearchPolicy.mergeHits(
+            searchHits: [contentHit],
+            instantHits: [freshInstantHit, alreadyIndexedInstantHit],
+            searchedEntryURIs: Set(fallbackEntries.map(\.id))
+        )
+        XCTAssertEqual(merged.map(\.uri), [freshDocURL.standardizedFileURL.path, noteURL.standardizedFileURL.path])
+
+        // When content search returns no hits (e.g. short 1-char query), keep instant filename hits.
+        let fallbackToInstant = IPadQuickOpenSearchPolicy.mergeHits(
+            searchHits: [],
+            instantHits: [freshInstantHit],
+            searchedEntryURIs: Set(fallbackEntries.map(\.id))
+        )
+        XCTAssertEqual(fallbackToInstant.map(\.uri), [freshInstantHit.uri])
+    }
+
+    @MainActor
+    func testImportAndDuplicateRejectSymlinksAndEvictedPlaceholdersAndAvoidCollisions() async throws {
+        let fm = FileManager.default
+        let externalDir = fm.temporaryDirectory
+            .appendingPathComponent("leafspan-ipad-import-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: externalDir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: externalDir) }
+
+        let coordinator = IPadWorkspaceCoordinator()
+        coordinator.openWorkspaceForUITest(tempWorkspace)
+        await waitUntilScanned(coordinator)
+
+        // 1. Import sanitizes filename and skips hidden evicted `.icloud` placeholder slots.
+        let evictedSlot = tempWorkspace.appendingPathComponent(".Report-2026.md.icloud")
+        try Data("stub".utf8).write(to: evictedSlot)
+        let sourceWithColon = externalDir.appendingPathComponent("Report:2026.md")
+        try "# Imported\n".write(to: sourceWithColon, atomically: true, encoding: .utf8)
+
+        let imported = coordinator.importDocument(from: sourceWithColon, inDirectory: tempWorkspace)
+        XCTAssertEqual(imported?.url.lastPathComponent, "Report-2026 2.md")
+        XCTAssertEqual(coordinator.selectedDocument?.id, imported?.id)
+        XCTAssertNil(coordinator.errorMessage)
+
+        // 2. Import rejects symlinked source file without creating a symlink inside workspace.
+        let secretOutside = externalDir.appendingPathComponent("secret.md")
+        try "secret".write(to: secretOutside, atomically: true, encoding: .utf8)
+        let symlinkSource = externalDir.appendingPathComponent("LinkedNote.md")
+        try fm.createSymbolicLink(at: symlinkSource, withDestinationURL: secretOutside)
+
+        let rejectedSymlink = coordinator.importDocument(from: symlinkSource, inDirectory: tempWorkspace)
+        XCTAssertNil(rejectedSymlink)
+        XCTAssertNotNil(coordinator.errorMessage)
+        XCTAssertFalse(fm.fileExists(atPath: tempWorkspace.appendingPathComponent("LinkedNote.md").path))
+
+        // 3. Import rejects evicted `.icloud` placeholder source with localized iCloud message.
+        coordinator.errorMessage = nil
+        let evictedExternal = externalDir.appendingPathComponent("Remote.md")
+        try Data("stub".utf8).write(to: LeafspanCloudFileInspector.hiddenICloudPlaceholderURL(for: evictedExternal))
+        let rejectedCloud = coordinator.importDocument(from: evictedExternal, inDirectory: tempWorkspace)
+        XCTAssertNil(rejectedCloud)
+        XCTAssertEqual(
+            coordinator.errorMessage,
+            String(localized: "This file is stored in iCloud and has not finished downloading.")
+        )
+
+        // 4. Duplicate avoids evicted `.icloud` copy slot and rejects symlinked document.
+        coordinator.errorMessage = nil
+        let baseNote = try XCTUnwrap(imported)
+        let evictedDupSlot = tempWorkspace.appendingPathComponent(".Report-2026 2 Copy.md.icloud")
+        try Data("stub".utf8).write(to: evictedDupSlot)
+        coordinator.duplicateDocument(baseNote)
+        XCTAssertNil(coordinator.errorMessage)
+        let expectedDupURL = tempWorkspace.appendingPathComponent("Report-2026 2 Copy 2.md")
+        XCTAssertTrue(fm.fileExists(atPath: expectedDupURL.path))
+
+        let workspaceSymlink = tempWorkspace.appendingPathComponent("Sneaky.md")
+        try fm.createSymbolicLink(at: workspaceSymlink, withDestinationURL: secretOutside)
+        coordinator.duplicateDocument(LeafspanDocument(url: workspaceSymlink, kind: .markdown))
+        XCTAssertNotNil(coordinator.errorMessage)
+        XCTAssertFalse(fm.fileExists(atPath: tempWorkspace.appendingPathComponent("Sneaky Copy.md").path))
+    }
+
+    @MainActor
+    func testRefreshSelectionPolicyProtectsLiveNavigationAcrossTwoPhaseScan() async throws {
+        let noteAURL = tempWorkspace.appendingPathComponent("NoteA.md")
+        let noteBURL = tempWorkspace.appendingPathComponent("NoteB.md")
+        let deepDir = tempWorkspace.appendingPathComponent("Subfolder", isDirectory: true)
+        let deepURL = deepDir.appendingPathComponent("Deep.md")
+        try FileManager.default.createDirectory(at: deepDir, withIntermediateDirectories: true)
+        try "# Note A\n".write(to: noteAURL, atomically: true, encoding: .utf8)
+        try "# Note B\n".write(to: noteBURL, atomically: true, encoding: .utf8)
+        try "# Deep\n".write(to: deepURL, atomically: true, encoding: .utf8)
+
+        let noteA = LeafspanDocument(url: noteAURL, kind: .markdown)
+        let noteB = LeafspanDocument(url: noteBURL, kind: .markdown)
+        let deep = LeafspanDocument(url: deepURL, kind: .markdown)
+        let byPath = [noteA.id: noteA, noteB.id: noteB, deep.id: deep]
+
+        // 1. Pure policy: nil explicit target never switches selection even if user changed selection.
+        XCTAssertNil(
+            IPadWorkspaceRefreshSelectionPolicy.resolvedTargetSelection(
+                explicitTargetPath: nil,
+                baselineRevision: 1,
+                currentSelection: nil,
+                currentRevision: 2,
+                availableByPath: byPath
+            )
+        )
+        XCTAssertNil(
+            IPadWorkspaceRefreshSelectionPolicy.resolvedTargetSelection(
+                explicitTargetPath: deep.id,
+                baselineRevision: 1,
+                currentSelection: noteB,
+                currentRevision: 2,
+                availableByPath: byPath
+            )
+        )
+        XCTAssertEqual(
+            IPadWorkspaceRefreshSelectionPolicy.resolvedTargetSelection(
+                explicitTargetPath: deep.id,
+                baselineRevision: 1,
+                currentSelection: nil,
+                currentRevision: 1,
+                availableByPath: byPath
+            )?.id,
+            deep.id
+        )
+
+        // 2. Integration: returning to Library during background refresh() stays at Library (nil).
+        let waitFullScan: (IPadWorkspaceCoordinator) async -> Void = { target in
+            for _ in 0..<80 {
+                if target.hasCompletedFullScan { return }
+                try? await Task.sleep(for: .milliseconds(25))
+            }
+        }
+        let coordinator = IPadWorkspaceCoordinator()
+        coordinator.openWorkspaceForUITest(tempWorkspace)
+        await waitFullScan(coordinator)
+        XCTAssertTrue(coordinator.hasCompletedFullScan)
+
+        let loadedA = try XCTUnwrap(coordinator.document(at: noteAURL))
+        let loadedB = try XCTUnwrap(coordinator.document(at: noteBURL))
+        coordinator.selectedDocument = loadedA
+        coordinator.refresh()
+        coordinator.selectedDocument = nil
+        await waitFullScan(coordinator)
+        XCTAssertTrue(coordinator.hasCompletedFullScan)
+        XCTAssertNil(coordinator.selectedDocument, "Background refresh must not reopen NoteA after user returned to Library")
+
+        // 3. Integration: switching to NoteB during background refresh() stays on NoteB.
+        coordinator.selectedDocument = loadedA
+        coordinator.refresh()
+        coordinator.selectedDocument = loadedB
+        await waitFullScan(coordinator)
+        XCTAssertTrue(coordinator.hasCompletedFullScan)
+        XCTAssertEqual(coordinator.selectedDocument?.id, loadedB.id)
+
+        // 4. Integration: explicit refresh(selecting: deepURL) selects deep note when user stayed put.
+        coordinator.selectedDocument = nil
+        coordinator.refresh(selecting: deepURL)
+        await waitFullScan(coordinator)
+        XCTAssertTrue(coordinator.hasCompletedFullScan)
+        XCTAssertEqual(coordinator.selectedDocument?.id, deep.id)
+
+        // 5. Integration: explicit refresh(selecting: deepURL) does not override later user navigation.
+        coordinator.selectedDocument = nil
+        coordinator.refresh(selecting: deepURL)
+        coordinator.selectedDocument = loadedB
+        await waitFullScan(coordinator)
+        XCTAssertTrue(coordinator.hasCompletedFullScan)
+        XCTAssertEqual(coordinator.selectedDocument?.id, loadedB.id)
+    }
+
+    func testSettingsFeatureGuideFollowUpPlannerTransitionsAndConsumesOnce() {
+        var pending: IPadSettingsFeatureGuideFollowUp? = nil
+        XCTAssertNil(
+            IPadSettingsFeatureGuideFollowUpPlanner.consumeFollowUp(&pending, hasWorkspaceRoot: true)
+        )
+
+        pending = .createStarterGuide
+        XCTAssertEqual(
+            IPadSettingsFeatureGuideFollowUpPlanner.consumeFollowUp(&pending, hasWorkspaceRoot: true),
+            .createStarterGuideAndDismissSettings
+        )
+        XCTAssertNil(pending)
+        XCTAssertNil(
+            IPadSettingsFeatureGuideFollowUpPlanner.consumeFollowUp(&pending, hasWorkspaceRoot: true)
+        )
+
+        pending = .createStarterGuide
+        XCTAssertEqual(
+            IPadSettingsFeatureGuideFollowUpPlanner.consumeFollowUp(&pending, hasWorkspaceRoot: false),
+            .dismissSettingsAndOpenWorkspacePicker
+        )
+        XCTAssertNil(pending)
+
+        pending = .showProPaywall
+        XCTAssertEqual(
+            IPadSettingsFeatureGuideFollowUpPlanner.consumeFollowUp(&pending, hasWorkspaceRoot: false),
+            .presentProPaywall
+        )
+        XCTAssertNil(pending)
+    }
+
+    func testLocalGraphCanvasLayoutInsetsEdgeNodesAndDisplayStatePreventsEmptyFlash() {
+        let size = CGSize(width: 352, height: 210)
+        let center = IPadLocalGraphCanvasLayout.point(for: CGPoint(x: 0.5, y: 0.5), in: size)
+        XCTAssertEqual(center.x, size.width / 2, accuracy: 0.5)
+        XCTAssertEqual(center.y, size.height / 2, accuracy: 0.5)
+
+        let leftEdge = IPadLocalGraphCanvasLayout.point(for: CGPoint(x: 0.06, y: 0.5), in: size)
+        let rightEdge = IPadLocalGraphCanvasLayout.point(for: CGPoint(x: 0.94, y: 0.5), in: size)
+        let topEdge = IPadLocalGraphCanvasLayout.point(for: CGPoint(x: 0.5, y: 0.10), in: size)
+        let bottomEdge = IPadLocalGraphCanvasLayout.point(for: CGPoint(x: 0.5, y: 0.90), in: size)
+        XCTAssertGreaterThanOrEqual(leftEdge.x, 40, "Left ring node must keep room for half of 76pt label")
+        XCTAssertLessThanOrEqual(rightEdge.x, size.width - 40, "Right ring node must keep room for half of 76pt label")
+        XCTAssertGreaterThanOrEqual(topEdge.y, 24)
+        XCTAssertLessThanOrEqual(bottomEdge.y, size.height - 24)
+        XCTAssertEqual(IPadLocalGraphCanvasLayout.point(for: CGPoint(x: 0.5, y: 0.5), in: .zero), .zero)
+
+        // While workspaceIndex is still nil on first open, show loading instead of empty state.
+        XCTAssertEqual(
+            IPadLocalGraphDisplayState.resolve(
+                locateQuery: "",
+                hasWorkspaceRoot: true,
+                hasWorkspaceIndex: false,
+                documentGraph: nil
+            ),
+            .loading
+        )
+        XCTAssertEqual(
+            IPadLocalGraphDisplayState.resolve(
+                locateQuery: "note",
+                hasWorkspaceRoot: true,
+                hasWorkspaceIndex: false,
+                documentGraph: nil
+            ),
+            .locateResults
+        )
+
+        let nonEmptyGraph = LeafspanDocumentLinkGraph(
+            workspaceRootPath: "/tmp/vault",
+            indexRevision: 1,
+            centerRelativePath: "a.md",
+            nodes: [],
+            edges: [
+                LeafspanDocumentLinkEdge(
+                    id: "a.md->b.md",
+                    fromRelativePath: "a.md",
+                    toRelativePath: "b.md",
+                    direction: .outgoing,
+                    headingAnchors: [],
+                    referenceCount: 1
+                )
+            ],
+            brokenLinks: [],
+            ambiguousLinks: []
+        )
+        XCTAssertEqual(
+            IPadLocalGraphDisplayState.resolve(
+                locateQuery: "   ",
+                hasWorkspaceRoot: true,
+                hasWorkspaceIndex: true,
+                documentGraph: nonEmptyGraph
+            ),
+            .graph(nonEmptyGraph)
+        )
+
+        let emptyGraph = LeafspanDocumentLinkGraph(
+            workspaceRootPath: "/tmp/vault",
+            indexRevision: 1,
+            centerRelativePath: "a.md",
+            nodes: [],
+            edges: [],
+            brokenLinks: [],
+            ambiguousLinks: []
+        )
+        XCTAssertEqual(
+            IPadLocalGraphDisplayState.resolve(
+                locateQuery: "",
+                hasWorkspaceRoot: true,
+                hasWorkspaceIndex: true,
+                documentGraph: emptyGraph
+            ),
+            .empty
+        )
+    }
+
+    func testHandwrittenDockLayoutPolicyEnforces44ptTargetAndIdentifiers() {
+        XCTAssertGreaterThanOrEqual(IPadHandwrittenDockLayoutPolicy.minimumInteractiveTarget, 44)
+        XCTAssertEqual(IPadHandwrittenDockLayoutPolicy.topToolSpacing(isCompact: true), 2)
+        XCTAssertEqual(IPadHandwrittenDockLayoutPolicy.topToolSpacing(isCompact: false), 0)
+        XCTAssertEqual(IPadHandwrittenDockLayoutPolicy.toolAccessibilityIdentifier(for: .pen), "leafspan.handwritten.tool.pen")
+        XCTAssertEqual(IPadHandwrittenDockLayoutPolicy.toolAccessibilityIdentifier(for: .highlighter), "leafspan.handwritten.tool.highlighter")
+        XCTAssertEqual(IPadHandwrittenDockLayoutPolicy.toolAccessibilityIdentifier(for: .eraser), "leafspan.handwritten.tool.eraser")
+        XCTAssertEqual(IPadHandwrittenDockLayoutPolicy.toolAccessibilityIdentifier(for: .lasso), "leafspan.handwritten.tool.lasso")
+    }
+
+    func testLocalGraphIndexBuilderOverlaysUnsavedDraftAndEnforces44ptAccessibility() throws {
+        XCTAssertGreaterThanOrEqual(IPadLocalGraphCanvasLayout.minimumInteractiveTarget, 44)
+
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("leafspan-local-graph-\(UUID().uuidString)", isDirectory: true)
+        defer { try? fm.removeItem(at: root) }
+        try fm.createDirectory(at: root, withIntermediateDirectories: true)
+
+        let centerURL = root.appendingPathComponent("Alpha.md")
+        let targetURL = root.appendingPathComponent("Beta.md")
+        try "# Alpha\nNo links yet.\n".write(to: centerURL, atomically: true, encoding: .utf8)
+        try "# Beta\nTarget body.\n".write(to: targetURL, atomically: true, encoding: .utf8)
+
+        let liveDraft = "# Alpha\nSee [[Beta]] and [[Missing Note]].\n"
+        let index = IPadLocalGraphIndexBuilder.buildIndex(
+            workspaceRoot: root,
+            centerURL: centerURL,
+            centerMarkdown: liveDraft
+        )
+        let graph = LeafspanDocumentLinkGraphBuilder.build(
+            from: index,
+            centeredAt: "Alpha.md",
+            expandedPaths: [],
+            maxNodes: 28
+        )
+        XCTAssertEqual(graph.nodes.map(\.relativePath).sorted(), ["Alpha.md", "Beta.md"])
+        XCTAssertEqual(graph.edges.count, 1)
+        XCTAssertEqual(graph.edges.first?.toRelativePath, "Beta.md")
+        XCTAssertEqual(graph.brokenLinks.map(\.link.rawTarget), ["Missing Note"])
+
+        let centerNode = try XCTUnwrap(graph.nodes.first(where: { $0.isCenter }))
+        let neighborNode = try XCTUnwrap(graph.nodes.first(where: { !$0.isCenter }))
+        XCTAssertEqual(IPadLocalGraphPopover.accessibilityLabel(for: centerNode), centerNode.title)
+        let neighborLabel = IPadLocalGraphPopover.accessibilityLabel(for: neighborNode)
+        XCTAssertTrue(neighborLabel.hasPrefix("\(neighborNode.title), "))
+        XCTAssertGreaterThan(neighborLabel.count, neighborNode.title.count + 2)
+
+        // Broken-links-only draft should hide the empty 210pt canvas box and update in-memory
+        let brokenOnlyIndex = IPadLocalGraphIndexBuilder.overlayCenterDraft(
+            into: index,
+            workspaceRoot: root,
+            centerURL: centerURL,
+            centerMarkdown: "# Alpha\nOnly [[Still Missing]].\n"
+        )
+        let brokenOnlyGraph = LeafspanDocumentLinkGraphBuilder.build(
+            from: brokenOnlyIndex,
+            centeredAt: "Alpha.md",
+            expandedPaths: [],
+            maxNodes: 28
+        )
+        XCTAssertTrue(IPadLocalGraphDisplayState.shouldShowCanvas(for: graph))
+        XCTAssertFalse(IPadLocalGraphDisplayState.shouldShowCanvas(for: brokenOnlyGraph))
+        XCTAssertEqual(brokenOnlyGraph.brokenLinks.map(\.link.rawTarget), ["Still Missing"])
+        XCTAssertNotNil(brokenOnlyIndex.document(at: "Beta.md"))
+
+        // Mismatched workspace root should leave the existing index untouched
+        let wrongRoot = root.appendingPathComponent("OtherWorkspace", isDirectory: true)
+        let unchanged = IPadLocalGraphIndexBuilder.overlayCenterDraft(
+            into: index,
+            workspaceRoot: wrongRoot,
+            centerURL: centerURL,
+            centerMarkdown: "# Alpha\nShould not apply.\n"
+        )
+        XCTAssertEqual(unchanged.outgoingLinks(from: "Alpha.md").count, index.outgoingLinks(from: "Alpha.md").count)
+    }
+
+    func testTableEditorLayoutEnforces44ptTargetsAlignmentAccessibilityAndRoundTrip() throws {
+        XCTAssertGreaterThanOrEqual(IPadTableEditorLayout.minimumInteractiveTarget, 44)
+        XCTAssertGreaterThanOrEqual(IPadTableEditorLayout.columnWidth, 180)
+
+        let alignments: [LeafspanTableAlignment] = [.none, .left, .center, .right]
+        let labels = alignments.map { IPadTableEditorLayout.alignmentAccessibilityValue(for: $0) }
+        XCTAssertEqual(Set(labels).count, alignments.count)
+        XCTAssertTrue(labels.allSatisfy { !$0.isEmpty })
+
+        let symbols = alignments.map { IPadTableEditorLayout.alignmentSymbolName(for: $0) }
+        XCTAssertEqual(Set(symbols).count, alignments.count)
+
+        XCTAssertFalse(IPadTableEditorLayout.headerAccessibilityLabel(columnIndex: 0).isEmpty)
+        XCTAssertFalse(IPadTableEditorLayout.cellAccessibilityLabel(rowIndex: 0, columnIndex: 1).isEmpty)
+
+        let source = "Intro\n\n| Name | Score |\n| --- | --- |\n| Alpha | 10 |\n\nOutro"
+        let parsed = LeafspanLiveMarkdownEngine.parse(source)
+        guard case .table(let initialTable)? = parsed.richBlocks.first?.kind else {
+            return XCTFail("Expected parsed GFM table block")
+        }
+
+        let edited = initialTable
+            .cyclingAlignment(at: 0)
+            .updatingHeader(at: 0, to: "A | B")
+            .addingRow()
+            .updatingCell(row: 1, column: 1, to: "20")
+            .addingColumn(title: "Note")
+            .removingRow(at: 0)
+
+        let replaced = edited.replacing(in: source)
+        XCTAssertTrue(replaced.hasPrefix("Intro\n\n| A \\| B | Score | Note |"))
+        XCTAssertTrue(replaced.contains("| :--- | --- | --- |"))
+        XCTAssertTrue(replaced.contains("|   | 20 |   |"))
+        XCTAssertTrue(replaced.hasSuffix("\n\nOutro"))
+    }
+
+    func testLiveMarkdownIncrementalStylingTouchesOnlyEditedLine() {
+        let theme = IPadLiveMarkdownUITextViewRepresentable.makeLiveTheme(
+            theme: IPadActiveTheme.from(preset: .leafspan),
+            fontSize: 16,
+            lineSpacing: 6,
+            useSerifFont: false
+        )
+        let original = """
+        # Heading
+
+        First paragraph stays untouched.
+
+        Second paragraph is **bold** here.
+
+        Third paragraph stays untouched.
+        """
+        let storage = NSTextStorage(string: original)
+        let initialSelection = NSRange(location: 0, length: 0)
+        var restyledCount = 0
+        let initialDoc = IPadLiveMarkdownStyler.applyLiveStyling(
+            to: storage,
+            selection: initialSelection,
+            theme: theme,
+            isFocused: true,
+            lastRestyledLineCount: &restyledCount
+        )
+        XCTAssertNotNil(initialDoc)
+
+        // Insert plain characters inside the first paragraph while keeping the caret on the same line.
+        let editLoc = (original as NSString).range(of: "untouched").location
+        storage.replaceCharacters(in: NSRange(location: editLoc, length: 0), with: "totally ")
+        let editedSelection = NSRange(location: editLoc + 8, length: 0)
+        var incrementalCount = 0
+        let updatedDoc = IPadLiveMarkdownStyler.applyLiveStyling(
+            to: storage,
+            selection: editedSelection,
+            theme: theme,
+            isFocused: true,
+            previousDocument: initialDoc,
+            previousSelection: initialSelection,
+            previousIsFocused: true,
+            previousThemeSignature: "sig-v1",
+            themeSignature: "sig-v1",
+            lastRestyledLineCount: &incrementalCount
+        )
+        XCTAssertNotNil(updatedDoc)
+        XCTAssertLessThanOrEqual(incrementalCount, 2, "Single-line typing should only restyle the edited line and any newly deactivated line")
+        XCTAssertLessThan(incrementalCount, updatedDoc?.lines.count ?? 0)
+    }
+
+    func testLiveMarkdownIncrementalStylingRestylesLinesAfterCodeFenceToggle() {
+        let theme = IPadLiveMarkdownUITextViewRepresentable.makeLiveTheme(
+            theme: IPadActiveTheme.from(preset: .leafspan),
+            fontSize: 16,
+            lineSpacing: 6,
+            useSerifFont: false
+        )
+        let initial = "Intro\n```swift\nlet value = 1\n```\nOutro"
+        let storage = NSTextStorage(string: initial)
+        let initialDoc = IPadLiveMarkdownStyler.applyLiveStyling(
+            to: storage,
+            selection: NSRange(location: 0, length: 0),
+            theme: theme,
+            isFocused: false
+        )
+        XCTAssertNotNil(initialDoc)
+
+        // Change fence language from swift to python -> code line below must be included in incremental changes.
+        let langRange = (initial as NSString).range(of: "swift")
+        storage.replaceCharacters(in: langRange, with: "python")
+        let nextDoc = LeafspanLiveMarkdownEngine.parse(storage.string)
+        let changes = IPadLiveMarkdownIncrementalDiff.changedLines(
+            oldDocument: initialDoc!,
+            oldSelection: NSRange(location: 0, length: 0),
+            oldIsFocused: false,
+            newDocument: nextDoc,
+            newSelection: NSRange(location: 0, length: 0),
+            newIsFocused: false
+        )
+        XCTAssertNotNil(changes)
+        let changedIndices = Set(changes!.map { ch in
+            nextDoc.lines.firstIndex(where: { $0.lineRange == ch.line.lineRange }) ?? -1
+        })
+        XCTAssertTrue(changedIndices.contains(1), "Fence opening line must be restyled")
+        XCTAssertTrue(changedIndices.contains(2), "Code line inside fence must be restyled when language changes")
     }
 }

@@ -146,7 +146,7 @@ struct PKSNotesApp: App {
                     NotificationCenter.default.post(name: NotesMenuEvent.newWhiteboard, object: nil)
                 }
                 .keyboardShortcut("w", modifiers: [.command, .option])
-                Button(language.resolved == .simplifiedChinese ? "语音听写 / 闪记" : "Voice Dictation & Capture") { NotificationCenter.default.post(name: NotesMenuEvent.voiceQuickCapture, object: nil) }.keyboardShortcut("v", modifiers: [.command, .shift])
+                Button(language.resolved == .simplifiedChinese ? "语音听写 / 闪记" : "Voice Dictation & Capture") { NotificationCenter.default.post(name: NotesMenuEvent.voiceQuickCapture, object: nil) }.keyboardShortcut("v", modifiers: [.command, .option])
                 Menu(language.text("Import Mind Map")) {
                     Button(language.text("Import XMind File…")) {
                         NotificationCenter.default.post(name: NotesMenuEvent.importXMind, object: nil)
@@ -215,7 +215,7 @@ struct PKSNotesApp: App {
                 Button(language.text("Print…")) {
                     NotificationCenter.default.post(name: NotesMenuEvent.printMarkdown, object: nil)
                 }
-                .keyboardShortcut("p", modifiers: .command)
+                .keyboardShortcut("p", modifiers: [.command, .option])
                 .disabled(
                     !(
                         (model.activePaneIsSecondary && model.secondaryPaneHasMarkdown)
@@ -451,6 +451,22 @@ private struct RelationshipStateInvalidationHost<Content: View>: View {
     }
 }
 
+enum NotesWindowFocusHelper {
+    /// Resigns an active AppKit field editor (e.g. sidebar search or document
+    /// title TextField) synchronously while leaving regular editor NSTextViews
+    /// untouched.
+    @MainActor
+    @discardableResult
+    static func resignActiveFieldEditor(in window: NSWindow?) -> Bool {
+        guard let window,
+              let fieldEditor = window.firstResponder as? NSTextView,
+              fieldEditor.isFieldEditor else {
+            return false
+        }
+        return window.makeFirstResponder(nil)
+    }
+}
+
 struct NotesWindow: View {
     @EnvironmentObject private var model: NotesModel
     @EnvironmentObject private var purchases: ProPurchases
@@ -493,7 +509,7 @@ struct NotesWindow: View {
     @AppStorage("PKSNotesLineAdjustment") private var lineAdjustment = 0.0
     @AppStorage("PKSNotesWidthAdjustment") private var widthAdjustment = 0.0
     @State private var previewCache: MarkdownPreviewSnapshot?
-    @State private var expandedDiagramSource: String?
+    @State private var expandedRichBlock: LeafspanExpandedRichBlock?
     @State private var outlineHeadings: [MarkdownOutlineHeading] = []
     @State private var outlineSemanticKey: MarkdownSemanticSnapshot.Key?
     @State private var outgoingLinkPresentations: [RelationshipLinkPresentation] = []
@@ -517,6 +533,7 @@ struct NotesWindow: View {
         LeafspanMarkdownEditorEngineMode.restored(from: editorEngineModeRaw) == .livePreview
     }
     @State private var showingProUpsell = false
+    @State private var proUpsellFeature: LeafspanProFeature?
     @State private var quickOpenQuery = ""
     @State private var quickOpenIndex = 0
     @State private var quickOpenFallbackRescanRequested = false
@@ -527,6 +544,7 @@ struct NotesWindow: View {
     @State private var studyNoteDropTargeted = false
     @State private var pdfCaptureTask: Task<Void, Never>?
     @State private var pdfOverlaySyncTask: Task<Void, Never>?
+    @State private var secondaryPDFOverlaySyncTask: Task<Void, Never>?
     @State private var mindMapImportTask: Task<Void, Never>?
     @State private var loadedPDFDocument: PDFDocument?
     @State private var loadedPDFLoadFailure: PDFDocumentLoadFailure?
@@ -595,7 +613,7 @@ struct NotesWindow: View {
                 if ProAccess.allows(.mindMap, unlocked: purchases.unlocked) {
                     setMindMapVisible(true)
                 } else {
-                    showingProUpsell = true
+                    presentProPaywall(.mindMap)
                 }
             }
         )
@@ -704,8 +722,8 @@ struct NotesWindow: View {
         .focusedSceneValue(\.leafspanMindMapCommandActive, showingMindMap)
         .toolbarBackground(.hidden, for: .windowToolbar)
         .toolbar { workspaceToolbar }
-        .sheet(isPresented: $showingProUpsell) {
-            ProSettingsView()
+        .sheet(isPresented: $showingProUpsell, onDismiss: { proUpsellFeature = nil }) {
+            ProSettingsView(highlightedFeature: proUpsellFeature)
                 .environmentObject(purchases)
         }
         .onChange(of: purchases.unlocked) { _, unlocked in
@@ -1049,25 +1067,36 @@ struct NotesWindow: View {
         .onChange(of: model.root) { _, newRoot in
             pdfAnnotationStore.load(for: newRoot)
             syncPDFOverlays()
+            syncSecondaryPDFOverlays()
         }
         .onChange(of: pdfAnnotationStore.annotationsByPDF) { _, _ in
             syncPDFOverlays()
+            syncSecondaryPDFOverlays()
         }
         .onReceive(model.relationshipState.$backlinks) { _ in
             syncPDFOverlays()
+            syncSecondaryPDFOverlays()
         }
+        .modifier(MacPDFMarkdownSaveSyncModifier(workspaceRoot: model.root) {
+            syncPDFOverlays(forceRescan: true, preserveExistingCitedRegions: true)
+            syncSecondaryPDFOverlays(forceRescan: true, preserveExistingCitedRegions: true)
+            if showingBacklinks && !model.loadingNote { refreshInspectedRelationships() }
+        })
         .onChange(of: loadedPDFURL) { _, _ in
             syncPDFOverlays()
         }
         .onChange(of: pdfReaderController.pageCount) { _, _ in
             syncPDFOverlays()
         }
+        .onChange(of: secondaryPane?.fileURL?.standardizedFileURL) { _, _ in
+            syncSecondaryPDFOverlays()
+        }
+        .onChange(of: secondaryPDFReaderController.pageCount) { _, _ in
+            syncSecondaryPDFOverlays()
+        }
         .onChange(of: model.previewPDF) { _, pdf in
-            if pdf == nil {
-                showingPDFAnnotations = false
-            } else {
-                pdfAnnotationStore.load(for: model.root)
-            }
+            if inspectedPDFURL == nil { showingPDFAnnotations = false }
+            if pdf != nil { pdfAnnotationStore.load(for: model.root) }
             if showingBacklinks {
                 refreshInspectedRelationships()
             } else if pdf != nil && model.root != nil && !model.isTransientExternalDocument && !inspectedIsSecondary {
@@ -1117,6 +1146,7 @@ struct NotesWindow: View {
         }
         .onChange(of: model.selected) { oldNote, note in selectedNoteChanged(from: oldNote, to: note) }
         .modifier(SearchMatchJumpModifier(model: model, isLivePreviewEngine: isLivePreviewEngine, showingMindMap: showingMindMap, editorFocused: $editorFocused, liveEditorJumpRequest: $liveEditorJumpRequest, pendingMarkdownReveal: $pendingMarkdownReveal, applyPendingReveal: applyPendingMarkdownReveal))
+        .modifier(MarkdownAnchorEditorJumpModifier(model: model, isLivePreviewEngine: isLivePreviewEngine, readingMode: mode, showingMindMap: showingMindMap, language: language, liveEditorJumpRequest: $liveEditorJumpRequest))
         .onChange(of: model.anonymousDraftID) { oldID, newID in
             guard let activeID = activeAnonymousMindMapID,
                   oldID == activeID,
@@ -1243,8 +1273,8 @@ struct NotesWindow: View {
                 if model.loadingNote, let requested = model.requestedNote {
                     ProgressView()
                         .controlSize(.small)
-                        .help("\(language.text("Opening note…")) \(requested.deletingPathExtension().lastPathComponent)")
-                        .accessibilityLabel(language.text("Opening note…"))
+                        .help("\(model.loadingNoteFromCloud ? (language.resolved == .simplifiedChinese ? "正在从云端下载…" : "Downloading from cloud…") : language.text("Opening note…")) \(requested.deletingPathExtension().lastPathComponent)")
+                        .accessibilityLabel(model.loadingNoteFromCloud ? (language.resolved == .simplifiedChinese ? "正在从云端下载…" : "Downloading from cloud…") : language.text("Opening note…"))
                         .accessibilityIdentifier("pks-note-open-progress")
                 } else if let path = model.fileOperationInProgress {
                     ProgressView()
@@ -1707,6 +1737,10 @@ struct NotesWindow: View {
         treeFocused = false
         documentTitleFocused = false
         activePane = .primary
+        // Release any active sidebar/title AppKit field editor synchronously so
+        // menu- or shortcut-driven New Note does not retain focus in the search
+        // TextField while SwiftUI reconciles @FocusState.
+        _ = NotesWindowFocusHelper.resignActiveFieldEditor(in: NSApp.keyWindow ?? NSApp.mainWindow)
         let expectedDraft = model.draft
         let expectedNote = model.selected?.standardizedFileURL
         let expectedDraftID = model.anonymousDraftID
@@ -1715,6 +1749,7 @@ struct NotesWindow: View {
             guard model.selected?.standardizedFileURL == expectedNote,
                   model.anonymousDraftID == expectedDraftID,
                   mode != .read else { return }
+            searchFieldFocused = false
             editorFocused = true
             liveEditorJumpRequest = LiveMarkdownJumpRequest(
                 utf16Offset: (expectedDraft as NSString).length,
@@ -2099,11 +2134,10 @@ struct NotesWindow: View {
         focusEditorAtEnd()
     }
 
+    private func presentProPaywall(_ feature: LeafspanProFeature? = nil) { proUpsellFeature = feature; showingProUpsell = true }
+
     private func beginNewWhiteboard(in folder: URL? = nil) {
-        guard ProAccess.allows(.whiteboardStudio, unlocked: purchases.unlocked) else {
-            showingProUpsell = true
-            return
-        }
+        guard ProAccess.allows(.whiteboardStudio, unlocked: purchases.unlocked) else { presentProPaywall(.whiteboardStudio); return }
         if model.root == nil {
             model.chooseWorkspace()
             guard model.root != nil else { return }
@@ -2116,10 +2150,7 @@ struct NotesWindow: View {
     }
 
     private func beginNewMindMap(in folder: URL? = nil) {
-        guard ProAccess.allows(.mindMap, unlocked: purchases.unlocked) else {
-            showingProUpsell = true
-            return
-        }
+        guard ProAccess.allows(.mindMap, unlocked: purchases.unlocked) else { presentProPaywall(.mindMap); return }
         if model.root == nil {
             model.chooseWorkspace()
             guard model.root != nil else { return }
@@ -2145,10 +2176,7 @@ struct NotesWindow: View {
     }
 
     private func mindMapImportDestination() -> URL? {
-        guard ProAccess.allows(.mindMap, unlocked: purchases.unlocked) else {
-            showingProUpsell = true
-            return nil
-        }
+        guard ProAccess.allows(.mindMap, unlocked: purchases.unlocked) else { presentProPaywall(.mindMap); return nil }
         if model.root == nil {
             model.chooseWorkspace()
             guard model.root != nil else { return nil }
@@ -2586,7 +2614,7 @@ struct NotesWindow: View {
                 if ProAccess.allows(.mindMap, unlocked: purchases.unlocked) {
                     setMindMapVisible(true)
                 } else {
-                    showingProUpsell = true
+                    presentProPaywall(.mindMap)
                 }
             case .outline:
                 toggleOutline()
@@ -3872,6 +3900,7 @@ struct NotesWindow: View {
                 }
                 .buttonStyle(.plain)
                 .help(language.text("Back"))
+                .accessibilityLabel(language.text("Back"))
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text(language.text("Link Section"))
@@ -4091,7 +4120,8 @@ struct NotesWindow: View {
             fileActions(
                 row.item.url,
                 knownIsFolder: row.item.isFolder,
-                knownCanManage: true
+                knownCanManage: true,
+                knownIsCloudOnly: row.item.isCloudOnly
             )
         }
         .help(row.item.url.path)
@@ -4289,7 +4319,7 @@ struct NotesWindow: View {
                     }
                     Text(row.item.name)
                         .font(.system(size: 12.5, weight: isSelected ? .medium : .regular))
-                        .foregroundStyle(.primary)
+                        .foregroundStyle(row.item.isCloudOnly && !isSelected ? Color.secondary : Color.primary)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .lineLimit(1)
                         .frame(height: NotesGeometry.treeRowHeight)
@@ -4298,8 +4328,6 @@ struct NotesWindow: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-
-
 
             if isHovered && canSplitOpen && !isSecondaryOpen {
                 Button {
@@ -4316,7 +4344,18 @@ struct NotesWindow: View {
                 }
                 .buttonStyle(.plain)
                 .help(language.text("Open in Split Pane"))
+                .accessibilityLabel(language.text("Open in Split Pane"))
                 .padding(.trailing, 4)
+            } else if row.item.isCloudOnly && !(model.loadingNote && model.requestedNote?.standardizedFileURL == row.item.url.standardizedFileURL) {
+                Image(systemName: "icloud.and.arrow.down")
+                    .font(.system(size: 10.5, weight: .regular))
+                    .foregroundStyle(.tertiary)
+                    .frame(width: 20, height: 20)
+                    .padding(.trailing, 4)
+                    .allowsHitTesting(false)
+                    .help(language.resolved == .simplifiedChinese ? "尚未下载到本地，点击后将先从云端下载。" : "Not downloaded locally yet. Clicking will download from cloud first.")
+                    .accessibilityLabel(language.resolved == .simplifiedChinese ? "尚未下载到本地，点击后将先从云端下载。" : "Not downloaded locally yet. Clicking will download from cloud first.")
+                    .accessibilityIdentifier("pks-note-cloud-only-\(row.item.name)")
             }
         }
         .draggable(row.item.url)
@@ -5068,7 +5107,7 @@ struct NotesWindow: View {
                     if !ProAccess.allows(.mindMap, unlocked: purchases.unlocked) {
                         Section {
                             Button(language.text("Unlock Pro…"), systemImage: "checkmark.seal") {
-                                showingProUpsell = true
+                                presentProPaywall(nil)
                             }
                         }
                     }
@@ -5246,11 +5285,12 @@ struct NotesWindow: View {
         } detail: {
             GeometryReader { geometry in
                 let auxiliaryMinimumMainWidth = currentSurface.auxiliaryMinimumMainWidth
-                let inlineAuxiliary = auxiliaryListPresentation != "sheet"
-                    && NotesGeometry.fitsInlineAuxiliary(
-                        availableWidth: geometry.size.width,
-                        minimumMainWidth: auxiliaryMinimumMainWidth
-                    )
+                let effectiveAuxiliaryPresentation = NotesGeometry.effectiveAuxiliaryPresentation(
+                    preference: auxiliaryListPresentation,
+                    availableWidth: geometry.size.width,
+                    minimumMainWidth: auxiliaryMinimumMainWidth
+                )
+                let inlineAuxiliary = effectiveAuxiliaryPresentation != "sheet"
 
                 HStack(spacing: NotesGeometry.workspacePanelGap) {
                     DocumentContentInvalidationHost(state: model.documentContentState) {
@@ -5282,8 +5322,8 @@ struct NotesWindow: View {
                         )
 
                     if model.externalBody == nil
-                        && inlineAuxiliary && (showingOutline || showingBacklinks || (showingPDFAnnotations && model.previewPDF != nil)) {
-                        auxiliaryListPanel
+                        && inlineAuxiliary && (showingOutline || showingBacklinks || (showingPDFAnnotations && inspectedPDFURL != nil)) {
+                        auxiliaryListPanel(presentedAsSheet: false)
                             .frame(width: NotesGeometry.auxiliaryPanelWidth)
                             .background(theme.canvas)
                             .clipShape(RoundedRectangle(
@@ -5335,19 +5375,21 @@ struct NotesWindow: View {
                 .sheet(isPresented: $showingHelpCenter) {
                     LeafspanHelpCenterView(
                         hasWorkspace: model.root != nil,
-                        onCreateStarterGuide: { createStarterGuideInWorkspace() }
+                        onCreateStarterGuide: { createStarterGuideInWorkspace() },
+                        proUnlocked: ProAccess.allows(.mindMap, unlocked: purchases.unlocked),
+                        onShowProPaywall: { feature in presentProPaywall(feature) }
                     )
                     .environment(\.notesLanguage, language)
                 }
                 .sheet(isPresented: Binding(
                     get: {
                         model.externalBody == nil
-                            && (auxiliaryListPresentation == "sheet" || !inlineAuxiliary)
-                            && (showingOutline || showingBacklinks || (showingPDFAnnotations && model.previewPDF != nil))
+                            && !inlineAuxiliary
+                            && (showingOutline || showingBacklinks || (showingPDFAnnotations && inspectedPDFURL != nil))
                     },
                     set: { if !$0 { showingOutline = false; showingBacklinks = false; showingPDFAnnotations = false } }
                 )) {
-                    auxiliaryListPanel.frame(width: 550, height: 610)
+                    auxiliaryListPanel(presentedAsSheet: true).frame(width: 550, height: 610)
                 }
             }
         }
@@ -5376,7 +5418,9 @@ struct NotesWindow: View {
                     }
                 },
                 onQuickOpen: openQuickPicker,
-                onOpenHelp: { showingHelpCenter = true }
+                onOpenHelp: { showingHelpCenter = true },
+                showProButton: !ProAccess.allows(.mindMap, unlocked: purchases.unlocked),
+                onOpenPro: { presentProPaywall(nil) }
             )
 
             Rectangle()
@@ -5512,15 +5556,11 @@ struct NotesWindow: View {
                     }
                 Group {
                     if !model.query.isEmpty {
-                        Button {
-                            clearKnowledgeSearch()
-                        } label: {
-                            Image(systemName: "xmark.circle.fill")
-                                .foregroundStyle(.secondary)
+                        HStack(spacing: 4) {
+                            if model.searching { ProgressView().controlSize(.mini) }
+                            Button { clearKnowledgeSearch() } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }
+                                .buttonStyle(.plain).accessibilityLabel(language.text("Clear search")).accessibilityIdentifier("pks-search-clear")
                         }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(language.text("Clear search"))
-                        .accessibilityIdentifier("pks-search-clear")
                     } else if model.searching {
                         ProgressView().controlSize(.mini)
                     } else {
@@ -5591,9 +5631,13 @@ struct NotesWindow: View {
                         }
                     case .shortNotes:
                         SidebarShortNotesView(
-                            root: model.root, selectedURL: model.selected, theme: theme,
+                            root: model.root, selectedURL: model.selected, workspaceRevision: model.globalFileIndexRevision, theme: theme,
                             onOpenFile: { searchFieldFocused = false; openFromSidebar($0) },
                             onPrefetchFile: { model.prefetchFile($0) },
+                            onTogglePin: { try await WorkspaceShortNoteCoordinator.shared.togglePin(at: $0, model: model, secondarySession: secondarySession) },
+                            onPromoteToLongNote: { try await WorkspaceShortNoteCoordinator.shared.promoteToLongNote(at: $0, model: model, secondarySession: secondarySession) },
+                            onDeleteShortNote: { await WorkspaceShortNoteCoordinator.shared.deleteShortNote(at: $0, model: model, secondarySession: secondarySession) },
+                            onPrepareReadShortNotes: { try await WorkspaceShortNoteCoordinator.shared.prepareForRead(urls: $0, model: model, secondarySession: secondarySession) },
                             onWorkspaceMutated: { model.refresh() }, onShowMessage: { model.message = $0 }
                         )
                     case .tags:
@@ -5926,7 +5970,8 @@ struct NotesWindow: View {
         _ url: URL,
         includesOpenInLeafspanAction: Bool = true,
         knownIsFolder: Bool? = nil,
-        knownCanManage: Bool? = nil
+        knownCanManage: Bool? = nil,
+        knownIsCloudOnly: Bool = false
     ) -> some View {
         let isFolder = knownIsFolder
             ?? ((try? url.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true
@@ -5942,7 +5987,8 @@ struct NotesWindow: View {
             documentFileActions(
                 url,
                 includesOpenInLeafspanAction: includesOpenInLeafspanAction,
-                canManage: canManage
+                canManage: canManage,
+                knownIsCloudOnly: knownIsCloudOnly
             )
         }
     }
@@ -5956,6 +6002,7 @@ struct NotesWindow: View {
             beginNewFolder(in: url)
         }
         Divider()
+        WorkspaceCloudFolderDownloadMenuItem(url: url, model: model, language: language)
         Button(language.text("Show in Finder"), systemImage: "folder") {
             model.revealInFinder(url)
         }
@@ -5968,7 +6015,8 @@ struct NotesWindow: View {
     private func documentFileActions(
         _ url: URL,
         includesOpenInLeafspanAction: Bool,
-        canManage: Bool
+        canManage: Bool,
+        knownIsCloudOnly: Bool = false
     ) -> some View {
         if ["mindnode", "xmind"].contains(url.pathExtension.lowercased()) {
             Button(language.text("Import as Editable Mind Map"),
@@ -5978,6 +6026,7 @@ struct NotesWindow: View {
             Divider()
         }
         documentOpenActions(url, includesOpenInLeafspanAction: includesOpenInLeafspanAction)
+        WorkspaceCloudFileDownloadMenuItem(url: url, isCloudOnly: knownIsCloudOnly, model: model, language: language)
         Button(language.text("Quick Look"), systemImage: "eye") {
             SidebarQuickLookPresenter.shared.preview(url: url)
         }
@@ -6616,7 +6665,7 @@ struct NotesWindow: View {
         if pane == .secondary && currentPrimaryURL?.standardizedFileURL == std {
             activePane = .primary
             if ext == "pdf", pdfTarget.anchor != nil || pdfTarget.page != nil {
-                pdfReaderController.applyRequestedSource(page: pdfTarget.page, anchor: pdfTarget.anchor)
+                model.openFile(std, pdfPage: pdfTarget.page, pdfAnchor: pdfTarget.anchor)
             } else if let lineIndex {
                 revealMarkdownLineIndex(lineIndex)
             } else if let fragment, ext != "pdf", ext != "leafnote" {
@@ -6627,7 +6676,8 @@ struct NotesWindow: View {
         if pane == .primary && secondaryPane?.fileURL?.standardizedFileURL == std {
             activePane = .secondary
             if ext == "pdf", pdfTarget.anchor != nil || pdfTarget.page != nil {
-                secondaryPDFReaderController.applyRequestedSource(page: pdfTarget.page, anchor: pdfTarget.anchor)
+                let nextSeq = (secondaryPDFNavigation?.sequence ?? 0) &+ 1
+                secondaryPDFNavigation = (url: std, page: pdfTarget.page, anchor: pdfTarget.anchor, sequence: nextSeq)
             } else if let lineIndex {
                 secondaryJumpRequest = SecondaryNoteJumpRequest(lineIndex: lineIndex)
             } else if let fragment,
@@ -6684,12 +6734,10 @@ struct NotesWindow: View {
             : effectiveInspectedPane
 
         if let resolved = model.resolveLocalKnowledgeLinkURL(link.target, relativeTo: inspectedDocumentURL) {
-            if auxiliaryListPresentation == "sheet" { showingBacklinks = false }
             openURLInPane(resolved, pane: targetPane, fragment: WorkspaceFiles.knowledgeFragment(in: link.target))
             return
         }
 
-        if auxiliaryListPresentation == "sheet" { showingBacklinks = false }
         _ = model.openKnowledgeLink(
             link.target,
             relativeTo: inspectedDocumentURL,
@@ -6716,7 +6764,6 @@ struct NotesWindow: View {
             activePane = .primary
             return
         }
-        if auxiliaryListPresentation == "sheet" { showingBacklinks = false }
         openURLInPane(source, pane: targetPane, lineIndex: location.lineIndex)
     }
 
@@ -6725,11 +6772,9 @@ struct NotesWindow: View {
             let targetPane: WorkbenchSlot = inOppositePane
                 ? (effectiveInspectedPane == .primary ? .secondary : .primary)
                 : effectiveInspectedPane
-            if auxiliaryListPresentation == "sheet" { showingBacklinks = false }
             openURLInPane(localURL, pane: targetPane)
             return
         }
-        if auxiliaryListPresentation == "sheet" { showingBacklinks = false }
         model.openResult(hit)
     }
 
@@ -6754,7 +6799,7 @@ struct NotesWindow: View {
         )
     }
 
-    private var auxiliaryListPanel: some View {
+    private func auxiliaryListPanel(presentedAsSheet: Bool) -> some View {
         let activePDFController = inspectedIsSecondary ? secondaryPDFReaderController : pdfReaderController
         return InspectorPanelView(
             relationshipState: model.relationshipState,
@@ -6766,19 +6811,20 @@ struct NotesWindow: View {
             showingMindMap: showingMindMap && !inspectedIsSecondary,
             mindMapSelectionLine: mindMapSelectionLine,
             hasPrimaryInspectorContent: hasPrimaryInspectorContent,
-            auxiliaryListPresentation: auxiliaryListPresentation,
+            auxiliaryListPresentation: presentedAsSheet ? "sheet" : "pane",
             showingOutline: $showingOutline,
             showingBacklinks: $showingBacklinks,
             showingPDFAnnotations: $showingPDFAnnotations,
             showingProUpsell: $showingProUpsell,
+            onRequestPro: { feature in presentProPaywall(feature) },
             onJumpToOutlineHeading: { jumpToInspectedOutlineHeading($0) },
             onBeginLinkRepair: { beginLinkRepair($0) },
-            onOpenBacklinkLocation: { openBacklinkLocation($0, location: $1) },
+            onOpenBacklinkLocation: { openBacklinkLocation($0, location: $1); if presentedAsSheet { showingBacklinks = false } },
             onBeginMindMapLink: { beginMindMapLink(nodeID: $0, section: $1) },
-            onRevealMarkdownLine: { revealMarkdownLine($0) },
-            onJumpToPDFAnnotation: { annotation in
-                activePDFController.jumpToAnnotation(annotation)
-            },
+            onRevealMarkdownLine: { revealMarkdownLine($0); if presentedAsSheet { showingOutline = false; showingBacklinks = false } },
+            onJumpToPDFAnnotation: { activePDFController.jumpToAnnotation($0); if presentedAsSheet { showingPDFAnnotations = false } },
+            onJumpToCitedRegion: { activePDFController.jumpToCitedRegion($0); if presentedAsSheet { showingPDFAnnotations = false } },
+            onOpenCitedRegionSource: { jumpToCitedNoteFromPDF(sourceNote: $0.sourceNote, lineIndex: $0.lineIndex); if presentedAsSheet { showingPDFAnnotations = false } },
             onExportPDFAnnotations: {
                 exportCurrentPDFAnnotationsToNote()
             },
@@ -6810,15 +6856,9 @@ struct NotesWindow: View {
                     inspectorPinnedPane = effectiveInspectedPane
                 }
             },
-            onOpenOutgoingLink: { presentation, inOppositePane in
-                openInspectedOutgoingLink(presentation, inOppositePane: inOppositePane)
-            },
-            onOpenBacklinkLocationInPane: { backlink, location, inOppositePane in
-                openInspectedBacklinkLocation(backlink, location: location, inOppositePane: inOppositePane)
-            },
-            onOpenRelatedHit: { hit, inOppositePane in
-                openInspectedRelatedHit(hit, inOppositePane: inOppositePane)
-            },
+            onOpenOutgoingLink: { openInspectedOutgoingLink($0, inOppositePane: $1); if presentedAsSheet { showingBacklinks = false } },
+            onOpenBacklinkLocationInPane: { openInspectedBacklinkLocation($0, location: $1, inOppositePane: $2); if presentedAsSheet { showingBacklinks = false } },
+            onOpenRelatedHit: { openInspectedRelatedHit($0, inOppositePane: $1); if presentedAsSheet { showingBacklinks = false } },
             onRefreshRelationships: {
                 refreshInspectedRelationships()
             },
@@ -6835,7 +6875,7 @@ struct NotesWindow: View {
                 && model.externalBody == nil {
                 VStack(spacing: 12) {
                     ProgressView().controlSize(.small)
-                    Text(language.text("Opening note…"))
+                    Text(model.loadingNoteFromCloud ? (language.resolved == .simplifiedChinese ? "正在从云端下载…" : "Downloading from cloud…") : language.text("Opening note…"))
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                 }
@@ -6902,14 +6942,14 @@ struct NotesWindow: View {
         }
         .background(theme.canvas)
         .overlay {
-            if let expandedDiagramSource {
-                LeafspanDiagramExpandedView(
-                    source: expandedDiagramSource,
+            if let expandedRichBlock {
+                LeafspanRichBlockExpandedView(
+                    block: expandedRichBlock,
                     theme: theme,
                     isChinese: language.resolved == .simplifiedChinese,
                     onClose: {
                         withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) {
-                            self.expandedDiagramSource = nil
+                            self.expandedRichBlock = nil
                         }
                     }
                 )
@@ -6917,13 +6957,21 @@ struct NotesWindow: View {
                 .background(theme.canvas)
                 .transition(.opacity)
                 .zIndex(30)
-                .accessibilityIdentifier("pks-diagram-content-expanded")
+                .accessibilityIdentifier(expandedRichBlock.accessibilityIdentifier)
+            }
+        }
+        .environment(\.leafspanRichBlockExpand) { block in
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) {
+                expandedRichBlock = block
             }
         }
         .environment(\.leafspanDiagramExpand) { diagramSource in
             withAnimation(reduceMotion ? nil : .easeOut(duration: 0.16)) {
-                expandedDiagramSource = diagramSource
+                expandedRichBlock = .mermaid(source: diagramSource)
             }
+        }
+        .onChange(of: model.selected) { _, _ in
+            expandedRichBlock = nil
         }
         .dropDestination(for: URL.self) { urls, _ in
             openDroppedDocumentFiles(urls)
@@ -6952,7 +7000,7 @@ struct NotesWindow: View {
             if let opening = model.openingNoteName, model.selected != nil {
                 HStack(spacing: 7) {
                     ProgressView().controlSize(.mini)
-                    Text("\(language.text("Opening note…")) \(opening)")
+                    Text("\(model.loadingNoteFromCloud ? (language.resolved == .simplifiedChinese ? "正在从云端下载…" : "Downloading from cloud…") : language.text("Opening note…")) \(opening)")
                         .font(.caption)
                         .lineLimit(1)
                 }
@@ -6982,7 +7030,7 @@ struct NotesWindow: View {
                 navigationSequence: model.previewLeafnoteNavigationSequence,
                 isActive: secondaryPane == nil || activePane == .primary,
                 proUnlocked: ProAccess.allows(.whiteboardStudio, unlocked: purchases.unlocked),
-                onRequestPro: { showingProUpsell = true }
+                onRequestPro: { presentProPaywall(.whiteboardStudio) }
             )
         case .transientPDF(let url), .pdfOnly(let url):
             pdfReader(url)
@@ -7086,7 +7134,7 @@ struct NotesWindow: View {
                         widthAdjustment: widthAdjustment,
                         root: model.root,
                         proUnlocked: ProAccess.allows(.whiteboardStudio, unlocked: purchases.unlocked),
-                        onRequestPro: { showingProUpsell = true },
+                        onRequestPro: { presentProPaywall(.whiteboardStudio) },
                         primaryURL: currentPrimaryURL,
                         availableFiles: allOpenableWorkspaceItems,
                         recentFiles: model.recentNotes,
@@ -7094,6 +7142,9 @@ struct NotesWindow: View {
                         onSelectFile: { url in openSecondaryFile(url) },
                         onOpenInternalLink: { url, source in
                             openSecondaryInternalLink(url, relativeTo: source)
+                        },
+                        onHeadingNotFound: {
+                            model.message = language.text("Heading not found in linked note.")
                         },
                         onSwitchFile: { openQuickPickerForSecondaryPane() },
                         onSwapWithPrimary: { await swapPrimaryAndSecondaryNote() },
@@ -7193,6 +7244,7 @@ struct NotesWindow: View {
                     }
                 }
             }
+            .accessibilityElement(children: .contain)
             .accessibilityIdentifier("pks-study-workspace")
         }
     }
@@ -7233,20 +7285,22 @@ struct NotesWindow: View {
                     .accessibilityIdentifier("pks-markdown-edit-pane")
                     .zIndex(effectiveMode == .read ? 0 : 1)
 
-                renderedNote(live: split, renderEnabled: effectiveMode != .edit)
-                    .frame(width: trailingWidth, height: totalHeight)
-                    .background(theme.canvas)
-                    .overlay {
-                        if split {
-                            theme.splitPreviewWash
-                                .allowsHitTesting(false)
+                if !isLivePreviewEngine {
+                    renderedNote(live: split, renderEnabled: effectiveMode != .edit)
+                        .frame(width: trailingWidth, height: totalHeight)
+                        .background(theme.canvas)
+                        .overlay {
+                            if split {
+                                theme.splitPreviewWash
+                                    .allowsHitTesting(false)
+                            }
                         }
-                    }
-                    .opacity(effectiveMode == .edit ? 0 : 1)
-                    .allowsHitTesting(effectiveMode != .edit)
-                    .accessibilityHidden(effectiveMode == .edit)
-                    .accessibilityIdentifier("pks-markdown-read-pane")
-                    .zIndex(effectiveMode == .edit ? 0 : 1)
+                        .opacity(effectiveMode == .edit ? 0 : 1)
+                        .allowsHitTesting(effectiveMode != .edit)
+                        .accessibilityHidden(effectiveMode == .edit)
+                        .accessibilityIdentifier("pks-markdown-read-pane")
+                        .zIndex(effectiveMode == .edit ? 0 : 1)
+                }
             }
             .frame(width: totalWidth, height: totalHeight, alignment: .topLeading)
             .overlay(alignment: .leading) {
@@ -7266,10 +7320,11 @@ struct NotesWindow: View {
         }
         .background(theme.canvas)
         .accessibilityIdentifier("pks-markdown-document-host")
-        // Mode changes stay inside one host. A different document gets one
-        // fresh editor/preview subtree so AppKit selection, scroll and undo
-        // presentation state can never bleed across file identities.
-        .id(model.documentIdentity)
+        // In Live Preview mode, LiveMarkdownTextEditor + LiveMarkdownNSTextViewRepresentable
+        // handle document identity switches in-place (clearing IME/Undo/selection and resetting
+        // scroll), reusing the mounted NSScrollView/NSTextView for instant switching.
+        // Classic mode keeps per-document isolation so TextEditor undo/scroll never bleed.
+        .id(isLivePreviewEngine ? "live-preview-host" : model.documentIdentity)
     }
 
     private func syncSplitScrollEnabled() {
@@ -7293,7 +7348,7 @@ struct NotesWindow: View {
                 navigationSequence: model.previewLeafnoteNavigationSequence,
                 isActive: secondaryPane == nil || activePane == .primary,
                 proUnlocked: ProAccess.allows(.whiteboardStudio, unlocked: purchases.unlocked),
-                onRequestPro: { showingProUpsell = true }
+                onRequestPro: { presentProPaywall(.whiteboardStudio) }
             )
         } else if let image = model.previewImage {
             ImageReaderView(url: image, language: language)
@@ -7306,21 +7361,27 @@ struct NotesWindow: View {
         }
     }
 
-    private func openSecondaryInternalLink(_ url: URL, relativeTo source: URL?) {
+    @discardableResult
+    private func openSecondaryInternalLink(_ url: URL, relativeTo source: URL?) -> Bool {
         let raw = url.relativeString.trimmingCharacters(in: .whitespacesAndNewlines)
-        if raw.hasPrefix("#"),
-           let session = secondarySession,
-           let fragment = WorkspaceFiles.knowledgeFragment(in: raw),
-           let matched = MarkdownOutline.heading(matchingFragment: fragment, in: session.draft) {
-            activePane = .secondary
-            secondaryJumpRequest = SecondaryNoteJumpRequest(heading: matched)
-            model.message = nil
-            return
+        if raw.hasPrefix("#") {
+            guard let session = secondarySession, let fragment = WorkspaceFiles.knowledgeFragment(in: raw),
+                  let matched = MarkdownOutline.heading(matchingFragment: fragment, in: session.draft) else {
+                model.message = language.text("Heading not found in linked note.")
+                return false
+            }
+            activePane = .secondary; secondaryJumpRequest = SecondaryNoteJumpRequest(heading: matched); model.message = nil
+            return true
         }
-
         let openInPrimary = NSEvent.modifierFlags.contains(.option)
-        _ = model.openInternalLink(url, relativeTo: source, openResolved: { resolved, fragment in
-            openURLInPane(resolved.standardizedFileURL, pane: openInPrimary ? .primary : .secondary, fragment: fragment)
+        return model.openInternalLink(url, relativeTo: source, openResolved: { resolved, fragment in
+            let std = resolved.standardizedFileURL
+            switch SecondaryNoteLinkPolicy.resolveInPlaceSecondaryAnchor(resolvedURL: std, fragment: fragment, openInPrimary: openInPrimary, currentSecondaryURL: secondarySession?.fileURL, currentDraft: secondarySession?.draft ?? "") {
+            case .notCurrentSecondary: openURLInPane(std, pane: openInPrimary ? .primary : .secondary, fragment: fragment)
+            case .jumpToHeading(let matched): activePane = .secondary; secondaryJumpRequest = SecondaryNoteJumpRequest(heading: matched); model.message = nil
+            case .headingNotFound: activePane = .secondary; model.message = language.text("Heading not found in linked note.")
+            case .clearMessage: activePane = .secondary; model.message = nil
+            }
         })
     }
 
@@ -7398,32 +7459,18 @@ struct NotesWindow: View {
                 }
             }
             guard secondarySession === existingSession else { return }
-            let loaded: Result<(content: String, lineEnding: LeafspanLineEnding), Error> = await Task.detached(priority: .userInitiated) {
-                do {
-                    try await WorkspaceFiles.hydrateUbiquitousItemIfNeeded(targetURL, timeout: .seconds(30))
-                    let raw = try String(contentsOf: targetURL, encoding: .utf8)
-                    return .success((
-                        WorkspaceFiles.editorText(raw),
-                        LeafspanLineEnding.detect(in: raw)
-                    ))
-                } catch {
-                    return .failure(error)
-                }
-            }.value
-            switch loaded {
-            case .success(let opened):
+            switch await DocumentSessionPersistence.openSession(
+                at: targetURL,
+                readingMode: isLivePreviewEngine ? .edit : .read
+            ) {
+            case .success(let session):
+                guard secondarySession === existingSession else { return }
                 if let primary = currentPrimaryURL, primary.standardizedFileURL == targetURL {
                     return
                 }
                 if mode == .split {
                     switchReadingMode(to: .read)
                 }
-                let session = DocumentSession(
-                    fileURL: targetURL,
-                    draft: opened.content,
-                    lineEnding: opened.lineEnding,
-                    readingMode: isLivePreviewEngine ? .edit : .read
-                )
                 secondaryPane = .markdown(session)
                 activePane = .secondary
                 if model.selected != nil {
@@ -7431,9 +7478,12 @@ struct NotesWindow: View {
                 }
                 workbenchState.openSecondary(.markdown(session.id))
                 syncSplitScrollEnabled()
-                if let fragment,
-                   let matched = MarkdownOutline.heading(matchingFragment: fragment, in: opened.content) {
-                    secondaryJumpRequest = SecondaryNoteJumpRequest(heading: matched)
+                if let fragment, !fragment.isEmpty {
+                    if let matched = MarkdownOutline.heading(matchingFragment: fragment, in: session.draft) {
+                        secondaryJumpRequest = SecondaryNoteJumpRequest(heading: matched)
+                    } else {
+                        model.message = language.text("Heading not found in linked note.")
+                    }
                 }
             case .failure(let error):
                 model.message = "\(language.text("Could not open note")): \(error.localizedDescription)"
@@ -7488,6 +7538,7 @@ struct NotesWindow: View {
             let swappedSecondary = DocumentSession(
                 fileURL: oldPrimaryURL,
                 draft: model.draft,
+                textEncoding: model.savedTextEncoding,
                 lineEnding: model.savedLineEnding,
                 readingMode: mode == .edit ? .edit : .read
             )
@@ -7744,66 +7795,33 @@ struct NotesWindow: View {
     }
 
     @MainActor
-    private func syncPDFOverlays() {
+    private func syncPDFOverlays(forceRescan: Bool = false, preserveExistingCitedRegions: Bool = false) {
         pdfOverlaySyncTask?.cancel()
-        pdfOverlaySyncTask = nil
-        guard let pdf = model.previewPDF else {
-            pdfReaderController.syncOverlayAnnotations(highlights: [], citedRegions: [])
-            return
-        }
-        let targetPDF = pdf.standardizedFileURL
+        let targetPDF = model.previewPDF?.standardizedFileURL, root = model.root?.standardizedFileURL
+        let cached = MacPDFOverlaySyncCoordinator.cachedBacklinksIfMatching(targetPDF: targetPDF, inspectedDocumentURL: inspectedDocumentURL, backlinks: model.backlinks, forceRescan: forceRescan)
+        pdfOverlaySyncTask = MacPDFOverlaySyncCoordinator.sync(
+            pdf: targetPDF, root: root, controller: pdfReaderController,
+            annotationStore: pdfAnnotationStore, cachedBacklinks: cached, workspaceFiles: allOpenableWorkspaceItems,
+            preserveExistingCitedRegions: preserveExistingCitedRegions
+        ) { model.previewPDF?.standardizedFileURL == targetPDF && model.root?.standardizedFileURL == root }
+    }
+
+    @MainActor
+    private func syncSecondaryPDFOverlays(forceRescan: Bool = false, preserveExistingCitedRegions: Bool = false) {
+        secondaryPDFOverlaySyncTask?.cancel()
+        let targetPDF: URL? = if case .pdf(let pdf) = secondaryPane { pdf.standardizedFileURL } else { nil }
         let root = model.root?.standardizedFileURL
-        pdfAnnotationStore.syncEmbeddedAnnotations(
-            from: pdfReaderController.document,
-            for: targetPDF,
-            in: root
-        )
-        let highlights = pdfAnnotationStore.annotations(for: targetPDF, in: root)
-        let backlinks = model.backlinks
-        guard let root, !backlinks.isEmpty else {
-            pdfReaderController.syncOverlayAnnotations(
-                highlights: highlights,
-                citedRegions: []
-            )
-            return
-        }
-        // Apply in-memory highlights immediately without waiting on disk backlink scans,
-        // then extract cited regions off @MainActor so PDF switching never blocks UI.
-        pdfReaderController.syncOverlayAnnotations(
-            highlights: highlights,
-            citedRegions: []
-        )
-        pdfOverlaySyncTask = Task { @MainActor in
-            let extractTask = Task.detached(priority: .userInitiated) {
-                PDFCitationReferenceComposer.extractCitedRegions(
-                    for: targetPDF,
-                    in: root,
-                    backlinks: backlinks
-                )
-            }
-            let citedRegions = await withTaskCancellationHandler {
-                await extractTask.value
-            } onCancel: {
-                extractTask.cancel()
-            }
-            guard !Task.isCancelled,
-                  model.previewPDF?.standardizedFileURL == targetPDF,
-                  model.root?.standardizedFileURL == root else { return }
-            let latestHighlights = pdfAnnotationStore.annotations(for: targetPDF, in: root)
-            pdfReaderController.syncOverlayAnnotations(
-                highlights: latestHighlights,
-                citedRegions: citedRegions
-            )
-            pdfOverlaySyncTask = nil
-        }
+        let cached = MacPDFOverlaySyncCoordinator.cachedBacklinksIfMatching(targetPDF: targetPDF, inspectedDocumentURL: inspectedDocumentURL, backlinks: model.backlinks, forceRescan: forceRescan)
+        secondaryPDFOverlaySyncTask = MacPDFOverlaySyncCoordinator.sync(
+            pdf: targetPDF, root: root, controller: secondaryPDFReaderController,
+            annotationStore: pdfAnnotationStore, cachedBacklinks: cached, workspaceFiles: allOpenableWorkspaceItems,
+            preserveExistingCitedRegions: preserveExistingCitedRegions
+        ) { if case .pdf(let current) = secondaryPane { return current.standardizedFileURL == targetPDF && model.root?.standardizedFileURL == root }; return false }
     }
 
     @MainActor
     private func exportCurrentPDFAnnotationsToNote(for targetPDF: URL? = nil) {
-        guard ProAccess.allows(.pdfStudyExport, unlocked: purchases.unlocked) else {
-            showingProUpsell = true
-            return
-        }
+        guard ProAccess.allows(.pdfStudyExport, unlocked: purchases.unlocked) else { presentProPaywall(.pdfStudyExport); return }
         guard let pdf = targetPDF ?? inspectedPDFURL ?? model.previewPDF,
               let root = model.root else { return }
         let isChinese = language.resolved == .simplifiedChinese
@@ -7824,13 +7842,13 @@ struct NotesWindow: View {
             if model.previewPDF?.standardizedFileURL == pdf.standardizedFileURL {
                 model.openStudyNote(candidate); showingMindMap = false; compactStudyShowsStudyPane = true
                 setReadingMode(.read, identity: candidate.path)
-                try? await Task.sleep(nanoseconds: 150_000_000); syncPDFOverlays()
+                try? await Task.sleep(nanoseconds: 150_000_000); syncPDFOverlays(forceRescan: true, preserveExistingCitedRegions: true)
             } else { activePane = .primary; model.openFile(candidate) }
         }
     }
 
     private func projectCurrentPDFToMindMap(for targetPDF: URL? = nil) {
-        guard ProAccess.allows(.pdfStudyExport, unlocked: purchases.unlocked) else { showingProUpsell = true; return }
+        guard ProAccess.allows(.pdfStudyExport, unlocked: purchases.unlocked) else { presentProPaywall(.pdfStudyExport); return }
         guard let pdf = targetPDF ?? inspectedPDFURL ?? model.previewPDF, let root = model.root else { return }
         let isChinese = language.resolved == .simplifiedChinese
         let pdfStem = pdf.deletingPathExtension().lastPathComponent
@@ -7848,7 +7866,7 @@ struct NotesWindow: View {
             model.refresh()
             if model.previewPDF?.standardizedFileURL == pdf.standardizedFileURL {
                 model.openStudyNote(candidate); showingMindMap = true; compactStudyShowsStudyPane = true
-                try? await Task.sleep(nanoseconds: 150_000_000); syncPDFOverlays()
+                try? await Task.sleep(nanoseconds: 150_000_000); syncPDFOverlays(forceRescan: true, preserveExistingCitedRegions: true)
             } else { activePane = .primary; model.openFile(candidate); showingMindMap = true }
         }
     }
@@ -8143,7 +8161,7 @@ struct NotesWindow: View {
                         if model.openInternalLink(link, relativeTo: model.selected, openResolved: { r, fragment in
                             openURLInPane(r.standardizedFileURL, pane: .primary, fragment: fragment)
                         }) { return true }
-                        return ["http", "https"].contains(link.scheme?.lowercased() ?? "") ? NSWorkspace.shared.open(link) : false
+                        return LeafspanLinkKind.classify(url: link, rawString: link.absoluteString) == .externalWeb ? NSWorkspace.shared.open(link) : false
                     },
                     onConfigureTextView: { tv, sv in
                         NotesGeometry.configureMarkdownEditorTextView(tv)
@@ -8426,10 +8444,7 @@ struct NotesWindow: View {
     }
 
     private func toggleRelationships() {
-        guard ProAccess.allows(.relationships, unlocked: purchases.unlocked) else {
-            showingProUpsell = true
-            return
-        }
+        guard ProAccess.allows(.relationships, unlocked: purchases.unlocked) else { presentProPaywall(.relationships); return }
         showingBacklinks.toggle()
         if showingBacklinks {
             showingOutline = false

@@ -445,7 +445,7 @@ struct ShortNoteKitTests {
         defer { try? fm.removeItem(at: tempRoot) }
 
         let utf16NoteURL = inboxDir.appendingPathComponent("utf16-note.md")
-        let utf16Content = "---\ntype: short-note\npinned: false\n---\n\nUTF16 笔记 #encoding\n"
+        let utf16Content = "---\r\ntype: short-note\r\npinned: false\r\n---\r\n\r\nUTF16 笔记 #encoding\r\n"
         let utf16Data = Data([0xFF, 0xFE]) + (utf16Content.data(using: .utf16LittleEndian) ?? Data())
         try utf16Data.write(to: utf16NoteURL)
 
@@ -456,13 +456,77 @@ struct ShortNoteKitTests {
 
         let pinned = try LeafspanShortNoteStore.togglePin(at: utf16NoteURL)
         #expect(pinned == true)
+        let pinnedRaw = try Data(contentsOf: utf16NoteURL)
+        #expect(pinnedRaw.starts(with: [0xFF, 0xFE]))
+        guard case .success(let pinnedDecoded) = LeafspanTextEncodingPolicy.decode(pinnedRaw) else {
+            Issue.record("Expected UTF-16LE short note after togglePin")
+            return
+        }
+        #expect(pinnedDecoded.encoding == .utf16LittleEndian)
+        #expect(pinnedDecoded.originalLineEnding == .crlf)
+        #expect(pinnedDecoded.textNormalizedLF.contains("pinned: true"))
 
         let promotedURL = try LeafspanShortNoteStore.promoteToLongNote(at: utf16NoteURL, workspaceRoot: tempRoot)
-        let promotedText = try String(contentsOf: promotedURL, encoding: .utf8)
-        #expect(promotedText.contains("UTF16 笔记"))
+        let promotedRaw = try Data(contentsOf: promotedURL)
+        #expect(promotedRaw.starts(with: [0xFF, 0xFE]))
+        guard case .success(let promotedDecoded) = LeafspanTextEncodingPolicy.decode(promotedRaw) else {
+            Issue.record("Expected UTF-16LE long note after promoteToLongNote")
+            return
+        }
+        #expect(promotedDecoded.encoding == .utf16LittleEndian)
+        #expect(promotedDecoded.originalLineEnding == .crlf)
+        #expect(promotedDecoded.textNormalizedLF.contains("UTF16 笔记"))
         #expect(!fm.fileExists(atPath: utf16NoteURL.path))
 
+        // UTF-8 BOM + CRLF must also be preserved across togglePin and promoteToLongNote.
+        let utf8BOMURL = shortDir.appendingPathComponent("bom-crlf.md")
+        let bomPayload = LeafspanTextEncodingPolicy.encode(
+            "---\ntype: short-note\npinned: false\n---\n\nBOM CRLF 笔记\n",
+            preservingLineEnding: .crlf,
+            encoding: .utf8BOM
+        )
+        try bomPayload.write(to: utf8BOMURL)
+        #expect(try LeafspanShortNoteStore.togglePin(at: utf8BOMURL) == true)
+        let pinnedBOMData = try Data(contentsOf: utf8BOMURL)
+        #expect(pinnedBOMData.starts(with: [0xEF, 0xBB, 0xBF]))
+        let promotedBOMURL = try LeafspanShortNoteStore.promoteToLongNote(at: utf8BOMURL, workspaceRoot: tempRoot)
+        let promotedBOMData = try Data(contentsOf: promotedBOMURL)
+        #expect(promotedBOMData.starts(with: [0xEF, 0xBB, 0xBF]))
+        if case .success(let bomDecoded) = LeafspanTextEncodingPolicy.decode(promotedBOMData) {
+            #expect(bomDecoded.encoding == .utf8BOM)
+            #expect(bomDecoded.originalLineEnding == .crlf)
+            #expect(bomDecoded.textNormalizedLF.contains("BOM CRLF 笔记"))
+        } else {
+            Issue.record("Expected UTF-8 BOM long note after promoteToLongNote")
+        }
+
+        // Evicted iCloud placeholders must be rejected cleanly across pin, promote, merge, and legacy migration.
+        let evictedURL = shortDir.appendingPathComponent("evicted.md")
+        let evictedPlaceholder = LeafspanCloudFileInspector.hiddenICloudPlaceholderURL(for: evictedURL)
+        try Data("placeholder".utf8).write(to: evictedPlaceholder)
+        #expect(throws: LeafspanFrontmatterTagError.evictedPlaceholder) {
+            try LeafspanShortNoteStore.togglePin(at: evictedURL)
+        }
+        #expect(throws: LeafspanFrontmatterTagError.evictedPlaceholder) {
+            try LeafspanShortNoteStore.promoteToLongNote(at: evictedURL, workspaceRoot: tempRoot)
+        }
+        #expect(throws: LeafspanShortNoteStoreError.noReadableNotes) {
+            try LeafspanShortNoteStore.mergeToLongNote(
+                urls: [evictedURL],
+                title: "Empty Merge",
+                workspaceRoot: tempRoot
+            )
+        }
+        #expect(!fm.fileExists(atPath: tempRoot.appendingPathComponent("Empty Merge.md").path))
+
         let legacyURL = tempRoot.appendingPathComponent("Quick Capture.md")
+        let legacyPlaceholder = LeafspanCloudFileInspector.hiddenICloudPlaceholderURL(for: legacyURL)
+        try Data("placeholder".utf8).write(to: legacyPlaceholder)
+        #expect(throws: LeafspanFrontmatterTagError.evictedPlaceholder) {
+            try LeafspanShortNoteStore.migrateLegacyQuickCaptureIfNeeded(workspaceRoot: tempRoot)
+        }
+        try? fm.removeItem(at: legacyPlaceholder)
+
         let legacyBody = "# Quick Capture\n\n## 2026-12-20 11:00\n\nMigrated UTF16 #inbox\n"
         let legacyBE = Data([0xFE, 0xFF]) + (legacyBody.data(using: .utf16BigEndian) ?? Data())
         try legacyBE.write(to: legacyURL)

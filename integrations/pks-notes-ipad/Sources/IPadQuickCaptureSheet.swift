@@ -2,6 +2,78 @@ import LeafspanShared
 import SwiftUI
 import UIKit
 
+enum IPadQuickCaptureTagDraftHelper {
+    /// Splits a raw tag draft supporting `#tag`, commas (English/Chinese), semicolons, and whitespace,
+    /// returning trimmed non-empty tags deduplicated case-insensitively while preserving order.
+    static func parseDraft(_ raw: String) -> [String] {
+        LeafspanQuickCaptureTagHelper.parseDraft(raw)
+    }
+
+    static func canonicalTag(_ tag: String, suggestedTags: [String]) -> String {
+        LeafspanQuickCaptureTagHelper.canonicalTag(tag, suggestedTags: suggestedTags)
+    }
+
+    static func contains(_ tag: String, in selected: Set<String>) -> Bool {
+        LeafspanQuickCaptureTagHelper.contains(tag, in: selected)
+    }
+
+    static func toggle(_ tag: String, in selected: inout Set<String>, suggestedTags: [String]) {
+        if let existing = selected.first(where: { $0.caseInsensitiveCompare(tag) == .orderedSame }) {
+            selected.remove(existing)
+        } else {
+            selected.insert(canonicalTag(tag, suggestedTags: suggestedTags))
+        }
+    }
+
+    static func insertDraft(_ raw: String, into selected: inout Set<String>, suggestedTags: [String]) {
+        for parsed in parseDraft(raw) {
+            let canonical = canonicalTag(parsed, suggestedTags: suggestedTags)
+            if let existing = selected.first(where: { $0.caseInsensitiveCompare(canonical) == .orderedSame }) {
+                selected.remove(existing)
+            }
+            selected.insert(canonical)
+        }
+    }
+
+    /// Extracts inline `#tag` tokens from Quick Capture body text using the shared parser
+    /// in `LeafspanShared` so iPad and macOS follow identical `#tag` extraction rules.
+    static func extractInlineTags(from body: String) -> [String] {
+        LeafspanShortNoteParser.extractInlineTags(from: body)
+    }
+
+    static func mergedTags(
+        selected: Set<String>,
+        pendingDraft: String,
+        bodyText: String = "",
+        suggestedTags: [String]
+    ) -> [String] {
+        let merged = LeafspanQuickCaptureTagHelper.mergedTags(
+            selected: Array(selected),
+            pendingDraft: pendingDraft,
+            bodyText: bodyText,
+            suggestedTags: suggestedTags
+        )
+        return merged.sorted(by: { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending })
+    }
+
+    static func displayTags(selected: Set<String>, suggestedTags: [String]) -> [String] {
+        var seenLower: Set<String> = []
+        var ordered: [String] = []
+        for tag in selected.sorted(by: { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }) {
+            let canonical = canonicalTag(tag, suggestedTags: suggestedTags)
+            if seenLower.insert(canonical.lowercased()).inserted {
+                ordered.append(canonical)
+            }
+        }
+        for tag in suggestedTags {
+            if seenLower.insert(tag.lowercased()).inserted {
+                ordered.append(tag)
+            }
+        }
+        return ordered
+    }
+}
+
 struct IPadQuickCaptureSheet: View {
     let suggestedTags: [String]
     var initialVoiceMode: Bool = false
@@ -14,13 +86,22 @@ struct IPadQuickCaptureSheet: View {
     @State private var titleText = ""
     @State private var bodyText = ""
     @State private var selectedTags: Set<String> = []
+    @State private var customTagDraft = ""
     @State private var showsTagPicker = false
     @State private var usedVoice = false
+    @State private var isSaving = false
     @State private var voiceStartTask: Task<Void, Never>?
     @FocusState private var bodyFocused: Bool
 
+    private var allDisplayTags: [String] {
+        IPadQuickCaptureTagDraftHelper.displayTags(
+            selected: selectedTags,
+            suggestedTags: suggestedTags
+        )
+    }
+
     private var canSave: Bool {
-        !bodyText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        !isSaving && !bodyText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     var body: some View {
@@ -33,7 +114,7 @@ struct IPadQuickCaptureSheet: View {
                     .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(appearance.theme.surface))
                     .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(appearance.theme.hairline, lineWidth: 0.75))
 
-                if showsTagPicker, !suggestedTags.isEmpty {
+                if showsTagPicker {
                     tagStrip
                 }
 
@@ -89,22 +170,65 @@ struct IPadQuickCaptureSheet: View {
         }
     }
 
+    private func addCustomTag() {
+        let parsed = IPadQuickCaptureTagDraftHelper.parseDraft(customTagDraft)
+        guard !parsed.isEmpty else { return }
+        IPadQuickCaptureTagDraftHelper.insertDraft(
+            customTagDraft,
+            into: &selectedTags,
+            suggestedTags: suggestedTags
+        )
+        customTagDraft = ""
+    }
+
     private var tagStrip: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 6) {
-                ForEach(suggestedTags, id: \.self) { tag in
-                    let active = selectedTags.contains(tag)
-                    Button {
-                        if active { selectedTags.remove(tag) } else { selectedTags.insert(tag) }
-                    } label: {
-                        Text("#\(tag)")
-                            .font(.caption.weight(active ? .semibold : .medium))
-                            .foregroundStyle(active ? Color.white : appearance.theme.secondaryInk)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 5)
-                            .background(Capsule(style: .continuous).fill(active ? appearance.theme.accent : appearance.theme.surface))
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                TextField(String(localized: "New tag…"), text: $customTagDraft)
+                    .font(.caption)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .submitLabel(.done)
+                    .onSubmit(addCustomTag)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(appearance.theme.surface))
+                    .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(appearance.theme.hairline, lineWidth: 0.75))
+                    .accessibilityIdentifier("leafspan.quickCapture.newTagInput")
+
+                Button(String(localized: "Add"), action: addCustomTag)
+                    .font(.caption.weight(.semibold))
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .disabled(IPadQuickCaptureTagDraftHelper.parseDraft(customTagDraft).isEmpty)
+                    .accessibilityIdentifier("leafspan.quickCapture.addTagButton")
+            }
+
+            if !allDisplayTags.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach(allDisplayTags, id: \.self) { tag in
+                            let active = IPadQuickCaptureTagDraftHelper.contains(tag, in: selectedTags)
+                            Button {
+                                IPadQuickCaptureTagDraftHelper.toggle(
+                                    tag,
+                                    in: &selectedTags,
+                                    suggestedTags: suggestedTags
+                                )
+                            } label: {
+                                Text("#\(tag)")
+                                    .font(.caption.weight(active ? .semibold : .medium))
+                                    .foregroundStyle(active ? Color.white : appearance.theme.secondaryInk)
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 5)
+                                    .background(Capsule(style: .continuous).fill(active ? appearance.theme.accent : appearance.theme.surface))
+                                    .overlay(Capsule(style: .continuous).strokeBorder(active ? Color.clear : appearance.theme.hairline, lineWidth: 0.75))
+                                    .frame(minHeight: LeafspanDesignMetrics.minimumInteractiveTarget)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                        }
                     }
-                    .buttonStyle(.plain)
                 }
             }
         }
@@ -158,15 +282,27 @@ struct IPadQuickCaptureSheet: View {
                 }
             }
             .font(.caption.weight(.semibold))
+            .frame(
+                minWidth: LeafspanDesignMetrics.minimumInteractiveTarget,
+                minHeight: LeafspanDesignMetrics.minimumInteractiveTarget
+            )
+            .contentShape(Rectangle())
+            .accessibilityIdentifier("leafspan.quickCapture.voicePause")
 
             Button(String(localized: "Stop")) {
                 voiceEngine.stopRecording()
             }
             .font(.caption.weight(.semibold))
             .foregroundStyle(appearance.theme.secondaryInk)
+            .frame(
+                minWidth: LeafspanDesignMetrics.minimumInteractiveTarget,
+                minHeight: LeafspanDesignMetrics.minimumInteractiveTarget
+            )
+            .contentShape(Rectangle())
+            .accessibilityIdentifier("leafspan.quickCapture.voiceStop")
         }
         .padding(.horizontal, 12)
-        .padding(.vertical, 8)
+        .padding(.vertical, 2)
         .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(appearance.theme.selectionFill))
     }
 
@@ -188,27 +324,45 @@ struct IPadQuickCaptureSheet: View {
                 Image(systemName: voiceEngine.isRecording ? "stop.circle.fill" : (voiceEngine.isPaused ? "play.circle.fill" : "mic.fill"))
                     .font(.system(size: 16, weight: .semibold))
                     .foregroundStyle(voiceEngine.isRecording ? Color.red : (voiceEngine.isPaused ? Color.orange : appearance.theme.ink))
-                    .frame(width: 44, height: 42)
+                    .frame(
+                        width: LeafspanDesignMetrics.minimumInteractiveTarget,
+                        height: LeafspanDesignMetrics.minimumInteractiveTarget
+                    )
                     .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(appearance.theme.surface))
                     .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(appearance.theme.hairline, lineWidth: 0.75))
             }
             .buttonStyle(.plain)
             .accessibilityLabel(String(localized: "Voice Capture"))
+            .accessibilityIdentifier("leafspan.quickCapture.voiceToggle")
 
-            if !suggestedTags.isEmpty {
-                Button {
-                    showsTagPicker.toggle()
-                } label: {
-                    Image(systemName: selectedTags.isEmpty ? "number" : "number.circle.fill")
+            Button {
+                showsTagPicker.toggle()
+            } label: {
+                ZStack(alignment: .topTrailing) {
+                    Image(systemName: (selectedTags.isEmpty && !showsTagPicker) ? "number" : "number.circle.fill")
                         .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(selectedTags.isEmpty ? appearance.theme.ink : appearance.theme.accent)
-                        .frame(width: 44, height: 42)
+                        .foregroundStyle((selectedTags.isEmpty && !showsTagPicker) ? appearance.theme.ink : appearance.theme.accent)
+                        .frame(
+                            width: LeafspanDesignMetrics.minimumInteractiveTarget,
+                            height: LeafspanDesignMetrics.minimumInteractiveTarget
+                        )
                         .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(appearance.theme.surface))
-                        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(appearance.theme.hairline, lineWidth: 0.75))
+                        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder((selectedTags.isEmpty && !showsTagPicker) ? appearance.theme.hairline : appearance.theme.accent.opacity(0.45), lineWidth: 0.75))
+
+                    if !selectedTags.isEmpty {
+                        Text("\(selectedTags.count)")
+                            .font(.system(size: 9, weight: .bold).monospacedDigit())
+                            .foregroundStyle(Color.white)
+                            .padding(.horizontal, 4)
+                            .padding(.vertical, 1)
+                            .background(Capsule().fill(appearance.theme.accent))
+                            .offset(x: 4, y: -4)
+                    }
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel(String(localized: "Tags"))
             }
+            .buttonStyle(.plain)
+            .accessibilityLabel(String(localized: "Tags"))
+            .accessibilityIdentifier("leafspan.quickCapture.tagsToggle")
 
             Button {
                 saveAndDismiss(openAfterSave: false)
@@ -216,13 +370,21 @@ struct IPadQuickCaptureSheet: View {
                 Text(String(localized: "Save"))
                     .font(.subheadline.weight(.semibold))
                     .frame(maxWidth: .infinity)
-                    .frame(height: 42)
-                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(canSave ? appearance.theme.accent : appearance.theme.mutedInk.opacity(0.3)))
-                    .foregroundStyle(Color.white)
+                    .frame(height: LeafspanDesignMetrics.minimumInteractiveTarget)
+                    .background(
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .fill(canSave ? appearance.theme.accent : appearance.theme.surface)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .strokeBorder(canSave ? Color.clear : appearance.theme.hairline, lineWidth: 0.75)
+                    )
+                    .foregroundStyle(canSave ? Color.white : appearance.theme.mutedInk)
             }
             .buttonStyle(.plain)
             .keyboardShortcut(.return, modifiers: .command)
             .disabled(!canSave)
+            .accessibilityIdentifier("leafspan.quickCapture.save")
 
             Button {
                 saveAndDismiss(openAfterSave: true)
@@ -230,26 +392,37 @@ struct IPadQuickCaptureSheet: View {
                 Text(String(localized: "Open"))
                     .font(.subheadline.weight(.semibold))
                     .padding(.horizontal, 14)
-                    .frame(height: 42)
+                    .frame(height: LeafspanDesignMetrics.minimumInteractiveTarget)
                     .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(appearance.theme.surface))
                     .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(appearance.theme.hairline, lineWidth: 0.75))
                     .foregroundStyle(canSave ? appearance.theme.ink : appearance.theme.mutedInk)
             }
             .buttonStyle(.plain)
             .disabled(!canSave)
+            .accessibilityIdentifier("leafspan.quickCapture.open")
             }
         }
     }
 
     private func saveAndDismiss(openAfterSave: Bool) {
+        guard IPadVoiceCaptureSubmissionGate.beginSubmission(
+            isSubmitting: &isSaving,
+            text: bodyText
+        ) else { return }
         voiceStartTask?.cancel()
         voiceStartTask = nil
         voiceEngine.stopRecording()
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        let finalTags = IPadQuickCaptureTagDraftHelper.mergedTags(
+            selected: selectedTags,
+            pendingDraft: customTagDraft,
+            bodyText: bodyText,
+            suggestedTags: suggestedTags
+        )
         onCapture(
             bodyText,
             titleText,
-            Array(selectedTags).sorted(),
+            finalTags,
             openAfterSave,
             usedVoice ? "voice" : "quick-capture"
         )
@@ -269,14 +442,14 @@ struct IPadLibraryQuickCaptureFAB: View {
 
     @StateObject private var holdVoiceEngine = IPadVoiceCaptureEngine()
     @State private var isPressingMic = false
-    @State private var isHoldRecordingActive = false
-    @State private var isCancellingHold = false
-    @State private var holdTranscript = ""
+    @State private var holdGate = IPadHoldVoiceCaptureGate()
     @State private var holdArmTask: Task<Void, Never>?
+    @State private var holdStartTask: Task<Void, Never>?
+    @State private var holdFinishTask: Task<Void, Never>?
 
     var body: some View {
         VStack(alignment: .trailing, spacing: 10) {
-            if isHoldRecordingActive {
+            if holdGate.isRecording {
                 holdRecordingHUD
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
@@ -284,6 +457,8 @@ struct IPadLibraryQuickCaptureFAB: View {
             HStack(spacing: 10) {
                 voiceMicButton
                     .accessibilityLabel(String(localized: "Voice Note"))
+                    .accessibilityAddTraits(.isButton)
+                    .accessibilityAction { onVoiceNote() }
                     .accessibilityIdentifier("leafspan.library.voiceCaptureFAB")
 
             Button(action: onQuickNote) {
@@ -323,33 +498,40 @@ struct IPadLibraryQuickCaptureFAB: View {
         }
         .padding(.trailing, 16)
         .padding(.bottom, 16)
-        .animation(.easeOut(duration: 0.16), value: isHoldRecordingActive)
+        .animation(.easeOut(duration: 0.16), value: holdGate.isRecording)
         .onDisappear {
+            isPressingMic = false
             holdArmTask?.cancel()
             holdArmTask = nil
+            holdStartTask?.cancel()
+            holdStartTask = nil
+            holdFinishTask?.cancel()
+            holdFinishTask = nil
+            holdGate.reset()
             holdVoiceEngine.stopRecording()
         }
     }
 
     private var voiceMicButton: some View {
-        Image(systemName: isHoldRecordingActive ? (isCancellingHold ? "xmark" : "waveform") : "mic.fill")
+        Image(systemName: holdGate.isRecording ? (holdGate.isCancelling ? "xmark" : "waveform") : "mic.fill")
             .font(.system(size: 16, weight: .semibold))
-            .foregroundStyle(isHoldRecordingActive ? Color.white : appearance.theme.accent)
-            .frame(width: isHoldRecordingActive ? 52 : 44, height: isHoldRecordingActive ? 52 : 44)
+            .foregroundStyle(holdGate.isRecording ? Color.white : appearance.theme.accent)
+            .frame(width: holdGate.isRecording ? 52 : 44, height: holdGate.isRecording ? 52 : 44)
             .background(
                 Circle()
-                    .fill(isHoldRecordingActive ? (isCancellingHold ? Color.red : appearance.theme.accent) : appearance.theme.surface)
-                    .shadow(color: Color.black.opacity(isHoldRecordingActive ? 0.22 : 0.12), radius: isHoldRecordingActive ? 12 : 8, y: 3)
+                    .fill(holdGate.isRecording ? (holdGate.isCancelling ? Color.red : appearance.theme.accent) : appearance.theme.surface)
+                    .shadow(color: Color.black.opacity(holdGate.isRecording ? 0.22 : 0.12), radius: holdGate.isRecording ? 12 : 8, y: 3)
             )
             .overlay(
                 Circle()
-                    .strokeBorder(isHoldRecordingActive ? Color.white.opacity(0.35) : appearance.theme.hairline, lineWidth: 0.75)
+                    .strokeBorder(holdGate.isRecording ? Color.white.opacity(0.35) : appearance.theme.hairline, lineWidth: 0.75)
             )
             .contentShape(Circle())
             .gesture(
                 DragGesture(minimumDistance: 0)
                     .onChanged { value in
                         if !isPressingMic {
+                            guard holdGate.canArmPress else { return }
                             isPressingMic = true
                             holdArmTask?.cancel()
                             holdArmTask = Task { @MainActor in
@@ -358,23 +540,23 @@ struct IPadLibraryQuickCaptureFAB: View {
                                 startHoldVoiceCapture()
                             }
                         }
-                        if isHoldRecordingActive {
+                        if holdGate.isRecording {
                             let shouldCancel = value.translation.height < -60
-                            if shouldCancel != isCancellingHold {
-                                isCancellingHold = shouldCancel
+                            if holdGate.updateCancelling(shouldCancel) {
                                 UIImpactFeedbackGenerator(style: .light).impactOccurred()
                             }
                         }
                     }
                     .onEnded { _ in
-                        let wasHold = isHoldRecordingActive
-                        let cancelled = isCancellingHold
+                        guard isPressingMic else { return }
+                        let wasHold = holdGate.isRecording
+                        let cancelled = holdGate.isCancelling
                         isPressingMic = false
                         holdArmTask?.cancel()
                         holdArmTask = nil
                         if wasHold {
                             finishHoldVoiceCapture(cancelled: cancelled)
-                        } else {
+                        } else if holdGate.canArmPress {
                             onVoiceNote()
                         }
                     }
@@ -385,17 +567,17 @@ struct IPadLibraryQuickCaptureFAB: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
                 Circle()
-                    .fill(isCancellingHold ? Color.orange : Color.red)
+                    .fill(holdGate.isCancelling ? Color.orange : Color.red)
                     .frame(width: 8, height: 8)
                 Text(
-                    isCancellingHold
+                    holdGate.isCancelling
                         ? String(localized: "Release to cancel")
                         : String(localized: "Release to save · Slide up to cancel")
                 )
                 .font(.caption.weight(.semibold))
-                .foregroundStyle(isCancellingHold ? Color.red : appearance.theme.ink)
+                .foregroundStyle(holdGate.isCancelling ? Color.red : appearance.theme.ink)
                 Spacer(minLength: 8)
-                if holdVoiceEngine.isRecording && !isCancellingHold {
+                if holdVoiceEngine.isRecording && !holdGate.isCancelling {
                     HStack(spacing: 2.5) {
                         ForEach(0..<8, id: \.self) { idx in
                             let scale = max(0.25, min(1.0, holdVoiceEngine.audioLevel * CGFloat(1.1 - Double(idx % 3) * 0.2)))
@@ -407,12 +589,12 @@ struct IPadLibraryQuickCaptureFAB: View {
                 }
             }
             Text(
-                holdTranscript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                holdGate.transcript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                     ? String(localized: "Listening… speak now")
-                    : holdTranscript
+                    : holdGate.transcript
             )
             .font(.subheadline)
-            .foregroundStyle(holdTranscript.isEmpty ? appearance.theme.mutedInk : appearance.theme.ink)
+            .foregroundStyle(holdGate.transcript.isEmpty ? appearance.theme.mutedInk : appearance.theme.ink)
             .lineLimit(3)
         }
         .padding(.horizontal, 14)
@@ -425,42 +607,47 @@ struct IPadLibraryQuickCaptureFAB: View {
         )
         .overlay(
             RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .strokeBorder(isCancellingHold ? Color.red.opacity(0.45) : appearance.theme.hairline, lineWidth: 0.75)
+                .strokeBorder(holdGate.isCancelling ? Color.red.opacity(0.45) : appearance.theme.hairline, lineWidth: 0.75)
         )
     }
 
     @MainActor
     private func startHoldVoiceCapture() {
-        guard !isHoldRecordingActive else { return }
-        isHoldRecordingActive = true
-        isCancellingHold = false
-        holdTranscript = ""
+        guard holdGate.beginHold() else { return }
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-        Task { @MainActor in
+        holdStartTask?.cancel()
+        holdStartTask = Task { @MainActor in
             await holdVoiceEngine.startRecording(existingText: "") { updated in
-                holdTranscript = updated
+                holdGate.transcript = updated
             }
         }
     }
 
     @MainActor
     private func finishHoldVoiceCapture(cancelled: Bool) {
-        isHoldRecordingActive = false
-        isCancellingHold = false
-        if cancelled {
-            holdVoiceEngine.stopRecording()
-            holdTranscript = ""
+        switch holdGate.beginFinish(cancelled: cancelled) {
+        case .none:
             return
-        }
-        Task { @MainActor in
-            await holdVoiceEngine.finishRecording(gracePeriodMs: 320)
-            let captured = holdTranscript.trimmingCharacters(in: .whitespacesAndNewlines)
-            holdTranscript = ""
-            UIImpactFeedbackGenerator(style: .light).impactOccurred()
-            if let onHoldVoiceCaptured {
-                onHoldVoiceCaptured(captured)
-            } else if !captured.isEmpty {
-                onVoiceNote()
+        case .cancelled:
+            holdStartTask?.cancel()
+            holdStartTask = nil
+            holdVoiceEngine.stopRecording()
+            return
+        case .finalize:
+            holdStartTask?.cancel()
+            holdStartTask = nil
+            holdFinishTask?.cancel()
+            holdFinishTask = Task { @MainActor in
+                await holdVoiceEngine.finishRecording(gracePeriodMs: 320)
+                guard !Task.isCancelled else { return }
+                let captured = holdGate.completeFinish()
+                holdFinishTask = nil
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                if let onHoldVoiceCaptured {
+                    onHoldVoiceCaptured(captured)
+                } else if !captured.isEmpty {
+                    onVoiceNote()
+                }
             }
         }
     }

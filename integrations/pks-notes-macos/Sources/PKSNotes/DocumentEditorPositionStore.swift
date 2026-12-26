@@ -162,12 +162,14 @@ final class MarkdownEditorPositionTracker: ObservableObject {
         }
     }
     private weak var textView: NSTextView?
+    private weak var scrollView: NSScrollView?
     private weak var clipView: NSClipView?
     private var identity = ""
     private var observers: [NSObjectProtocol] = []
     private var pendingPersist: DispatchWorkItem?
     private var latestPosition: DocumentEditorPosition?
     private var isRestoring = false
+    private var isLiveScrolling = false
     private var outlineScrollGate = MarkdownOutlineScrollGate()
     private var visiblePositionSampleGate = MarkdownVisiblePositionSampleGate()
 
@@ -180,7 +182,8 @@ final class MarkdownEditorPositionTracker: ObservableObject {
 
         detach()
         self.textView = textView
-        self.clipView = textView.enclosingScrollView?.contentView
+        self.scrollView = textView.enclosingScrollView
+        self.clipView = scrollView?.contentView
         self.identity = identity
         clipView?.postsBoundsChangedNotifications = true
 
@@ -198,6 +201,36 @@ final class MarkdownEditorPositionTracker: ObservableObject {
                 MainActor.assumeIsolated { self?.captureSelectionAndSchedulePersist() }
             }
         )
+        if let scrollView {
+            observers.append(
+                center.addObserver(
+                    forName: NSScrollView.willStartLiveScrollNotification,
+                    object: scrollView,
+                    queue: .main
+                ) { [weak self] _ in
+                    MainActor.assumeIsolated {
+                        guard let self else { return }
+                        self.isLiveScrolling = true
+                        self.pendingPersist?.cancel()
+                        self.pendingPersist = nil
+                    }
+                }
+            )
+            observers.append(
+                center.addObserver(
+                    forName: NSScrollView.didEndLiveScrollNotification,
+                    object: scrollView,
+                    queue: .main
+                ) { [weak self] _ in
+                    MainActor.assumeIsolated {
+                        guard let self else { return }
+                        self.isLiveScrolling = false
+                        self.updateVisiblePosition(force: true)
+                        self.schedulePersistIfNeeded()
+                    }
+                }
+            )
+        }
         if let clipView {
             observers.append(
                 center.addObserver(
@@ -219,9 +252,11 @@ final class MarkdownEditorPositionTracker: ObservableObject {
         observers.forEach(center.removeObserver)
         observers.removeAll()
         textView = nil
+        scrollView = nil
         clipView = nil
         identity = ""
         latestPosition = nil
+        isLiveScrolling = false
         visiblePositionSampleGate.reset()
         outlineActivity.visibleUTF16Offset = 0
         outlineActivity.scrollActivity = 0
@@ -266,33 +301,41 @@ final class MarkdownEditorPositionTracker: ObservableObject {
         if outlineScrollGate.record(delta: CGFloat(scrollY - previousScrollY)) {
             outlineActivity.scrollActivity &+= 1
         }
+        // Avoid calling NSTextView.characterIndexForInsertion and publishing @Published
+        // visibleUTF16Offset on every scroll tick during active live scrolling; sync once
+        // when live scroll settles.
+        guard !isLiveScrolling else { return }
         updateVisiblePosition(scrollY: scrollY)
     }
 
     private func schedulePersistIfNeeded() {
-        guard pendingPersist == nil else { return }
+        // Never write UserDefaults synchronously while the user is actively live-scrolling;
+        // debounce until scrolling settles.
+        guard !isLiveScrolling else { return }
+        pendingPersist?.cancel()
         let work = DispatchWorkItem { [weak self] in
             Task { @MainActor in
-                guard let self else { return }
+                guard let self, !self.isLiveScrolling else { return }
                 self.pendingPersist = nil
                 self.persistLatest()
             }
         }
         pendingPersist = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.60, execute: work)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.85, execute: work)
     }
 
     private func updateVisiblePosition(scrollY: Double? = nil, force: Bool = false) {
         guard let textView else { return }
+        let visible = textView.visibleRect
+        guard !visible.isEmpty else { return }
         let currentScrollY = scrollY
             ?? clipView.map { Double(max(0, $0.bounds.origin.y)) }
-            ?? Double(max(0, textView.visibleRect.minY))
+            ?? Double(max(0, visible.minY))
         guard visiblePositionSampleGate.shouldSample(
             scrollY: currentScrollY,
             force: force
         ) else { return }
 
-        let visible = textView.visibleRect
         let offset = textView.characterIndexForInsertion(
             at: NSPoint(x: textView.textContainerOrigin.x + 1, y: visible.minY + 24)
         )

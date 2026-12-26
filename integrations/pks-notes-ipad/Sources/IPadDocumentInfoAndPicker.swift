@@ -23,13 +23,7 @@ struct IPadDocumentInfoView: View {
     @State private var extraMetrics: [(label: String, value: String)] = []
 
     private var relativePath: String {
-        guard let workspaceRoot else { return document.url.lastPathComponent }
-        let rootPath = workspaceRoot.standardizedFileURL.path
-        let docPath = document.url.standardizedFileURL.path
-        if docPath.hasPrefix(rootPath + "/") {
-            return String(docPath.dropFirst(rootPath.count + 1))
-        }
-        return document.url.lastPathComponent
+        IPadDocumentInfoMetadataLoader.relativePath(of: document.url, in: workspaceRoot)
     }
 
     var body: some View {
@@ -130,6 +124,7 @@ struct IPadDocumentInfoView: View {
                                                     .lineLimit(1)
                                                 Spacer(minLength: 0)
                                             }
+                                            .frame(minHeight: LeafspanDesignMetrics.minimumInteractiveTarget)
                                             .contentShape(Rectangle())
                                         }
                                         .buttonStyle(.plain)
@@ -142,7 +137,10 @@ struct IPadDocumentInfoView: View {
                                                 Image(systemName: "rectangle.split.2x1")
                                                     .font(.caption.weight(.semibold))
                                                     .foregroundStyle(appearance.theme.secondaryInk)
-                                                    .frame(width: 28, height: 28)
+                                                    .frame(
+                                                        width: LeafspanDesignMetrics.minimumInteractiveTarget,
+                                                        height: LeafspanDesignMetrics.minimumInteractiveTarget
+                                                    )
                                                     .contentShape(Rectangle())
                                             }
                                             .buttonStyle(.plain)
@@ -150,8 +148,9 @@ struct IPadDocumentInfoView: View {
                                             .accessibilityIdentifier("leafspan.docInfo.outlinkSplit.\(linkDoc.url.lastPathComponent)")
                                         }
                                     }
-                                    .padding(.horizontal, 12)
-                                    .padding(.vertical, 8)
+                                    .padding(.leading, 12)
+                                    .padding(.trailing, 4)
+                                    .padding(.vertical, 2)
                                     .background(
                                         RoundedRectangle(cornerRadius: 10, style: .continuous)
                                             .fill(appearance.theme.surface)
@@ -238,6 +237,7 @@ struct IPadDocumentInfoView: View {
                                                 .lineLimit(1)
                                             Spacer(minLength: 0)
                                         }
+                                        .frame(minHeight: LeafspanDesignMetrics.minimumInteractiveTarget)
                                         .contentShape(Rectangle())
                                     }
                                     .buttonStyle(.plain)
@@ -250,7 +250,10 @@ struct IPadDocumentInfoView: View {
                                             Image(systemName: "rectangle.split.2x1")
                                                 .font(.caption.weight(.semibold))
                                                 .foregroundStyle(appearance.theme.secondaryInk)
-                                                .frame(width: 28, height: 28)
+                                                .frame(
+                                                    minWidth: LeafspanDesignMetrics.minimumInteractiveTarget,
+                                                    minHeight: LeafspanDesignMetrics.minimumInteractiveTarget
+                                                )
                                                 .contentShape(Rectangle())
                                         }
                                         .buttonStyle(.plain)
@@ -258,8 +261,9 @@ struct IPadDocumentInfoView: View {
                                         .accessibilityIdentifier("leafspan.docInfo.backlinkSplit.\(linkDoc.url.lastPathComponent)")
                                     }
                                 }
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 8)
+                                .padding(.leading, 12)
+                                .padding(.trailing, 4)
+                                .padding(.vertical, 2)
                                 .background(
                                     RoundedRectangle(cornerRadius: 10, style: .continuous)
                                         .fill(appearance.theme.surface)
@@ -276,61 +280,10 @@ struct IPadDocumentInfoView: View {
             isLoadingBacklinks = true
             let targetURL = document.url
             let targetKind = document.kind
-            let meta = await Task.detached(priority: .utility) { () -> (String, String, [(String, String)]) in
-                let fm = FileManager.default
-                let attrs = try? fm.attributesOfItem(atPath: targetURL.path)
-                var totalBytes: Int64 = (attrs?[.size] as? Int64) ?? 0
-                if targetKind == .handwritten {
-                    let bundleSum = leafspanBundleByteSize(at: targetURL)
-                    if bundleSum > 0 { totalBytes = bundleSum }
-                }
-                let size = ByteCountFormatter.string(fromByteCount: totalBytes, countStyle: .file)
-                let modified = (attrs?[.modificationDate] as? Date)
-                    .map { $0.formatted(date: .abbreviated, time: .shortened) } ?? "—"
-
-                var metrics: [(String, String)] = []
-                switch targetKind {
-                case .markdown:
-                    if let loaded = try? IPadCoordinatedFileReader.loadMarkdown(from: targetURL) {
-                        let text = loaded.draft
-                        let cjkCount = text.unicodeScalars.filter {
-                            (0x4E00...0x9FFF).contains($0.value) || (0x3400...0x4DBF).contains($0.value)
-                        }.count
-                        let latinWords = text
-                            .components(separatedBy: CharacterSet.alphanumerics.inverted)
-                            .filter { !$0.isEmpty && $0.unicodeScalars.allSatisfy { $0.value < 0x3000 } }
-                            .count
-                        let totalUnits = cjkCount + latinWords
-                        let minutes = max(1, Int(ceil(Double(totalUnits) / 260.0)))
-                        metrics.append((String(localized: "Words"), "\(totalUnits)"))
-                        metrics.append((String(localized: "Reading Time"), String(format: String(localized: "~%d min"), minutes)))
-                    }
-                case .handwritten:
-                    let descURL = targetURL.appendingPathComponent("document.json", isDirectory: false)
-                    if let data = try? Data(contentsOf: descURL),
-                       let desc = try? JSONDecoder().decode(LeafspanInkDocumentDescriptor.self, from: data) {
-                        if desc.canvasMode == .infinite {
-                            metrics.append((String(localized: "Canvas"), String(localized: "Infinite Canvas")))
-                        } else {
-                            metrics.append((String(localized: "Pages"), "\(desc.pages.count)"))
-                        }
-                        if !desc.nodes.isEmpty {
-                            metrics.append((String(localized: "Shapes"), "\(desc.nodes.count)"))
-                        }
-                        let hasOCR = desc.recognizedTextByPage.values.contains { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-                        if hasOCR {
-                            metrics.append((String(localized: "Handwriting OCR"), String(localized: "Indexed")))
-                        }
-                    }
-                case .pdf:
-                    if let pdf = PDFDocument(url: targetURL) {
-                        metrics.append((String(localized: "Pages"), "\(pdf.pageCount)"))
-                    }
-                default:
-                    break
-                }
-                return (size, modified, metrics)
-            }.value
+            let meta = await IPadDocumentInfoMetadataLoader.loadMetadata(
+                for: targetURL,
+                kind: targetKind
+            )
             sizeText = meta.0
             modifiedText = meta.1
             extraMetrics = meta.2
@@ -451,6 +404,7 @@ struct IPadCompanionDocumentPicker: View {
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
+                        .accessibilityIdentifier("leafspan.companionPicker.item.\(doc.url.lastPathComponent)")
                         .listRowBackground(appearance.theme.canvas)
                         .onAppear {
                             if idx >= prefetchIdx && visibleLimit < allMatches.count {
@@ -471,6 +425,7 @@ struct IPadCompanionDocumentPicker: View {
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button(String(localized: "Cancel")) { dismiss() }
+                        .accessibilityIdentifier("leafspan.companionPicker.cancel")
                 }
             }
         }
@@ -478,17 +433,201 @@ struct IPadCompanionDocumentPicker: View {
 }
 
 
+enum IPadDocumentInfoMetadataLoader {
+    static func relativePath(of documentURL: URL, in workspaceRoot: URL?) -> String {
+        guard let workspaceRoot else { return documentURL.lastPathComponent }
+        let stdRoot = workspaceRoot.standardizedFileURL.path
+        let stdDoc = documentURL.standardizedFileURL.path
+        if let stripped = stripRootPrefix(stdRoot, from: stdDoc) {
+            return stripped
+        }
+        let canonicalRoot = workspaceRoot.standardizedFileURL.resolvingSymlinksInPath().standardizedFileURL.path
+        let canonicalDoc = documentURL.standardizedFileURL.resolvingSymlinksInPath().standardizedFileURL.path
+        return stripRootPrefix(canonicalRoot, from: canonicalDoc) ?? documentURL.lastPathComponent
+    }
+
+    private static func stripRootPrefix(_ rootPath: String, from docPath: String) -> String? {
+        let prefix = rootPath == "/" ? "/" : (rootPath.hasSuffix("/") ? rootPath : rootPath + "/")
+        guard docPath.hasPrefix(prefix) else { return nil }
+        let rel = String(docPath.dropFirst(prefix.count))
+        return rel.isEmpty ? nil : rel
+    }
+
+    static func loadMetadata(
+        for targetURL: URL,
+        kind targetKind: LeafspanDocumentKind
+    ) async -> (size: String, modified: String, metrics: [(String, String)]) {
+        await Task.detached(priority: .utility) { () -> (String, String, [(String, String)]) in
+            let target = targetURL.standardizedFileURL
+            guard !isSymbolicLink(target) else {
+                return ("—", "—", [])
+            }
+
+            let fm = FileManager.default
+            let attrs = try? fm.attributesOfItem(atPath: target.path)
+            let modified = (attrs?[.modificationDate] as? Date)
+                .map { $0.formatted(date: .abbreviated, time: .shortened) } ?? "—"
+
+            guard !isEvictedOrDataless(target) else {
+                return ("—", modified, [])
+            }
+
+            var totalBytes: Int64? = attrs?[.size] as? Int64
+            if targetKind == .handwritten {
+                let bundleSum = leafspanBundleByteSize(at: target)
+                if bundleSum > 0 { totalBytes = bundleSum }
+            }
+            let size = totalBytes.map {
+                ByteCountFormatter.string(fromByteCount: $0, countStyle: .file)
+            } ?? "—"
+
+            let metrics: [(String, String)]
+            switch targetKind {
+            case .markdown:
+                guard isRegularNonSymlinkFile(target) else {
+                    metrics = []
+                    break
+                }
+                metrics = markdownMetrics(at: target)
+            case .handwritten:
+                if let desc = await loadInkDescriptor(at: target) {
+                    metrics = inkMetrics(from: desc)
+                } else {
+                    metrics = []
+                }
+            case .pdf:
+                if isRegularNonSymlinkFile(target),
+                   let pdf = PDFDocument(url: target),
+                   pdf.pageCount > 0 {
+                    metrics = [(String(localized: "Pages"), "\(pdf.pageCount)")]
+                } else {
+                    metrics = []
+                }
+            default:
+                metrics = []
+            }
+            return (size, modified, metrics)
+        }.value
+    }
+
+    private static func isSymbolicLink(_ url: URL) -> Bool {
+        (try? url.standardizedFileURL.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) == true
+    }
+
+    private static func isRegularNonSymlinkFile(_ url: URL) -> Bool {
+        guard let values = try? url.standardizedFileURL.resourceValues(
+            forKeys: [.isRegularFileKey, .isSymbolicLinkKey]
+        ) else {
+            return false
+        }
+        return values.isRegularFile == true && values.isSymbolicLink != true
+    }
+
+    private static func isEvictedOrDataless(_ url: URL) -> Bool {
+        LeafspanCloudFileInspector.hasEvictedPlaceholder(at: url)
+            || LeafspanCloudFileInspector.isDataless(url)
+    }
+
+    private static func markdownMetrics(at targetURL: URL) -> [(String, String)] {
+        guard isRegularNonSymlinkFile(targetURL),
+              !isEvictedOrDataless(targetURL),
+              let loaded = try? IPadCoordinatedFileReader.loadMarkdown(from: targetURL) else {
+            return []
+        }
+        let text = loaded.draft
+        let cjkCount = text.unicodeScalars.filter {
+            (0x4E00...0x9FFF).contains($0.value) || (0x3400...0x4DBF).contains($0.value)
+        }.count
+        let latinWords = text
+            .components(separatedBy: CharacterSet.alphanumerics.inverted)
+            .filter { !$0.isEmpty && $0.unicodeScalars.allSatisfy { $0.value < 0x3000 } }
+            .count
+        let totalUnits = cjkCount + latinWords
+        let minutes = max(1, Int(ceil(Double(totalUnits) / 260.0)))
+        return [
+            (String(localized: "Words"), "\(totalUnits)"),
+            (String(localized: "Reading Time"), String(format: String(localized: "~%d min"), minutes))
+        ]
+    }
+
+    static func loadInkDescriptor(at packageURL: URL) async -> LeafspanInkDocumentDescriptor? {
+        let package = packageURL.standardizedFileURL
+        guard !isSymbolicLink(package),
+              !isEvictedOrDataless(package) else {
+            return nil
+        }
+        do {
+            if let descriptor = try await LeafspanInkPackageStore(rootURL: package).loadDocument() {
+                return descriptor
+            }
+        } catch LeafspanInkPackageStore.Failure.cloudPlaceholderEvicted {
+            return nil
+        } catch {
+            // Fall through only for legacy non-manifest packages.
+        }
+        let legacyURL = package.appendingPathComponent("document.json", isDirectory: false)
+        guard FileManager.default.fileExists(atPath: legacyURL.path),
+              case .success(let validatedLegacy) = LeafspanPathSecurity.validateContainedURL(
+                legacyURL,
+                in: package,
+                allowSymlinks: false
+              ),
+              isRegularNonSymlinkFile(validatedLegacy),
+              !isEvictedOrDataless(validatedLegacy),
+              let data = try? LeafspanCoordinatedFileIO.coordinatedRead(from: validatedLegacy),
+              let descriptor = try? JSONDecoder().decode(LeafspanInkDocumentDescriptor.self, from: data) else {
+            return nil
+        }
+        return descriptor
+    }
+
+    static func inkMetrics(from desc: LeafspanInkDocumentDescriptor) -> [(String, String)] {
+        var metrics: [(String, String)] = []
+        if desc.canvasMode == .infinite {
+            metrics.append((String(localized: "Canvas"), String(localized: "Infinite Canvas")))
+        } else {
+            metrics.append((String(localized: "Pages"), "\(desc.pages.count)"))
+        }
+        if !desc.nodes.isEmpty {
+            metrics.append((String(localized: "Shapes"), "\(desc.nodes.count)"))
+        }
+        let hasOCR = desc.recognizedTextByPage.values.contains {
+            !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
+        if hasOCR {
+            metrics.append((String(localized: "Handwriting OCR"), String(localized: "Indexed")))
+        }
+        return metrics
+    }
+}
+
 private func leafspanBundleByteSize(at url: URL) -> Int64 {
-    guard let enumerator = FileManager.default.enumerator(
-        at: url,
-        includingPropertiesForKeys: [.fileSizeKey],
-        options: [.skipsHiddenFiles]
-    ) else { return 0 }
+    let package = url.standardizedFileURL
+    guard (try? package.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) != true,
+          let enumerator = FileManager.default.enumerator(
+            at: package,
+            includingPropertiesForKeys: [.fileSizeKey, .isRegularFileKey, .isSymbolicLinkKey],
+            options: [.skipsHiddenFiles]
+          ) else {
+        return 0
+    }
     var sum: Int64 = 0
     for case let fileURL as URL in enumerator {
-        if let size = (try? fileURL.resourceValues(forKeys: [.fileSizeKey]))?.fileSize {
-            sum += Int64(size)
+        guard let values = try? fileURL.resourceValues(
+            forKeys: [.fileSizeKey, .isRegularFileKey, .isSymbolicLinkKey]
+        ) else {
+            continue
         }
+        if values.isSymbolicLink == true {
+            enumerator.skipDescendants()
+            continue
+        }
+        guard values.isRegularFile == true,
+              !LeafspanCloudFileInspector.isDataless(fileURL),
+              let size = values.fileSize else {
+            continue
+        }
+        sum += Int64(size)
     }
     return sum
 }

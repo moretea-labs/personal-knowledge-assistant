@@ -82,6 +82,7 @@ mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "$release_bin/PKSNotes" "$app/Contents/MacOS/PKSNotes"
 cp "$root/Resources/AppIcon.icns" "$app/Contents/Resources/AppIcon.icns"
 cp "$info" "$app/Contents/Info.plist"
+cp "$root/Resources/PrivacyInfo.xcprivacy" "$app/Contents/Resources/PrivacyInfo.xcprivacy"
 cp "$profile" "$app/Contents/embedded.provisionprofile"
 for bundle in "$release_bin/"*.bundle; do
   [[ -d "$bundle" ]] || continue
@@ -94,6 +95,12 @@ for asset in mermaid.min.js katex.min.js katex.min.css; do
   test -s "$rich_assets/$asset" || {
     echo "Packaged Leafspan rich-render resource is missing: $asset" >&2
     exit 11
+  }
+done
+for required_api in NSPrivacyAccessedAPICategoryUserDefaults NSPrivacyAccessedAPICategoryFileTimestamp NSPrivacyAccessedAPICategorySystemBootTime NSPrivacyAccessedAPICategoryDiskSpace; do
+  grep -q "$required_api" "$app/Contents/Resources/PrivacyInfo.xcprivacy" || {
+    echo "Packaged macOS PrivacyInfo.xcprivacy is missing $required_api" >&2
+    exit 13
   }
 done
 chmod 755 "$app/Contents/MacOS/PKSNotes"
@@ -123,6 +130,7 @@ fi
 
 for key in \
   com.apple.security.app-sandbox \
+  com.apple.security.device.audio-input \
   com.apple.security.files.bookmarks.app-scope \
   com.apple.security.files.user-selected.read-write \
   com.apple.security.network.client

@@ -1,25 +1,60 @@
 import Foundation
 import LeafspanShared
+import SwiftUI
+import UIKit
 
 enum IPadEditorialInlineFormatter {
     private static let inlineSyntaxChars = CharacterSet(charactersIn: "*_`[~\\<")
 
-    static func buildInlineAttributed(_ source: String) -> AttributedString {
+    static func buildInlineAttributed(
+        _ source: String,
+        accentColor: Color? = nil,
+        linkColor: Color = Color(uiColor: .link)
+    ) -> AttributedString {
+        var base: AttributedString
         if let cached = IPadRenderMemoCache.inline(for: source) {
-            return cached
-        }
-        if source.rangeOfCharacter(from: inlineSyntaxChars) == nil {
+            base = cached
+        } else if source.rangeOfCharacter(from: inlineSyntaxChars) == nil {
             let plain = AttributedString(source)
             IPadRenderMemoCache.storeInline(plain, for: source)
             return plain
+        } else {
+            let expanded = expandWikiLinks(in: source)
+            let normalized = LeafspanMarkdownLinkNormalizer.normalizeLinkDestinations(in: expanded)
+            let built = (try? AttributedString(
+                markdown: normalized,
+                options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)
+            )) ?? AttributedString(source)
+            IPadRenderMemoCache.storeInline(built, for: source)
+            base = built
         }
-        let normalized = expandWikiLinks(in: source)
-        let built = (try? AttributedString(
-            markdown: normalized,
-            options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)
-        )) ?? AttributedString(source)
-        IPadRenderMemoCache.storeInline(built, for: source)
-        return built
+        if let accentColor {
+            applyLinkStyles(to: &base, accentColor: accentColor, linkColor: linkColor)
+        }
+        return base
+    }
+
+    static func applyLinkStyles(
+        to attributed: inout AttributedString,
+        accentColor: Color,
+        linkColor: Color = Color(uiColor: .link)
+    ) {
+        for run in attributed.runs {
+            guard let linkURL = run.link else { continue }
+            let range = run.range
+            switch LeafspanLinkKind.classify(url: linkURL, rawString: linkURL.absoluteString) {
+            case .externalWeb:
+                attributed[range].foregroundColor = linkColor
+                attributed[range].underlineStyle = Text.LineStyle(pattern: .solid)
+            case .sameDocumentAnchor:
+                attributed[range].foregroundColor = accentColor.opacity(0.9)
+                attributed[range].underlineStyle = Text.LineStyle(pattern: .dot)
+            case .internalWorkspace:
+                attributed[range].foregroundColor = accentColor
+                attributed[range].underlineStyle = Text.LineStyle(pattern: .dash)
+                attributed[range].backgroundColor = accentColor.opacity(0.08)
+            }
+        }
     }
 
     static func expandWikiLinks(in source: String) -> String {

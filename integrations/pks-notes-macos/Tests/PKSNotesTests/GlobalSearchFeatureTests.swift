@@ -1,4 +1,5 @@
 import Carbon.HIToolbox
+import LeafspanShared
 import XCTest
 @testable import PKSNotes
 
@@ -1044,6 +1045,19 @@ final class GlobalSearchPaletteInputTests: XCTestCase {
         XCTAssertEqual(GlobalSearchPreviewText.decodeUTF8Prefix(Data()), "")
     }
 
+    func testPreviewDecodingSupportsUTF16AndUTF8BOMAndRejectsBinaryNUL() {
+        let bomData = LeafspanTextEncodingPolicy.encode("标题\r\n正文", preservingLineEnding: .crlf, encoding: .utf8BOM)
+        XCTAssertEqual(GlobalSearchPreviewText.decodeUTF8Prefix(bomData), "标题\n正文")
+
+        let leData = LeafspanTextEncodingPolicy.encode("第一行\r\n第二行🌱", preservingLineEnding: .crlf, encoding: .utf16LittleEndian)
+        XCTAssertEqual(GlobalSearchPreviewText.decodeUTF8Prefix(Data(leData.dropLast(1))), "第一行\n第二行")
+
+        let beData = LeafspanTextEncodingPolicy.encode("Hello 世界", preservingLineEnding: .lf, encoding: .utf16BigEndian)
+        XCTAssertEqual(GlobalSearchPreviewText.decodeUTF8Prefix(Data(beData.dropLast(1))), "Hello 世")
+
+        XCTAssertEqual(GlobalSearchPreviewText.decodeUTF8Prefix(Data([0x41, 0x00, 0x42])), "")
+    }
+
     @MainActor
     func testScopeShortcutsRequireCommandOnly() {
         XCTAssertEqual(
@@ -1156,5 +1170,77 @@ final class GlobalSearchPaletteShortcutTests: XCTestCase {
             characters: "н", keyCode: UInt16(kVK_ANSI_Y), modifiers: [.command]))
         XCTAssertFalse(GlobalSearchController.isQuickLookShortcut(
             characters: "y", keyCode: UInt16(kVK_ANSI_Y), modifiers: []))
+    }
+
+    func testPlainReturnAndCopyPathShortcutsRespectModifiersAndKeyboardLayout() {
+        XCTAssertTrue(GlobalSearchController.isPlainReturnKey(
+            keyCode: UInt16(kVK_Return), modifiers: []))
+        XCTAssertTrue(GlobalSearchController.isPlainReturnKey(
+            keyCode: UInt16(kVK_ANSI_KeypadEnter), modifiers: [.numericPad]))
+        XCTAssertFalse(GlobalSearchController.isPlainReturnKey(
+            keyCode: UInt16(kVK_Return), modifiers: [.command]))
+        XCTAssertFalse(GlobalSearchController.isPlainReturnKey(
+            keyCode: UInt16(kVK_Return), modifiers: [.shift]))
+
+        // ⌘⇧C copies path; plain ⌘C must stay untouched for search-field text copy.
+        XCTAssertTrue(GlobalSearchController.isCopyPathShortcut(
+            characters: "c", keyCode: UInt16(kVK_ANSI_C), modifiers: [.command, .shift]))
+        XCTAssertTrue(GlobalSearchController.isCopyPathShortcut(
+            characters: "C", keyCode: UInt16(kVK_ANSI_C), modifiers: [.command, .shift]))
+        XCTAssertFalse(GlobalSearchController.isCopyPathShortcut(
+            characters: "c", keyCode: UInt16(kVK_ANSI_C), modifiers: [.command]))
+        XCTAssertFalse(GlobalSearchController.isCopyPathShortcut(
+            characters: "v", keyCode: UInt16(kVK_ANSI_V), modifiers: [.command, .shift]))
+    }
+
+    @MainActor
+    func testHiddenFilteredMatchesTracksUnfilteredCountAndClearsOnReset() async throws {
+        struct StubProvider: GlobalLibrarySearchProviding {
+            let hits: [SearchHit]
+            func search(_ query: String, mode: String, limit: Int) async throws -> [SearchHit] {
+                mode == "related" ? [] : hits
+            }
+        }
+        let defaults = UserDefaults.standard
+        let prior = defaults.object(forKey: GlobalSearchPreferences.indexedFoldersEnabledKey)
+        defaults.set(true, forKey: GlobalSearchPreferences.indexedFoldersEnabledKey)
+        defer {
+            if let prior {
+                defaults.set(prior, forKey: GlobalSearchPreferences.indexedFoldersEnabledKey)
+            } else {
+                defaults.removeObject(forKey: GlobalSearchPreferences.indexedFoldersEnabledKey)
+            }
+        }
+
+        let noteURL = URL(fileURLWithPath: "/tmp/FilterRecoveryNote.md")
+        let hit = SearchHit(
+            documentId: "doc-1",
+            chunkId: "chunk-1",
+            title: "FilterRecoveryNote",
+            uri: noteURL.absoluteString,
+            sourceType: "markdown",
+            snippet: "FilterRecoveryNote content match",
+            score: 1.0,
+            headingPath: nil
+        )
+        let results = GlobalSearchResults(libraryProvider: StubProvider(hits: [hit]))
+        results.start()
+        results.setTypeFilter(.pdf)
+        results.query = "FilterRecoveryNote"
+
+        // Wait for debounced external search (150ms) to publish stubbed library hit.
+        for _ in 0..<80 {
+            if results.unfilteredMatchCount > 0 { break }
+            try await Task.sleep(nanoseconds: 30_000_000)
+        }
+
+        XCTAssertEqual(results.unfilteredMatchCount, 1)
+        XCTAssertTrue(results.items.isEmpty)
+        XCTAssertTrue(results.hasHiddenFilteredMatches)
+
+        results.setTypeFilter(.all)
+        XCTAssertFalse(results.hasHiddenFilteredMatches)
+        XCTAssertEqual(results.items.count, 1)
+        results.cancel()
     }
 }

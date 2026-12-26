@@ -121,6 +121,7 @@ public struct LeafspanAttachmentAuditReport: Equatable, Sendable {
 
 public enum LeafspanAttachmentAuditor: Sendable {
     public static let noteExtensions: Set<String> = ["md", "markdown"]
+    public static let bundleExtensions: Set<String> = ["leafnote", "mindmap", "xmind"]
     public static let attachmentExtensions: Set<String> = [
         "png", "jpg", "jpeg", "gif", "webp", "heic", "svg"
     ]
@@ -209,7 +210,8 @@ public enum LeafspanAttachmentAuditor: Sendable {
             context: context,
             edges: &edges,
             referencedByAttachmentPath: &referencedByAttachmentPath,
-            skippedCloudCount: &skippedCloudCount
+            skippedCloudCount: &skippedCloudCount,
+            unreadableSourceCount: &unreadableSourceCount
         )
 
         let (nodes, orphaned) = buildNodesAndOrphans(
@@ -326,7 +328,9 @@ public enum LeafspanAttachmentAuditor: Sendable {
             let unwrappedExt = (unwrappedName as NSString).pathExtension.lowercased()
             let relFolder = (rel as NSString).deletingLastPathComponent
             let unwrappedRel = relFolder.isEmpty ? unwrappedName : "\(relFolder)/\(unwrappedName)"
-            if noteExtensions.contains(unwrappedExt) || isLeafspanSidecarRelativePath(unwrappedRel, ext: unwrappedExt) {
+            if noteExtensions.contains(unwrappedExt)
+                || bundleExtensions.contains(unwrappedExt)
+                || isLeafspanSidecarRelativePath(unwrappedRel, ext: unwrappedExt) {
                 skippedCloudPlaceholderCount += 1
             }
             return
@@ -379,9 +383,10 @@ public enum LeafspanAttachmentAuditor: Sendable {
             enumerator.skipDescendants()
             return
         }
-        if ext == "leafnote" || ext == "mindmap" || ext == "xmind" {
+        if bundleExtensions.contains(ext) {
             // Collect package sidecar JSON inside document bundles, then skip internal bundle assets.
             let candidates = [
+                std.appendingPathComponent("manifest.json"),
                 std.appendingPathComponent("document.json"),
                 std.appendingPathComponent("content.json"),
                 std.appendingPathComponent("metadata.json")
@@ -414,7 +419,8 @@ public enum LeafspanAttachmentAuditor: Sendable {
         fileManager: FileManager
     ) -> ReferenceScanContext {
         let attachmentByPath: [String: String] = Dictionary(
-            uniqueKeysWithValues: attachmentURLs.map { ($0.url.path, $0.rel) }
+            attachmentURLs.map { ($0.url.path, $0.rel) },
+            uniquingKeysWith: { existing, _ in existing }
         )
         var attachmentPathsByLowerName: [String: [String]] = [:]
         for item in attachmentURLs {
@@ -476,25 +482,28 @@ public enum LeafspanAttachmentAuditor: Sendable {
         context: ReferenceScanContext,
         edges: inout [LeafspanAttachmentReferenceEdge],
         referencedByAttachmentPath: inout [String: Set<String>],
-        skippedCloudCount: inout Int
+        skippedCloudCount: inout Int,
+        unreadableSourceCount: inout Int
     ) {
         for sidecarURL in sidecarURLs {
             if LeafspanCloudFileInspector.hasEvictedPlaceholder(at: sidecarURL, fileManager: context.fileManager) {
                 skippedCloudCount += 1
                 continue
             }
-            guard let data = try? LeafspanCoordinatedFileIO.coordinatedRead(from: sidecarURL, fileManager: context.fileManager),
-                  let jsonObject = try? JSONSerialization.jsonObject(with: data) else { continue }
+            guard let jsonObject = decodeSidecarJSON(at: sidecarURL, fileManager: context.fileManager) else {
+                unreadableSourceCount += 1
+                continue
+            }
             let sourceRel = relativePath(of: sidecarURL, rootPrefix: context.rootPrefix)
             let source = SourceLocation(
                 sourceRel: sourceRel,
                 sourceFolder: (sourceRel as NSString).deletingLastPathComponent,
                 sourceDir: sidecarURL.deletingLastPathComponent()
             )
-            for raw in LeafspanAttachmentReferenceParser.extractSidecarTargets(from: jsonObject) {
+            for (raw, kind) in LeafspanAttachmentReferenceParser.extractSidecarTargets(from: jsonObject) {
                 recordReference(
                     rawTarget: raw,
-                    kind: .sidecarReference,
+                    kind: kind,
                     source: source,
                     context: context,
                     edges: &edges,
@@ -502,6 +511,14 @@ public enum LeafspanAttachmentAuditor: Sendable {
                 )
             }
         }
+    }
+
+    private static func decodeSidecarJSON(at url: URL, fileManager: FileManager) -> Any? {
+        guard let data = try? LeafspanCoordinatedFileIO.coordinatedRead(from: url, fileManager: fileManager),
+              case .success(let decoded) = LeafspanTextEncodingPolicy.decode(data) else {
+            return nil
+        }
+        return try? JSONSerialization.jsonObject(with: Data(decoded.textNormalizedLF.utf8))
     }
 
     private static func buildNodesAndOrphans(
@@ -761,8 +778,7 @@ public enum LeafspanAttachmentAuditor: Sendable {
     ) {
         let resolved: URL?
         if kind == .sidecarReference {
-            resolved = resolveFromWorkspaceRoot(cleaned, workspaceRoot: context.workspaceRoot)
-                ?? resolveRelativeTarget(cleaned, from: source.sourceDir, workspaceRoot: context.workspaceRoot)
+            resolved = resolveSidecarTarget(cleaned, from: source.sourceDir, context: context)
         } else {
             resolved = resolveRelativeTarget(cleaned, from: source.sourceDir, workspaceRoot: context.workspaceRoot)
         }
@@ -785,6 +801,37 @@ public enum LeafspanAttachmentAuditor: Sendable {
         } else if isAttachmentLikePath(cleaned) {
             edges.append(makeEdge(source: source, targetRel: targetRel, rawTarget: rawTarget, kind: kind, isResolved: false))
         }
+    }
+
+    private static func resolveSidecarTarget(
+        _ cleaned: String,
+        from sourceDir: URL,
+        context: ReferenceScanContext
+    ) -> URL? {
+        var candidates: [URL] = []
+        if let rootURL = resolveFromWorkspaceRoot(cleaned, workspaceRoot: context.workspaceRoot) {
+            candidates.append(rootURL)
+        }
+        if let relURL = resolveRelativeTarget(cleaned, from: sourceDir, workspaceRoot: context.workspaceRoot) {
+            candidates.append(relURL)
+        }
+        let bundleExt = sourceDir.pathExtension.lowercased()
+        if bundleExtensions.contains(bundleExt),
+           let parentURL = resolveRelativeTarget(
+               cleaned,
+               from: sourceDir.deletingLastPathComponent(),
+               workspaceRoot: context.workspaceRoot
+           ) {
+            candidates.append(parentURL)
+        }
+        if let existing = candidates.first(where: { candidate in
+            isWithinWorkspace(candidate, context: context)
+                && (context.attachmentByPath[candidate.path] != nil
+                    || context.fileManager.fileExists(atPath: candidate.path))
+        }) {
+            return existing
+        }
+        return candidates.first(where: { isWithinWorkspace($0, context: context) }) ?? candidates.first
     }
 
     private static func isAttachmentLikePath(_ cleaned: String) -> Bool {
@@ -982,12 +1029,12 @@ private enum LeafspanAttachmentReferenceParser {
         #"<object\b[^>]*\bdata\s*=\s*["']([^"'\n]+)["']"#
     ].compactMap { try? NSRegularExpression(pattern: $0, options: [.caseInsensitive]) }
 
-    static func extractSidecarTargets(from json: Any) -> [String] {
-        var targets: [String] = []
+    static func extractSidecarTargets(from json: Any) -> [(String, LeafspanAttachmentReferenceKind)] {
+        var targets: [(String, LeafspanAttachmentReferenceKind)] = []
         if let dict = json as? [String: Any] {
             if let annotations = dict["annotations"] as? [String: Any] {
                 for key in annotations.keys where isSidecarCandidatePath(key) {
-                    targets.append(key)
+                    targets.append((key, .sidecarReference))
                 }
             }
             for (_, value) in dict {
@@ -997,8 +1044,18 @@ private enum LeafspanAttachmentReferenceParser {
             for item in array {
                 targets.append(contentsOf: extractSidecarTargets(from: item))
             }
-        } else if let str = json as? String, isSidecarCandidatePath(str) {
-            targets.append(str)
+        } else if let str = json as? String {
+            if isSidecarCandidatePath(str) {
+                targets.append((str, .sidecarReference))
+            } else if str.contains("[") || str.contains("<") {
+                var embedded: [(String, LeafspanAttachmentReferenceKind)] = []
+                extractReferences(from: str, into: &embedded)
+                for (raw, kind) in embedded {
+                    let mappedKind: LeafspanAttachmentReferenceKind =
+                        (kind == .wikiLink || kind == .wikiEmbed) ? kind : .sidecarReference
+                    targets.append((raw, mappedKind))
+                }
+            }
         }
         return targets
     }

@@ -804,6 +804,16 @@ final class CoreDomainTests: XCTestCase {
         let prunedRemoved = cache.prune(underRoot: linkRoot.path, keepingPaths: [])
         XCTAssertEqual(prunedRemoved, 1)
         XCTAssertEqual(cache.count, 0)
+
+        _ = LeafspanWorkspaceSearch.search(
+            entries: entries,
+            root: linkRoot,
+            query: "SYMLINK_ROOT_VERIFIED",
+            cache: cache
+        )
+        XCTAssertEqual(cache.count, 1)
+        cache.invalidateSubtree(path: linkRoot.appendingPathComponent("Research").path)
+        XCTAssertEqual(cache.count, 0)
     }
 
     func testWorkspaceSearchDecodesUTF16AndUTF8BOMNotesAndSkipsBinaryDisguisedMarkdown() throws {

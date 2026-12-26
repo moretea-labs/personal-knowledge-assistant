@@ -138,10 +138,14 @@ struct MindMapLayoutSnapshot: Equatable, Sendable {
     ) {
         self.placements = placements
         self.size = size
-        let byID = Dictionary(uniqueKeysWithValues: placements.map { ($0.id, $0) })
+        let byID = Dictionary(
+            placements.map { ($0.id, $0) },
+            uniquingKeysWith: { existing, _ in existing }
+        )
         placementsByID = byID
         placementOrderByID = Dictionary(
-            uniqueKeysWithValues: placements.enumerated().map { ($0.element.id, $0.offset) }
+            placements.enumerated().map { ($0.element.id, $0.offset) },
+            uniquingKeysWith: { existing, _ in existing }
         )
         parentIDs = Set(placements.compactMap(\.parentID))
         let branches = MindMapVisualStyle.branchIndices(placements.map(\.node))
@@ -218,13 +222,26 @@ struct MindMapLayoutSnapshot: Equatable, Sendable {
             // Colorful root branches have distinct colors, so never merge
             // their connections under an arbitrarily colored common trunk.
             if style.usesBranchColors && parent.parentID == nil { continue }
+            guard parent.center.x.isFinite, parent.center.y.isFinite,
+                  parent.size.width.isFinite, parent.size.height.isFinite,
+                  parent.size.width >= 0, parent.size.height >= 0,
+                  children.allSatisfy({
+                      $0.center.x.isFinite && $0.center.y.isFinite
+                          && $0.size.width.isFinite && $0.size.height.isFinite
+                          && $0.size.width >= 0 && $0.size.height >= 0
+                  }) else { continue }
             let parentRight = parent.center.x + parent.size.width / 2
             guard let firstChildLeft = children.map({
                 $0.center.x - $0.size.width / 2
-            }).min(), firstChildLeft - parentRight >= 24 else { continue }
+            }).min(),
+                firstChildLeft.isFinite,
+                parentRight.isFinite,
+                (firstChildLeft - parentRight).isFinite,
+                firstChildLeft - parentRight >= 24 else { continue }
             let spineX = (parentRight + firstChildLeft) / 2
             let top = min(parent.center.y, children.map(\.center.y).min() ?? parent.center.y)
             let bottom = max(parent.center.y, children.map(\.center.y).max() ?? parent.center.y)
+            guard spineX.isFinite, top.isFinite, bottom.isFinite else { continue }
             let branch = branches[parent.id] ?? branches[children[0].id] ?? 0
             bundledSpines[parentID] = spineX
             trunks.append(MindMapConnector(
@@ -249,14 +266,19 @@ struct MindMapLayoutSnapshot: Equatable, Sendable {
               let minColumn = Self.cellCoordinate(bounds.minX, size: Self.spatialCellSize.width),
               let maxColumn = Self.cellCoordinate(bounds.maxX, size: Self.spatialCellSize.width),
               let minRow = Self.cellCoordinate(bounds.minY, size: Self.spatialCellSize.height),
-              let maxRow = Self.cellCoordinate(bounds.maxY, size: Self.spatialCellSize.height) else {
+              let maxRow = Self.cellCoordinate(bounds.maxY, size: Self.spatialCellSize.height),
+              minColumn <= maxColumn,
+              minRow <= maxRow else {
             return nil
         }
         let columnCount = Double(maxColumn) - Double(minColumn) + 1
         let rowCount = Double(maxRow) - Double(minRow) + 1
+        let totalCells = columnCount * rowCount
         // A long edge must not expand into millions of dictionary entries.
         // Keep it in the existing linear fail-open candidate set instead.
-        guard columnCount * rowCount <= Double(Self.maxIndexedCellsPerItem) else {
+        guard totalCells.isFinite,
+              totalCells >= 1,
+              totalCells <= Double(Self.maxIndexedCellsPerItem) else {
             return nil
         }
         return (minColumn, maxColumn, minRow, maxRow)
@@ -334,13 +356,16 @@ struct MindMapLayoutSnapshot: Equatable, Sendable {
         guard let minColumn = Self.cellCoordinate(viewport.minX, size: Self.spatialCellSize.width),
               let maxColumn = Self.cellCoordinate(viewport.maxX, size: Self.spatialCellSize.width),
               let minRow = Self.cellCoordinate(viewport.minY, size: Self.spatialCellSize.height),
-              let maxRow = Self.cellCoordinate(viewport.maxY, size: Self.spatialCellSize.height) else {
+              let maxRow = Self.cellCoordinate(viewport.maxY, size: Self.spatialCellSize.height),
+              minColumn <= maxColumn,
+              minRow <= maxRow else {
             return Self.linearVisiblePlacementIDs(in: placements, viewport: viewport, pinnedIDs: pinnedIDs)
         }
 
         let queriedCellCount = (Double(maxColumn) - Double(minColumn) + 1)
             * (Double(maxRow) - Double(minRow) + 1)
         guard queriedCellCount.isFinite,
+              queriedCellCount >= 1,
               queriedCellCount < Double(placementIndicesByCell.count) else {
             return Self.linearVisiblePlacementIDs(in: placements, viewport: viewport, pinnedIDs: pinnedIDs)
         }
@@ -374,12 +399,15 @@ struct MindMapLayoutSnapshot: Equatable, Sendable {
         guard let minColumn = Self.cellCoordinate(viewport.minX, size: Self.spatialCellSize.width),
               let maxColumn = Self.cellCoordinate(viewport.maxX, size: Self.spatialCellSize.width),
               let minRow = Self.cellCoordinate(viewport.minY, size: Self.spatialCellSize.height),
-              let maxRow = Self.cellCoordinate(viewport.maxY, size: Self.spatialCellSize.height) else {
+              let maxRow = Self.cellCoordinate(viewport.maxY, size: Self.spatialCellSize.height),
+              minColumn <= maxColumn,
+              minRow <= maxRow else {
             return connectors.filter { Self.intersects($0, viewport: viewport) }
         }
         let queriedCellCount = (Double(maxColumn) - Double(minColumn) + 1)
             * (Double(maxRow) - Double(minRow) + 1)
         guard queriedCellCount.isFinite,
+              queriedCellCount >= 1,
               queriedCellCount < Double(connectorIndicesByCell.count) else {
             return connectors.filter { Self.intersects($0, viewport: viewport) }
         }
@@ -393,6 +421,7 @@ struct MindMapLayoutSnapshot: Equatable, Sendable {
             }
         }
         return candidates.sorted().compactMap { index in
+            guard connectors.indices.contains(index) else { return nil }
             let connector = connectors[index]
             return Self.intersects(connector, viewport: viewport) ? connector : nil
         }
@@ -431,6 +460,7 @@ struct MindMapLayoutSnapshot: Equatable, Sendable {
     }
 
     private static func cellCoordinate(_ value: CGFloat, size: CGFloat) -> Int? {
+        guard value.isFinite, size.isFinite, size > 0 else { return nil }
         let coordinate = floor(value / size)
         // Leave ample headroom for safe range arithmetic below.
         guard coordinate.isFinite,
@@ -518,13 +548,15 @@ enum MindMapNodeCardMetrics {
         hasTask: Bool,
         linkCount: Int
     ) -> CGFloat {
-        max(
+        guard cardWidth.isFinite else { return minimumTextWidth }
+        let clampedLinkCount = max(0, linkCount)
+        return max(
             minimumTextWidth,
             cardWidth - reservedWidth(
                 depth: depth,
                 style: style,
                 hasTask: hasTask,
-                linkCount: linkCount
+                linkCount: clampedLinkCount
             )
         )
     }
@@ -598,7 +630,8 @@ enum MindMapSpatialLayout {
             minimumSize: CGSize(width: 560, height: 320)
         )
         let nodeByID = Dictionary(
-            uniqueKeysWithValues: nodes.map { ($0.id, $0) }
+            nodes.map { ($0.id, $0) },
+            uniquingKeysWith: { existing, _ in existing }
         )
         let placements = geometry.placements.compactMap {
             placement -> MindMapPlacement? in

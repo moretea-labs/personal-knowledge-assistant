@@ -6,12 +6,67 @@ enum IPadCompanionPane: Hashable {
     case companion
 }
 
+enum IPadCompanionLayoutPolicy {
+    static func shouldUseSideBySide(
+        size: CGSize,
+        isCompact: Bool,
+        splitThreshold: CGFloat
+    ) -> Bool {
+        let isLandscapeCompact = isCompact
+            && size.width > size.height
+            && size.width >= 560
+        return size.width >= splitThreshold || isLandscapeCompact
+    }
+
+    static func resolvedDrawerPresentation(
+        useSideBySide: Bool,
+        activePane: IPadCompanionPane,
+        isCurrentlyPresented: Bool
+    ) -> Bool {
+        if useSideBySide {
+            return false
+        }
+        return activePane == .companion || isCurrentlyPresented
+    }
+
+    static func resolvedActivePane(
+        useSideBySide: Bool,
+        isDrawerPresented: Bool,
+        currentPane: IPadCompanionPane
+    ) -> IPadCompanionPane {
+        guard !useSideBySide else {
+            return currentPane
+        }
+        return isDrawerPresented ? .companion : .primary
+    }
+}
+
+enum IPadCompanionHeaderPolicy {
+    static func shouldShowSideBySideHeader(
+        useSideBySide: Bool,
+        showsSideBySideCompanionHeader: Bool,
+        hasCloseAction: Bool
+    ) -> Bool {
+        useSideBySide && showsSideBySideCompanionHeader && hasCloseAction
+    }
+
+    static func shouldShowCompactCloseButton(
+        useSideBySide: Bool,
+        hasCloseAction: Bool
+    ) -> Bool {
+        !useSideBySide && hasCloseAction
+    }
+}
+
 struct IPadCompanionHost<Primary: View, Companion: View>: View {
     @Binding var activePane: IPadCompanionPane
 
     let primaryTitle: String
     let companionTitle: String
     var splitThreshold: CGFloat = 820
+    var showsSideBySideCompanionHeader: Bool = true
+    var onSwapPanes: (() -> Void)? = nil
+    var onCloseCompanion: (() -> Void)? = nil
     let primary: Primary
     let companion: Companion
 
@@ -27,6 +82,9 @@ struct IPadCompanionHost<Primary: View, Companion: View>: View {
         primaryTitle: String,
         companionTitle: String,
         splitThreshold: CGFloat = 820,
+        showsSideBySideCompanionHeader: Bool = true,
+        onSwapPanes: (() -> Void)? = nil,
+        onCloseCompanion: (() -> Void)? = nil,
         @ViewBuilder primary: () -> Primary,
         @ViewBuilder companion: () -> Companion
     ) {
@@ -34,95 +92,249 @@ struct IPadCompanionHost<Primary: View, Companion: View>: View {
         self.primaryTitle = primaryTitle
         self.companionTitle = companionTitle
         self.splitThreshold = splitThreshold
+        self.showsSideBySideCompanionHeader = showsSideBySideCompanionHeader
+        self.onSwapPanes = onSwapPanes
+        self.onCloseCompanion = onCloseCompanion
         self.primary = primary()
         self.companion = companion()
     }
 
     var body: some View {
         GeometryReader { geometry in
-            let isLandscapeCompact = horizontalSizeClass == .compact && geometry.size.width > geometry.size.height && geometry.size.width >= 560
-            let useSideBySide = geometry.size.width >= splitThreshold || isLandscapeCompact
+            let useSideBySide = IPadCompanionLayoutPolicy.shouldUseSideBySide(
+                size: geometry.size,
+                isCompact: horizontalSizeClass == .compact,
+                splitThreshold: splitThreshold
+            )
 
-            if useSideBySide {
-                let dividerHitWidth: CGFloat = 14
-                let availableWidth = max(1, geometry.size.width - dividerHitWidth)
-                let clampedRatio = min(max(splitRatio, 0.30), 0.72)
-                let primaryWidth = availableWidth * clampedRatio
-                let companionWidth = availableWidth - primaryWidth
+            Group {
+                if useSideBySide {
+                    let dividerHitWidth: CGFloat = 14
+                    let availableWidth = max(1, geometry.size.width - dividerHitWidth)
+                    let clampedRatio = min(max(splitRatio, 0.30), 0.72)
+                    let primaryWidth = availableWidth * clampedRatio
+                    let companionWidth = availableWidth - primaryWidth
 
-                HStack(spacing: 0) {
-                    primary
-                        .frame(width: primaryWidth, height: geometry.size.height)
+                    HStack(spacing: 0) {
+                        primary
+                            .frame(width: primaryWidth, height: geometry.size.height)
 
-                    resizableDivider(totalWidth: availableWidth)
+                        resizableDivider(totalWidth: availableWidth)
 
-                    companion
-                        .frame(width: companionWidth, height: geometry.size.height)
-                }
-            } else {
-                // Portrait / narrow compact: reading-first single pane, companion opens on demand as a bottom drawer.
-                primary
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .overlay(alignment: .bottomTrailing) {
-                        Button {
-                            showsCompanionDrawer = true
-                        } label: {
-                            Label(companionTitle, systemImage: "rectangle.bottomhalf.inset.filled")
-                                .font(.caption.weight(.semibold))
-                                .lineLimit(1)
-                                .frame(maxWidth: 160)
-                                .foregroundStyle(appearance.theme.ink)
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 8)
-                                .background(Capsule(style: .continuous).fill(appearance.theme.surface.opacity(0.94)))
-                                .overlay(Capsule(style: .continuous).strokeBorder(appearance.theme.hairline, lineWidth: 0.75))
-                                .shadow(color: .black.opacity(0.12), radius: 8, y: 3)
-                        }
-                        .buttonStyle(.plain)
-                        .padding(.trailing, 16)
-                        .padding(.bottom, 16)
-                        .accessibilityLabel(String(localized: "Open Companion"))
-                        .accessibilityIdentifier("leafspan.companion.openDrawer")
-                    }
-                    .sheet(isPresented: $showsCompanionDrawer) {
-                        NavigationStack {
+                        VStack(spacing: 0) {
+                            if IPadCompanionHeaderPolicy.shouldShowSideBySideHeader(
+                                useSideBySide: true,
+                                showsSideBySideCompanionHeader: showsSideBySideCompanionHeader,
+                                hasCloseAction: onCloseCompanion != nil
+                            ) {
+                                sideBySideCompanionHeader
+                            }
                             companion
-                                .navigationTitle(companionTitle)
-                                .navigationBarTitleDisplayMode(.inline)
-                                .toolbar {
-                                    ToolbarItem(placement: .topBarTrailing) {
-                                        Button(String(localized: "Done")) {
-                                            showsCompanionDrawer = false
-                                        }
-                                        .accessibilityIdentifier("leafspan.companion.drawer.done")
-                                    }
-                                }
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
                         }
-                        .presentationDetents([.medium, .large])
-                        .presentationDragIndicator(.visible)
+                        .frame(width: companionWidth, height: geometry.size.height)
                     }
                     .onAppear {
-                        if activePane == .companion {
-                            showsCompanionDrawer = true
-                        }
-                    }
-                    .onChange(of: activePane) { _, newPane in
-                        if newPane == .companion && !showsCompanionDrawer {
-                            showsCompanionDrawer = true
-                        } else if newPane == .primary && showsCompanionDrawer {
+                        if showsCompanionDrawer {
                             showsCompanionDrawer = false
                         }
                     }
-                    .onChange(of: showsCompanionDrawer) { _, isPresented in
-                        if isPresented && activePane != .companion {
-                            activePane = .companion
-                        } else if !isPresented && activePane == .companion {
-                            activePane = .primary
+                } else {
+                    // Portrait / narrow compact: reserve bottom safe area for the drawer button
+                    // so primary document action pills never overlap it.
+                    primary
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .safeAreaInset(edge: .bottom, spacing: 0) {
+                            compactCompanionDrawerBar
                         }
-                    }
+                        .sheet(isPresented: $showsCompanionDrawer) {
+                            NavigationStack {
+                                companion
+                                    .navigationTitle(companionTitle)
+                                    .navigationBarTitleDisplayMode(.inline)
+                                    .toolbar {
+                                        if let onCloseCompanion {
+                                            ToolbarItem(placement: .topBarLeading) {
+                                                Button {
+                                                    showsCompanionDrawer = false
+                                                    onCloseCompanion()
+                                                } label: {
+                                                    Label(String(localized: "Close Companion"), systemImage: "xmark.rectangle")
+                                                }
+                                                .accessibilityIdentifier("leafspan.companion.drawer.close")
+                                            }
+                                        }
+                                        ToolbarItem(placement: .topBarTrailing) {
+                                            Button(String(localized: "Done")) {
+                                                showsCompanionDrawer = false
+                                            }
+                                            .accessibilityIdentifier("leafspan.companion.drawer.done")
+                                        }
+                                    }
+                            }
+                            .presentationDetents([.medium, .large])
+                            .presentationDragIndicator(.visible)
+                        }
+                        .onAppear {
+                            let nextPresented = IPadCompanionLayoutPolicy.resolvedDrawerPresentation(
+                                useSideBySide: false,
+                                activePane: activePane,
+                                isCurrentlyPresented: showsCompanionDrawer
+                            )
+                            if showsCompanionDrawer != nextPresented {
+                                showsCompanionDrawer = nextPresented
+                            }
+                            let nextPane = IPadCompanionLayoutPolicy.resolvedActivePane(
+                                useSideBySide: false,
+                                isDrawerPresented: nextPresented,
+                                currentPane: activePane
+                            )
+                            if activePane != nextPane {
+                                activePane = nextPane
+                            }
+                        }
+                        .onChange(of: activePane) { _, newPane in
+                            guard !useSideBySide else { return }
+                            if newPane == .companion && !showsCompanionDrawer {
+                                showsCompanionDrawer = true
+                            } else if newPane == .primary && showsCompanionDrawer {
+                                showsCompanionDrawer = false
+                            }
+                        }
+                        .onChange(of: showsCompanionDrawer) { _, isPresented in
+                            let nextPane = IPadCompanionLayoutPolicy.resolvedActivePane(
+                                useSideBySide: useSideBySide,
+                                isDrawerPresented: isPresented,
+                                currentPane: activePane
+                            )
+                            if activePane != nextPane {
+                                activePane = nextPane
+                            }
+                        }
+                }
+            }
+            .onChange(of: useSideBySide) { _, isSideBySide in
+                let nextPresented = IPadCompanionLayoutPolicy.resolvedDrawerPresentation(
+                    useSideBySide: isSideBySide,
+                    activePane: activePane,
+                    isCurrentlyPresented: showsCompanionDrawer
+                )
+                if showsCompanionDrawer != nextPresented {
+                    showsCompanionDrawer = nextPresented
+                }
             }
         }
         .background(appearance.theme.canvas)
+    }
+
+    private var sideBySideCompanionHeader: some View {
+        HStack(spacing: 8) {
+            Circle()
+                .fill(activePane == .companion ? appearance.theme.accent : appearance.theme.mutedInk.opacity(0.45))
+                .frame(width: 6, height: 6)
+            Text(companionTitle)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(activePane == .companion ? appearance.theme.ink : appearance.theme.secondaryInk)
+                .lineLimit(1)
+            Spacer(minLength: 8)
+            if let onSwapPanes {
+                Button(action: onSwapPanes) {
+                    Image(systemName: "arrow.left.arrow.right")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(appearance.theme.secondaryInk)
+                        .frame(
+                            minWidth: LeafspanDesignMetrics.minimumInteractiveTarget,
+                            minHeight: LeafspanDesignMetrics.minimumInteractiveTarget
+                        )
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(String(localized: "Swap Panes"))
+                .accessibilityIdentifier("leafspan.companion.swap")
+            }
+            if let onCloseCompanion {
+                Button {
+                    withAnimation(.spring(response: 0.26, dampingFraction: 0.85)) {
+                        onCloseCompanion()
+                    }
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(appearance.theme.secondaryInk)
+                        .frame(
+                            minWidth: LeafspanDesignMetrics.minimumInteractiveTarget,
+                            minHeight: LeafspanDesignMetrics.minimumInteractiveTarget
+                        )
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(String(localized: "Close Companion"))
+                .accessibilityIdentifier("leafspan.companion.close")
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 0)
+        .background(appearance.theme.sidebarCanvas)
+        .overlay(alignment: .bottom) {
+            Rectangle()
+                .fill(appearance.theme.hairline)
+                .frame(height: 0.5)
+        }
+    }
+
+    private var compactCompanionDrawerBar: some View {
+        HStack(spacing: 8) {
+            Spacer(minLength: 0)
+            Button {
+                activePane = .companion
+                showsCompanionDrawer = true
+            } label: {
+                Label(companionTitle, systemImage: "rectangle.bottomhalf.inset.filled")
+                    .font(.caption.weight(.semibold))
+                    .lineLimit(1)
+                    .frame(maxWidth: 180)
+                    .foregroundStyle(appearance.theme.ink)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .frame(minHeight: 36)
+                    .background(Capsule(style: .continuous).fill(appearance.theme.surface.opacity(0.96)))
+                    .overlay(Capsule(style: .continuous).strokeBorder(appearance.theme.hairline, lineWidth: 0.75))
+                    .shadow(color: .black.opacity(0.12), radius: 8, y: 3)
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(String(localized: "Open Companion"))
+            .accessibilityIdentifier("leafspan.companion.openDrawer")
+
+            if IPadCompanionHeaderPolicy.shouldShowCompactCloseButton(
+                useSideBySide: false,
+                hasCloseAction: onCloseCompanion != nil
+            ), let onCloseCompanion {
+                Button {
+                    withAnimation(.spring(response: 0.26, dampingFraction: 0.85)) {
+                        showsCompanionDrawer = false
+                        onCloseCompanion()
+                    }
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(appearance.theme.secondaryInk)
+                        .frame(width: 34, height: 34)
+                        .background(Circle().fill(appearance.theme.surface.opacity(0.96)))
+                        .overlay(Circle().strokeBorder(appearance.theme.hairline, lineWidth: 0.75))
+                        .shadow(color: .black.opacity(0.10), radius: 6, y: 2)
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(String(localized: "Close Companion"))
+                .accessibilityIdentifier("leafspan.companion.close")
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 4)
+        .padding(.bottom, 8)
     }
 
     private func resizableDivider(totalWidth: CGFloat) -> some View {

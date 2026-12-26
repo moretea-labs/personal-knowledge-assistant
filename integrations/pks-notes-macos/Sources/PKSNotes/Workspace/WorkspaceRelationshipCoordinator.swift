@@ -440,13 +440,20 @@ final class WorkspaceRelationshipCoordinator {
         return nil
     }
 
-    private static func encodedLinkURL(from value: String) -> URL? {
-        if let url = URL(string: value) {
+    static func encodedLinkURL(from value: String) -> URL? {
+        var trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.hasPrefix("<"), trimmed.hasSuffix(">"), trimmed.count >= 2 {
+            trimmed = String(trimmed.dropFirst().dropLast()).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        if trimmed.contains("://"), let url = URL(string: trimmed) {
             return url
         }
-        let parts = value.split(separator: "#", maxSplits: 1, omittingEmptySubsequences: false)
-        guard let rawPath = parts.first,
-              let encodedPath = String(rawPath).addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) else {
+        let parts = trimmed.split(separator: "#", maxSplits: 1, omittingEmptySubsequences: false)
+        guard let rawPath = parts.first else {
+            return nil
+        }
+        let normalizedPath = String(rawPath).removingPercentEncoding ?? String(rawPath)
+        guard let encodedPath = normalizedPath.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) else {
             return nil
         }
         if parts.count == 2 {

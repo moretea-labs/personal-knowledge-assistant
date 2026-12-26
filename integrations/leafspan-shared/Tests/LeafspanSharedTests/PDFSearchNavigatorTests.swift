@@ -278,4 +278,169 @@ final class PDFSearchNavigatorTests: XCTestCase {
         XCTAssertTrue(LeafspanPDFSearchNavigator.searchWorkspacePDFs(entries: [entry], root: root, query: "P").isEmpty)
         XCTAssertTrue(LeafspanPDFSearchNavigator.searchWorkspacePDFs(entries: [entry], root: root, query: "，").isEmpty)
     }
+
+    func testFindFirstMatchingPageRejectsSymlinksOutsidePathsEmptyFilesAndEvictedPlaceholders() throws {
+        let base = FileManager.default.temporaryDirectory
+            .appendingPathComponent("leafspan-pdf-nav-guards-\(UUID().uuidString)", isDirectory: true)
+        let root = base.appendingPathComponent("vault", isDirectory: true)
+        let aliasRoot = base.appendingPathComponent("alias-vault", isDirectory: true)
+        let outside = base.appendingPathComponent("outside", isDirectory: true)
+        let symlinkSubdir = root.appendingPathComponent("SymSubdir", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: outside, withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(at: aliasRoot, withDestinationURL: root)
+        try FileManager.default.createSymbolicLink(at: symlinkSubdir, withDestinationURL: outside)
+        defer { try? FileManager.default.removeItem(at: base) }
+
+        let pdfData = try LeafspanStarterGuideKit.generateSamplePDFData(isChinese: false)
+        let insidePDF = root.appendingPathComponent("Inside.pdf")
+        let outsidePDF = outside.appendingPathComponent("Outside.pdf")
+        let emptyPDF = root.appendingPathComponent("Empty.pdf")
+        let leafSymlinkPDF = root.appendingPathComponent("Escape.pdf")
+        let evictedTargetPDF = root.appendingPathComponent("Evicted.pdf")
+        let evictedPlaceholder = LeafspanCloudFileInspector.hiddenICloudPlaceholderURL(for: evictedTargetPDF)
+
+        try pdfData.write(to: insidePDF)
+        try pdfData.write(to: outsidePDF)
+        try Data().write(to: emptyPDF)
+        try FileManager.default.createSymbolicLink(at: leafSymlinkPDF, withDestinationURL: outsidePDF)
+        try Data("bplist00_placeholder".utf8).write(to: evictedPlaceholder)
+
+        // 1. Regular inside PDF resolves cleanly, including through a symlinked workspace root alias.
+        XCTAssertEqual(
+            LeafspanPDFSearchNavigator.findFirstMatchingPage(for: "local-first", in: insidePDF, workspaceRoot: root),
+            1
+        )
+        let aliasedInsidePDF = aliasRoot.appendingPathComponent("Inside.pdf")
+        XCTAssertEqual(
+            LeafspanPDFSearchNavigator.findFirstMatchingPage(for: "local-first", in: aliasedInsidePDF, workspaceRoot: aliasRoot),
+            1
+        )
+
+        // 2. Leaf symlinks, nested directory symlinks, and outside-root PDFs must all be rejected.
+        XCTAssertNil(LeafspanPDFSearchNavigator.findFirstMatchingPage(for: "local-first", in: leafSymlinkPDF))
+        XCTAssertNil(LeafspanPDFSearchNavigator.findFirstMatchingPage(for: "local-first", in: leafSymlinkPDF, workspaceRoot: root))
+        XCTAssertNil(
+            LeafspanPDFSearchNavigator.findFirstMatchingPage(
+                for: "local-first",
+                in: symlinkSubdir.appendingPathComponent("Outside.pdf"),
+                workspaceRoot: root
+            )
+        )
+        XCTAssertNil(LeafspanPDFSearchNavigator.findFirstMatchingPage(for: "local-first", in: outsidePDF, workspaceRoot: root))
+
+        // 3. Empty 0-byte PDF and evicted .icloud placeholder must return nil / empty without crashing.
+        XCTAssertNil(LeafspanPDFSearchNavigator.findFirstMatchingPage(for: "local-first", in: emptyPDF, workspaceRoot: root))
+        XCTAssertNil(LeafspanPDFSearchNavigator.findFirstMatchingPage(for: "local-first", in: evictedTargetPDF, workspaceRoot: root))
+
+        let evictedEntry = LeafspanSearchEntry(
+            item: LeafspanSearchDocument(url: evictedTargetPDF, name: "Evicted", isMarkdown: false),
+            insertionOrder: 0
+        )
+        XCTAssertTrue(
+            LeafspanPDFSearchNavigator.searchWorkspacePDFs(
+                entries: [evictedEntry],
+                root: root,
+                query: "local-first"
+            ).isEmpty
+        )
+    }
+
+    func testWorkspacePDFSearchHitsResolveLocalFileURLSourceLabelsAndDistinctIDsAcrossSamePageMatches() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("leafspan-pdf-hit-id-\(UUID().uuidString)", isDirectory: true)
+        let folder = root.appendingPathComponent("Research", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let pdfData = try LeafspanStarterGuideKit.generateSamplePDFData(isChinese: false)
+        let firstPDF = folder.appendingPathComponent("PaperAlpha.pdf")
+        let secondPDF = folder.appendingPathComponent("PaperBeta.pdf")
+        try pdfData.write(to: firstPDF)
+        try pdfData.write(to: secondPDF)
+
+        let entries = [
+            LeafspanSearchEntry(item: LeafspanSearchDocument(url: firstPDF, name: "PaperAlpha", isMarkdown: false), insertionOrder: 0),
+            LeafspanSearchEntry(item: LeafspanSearchDocument(url: secondPDF, name: "PaperBeta", isMarkdown: false), insertionOrder: 1),
+        ]
+        let hits = LeafspanPDFSearchNavigator.searchWorkspacePDFs(
+            entries: entries,
+            root: root,
+            query: "local-first"
+        )
+        XCTAssertEqual(hits.count, 2)
+        XCTAssertEqual(Set(hits.map(\.id)).count, 2, "Hits across different PDFs on the same page must have unique IDs")
+        XCTAssertEqual(hits.compactMap(\.localFileURL), [firstPDF.standardizedFileURL, secondPDF.standardizedFileURL])
+        XCTAssertEqual(hits[0].sourceLabel, "Local file")
+        XCTAssertEqual(hits[0].sourceLocation, "Research")
+        XCTAssertEqual(hits[1].sourceLabel, "Local file")
+        XCTAssertEqual(hits[1].sourceLocation, "Research")
+
+        let iCloudLikeHit = LeafspanSearchHit(
+            documentId: "/Users/test/Library/Mobile Documents/com~apple~CloudDocs/Leafspan/Guide.pdf",
+            chunkId: "/Users/test/Library/Mobile Documents/com~apple~CloudDocs/Leafspan/Guide.pdf#pdf-p2",
+            title: "Guide",
+            uri: "/Users/test/Library/Mobile Documents/com~apple~CloudDocs/Leafspan/Guide.pdf",
+            sourceType: "local-pdf",
+            snippet: "[Page 2] excerpt",
+            score: 0.72,
+            headingPath: "Page 2"
+        )
+        XCTAssertEqual(iCloudLikeHit.localFileURL?.lastPathComponent, "Guide.pdf")
+        XCTAssertEqual(iCloudLikeHit.sourceLabel, "iCloud Drive")
+        XCTAssertEqual(iCloudLikeHit.sourceLocation, "Leafspan")
+    }
+
+    func testSearchWorkspaceWithPDFsMergesMarkdownAndPDFAndExtractsMatchedPage() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("leafspan-merged-search-\(UUID().uuidString)", isDirectory: true)
+        let folder = root.appendingPathComponent("Papers", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let noteURL = root.appendingPathComponent("Study Overview.md")
+        try "# Study Overview\n\nCovers local-first note workflows.\n".write(to: noteURL, atomically: true, encoding: .utf8)
+
+        let pdfData = try LeafspanStarterGuideKit.generateSamplePDFData(isChinese: false)
+        let pdfURL = folder.appendingPathComponent("Leafspan-Starter.pdf")
+        try pdfData.write(to: pdfURL)
+
+        let entries = [
+            LeafspanSearchEntry(item: LeafspanSearchDocument(url: noteURL, name: "Study Overview", isMarkdown: true), insertionOrder: 0),
+            LeafspanSearchEntry(item: LeafspanSearchDocument(url: pdfURL, name: "Leafspan-Starter", isMarkdown: false), insertionOrder: 1),
+        ]
+
+        // 1. Query appearing in both Markdown and PDF surfaces both hits with matched PDF page metadata.
+        let sharedResult = LeafspanPDFSearchNavigator.searchWorkspaceWithPDFs(
+            entries: entries,
+            root: root,
+            query: "local-first",
+            cache: nil
+        )
+        XCTAssertEqual(Set(sharedResult.hits.map(\.title)), ["Study Overview", "Leafspan-Starter"])
+        let pdfHit = try XCTUnwrap(sharedResult.hits.first { $0.title == "Leafspan-Starter" })
+        XCTAssertEqual(LeafspanPDFSearchNavigator.matchedPDFPage(for: pdfHit, isPDF: true), 1)
+        XCTAssertNil(LeafspanPDFSearchNavigator.matchedPDFPage(for: pdfHit, isPDF: false))
+        XCTAssertEqual(pdfHit.sourceLocation, "Papers")
+
+        // 2. Query matching the PDF filename must not emit a duplicate PDF content hit.
+        let filenameResult = LeafspanPDFSearchNavigator.searchWorkspaceWithPDFs(
+            entries: entries,
+            root: root,
+            query: "Leafspan-Starter",
+            cache: nil
+        )
+        XCTAssertEqual(filenameResult.hits.filter { $0.localFileURL == pdfURL.standardizedFileURL }.count, 1)
+
+        // 3. Page-2-only PDF content query must surface the PDF hit with page 2 extracted.
+        let page2Result = LeafspanPDFSearchNavigator.searchWorkspaceWithPDFs(
+            entries: entries,
+            root: root,
+            query: "jump-back",
+            cache: nil
+        )
+        let page2Hit = try XCTUnwrap(page2Result.hits.first)
+        XCTAssertEqual(page2Hit.title, "Leafspan-Starter")
+        XCTAssertEqual(LeafspanPDFSearchNavigator.matchedPDFPage(for: page2Hit, isPDF: true), 2)
+    }
 }

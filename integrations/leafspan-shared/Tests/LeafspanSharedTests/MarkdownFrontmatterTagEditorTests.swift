@@ -147,4 +147,60 @@ final class MarkdownFrontmatterTagEditorTests: XCTestCase {
         }
         XCTAssertFalse(fm.fileExists(atPath: missingNoteURL.path))
     }
+
+    func testLoadTagsSupportsUTF16AndUTF8BOMAndRejectsBinaryAndEvictedPlaceholder() throws {
+        let fm = FileManager.default
+        let tempDir = fm.temporaryDirectory.appendingPathComponent("leafspan-tag-load-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: tempDir) }
+
+        // 1. UTF-16LE with CRLF must decode existing tags cleanly so appending preserves prior tags.
+        let utf16LEURL = tempDir.appendingPathComponent("NotesLE.md")
+        let leData = LeafspanTextEncodingPolicy.encode(
+            "---\ntitle: 测试笔记\ntags: [existing, 中文标签]\n---\n\n正文",
+            preservingLineEnding: .crlf,
+            encoding: .utf16LittleEndian
+        )
+        try leData.write(to: utf16LEURL, options: .atomic)
+        let loadedLE = try LeafspanFrontmatterTagEditor.loadTags(from: utf16LEURL)
+        XCTAssertEqual(loadedLE, ["existing", "中文标签"])
+
+        _ = try LeafspanFrontmatterTagEditor.saveTags(loadedLE + ["added"], to: utf16LEURL)
+        XCTAssertEqual(try LeafspanFrontmatterTagEditor.loadTags(from: utf16LEURL), ["existing", "中文标签", "added"])
+
+        // 2. UTF-16BE must decode existing tags cleanly.
+        let utf16BEURL = tempDir.appendingPathComponent("NotesBE.md")
+        let beData = LeafspanTextEncodingPolicy.encode(
+            "---\ntags:\n  - alpha\n  - beta\n---\n\nBody",
+            preservingLineEnding: .lf,
+            encoding: .utf16BigEndian
+        )
+        try beData.write(to: utf16BEURL, options: .atomic)
+        XCTAssertEqual(try LeafspanFrontmatterTagEditor.loadTags(from: utf16BEURL), ["alpha", "beta"])
+
+        // 3. UTF-8 BOM must decode existing tags cleanly.
+        let utf8BOMURL = tempDir.appendingPathComponent("NotesBOM.md")
+        let bomData = LeafspanTextEncodingPolicy.encode(
+            "---\ntags: [bom-tag]\n---\n\nBody",
+            preservingLineEnding: .crlf,
+            encoding: .utf8BOM
+        )
+        try bomData.write(to: utf8BOMURL, options: .atomic)
+        XCTAssertEqual(try LeafspanFrontmatterTagEditor.loadTags(from: utf8BOMURL), ["bom-tag"])
+
+        // 4. Binary file must throw instead of silently returning empty tags.
+        let binaryURL = tempDir.appendingPathComponent("Corrupt.md")
+        try Data([0x89, 0x50, 0x4E, 0x47, 0x00, 0x01]).write(to: binaryURL, options: .atomic)
+        XCTAssertThrowsError(try LeafspanFrontmatterTagEditor.loadTags(from: binaryURL)) { error in
+            XCTAssertEqual(error as? LeafspanTextEncodingError, .binaryDataDetected)
+        }
+
+        // 5. Evicted iCloud placeholder must throw instead of silently returning empty tags.
+        let cloudNoteURL = tempDir.appendingPathComponent("Evicted.md")
+        let placeholderURL = LeafspanCloudFileInspector.hiddenICloudPlaceholderURL(for: cloudNoteURL)
+        try Data("placeholder".utf8).write(to: placeholderURL, options: .atomic)
+        XCTAssertThrowsError(try LeafspanFrontmatterTagEditor.loadTags(from: cloudNoteURL)) { error in
+            XCTAssertEqual(error as? LeafspanFrontmatterTagError, .evictedPlaceholder)
+        }
+    }
 }

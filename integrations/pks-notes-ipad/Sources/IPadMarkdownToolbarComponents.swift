@@ -159,6 +159,9 @@ struct IPadMarkdownQuickInsertBar: View {
 
 /// Adaptive Markdown heading outline popover (iPad) / half-sheet (iPhone compact).
 struct IPadMarkdownOutlineSheet: View {
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.dismiss) private var dismiss
+
     let headings: [LeafspanMarkdownHeading]
     let theme: IPadActiveTheme
     let onSelectHeading: (Int) -> Void
@@ -198,6 +201,16 @@ struct IPadMarkdownOutlineSheet: View {
             .background(theme.canvas)
             .navigationTitle(String(localized: "Outline"))
             .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                if IPadMarkdownCompactModalPolicy.shouldShowDoneButton(isCompact: horizontalSizeClass == .compact) {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button(String(localized: "Done")) {
+                            dismiss()
+                        }
+                        .accessibilityIdentifier("leafspan.markdown.outline.done")
+                    }
+                }
+            }
         }
         .adaptivePopoverFrame(width: 300, height: 380)
         .presentationDetents([.medium, .large])
@@ -206,6 +219,149 @@ struct IPadMarkdownOutlineSheet: View {
 
 /// Resolves internal `leafspan-wikilink://` and relative file links for iOS Markdown previews.
 enum IPadMarkdownLinkResolver {
+    /// Extracts a percent-decoded, non-empty `#fragment` from a Markdown or WikiLink URL.
+    static func decodedFragment(from link: URL) -> String? {
+        let raw: String?
+        if link.scheme?.lowercased() == LeafspanWikiLinkCodec.scheme {
+            raw = LeafspanWikiLinkCodec.decodeTarget(from: link)?.fragment
+        } else {
+            let direct = link.fragment
+            if let direct, !direct.isEmpty {
+                raw = direct
+            } else if let hashIndex = link.relativeString.firstIndex(of: "#") {
+                raw = String(link.relativeString[link.relativeString.index(after: hashIndex)...])
+            } else {
+                raw = nil
+            }
+        }
+        guard let raw else { return nil }
+        let decoded = (raw.removingPercentEncoding ?? raw)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return decoded.isEmpty ? nil : decoded
+    }
+
+    /// Matches a decoded `#fragment` string against `LeafspanMarkdownHeading.id`
+    /// using the shared `LeafspanWorkspaceIndexParser.headingSlug` contract.
+    static func matchingHeadingID(
+        forFragment rawFragment: String,
+        in headings: [LeafspanMarkdownHeading]
+    ) -> Int? {
+        let decoded = (rawFragment.removingPercentEncoding ?? rawFragment)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !decoded.isEmpty else { return nil }
+        if let exact = headings.first(where: { $0.title.localizedCaseInsensitiveCompare(decoded) == .orderedSame }) {
+            return exact.id
+        }
+        let wantedSlug = LeafspanWorkspaceIndexParser.headingSlug(decoded)
+        guard !wantedSlug.isEmpty else { return nil }
+        return headings.first(where: { LeafspanWorkspaceIndexParser.headingSlug($0.title) == wantedSlug })?.id
+    }
+
+    /// Resolves a same-document `#anchor` link to the matching `LeafspanMarkdownHeading.id`
+    /// using the shared `LeafspanWorkspaceIndexParser.headingSlug` normalization contract.
+    static func matchingHeadingID(
+        forAnchorURL link: URL,
+        in headings: [LeafspanMarkdownHeading]
+    ) -> Int? {
+        guard LeafspanLinkKind.classify(url: link, rawString: link.relativeString) == .sameDocumentAnchor,
+              let fragment = decodedFragment(from: link) else {
+            return nil
+        }
+        return matchingHeadingID(forFragment: fragment, in: headings)
+    }
+
+    enum LinkOpenDisposition: Equatable {
+        case handled
+        case systemAction
+        case discarded
+
+        var openURLResult: OpenURLAction.Result {
+            switch self {
+            case .handled: .handled
+            case .systemAction: .systemAction
+            case .discarded: .discarded
+            }
+        }
+    }
+
+    static func linkOpenDisposition(
+        for link: URL,
+        onOpenLink: ((URL) -> Bool)?,
+        openInternal: (URL) -> Bool
+    ) -> LinkOpenDisposition {
+        if onOpenLink?(link) == true || openInternal(link) {
+            return .handled
+        }
+        return LeafspanLinkKind.classify(url: link, rawString: link.absoluteString) == .externalWeb
+            ? .systemAction
+            : .discarded
+    }
+
+    static func openURLActionResult(
+        for link: URL,
+        onOpenLink: ((URL) -> Bool)?,
+        openInternal: (URL) -> Bool
+    ) -> OpenURLAction.Result {
+        linkOpenDisposition(for: link, onOpenLink: onOpenLink, openInternal: openInternal).openURLResult
+    }
+
+    @MainActor
+    static func applyPendingAnchor(
+        _ pending: IPadPendingMarkdownAnchor?,
+        loadedURL: URL?,
+        documentURL: URL,
+        loadFailed: Bool,
+        draft: String,
+        cachedHeadings: [LeafspanMarkdownHeading],
+        mode: IPadMarkdownMode,
+        isLivePreviewEngine: Bool,
+        setMode: (IPadMarkdownMode) -> Void,
+        scrollToHeading: (Int) -> Void,
+        consumeToken: ((UInt64) -> Void)?
+    ) {
+        guard let pending,
+              !loadFailed,
+              loadedURL?.standardizedFileURL == documentURL.standardizedFileURL else {
+            return
+        }
+        if mode == .mindMap {
+            setMode(isLivePreviewEngine ? .edit : .read)
+        }
+        let pool = cachedHeadings.isEmpty ? LeafspanMarkdownParser.headings(in: draft) : cachedHeadings
+        if let headingID = matchingHeadingID(forFragment: pending.fragment, in: pool) {
+            scrollToHeading(headingID)
+        }
+        consumeToken?(pending.token)
+    }
+
+    @MainActor
+    static func openOrScrollToAnchor(
+        link: URL,
+        sourceURL: URL,
+        draft: String,
+        cachedHeadings: [LeafspanMarkdownHeading],
+        workspace: IPadWorkspaceCoordinator,
+        foundation: IPadWorkspaceFoundationState,
+        scrollToHeading: (Int) -> Void
+    ) -> Bool {
+        let headingPool = cachedHeadings.isEmpty ? LeafspanMarkdownParser.headings(in: draft) : cachedHeadings
+        if let headingID = matchingHeadingID(forAnchorURL: link, in: headingPool) {
+            scrollToHeading(headingID)
+            return true
+        }
+        if let match = resolve(link: link, sourceURL: sourceURL, workspace: workspace),
+           match.kind == .markdown,
+           match.url.standardizedFileURL == sourceURL.standardizedFileURL,
+           let fragment = decodedFragment(from: link) {
+            if let headingID = matchingHeadingID(forFragment: fragment, in: headingPool) {
+                scrollToHeading(headingID)
+                return true
+            }
+            return false
+        }
+        return open(link: link, sourceURL: sourceURL, workspace: workspace, foundation: foundation)
+    }
+
     @MainActor
     static func open(
         link: URL,
@@ -217,14 +373,15 @@ enum IPadMarkdownLinkResolver {
             return false
         }
         if match.kind == .pdf, let nav = LeafspanPDFNavigationTarget(url: link) {
-            foundation.updateSession(document: match) { session in
-                session.viewport.page = max(1, nav.page)
-            }
+            foundation.enqueuePDFNavigation(target: nav, for: match)
         } else if match.kind == .handwritten,
                   let page = leafnotePageNumber(from: link) {
             foundation.updateSession(document: match) { session in
                 session.viewport.page = page
             }
+        } else if match.kind == .markdown,
+                  let fragment = decodedFragment(from: link) {
+            foundation.enqueueMarkdownAnchor(fragment: fragment, for: match)
         }
         if foundation.isSplit, foundation.interaction.companionDocumentID == match.id {
             foundation.focusPane(.companion)
@@ -238,6 +395,37 @@ enum IPadMarkdownLinkResolver {
         return true
     }
 
+    /// Opens an embedded `.leafnote` sketch as the primary document, preserving any 0-based page anchor.
+    @MainActor
+    static func openLeafnote(
+        _ doc: LeafspanDocument,
+        pageIndex: Int? = nil,
+        workspace: IPadWorkspaceCoordinator,
+        foundation: IPadWorkspaceFoundationState
+    ) {
+        if let pageIndex, pageIndex >= 0 {
+            foundation.updateSession(document: doc) { session in
+                session.viewport.page = pageIndex + 1
+            }
+        }
+        workspace.selectedDocument = doc
+    }
+
+    /// Opens an embedded `.leafnote` sketch in the companion split pane, preserving any 0-based page anchor.
+    @MainActor
+    static func splitLeafnote(
+        _ doc: LeafspanDocument,
+        pageIndex: Int? = nil,
+        foundation: IPadWorkspaceFoundationState
+    ) {
+        if let pageIndex, pageIndex >= 0 {
+            foundation.updateSession(document: doc) { session in
+                session.viewport.page = pageIndex + 1
+            }
+        }
+        foundation.activateCompanion(doc)
+    }
+
     @MainActor
     static func resolve(
         link: URL,
@@ -245,7 +433,7 @@ enum IPadMarkdownLinkResolver {
         workspace: IPadWorkspaceCoordinator
     ) -> LeafspanDocument? {
         if link.scheme == "leafspan-wikilink" {
-            return resolveWikiLink(link, workspace: workspace)
+            return resolveWikiLink(link, sourceURL: sourceURL, workspace: workspace)
         }
         if link.isFileURL || link.scheme == nil {
             return resolveFileLink(link, sourceURL: sourceURL, workspace: workspace)
@@ -256,25 +444,41 @@ enum IPadMarkdownLinkResolver {
     @MainActor
     private static func resolveWikiLink(
         _ link: URL,
+        sourceURL: URL,
         workspace: IPadWorkspaceCoordinator
     ) -> LeafspanDocument? {
         guard let decoded = LeafspanWikiLinkCodec.decodeTarget(from: link) else { return nil }
         let targetName = decoded.target
+        let openable = workspace.flattenedOpenableDocuments
 
         if targetName.contains("/") {
             let normalized = targetName.lowercased()
             let suffixes = ["", ".md", ".markdown", ".pdf", ".leafnote"].map { "/" + normalized + $0 }
-            if let pathMatch = workspace.flattenedOpenableDocuments.first(where: { doc in
+            if let pathMatch = openable.first(where: { doc in
                 let stdPath = doc.url.standardizedFileURL.path.lowercased()
                 return suffixes.contains { stdPath.hasSuffix($0) }
             }) {
                 return pathMatch
             }
         }
-        return workspace.flattenedOpenableDocuments.first {
-            $0.name.localizedCaseInsensitiveCompare(targetName) == .orderedSame
-                || $0.url.lastPathComponent.localizedCaseInsensitiveCompare(targetName) == .orderedSame
+
+        let matchesTarget: (LeafspanDocument) -> Bool = { doc in
+            doc.name.localizedCaseInsensitiveCompare(targetName) == .orderedSame
+                || doc.url.lastPathComponent.localizedCaseInsensitiveCompare(targetName) == .orderedSame
         }
+        let sourceDir = sourceURL.deletingLastPathComponent().standardizedFileURL
+        if let siblingMatch = openable.first(where: {
+            $0.url.deletingLastPathComponent().standardizedFileURL == sourceDir && matchesTarget($0)
+        }) {
+            return siblingMatch
+        }
+        if let rootDir = workspace.root?.standardizedFileURL,
+           let rootMatch = openable.first(where: {
+               $0.url.deletingLastPathComponent().standardizedFileURL == rootDir && matchesTarget($0)
+           }) {
+            return rootMatch
+        }
+        return openable.first(where: matchesTarget)
     }
 
     @MainActor
@@ -283,34 +487,99 @@ enum IPadMarkdownLinkResolver {
         sourceURL: URL,
         workspace: IPadWorkspaceCoordinator
     ) -> LeafspanDocument? {
+        if link.isFileURL {
+            return resolveCandidate(link.standardizedFileURL, workspace: workspace)
+        }
         let cleanPath = link.path
-        let candidate = sourceURL.deletingLastPathComponent()
-            .appendingPathComponent(cleanPath)
-            .standardizedFileURL
-        if let direct = workspace.document(at: candidate) {
-            return direct
+        guard !cleanPath.isEmpty else { return nil }
+        if !cleanPath.hasPrefix("/") {
+            let candidate = sourceURL.deletingLastPathComponent()
+                .appendingPathComponent(cleanPath)
+                .standardizedFileURL
+            if let direct = resolveCandidate(candidate, workspace: workspace) {
+                return direct
+            }
         }
         guard let root = workspace.root else { return nil }
         let rel = cleanPath.hasPrefix("/") ? String(cleanPath.dropFirst()) : cleanPath
+        guard !rel.isEmpty else { return nil }
         let rootResolved = root.appendingPathComponent(rel).standardizedFileURL
-        return workspace.document(at: rootResolved)
+        return resolveCandidate(rootResolved, workspace: workspace)
+    }
+
+    @MainActor
+    private static func resolveCandidate(
+        _ candidate: URL,
+        workspace: IPadWorkspaceCoordinator
+    ) -> LeafspanDocument? {
+        if let direct = workspace.document(at: candidate) {
+            return direct
+        }
+        if candidate.pathExtension.isEmpty {
+            for ext in ["md", "markdown"] {
+                if let fallback = workspace.document(at: candidate.appendingPathExtension(ext)) {
+                    return fallback
+                }
+            }
+        }
+        return nil
+    }
+
+    /// Parses a 0-based `.leafnote` page index from an embed anchor or link fragment (`#page-3`, `#p3`, `#p.3`, `#3`).
+    static func leafnotePageIndex(fromAnchor rawAnchor: String?) -> Int? {
+        LeafspanMarkdownLeafnoteEmbeds.optionalPageIndex(fromFragment: rawAnchor)
     }
 
     static func leafnotePageNumber(from link: URL) -> Int? {
-        guard let fragment = link.fragment?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
-              !fragment.isEmpty else {
+        leafnotePageIndex(fromAnchor: link.fragment).map { $0 + 1 }
+    }
+}
+
+/// Resolves initial and external page-jump navigation for `IPadHandwrittenNoteView`.
+enum IPadHandwrittenPageNavigationPolicy {
+    static func initialPageIndex(
+        explicitPage: Int?,
+        sessionPage: Int?,
+        pageCount: Int
+    ) -> Int {
+        let oneBased = max(1, explicitPage ?? sessionPage ?? 1)
+        let safeCount = max(1, pageCount)
+        return min(max(0, oneBased - 1), safeCount - 1)
+    }
+
+    static func externalPageIndex(
+        requestedPage: Int?,
+        currentIndex: Int,
+        pageCount: Int,
+        latestSessionPage: Int?
+    ) -> Int? {
+        guard let requestedPage, requestedPage > 0, pageCount > 0 else { return nil }
+        // Ignore stale intermediate initialPage deliveries if the session has already moved on.
+        if let latestSessionPage, latestSessionPage != requestedPage {
             return nil
         }
-        let digits: Substring
-        if fragment.hasPrefix("page-") {
-            digits = fragment.dropFirst("page-".count)
-        } else if fragment.hasPrefix("page=") {
-            digits = fragment.dropFirst("page=".count)
-        } else {
-            return nil
-        }
-        guard let page = Int(digits), page > 0 else { return nil }
-        return page
+        let clamped = min(max(0, requestedPage - 1), pageCount - 1)
+        return clamped == currentIndex ? nil : clamped
+    }
+
+    static func makeDefaultDocumentDescriptor() -> (descriptor: LeafspanInkDocumentDescriptor, initialLayer: LeafspanInkLayerDescriptor) {
+        let pageID = LeafspanInkPageID(rawValue: "page-1")
+        let initialLayer = LeafspanInkLayerDescriptor(
+            id: LeafspanInkLayerID(rawValue: "layer-page-1"),
+            pageID: pageID
+        )
+        let descriptor = LeafspanInkDocumentDescriptor(
+            pages: [
+                LeafspanInkPageDescriptor(
+                    id: pageID,
+                    coordinateSpace: LeafspanInkCoordinateSpace(
+                        canvasSize: LeafspanInkCanvasSize(width: 1024, height: 1366)
+                    )
+                )
+            ],
+            layers: [initialLayer]
+        )
+        return (descriptor, initialLayer)
     }
 }
 
@@ -386,29 +655,42 @@ struct IPadMarkdownKeyboardAccessory: View {
 
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 6) {
-                Button(action: onUndo) { Image(systemName: "arrow.uturn.backward") }
+            HStack(spacing: 2) {
+                accessoryButton(symbol: "arrow.uturn.backward", label: String(localized: "Undo"), action: onUndo)
                     .disabled(!canUndo)
-                Button(action: onRedo) { Image(systemName: "arrow.uturn.forward") }
+                accessoryButton(symbol: "arrow.uturn.forward", label: String(localized: "Redo"), action: onRedo)
                     .disabled(!canRedo)
-                Button(action: onSmartPaste) { Image(systemName: "doc.on.clipboard") }
-                Divider().frame(height: 16)
-                Button("H2") { onApplyCommand(.heading(2)) }
-                    .font(.system(size: 13, weight: .semibold, design: .rounded))
-                Button { onApplyCommand(.bold) } label: { Image(systemName: "bold") }
-                Button { onApplyCommand(.italic) } label: { Image(systemName: "italic") }
-                Button { onApplyCommand(.task) } label: { Image(systemName: "checklist") }
-                Button { onIndent(false) } label: { Image(systemName: "increase.indent") }
-                Button { onIndent(true) } label: { Image(systemName: "decrease.indent") }
-                Button { onApplyCommand(.quote) } label: { Image(systemName: "text.quote") }
-                Button { onApplyCommand(.inlineCode) } label: { Image(systemName: "chevron.left.forwardslash.chevron.right") }
-                Button { onInsertSnippet("[[]]") } label: { Image(systemName: "link.badge.plus") }
-                Button(action: onInsertSketch) { Image(systemName: "pencil.and.scribble") }
-                Button(action: onShowAssetPicker) { Image(systemName: "photo.on.rectangle.angled") }
-                    .accessibilityLabel(String(localized: "Insert Existing Sketch / Image"))
+                accessoryButton(symbol: "doc.on.clipboard", label: String(localized: "Smart Paste"), action: onSmartPaste)
+                Divider().frame(height: 16).padding(.horizontal, 2)
+                Button { onApplyCommand(.heading(2)) } label: {
+                    Text("H2")
+                        .font(.system(size: 13, weight: .semibold, design: .rounded))
+                        .frame(minWidth: 32, minHeight: LeafspanDesignMetrics.minimumInteractiveTarget)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityLabel(String(localized: "Heading 2"))
+                accessoryButton(symbol: "bold", label: String(localized: "Bold")) { onApplyCommand(.bold) }
+                accessoryButton(symbol: "italic", label: String(localized: "Italic")) { onApplyCommand(.italic) }
+                accessoryButton(symbol: "checklist", label: String(localized: "Checklist")) { onApplyCommand(.task) }
+                accessoryButton(symbol: "increase.indent", label: String(localized: "Increase Indent")) { onIndent(false) }
+                accessoryButton(symbol: "decrease.indent", label: String(localized: "Decrease Indent")) { onIndent(true) }
+                accessoryButton(symbol: "text.quote", label: String(localized: "Quote")) { onApplyCommand(.quote) }
+                accessoryButton(symbol: "chevron.left.forwardslash.chevron.right", label: String(localized: "Code")) { onApplyCommand(.inlineCode) }
+                accessoryButton(symbol: "link.badge.plus", label: String(localized: "Link")) { onInsertSnippet("[[]]") }
+                accessoryButton(symbol: "pencil.and.scribble", label: String(localized: "Insert Sketch"), action: onInsertSketch)
+                accessoryButton(symbol: "photo.on.rectangle.angled", label: String(localized: "Insert Existing Sketch / Image"), action: onShowAssetPicker)
             }
             .foregroundStyle(theme.ink)
         }
+    }
+
+    private func accessoryButton(symbol: String, label: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .frame(minWidth: 32, minHeight: LeafspanDesignMetrics.minimumInteractiveTarget)
+                .contentShape(Rectangle())
+        }
+        .accessibilityLabel(label)
     }
 }
 
@@ -459,6 +741,7 @@ struct IPadMarkdownStudyNoteHeaderBar: View {
     let onSelectMode: (IPadMarkdownMode) -> Void
     let onToggleVoice: () -> Void
     let onSave: () -> Void
+    var onClose: (() -> Void)? = nil
 
     var body: some View {
         HStack(spacing: 10) {
@@ -485,14 +768,33 @@ struct IPadMarkdownStudyNoteHeaderBar: View {
                     Image(systemName: "square.and.arrow.down")
                         .font(.subheadline.weight(.medium))
                         .foregroundStyle(theme.accent)
-                        .frame(width: 34, height: 34)
+                        .frame(
+                            minWidth: LeafspanDesignMetrics.minimumInteractiveTarget,
+                            minHeight: LeafspanDesignMetrics.minimumInteractiveTarget
+                        )
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(String(localized: "Save"))
             }
+            if let onClose {
+                Button(action: onClose) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(theme.secondaryInk)
+                        .frame(
+                            minWidth: LeafspanDesignMetrics.minimumInteractiveTarget,
+                            minHeight: LeafspanDesignMetrics.minimumInteractiveTarget
+                        )
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(String(localized: "Close Companion"))
+                .accessibilityIdentifier("leafspan.companion.close")
+            }
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 9)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 4)
         .background(theme.sidebarCanvas)
         .overlay(alignment: .bottom) {
             Rectangle()

@@ -1794,6 +1794,8 @@ struct LeafnoteCanvasView: View {
                 RoundedRectangle(cornerRadius: LeafspanRawTokens.Radius.compactControl, style: .continuous)
                     .fill(Color.primary.opacity(colorScheme == .dark ? 0.08 : 0.055))
             )
+            .fixedSize(horizontal: true, vertical: false)
+            .layoutPriority(1)
 
             LeafspanToolbarGroupDivider()
 
@@ -1858,6 +1860,8 @@ struct LeafnoteCanvasView: View {
         Button(action: action) {
             Text(title)
                 .font(.system(size: 11.5, weight: active ? .semibold : .medium))
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
                 .foregroundStyle(active ? .primary : .secondary)
                 .padding(.horizontal, 9)
                 .frame(height: LeafspanRawTokens.HorizontalRhythm.controlHeight - 4)
@@ -1872,6 +1876,7 @@ struct LeafnoteCanvasView: View {
                 )
         }
         .buttonStyle(.plain)
+        .fixedSize(horizontal: true, vertical: false)
     }
 
     // MARK: - Hidden Keyboard Shortcuts
@@ -1987,7 +1992,7 @@ struct LeafnoteCanvasView: View {
     private var connectorCanvas: some View {
         Canvas { context, _ in
             let nodes = activeNodes
-            let nodesByID = Dictionary(uniqueKeysWithValues: nodes.map { ($0.id, $0) })
+            let nodesByID = Dictionary(nodes.map { ($0.id, $0) }, uniquingKeysWith: { existing, _ in existing })
             for conn in activeConnectors {
                 guard let route = routedConnectorScreenGeometry(
                     for: conn,
@@ -2086,7 +2091,7 @@ struct LeafnoteCanvasView: View {
 
     private func hitTestConnector(at screenPoint: CGPoint) -> LeafspanCanvasConnector? {
         let nodes = activeNodes
-        let nodesByID = Dictionary(uniqueKeysWithValues: nodes.map { ($0.id, $0) })
+        let nodesByID = Dictionary(nodes.map { ($0.id, $0) }, uniquingKeysWith: { existing, _ in existing })
         let routes: [(id: String, waypoints: [CGPoint], labelPoint: CGPoint, hasLabel: Bool)] = activeConnectors.compactMap { conn in
             guard let route = routedConnectorScreenGeometry(
                 for: conn,
@@ -2104,7 +2109,7 @@ struct LeafnoteCanvasView: View {
 
     private var connectorHitHandles: some View {
         let nodes = activeNodes
-        let nodesByID = Dictionary(uniqueKeysWithValues: nodes.map { ($0.id, $0) })
+        let nodesByID = Dictionary(nodes.map { ($0.id, $0) }, uniquingKeysWith: { existing, _ in existing })
         return ZStack(alignment: .topLeading) {
             ForEach(activeConnectors) { conn in
                 if let route = routedConnectorScreenGeometry(
@@ -2114,24 +2119,11 @@ struct LeafnoteCanvasView: View {
                 ) {
                     let mid = route.labelPoint
                     let isSelected = selectedConnectorID == conn.id
+                    let hasLabel = !(conn.label?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
                     let popoverAnchor = (connectorPopoverID == conn.id ? connectorPopoverAnchor : nil) ?? mid
-                    Button {
+                    LeafnoteCanvasConnectorHandle(hasLabel: hasLabel, isSelected: isSelected) {
                         openConnectorEditor(for: conn, at: mid)
-                    } label: {
-                        Circle()
-                            .fill(isSelected ? Color.accentColor : Color.accentColor.opacity(0.18))
-                            .frame(width: 18, height: 18)
-                            .overlay(
-                                Image(systemName: "slider.horizontal.3")
-                                    .font(.system(size: 8, weight: .semibold))
-                                    .foregroundStyle(isSelected ? Color.white : Color.accentColor)
-                            )
-                            .overlay(
-                                Circle()
-                                    .strokeBorder(Color.accentColor.opacity(0.65), lineWidth: 1)
-                            )
                     }
-                    .buttonStyle(.plain)
                     .help(language.text("Edit, reverse, or delete connector"))
                     .accessibilityLabel(language.text("Edit, reverse, or delete connector"))
                     .accessibilityIdentifier("leafspan.canvas.connector.edit.\(conn.id)")
@@ -3959,7 +3951,7 @@ enum LeafnoteCanvasExporter {
                     .frame(width: size.width, height: size.height)
             }
             Canvas { context, _ in
-                let nodesByID = Dictionary(uniqueKeysWithValues: nodes.map { ($0.id, $0) })
+                let nodesByID = Dictionary(nodes.map { ($0.id, $0) }, uniquingKeysWith: { existing, _ in existing })
                 for conn in connectors {
                     guard let from = nodesByID[conn.fromNodeID],
                           let to = nodesByID[conn.toNodeID] else { continue }

@@ -8,6 +8,9 @@ struct IPadWikiLinkSuggestionBar: View {
     let currentNoteURL: URL?
     let workspaceRoot: URL?
     let theme: IPadActiveTheme
+    var maxColumnWidth: CGFloat? = nil
+    var horizontalPadding: CGFloat = 0
+    var bottomPadding: CGFloat = 0
     let onInsertedRange: (NSRange) -> Void
 
     private var activeQuery: LeafspanWikiLinkQuery? {
@@ -75,6 +78,10 @@ struct IPadWikiLinkSuggestionBar: View {
                 .padding(.vertical, 6)
             }
             .transition(.opacity)
+            .frame(maxWidth: maxColumnWidth, alignment: .leading)
+            .frame(maxWidth: .infinity, alignment: .center)
+            .padding(.horizontal, horizontalPadding)
+            .padding(.bottom, bottomPadding)
         }
     }
 

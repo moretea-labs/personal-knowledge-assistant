@@ -24,6 +24,7 @@ final class NotesModel: ObservableObject {
     @Published private(set) var globalFileIndexReady = false
     @Published private(set) var globalFileIndexRevision: UInt64 = 0
     @Published private(set) var loadingNote = false
+    @Published private(set) var loadingNoteFromCloud = false
     @Published private(set) var selected: URL? {
         didSet { publishDocumentContentState() }
     }
@@ -223,10 +224,12 @@ final class NotesModel: ObservableObject {
     private struct CachedNote: Sendable {
         let content: String
         let stamp: WorkspaceFileStamp
+        let textEncoding: LeafspanTextEncodingKind
         let lineEnding: LeafspanLineEnding
     }
 
     private var savedFileStamp: WorkspaceFileStamp?
+    private(set) var savedTextEncoding: LeafspanTextEncodingKind = .utf8
     private(set) var savedLineEnding: LeafspanLineEnding = .lf
     private let anonymousDraftStore: AnonymousDraftStore
     private let vaultRegistry: VaultRegistry
@@ -1226,12 +1229,11 @@ final class NotesModel: ObservableObject {
         externalNoteTask?.cancel()
         externalNoteTask = Task.detached(priority: .utility) { [weak self] in
             do {
-                let loaded = try await WorkspaceFiles.readUTF8ForOpening(selected)
+                let loaded = try await WorkspaceFiles.readDecodedForOpening(selected)
                 guard !Task.isCancelled else { return }
-                let lineEnding = LeafspanLineEnding.detect(in: loaded.content)
-                let editorContent = WorkspaceFiles.editorText(loaded.content)
                 await self?.applyExternalNote(
-                    editorContent, stamp: loaded.stamp, lineEnding: lineEnding,
+                    loaded.decoded.textNormalizedLF, stamp: loaded.stamp,
+                    textEncoding: loaded.decoded.encoding, lineEnding: loaded.decoded.originalLineEnding,
                     note: selected, root: root, expectedRevision: expectedRevision
                 )
             } catch is CancellationError {
@@ -1260,7 +1262,8 @@ final class NotesModel: ObservableObject {
     }
 
     private func applyExternalNote(
-        _ text: String, stamp: WorkspaceFileStamp, lineEnding: LeafspanLineEnding, note: URL,
+        _ text: String, stamp: WorkspaceFileStamp, textEncoding: LeafspanTextEncodingKind,
+        lineEnding: LeafspanLineEnding, note: URL,
         root expectedRoot: URL, expectedRevision: UInt64
     ) {
         guard root == expectedRoot, selected == note, !loadingNote,
@@ -1269,8 +1272,9 @@ final class NotesModel: ObservableObject {
         baseline = text
         draft = text
         savedFileStamp = stamp
+        savedTextEncoding = textEncoding
         savedLineEnding = lineEnding
-        cacheNote(note, content: text, stamp: stamp, lineEnding: lineEnding)
+        cacheNote(note, content: text, stamp: stamp, textEncoding: textEncoding, lineEnding: lineEnding)
         activeMatch = nil
         externalNoteTask = nil
     }
@@ -1858,9 +1862,10 @@ final class NotesModel: ObservableObject {
         relatedError = nil
         baseline = content
         savedFileStamp = stamp
+        savedTextEncoding = .utf8
         savedLineEnding = .lf
         draft = content
-        cacheNote(target, content: content, stamp: stamp, lineEnding: .lf)
+        cacheNote(target, content: content, stamp: stamp, textEncoding: .utf8, lineEnding: .lf)
         NoteNavigationStore.recordLastOpened(target, in: root)
         UserDefaults.standard.set(target.path, forKey: "PKSNotesLastOpenedMarkdown")
         refreshSavedDrafts()
@@ -2143,13 +2148,13 @@ final class NotesModel: ObservableObject {
             if ["md", "markdown"].contains(ext) {
                 do {
                     let loaded = try await Task.detached(priority: .userInitiated) {
-                        try await WorkspaceFiles.readUTF8ForOpening(file)
+                        try await WorkspaceFiles.readDecodedForOpening(file)
                     }.value
                     guard !Task.isCancelled else {
                         scope?.stopAccessingSecurityScopedResource()
                         return
                     }
-                    self.presentTransientExternalFile(file, body: WorkspaceFiles.editorText(loaded.content), source: source, matchedQuery: resolvedQuery, securityScope: scope)
+                    self.presentTransientExternalFile(file, body: loaded.decoded.textNormalizedLF, source: source, matchedQuery: resolvedQuery, securityScope: scope)
                 } catch {
                     scope?.stopAccessingSecurityScopedResource()
                     self.message = AppLanguage.current.resolved == .simplifiedChinese
@@ -2369,6 +2374,7 @@ final class NotesModel: ObservableObject {
                  historyIndex: historyIndex)
     }
 
+    func markFilesDownloaded(_ urls: [URL]) { for u in urls { files = WorkspaceFiles.clearingCloudOnly(in: files, for: u) } }
     private func cancelNoteLoad() {
         noteLoadTask?.cancel()
         noteLoadTask = nil
@@ -2378,9 +2384,7 @@ final class NotesModel: ObservableObject {
         loadIdentity = nil
         pendingMatch = nil
         pendingMatchQuery = nil
-        if loadingNote {
-            loadingNote = false
-        }
+        if loadingNote { loadingNote = false }; if loadingNoteFromCloud { loadingNoteFromCloud = false }
     }
 
     /// Warm exactly one strongly signalled local target (for example a hovered row).
@@ -2430,7 +2434,7 @@ final class NotesModel: ObservableObject {
         requestedNote = url
         let identity = UUID()
         loadIdentity = identity
-        loadingNote = true
+        loadingNote = true; loadingNoteFromCloud = noteCache[url.path] == nil && WorkspaceFiles.isKnownCloudOnly(url, in: files)
         message = nil
 
         // Warmup never owns content. An actual click cancels any remaining debounce
@@ -2449,27 +2453,27 @@ final class NotesModel: ObservableObject {
                 }
                 let content: String
                 let resolvedStamp: WorkspaceFileStamp
+                let resolvedEncoding: LeafspanTextEncodingKind
                 let resolvedLineEnding: LeafspanLineEnding
                 if let cached, cached.stamp == initialStamp {
                     content = cached.content
                     resolvedStamp = initialStamp
+                    resolvedEncoding = cached.textEncoding
                     resolvedLineEnding = cached.lineEnding
                 } else {
-                    let loaded = try await WorkspaceFiles.readUTF8ForOpening(url)
-                    content = loaded.content
+                    let loaded = try await WorkspaceFiles.readDecodedForOpening(url)
+                    content = loaded.decoded.textNormalizedLF
                     resolvedStamp = loaded.stamp
-                    resolvedLineEnding = LeafspanLineEnding.detect(in: loaded.content)
+                    resolvedEncoding = loaded.decoded.encoding
+                    resolvedLineEnding = loaded.decoded.originalLineEnding
                 }
                 guard !Task.isCancelled else { return }
-                // NSTextView canonicalizes line endings. Normalize on this detached
-                // worker so opening a large note never scans the whole document on
-                // the main actor after the file read has already completed.
-                let editorContent = WorkspaceFiles.editorText(content)
                 await self?.finishOpeningNote(
                     url,
                     identity: identity,
-                    content: editorContent,
+                    content: content,
                     stamp: resolvedStamp,
+                    textEncoding: resolvedEncoding,
                     lineEnding: resolvedLineEnding,
                     preservePDFPreview: preservePDFPreview,
                     historyIndex: historyIndex
@@ -2484,7 +2488,9 @@ final class NotesModel: ObservableObject {
     }
 
     private func finishOpeningNote(_ url: URL, identity: UUID, content: String,
-                                   stamp: WorkspaceFileStamp, lineEnding: LeafspanLineEnding = .lf,
+                                   stamp: WorkspaceFileStamp,
+                                   textEncoding: LeafspanTextEncodingKind = .utf8,
+                                   lineEnding: LeafspanLineEnding = .lf,
                                    preservePDFPreview: Bool = false,
                                    historyIndex: Int? = nil) {
         guard requestedNote == url, loadIdentity == identity else { return }
@@ -2499,8 +2505,9 @@ final class NotesModel: ObservableObject {
         baseline = content
         draft = content
         savedFileStamp = stamp
+        savedTextEncoding = textEncoding
         savedLineEnding = lineEnding
-        cacheNote(url, content: content, stamp: stamp, lineEnding: lineEnding)
+        cacheNote(url, content: content, stamp: stamp, textEncoding: textEncoding, lineEnding: lineEnding)
         externalBody = nil
         externalTitle = nil
         previewSource = nil
@@ -2510,7 +2517,9 @@ final class NotesModel: ObservableObject {
             activeMatch = nil
             if !matchedQuery.isEmpty { matchedQuery = "" }
         }
+        let wasCloud = loadingNoteFromCloud
         cancelNoteLoad()
+        if wasCloud { files = WorkspaceFiles.clearingCloudOnly(in: files, for: url) }
         if let root {
             NoteNavigationStore.recordLastOpened(url, in: root)
             recentNotes = NoteNavigationStore.recordRecent(url, in: root)
@@ -2527,9 +2536,29 @@ final class NotesModel: ObservableObject {
         message = nil
     }
 
-    private func cacheNote(_ url: URL, content: String, stamp: WorkspaceFileStamp, lineEnding: LeafspanLineEnding) {
+    private func evictNoteCache(at url: URL) {
+        let std = url.standardizedFileURL.path, raw = url.path
+        noteCache.removeValue(forKey: std); noteCache.removeValue(forKey: raw); noteCacheOrder.removeAll { $0 == std || $0 == raw }
+    }
+    func reloadUnmodifiedNoteIfOpen(at url: URL) {
+        let target = url.standardizedFileURL; evictNoteCache(at: target)
+        guard selected?.standardizedFileURL == target, !isDirty, requestedNote == nil else { return }
+        loadNote(target, preservePDFPreview: previewPDF != nil, reportFailure: false)
+    }
+    func setShortNoteOperationInProgress(_ url: URL?) { fileOperationInProgress = url }
+    func applyShortNotePromotion(from oldURL: URL, to newURL: URL, wasActive: Bool) {
+        if wasActive { clearActiveSurfaceForRemovedNote() }
+        let indexPatched = applyPathMutation(.init(oldURL: oldURL, newURL: newURL)); evictNoteCache(at: oldURL); evictNoteCache(at: newURL)
+        scheduleFilesystemMutationRefresh(parentFolders: [oldURL.deletingLastPathComponent(), newURL.deletingLastPathComponent()], globalIndexHandled: indexPatched)
+    }
+    private func clearActiveSurfaceForRemovedNote() {
+        cancelNoteLoad(); previewTask?.cancel(); persistenceCoordinator.cancelAutoSave(); if autoSavePending { autoSavePending = false }
+        selected = nil; previewPDF = nil; previewImage = nil; previewLeafnote = nil; previewLeafnotePage = nil; draft = ""; baseline = ""; savedFileStamp = nil; externalTitle = nil; externalBody = nil; previewSource = nil; activeMatch = nil
+    }
+
+    private func cacheNote(_ url: URL, content: String, stamp: WorkspaceFileStamp, textEncoding: LeafspanTextEncodingKind, lineEnding: LeafspanLineEnding) {
         let key = url.path
-        noteCache[key] = CachedNote(content: content, stamp: stamp, lineEnding: lineEnding)
+        noteCache[key] = CachedNote(content: content, stamp: stamp, textEncoding: textEncoding, lineEnding: lineEnding)
         noteCacheOrder.removeAll { $0 == key }
         noteCacheOrder.append(key)
         while noteCacheOrder.count > 10 {
@@ -2676,9 +2705,10 @@ final class NotesModel: ObservableObject {
             savedFileStamp: { [weak self] in self?.savedFileStamp },
             setSavedFileStamp: { [weak self] value in self?.savedFileStamp = value },
             savedLineEnding: { [weak self] in self?.savedLineEnding ?? .lf },
+            savedTextEncoding: { [weak self] in self?.savedTextEncoding ?? .utf8 },
             cloudConflictChecker: cloudConflictChecker,
-            cacheNote: { [weak self] note, content, stamp, lineEnding in
-                self?.cacheNote(note, content: content, stamp: stamp, lineEnding: lineEnding)
+            cacheNote: { [weak self] note, content, stamp, textEncoding, lineEnding in
+                self?.cacheNote(note, content: content, stamp: stamp, textEncoding: textEncoding, lineEnding: lineEnding)
             },
             setMessage: { [weak self] value in self?.message = value },
             saveAs: { [weak self] in self?.saveAs() ?? false },
@@ -2835,6 +2865,7 @@ final class NotesModel: ObservableObject {
             let adaptedSnippet = snippet.replacingOccurrences(of: "\n", with: lineEnding)
             try handle.write(contentsOf: Data("\(lineEnding)\(lineEnding)\(adaptedSnippet)\(lineEnding)".utf8))
             try handle.close()
+            NotificationCenter.default.post(name: .leafspanMacMarkdownDidSave, object: note.standardizedFileURL)
             // Appending to an existing note does not alter file-tree shape.
             message = "\(AppLanguage.current.text("Added PDF page to note")): \(note.deletingPathExtension().lastPathComponent)"
             return true
@@ -2909,7 +2940,7 @@ final class NotesModel: ObservableObject {
 
         do {
             let store = LeafspanInkPackageStore(rootURL: candidate)
-            try await store.saveDocument(descriptor)
+            try await store.createDocument(descriptor)
             let indexPatched = patchGlobalFileIndex { $0.adding([candidate]) }
             scheduleFilesystemMutationRefresh(parentFolders: [targetDir], globalIndexHandled: indexPatched)
             AppReviewPromptPolicy.shared.recordPositiveMilestone()
@@ -3461,22 +3492,7 @@ final class NotesModel: ObservableObject {
             var destination: NSURL?
             try FileManager.default.trashItem(at: target, resultingItemURL: &destination)
             if affectsCurrent || isInside(requestedNote, item: target) {
-                cancelNoteLoad()
-                previewTask?.cancel()
-                persistenceCoordinator.cancelAutoSave()
-                if autoSavePending { autoSavePending = false }
-                selected = nil
-                previewPDF = nil
-                previewImage = nil
-                previewLeafnote = nil
-                previewLeafnotePage = nil
-                draft = ""
-                baseline = ""
-                savedFileStamp = nil
-                externalTitle = nil
-                externalBody = nil
-                previewSource = nil
-                activeMatch = nil
+                clearActiveSurfaceForRemovedNote()
             }
             let indexPatched = applyPathRemoval(.init(url: target))
             LeafspanWorkspaceSearchCache.shared.invalidate(path: target.standardizedFileURL.path)

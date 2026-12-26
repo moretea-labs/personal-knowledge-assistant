@@ -2,6 +2,125 @@ import LeafspanShared
 import SwiftUI
 import UIKit
 
+enum IPadExternalMindMapImportLoader {
+    enum LoadError: LocalizedError, Equatable {
+        case unsupported
+        case cloudPlaceholderNotDownloaded
+
+        var errorDescription: String? {
+            switch self {
+            case .unsupported:
+                return String(localized: "This mind map format is not yet available for direct import on iPad. Open it in Leafspan on Mac to convert it to editable Markdown.")
+            case .cloudPlaceholderNotDownloaded:
+                return String(localized: "This file is stored in iCloud and has not finished downloading.")
+            }
+        }
+    }
+
+    private static let maxOPMLBytes = 5 * 1024 * 1024
+
+    static func isSymbolicLink(at url: URL, fileManager: FileManager = .default) -> Bool {
+        if let values = try? url.resourceValues(forKeys: [.isSymbolicLinkKey]),
+           values.isSymbolicLink == true {
+            return true
+        }
+        if let attrs = try? fileManager.attributesOfItem(atPath: url.path),
+           let type = attrs[.type] as? FileAttributeType,
+           type == .typeSymbolicLink {
+            return true
+        }
+        return false
+    }
+
+    static func itemExistsOrSymlink(at url: URL, fileManager: FileManager = .default) -> Bool {
+        fileManager.fileExists(atPath: url.path)
+            || isSymbolicLink(at: url, fileManager: fileManager)
+            || LeafspanCloudFileInspector.hasEvictedPlaceholder(at: url, fileManager: fileManager)
+    }
+
+    static func loadMarkdown(from url: URL, fileManager: FileManager = .default) throws -> String {
+        let targetURL = url.standardizedFileURL
+        let ext = targetURL.pathExtension.lowercased()
+        guard ext == "opml" || ext == "xmind" || ext == "mindnode" else {
+            throw LoadError.unsupported
+        }
+
+        let scoped = targetURL.startAccessingSecurityScopedResource()
+        defer {
+            if scoped { targetURL.stopAccessingSecurityScopedResource() }
+        }
+
+        guard !isSymbolicLink(at: targetURL, fileManager: fileManager) else {
+            throw symlinkError(forExtension: ext)
+        }
+
+        if LeafspanCloudFileInspector.hasEvictedPlaceholder(at: targetURL, fileManager: fileManager),
+           !fileManager.fileExists(atPath: targetURL.path) {
+            try? fileManager.startDownloadingUbiquitousItem(at: targetURL)
+            throw LoadError.cloudPlaceholderNotDownloaded
+        }
+
+        switch ext {
+        case "opml":
+            if LeafspanCloudFileInspector.isDataless(targetURL) {
+                let data = try IPadCoordinatedFileReader.readData(from: targetURL)
+                guard data.count <= maxOPMLBytes else {
+                    throw LeafspanOPMLMindMapImport.Failure.tooLarge
+                }
+                return try LeafspanOPMLMindMapImport.markdown(from: data)
+            }
+            return try LeafspanOPMLMindMapImport.markdown(from: targetURL)
+        case "xmind":
+            return try loadWithOptionalCoordination(at: targetURL) { resolvedURL in
+                try LeafspanXMindImport.markdown(from: resolvedURL)
+            }
+        case "mindnode":
+            return try loadWithOptionalCoordination(at: targetURL) { resolvedURL in
+                try LeafspanMindNodeImport.markdown(from: resolvedURL)
+            }
+        default:
+            throw LoadError.unsupported
+        }
+    }
+
+    private static func symlinkError(forExtension ext: String) -> Error {
+        switch ext {
+        case "opml": return LeafspanOPMLMindMapImport.Failure.invalid
+        case "xmind": return LeafspanXMindImport.Failure.malformed
+        default: return LeafspanMindNodeImport.Failure.malformed
+        }
+    }
+
+    private static func loadWithOptionalCoordination(
+        at url: URL,
+        reader: (URL) throws -> String
+    ) throws -> String {
+        guard LeafspanCloudFileInspector.isDataless(url) else {
+            return try reader(url)
+        }
+        try? FileManager.default.startDownloadingUbiquitousItem(at: url)
+        var coordinationError: NSError?
+        var readResult: Result<String, Error>?
+        let coordinator = NSFileCoordinator(filePresenter: nil)
+        coordinator.coordinate(readingItemAt: url, options: [], error: &coordinationError) { coordinatedURL in
+            readResult = Result {
+                guard !isSymbolicLink(at: coordinatedURL),
+                      !LeafspanCloudFileInspector.isDataless(coordinatedURL) else {
+                    throw LoadError.cloudPlaceholderNotDownloaded
+                }
+                return try reader(coordinatedURL)
+            }
+        }
+        if let readResult {
+            return try readResult.get()
+        }
+        if let coordinationError {
+            throw coordinationError
+        }
+        throw LoadError.cloudPlaceholderNotDownloaded
+    }
+}
+
 struct ExternalMindMapImportView: View {
     private enum SourceFormat {
         case opml
@@ -16,6 +135,7 @@ struct ExternalMindMapImportView: View {
     @State private var markdown = ""
     @State private var selectionRequest: Int?
     @State private var isLoaded = false
+    @State private var isImporting = false
     @State private var loadError: String?
     @State private var importError: String?
 
@@ -77,24 +197,14 @@ struct ExternalMindMapImportView: View {
 
             do {
                 let targetURL = url
-                let format = sourceFormat
-                let parsedMarkdown = try await Task.detached(priority: .userInitiated) { () -> String in
-                    switch format {
-                    case .opml:
-                        let data = try Data(contentsOf: targetURL)
-                        return try LeafspanOPMLMindMapImport.markdown(from: data)
-                    case .xmind:
-                        return try LeafspanXMindImport.markdown(from: targetURL)
-                    case .mindNode:
-                        return try LeafspanMindNodeImport.markdown(from: targetURL)
-                    case .unsupported:
-                        return ""
-                    }
+                let parsedMarkdown = try await Task.detached(priority: .userInitiated) {
+                    try IPadExternalMindMapImportLoader.loadMarkdown(from: targetURL)
                 }.value
                 guard !Task.isCancelled else { return }
                 markdown = parsedMarkdown
                 isLoaded = true
             } catch {
+                guard !Task.isCancelled else { return }
                 markdown = ""
                 loadError = error.localizedDescription
             }
@@ -110,6 +220,7 @@ struct ExternalMindMapImportView: View {
                             systemImage: "square.and.arrow.down"
                         )
                     }
+                    .disabled(isImporting)
                     .accessibilityIdentifier("leafspan.mindmapImport.importAsMarkdown")
                 }
             }
@@ -130,13 +241,20 @@ struct ExternalMindMapImportView: View {
     }
 
     private func importAsMarkdown() {
+        guard !isImporting else { return }
+        isImporting = true
         let destination = availableMarkdownDestination()
         let content = markdown
         Task {
+            defer { isImporting = false }
             do {
                 try await Task.detached(priority: .userInitiated) {
+                    guard !IPadExternalMindMapImportLoader.isSymbolicLink(at: destination) else {
+                        throw CocoaError(.fileWriteNoPermission)
+                    }
                     try LeafspanCoordinatedFileIO.coordinatedWrite(Data(content.utf8), to: destination)
                 }.value
+                guard !Task.isCancelled else { return }
                 workspace.registerCreatedDocument(at: destination, kind: .markdown, selectImmediately: true)
                 guard workspace.selectedDocument?.url.standardizedFileURL.path
                         == destination.standardizedFileURL.path else {
@@ -144,26 +262,36 @@ struct ExternalMindMapImportView: View {
                 }
                 importError = nil
             } catch {
+                guard !Task.isCancelled else { return }
                 importError = error.localizedDescription
             }
         }
     }
 
     private func availableMarkdownDestination() -> URL {
+        IPadExternalMindMapImportLoader.availableMarkdownDestination(nextTo: url)
+    }
+}
+
+extension IPadExternalMindMapImportLoader {
+    static func availableMarkdownDestination(
+        nextTo url: URL,
+        fileManager: FileManager = .default
+    ) -> URL {
         let directory = url.deletingLastPathComponent()
         let stem = url.deletingPathExtension().lastPathComponent
 
         let direct = directory
             .appendingPathComponent(stem)
             .appendingPathExtension("md")
-        guard FileManager.default.fileExists(atPath: direct.path) else {
+        guard itemExistsOrSymlink(at: direct, fileManager: fileManager) else {
             return direct
         }
 
         let imported = directory
             .appendingPathComponent(stem + " Imported")
             .appendingPathExtension("md")
-        guard FileManager.default.fileExists(atPath: imported.path) else {
+        guard itemExistsOrSymlink(at: imported, fileManager: fileManager) else {
             return imported
         }
 
@@ -172,7 +300,7 @@ struct ExternalMindMapImportView: View {
             let candidate = directory
                 .appendingPathComponent(stem + " Imported " + String(suffix))
                 .appendingPathExtension("md")
-            if !FileManager.default.fileExists(atPath: candidate.path) {
+            if !itemExistsOrSymlink(at: candidate, fileManager: fileManager) {
                 return candidate
             }
             suffix += 1

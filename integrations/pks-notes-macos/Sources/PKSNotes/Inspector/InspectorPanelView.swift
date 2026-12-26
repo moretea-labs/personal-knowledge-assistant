@@ -1,3 +1,4 @@
+import LeafspanShared
 import SwiftUI
 
 /// Unified persistent right Inspector for Leafspan:
@@ -26,6 +27,7 @@ struct InspectorPanelView: View {
     @Binding var showingBacklinks: Bool
     @Binding var showingPDFAnnotations: Bool
     @Binding var showingProUpsell: Bool
+    var onRequestPro: ((LeafspanProFeature) -> Void)? = nil
 
     let onJumpToOutlineHeading: (MarkdownOutlineHeading) -> Void
     let onBeginLinkRepair: (String) -> Void
@@ -33,6 +35,8 @@ struct InspectorPanelView: View {
     let onBeginMindMapLink: (Int, Bool) -> Void
     let onRevealMarkdownLine: (Int) -> Void
     let onJumpToPDFAnnotation: (PDFStudyAnnotation) -> Void
+    var onJumpToCitedRegion: (PDFCitedRegion) -> Void = { _ in }
+    var onOpenCitedRegionSource: (PDFCitedRegion) -> Void = { _ in }
     let onExportPDFAnnotations: () -> Void
     let onProjectPDFToMindMap: () -> Void
 
@@ -449,10 +453,10 @@ struct InspectorPanelView: View {
                     .contentShape(Capsule())
             }
             .buttonStyle(.plain)
-            .disabled(!hasPrimaryInspectorContent)
+            .disabled(!hasPrimaryInspectorContent && inspectedPDFURL == nil)
 
             if let pdf = inspectedPDFURL {
-                let count = pdfAnnotationStore.annotations(for: pdf, in: model.root).count
+                let count = pdfAnnotationStore.annotations(for: pdf, in: model.root).count + pdfReaderController.citedRegionCount
                 let isChinese = language.resolved == .simplifiedChinese
                 Button {
                     showingPDFAnnotations = true
@@ -484,19 +488,15 @@ struct InspectorPanelView: View {
                     if !wasShowingBacklinks, onRefreshRelationships == nil {
                         model.loadRelationships()
                     }
-                } else {
-                    showingProUpsell = true
-                }
+                } else if let onRequestPro { onRequestPro(.relationships) } else { showingProUpsell = true }
             } label: {
-                Text(language.text("Links"))
-                    .font(.system(size: 11.5, weight: .medium))
-                    .foregroundStyle(showingBacklinks ? .primary : .secondary)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 4)
-                    .background {
-                        inspectorTabPill(selected: showingBacklinks)
-                    }
-                    .contentShape(Capsule())
+                HStack(spacing: 4) {
+                    Text(language.text("Links")).font(.system(size: 11.5, weight: .medium)).foregroundStyle(showingBacklinks ? .primary : .secondary)
+                    if purchases.shouldShowBadge(for: .relationships) { LeafspanProBadge(compact: true) }
+                }
+                .padding(.horizontal, 10).padding(.vertical, 4)
+                .background { inspectorTabPill(selected: showingBacklinks) }
+                .contentShape(Capsule())
             }
             .buttonStyle(.plain)
         }
@@ -588,7 +588,7 @@ struct InspectorPanelView: View {
             && (relationshipState.loadingBacklinks || relationshipState.loadingRelated)
         return VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {
-                if showingBacklinks && !hasPrimaryInspectorContent {
+                if showingBacklinks && !hasPrimaryInspectorContent && inspectedPDFURL == nil {
                     Text(language.text("Relationships"))
                         .font(.system(size: 12.5, weight: .semibold))
                 } else {
@@ -642,6 +642,7 @@ struct InspectorPanelView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(theme.canvas)
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("pks-auxiliary-list-panel")
     }
 
@@ -666,6 +667,8 @@ struct InspectorPanelView: View {
                         )
                 }
                 .buttonStyle(.plain)
+                .accessibilityAddTraits(selectedAnnotationColorFilter == nil ? .isSelected : [])
+                .accessibilityIdentifier("pks-pdf-color-filter-all")
 
                 ForEach(PDFHighlightColor.allCases) { color in
                     Button {
@@ -685,6 +688,10 @@ struct InspectorPanelView: View {
                             .contentShape(Circle())
                     }
                     .buttonStyle(.plain)
+                    .help(color.label(chinese: isChinese))
+                    .accessibilityLabel(isChinese ? "按\(color.label(chinese: true))批注筛选" : "Filter by \(color.label(chinese: false)) highlights")
+                    .accessibilityAddTraits(selectedAnnotationColorFilter == color ? .isSelected : [])
+                    .accessibilityIdentifier("pks-pdf-color-filter-\(color.rawValue)")
                 }
 
                 Spacer()
@@ -743,13 +750,12 @@ struct InspectorPanelView: View {
     private func pdfAnnotationsListContent(pdf: URL) -> some View {
         let isChinese = language.resolved == .simplifiedChinese
         let allItems = pdfAnnotationStore.annotations(for: pdf, in: model.root)
-        let filtered = selectedAnnotationColorFilter == nil
-            ? allItems
-            : allItems.filter { $0.color == selectedAnnotationColorFilter }
+        let filtered = selectedAnnotationColorFilter == nil ? allItems : allItems.filter { $0.color == selectedAnnotationColorFilter }
+        let visibleCitedRegions = selectedAnnotationColorFilter == nil ? pdfReaderController.citedRegions : []
 
-        if filtered.isEmpty {
+        if filtered.isEmpty && visibleCitedRegions.isEmpty {
             VStack(alignment: .leading, spacing: 6) {
-                Text(allItems.isEmpty
+                Text(selectedAnnotationColorFilter == nil
                      ? (isChinese ? "暂无 PDF 批注" : "No PDF highlights yet")
                      : (isChinese ? "该颜色下暂无批注" : "No highlights in this color"))
                     .font(.subheadline.weight(.medium))
@@ -807,21 +813,20 @@ struct InspectorPanelView: View {
                                     }
                                 }
                                 .padding(10)
-                                .background(
-                                    Color.primary.opacity(isHovered ? (colorScheme == .dark ? 0.08 : 0.05) : (colorScheme == .dark ? 0.04 : 0.025)),
-                                    in: RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                )
+                                .background(Color.primary.opacity(isHovered ? (colorScheme == .dark ? 0.08 : 0.05) : (colorScheme == .dark ? 0.04 : 0.025)), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
                                 .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
-                                .onTapGesture {
-                                    onJumpToPDFAnnotation(item)
-                                }
+                                .onTapGesture { onJumpToPDFAnnotation(item) }
+                                .accessibilityAddTraits(.isButton)
                             }
                         }
+
+                        MacPDFCitedRegionsListView(
+                            citedRegions: visibleCitedRegions, hasHighlightsAbove: !filtered.isEmpty,
+                            isChinese: isChinese, colorScheme: colorScheme,
+                            onJumpToCitedRegion: onJumpToCitedRegion, onOpenCitedRegionSource: onOpenCitedRegionSource
+                        )
                     }
-            .padding(.leading, 10)
-            .padding(.trailing, 18)
-            .padding(.top, 4)
-            .padding(.bottom, 18)
+            .padding(.leading, 10).padding(.trailing, 18).padding(.top, 4).padding(.bottom, 18)
             .accessibilityIdentifier("pks-pdf-annotations-list")
         }
     }

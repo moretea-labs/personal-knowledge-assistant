@@ -410,7 +410,8 @@ struct LiveMarkdownEngineTests {
         #expect(!html.contains("primaryColor: 'rgba("))
         #expect(html.contains("htmlLabels: true"))
         #expect(html.contains("orphan.remove()"))
-        #expect(html.contains("width: max-content;"))
+        #expect(html.contains("width: 100%;"))
+        #expect(!html.contains("width: max-content;"))
         #expect(html.contains("justify-content: safe center;"))
         #expect(html.contains("flex: 0 0 auto;"))
         #expect(html.contains("getBBox()"))
@@ -421,8 +422,8 @@ struct LiveMarkdownEngineTests {
             palette: .light,
             interactionMode: .interactive
         )
-        #expect(interactiveHTML.contains("width: max-content;"))
-        #expect(interactiveHTML.contains("justify-content: safe center;"))
+        #expect(interactiveHTML.contains("window.__leafspanCanvas"))
+        #expect(interactiveHTML.contains("fitToViewport"))
         #expect(interactiveHTML.contains("max-width: none;"))
         #expect(interactiveHTML.contains("useMaxWidth: false"))
     }
@@ -842,5 +843,42 @@ struct LiveMarkdownEngineTests {
         // Multi-inline `$$a$$ + $$b$$` on one line must not emit a bogus math block containing `$$`.
         let multiInline = LeafspanLiveMarkdownEngine.parse("$$a$$ + $$b$$")
         #expect(multiInline.richBlocks.isEmpty)
+    }
+
+    @Test("Handles duplicate IDs in previousBlocks without trapping when remapping editing block IDs")
+    func remappingEditingBlockIDsHandlesDuplicatePreviousIDs() {
+        let edited = LeafspanLiveRichBlock(
+            id: "math-0-5",
+            range: NSRange(location: 0, length: 5),
+            kind: .math(source: "x")
+        )
+        let updatedEdited = LeafspanLiveRichBlock(
+            id: "math-0-8",
+            range: NSRange(location: 0, length: 8),
+            kind: .math(source: "x+12")
+        )
+        let dupEarlier = LeafspanLiveRichBlock(
+            id: "math-20-6",
+            range: NSRange(location: 20, length: 6),
+            kind: .math(source: "a")
+        )
+        let dupLatest = LeafspanLiveRichBlock(
+            id: "math-20-6",
+            range: NSRange(location: 20, length: 6),
+            kind: .math(source: "b")
+        )
+        let shifted = LeafspanLiveRichBlock(
+            id: "math-23-6",
+            range: NSRange(location: 23, length: 6),
+            kind: .math(source: "b")
+        )
+        let remapped = LeafspanLiveMarkdownEngine.remappingEditingBlockIDs(
+            [edited.id, dupEarlier.id],
+            previousBlocks: [edited, dupEarlier, dupLatest],
+            editedBlock: edited,
+            updatedBlocks: [updatedEdited, shifted],
+            replacementUTF16Length: 8
+        )
+        #expect(remapped == Set([updatedEdited.id, shifted.id]))
     }
 }

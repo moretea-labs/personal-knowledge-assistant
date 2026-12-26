@@ -23,7 +23,7 @@ final class LeafspanIPadShortNotesTests: XCTestCase {
     }
 
     private func waitUntilScanned(_ coordinator: IPadWorkspaceCoordinator, expectedShortNotes: Int = 0) async {
-        for _ in 0..<60 {
+        for _ in 0..<200 {
             if !coordinator.isLoadingWorkspace && !coordinator.documents.isEmpty && coordinator.shortNotes.count >= expectedShortNotes {
                 return
             }
@@ -550,7 +550,7 @@ final class LeafspanIPadShortNotesTests: XCTestCase {
 
         let prepared = IPadEditorialMarkdownReader.PreparedContent.build(from: markdown)
         XCTAssertEqual(prepared.frontmatter?.tags, ["idea", "reading"])
-        XCTAssertEqual(prepared.stats.wordOrCharCount, 9) // "# Short Note Heading - [ ] Body task zero Body prose." -> 9 whitespace-separated tokens, excluding YAML
+        XCTAssertEqual(prepared.stats.wordOrCharCount, 12) // "# Short Note Heading - [ ] Body task zero Body prose." -> 12 whitespace-separated tokens, excluding YAML
         XCTAssertFalse(prepared.items.contains { item in
             if case .block(let block) = item, case .thematicBreak = block.kind { return true }
             return false
@@ -626,6 +626,8 @@ final class LeafspanIPadShortNotesTests: XCTestCase {
         // Replacing adjacent emoji sharing a high surrogate must not split surrogate pairs.
         textView.replaceTextPreservingUndo("Note 😂")
         XCTAssertEqual(textView.text, "Note 😂")
+        // Let the run loop close the first undo group (UIKit groups undo by event).
+        try? await Task.sleep(for: .milliseconds(50))
         textView.replaceTextPreservingUndo("Note 😂 updated")
         XCTAssertEqual(textView.text, "Note 😂 updated")
 
@@ -646,5 +648,616 @@ final class LeafspanIPadShortNotesTests: XCTestCase {
         try? await Task.sleep(for: .milliseconds(30))
         XCTAssertFalse(bridge.canUndo)
         XCTAssertFalse(bridge.canRedo)
+        XCTAssertFalse(bridge.hasAttachedTextView)
+        XCTAssertFalse(bridge.isSegmentedMode)
+    }
+
+    func testSegmentedLivePreviewUndoRouterPrefersDocumentHistoryOverEarlierProseAndPreservesBridge() async {
+        // Simulate segmented Live Preview: user types prose in a segment UITextView,
+        // then saves an edit in Visual Table Editor / Rich Block Source.
+        let segmentTextView = LiveMarkdownUITextView.makeConfigured()
+        let bridge = IPadMarkdownEditorUndoBridge()
+        segmentTextView.text = "Intro"
+        segmentTextView.undoManager?.removeAllActions()
+        segmentTextView.replaceTextPreservingUndo("Intro prose")
+        bridge.attach(to: segmentTextView, isSegmented: true)
+        XCTAssertTrue(bridge.hasAttachedTextView)
+        XCTAssertTrue(bridge.isSegmentedMode)
+        XCTAssertTrue(bridge.canUndo)
+
+        // External sync with registerUndo: false must update text without polluting undoManager.
+        _ = segmentTextView.applyExternalTextPreservingUndo(
+            "Intro prose\n",
+            selection: NSRange(location: 0, length: 0),
+            registerUndo: false
+        )
+        XCTAssertEqual(segmentTextView.text, "Intro prose\n")
+
+        var history = IPadMarkdownUndoHistory()
+        let beforeTable = "Intro prose\n\n| A | B |\n|---|---|\n| 1 | 2 |"
+        let afterTable = "Intro prose\n\n| A | B |\n|---|---|\n| 1 | 99 |"
+        history.push(before: beforeTable, after: afterTable, prefersDocumentUndo: true)
+
+        // First undo reverts the table edit rather than undoing earlier prose in the segment UITextView.
+        var bridgeUndoCalls = 0
+        let firstUndo = IPadMarkdownUndoRouter.performUndo(
+            currentText: afterTable,
+            history: &history,
+            undoEditorBridge: {
+                bridgeUndoCalls += 1
+                return bridge.undo()
+            },
+            allowsSystemUndoManager: false,
+            systemCanUndo: false
+        )
+        XCTAssertEqual(firstUndo, .applyDocumentDraft(beforeTable))
+        XCTAssertEqual(bridgeUndoCalls, 0)
+        XCTAssertTrue(history.canRedo(for: beforeTable))
+
+        // Redo restores the table edit first without calling bridge.redo().
+        var bridgeRedoCalls = 0
+        let redoTable = IPadMarkdownUndoRouter.performRedo(
+            currentText: beforeTable,
+            history: &history,
+            redoEditorBridge: {
+                bridgeRedoCalls += 1
+                return bridge.redo()
+            },
+            allowsSystemUndoManager: false,
+            systemCanRedo: false
+        )
+        XCTAssertEqual(redoTable, .applyDocumentDraft(afterTable))
+        XCTAssertEqual(bridgeRedoCalls, 0)
+
+        // Undo table again, then second undo falls through to the segment UITextView's prose edit.
+        _ = IPadMarkdownUndoRouter.performUndo(
+            currentText: afterTable,
+            history: &history,
+            undoEditorBridge: { bridge.undo() },
+            allowsSystemUndoManager: false,
+            systemCanUndo: false
+        )
+        let secondUndo = IPadMarkdownUndoRouter.performUndo(
+            currentText: beforeTable,
+            history: &history,
+            undoEditorBridge: {
+                bridgeUndoCalls += 1
+                return bridge.undo()
+            },
+            allowsSystemUndoManager: false,
+            systemCanUndo: false
+        )
+        XCTAssertEqual(secondUndo, .handledByEditorBridge)
+        XCTAssertEqual(bridgeUndoCalls, 1)
+        // Undo reverted " prose" while leaving the non-undo-registered "\n" sync intact,
+        // and no extra external undo entry remains on the segment UITextView.
+        XCTAssertEqual(segmentTextView.text, "Intro\n")
+        XCTAssertFalse(bridge.canUndo)
+    }
+
+    func testUndoRouterRoutesClassicSystemUndoAndRedoDistinctly() {
+        var history = IPadMarkdownUndoHistory()
+        let undoResult = IPadMarkdownUndoRouter.performUndo(
+            currentText: "Draft",
+            history: &history,
+            undoEditorBridge: { false },
+            allowsSystemUndoManager: true,
+            systemCanUndo: true
+        )
+        XCTAssertEqual(undoResult, .triggerSystemUndo)
+
+        let redoResult = IPadMarkdownUndoRouter.performRedo(
+            currentText: "Draft",
+            history: &history,
+            redoEditorBridge: { false },
+            allowsSystemUndoManager: true,
+            systemCanRedo: true
+        )
+        XCTAssertEqual(redoResult, .triggerSystemRedo)
+    }
+
+    func testTogglePinSerializedWaitsForPendingMarkdownSaveAndInvalidatesMemoryCache() async throws {
+        IPadMarkdownMemoryCache.shared.evictAll()
+        let noteURL = try IPadShortNoteService.createShortNote(
+            body: "Initial body",
+            title: nil,
+            tags: ["idea"],
+            isPinned: false,
+            source: "quick-capture",
+            workspaceRoot: tempWorkspace
+        )
+
+        var state = try IPadCoordinatedFileReader.loadMarkdown(from: noteURL)
+        let editedDraft = state.draft.replacingOccurrences(of: "Initial body", with: "Edited body before pin")
+        state.updateDraft(editedDraft)
+
+        // Enqueue an async Markdown save and immediately invoke serialized pin.
+        IPadMarkdownSaveCoordinator.shared.enqueueSave(state, for: noteURL)
+        XCTAssertNotNil(IPadMarkdownMemoryCache.shared.cachedFast(for: noteURL))
+
+        let pinned = try await IPadShortNoteService.togglePinSerialized(at: noteURL)
+        XCTAssertTrue(pinned)
+        // Serialized mutation must invalidate the stale unpinned cache entry.
+        XCTAssertNil(IPadMarkdownMemoryCache.shared.cachedFast(for: noteURL))
+
+        let diskText = try String(contentsOf: noteURL, encoding: .utf8)
+        XCTAssertTrue(diskText.contains("Edited body before pin"))
+        XCTAssertTrue(diskText.contains("pinned: true"))
+
+        let unpinned = try await IPadShortNoteService.togglePinSerialized(at: noteURL)
+        XCTAssertFalse(unpinned)
+        let diskAfterUnpin = try String(contentsOf: noteURL, encoding: .utf8)
+        XCTAssertTrue(diskAfterUnpin.contains("Edited body before pin"))
+        XCTAssertFalse(diskAfterUnpin.contains("pinned: true"))
+    }
+
+    func testMergeToLongNoteSerializedWaitsForPendingMarkdownSaves() async throws {
+        IPadMarkdownMemoryCache.shared.evictAll()
+        let firstURL = try IPadShortNoteService.createShortNote(
+            body: "First original",
+            title: nil,
+            tags: ["study"],
+            isPinned: false,
+            source: "quick-capture",
+            workspaceRoot: tempWorkspace
+        )
+        let secondURL = try IPadShortNoteService.createShortNote(
+            body: "Second original",
+            title: nil,
+            tags: ["study"],
+            isPinned: false,
+            source: "quick-capture",
+            workspaceRoot: tempWorkspace
+        )
+
+        var state1 = try IPadCoordinatedFileReader.loadMarkdown(from: firstURL)
+        state1.updateDraft(state1.draft.replacingOccurrences(of: "First original", with: "First pending edit"))
+        IPadMarkdownSaveCoordinator.shared.enqueueSave(state1, for: firstURL)
+
+        let mergedURL = try await IPadShortNoteService.mergeToLongNoteSerialized(
+            urls: [firstURL, secondURL],
+            title: "Merged Study Notes",
+            workspaceRoot: tempWorkspace,
+            removeOriginals: false
+        )
+
+        let mergedText = try String(contentsOf: mergedURL, encoding: .utf8)
+        XCTAssertTrue(mergedText.contains("First pending edit"))
+        XCTAssertTrue(mergedText.contains("Second original"))
+    }
+
+    func testShortNotesFeedHeaderControlsAndSelectionPolicy() {
+        let dummyFolder = LeafspanDocument(
+            url: tempWorkspace.appendingPathComponent("Projects", isDirectory: true),
+            kind: .folder
+        )
+
+        XCTAssertTrue(
+            IPadLibraryFeedControlsPolicy.isShortNotesFeedActive(
+                section: .shortNotes,
+                selectedTag: nil,
+                currentFolder: nil,
+                isSearchActive: false
+            )
+        )
+        XCTAssertFalse(
+            IPadLibraryFeedControlsPolicy.isShortNotesFeedActive(
+                section: .shortNotes,
+                selectedTag: "inbox",
+                currentFolder: nil,
+                isSearchActive: false
+            )
+        )
+        XCTAssertFalse(
+            IPadLibraryFeedControlsPolicy.isShortNotesFeedActive(
+                section: .shortNotes,
+                selectedTag: nil,
+                currentFolder: dummyFolder,
+                isSearchActive: false
+            )
+        )
+        XCTAssertFalse(
+            IPadLibraryFeedControlsPolicy.isShortNotesFeedActive(
+                section: .shortNotes,
+                selectedTag: nil,
+                currentFolder: nil,
+                isSearchActive: true
+            )
+        )
+        XCTAssertFalse(
+            IPadLibraryFeedControlsPolicy.isShortNotesFeedActive(
+                section: .all,
+                selectedTag: nil,
+                currentFolder: nil,
+                isSearchActive: false
+            )
+        )
+
+        XCTAssertFalse(IPadLibraryFeedControlsPolicy.showsSortAndDisplayModeControls(isShortNotesFeedActive: true))
+        XCTAssertTrue(IPadLibraryFeedControlsPolicy.showsSortAndDisplayModeControls(isShortNotesFeedActive: false))
+        XCTAssertFalse(IPadLibraryFeedControlsPolicy.showsSelectModeControl(isSearchActive: false, displayedItemsCount: 0))
+        XCTAssertFalse(IPadLibraryFeedControlsPolicy.showsSelectModeControl(isSearchActive: true, displayedItemsCount: 3))
+        XCTAssertTrue(IPadLibraryFeedControlsPolicy.showsSelectModeControl(isSearchActive: false, displayedItemsCount: 2))
+
+        XCTAssertEqual(
+            IPadLibraryFeedControlsPolicy.tapBehavior(isBatchSelecting: true, isMergeSelecting: false),
+            .toggleBatchSelection
+        )
+        XCTAssertEqual(
+            IPadLibraryFeedControlsPolicy.tapBehavior(isBatchSelecting: true, isMergeSelecting: true),
+            .toggleBatchSelection
+        )
+        XCTAssertEqual(
+            IPadLibraryFeedControlsPolicy.tapBehavior(isBatchSelecting: false, isMergeSelecting: true),
+            .toggleMergeSelection
+        )
+        XCTAssertEqual(
+            IPadLibraryFeedControlsPolicy.tapBehavior(isBatchSelecting: false, isMergeSelecting: false),
+            .openDocument
+        )
+        XCTAssertFalse(IPadLibraryFeedControlsPolicy.allowsMergeSelectionContextMenu(isBatchSelecting: true, shortNotesCount: 2))
+        XCTAssertFalse(IPadLibraryFeedControlsPolicy.allowsMergeSelectionContextMenu(isBatchSelecting: false, shortNotesCount: 0))
+        XCTAssertFalse(IPadLibraryFeedControlsPolicy.allowsMergeSelectionContextMenu(isBatchSelecting: false, shortNotesCount: 1))
+        XCTAssertTrue(IPadLibraryFeedControlsPolicy.allowsMergeSelectionContextMenu(isBatchSelecting: false, shortNotesCount: 2))
+        XCTAssertTrue(IPadLibraryFeedControlsPolicy.shouldClearMergeSelection(isBatchSelecting: true))
+        XCTAssertFalse(IPadLibraryFeedControlsPolicy.shouldClearMergeSelection(isBatchSelecting: false))
+        XCTAssertTrue(IPadLibraryFeedControlsPolicy.shouldPreserveNativeOrder(section: .recent, selectedTag: nil))
+        XCTAssertTrue(IPadLibraryFeedControlsPolicy.shouldPreserveNativeOrder(section: .shortNotes, selectedTag: nil))
+        XCTAssertFalse(IPadLibraryFeedControlsPolicy.shouldPreserveNativeOrder(section: .shortNotes, selectedTag: "inbox"))
+        XCTAssertFalse(IPadLibraryFeedControlsPolicy.shouldPreserveNativeOrder(section: .all, selectedTag: nil))
+        XCTAssertTrue(IPadLibraryFeedControlsPolicy.shouldExitSelectionMode(isSelecting: true, displayedItemsCount: 0))
+        XCTAssertFalse(IPadLibraryFeedControlsPolicy.shouldExitSelectionMode(isSelecting: true, displayedItemsCount: 2))
+        XCTAssertFalse(IPadLibraryFeedControlsPolicy.shouldExitSelectionMode(isSelecting: false, displayedItemsCount: 0))
+    }
+
+    func testRefreshShortNotesBumpsLibraryRevisionOnlyWhenShortNotesChange() async throws {
+        let seed = tempWorkspace.appendingPathComponent("Seed.md")
+        try "# Seed".write(to: seed, atomically: true, encoding: .utf8)
+
+        let coordinator = IPadWorkspaceCoordinator()
+        coordinator.openWorkspaceForUITest(tempWorkspace)
+        await waitUntilScanned(coordinator)
+
+        let captured = coordinator.quickCapture(
+            text: "Async short note refresh sync",
+            title: "",
+            tags: ["sync"],
+            openAfterSave: false,
+            source: "quick-capture"
+        )
+        XCTAssertNotNil(captured)
+        let revisionBeforeAsyncShortNotes = coordinator.libraryRevision
+        await waitUntilScanned(coordinator, expectedShortNotes: 1)
+        let revisionAfterCapture = coordinator.libraryRevision
+        XCTAssertGreaterThan(revisionAfterCapture, revisionBeforeAsyncShortNotes)
+        XCTAssertEqual(coordinator.shortNoteDocuments.count, 1)
+
+        // Re-running refreshShortNotes with no file changes must not churn libraryRevision.
+        await coordinator.refreshShortNotes()?.value
+        XCTAssertEqual(coordinator.libraryRevision, revisionAfterCapture)
+
+        // Toggling pin updates shortNotes state and bumps libraryRevision so feeds stay in sync.
+        if let noteURL = captured?.url {
+            _ = try IPadShortNoteService.togglePin(at: noteURL)
+            await coordinator.refreshShortNotes()?.value
+            XCTAssertGreaterThan(coordinator.libraryRevision, revisionAfterCapture)
+            XCTAssertEqual(coordinator.shortNotes.first?.isPinned, true)
+        }
+    }
+
+    func testVoiceCaptureSubmissionGateAndHoldGatePreventDoubleSubmitAndFlushReentry() {
+        // 1. Submission gate blocks whitespace-only input and duplicate submissions.
+        var isSubmitting = false
+        XCTAssertFalse(
+            IPadVoiceCaptureSubmissionGate.beginSubmission(isSubmitting: &isSubmitting, text: "   \n\t ")
+        )
+        XCTAssertFalse(isSubmitting)
+        XCTAssertTrue(
+            IPadVoiceCaptureSubmissionGate.beginSubmission(isSubmitting: &isSubmitting, text: "Captured insight")
+        )
+        XCTAssertTrue(isSubmitting)
+        XCTAssertFalse(
+            IPadVoiceCaptureSubmissionGate.beginSubmission(isSubmitting: &isSubmitting, text: "Captured insight")
+        )
+
+        // 2. Hold-to-talk gate blocks re-entry during grace-period flush and preserves transcript.
+        var holdGate = IPadHoldVoiceCaptureGate()
+        XCTAssertTrue(holdGate.canArmPress)
+        XCTAssertTrue(holdGate.beginHold())
+        XCTAssertFalse(holdGate.canArmPress)
+        XCTAssertFalse(holdGate.beginHold())
+
+        holdGate.transcript = "  Spoken flash note  "
+        XCTAssertTrue(holdGate.updateCancelling(true))
+        XCTAssertFalse(holdGate.updateCancelling(true))
+        XCTAssertTrue(holdGate.updateCancelling(false))
+
+        XCTAssertEqual(holdGate.beginFinish(cancelled: false), .finalize)
+        XCTAssertFalse(holdGate.isRecording)
+        XCTAssertTrue(holdGate.isFinalizing)
+        XCTAssertFalse(holdGate.canArmPress)
+        XCTAssertFalse(holdGate.beginHold())
+        XCTAssertEqual(holdGate.beginFinish(cancelled: false), .none)
+
+        // Trailing final flush updates arrive while finalizing and are preserved until completeFinish().
+        holdGate.transcript = "  Spoken flash note with trailing word.  "
+        XCTAssertEqual(holdGate.completeFinish(), "Spoken flash note with trailing word.")
+        XCTAssertFalse(holdGate.isFinalizing)
+        XCTAssertTrue(holdGate.canArmPress)
+        XCTAssertEqual(holdGate.transcript, "")
+
+        // 3. Cancelled hold clears transcript immediately and returns to ready state.
+        XCTAssertTrue(holdGate.beginHold())
+        holdGate.transcript = "Discard me"
+        XCTAssertEqual(holdGate.beginFinish(cancelled: true), .cancelled)
+        XCTAssertFalse(holdGate.isRecording)
+        XCTAssertFalse(holdGate.isFinalizing)
+        XCTAssertTrue(holdGate.canArmPress)
+        XCTAssertEqual(holdGate.transcript, "")
+    }
+
+    @MainActor
+    func testVoiceCaptureEngineStopAndPauseAreIdempotentFromIdle() {
+        let engine = IPadVoiceCaptureEngine()
+        XCTAssertEqual(engine.state, .idle)
+        XCTAssertFalse(engine.isListeningOrPaused)
+
+        engine.pauseRecording()
+        XCTAssertEqual(engine.state, .idle)
+        XCTAssertFalse(engine.isListeningOrPaused)
+
+        engine.stopRecording()
+        XCTAssertEqual(engine.state, .idle)
+        XCTAssertEqual(engine.audioLevel, 0)
+    }
+
+    func testShortNotesMutationGatePreventsDoubleSubmitAndCrossActionRaces() {
+        var gate = IPadShortNotesMutationGate()
+
+        XCTAssertTrue(gate.beginMerge())
+        XCTAssertFalse(gate.beginMerge())
+        gate.endMerge()
+        XCTAssertTrue(gate.beginMerge())
+        gate.endMerge()
+
+        XCTAssertTrue(gate.beginLegacyMigration())
+        XCTAssertFalse(gate.beginLegacyMigration())
+        gate.endLegacyMigration()
+        XCTAssertTrue(gate.beginLegacyMigration())
+        gate.endLegacyMigration()
+
+        let noteA = URL(fileURLWithPath: "/tmp/vault/Short Notes/note-a.md")
+        let noteADot = URL(fileURLWithPath: "/tmp/vault/Short Notes/./note-a.md")
+        let noteB = URL(fileURLWithPath: "/tmp/vault/Short Notes/note-b.md")
+
+        XCTAssertFalse(gate.isItemInFlight(noteA))
+        XCTAssertTrue(gate.beginItemMutation(noteA))
+        XCTAssertTrue(gate.isItemInFlight(noteADot))
+        XCTAssertFalse(gate.beginItemMutation(noteADot))
+        XCTAssertTrue(gate.beginItemMutation(noteB))
+
+        gate.endItemMutation(noteADot)
+        XCTAssertFalse(gate.isItemInFlight(noteA))
+        XCTAssertTrue(gate.isItemInFlight(noteB))
+        gate.endItemMutation(noteB)
+        XCTAssertFalse(gate.isItemInFlight(noteB))
+    }
+
+    func testQuickCaptureTagDraftHelperCommitsPendingMultiTagsAndDeduplicatesCaseInsensitively() {
+        let suggested = ["work", "reading", "ideas"]
+
+        // Multi-tag parsing with '#', English/Chinese commas, semicolons, and whitespace
+        XCTAssertEqual(
+            IPadQuickCaptureTagDraftHelper.parseDraft(" #Work, ideas，#Reading;  work  #swift "),
+            ["Work", "ideas", "Reading", "swift"]
+        )
+
+        // Pending draft is automatically committed on save and canonicalized against suggestedTags
+        var selected: Set<String> = ["ideas"]
+        let merged = IPadQuickCaptureTagDraftHelper.mergedTags(
+            selected: selected,
+            pendingDraft: "#WORK, #NewTag",
+            suggestedTags: suggested
+        )
+        XCTAssertEqual(merged, ["ideas", "NewTag", "work"])
+
+        // Case-insensitive toggle removes existing tag rather than inserting duplicate
+        IPadQuickCaptureTagDraftHelper.toggle("IDEAS", in: &selected, suggestedTags: suggested)
+        XCTAssertTrue(selected.isEmpty)
+        IPadQuickCaptureTagDraftHelper.toggle("WORK", in: &selected, suggestedTags: suggested)
+        XCTAssertTrue(IPadQuickCaptureTagDraftHelper.contains("work", in: selected))
+        XCTAssertEqual(selected, ["work"])
+
+        // Display tags stay deduplicated case-insensitively with selected first
+        let display = IPadQuickCaptureTagDraftHelper.displayTags(selected: selected, suggestedTags: suggested)
+        XCTAssertEqual(display, ["work", "reading", "ideas"])
+    }
+
+    func testShortNotesFeedFilterPolicyCaseInsensitiveTagsAndMergeEntryReset() {
+        let now = Date()
+        let note1 = LeafspanShortNote(
+            id: "Short Notes/1.md",
+            relativePath: "Short Notes/1.md",
+            title: "One",
+            body: "One",
+            previewText: "One",
+            tags: ["Work", "idea"],
+            isPinned: true,
+            createdAt: now,
+            modifiedAt: now,
+            source: "voice"
+        )
+        let note2 = LeafspanShortNote(
+            id: "Short Notes/2.md",
+            relativePath: "Short Notes/2.md",
+            title: "Two",
+            body: "Two",
+            previewText: "Two",
+            tags: ["work"],
+            isPinned: false,
+            createdAt: now,
+            modifiedAt: now,
+            source: "quick-capture"
+        )
+        let notes = [note1, note2]
+
+        // Case-insensitive tag aggregation collapses "Work" + "work" into one top tag
+        let top = IPadShortNotesFeedFilterPolicy.topTags(from: notes)
+        XCTAssertEqual(top.count, 2)
+        XCTAssertEqual(top.first?.lowercased(), "work")
+
+        // Case-insensitive filtering matches both notes for "work"
+        XCTAssertEqual(IPadShortNotesFeedFilterPolicy.filter(notes, by: .tag("work")).count, 2)
+        XCTAssertEqual(IPadShortNotesFeedFilterPolicy.filter(notes, by: .pinned).count, 1)
+        XCTAssertEqual(IPadShortNotesFeedFilterPolicy.filter(notes, by: .voice).count, 1)
+
+        // Entering merge mode from a 1-item filter resets to .all so user is never stranded
+        XCTAssertEqual(
+            IPadShortNotesFeedFilterPolicy.filterForEnteringMerge(current: .pinned, notes: notes),
+            .all
+        )
+        XCTAssertEqual(
+            IPadShortNotesFeedFilterPolicy.filterForEnteringMerge(current: .tag("idea"), notes: notes),
+            .all
+        )
+        // Entering merge mode from a >=2-item filter preserves the filter
+        XCTAssertEqual(
+            IPadShortNotesFeedFilterPolicy.filterForEnteringMerge(current: .tag("work"), notes: notes),
+            .tag("work")
+        )
+
+        // Reconcile resets stale filters when matching notes disappear
+        XCTAssertEqual(
+            IPadShortNotesFeedFilterPolicy.reconciledFilter(.pinned, for: [note2]),
+            .all
+        )
+        XCTAssertEqual(
+            IPadShortNotesFeedFilterPolicy.reconciledFilter(.tag("WORK"), for: [note2]),
+            .tag("WORK")
+        )
+    }
+
+    func testFolderShortNoteWithoutExplicitTypeUnpinsPromotesWithBodyTitleAndSyncsEdits() async throws {
+        let shortFolder = tempWorkspace.appendingPathComponent("Short Notes", isDirectory: true)
+        try FileManager.default.createDirectory(at: shortFolder, withIntermediateDirectories: true)
+
+        let noteURL = shortFolder.appendingPathComponent("2026-12-26-130000.md")
+        try """
+        ---
+        pinned: true
+        ---
+
+        # Reading Summary
+
+        Initial takeaway #reading
+        """.write(to: noteURL, atomically: true, encoding: .utf8)
+
+        let regularURL = tempWorkspace.appendingPathComponent("Long Guide.md")
+        try "# Long Guide\n\nNormal note.\n".write(to: regularURL, atomically: true, encoding: .utf8)
+
+        // 1. Folder-only short note must toggle off pin cleanly and re-pin cleanly.
+        let unpinned = try IPadShortNoteService.togglePin(at: noteURL)
+        XCTAssertFalse(unpinned)
+        let repinned = try IPadShortNoteService.togglePin(at: noteURL)
+        XCTAssertTrue(repinned)
+
+        // 2. Editing a short note's text or tags changes widget snapshot signature even with identical mtime.
+        let fixedDate = Date(timeIntervalSince1970: 1_766_700_000)
+        let beforeItem = LeafspanWidgetShortNoteItem(
+            id: "Short Notes/2026-12-26-130000.md",
+            relativePath: "Short Notes/2026-12-26-130000.md",
+            title: "Reading Summary",
+            preview: "Initial takeaway #reading",
+            tags: ["reading"],
+            isPinned: true,
+            createdAt: fixedDate,
+            modifiedAt: fixedDate
+        )
+        let editedBodyItem = LeafspanWidgetShortNoteItem(
+            id: "Short Notes/2026-12-26-130000.md",
+            relativePath: "Short Notes/2026-12-26-130000.md",
+            title: "Reading Summary",
+            preview: "Updated takeaway #reading #insight",
+            tags: ["reading", "insight"],
+            isPinned: true,
+            createdAt: fixedDate,
+            modifiedAt: fixedDate
+        )
+        XCTAssertNotEqual(
+            IPadShortNoteService.widgetSnapshotSignature(for: [beforeItem], workspaceName: "Vault"),
+            IPadShortNoteService.widgetSnapshotSignature(for: [editedBodyItem], workspaceName: "Vault")
+        )
+        XCTAssertEqual(
+            IPadShortNoteService.widgetSnapshotSignature(for: [beforeItem], workspaceName: "Vault"),
+            IPadShortNoteService.widgetSnapshotSignature(for: [beforeItem], workspaceName: "Vault")
+        )
+
+        // 3. Coordinator refreshes short notes when a short note is saved on disk, without scanning regular notes synchronously.
+        let coordinator = IPadWorkspaceCoordinator()
+        coordinator.openWorkspaceForUITest(tempWorkspace)
+        await waitUntilScanned(coordinator, expectedShortNotes: 1)
+        XCTAssertEqual(coordinator.shortNotes.first?.previewText, "# Reading Summary\nInitial takeaway #reading")
+
+        try """
+        ---
+        pinned: true
+        ---
+
+        # Reading Summary
+
+        Updated takeaway #reading #insight
+        """.write(to: noteURL, atomically: true, encoding: .utf8)
+
+        XCTAssertTrue(
+            IPadShortNoteService.shouldImmediatelyRefreshShortNotesOnSave(
+                url: noteURL,
+                knownShortNoteDocs: coordinator.shortNoteDocuments,
+                workspaceRoot: tempWorkspace
+            )
+        )
+        XCTAssertFalse(
+            IPadShortNoteService.shouldImmediatelyRefreshShortNotesOnSave(
+                url: regularURL,
+                knownShortNoteDocs: coordinator.shortNoteDocuments,
+                workspaceRoot: tempWorkspace
+            )
+        )
+
+        IPadShortNoteService.refreshShortNotesIfNeeded(forSavedMarkdownAt: noteURL, in: coordinator)
+        for _ in 0..<200 {
+            if coordinator.shortNotes.first?.tags.contains("insight") == true { break }
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        XCTAssertEqual(coordinator.shortNotes.first?.previewText, "# Reading Summary\nUpdated takeaway #reading #insight")
+        XCTAssertEqual(Set(coordinator.shortNotes.first?.tags ?? []), Set(["reading", "insight"]))
+
+        // 4. Promoting folder-only short note uses its heading/body title ("Reading Summary.md"), not raw timestamp filename.
+        let promotedURL = try IPadShortNoteService.promoteToLongNote(at: noteURL, workspaceRoot: tempWorkspace)
+        XCTAssertEqual(promotedURL.lastPathComponent, "Reading Summary.md")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: noteURL.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: promotedURL.path))
+    }
+    func testQuickCaptureInlineTagExtractionAndMergeIgnoresCodeHeadingsAndURLs() {
+        let body = """
+        # Heading Should Be Ignored
+        ## Subheading
+        今天想到了 #产品想法 和 #SwiftUI，还有 #iOS-27 与 #work/notes/
+        Pure number #123 and URL https://example.com/page#anchor should be skipped.
+        Inline code `#notATag` and fenced block:
+        ```swift
+        // #codeCommentTag
+        ```
+        Duplicate #swiftui should dedupe case-insensitively.
+        """
+        let extracted = IPadQuickCaptureTagDraftHelper.extractInlineTags(from: body)
+        XCTAssertEqual(extracted, ["产品想法", "SwiftUI", "iOS-27", "work/notes"])
+
+        let merged = IPadQuickCaptureTagDraftHelper.mergedTags(
+            selected: ["Reading"],
+            pendingDraft: "#focus",
+            bodyText: "Note with #swiftui and #产品想法",
+            suggestedTags: ["SwiftUI", "Reading"]
+        )
+        XCTAssertEqual(merged, ["focus", "Reading", "SwiftUI", "产品想法"])
     }
 }

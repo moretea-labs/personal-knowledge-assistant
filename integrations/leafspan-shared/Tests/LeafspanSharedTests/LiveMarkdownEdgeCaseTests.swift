@@ -169,7 +169,9 @@ struct LiveMarkdownEdgeCaseTests {
             guard case .wikiLink(_, let target, _, _) = span else { return nil }
             return target
         }
-        #expect(line2WikiLinks.isEmpty)
+        // Escaped `\![[Literal.leafnote]]` exposes `[[Literal.leafnote]]` as a wikilink (not an embed),
+        // while unescaped `![[diagram.png]]` and `![[photo.jpg|Caption]]` must not be hijacked as wikilinks.
+        #expect(line2WikiLinks == ["Literal.leafnote"])
 
         let line3Links = doc.lines[3].inlineSpans.compactMap { span -> (String, String)? in
             guard case .link(let label, let url, _, _) = span else { return nil }
@@ -192,5 +194,186 @@ struct LiveMarkdownEdgeCaseTests {
             }
         }
         #expect(line4LinksAndWikis.isEmpty)
+    }
+
+    @Test("Classifies UTF-8 BOM line-0 fences, indented code, and list-nested code lines accurately")
+    func bomAndLeadingIndentCodeLineClassification() {
+        let bomIndentedCode = "\u{FEFF}    let x = 1\nplain prose"
+        #expect(LeafspanMarkdownBlockClassifier.blockCodeLineFlags(in: bomIndentedCode) == [true, false])
+
+        let bomFence = "\u{FEFF}  ```swift\nlet y = 2\n  ```\noutside\n    indented()"
+        #expect(
+            LeafspanMarkdownBlockClassifier.blockCodeLineFlags(in: bomFence)
+                == [true, true, true, false, true]
+        )
+
+        let listNestedCode = """
+        - item
+          - child
+                nestedCode()
+          - sibling
+        """
+        #expect(
+            LeafspanMarkdownBlockClassifier.blockCodeLineFlags(in: listNestedCode)
+                == [false, false, true, false]
+        )
+    }
+
+    @Test("Classifies BOM list items, indented list-item code, and list-scoped fence closing indentation")
+    func bomListItemAndListScopedFenceIndentBounds() {
+        let bomList = "\u{FEFF}- item\n      codeInList()\noutside"
+        #expect(
+            LeafspanMarkdownBlockClassifier.blockCodeLineFlags(in: bomList)
+                == [false, true, false]
+        )
+
+        let listStartingWithCode = "-     code()\n-    prose"
+        #expect(
+            LeafspanMarkdownBlockClassifier.blockCodeLineFlags(in: listStartingWithCode)
+                == [true, false]
+        )
+
+        let listFenceIndentBounds = """
+        - item
+          ```swift
+        ```
+              ```
+            ```
+        after
+        """
+        // baseIndent is 2; col-0 and col-6 fences do not close; col-4 fence (baseIndent + 2) closes.
+        #expect(
+            LeafspanMarkdownBlockClassifier.blockCodeLineFlags(in: listFenceIndentBounds)
+                == [false, true, true, true, true, false]
+        )
+    }
+
+    @Test("Resets list context on ATX headings, enforces tilde fence rules, handles tab list code, and respects baseIndent")
+    func atxHeadingResetTildeFenceBoundsTabIndentAndBaseIndent() {
+        let headingResetsList = """
+        - item
+        # Heading
+            topLevelCode()
+        """
+        #expect(
+            LeafspanMarkdownBlockClassifier.blockCodeLineFlags(in: headingResetsList)
+                == [false, false, true]
+        )
+
+        let tildeFenceRules = """
+        ~~~~markdown
+        ~~~
+        ~~~~ not-closing
+        ~~~~   
+        after
+        """
+        #expect(
+            LeafspanMarkdownBlockClassifier.blockCodeLineFlags(in: tildeFenceRules)
+                == [true, true, true, true, false]
+        )
+
+        let tabListCode = "-\t\tcode()\n-\tprose"
+        #expect(
+            LeafspanMarkdownBlockClassifier.blockCodeLineFlags(in: tabListCode)
+                == [true, false]
+        )
+
+        let baseIndentFence = "      code()\n    prose\n  ```swift\nlet x = 1\n```\n  ```\nafter"
+        // baseIndent is 2: col-6 is indented code (2+4), col-4 is prose, col-0 fence does not close col-2 fence
+        #expect(
+            LeafspanMarkdownBlockClassifier.blockCodeLineFlags(in: baseIndentFence, baseIndent: 2)
+                == [true, false, true, true, true, true, false]
+        )
+    }
+
+    @Test("Skips frontmatter code-like lines, honors supplied nodes safely, and keeps list continuation after blank line")
+    func frontmatterSkipSuppliedNodesAndBacktickInfoGuard() {
+        let withFrontmatter = """
+        ---
+        title: Test
+            indented: true
+        ```fake
+        ---
+        plain prose
+            realCode()
+        """
+        #expect(
+            LeafspanMarkdownBlockClassifier.blockCodeLineFlags(in: withFrontmatter)
+                == [false, false, false, false, false, false, true]
+        )
+
+        let backtickInfoAndListContinuation = """
+        - item
+
+            continuationParagraph()
+              listCodeAfterBlank()
+        ```lang`extra
+        notCode()
+        """
+        #expect(
+            LeafspanMarkdownBlockClassifier.blockCodeLineFlags(in: backtickInfoAndListContinuation)
+                == [false, false, false, true, false, false]
+        )
+
+        let bomListWithSuppliedNodes = "\u{FEFF}- item\n  codeInOrOut?\n# Heading\n    afterHeading()"
+        let supplied: [LeafspanMindMapNode] = [
+            LeafspanMindMapNode(id: 0, depth: 0, title: "item"),
+            LeafspanMindMapNode(id: 2, depth: 0, title: "Heading"),
+            LeafspanMindMapNode(id: 99, depth: 0, title: "OutOfBounds")
+        ]
+        #expect(
+            LeafspanMarkdownBlockClassifier.blockCodeLineFlags(in: bomListWithSuppliedNodes, nodes: supplied)
+                == [false, false, false, true]
+        )
+    }
+    @Test("Handles ordered list code padding, tab-split fence indentation, and nested list context pops")
+    func orderedListPaddingTabSplitFenceAndNestedListPop() {
+        let orderedPadding = "1.     code()\n2)    prose\n3.     \n"
+        #expect(
+            LeafspanMarkdownBlockClassifier.blockCodeLineFlags(in: orderedPadding)
+                == [true, false, false, false]
+        )
+
+        let tabSplitFence = """
+        - item
+        	```swift
+        let a = 1
+        	```
+        after
+        """
+        // list contentIndent is 2; leading tab expands to col 4 (residual 2 spaces), valid fence at offset 2.
+        #expect(
+            LeafspanMarkdownBlockClassifier.blockCodeLineFlags(in: tabSplitFence)
+                == [false, true, true, true, false]
+        )
+
+        let nestedListPop = """
+        - outer
+          - inner
+                innerCode()
+        - sibling
+              siblingCode()
+            siblingProse
+        """
+        // outer contentIndent=2, inner contentIndent=4 (col 8 is code); sibling resets to contentIndent=2 (col 6 is code, col 4 is prose).
+        #expect(
+            LeafspanMarkdownBlockClassifier.blockCodeLineFlags(in: nestedListPop)
+                == [false, false, true, false, true, false]
+        )
+    }
+
+    @Test("Treats empty leading-zero ordered list markers and CRLF variants as non-container items")
+    func emptyLeadingZeroOrderedListDoesNotOpenContinuationContext() {
+        let emptyLeadingZero = "001. \n    indentedCode()\n002. \r\n    moreCode()\n"
+        #expect(
+            LeafspanMarkdownBlockClassifier.blockCodeLineFlags(in: emptyLeadingZero)
+                == [false, true, false, true, false]
+        )
+
+        let validLeadingZero = "001. item\n     notCodeUnderMarker\n         codeUnderMarker\n"
+        #expect(
+            LeafspanMarkdownBlockClassifier.blockCodeLineFlags(in: validLeadingZero)
+                == [false, false, true, false]
+        )
     }
 }

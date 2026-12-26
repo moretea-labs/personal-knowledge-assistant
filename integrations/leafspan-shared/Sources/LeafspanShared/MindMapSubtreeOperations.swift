@@ -26,13 +26,21 @@ enum LeafspanMindMapSubtreeOperations {
         deeper: Bool
     ) -> Bool {
         let nodeID = context.node.id
+        guard context.parsed.indices.contains(context.position),
+              context.lines.indices.contains(nodeID) else {
+            return false
+        }
         let endLine = LeafspanMindMapLineSupport.shiftSubtreeEndLine(context)
+        guard endLine >= nodeID, endLine <= context.lines.count else {
+            return false
+        }
 
         if LeafspanMindMapLineSupport.isListLine(context.lines[nodeID]) {
             let indent = LeafspanMindMapLineSupport.leadingIndentColumns(in: context.lines[nodeID])
+            let contentStart = min(nodeID + 1, endLine)
             guard LeafspanMindMapLineSupport.hasSafelyIndentedListContent(
                 context.lines,
-                from: nodeID + 1,
+                from: contentStart,
                 to: endLine,
                 baseIndent: indent
             ) else {
@@ -49,6 +57,7 @@ enum LeafspanMindMapSubtreeOperations {
                     return false
                 }
                 return previousStructural.depth == context.node.depth
+                    && context.lines.indices.contains(previousStructural.id)
                     && LeafspanMindMapLineSupport.isListLine(context.lines[previousStructural.id])
             }
 
@@ -60,7 +69,8 @@ enum LeafspanMindMapSubtreeOperations {
                   ) else {
                 return false
             }
-            return LeafspanMindMapLineSupport.isListLine(context.lines[parent.id])
+            return context.lines.indices.contains(parent.id)
+                && LeafspanMindMapLineSupport.isListLine(context.lines[parent.id])
         }
 
         guard let level = LeafspanMindMapLineSupport.headingLevel(in: context.lines[nodeID])
@@ -68,12 +78,16 @@ enum LeafspanMindMapSubtreeOperations {
         let delta = deeper ? 1 : -1
         for candidate in context.parsed
         where candidate.id >= nodeID && candidate.id < endLine {
+            guard context.lines.indices.contains(candidate.id) else {
+                return false
+            }
             guard let candidateLevel = LeafspanMindMapLineSupport.headingLevel(
                 in: context.lines[candidate.id]
             ) else {
                 continue
             }
-            guard (1...6).contains(candidateLevel + delta)
+            let (shiftedLevel, overflow) = candidateLevel.addingReportingOverflow(delta)
+            guard !overflow, (1...6).contains(shiftedLevel)
             else { return false }
         }
 
@@ -85,6 +99,7 @@ enum LeafspanMindMapSubtreeOperations {
                     where: { $0.depth <= context.node.depth }
                   ),
                   previousStructural.depth == context.node.depth,
+                  context.lines.indices.contains(previousStructural.id),
                   LeafspanMindMapLineSupport.headingLevel(
                     in: context.lines[previousStructural.id]
                   ) != nil else {
@@ -98,6 +113,10 @@ enum LeafspanMindMapSubtreeOperations {
     static func canDeleteLeaf(
         _ context: LeafspanMindMapLineSupport.EditContext
     ) -> Bool {
+        guard context.parsed.indices.contains(context.position),
+              context.lines.indices.contains(context.node.id) else {
+            return false
+        }
         if context.position + 1 < context.parsed.count,
            context.parsed[context.position + 1].depth
             > context.node.depth {
@@ -125,8 +144,11 @@ enum LeafspanMindMapSubtreeOperations {
                 ) ?? nextNode
             )
             : nextNode
+        let sliceStart = nodeID + 1
+        let clampedEnd = min(max(attachedEnd, sliceStart), context.lines.count)
+        guard sliceStart <= clampedEnd else { return true }
         return !context.lines[
-            (nodeID + 1)..<attachedEnd
+            sliceStart..<clampedEnd
         ].contains {
             !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         }
@@ -136,6 +158,9 @@ enum LeafspanMindMapSubtreeOperations {
         in context: LeafspanMindMapLineSupport.EditContext,
         direction: LeafspanMindMapSiblingMoveDirection
     ) -> Int? {
+        guard context.lines.indices.contains(context.node.id) else {
+            return nil
+        }
         let parentIDs = LeafspanMindMapProjection.parentByID(
             in: context.parsed
         )
@@ -144,6 +169,7 @@ enum LeafspanMindMapSubtreeOperations {
         )
         let siblings = context.parsed.filter {
             parentIDs[$0.id] == parentIDs[context.node.id]
+                && context.lines.indices.contains($0.id)
                 && LeafspanMindMapLineSupport.isListLine(context.lines[$0.id]) == currentIsList
         }
         guard let index = siblings.firstIndex(
@@ -202,6 +228,7 @@ enum LeafspanMindMapSubtreeOperations {
             nodes: parsed,
             lineCount: count
         )
+        guard endID >= nodeID, endID <= lines.count else { return nil }
         let knownNodeIDs = Set(parsed.map(\.id))
         for index in nodeID..<endID {
             let trimmed = lines[index]
@@ -246,14 +273,18 @@ enum LeafspanMindMapSubtreeOperations {
             at: sourcePosition, nodes: parsed, lineCount: count, lineProvider: { LeafspanMindMapLineSupport.lineAt($0, in: lines) }
         ) ?? sourceSubtreeEnd
         let sourceIndent = LeafspanMindMapLineSupport.leadingIndentColumns(in: lines[nodeID])
-        guard !(nodeID..<sourceEnd).contains(targetID),
-              LeafspanMindMapLineSupport.hasSafelyIndentedListContent(lines, from: nodeID + 1, to: sourceEnd, baseIndent: sourceIndent),
+        guard sourceEnd > nodeID,
+              sourceEnd <= lines.count,
+              !(nodeID..<sourceEnd).contains(targetID),
+              LeafspanMindMapLineSupport.hasSafelyIndentedListContent(lines, from: min(nodeID + 1, sourceEnd), to: sourceEnd, baseIndent: sourceIndent),
               let insertion = resolveListMoveInsertion(
                 lines: lines, parsed: parsed, targetPosition: targetPosition,
                 targetID: targetID, placement: placement, count: count
-              ),
+              ) else { return nil }
+        let (indentDelta, indentOverflow) = insertion.desiredIndent.subtractingReportingOverflow(sourceIndent)
+        guard !indentOverflow,
               let moved = prepareMovedListLines(
-                lines, range: nodeID..<sourceEnd, delta: insertion.desiredIndent - sourceIndent,
+                lines, range: nodeID..<sourceEnd, delta: indentDelta,
                 sourceMarker: sourceMarker, targetMarker: insertion.targetMarker, placement: placement
               ) else { return nil }
 
@@ -278,6 +309,10 @@ enum LeafspanMindMapSubtreeOperations {
         lines: [String], parsed: [LeafspanMindMapNode], targetPosition: Int,
         targetID: Int, placement: LeafspanMindMapDropPlacement, count: Int
     ) -> (insertionLine: Int, desiredIndent: Int, targetMarker: LeafspanMindMapLineSupport.ListMarker?)? {
+        guard lines.indices.contains(targetID),
+              parsed.indices.contains(targetPosition),
+              count >= 0,
+              count <= lines.count else { return nil }
         let targetLine = lines[targetID]
         let targetMarker = LeafspanMindMapLineSupport.listMarker(in: targetLine)
         let targetIsList = targetMarker != nil
@@ -291,16 +326,28 @@ enum LeafspanMindMapSubtreeOperations {
 
         switch placement {
         case .child:
-            if targetIsList, !LeafspanMindMapLineSupport.hasSafelyIndentedListContent(lines, from: targetID + 1, to: targetFirstChild, baseIndent: targetIndent) {
+            guard targetFirstChild >= targetID,
+                  targetFirstChild <= lines.count else { return nil }
+            let (contentStart, startOverflow) = targetID.addingReportingOverflow(1)
+            guard !startOverflow else { return nil }
+            if targetIsList, !LeafspanMindMapLineSupport.hasSafelyIndentedListContent(lines, from: min(contentStart, targetFirstChild), to: targetFirstChild, baseIndent: targetIndent) {
                 return nil
             }
             let desiredIndent: Int
-            if let targetChildID, LeafspanMindMapLineSupport.isListLine(lines[targetChildID]) {
+            if let targetChildID,
+               lines.indices.contains(targetChildID),
+               LeafspanMindMapLineSupport.isListLine(lines[targetChildID]) {
                 // Match the existing children's actual indentation so the moved
                 // branch lands beside them instead of adopting them.
                 desiredIndent = LeafspanMindMapLineSupport.leadingIndentColumns(in: lines[targetChildID])
             } else if targetIsList {
-                desiredIndent = LeafspanMindMapLineSupport.listContinuationIndent(in: targetLine) ?? (targetIndent + 2)
+                if let continuation = LeafspanMindMapLineSupport.listContinuationIndent(in: targetLine) {
+                    desiredIndent = continuation
+                } else {
+                    let (fallbackIndent, overflow) = targetIndent.addingReportingOverflow(2)
+                    guard !overflow else { return nil }
+                    desiredIndent = fallbackIndent
+                }
             } else {
                 desiredIndent = 0
             }
@@ -309,7 +356,12 @@ enum LeafspanMindMapSubtreeOperations {
             guard targetIsList else { return nil }
             return (targetID, targetIndent, targetMarker)
         case .after:
-            guard targetIsList, LeafspanMindMapLineSupport.hasSafelyIndentedListContent(lines, from: targetID + 1, to: targetEnd, baseIndent: targetIndent) else {
+            guard targetIsList,
+                  targetEnd >= targetID,
+                  targetEnd <= lines.count else { return nil }
+            let (afterStart, afterOverflow) = targetID.addingReportingOverflow(1)
+            guard !afterOverflow,
+                  LeafspanMindMapLineSupport.hasSafelyIndentedListContent(lines, from: min(afterStart, targetEnd), to: targetEnd, baseIndent: targetIndent) else {
                 return nil
             }
             return (targetEnd, targetIndent, targetMarker)
@@ -320,6 +372,9 @@ enum LeafspanMindMapSubtreeOperations {
         _ lines: [String], range: Range<Int>, delta: Int,
         sourceMarker: LeafspanMindMapLineSupport.ListMarker, targetMarker: LeafspanMindMapLineSupport.ListMarker?, placement: LeafspanMindMapDropPlacement
     ) -> [String]? {
+        guard !range.isEmpty,
+              range.lowerBound >= 0,
+              range.upperBound <= lines.count else { return nil }
         var moved = Array(lines[range])
         for index in moved.indices where !moved[index].trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             guard let shifted = LeafspanMindMapLineSupport.shiftingIndentation(in: moved[index], by: delta) else { return nil }
@@ -339,6 +394,7 @@ enum LeafspanMindMapSubtreeOperations {
         relativeTo targetID: Int,
         placement: LeafspanMindMapDropPlacement
     ) -> LeafspanMindMapMoveOutcome? {
+        guard nodeID != targetID else { return nil }
         let parsed = LeafspanMindMapProjection.nodes(in: source)
         guard let sourcePosition = parsed.firstIndex(where: { $0.id == nodeID }),
               let targetPosition = parsed.firstIndex(where: { $0.id == targetID }) else {
@@ -357,8 +413,11 @@ enum LeafspanMindMapSubtreeOperations {
 
         let count = LeafspanMindMapLineSupport.contentLineCount(in: source, lines: lines)
         let sourceEnd = LeafspanMindMapLineSupport.subtreeEndLine(at: sourcePosition, nodes: parsed, lineCount: count)
-        guard !(nodeID..<sourceEnd).contains(targetID) else { return nil }
+        guard sourceEnd > nodeID,
+              sourceEnd <= lines.count,
+              !(nodeID..<sourceEnd).contains(targetID) else { return nil }
         let targetEnd = LeafspanMindMapLineSupport.subtreeEndLine(at: targetPosition, nodes: parsed, lineCount: count)
+        guard targetEnd >= targetID, targetEnd <= lines.count else { return nil }
 
         guard let plan = LeafspanMindMapHeadingMoveSupport.insertionPlan(
             targetID: targetID,
@@ -373,11 +432,13 @@ enum LeafspanMindMapSubtreeOperations {
             return nil
         }
 
-        guard let moved = LeafspanMindMapHeadingMoveSupport.relevelSubtree(
+        let (levelDelta, deltaOverflow) = plan.desiredLevel.subtractingReportingOverflow(sourceLevel)
+        guard !deltaOverflow,
+              let moved = LeafspanMindMapHeadingMoveSupport.relevelSubtree(
             Array(lines[nodeID..<sourceEnd]),
             parsed: parsed,
             sourceRange: nodeID..<sourceEnd,
-            delta: plan.desiredLevel - sourceLevel,
+            delta: levelDelta,
             headingLevel: { LeafspanMindMapLineSupport.headingLevel(in: $0) },
             replacingHeadingLevel: { LeafspanMindMapLineSupport.replacingHeadingLevel(in: $0, with: $1) }
         ) else {

@@ -7,6 +7,7 @@ struct IPadLiveMarkdownUITextViewRepresentable: UIViewRepresentable {
     @Binding var selectionBox: Any?
     @Binding var selectionRange: NSRange
     @Binding var requestedFocusRange: NSRange?
+    var requestedScrollRange: Binding<NSRange?>? = nil
     let theme: IPadActiveTheme
     let fontSize: CGFloat
     let lineSpacing: CGFloat
@@ -18,6 +19,34 @@ struct IPadLiveMarkdownUITextViewRepresentable: UIViewRepresentable {
     var externalReferenceDefinitions: [String: String] = [:]
     var currentNoteURL: URL? = nil
     var undoBridge: IPadMarkdownEditorUndoBridge? = nil
+    var centeredColumnMaxWidth: CGFloat? = nil
+    var minimumHorizontalPadding: CGFloat = 0
+    var baseContentInset: UIEdgeInsets? = nil
+    var bottomScrollIndicatorInset: CGFloat = 0
+
+    static func makeLiveTheme(
+        theme: IPadActiveTheme,
+        fontSize: CGFloat,
+        lineSpacing: CGFloat,
+        useSerifFont: Bool
+    ) -> IPadLiveMarkdownTheme {
+        let ink = UIColor(theme.ink)
+        let accent = UIColor(theme.accent)
+        let codeBg = UIColor(theme.codeBackground)
+        return IPadLiveMarkdownTheme(
+            bodyFontSize: fontSize,
+            lineSpacing: lineSpacing,
+            useSerifFont: useSerifFont,
+            inkColor: ink,
+            mutedInkColor: ink.withAlphaComponent(0.58),
+            syntaxRevealColor: ink.withAlphaComponent(0.38),
+            accentColor: accent,
+            linkColor: UIColor.link,
+            codeBackgroundColor: codeBg,
+            codeTextColor: ink,
+            highlightBackgroundColor: UIColor.systemYellow.withAlphaComponent(0.28)
+        )
+    }
 
     static func styleSignature(
         themeRawValue: String,
@@ -71,9 +100,7 @@ struct IPadLiveMarkdownUITextViewRepresentable: UIViewRepresentable {
         textView.allowsEditingTextAttributes = false
         textView.smartQuotesType = .no
         textView.smartDashesType = .no
-        textView.textContainerInset = isScrollEnabled
-            ? UIEdgeInsets(top: 4, left: 0, bottom: 24, right: 0)
-            : UIEdgeInsets(top: 2, left: 0, bottom: 2, right: 0)
+        applyContainerLayout(to: textView)
         textView.textContainer.lineFragmentPadding = 0
         textView.tintColor = UIColor(theme.accent)
 
@@ -89,17 +116,21 @@ struct IPadLiveMarkdownUITextViewRepresentable: UIViewRepresentable {
 
         textView.onCheckboxToggled = { [weak coordinator = context.coordinator, weak textView] result in
             guard let coordinator, let textView else { return }
+            coordinator.lastSyncedText = result.text
             coordinator.parent.text = result.text
             coordinator.restyle(textView)
         }
 
         textView.text = text
+        context.coordinator.lastSyncedText = text
+        context.coordinator.lastTintColorRawValue = theme.rawValue
         context.coordinator.lastNoteURL = currentNoteURL
         context.coordinator.restyle(textView)
         if isScrollEnabled {
             undoBridge?.scheduleAttach(to: textView)
         }
         applyRequestedFocusIfNeeded(to: textView, coordinator: context.coordinator, deferResponder: true)
+        applyRequestedScrollIfNeeded(to: textView, coordinator: context.coordinator)
         return textView
     }
 
@@ -155,12 +186,76 @@ struct IPadLiveMarkdownUITextViewRepresentable: UIViewRepresentable {
         }
     }
 
+    private func applyRequestedScrollIfNeeded(
+        to textView: LiveMarkdownUITextView,
+        coordinator: LiveMarkdownTextViewCoordinator,
+        remainingAttempts: Int = 6
+    ) {
+        guard let scrollRange = requestedScrollRange?.wrappedValue, isScrollEnabled else { return }
+        let scheduledNoteURL = currentNoteURL
+        let delay: TimeInterval = (textView.window == nil || textView.bounds.height < 10) ? 0.04 : 0.0
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak coordinator, weak textView] in
+            guard let coordinator, let textView else { return }
+            guard coordinator.parent.currentNoteURL == scheduledNoteURL,
+                  coordinator.parent.requestedScrollRange?.wrappedValue == scrollRange else {
+                return
+            }
+            if textView.window == nil || textView.bounds.height < 10 {
+                if remainingAttempts > 0 {
+                    coordinator.parent.applyRequestedScrollIfNeeded(
+                        to: textView,
+                        coordinator: coordinator,
+                        remainingAttempts: remainingAttempts - 1
+                    )
+                }
+                return
+            }
+            let liveLen = ((textView.text ?? "") as NSString).length
+            guard let live = IPadLiveMarkdownEditor.resolvedDeferredFocusRange(
+                requestedFocus: scrollRange,
+                currentRequestedFocus: coordinator.parent.requestedScrollRange?.wrappedValue,
+                scheduledNoteURL: scheduledNoteURL,
+                currentNoteURL: coordinator.parent.currentNoteURL,
+                textUTF16Length: liveLen,
+                segmentOffset: coordinator.parent.segmentOffset,
+                isScrollEnabled: coordinator.parent.isScrollEnabled
+            ) else { return }
+            textView.layoutIfNeeded()
+            textView.layoutManager.ensureLayout(for: textView.textContainer)
+            let caret = NSRange(location: NSMaxRange(live.local), length: 0)
+            textView.selectedRange = caret
+            textView.scrollRangeToVisible(live.local)
+            coordinator.parent.selectionRange = NSRange(location: NSMaxRange(live.global), length: 0)
+            coordinator.parent.requestedScrollRange?.wrappedValue = nil
+        }
+    }
+
+    private func applyContainerLayout(to textView: LiveMarkdownUITextView) {
+        let defaultInset = isScrollEnabled
+            ? UIEdgeInsets(top: 4, left: 0, bottom: 24, right: 0)
+            : UIEdgeInsets(top: 2, left: 0, bottom: 2, right: 0)
+        textView.centeredColumnMaxWidth = isScrollEnabled ? centeredColumnMaxWidth : nil
+        textView.minimumHorizontalPadding = isScrollEnabled ? minimumHorizontalPadding : 0
+        textView.baseContentInset = baseContentInset ?? defaultInset
+        textView.syncTextContainerInsetIfNeeded()
+        let indicatorBottom = isScrollEnabled ? max(0, bottomScrollIndicatorInset) : 0
+        let desiredIndicatorInsets = UIEdgeInsets(top: 0, left: 0, bottom: indicatorBottom, right: 0)
+        if textView.verticalScrollIndicatorInsets != desiredIndicatorInsets {
+            textView.verticalScrollIndicatorInsets = desiredIndicatorInsets
+        }
+    }
+
     func updateUIView(_ textView: LiveMarkdownUITextView, context: Context) {
         context.coordinator.parent = self
-        textView.tintColor = UIColor(theme.accent)
+        if context.coordinator.lastTintColorRawValue != theme.rawValue {
+            context.coordinator.lastTintColorRawValue = theme.rawValue
+            textView.tintColor = UIColor(theme.accent)
+        }
+        applyContainerLayout(to: textView)
 
         let noteChanged = context.coordinator.lastNoteURL != currentNoteURL
-        if noteChanged || (textView.markedTextRange == nil && !textView.isScribbleWriting && textView.text != text) {
+        let bindingDiverged = context.coordinator.lastSyncedText != text
+        if noteChanged || (bindingDiverged && textView.markedTextRange == nil && !textView.isScribbleWriting && textView.text != text) {
             if noteChanged { context.coordinator.lastNoteURL = currentNoteURL }
             context.coordinator.isProgrammaticUpdate = true
             let finalRange: NSRange
@@ -176,10 +271,11 @@ struct IPadLiveMarkdownUITextViewRepresentable: UIViewRepresentable {
                         chosen = NSRange(location: localLoc, length: min(max(0, globalRange.length), maxLen - localLoc))
                     }
                 }
-                finalRange = textView.applyExternalTextPreservingUndo(text, selection: chosen)
+                finalRange = textView.applyExternalTextPreservingUndo(text, selection: chosen, registerUndo: isScrollEnabled)
             }
+            context.coordinator.lastSyncedText = text
             context.coordinator.isProgrammaticUpdate = false
-            context.coordinator.restyle(textView)
+            context.coordinator.restyle(textView, forceFullRestyle: noteChanged)
             let globalFinal = NSRange(location: finalRange.location + segmentOffset, length: finalRange.length)
             if selectionRange != globalFinal {
                 let scheduledNoteURL = currentNoteURL
@@ -196,11 +292,12 @@ struct IPadLiveMarkdownUITextViewRepresentable: UIViewRepresentable {
             context.coordinator.restyleIfThemeChanged(textView)
         }
         if isScrollEnabled {
-            undoBridge?.scheduleAttach(to: textView)
+            undoBridge?.scheduleAttach(to: textView, isSegmented: false)
         } else {
-            undoBridge?.scheduleRefresh(for: textView)
+            undoBridge?.scheduleRefresh(for: textView, isSegmented: true)
         }
         applyRequestedFocusIfNeeded(to: textView, coordinator: context.coordinator, deferResponder: false)
+        applyRequestedScrollIfNeeded(to: textView, coordinator: context.coordinator)
     }
 
     final class LiveMarkdownTextViewCoordinator: NSObject, UITextViewDelegate, UIScribbleInteractionDelegate, UIGestureRecognizerDelegate {
@@ -208,6 +305,8 @@ struct IPadLiveMarkdownUITextViewRepresentable: UIViewRepresentable {
         var lastNoteURL: URL?
         var isProgrammaticUpdate = false
         private var isRestyling = false
+        var lastSyncedText: String = ""
+        var lastTintColorRawValue: String = ""
         private var lastThemeSignature: String = ""
         private var lastFittedHeight: CGFloat = 0
         private var lastStyledTextHash: Int = 0
@@ -270,10 +369,11 @@ struct IPadLiveMarkdownUITextViewRepresentable: UIViewRepresentable {
                 return
             }
             let updated = tv.text ?? ""
+            lastSyncedText = updated
             if parent.text != updated {
                 parent.text = updated
             }
-            parent.undoBridge?.attach(to: tv)
+            parent.undoBridge?.attach(to: tv, isSegmented: !parent.isScrollEnabled)
             restyle(tv)
         }
 
@@ -309,6 +409,7 @@ struct IPadLiveMarkdownUITextViewRepresentable: UIViewRepresentable {
                 let safeLoc = min(continued.selection.location, maxLen)
                 let nextRange = NSRange(location: safeLoc, length: 0)
                 tv.selectedRange = nextRange
+                lastSyncedText = continued.text
                 parent.text = continued.text
                 let globalNext = NSRange(location: nextRange.location + parent.segmentOffset, length: nextRange.length)
                 let globalDoc: String
@@ -386,7 +487,7 @@ struct IPadLiveMarkdownUITextViewRepresentable: UIViewRepresentable {
 
         func textViewDidBeginEditing(_ textView: UITextView) {
             guard let tv = textView as? LiveMarkdownUITextView else { return }
-            parent.undoBridge?.attach(to: tv)
+            parent.undoBridge?.attach(to: tv, isSegmented: !parent.isScrollEnabled)
             restyle(tv, focusedOverride: true)
         }
 
@@ -476,7 +577,7 @@ struct IPadLiveMarkdownUITextViewRepresentable: UIViewRepresentable {
             textView.typingAttributes = resolvedTyping
         }
 
-        func restyle(_ textView: LiveMarkdownUITextView, focusedOverride: Bool? = nil) {
+        func restyle(_ textView: LiveMarkdownUITextView, focusedOverride: Bool? = nil, forceFullRestyle: Bool = false) {
             guard !isRestyling else { return }
             isRestyling = true
             defer { isRestyling = false }
@@ -485,6 +586,13 @@ struct IPadLiveMarkdownUITextViewRepresentable: UIViewRepresentable {
             let savedOffset = textView.contentOffset
             let currentText = textView.text ?? ""
             let isFocused = focusedOverride ?? textView.isFirstResponder
+            let prevDoc = forceFullRestyle ? nil : cachedDocument
+            let prevSelection = lastStyledSelection
+            let prevFocused = lastStyledFocused
+            let prevThemeSig = lastThemeSignature
+            let newThemeSig = themeSignature()
+
+            lastSyncedText = currentText
             lastStyledTextHash = currentText.hashValue
             lastStyledLength = (currentText as NSString).length
             lastStyledSelection = savedSelection
@@ -492,7 +600,7 @@ struct IPadLiveMarkdownUITextViewRepresentable: UIViewRepresentable {
             lastStyledActiveBounds = isFocused
                 ? LeafspanLiveMarkdownEngine.activeLineBounds(in: currentText, selection: savedSelection)
                 : nil
-            lastThemeSignature = themeSignature()
+            lastThemeSignature = newThemeSig
 
             let externalRefs = parent.externalReferenceDefinitions
             let liveTheme = makeLiveTheme()
@@ -501,7 +609,12 @@ struct IPadLiveMarkdownUITextViewRepresentable: UIViewRepresentable {
                 selection: savedSelection,
                 theme: liveTheme,
                 externalReferenceDefinitions: externalRefs,
-                isFocused: isFocused
+                isFocused: isFocused,
+                previousDocument: prevDoc,
+                previousSelection: prevSelection,
+                previousIsFocused: prevFocused,
+                previousThemeSignature: prevThemeSig,
+                themeSignature: newThemeSig
             )
             if NSMaxRange(savedSelection) <= textView.textStorage.length,
                textView.selectedRange != savedSelection {
@@ -522,21 +635,11 @@ struct IPadLiveMarkdownUITextViewRepresentable: UIViewRepresentable {
         }
 
         private func makeLiveTheme() -> IPadLiveMarkdownTheme {
-            let ink = UIColor(parent.theme.ink)
-            let accent = UIColor(parent.theme.accent)
-            let codeBg = UIColor(parent.theme.codeBackground)
-            return IPadLiveMarkdownTheme(
-                bodyFontSize: parent.fontSize,
+            IPadLiveMarkdownUITextViewRepresentable.makeLiveTheme(
+                theme: parent.theme,
+                fontSize: parent.fontSize,
                 lineSpacing: parent.lineSpacing,
-                useSerifFont: parent.useSerifFont,
-                inkColor: ink,
-                mutedInkColor: ink.withAlphaComponent(0.58),
-                syntaxRevealColor: ink.withAlphaComponent(0.38),
-                accentColor: accent,
-                linkColor: accent,
-                codeBackgroundColor: codeBg,
-                codeTextColor: ink,
-                highlightBackgroundColor: UIColor.systemYellow.withAlphaComponent(0.28)
+                useSerifFont: parent.useSerifFont
             )
         }
     }

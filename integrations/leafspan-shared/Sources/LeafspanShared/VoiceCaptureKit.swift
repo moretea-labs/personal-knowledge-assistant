@@ -99,6 +99,12 @@ public final class LeafspanVoiceCaptureEngine: ObservableObject {
     private var sessionToken: UInt64 = 0
     private var isFinalResultReceived: Bool = false
     private var isFinishingGracefully: Bool = false
+    #if os(iOS)
+    private var isAudioSessionActive: Bool = false
+    private nonisolated static let audioSessionQueue = DispatchQueue(label: "com.leafspan.voiceCapture.audioSession", qos: .utility)
+    private nonisolated static let audioSessionStateLock = NSLock()
+    private nonisolated(unsafe) static var audioSessionGeneration: UInt64 = 0
+    #endif
 
     public init() {}
 
@@ -131,7 +137,7 @@ public final class LeafspanVoiceCaptureEngine: ObservableObject {
         }
         state = .paused
         #if os(iOS)
-        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        deactivateAudioSessionIfNeeded()
         #endif
     }
 
@@ -235,9 +241,29 @@ public final class LeafspanVoiceCaptureEngine: ObservableObject {
             break
         }
         #if os(iOS)
-        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        deactivateAudioSessionIfNeeded()
         #endif
     }
+
+    #if os(iOS)
+    private func deactivateAudioSessionIfNeeded() {
+        guard isAudioSessionActive else { return }
+        isAudioSessionActive = false
+        let generation: UInt64 = {
+            Self.audioSessionStateLock.lock()
+            defer { Self.audioSessionStateLock.unlock() }
+            Self.audioSessionGeneration &+= 1
+            return Self.audioSessionGeneration
+        }()
+        Self.audioSessionQueue.async {
+            Self.audioSessionStateLock.lock()
+            let isCurrent = Self.audioSessionGeneration == generation
+            Self.audioSessionStateLock.unlock()
+            guard isCurrent else { return }
+            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        }
+    }
+    #endif
 
     private func beginAudioSessionAndRecognition(
         activeToken: UInt64,
@@ -252,9 +278,13 @@ public final class LeafspanVoiceCaptureEngine: ObservableObject {
 
         do {
             #if os(iOS)
+            Self.audioSessionStateLock.lock()
+            Self.audioSessionGeneration &+= 1
+            Self.audioSessionStateLock.unlock()
             let session = AVAudioSession.sharedInstance()
             try session.setCategory(.record, mode: .measurement, options: .duckOthers)
             try session.setActive(true, options: .notifyOthersOnDeactivation)
+            isAudioSessionActive = true
             #endif
 
             let engine = AVAudioEngine()

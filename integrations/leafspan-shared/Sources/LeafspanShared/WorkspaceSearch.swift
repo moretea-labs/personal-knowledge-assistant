@@ -55,6 +55,8 @@ public final class LeafspanWorkspaceSearchCache: @unchecked Sendable {
         lock.unlock()
     }
 
+    private static let leafnoteDescriptorFilenames = ["manifest.json", "document.json"]
+
     public func invalidate(path: String) {
         let stdURL = URL(fileURLWithPath: path).standardizedFileURL
         let stdPath = stdURL.path
@@ -64,8 +66,28 @@ public final class LeafspanWorkspaceSearchCache: @unchecked Sendable {
             if let removed = entries.removeValue(forKey: candidate) {
                 currentTotalBytes = max(0, currentTotalBytes - removed.bytes)
             }
-            let leafnoteDescriptor = candidate + "/document.json"
-            if let removed = entries.removeValue(forKey: leafnoteDescriptor) {
+            for filename in Self.leafnoteDescriptorFilenames {
+                let leafnoteDescriptor = candidate == "/" ? "/\(filename)" : "\(candidate)/\(filename)"
+                if let removed = entries.removeValue(forKey: leafnoteDescriptor) {
+                    currentTotalBytes = max(0, currentTotalBytes - removed.bytes)
+                }
+            }
+        }
+        lock.unlock()
+    }
+
+    public func invalidateSubtree(path: String) {
+        let stdURL = URL(fileURLWithPath: path).standardizedFileURL
+        let stdPath = stdURL.path
+        let canonicalPath = stdURL.resolvingSymlinksInPath().standardizedFileURL.path
+        let candidates = Set([stdPath, canonicalPath])
+        let prefixes = candidates.map { $0 == "/" ? "/" : ($0.hasSuffix("/") ? $0 : $0 + "/") }
+        lock.lock()
+        let matchingKeys = entries.keys.filter { key in
+            candidates.contains(key) || prefixes.contains(where: { key.hasPrefix($0) })
+        }
+        for key in matchingKeys {
+            if let removed = entries.removeValue(forKey: key) {
                 currentTotalBytes = max(0, currentTotalBytes - removed.bytes)
             }
         }
@@ -90,9 +112,12 @@ public final class LeafspanWorkspaceSearchCache: @unchecked Sendable {
         defer { lock.unlock() }
         var removedCount = 0
         for key in Array(entries.keys) where prefixes.contains(where: { key.hasPrefix($0) }) {
-            let isDocumentAlive = expandedValidPaths.contains(key)
-                || (key.hasSuffix("/document.json")
-                    && expandedValidPaths.contains(String(key.dropLast("/document.json".count))))
+            let isLeafnoteDescriptorAlive = Self.leafnoteDescriptorFilenames.contains { filename in
+                let suffix = "/\(filename)"
+                return key.hasSuffix(suffix)
+                    && expandedValidPaths.contains(String(key.dropLast(suffix.count)))
+            }
+            let isDocumentAlive = expandedValidPaths.contains(key) || isLeafnoteDescriptorAlive
             if !isDocumentAlive, let removed = entries.removeValue(forKey: key) {
                 currentTotalBytes = max(0, currentTotalBytes - removed.bytes)
                 removedCount += 1
@@ -231,6 +256,7 @@ public enum LeafspanWorkspaceSearch {
         let fuzzyQueryTerms: [[Character]?]
         let queryTransliteration: LeafspanSearchTransliterationKey
         let canMatchPinyin: Bool
+        let queryContainsHan: Bool
         let rootTransliterationLength: Int
         let canonicalRootTransliterationLength: Int
     }
@@ -251,7 +277,7 @@ public enum LeafspanWorkspaceSearch {
             return Result()
         }
         var state = BodyReadState(remainingBytes: max(0, limits.totalBytes))
-        var ranked: [(hit: LeafspanSearchHit, rank: Int, order: Int)] = []
+        var ranked: [(item: LeafspanSearchDocument, content: String?, transliterationMatch: Range<String.Index>?, rank: Int, order: Int)] = []
 
         for (order, entry) in entries.enumerated() {
             if Task.isCancelled { break }
@@ -271,8 +297,16 @@ public enum LeafspanWorkspaceSearch {
         }
         ranked.sort { $0.rank == $1.rank ? $0.order < $1.order : $0.rank < $1.rank }
         state.coverage.limited = state.coverage.limited || ranked.count > limits.results
+        let hits = ranked.prefix(limits.results).map { match in
+            buildSearchHit(
+                item: match.item,
+                content: match.content,
+                transliterationMatch: match.transliterationMatch,
+                terms: prepared.terms
+            )
+        }
         return Result(
-            hits: ranked.prefix(limits.results).map(\.hit),
+            hits: hits,
             coverage: state.coverage
         )
     }
@@ -312,6 +346,7 @@ public enum LeafspanWorkspaceSearch {
         let foldedCanonicalFolderPrefix = foldedCanonicalRootPath.hasSuffix("/") ? foldedCanonicalRootPath : foldedCanonicalRootPath + "/"
         // Normalize the query once. NaturalLanguage tokenization and pinyin
         // transforms are substantially more expensive than literal path checks.
+        let queryContainsHan = LeafspanChineseTokenizer.containsHan(query)
         let queryTransliteration = queryTransliterationKey(query)
         let canMatchPinyin = queryTransliteration.value.count >= 4
         let rootTransliterationLength = canMatchPinyin
@@ -340,6 +375,7 @@ public enum LeafspanWorkspaceSearch {
             fuzzyQueryTerms: terms.map(fuzzyQueryCharacters),
             queryTransliteration: queryTransliteration,
             canMatchPinyin: canMatchPinyin,
+            queryContainsHan: queryContainsHan,
             rootTransliterationLength: rootTransliterationLength,
             canonicalRootTransliterationLength: canonicalRootTransliterationLength
         )
@@ -355,7 +391,7 @@ public enum LeafspanWorkspaceSearch {
         limits: Limits,
         cache: LeafspanWorkspaceSearchCache?,
         state: inout BodyReadState
-    ) -> (hit: LeafspanSearchHit, rank: Int, order: Int)? {
+    ) -> (item: LeafspanSearchDocument, content: String?, transliterationMatch: Range<String.Index>?, rank: Int, order: Int)? {
         let item = entry.item
         let matchedPrefixLength: Int
         let matchedRootTransliterationLength: Int
@@ -381,13 +417,20 @@ public enum LeafspanWorkspaceSearch {
         )
         let rawPathTerms = prepared.foldedTerms.allSatisfy { foldedPath.contains($0) }
         let fuzzyPathTerms = matchesFuzzyTerms(in: foldedPath, rawText: path, prepared: prepared)
-        let pathPinyinMatch = prepared.canMatchPinyin && !rawPathTerms
+        let pathPinyinMatch = !rawPathTerms
+            && isPinyinEligible(candidate: path, prepared: prepared)
             && matchesTransliteration(
                 entry.pathTransliterationKey,
                 query: prepared.queryTransliteration,
                 minimumTokenStart: matchedRootTransliterationLength
             )
-        let nameMatch = fuzzyPathTerms || pathPinyinMatch
+        let namePinyinMatch = !rawPathTerms
+            && isPinyinEligible(candidate: entry.item.name, prepared: prepared)
+            && matchesTransliteration(
+                entry.nameTransliterationKey,
+                query: prepared.queryTransliteration
+            )
+        let nameMatch = fuzzyPathTerms || pathPinyinMatch || namePinyinMatch
         var content: String?
         var containmentValidated = false
         let isLeafnote = item.url.pathExtension.lowercased() == "leafnote"
@@ -420,16 +463,11 @@ public enum LeafspanWorkspaceSearch {
             entry: entry,
             rawPathTerms: rawPathTerms,
             fuzzyPathTerms: fuzzyPathTerms,
+            namePinyinMatch: namePinyinMatch,
             pathPinyinMatch: pathPinyinMatch,
             prepared: prepared
         )
-        let hit = buildSearchHit(
-            item: item,
-            content: content,
-            transliterationMatch: bodyMatch.transliterationMatch,
-            terms: prepared.terms
-        )
-        return (hit, rank, order)
+        return (item, content, bodyMatch.transliterationMatch, rank, order)
     }
 
     private static func foldedRelativePath(
@@ -486,19 +524,16 @@ public enum LeafspanWorkspaceSearch {
             return draft
         }
         if isLeafnote {
-            let descriptorURL = item.url.appendingPathComponent("document.json", isDirectory: false)
-            if LeafspanSearchFileAccess.isDataless(descriptorURL) {
-                state.coverage.skippedFiles += 1
-                return nil
-            }
             if state.attemptedFiles >= limits.files || state.remainingBytes <= 0 {
                 state.coverage.limited = true
                 state.coverage.skippedFiles += 1
                 return nil
             }
-            guard let descriptorStamp = LeafspanSearchFileAccess.fileStampIfContained(
-                descriptorURL, inRootPath: prepared.rootPath, canonicalRootPath: prepared.canonicalRootPath
-            ) else {
+            guard let descriptorURL = resolveLeafnoteDescriptorURL(for: item.url),
+                  let descriptorStamp = LeafspanSearchFileAccess.fileStampIfContained(
+                    descriptorURL, inRootPath: prepared.rootPath, canonicalRootPath: prepared.canonicalRootPath
+                  ),
+                  !descriptorStamp.isDataless else {
                 state.coverage.skippedFiles += 1
                 return nil
             }
@@ -511,7 +546,7 @@ public enum LeafspanWorkspaceSearch {
                 reader: readLeafnoteSearchableText
             )
         }
-        if LeafspanSearchFileAccess.isDataless(item.url) {
+        if itemStamp.isDataless {
             state.coverage.skippedFiles += 1
             return nil
         }
@@ -567,16 +602,28 @@ public enum LeafspanWorkspaceSearch {
             foldedPath.contains(prepared.foldedTerms[index]) || contains(body, prepared.terms[index])
         }
         if literalMatch { return (true, nil) }
+        guard prepared.canMatchPinyin, !prepared.queryContainsHan else { return (false, nil) }
         let transliterationMatch = transliteratedMatchRange(
             in: body, query: prepared.queryTransliteration
         )
         return (transliterationMatch != nil, transliterationMatch)
     }
 
+    private static func isPinyinEligible(
+        candidate: String,
+        prepared: PreparedSearchQuery
+    ) -> Bool {
+        guard prepared.canMatchPinyin else { return false }
+        guard prepared.queryContainsHan else { return true }
+        if candidate.utf8.allSatisfy({ $0 < 0x80 }) { return true }
+        return !LeafspanChineseTokenizer.containsHan(candidate)
+    }
+
     private static func rankForMatch(
         entry: LeafspanSearchEntry,
         rawPathTerms: Bool,
         fuzzyPathTerms: Bool,
+        namePinyinMatch: Bool,
         pathPinyinMatch: Bool,
         prepared: PreparedSearchQuery
     ) -> Int {
@@ -585,13 +632,11 @@ public enum LeafspanWorkspaceSearch {
         let fuzzyNameTerms = matchesFuzzyTerms(
             in: entry.foldedName, rawText: entry.item.name, prepared: prepared
         )
-        let namePinyinMatch = prepared.canMatchPinyin
-            && !exactNameMatch && !rawNameTerms && !rawPathTerms
-            && matchesTransliteration(entry.nameTransliterationKey, query: prepared.queryTransliteration)
+        let effectiveNamePinyinMatch = namePinyinMatch && !exactNameMatch && !rawNameTerms && !rawPathTerms
         if exactNameMatch { return 0 }
         if rawNameTerms { return 1 }
         if rawPathTerms { return 2 }
-        if namePinyinMatch { return 3 }
+        if effectiveNamePinyinMatch { return 3 }
         if pathPinyinMatch { return 4 }
         if fuzzyNameTerms { return 5 }
         if fuzzyPathTerms { return 6 }
@@ -888,7 +933,8 @@ public enum LeafspanWorkspaceSearch {
     }
 
     private static func contains(_ text: String, _ query: String) -> Bool {
-        text.range(of: query, options: [.caseInsensitive, .diacriticInsensitive]) != nil
+        if text.contains(query) { return true }
+        return text.range(of: query, options: [.caseInsensitive, .diacriticInsensitive]) != nil
     }
 
     private static func excerpt(
@@ -913,25 +959,15 @@ public enum LeafspanWorkspaceSearch {
             + (end < text.endIndex ? "…" : "")
     }
 
+    private static func resolveLeafnoteDescriptorURL(for packageURL: URL) -> URL? {
+        LeafspanSearchFileAccess.resolveLeafnoteDescriptorURL(for: packageURL)
+    }
+
     private static func readLeafnoteSearchableText(_ descriptorURL: URL, maxBytes: Int) -> (text: String, bytes: Int)? {
-        guard maxBytes > 0 else { return nil }
-        let descriptor = Darwin.open(descriptorURL.path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
-        guard descriptor >= 0 else { return nil }
-        let file = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
-        defer { try? file.close() }
-        var info = stat()
-        guard fstat(descriptor, &info) == 0,
-              info.st_mode & mode_t(S_IFMT) == mode_t(S_IFREG),
-              info.st_flags & UInt32(SF_DATALESS) == 0,
-              info.st_size <= maxBytes,
-              let raw = try? file.read(upToCount: maxBytes + 1), raw.count <= maxBytes else {
+        guard let result = LeafspanSearchFileAccess.readLeafnoteDescriptor(descriptorURL, maxBytes: maxBytes) else {
             return nil
         }
-        let payload = raw.starts(with: [0xEF, 0xBB, 0xBF]) ? Data(raw.dropFirst(3)) : raw
-        guard let decoded = try? JSONDecoder().decode(LeafspanInkDocumentDescriptor.self, from: payload) else {
-            return nil
-        }
-        return (decoded.searchableText, raw.count)
+        return (result.descriptor.searchableText, result.bytes)
     }
 
     private static func readLocalMarkdown(_ url: URL, maxBytes: Int) -> (text: String, bytes: Int)? {

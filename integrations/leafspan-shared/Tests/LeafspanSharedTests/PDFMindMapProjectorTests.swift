@@ -257,4 +257,109 @@ final class PDFMindMapProjectorTests: XCTestCase {
         XCTAssertTrue(result.markdown.contains("  - Anchor page mismatch ([p. 3](Notes.pdf#page=3))"))
         XCTAssertFalse(result.markdown.contains("page=99"))
     }
+
+    func testExtractOutlineHandlesIntMaxWithoutOverflowAndNonPositiveDepth() {
+        let doc = PDFDocument()
+        let page1 = PDFPage()
+        doc.insert(page1, at: 0)
+
+        let root = PDFOutline()
+        let ch1 = PDFOutline()
+        ch1.label = "Chapter 1"
+        ch1.destination = PDFDestination(page: page1, at: CGPoint(x: 0, y: 700))
+        root.insertChild(ch1, at: 0)
+        doc.outlineRoot = root
+
+        let extracted = LeafspanPDFMindMapProjector.extractOutline(from: doc, maxNodes: Int.max)
+        XCTAssertEqual(extracted.count, 1)
+        XCTAssertEqual(extracted.first?.title, "Chapter 1")
+
+        let zeroDepth = LeafspanPDFMindMapProjector.extractOutline(from: doc, maxDepth: 0, maxNodes: 10)
+        XCTAssertTrue(zeroDepth.isEmpty)
+    }
+
+    func testExtractOutlineNormalizesCRLFLabelsToSingleSpace() {
+        let doc = PDFDocument()
+        let page1 = PDFPage()
+        doc.insert(page1, at: 0)
+
+        let root = PDFOutline()
+        let ch1 = PDFOutline()
+        ch1.label = "Chapter 1\r\nIntro\u{2028}Section"
+        ch1.destination = PDFDestination(page: page1, at: CGPoint(x: 0, y: 700))
+        root.insertChild(ch1, at: 0)
+        doc.outlineRoot = root
+
+        let extracted = LeafspanPDFMindMapProjector.extractOutline(from: doc)
+        XCTAssertEqual(extracted.first?.title, "Chapter 1 Intro Section")
+    }
+
+    func testProjectFiltersBlankTagsAndOmitsInvalidPageLinks() {
+        let json = """
+        {
+            "id": "00000000-0000-0000-0000-000000000001",
+            "pdfKey": "Notes.pdf",
+            "page": 0,
+            "quote": "Unpaged note",
+            "note": "Needs manual check",
+            "color": "yellow",
+            "createdAt": 0
+        }
+        """.data(using: .utf8)!
+        let invalidPage = try! JSONDecoder().decode(LeafspanPDFStudyRecord.self, from: json)
+        let validPage = LeafspanPDFStudyRecord(
+            pdfKey: "Notes.pdf",
+            page: 2,
+            quote: "Valid highlight"
+        )
+        var options = LeafspanPDFMindMapProjectionOptions(tags: ["  ", "", "pdf-mindmap", "\n"])
+        options.maxQuoteLength = 0
+
+        let result = LeafspanPDFMindMapProjector.project(
+            title: "Notes",
+            pdfLinkPath: "Notes.pdf",
+            outline: [],
+            annotations: [invalidPage, validPage],
+            options: options
+        )
+
+        XCTAssertEqual(invalidPage.page, 1)
+        XCTAssertTrue(result.markdown.contains("tags: [pdf-mindmap]"))
+        XCTAssertFalse(result.markdown.contains("\"\""))
+        XCTAssertTrue(result.markdown.contains("- [Page 1](Notes.pdf#page=1)"))
+        XCTAssertTrue(result.markdown.contains("- [Page 2](Notes.pdf#page=2)"))
+        XCTAssertFalse(result.markdown.contains("#page=0"))
+        XCTAssertFalse(result.markdown.contains("[p. 0]"))
+        XCTAssertTrue(result.markdown.contains("  - V… ([p. 2](Notes.pdf#page=2))"))
+        XCTAssertTrue(result.markdown.contains("  - U… ([p. 1](Notes.pdf#page=1))"))
+        XCTAssertTrue(result.markdown.contains("    > Needs manual check"))
+    }
+
+    func testProjectNormalizesCRLFInTitleOutlineAndAnnotations() {
+        let outline = [
+            LeafspanPDFOutlineItem(title: "Part 1\r\nOverview", page: 1)
+        ]
+        let record = LeafspanPDFStudyRecord(
+            pdfKey: "Notes.pdf",
+            page: 1,
+            quote: "First\r\nSecond",
+            note: "Line A\r\nLine B"
+        )
+        let result = LeafspanPDFMindMapProjector.project(
+            title: "My\r\nBook",
+            pdfLinkPath: "Notes.pdf",
+            outline: outline,
+            annotations: [record],
+            options: LeafspanPDFMindMapProjectionOptions(includeFrontmatter: false)
+        )
+
+        XCTAssertTrue(result.markdown.contains("# My Book"))
+        XCTAssertTrue(result.markdown.contains("- Part 1 Overview ([p. 1](Notes.pdf#page=1))"))
+        XCTAssertTrue(result.markdown.contains("  - First Second ([p. 1](Notes.pdf#page=1))"))
+        XCTAssertTrue(result.markdown.contains("    > Line A Line B"))
+        XCTAssertFalse(result.markdown.contains("  Book"))
+        XCTAssertFalse(result.markdown.contains("  Overview"))
+        XCTAssertFalse(result.markdown.contains("  Second"))
+        XCTAssertFalse(result.markdown.contains("  Line B"))
+    }
 }

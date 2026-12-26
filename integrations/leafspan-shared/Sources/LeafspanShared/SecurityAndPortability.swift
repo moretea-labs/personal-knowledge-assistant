@@ -655,7 +655,8 @@ public enum LeafspanPortableExportManager: Sendable {
         var totalBytes: UInt64 = 0
         for (metaName, metaData) in extraUserMetadata.sorted(by: { $0.key < $1.key }) {
             let safeRel = ".leafspan/\(metaName)"
-            guard case .success(let targetFile) = LeafspanPathSecurity.validateRelativePath(safeRel, in: payloadDir, allowSymlinks: false, fileManager: fileManager) else {
+            guard metaName == metaName.trimmingCharacters(in: .whitespacesAndNewlines),
+                  case .success(let targetFile) = LeafspanPathSecurity.validateRelativePath(safeRel, in: payloadDir, allowSymlinks: false, fileManager: fileManager) else {
                 throw LeafspanBackupError.unsafePath(safeRel)
             }
             try fileManager.createDirectory(at: targetFile.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -758,7 +759,8 @@ public enum LeafspanPortableExportManager: Sendable {
             guard entry.relativePath == entry.relativePath.trimmingCharacters(in: .whitespacesAndNewlines) else {
                 throw LeafspanBackupError.unsafePath(entry.relativePath)
             }
-            guard seenRelativePaths.insert(entry.relativePath).inserted else {
+            let normalizedRelativePath = entry.relativePath.replacingOccurrences(of: "\\", with: "/")
+            guard seenRelativePaths.insert(normalizedRelativePath).inserted else {
                 throw LeafspanBackupError.invalidManifest
             }
             switch try restoreEntry(

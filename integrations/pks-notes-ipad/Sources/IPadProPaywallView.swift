@@ -18,22 +18,9 @@ struct IPadProPaywallView: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 18) {
-                    if let highlightedFeature,
-                       let benefit = LeafspanProAccess.benefits.first(where: { $0.feature == highlightedFeature }) {
-                        HStack(spacing: 10) {
-                            Image(systemName: benefit.symbol)
-                                .font(.subheadline.weight(.semibold))
-                                .foregroundStyle(appearance.theme.accent)
-                            Text(benefit.title(chinese: chinese))
-                                .font(.subheadline.weight(.semibold))
-                                .foregroundStyle(appearance.theme.ink)
-                            Spacer()
-                            LeafspanProBadge()
-                        }
-                        .padding(12)
-                        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(appearance.theme.accent.opacity(0.10)))
-                        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(appearance.theme.accent.opacity(0.28), lineWidth: 1))
+                VStack(alignment: .leading, spacing: 16) {
+                    if let highlightedFeature {
+                        contextualSpotlightCard(for: highlightedFeature)
                     }
                     heroCard
                     trustStrip
@@ -53,14 +40,44 @@ struct IPadProPaywallView: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button(String(localized: "Close")) { dismiss() }
+                        .accessibilityIdentifier("leafspan.featureGuide.close")
                 }
             }
             .task { await purchases.start() }
         }
     }
 
+    private func contextualSpotlightCard(for feature: LeafspanProFeature) -> some View {
+        let pitch = LeafspanProAccess.contextualPitch(for: feature)
+        return HStack(alignment: .top, spacing: 12) {
+            Image(systemName: pitch.symbol)
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(appearance.theme.accent)
+                .frame(width: 34, height: 34)
+                .background(appearance.theme.accent.opacity(0.16), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 6) {
+                    Text(pitch.headline(chinese: chinese))
+                        .font(.subheadline.weight(.bold))
+                        .foregroundStyle(appearance.theme.ink)
+                    LeafspanProBadge(compact: true)
+                }
+                Text(pitch.body(chinese: chinese))
+                    .font(.caption)
+                    .foregroundStyle(appearance.theme.secondaryInk)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 4)
+        }
+        .padding(14)
+        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(appearance.theme.accent.opacity(0.10)))
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(appearance.theme.accent.opacity(0.28), lineWidth: 1))
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("leafspan.ipad.pro.contextualSpotlight")
+    }
+
     private var heroCard: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 10) {
                 Image(systemName: "sparkles")
                     .font(.title3.weight(.semibold))
@@ -74,16 +91,15 @@ struct IPadProPaywallView: View {
                             .foregroundStyle(appearance.theme.ink)
                         LeafspanProBadge()
                     }
-                    Text(chinese ? "一次买断，三端永久解锁" : "One-time purchase across all Apple devices")
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(appearance.theme.accent)
+                    Text(LeafspanProAccess.heroHeadline(chinese: chinese))
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(appearance.theme.ink)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
 
-            Text(chinese
-                 ? "一次买断，无任何订阅。同时解锁 Mac、iPad 与 iPhone 全套高级知识工作流，你的原始 Markdown、PDF 与手写文件始终自由读写。"
-                 : "One-time purchase with zero subscriptions. Unlock advanced workflows across Mac, iPad & iPhone while your original Markdown, PDF, and handwritten files always stay free.")
-                .font(.subheadline)
+            Text(LeafspanProAccess.heroSubheadline(chinese: chinese))
+                .font(.caption)
                 .foregroundStyle(appearance.theme.secondaryInk)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -104,48 +120,53 @@ struct IPadProPaywallView: View {
     }
 
     private var trustStrip: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                ForEach(LeafspanProAccess.trustHighlights) { item in
-                    HStack(spacing: 5) {
-                        Image(systemName: item.symbol)
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(appearance.theme.accent)
-                        Text(item.title(chinese: chinese))
-                            .font(.caption.weight(.medium))
-                            .foregroundStyle(appearance.theme.ink)
-                    }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 6)
-                    .background(appearance.theme.surface, in: Capsule())
-                    .overlay(Capsule().strokeBorder(appearance.theme.hairline, lineWidth: 0.75))
+        HStack(spacing: 8) {
+            ForEach(LeafspanProAccess.trustHighlights) { item in
+                VStack(spacing: 4) {
+                    Image(systemName: item.symbol)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(appearance.theme.accent)
+                    Text(item.title(chinese: chinese))
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(appearance.theme.ink)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
                 }
+                .padding(.horizontal, 6)
+                .padding(.vertical, 8)
+                .frame(maxWidth: .infinity)
+                .background(appearance.theme.surface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(appearance.theme.hairline, lineWidth: 0.75))
             }
         }
     }
 
     private var benefitsCard: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text(chinese ? "Pro 专属工作流" : "Included in Leafspan Pro")
+        let orderedBenefits = LeafspanProAccess.orderedBenefits(highlighting: highlightedFeature)
+        return VStack(alignment: .leading, spacing: 12) {
+            Text(chinese ? "Pro 专属工作流" : "Everything Included in Pro")
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(appearance.theme.mutedInk)
 
-            ForEach(LeafspanProAccess.benefits) { benefit in
+            ForEach(orderedBenefits) { benefit in
+                let isHighlighted = benefit.feature == highlightedFeature
                 HStack(alignment: .top, spacing: 12) {
                     Image(systemName: benefit.symbol)
                         .font(.system(size: 15, weight: .semibold))
                         .foregroundStyle(appearance.theme.accent)
                         .frame(width: 30, height: 30)
                         .background(
-                            appearance.theme.accent.opacity(0.12),
+                            appearance.theme.accent.opacity(isHighlighted ? 0.20 : 0.12),
                             in: RoundedRectangle(cornerRadius: 8, style: .continuous)
                         )
 
                     VStack(alignment: .leading, spacing: 3) {
-                        HStack(spacing: 6) {
+                        HStack(alignment: .top, spacing: 6) {
                             Text(benefit.title(chinese: chinese))
                                 .font(.subheadline.weight(.semibold))
                                 .foregroundStyle(appearance.theme.ink)
+                                .fixedSize(horizontal: false, vertical: true)
+                            Spacer(minLength: 4)
                             if let badge = benefit.badge(chinese: chinese) {
                                 Text(badge)
                                     .font(.caption2.weight(.bold))
@@ -153,6 +174,7 @@ struct IPadProPaywallView: View {
                                     .padding(.horizontal, 6)
                                     .padding(.vertical, 2)
                                     .background(appearance.theme.accent.opacity(0.14), in: Capsule())
+                                    .fixedSize()
                             }
                         }
                         Text(benefit.detail(chinese: chinese))
@@ -161,6 +183,12 @@ struct IPadProPaywallView: View {
                             .fixedSize(horizontal: false, vertical: true)
                     }
                 }
+                .padding(isHighlighted ? 10 : 0)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(
+                    isHighlighted ? appearance.theme.accent.opacity(0.08) : Color.clear,
+                    in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                )
             }
         }
         .padding(16)
@@ -215,45 +243,87 @@ struct IPadProPaywallView: View {
 
     private var purchaseFooter: some View {
         VStack(spacing: 8) {
-            if purchases.isLocalQA {
+            switch purchases.ctaState {
+            case .localQA:
                 Label(String(localized: "QA Preview — Purchases Disabled"), systemImage: "hammer.circle")
                     .font(.subheadline.weight(.medium))
                     .foregroundStyle(appearance.theme.secondaryInk)
-            } else if purchases.unlocked {
+            case .unlocked:
                 Label(String(localized: "Pro Unlocked"), systemImage: "checkmark.seal.fill")
                     .font(.headline)
                     .foregroundStyle(.green)
-            } else {
-                Button {
-                    Task { await purchases.purchase() }
-                } label: {
-                    HStack {
+            case .busy:
+                Button {} label: {
+                    HStack(spacing: 8) {
                         Spacer()
-                        if purchases.busy {
-                            ProgressView().tint(.white)
-                        } else if let product = purchases.product {
-                            Text("\(String(localized: "Unlock Pro")) · \(product.displayPrice)")
-                                .fontWeight(.semibold)
-                        } else {
-                            Text(String(localized: "Pro Not Currently Available"))
-                                .fontWeight(.semibold)
-                        }
+                        ProgressView().tint(.white)
+                        Text(chinese ? "正在处理…" : "Processing…")
+                            .fontWeight(.semibold)
                         Spacer()
                     }
                     .padding(.vertical, 10)
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(appearance.theme.accent)
-                .disabled(purchases.busy || purchases.product == nil)
+                .disabled(true)
+                .accessibilityIdentifier("leafspan.ipad.pro.purchase")
+            case .loadingPrice:
+                Button {} label: {
+                    HStack(spacing: 8) {
+                        Spacer()
+                        ProgressView().tint(.white)
+                        Text(chinese ? "正在加载价格…" : "Loading App Store price…")
+                            .fontWeight(.semibold)
+                        Spacer()
+                    }
+                    .padding(.vertical, 10)
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(appearance.theme.accent)
+                .disabled(true)
+                .accessibilityIdentifier("leafspan.ipad.pro.purchase")
+            case .ready(let displayPrice):
+                Button {
+                    Task { await purchases.purchase() }
+                } label: {
+                    HStack {
+                        Spacer()
+                        Text("\(String(localized: "Unlock Pro")) · \(displayPrice)")
+                            .fontWeight(.semibold)
+                        Spacer()
+                    }
+                    .padding(.vertical, 10)
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(appearance.theme.accent)
+                .accessibilityIdentifier("leafspan.ipad.pro.purchase")
+            case .unavailable:
+                Button {} label: {
+                    HStack {
+                        Spacer()
+                        Text(String(localized: "Pro Not Currently Available"))
+                            .fontWeight(.semibold)
+                        Spacer()
+                    }
+                    .padding(.vertical, 10)
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(appearance.theme.accent)
+                .disabled(true)
                 .accessibilityIdentifier("leafspan.ipad.pro.purchase")
 
-                if purchases.product == nil {
-                    Button(String(localized: "Retry Loading Pro")) {
-                        Task { await purchases.loadProduct() }
-                    }
-                    .font(.footnote)
-                    .disabled(purchases.busy)
+                Button(String(localized: "Retry Loading Pro")) {
+                    Task { await purchases.loadProduct() }
                 }
+                .font(.footnote)
+                .disabled(purchases.busy)
+            }
+
+            if !purchases.isLocalQA && !purchases.unlocked {
+                Text(LeafspanProAccess.pricingReassurance(chinese: chinese))
+                    .font(.caption2)
+                    .foregroundStyle(appearance.theme.secondaryInk)
+                    .multilineTextAlignment(.center)
             }
 
             if !purchases.isLocalQA {
@@ -353,6 +423,7 @@ struct IPadFeatureGuideView: View {
                             .font(.subheadline.weight(.medium))
                     }
                     .buttonStyle(.bordered)
+                    .accessibilityIdentifier("leafspan.featureGuide.createStarterGuide")
 
                     Spacer()
 
@@ -368,6 +439,7 @@ struct IPadFeatureGuideView: View {
                     }
                     .buttonStyle(.borderedProminent)
                     .tint(appearance.theme.accent)
+                    .accessibilityIdentifier("leafspan.featureGuide.proCTA")
                 }
                 .padding(.horizontal, 20)
                 .padding(.vertical, 12)
@@ -381,6 +453,7 @@ struct IPadFeatureGuideView: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button(String(localized: "Close")) { dismiss() }
+                        .accessibilityIdentifier("leafspan.featureGuide.close")
                 }
             }
         }

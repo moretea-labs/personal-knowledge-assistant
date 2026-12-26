@@ -85,6 +85,14 @@ struct StandaloneSecondaryPDFView: NSViewRepresentable {
         weak var controller: PDFReaderController?
         var loadTask: Task<Void, Never>?
         var lastNavigationSequence: Int = 0
+        var pendingRequestedPage: Int?
+        var pendingRequestedAnchor: PDFSourceAnchor?
+
+        func recordNavigation(sequence: Int, page: Int?, anchor: PDFSourceAnchor?) {
+            lastNavigationSequence = sequence
+            pendingRequestedPage = page
+            pendingRequestedAnchor = anchor
+        }
     }
 
     func makeCoordinator() -> Coordinator {
@@ -124,17 +132,23 @@ struct StandaloneSecondaryPDFView: NSViewRepresentable {
         let standardized = url.standardizedFileURL
         if coordinator.loadedURL == standardized {
             if coordinator.lastNavigationSequence != navigationSequence {
-                coordinator.lastNavigationSequence = navigationSequence
-                if requestedAnchor != nil || requestedPage != nil {
+                coordinator.recordNavigation(
+                    sequence: navigationSequence,
+                    page: requestedPage,
+                    anchor: requestedAnchor
+                )
+                if view.document != nil, requestedAnchor != nil || requestedPage != nil {
                     coordinator.controller?.applyRequestedSource(page: requestedPage, anchor: requestedAnchor)
                 }
             }
             return
         }
         coordinator.loadedURL = standardized
-        coordinator.lastNavigationSequence = navigationSequence
-        let initialPage = requestedPage
-        let initialAnchor = requestedAnchor
+        coordinator.recordNavigation(
+            sequence: navigationSequence,
+            page: requestedPage,
+            anchor: requestedAnchor
+        )
         coordinator.loadTask?.cancel()
         view.document = nil
         coordinator.loadTask = Task { @MainActor in
@@ -146,8 +160,8 @@ struct StandaloneSecondaryPDFView: NSViewRepresentable {
                         view: view,
                         document: document,
                         url: standardized,
-                        requestedPage: initialPage,
-                        requestedAnchor: initialAnchor
+                        requestedPage: coordinator.pendingRequestedPage,
+                        requestedAnchor: coordinator.pendingRequestedAnchor
                     )
                 } else {
                     view.document = document
@@ -185,7 +199,8 @@ struct SecondaryWorkspacePaneView: View {
     let recentFiles: [URL]
     let onActivate: () -> Void
     let onSelectFile: (URL) -> Void
-    let onOpenInternalLink: (URL, URL?) -> Void
+    let onOpenInternalLink: (URL, URL?) -> Bool
+    var onHeadingNotFound: (() -> Void)? = nil
     let onSwitchFile: () -> Void
     let onSwapWithPrimary: @MainActor () async -> Void
     let onPromoteToPrimary: () -> Void
@@ -211,6 +226,7 @@ struct SecondaryWorkspacePaneView: View {
                     widthAdjustment: widthAdjustment,
                     root: root,
                     onOpenInternalLink: onOpenInternalLink,
+                    onHeadingNotFound: onHeadingNotFound,
                     onSwitchNote: onSwitchFile,
                     onSwapWithPrimary: onSwapWithPrimary,
                     onPromoteToPrimary: onPromoteToPrimary,
@@ -329,6 +345,18 @@ struct SecondaryWorkspacePaneView: View {
                 navigationSequence: pdfNavigationSequence,
                 onActivate: onActivate
             )
+            .modifier(
+                MacPDFJumpFeedbackModifier(
+                    url: url,
+                    navigationSequence: UInt64(max(0, pdfNavigationSequence)),
+                    requestedPage: pdfRequestedPage,
+                    requestedAnchor: pdfRequestedAnchor,
+                    invalidRequestedSelection: pdfReaderController?.invalidRequestedSelection ?? false,
+                    invalidRequestedPage: pdfReaderController?.invalidRequestedPage,
+                    citedPageCounts: pdfReaderController?.citedPageCounts ?? [:],
+                    language: language
+                )
+            )
             .id(url.standardizedFileURL)
         case .image(let url):
             ImageReaderView(url: url, language: language)
@@ -409,6 +437,9 @@ struct SecondaryWorkspacePaneView: View {
                             .foregroundStyle(.secondary)
                     }
                     .buttonStyle(.plain)
+                    .help(language.resolved == .simplifiedChinese ? "清除搜索" : "Clear search")
+                    .accessibilityLabel(language.resolved == .simplifiedChinese ? "清除搜索" : "Clear search")
+                    .accessibilityIdentifier("pks-secondary-picker-clear")
                 }
             }
             .padding(.horizontal, 10)

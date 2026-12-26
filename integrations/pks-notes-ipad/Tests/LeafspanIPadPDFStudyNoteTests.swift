@@ -1,0 +1,684 @@
+import LeafspanShared
+import PDFKit
+import XCTest
+@testable import Leafspan
+
+@MainActor
+final class LeafspanIPadPDFStudyNoteTests: XCTestCase {
+    private func makeTempDir() throws -> URL {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("leafspan-pdf-studynote-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        addTeardownBlock {
+            try? FileManager.default.removeItem(at: dir)
+        }
+        return dir
+    }
+
+    func testExplicitNewStudyNoteOpensAndCreatesMarkdownEvenWhenAdjacentOrHandwrittenNoteExists() throws {
+        let dir = try makeTempDir()
+        let pdfURL = dir.appendingPathComponent("Lecture.pdf")
+        try Data("%PDF-1.4\n".utf8).write(to: pdfURL)
+
+        let adjacentSameStem = dir.appendingPathComponent("Lecture.md")
+        try "# Existing Stem Note\n".write(to: adjacentSameStem, atomically: true, encoding: .utf8)
+
+        let handwrittenURL = dir.appendingPathComponent("Lecture - Notes.leafnote")
+        try FileManager.default.createDirectory(at: handwrittenURL, withIntermediateDirectories: true)
+
+        // 1. Even when studyNoteURL is already set to an adjacent .md or .leafnote,
+        // explicit "New Study Note" must create & open "Lecture - Notes.md" (never no-op).
+        let expectedNoteURL = dir.appendingPathComponent("Lecture - Notes.md")
+        let firstOutcome = try IPadPDFDocumentHelpers.resolveExplicitMarkdownStudyNote(
+            for: pdfURL,
+            alreadyRegistered: { _ in false }
+        )
+        XCTAssertEqual(
+            firstOutcome,
+            .openAndSelect(url: expectedNoteURL, kind: .markdown, shouldRegisterDocument: true)
+        )
+        XCTAssertTrue(FileManager.default.fileExists(atPath: expectedNoteURL.path))
+        let createdContent = try String(contentsOf: expectedNoteURL, encoding: .utf8)
+        XCTAssertTrue(createdContent.hasPrefix("# Lecture"))
+
+        // 2. If "Lecture - Notes.md" already has user edits and is registered in workspace,
+        // triggering "New Study Note" again must still return .openAndSelect (opening split)
+        // without overwriting its existing contents or redundantly registering it.
+        let customBody = "# Lecture\n\nExisting user study notes.\n"
+        try customBody.write(to: expectedNoteURL, atomically: true, encoding: .utf8)
+
+        let reopenOutcome = try IPadPDFDocumentHelpers.resolveExplicitMarkdownStudyNote(
+            for: pdfURL,
+            alreadyRegistered: { $0.standardizedFileURL == expectedNoteURL.standardizedFileURL }
+        )
+        XCTAssertEqual(
+            reopenOutcome,
+            .openAndSelect(url: expectedNoteURL, kind: .markdown, shouldRegisterDocument: false)
+        )
+        XCTAssertEqual(try String(contentsOf: expectedNoteURL, encoding: .utf8), customBody)
+
+        // 3. Meanwhile, ensureStudyNote (used by Box Excerpt / Quote) still keeps an
+        // existing bound study note (such as a .leafnote) when present on disk.
+        let ensureHandwritten = try IPadPDFDocumentHelpers.resolveEnsureStudyNote(
+            for: pdfURL,
+            currentStudyNoteURL: handwrittenURL,
+            alreadyRegistered: { _ in true }
+        )
+        XCTAssertEqual(ensureHandwritten, .keepExisting(url: handwrittenURL))
+
+        // 4. And if the previously bound note disappeared on disk, ensureStudyNote falls
+        // back to creating/opening the Markdown study note.
+        let missingURL = dir.appendingPathComponent("Deleted.md")
+        let ensureMissing = try IPadPDFDocumentHelpers.resolveEnsureStudyNote(
+            for: pdfURL,
+            currentStudyNoteURL: missingURL,
+            alreadyRegistered: { $0.standardizedFileURL == expectedNoteURL.standardizedFileURL }
+        )
+        XCTAssertEqual(
+            ensureMissing,
+            .openAndSelect(url: expectedNoteURL, kind: .markdown, shouldRegisterDocument: false)
+        )
+    }
+
+    func testCreateStudyNoteRejectsSymbolicLinkTarget() throws {
+        let dir = try makeTempDir()
+        let pdfURL = dir.appendingPathComponent("Paper.pdf")
+        try Data("%PDF-1.4\n".utf8).write(to: pdfURL)
+
+        let outsideTarget = dir.appendingPathComponent("Outside.md")
+        try "secret".write(to: outsideTarget, atomically: true, encoding: .utf8)
+
+        let symlinkNote = dir.appendingPathComponent("Paper - Notes.md")
+        try FileManager.default.createSymbolicLink(at: symlinkNote, withDestinationURL: outsideTarget)
+
+        XCTAssertThrowsError(try IPadPDFDocumentHelpers.createStudyNote(for: pdfURL))
+        XCTAssertEqual(try String(contentsOf: outsideTarget, encoding: .utf8), "secret")
+    }
+
+    func testPDFHighlightsPresentationKindSeparatesCompactSheetAndRegularPopover() {
+        XCTAssertEqual(IPadPDFHighlightsFollowUpPolicy.presentationKind(isCompact: true), .sheet)
+        XCTAssertEqual(IPadPDFHighlightsFollowUpPolicy.presentationKind(isCompact: false), .popover)
+    }
+
+    func testCompactHighlightsEditNoteDefersNoteEditorUntilSheetDismissal() {
+        let page = PDFPage()
+        let annotation = PDFAnnotation(bounds: CGRect(x: 10, y: 10, width: 80, height: 14), forType: .highlight, withProperties: nil)
+        annotation.contents = "Review theorem 2"
+        let item = IPadPDFHighlightItem(
+            id: "hl-1",
+            pageNumber: 1,
+            excerpt: "Key theorem statement",
+            noteContents: "Review theorem 2",
+            typeSymbolName: "highlighter",
+            color: .yellow,
+            page: page,
+            annotation: annotation
+        )
+
+        let controller = IPadPDFHighlightsFollowUpController()
+        var highlightsDismissed = false
+        var presentedDrafts: [(IPadPDFNoteDraft, String)] = []
+
+        controller.requestNoteEdit(
+            for: item,
+            isCompact: true,
+            dismissHighlights: { highlightsDismissed = true },
+            presentNoteEditor: { draft, text in
+                presentedDrafts.append((draft, text))
+            }
+        )
+
+        XCTAssertTrue(highlightsDismissed)
+        XCTAssertTrue(controller.hasPendingNoteEdit)
+        XCTAssertTrue(presentedDrafts.isEmpty, "Compact note editor must wait for Highlights sheet dismissal")
+
+        controller.handleHighlightsDismissed()
+        XCTAssertFalse(controller.hasPendingNoteEdit)
+        XCTAssertEqual(presentedDrafts.count, 1)
+        XCTAssertEqual(presentedDrafts.first?.1, "Review theorem 2")
+        XCTAssertTrue(presentedDrafts.first?.0.existingAnnotation === annotation)
+
+        // Subsequent dismissal without another edit request is a safe no-op.
+        controller.handleHighlightsDismissed()
+        XCTAssertEqual(presentedDrafts.count, 1)
+    }
+
+    func testRegularHighlightsEditNoteSchedulesFollowUpAndCancelPreventsStalePresentation() async throws {
+        let page = PDFPage()
+        let annotation = PDFAnnotation(bounds: CGRect(x: 10, y: 10, width: 80, height: 14), forType: .highlight, withProperties: nil)
+        annotation.contents = "Initial note"
+        let item = IPadPDFHighlightItem(
+            id: "hl-2",
+            pageNumber: 2,
+            excerpt: "Excerpt",
+            noteContents: "Initial note",
+            typeSymbolName: "highlighter",
+            color: .green,
+            page: page,
+            annotation: annotation
+        )
+
+        let controller = IPadPDFHighlightsFollowUpController()
+        var presentedCount = 0
+
+        controller.requestNoteEdit(
+            for: item,
+            isCompact: false,
+            dismissHighlights: {},
+            presentNoteEditor: { _, _ in presentedCount += 1 }
+        )
+        XCTAssertTrue(controller.hasPendingNoteEdit)
+        controller.cancelPending()
+        XCTAssertFalse(controller.hasPendingNoteEdit)
+
+        try await Task.sleep(for: .milliseconds(320))
+        XCTAssertEqual(presentedCount, 0, "Cancelled regular follow-up must not present stale note editor")
+    }
+
+    func testActionPillRemainsVisibleInCompactModeWhileOutlineIsPresented() {
+        XCTAssertTrue(
+            IPadPDFActionPillVisibilityPolicy.shouldShow(
+                isCompact: true,
+                isCompactHUDVisible: false,
+                isPDFInkMode: false,
+                isRegionExcerptMode: false,
+                hasSelectedAnnotation: false,
+                isSearchPresented: false,
+                isHighlightsPresented: false,
+                isOutlinePresented: true
+            ),
+            "Compact PDF action pill must stay mounted while the Outline sheet is presented so page changes do not tear down the sheet"
+        )
+    }
+
+    func testActionPillRemainsVisibleInCompactModeWhileDictationIsPresented() {
+        XCTAssertTrue(
+            IPadPDFActionPillVisibilityPolicy.shouldShow(
+                isCompact: true,
+                isCompactHUDVisible: false,
+                isPDFInkMode: false,
+                isRegionExcerptMode: false,
+                hasSelectedAnnotation: false,
+                isSearchPresented: false,
+                isHighlightsPresented: false,
+                isOutlinePresented: false,
+                isDictationPresented: true
+            ),
+            "Compact PDF action pill must stay mounted while the Dictate Summary sheet is presented"
+        )
+        XCTAssertEqual(IPadPDFDictationPresentationPolicy.presentationKind(isCompact: true), .sheet)
+        XCTAssertEqual(IPadPDFDictationPresentationPolicy.presentationKind(isCompact: false), .popover)
+    }
+
+    func testActionPillFollowsCompactHUDVisibilityWhenNoModalOrModeIsActive() {
+        XCTAssertFalse(
+            IPadPDFActionPillVisibilityPolicy.shouldShow(
+                isCompact: true,
+                isCompactHUDVisible: false,
+                isPDFInkMode: false,
+                isRegionExcerptMode: false,
+                hasSelectedAnnotation: false,
+                isSearchPresented: false,
+                isHighlightsPresented: false,
+                isOutlinePresented: false,
+                isDictationPresented: false
+            )
+        )
+        XCTAssertTrue(
+            IPadPDFActionPillVisibilityPolicy.shouldShow(
+                isCompact: true,
+                isCompactHUDVisible: true,
+                isPDFInkMode: false,
+                isRegionExcerptMode: false,
+                hasSelectedAnnotation: false,
+                isSearchPresented: false,
+                isHighlightsPresented: false,
+                isOutlinePresented: false
+            )
+        )
+        XCTAssertTrue(
+            IPadPDFActionPillVisibilityPolicy.shouldShow(
+                isCompact: false,
+                isCompactHUDVisible: false,
+                isPDFInkMode: false,
+                isRegionExcerptMode: false,
+                hasSelectedAnnotation: false,
+                isSearchPresented: false,
+                isHighlightsPresented: false,
+                isOutlinePresented: false
+            )
+        )
+    }
+
+    func testPDFModalCoordinationClearsCompetingModalsAndResetsOnSwitch() {
+        var isOutlinePresented = false
+        var showsHighlights = true
+        var showsSearch = true
+        var showsDictation = true
+
+        IPadPDFModalCoordinationPolicy.clearCompetingModals(
+            for: .outline,
+            isOutlinePresented: &isOutlinePresented,
+            showsHighlights: &showsHighlights,
+            showsSearch: &showsSearch,
+            showsDictation: &showsDictation
+        )
+        XCTAssertFalse(showsHighlights)
+        XCTAssertFalse(showsSearch)
+        XCTAssertFalse(showsDictation)
+
+        isOutlinePresented = true
+        showsSearch = true
+        IPadPDFModalCoordinationPolicy.clearCompetingModals(
+            for: .highlights,
+            isOutlinePresented: &isOutlinePresented,
+            showsHighlights: &showsHighlights,
+            showsSearch: &showsSearch,
+            showsDictation: &showsDictation
+        )
+        XCTAssertFalse(isOutlinePresented)
+        XCTAssertFalse(showsSearch)
+        XCTAssertFalse(showsDictation)
+
+        showsHighlights = true
+        showsSearch = true
+        showsDictation = true
+        IPadPDFModalCoordinationPolicy.resetAll(
+            showsHighlights: &showsHighlights,
+            showsSearch: &showsSearch,
+            showsDictation: &showsDictation
+        )
+        XCTAssertFalse(showsHighlights)
+        XCTAssertFalse(showsSearch)
+        XCTAssertFalse(showsDictation)
+    }
+
+    func testPDFSearchPresentationPolicyUsesSheetOnCompactAndPopoverOnRegular() {
+        XCTAssertEqual(IPadPDFSearchPresentationPolicy.presentationKind(isCompact: true), .sheet)
+        XCTAssertEqual(IPadPDFSearchPresentationPolicy.presentationKind(isCompact: false), .popover)
+    }
+
+    func testCompactHighlightsDeferredActionWaitsForDismissalAndSupportsCancel() {
+        let controller = IPadPDFHighlightsFollowUpController()
+        var dismissed = 0
+        var executed = 0
+
+        controller.requestDeferredAction(
+            isCompact: true,
+            dismissHighlights: { dismissed += 1 },
+            perform: { executed += 1 }
+        )
+        XCTAssertEqual(dismissed, 1)
+        XCTAssertEqual(executed, 0)
+        XCTAssertTrue(controller.hasPendingAction)
+
+        controller.handleHighlightsDismissed()
+        XCTAssertEqual(executed, 1)
+        XCTAssertFalse(controller.hasPendingAction)
+
+        controller.handleHighlightsDismissed()
+        XCTAssertEqual(executed, 1)
+
+        // Cancelling before dismissal prevents stale Study Note drawer transitions.
+        controller.requestDeferredAction(
+            isCompact: true,
+            dismissHighlights: { dismissed += 1 },
+            perform: { executed += 1 }
+        )
+        XCTAssertTrue(controller.hasPendingAction)
+        controller.cancelPending()
+        XCTAssertFalse(controller.hasPendingAction)
+        controller.handleHighlightsDismissed()
+        XCTAssertEqual(executed, 1)
+
+        // Regular popover executes immediately without waiting for sheet onDismiss.
+        controller.requestDeferredAction(
+            isCompact: false,
+            dismissHighlights: { dismissed += 1 },
+            perform: { executed += 1 }
+        )
+        XCTAssertEqual(dismissed, 3)
+        XCTAssertEqual(executed, 2)
+        XCTAssertFalse(controller.hasPendingAction)
+    }
+
+    func testDeferredSheetActionControllerCoordinatesDictationAndStudyNotePicker() {
+        let controller = IPadPDFDeferredSheetActionController()
+        var dismissed = 0
+        var executed: [String] = []
+
+        controller.request(
+            deferUntilDismiss: true,
+            dismiss: { dismissed += 1 },
+            perform: { executed.append("dictate") }
+        )
+        XCTAssertEqual(dismissed, 1)
+        XCTAssertTrue(executed.isEmpty)
+        XCTAssertTrue(controller.hasPendingAction)
+
+        controller.handleDismissed()
+        XCTAssertEqual(executed, ["dictate"])
+        XCTAssertFalse(controller.hasPendingAction)
+
+        controller.request(
+            deferUntilDismiss: true,
+            dismiss: { dismissed += 1 },
+            perform: { executed.append("stale") }
+        )
+        controller.cancelPending()
+        controller.handleDismissed()
+        XCTAssertEqual(executed, ["dictate"])
+
+        controller.request(
+            deferUntilDismiss: false,
+            dismiss: { dismissed += 1 },
+            perform: { executed.append("regular") }
+        )
+        XCTAssertEqual(dismissed, 3)
+        XCTAssertEqual(executed, ["dictate", "regular"])
+        XCTAssertFalse(controller.hasPendingAction)
+    }
+
+    func testAppendingBlockWithRangeComputesExactUTF16InsertedSpanAcrossSeparators() {
+        let block = "摘要：核心结论 🚀\n[Paper.pdf · p. 2](/Paper.pdf#page=2)"
+        let blockLen = (block as NSString).length
+
+        let emptyResult = IPadMarkdownSnippetHelper.appendingBlockWithRange(block, to: "")
+        XCTAssertEqual(emptyResult.updated, block + "\n")
+        XCTAssertEqual(emptyResult.insertedRange, NSRange(location: 0, length: blockLen))
+
+        let noTrailingNewline = "# Study Note\nExisting line"
+        let noNLResult = IPadMarkdownSnippetHelper.appendingBlockWithRange(block, to: noTrailingNewline)
+        XCTAssertEqual(noNLResult.updated, noTrailingNewline + "\n\n" + block + "\n")
+        XCTAssertEqual(
+            noNLResult.insertedRange,
+            NSRange(location: ((noTrailingNewline + "\n\n") as NSString).length, length: blockLen)
+        )
+        XCTAssertEqual(
+            (noNLResult.updated as NSString).substring(with: noNLResult.insertedRange),
+            block
+        )
+
+        let oneNewline = "# Study Note\n"
+        let oneNLResult = IPadMarkdownSnippetHelper.appendingBlockWithRange(block, to: oneNewline)
+        XCTAssertEqual(oneNLResult.updated, oneNewline + "\n" + block + "\n")
+        XCTAssertEqual(
+            (oneNLResult.updated as NSString).substring(with: oneNLResult.insertedRange),
+            block
+        )
+
+        let twoNewlines = "# Study Note\n\n"
+        let twoNLResult = IPadMarkdownSnippetHelper.appendingBlockWithRange(block, to: twoNewlines)
+        XCTAssertEqual(twoNLResult.updated, twoNewlines + block + "\n")
+        XCTAssertEqual(
+            (twoNLResult.updated as NSString).substring(with: twoNLResult.insertedRange),
+            block
+        )
+
+        let noteA = URL(fileURLWithPath: "/tmp/StudyA.md")
+        let noteB = URL(fileURLWithPath: "/tmp/StudyB.md")
+        let resolved = IPadLiveMarkdownEditor.resolvedDeferredFocusRange(
+            requestedFocus: noNLResult.insertedRange,
+            currentRequestedFocus: noNLResult.insertedRange,
+            scheduledNoteURL: noteA,
+            currentNoteURL: noteA,
+            textUTF16Length: (noNLResult.updated as NSString).length,
+            segmentOffset: 0,
+            isScrollEnabled: true
+        )
+        XCTAssertEqual(resolved?.local, noNLResult.insertedRange)
+        XCTAssertNil(
+            IPadLiveMarkdownEditor.resolvedDeferredFocusRange(
+                requestedFocus: noNLResult.insertedRange,
+                currentRequestedFocus: noNLResult.insertedRange,
+                scheduledNoteURL: noteA,
+                currentNoteURL: noteB,
+                textUTF16Length: (noNLResult.updated as NSString).length,
+                segmentOffset: 0,
+                isScrollEnabled: true
+            )
+        )
+    }
+
+    func testCreateHandwrittenStudyNoteSeedsLayerIntegrityAndRejectsSymlink() async throws {
+        let dir = try makeTempDir()
+        let pdfURL = dir.appendingPathComponent("Lecture.pdf")
+        try Data("%PDF-1.4\n".utf8).write(to: pdfURL)
+
+        let createdURL = try await IPadPDFDocumentHelpers.createHandwrittenStudyNote(for: pdfURL)
+        XCTAssertEqual(createdURL.lastPathComponent, "Lecture - Notes.leafnote")
+
+        let store = LeafspanInkPackageStore(rootURL: createdURL)
+        let loaded = try await store.loadDocument()
+        XCTAssertNotNil(loaded)
+        let report = try await store.verifyPackageIntegrity()
+        XCTAssertTrue(report.isComplete)
+        XCTAssertTrue(report.missingLayerIDs.isEmpty)
+
+        // Symlinked target (including dangling) must be rejected without touching target.
+        let symlinkDir = try makeTempDir()
+        let symlinkPDF = symlinkDir.appendingPathComponent("Paper.pdf")
+        try Data("%PDF-1.4\n".utf8).write(to: symlinkPDF)
+        let outsideTarget = symlinkDir.appendingPathComponent("Outside.leafnote", isDirectory: true)
+        let symlinkNote = symlinkDir.appendingPathComponent("Paper - Notes.leafnote")
+        try FileManager.default.createSymbolicLink(at: symlinkNote, withDestinationURL: outsideTarget)
+
+        do {
+            _ = try await IPadPDFDocumentHelpers.createHandwrittenStudyNote(for: symlinkPDF)
+            XCTFail("Expected createHandwrittenStudyNote to reject symlinked package target")
+        } catch is LeafspanPathSecurityError {}
+        XCTAssertFalse(FileManager.default.fileExists(atPath: outsideTarget.path))
+    }
+
+    func testPDFFormatQuoteCitationAndHighlightsNormalizeMultilineCRLFAndEmptyExcerpts() throws {
+        let root = try makeTempDir()
+        let outside = try makeTempDir()
+        let pdfURL = root.appendingPathComponent("Lecture Notes.pdf")
+        try Data("%PDF-1.4\n".utf8).write(to: pdfURL)
+        let outsidePDF = outside.appendingPathComponent("External.pdf")
+        try Data("%PDF-1.4\n".utf8).write(to: outsidePDF)
+
+        // 1. Nil or whitespace-only excerpt produces only the page reference (no empty `> `).
+        XCTAssertEqual(
+            IPadPDFDocumentHelpers.formattedCitation(url: pdfURL, workspaceRoot: root, excerpt: nil, pageNumber: 3),
+            "[Lecture Notes.pdf · p. 3](/Lecture%20Notes.pdf#page=3)"
+        )
+        XCTAssertEqual(
+            IPadPDFDocumentHelpers.formatQuoteBlock(excerpt: "  \r\n\t ", pdfURL: pdfURL, pageNumber: 3, workspaceRoot: root),
+            "[Lecture Notes.pdf · p. 3](/Lecture%20Notes.pdf#page=3)"
+        )
+
+        // 2. Multiline CRLF/CR quotes prefix every line with `> ` and leak no `\r`.
+        let multiline = "  First line\r\nSecond line\r\rThird line  "
+        let expectedMultiline = "> First line\n> Second line\n> \n> Third line\n[Lecture Notes.pdf · p. 4](/Lecture%20Notes.pdf#page=4)"
+        XCTAssertEqual(
+            IPadPDFDocumentHelpers.formattedCitation(url: pdfURL, workspaceRoot: root, excerpt: multiline, pageNumber: 4),
+            expectedMultiline
+        )
+        XCTAssertEqual(
+            IPadPDFDocumentHelpers.formatQuoteBlock(excerpt: multiline, pdfURL: pdfURL, pageNumber: 4, workspaceRoot: root),
+            expectedMultiline
+        )
+
+        // 3. Outside-workspace or nil-root falls back safely to `p.N` while preserving multiline blockquotes.
+        XCTAssertEqual(
+            IPadPDFDocumentHelpers.formattedCitation(url: outsidePDF, workspaceRoot: root, excerpt: "Line A\r\nLine B", pageNumber: 2),
+            "> Line A\n> Line B\np.2"
+        )
+        XCTAssertEqual(
+            IPadPDFDocumentHelpers.formatQuoteBlock(excerpt: "Line A\nLine B", pdfURL: pdfURL, pageNumber: 2, workspaceRoot: nil),
+            "> Line A\n> Line B\np.2"
+        )
+
+        // 4. highlightsMarkdown handles multiline excerpts and empty excerpts consistently.
+        let page = PDFPage()
+        let ann1 = PDFAnnotation(bounds: CGRect(x: 10, y: 10, width: 40, height: 12), forType: .highlight, withProperties: nil)
+        let ann2 = PDFAnnotation(bounds: CGRect(x: 10, y: 30, width: 40, height: 12), forType: .text, withProperties: nil)
+        let items = [
+            IPadPDFHighlightItem(
+                id: "h1",
+                pageNumber: 1,
+                excerpt: "Alpha\r\nBeta",
+                noteContents: nil,
+                typeSymbolName: "highlighter",
+                color: .yellow,
+                page: page,
+                annotation: ann1
+            ),
+            IPadPDFHighlightItem(
+                id: "h2",
+                pageNumber: 5,
+                excerpt: "   \n ",
+                noteContents: nil,
+                typeSymbolName: "note.text",
+                color: .yellow,
+                page: page,
+                annotation: ann2
+            )
+        ]
+        let combined = IPadPDFDocumentHelpers.highlightsMarkdown(highlights: items, url: pdfURL, workspaceRoot: root)
+        XCTAssertEqual(
+            combined,
+            "> Alpha\n> Beta\n[Lecture Notes.pdf · p. 1](/Lecture%20Notes.pdf#page=1)\n\n[Lecture Notes.pdf · p. 5](/Lecture%20Notes.pdf#page=5)"
+        )
+        XCTAssertFalse(combined.contains("\r"))
+
+        // 5. normalizedSingleLineExcerpt collapses CRLF/CR/LF to single spaces cleanly.
+        XCTAssertEqual(
+            IPadPDFDocumentHelpers.normalizedSingleLineExcerpt("  Line 1\r\nLine 2\rLine 3\nLine 4  "),
+            "Line 1 Line 2 Line 3 Line 4"
+        )
+    }
+
+    func testQuickOpenTypeFilterClassifiesNotesPDFsAndMindMaps() {
+        let noteHit = LeafspanSearchHit(
+            documentId: "n1", chunkId: nil, title: "Notes",
+            uri: "file:///tmp/Notes.md", sourceType: "local", snippet: nil, score: 1, headingPath: nil
+        )
+        let inkHit = LeafspanSearchHit(
+            documentId: "n2", chunkId: nil, title: "Sketch",
+            uri: "file:///tmp/Sketch.leafnote", sourceType: "local", snippet: nil, score: 1, headingPath: nil
+        )
+        let pdfHit = LeafspanSearchHit(
+            documentId: "p1", chunkId: nil, title: "Paper",
+            uri: "file:///tmp/Paper.pdf", sourceType: "local", snippet: nil, score: 1, headingPath: nil
+        )
+        let mindMapHit = LeafspanSearchHit(
+            documentId: "m1", chunkId: nil, title: "Outline",
+            uri: "file:///tmp/Outline.mindnode", sourceType: "local", snippet: nil, score: 1, headingPath: nil
+        )
+        let all = [noteHit, inkHit, pdfHit, mindMapHit]
+        let resolveKind: (LeafspanSearchHit) -> LeafspanDocumentKind? = { hit in
+            switch hit.documentId {
+            case "n1": return .markdown
+            case "n2": return .handwritten
+            case "p1": return .pdf
+            case "m1": return .mindMap
+            default: return nil
+            }
+        }
+
+        XCTAssertEqual(IPadQuickOpenSearchPolicy.filterHits(all, by: .all, resolveKind: resolveKind).map(\.documentId), ["n1", "n2", "p1", "m1"])
+        XCTAssertEqual(IPadQuickOpenSearchPolicy.filterHits(all, by: .notes, resolveKind: resolveKind).map(\.documentId), ["n1", "n2"])
+        XCTAssertEqual(IPadQuickOpenSearchPolicy.filterHits(all, by: .pdfs, resolveKind: resolveKind).map(\.documentId), ["p1"])
+        XCTAssertEqual(IPadQuickOpenSearchPolicy.filterHits(all, by: .mindMaps, resolveKind: resolveKind).map(\.documentId), ["m1"])
+
+        // Fallback extension classification when document kind is unresolved.
+        XCTAssertEqual(IPadQuickOpenSearchPolicy.filterHits(all, by: .pdfs, resolveKind: { _ in nil }).map(\.documentId), ["p1"])
+        XCTAssertEqual(IPadQuickOpenSearchPolicy.filterHits(all, by: .mindMaps, resolveKind: { _ in nil }).map(\.documentId), ["m1"])
+    }
+
+    func testPDFActionPillLayoutPolicyEnforces44ptTargetAndCompactBudget() {
+        XCTAssertGreaterThanOrEqual(IPadPDFActionPillLayoutPolicy.minimumInteractiveTarget, 44)
+        XCTAssertEqual(IPadPDFActionPillLayoutPolicy.spacing(isCompact: true), 0)
+        XCTAssertEqual(IPadPDFActionPillLayoutPolicy.spacing(isCompact: false), 2)
+        XCTAssertEqual(IPadPDFActionPillLayoutPolicy.horizontalPadding(isCompact: true), 6)
+        XCTAssertEqual(IPadPDFActionPillLayoutPolicy.horizontalPadding(isCompact: false), 8)
+    }
+
+    func testPDFSelectedAnnotationStylePolicyMatchesInkAndHighlightSwatches() {
+        XCTAssertGreaterThanOrEqual(IPadPDFSelectedAnnotationStylePolicy.minimumInteractiveTarget, 44)
+
+        let inkSwatches: [(id: String, uiColor: UIColor)] = [
+            ("ink", UIColor(red: 0.12, green: 0.15, blue: 0.20, alpha: 1.0)),
+            ("blue", .systemBlue),
+            ("red", .systemRed),
+            ("orange", .systemOrange),
+        ]
+        XCTAssertEqual(
+            IPadPDFSelectedAnnotationStylePolicy.matchingSwatchID(
+                for: UIColor(red: 0.12, green: 0.15, blue: 0.20, alpha: 1.0),
+                swatches: inkSwatches
+            ),
+            "ink"
+        )
+        XCTAssertEqual(
+            IPadPDFSelectedAnnotationStylePolicy.matchingSwatchID(for: .systemRed, swatches: inkSwatches),
+            "red"
+        )
+        XCTAssertEqual(
+            IPadPDFSelectedAnnotationStylePolicy.matchingSwatchID(
+                for: UIColor.systemBlue.withAlphaComponent(0.35),
+                swatches: inkSwatches
+            ),
+            "blue"
+        )
+
+        let highlightSwatches: [(id: String, uiColor: UIColor)] = [
+            ("yellow", UIColor.systemYellow.withAlphaComponent(0.45)),
+            ("green", UIColor.systemGreen.withAlphaComponent(0.38)),
+            ("blue", UIColor.systemBlue.withAlphaComponent(0.32)),
+            ("pink", UIColor.systemPink.withAlphaComponent(0.36)),
+        ]
+        XCTAssertEqual(
+            IPadPDFSelectedAnnotationStylePolicy.matchingSwatchID(
+                for: UIColor.systemYellow.withAlphaComponent(0.45),
+                swatches: highlightSwatches
+            ),
+            "yellow"
+        )
+        XCTAssertEqual(
+            IPadPDFSelectedAnnotationStylePolicy.matchingSwatchID(
+                for: UIColor.systemPink.withAlphaComponent(0.36),
+                swatches: highlightSwatches
+            ),
+            "pink"
+        )
+        XCTAssertNil(
+            IPadPDFSelectedAnnotationStylePolicy.matchingSwatchID(for: .systemPurple, swatches: highlightSwatches),
+            "Unrelated colors must not falsely match a preset swatch"
+        )
+        XCTAssertNil(IPadPDFSelectedAnnotationStylePolicy.matchingSwatchID(for: nil, swatches: highlightSwatches))
+    }
+
+    func testPDFAnnotationSessionAdvancesSelectionRevisionOnColorWidthAndUndo() {
+        let doc = PDFDocument()
+        let page = PDFPage()
+        doc.insert(page, at: 0)
+
+        let border = PDFBorder()
+        border.lineWidth = 2.0
+        let annotation = PDFAnnotation(bounds: CGRect(x: 20, y: 20, width: 120, height: 40), forType: .ink, withProperties: nil)
+        annotation.color = .systemBlue
+        annotation.border = border
+        page.addAnnotation(annotation)
+
+        let session = IPadPDFAnnotationSession()
+        let active = IPadSelectedPDFAnnotation(page: page, annotation: annotation, excerpt: "")
+        session.selectedAnnotation = active
+        let initialRevision = session.selectionRevision
+
+        session.changeColor(for: active, to: .systemRed, in: doc) { _ in }
+        XCTAssertGreaterThan(session.selectionRevision, initialRevision)
+        let afterColorRevision = session.selectionRevision
+
+        session.changeWidth(for: active, to: 9.0, in: doc) { _ in }
+        XCTAssertGreaterThan(session.selectionRevision, afterColorRevision)
+        XCTAssertEqual(annotation.border?.lineWidth ?? 0, 9.0, accuracy: 0.01)
+        let afterWidthRevision = session.selectionRevision
+
+        session.undo(in: doc) { _ in }
+        XCTAssertGreaterThan(session.selectionRevision, afterWidthRevision)
+        XCTAssertEqual(annotation.border?.lineWidth ?? 0, 2.0, accuracy: 0.01)
+    }
+}

@@ -216,9 +216,9 @@ enum PDFReadingPositionStore {
                 let rhs = lastReadAt(in: previousValues[$1])
                 return lhs == rhs ? $0 > $1 : lhs > rhs
             }.prefix(maxEntries)
-            values = Dictionary(uniqueKeysWithValues: keep.compactMap { existingKey in
+            values = Dictionary(keep.compactMap { existingKey in
                 previousValues[existingKey].map { (existingKey, $0) }
-            })
+            }, uniquingKeysWith: { _, latest in latest })
         }
         defaults.set(values, forKey: defaultsKey)
     }
@@ -291,6 +291,9 @@ final class PDFReaderController: ObservableObject {
     @Published private(set) var invalidRequestedSelection = false
     @Published private(set) var selectionNeedsPageOnlyReference = false
     @Published private(set) var hasSelectedText = false
+    @Published private(set) var citedRegionCount = 0
+    @Published private(set) var citedPageCounts: [Int: Int] = [:]
+    @Published private(set) var citedRegions: [PDFCitedRegion] = []
     private var pendingPageSaveTask: Task<Void, Never>?
     private var lastPersistedPageURL: URL?
     private var lastPersistedPageIndex: Int?
@@ -621,6 +624,10 @@ final class PDFReaderController: ObservableObject {
         }
     }
 
+    func jumpToCitedRegion(_ region: PDFCitedRegion) {
+        applyRequestedSource(page: region.anchor.page, anchor: region.anchor)
+    }
+
     func clearCurrentSelection() {
         pdfView?.currentSelection = nil
         syncSelectionStatus()
@@ -673,20 +680,10 @@ final class PDFReaderController: ObservableObject {
                 page.addAnnotation(annot)
             }
         }
-        for region in citedRegions {
-            let idx = region.anchor.page - 1
-            guard idx >= 0, idx < document.pageCount,
-                  let page = document.page(at: idx) else { continue }
-            let pageBounds = page.bounds(for: .cropBox)
-            for rect in region.anchor.rects(in: pageBounds) {
-                let annot = PDFAnnotation(bounds: rect, forType: .underline, withProperties: nil)
-                annot.color = NSColor.controlAccentColor.withAlphaComponent(0.32)
-                annot.userName = "leafspan-cited:\(region.id)"
-                annot.contents = nil
-                annot.popup = nil
-                page.addAnnotation(annot)
-            }
-        }
+        let nextCitedPageCounts = MacPDFCitedAnnotationRenderer.render(citedRegions: citedRegions, in: document)
+        if citedRegionCount != citedRegions.count { citedRegionCount = citedRegions.count }
+        if citedPageCounts != nextCitedPageCounts { citedPageCounts = nextCitedPageCounts }
+        if self.citedRegions != citedRegions { self.citedRegions = citedRegions }
         if let pdfView {
             pdfView.documentView?.setNeedsDisplay(pdfView.documentView?.bounds ?? .zero)
             pdfView.setNeedsDisplay(pdfView.bounds)
@@ -1188,6 +1185,7 @@ struct NativePDFPreview: View {
                     .colorInvert(enabled: pdfDarkFilterEnabled)
                     .opacity(pdfDarkFilterEnabled ? 0.90 : 1.0)
                     .accessibilityIdentifier("pks-pdf-canvas")
+                    .modifier(MacPDFJumpFeedbackModifier(url: url, navigationSequence: navigationSequence, requestedPage: requestedPage, requestedAnchor: requestedAnchor, invalidRequestedSelection: controller.invalidRequestedSelection, invalidRequestedPage: controller.invalidRequestedPage, citedPageCounts: controller.citedPageCounts, language: language))
                     .overlay(alignment: .bottom) {
                         if let toast = regionExcerptToast { MacPDFRegionExcerptToast(message: toast) }
                         else if (controller.hasSelectedText || showingQuickNotePopover), let root {
@@ -1199,7 +1197,7 @@ struct NativePDFPreview: View {
                     .animation(.easeOut(duration: 0.16), value: controller.hasSelectedText || showingQuickNotePopover)
                 }
             } else if attemptedURL == url {
-                unavailableView
+                MacPDFUnavailableView(url: url, loadFailureMessage: loadFailure?.message, language: language, onReload: onReload)
             } else {
                 ProgressView(language.text(isDownloading ? "Downloading PDF…" : "Opening PDF…"))
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -1502,19 +1500,20 @@ struct NativePDFPreview: View {
 
             if let onToggleAnnotations {
                 let isChinese = language.resolved == .simplifiedChinese
+                let totalMarks = annotationCount + controller.citedRegionCount
                 Button {
                     onToggleAnnotations()
                 } label: {
                     HStack(spacing: 4) {
-                        Image(systemName: "highlighter")
+                        Image(systemName: "sidebar.right")
                             .symbolRenderingMode(.monochrome)
                             .font(.system(size: 11.5, weight: .regular))
                         if !compact {
                             Text(isChinese ? "批注" : "Notes")
                                 .font(.caption.weight(.medium))
                         }
-                        if annotationCount > 0 {
-                            Text("\(annotationCount)")
+                        if totalMarks > 0 {
+                            Text("\(totalMarks)")
                                 .font(.system(size: 10, weight: .semibold).monospacedDigit())
                                 .padding(.horizontal, 5)
                                 .padding(.vertical, 1)
@@ -1534,7 +1533,8 @@ struct NativePDFPreview: View {
                     .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
-                .help(isChinese ? "查看并管理此 PDF 的所有高亮与批注" : "View and manage all highlights & notes for this PDF")
+                .help(isChinese ? "查看并管理此 PDF 的高亮、批注与关联笔记引用" : "View highlights, notes & linked note citations for this PDF")
+                .accessibilityLabel(totalMarks > 0 ? (isChinese ? "批注 (\(totalMarks))" : "Notes (\(totalMarks))") : (isChinese ? "批注" : "Notes"))
                 .accessibilityIdentifier("pks-pdf-toggle-annotations")
             }
         }
@@ -1780,7 +1780,7 @@ struct NativePDFPreview: View {
                             .contentShape(Circle())
                     }
                     .buttonStyle(.plain)
-                    .help(isChinese ? "高亮并添加批注" : "Highlight with note")
+                    .help(isChinese ? "高亮并添加批注" : "Highlight with note").accessibilityLabel(isChinese ? "高亮并添加批注" : "Highlight with note")
                     .popover(isPresented: $showingQuickNotePopover, arrowEdge: .top) {
                         VStack(alignment: .leading, spacing: 10) {
                             HStack(spacing: 8) {
@@ -1984,9 +1984,6 @@ struct NativePDFPreview: View {
         Task { guard let msg = await MacPDFRegionExcerptRenderer.persistAndInsertToastAsync(image: image, pageNumber: pageNumber, pdfURL: pdfURL, root: workspaceRoot, language: lang) else { return }; copiedRegionExcerpt = true; regionExcerptToast = msg; try? await Task.sleep(for: .milliseconds(2000)); copiedRegionExcerpt = false; regionExcerptToast = nil }
     }
 
-    private var unavailableView: some View {
-        MacPDFUnavailableView(url: url, loadFailureMessage: loadFailure?.message, language: language, onReload: onReload)
-    }
 }
 
 /// Preserve PDFKit's native copy/search menu and add a direct path to the

@@ -137,7 +137,10 @@ final class IPadRichWebViewPool {
                 schemeHandler,
                 forURLScheme: IPadRichAssetSchemeHandler.scheme
             )
-            let webView = WKWebView(frame: .zero, configuration: configuration)
+            let webView = WKWebView(
+                frame: CGRect(x: 0, y: 0, width: 680, height: 220),
+                configuration: configuration
+            )
             webView.isOpaque = false
             webView.backgroundColor = .clear
             webView.scrollView.backgroundColor = .clear

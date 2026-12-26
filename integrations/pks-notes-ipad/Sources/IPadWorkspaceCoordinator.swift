@@ -8,12 +8,14 @@ final class IPadWorkspaceCoordinator: ObservableObject {
     @Published private(set) var openTabs: [LeafspanDocument] = []
     @Published var selectedDocument: LeafspanDocument? {
         didSet {
+            selectionRevision &+= 1
             if let doc = selectedDocument, doc.kind.opensInsideLeafspan {
                 recordOpenTab(doc)
                 recordRecentDocument(doc)
             }
         }
     }
+    private var selectionRevision: UInt64 = 0
     @Published private(set) var recentPaths: [String] = UserDefaults.standard.stringArray(forKey: "leafspan.ipad.recentDocuments") ?? []
     @Published var errorMessage: String?
     @Published private(set) var reauthorizationRequiredPath: String?
@@ -240,34 +242,20 @@ final class IPadWorkspaceCoordinator: ObservableObject {
         hasCompletedFullScan = false
 
         let currentRoot = root
-        let preferredPath = targetURL?.standardizedFileURL.path
-            ?? selectedDocument?.url.standardizedFileURL.path
+        let refreshRequest = IPadWorkspaceRefreshSelectionPolicy.Request(targetURL: targetURL, baselineRevision: selectionRevision)
         if documents.isEmpty { isLoadingWorkspace = true }
 
         scanTask = Task { [weak self] in
             // Phase 1: Instant top-level scan so sidebar populates immediately even in large iCloud vaults.
-            let shallowWorker = Task.detached(priority: .userInitiated) { () -> Result<WorkspaceSummary, Error> in
-                do {
-                    let topLevel = try IPadCoordinatedFileReader.scanWorkspace(root: currentRoot, recursive: false)
-                    return .success(Self.summarize(topLevel))
-                } catch {
-                    return .failure(error)
-                }
-            }
-            let shallowOutcome = await withTaskCancellationHandler {
-                await shallowWorker.value
-            } onCancel: {
-                shallowWorker.cancel()
-            }
-
+            let shallowOutcome = await Self.scanSummary(root: currentRoot, recursive: false, priority: .userInitiated)
             guard let self, !Task.isCancelled, self.root == currentRoot else { return }
 
             switch shallowOutcome {
             case .success(let summary):
                 if self.documents.isEmpty {
                     self.applySummary(summary)
-                    if let preferredPath, self.selectedDocument == nil {
-                        self.selectedDocument = summary.byPath[preferredPath]
+                    if let target = refreshRequest.resolvedTarget(currentSelection: self.selectedDocument, currentRevision: self.selectionRevision, availableByPath: summary.byPath) {
+                        self.selectedDocument = target
                     }
                 }
                 self.isLoadingWorkspace = false
@@ -278,27 +266,22 @@ final class IPadWorkspaceCoordinator: ObservableObject {
             }
 
             // Phase 2: Full recursive tree scan in background.
-            let fullWorker = Task.detached(priority: .utility) { () -> Result<WorkspaceSummary, Error> in
-                do {
-                    let scanned = try IPadCoordinatedFileReader.scanWorkspace(root: currentRoot, recursive: true)
-                    return .success(Self.summarize(scanned))
-                } catch {
-                    return .failure(error)
-                }
-            }
-            let fullOutcome = await withTaskCancellationHandler {
-                await fullWorker.value
-            } onCancel: {
-                fullWorker.cancel()
-            }
-
+            let fullOutcome = await Self.scanSummary(root: currentRoot, recursive: true, priority: .utility)
             guard !Task.isCancelled, self.root == currentRoot else { return }
 
             self.hasCompletedFullScan = true
             if case .success(let summary) = fullOutcome {
-                self.applyFullScanSummary(summary, currentRoot: currentRoot, preferredPath: preferredPath)
+                self.applyFullScanSummary(summary, currentRoot: currentRoot, refreshRequest: refreshRequest)
             }
         }
+    }
+
+    private static func scanSummary(root: URL, recursive: Bool, priority: TaskPriority) async -> Result<WorkspaceSummary, Error> {
+        let worker = Task.detached(priority: priority) { () -> Result<WorkspaceSummary, Error> in
+            do { return .success(Self.summarize(try IPadCoordinatedFileReader.scanWorkspace(root: root, recursive: recursive))) }
+            catch { return .failure(error) }
+        }
+        return await withTaskCancellationHandler { await worker.value } onCancel: { worker.cancel() }
     }
 
     private func clearWorkspaceDerivedState() {
@@ -341,7 +324,7 @@ final class IPadWorkspaceCoordinator: ObservableObject {
     private func applyFullScanSummary(
         _ summary: WorkspaceSummary,
         currentRoot: URL,
-        preferredPath: String?
+        refreshRequest: IPadWorkspaceRefreshSelectionPolicy.Request
     ) {
         let scanned = summary.scanned
         let currentRootPath = currentRoot.standardizedFileURL.path
@@ -356,10 +339,8 @@ final class IPadWorkspaceCoordinator: ObservableObject {
         }
 
         applySummary(summary)
-        if let preferredPath,
-           let matched = summary.byPath[preferredPath],
-           selectedDocument?.id != matched.id {
-            selectedDocument = matched
+        if let target = refreshRequest.resolvedTarget(currentSelection: selectedDocument, currentRevision: selectionRevision, availableByPath: summary.byPath) {
+            selectedDocument = target
         }
 
         let existingEntries = searchEntries
@@ -424,8 +405,18 @@ final class IPadWorkspaceCoordinator: ObservableObject {
         let task = Task { [weak self] in
             let collected = await IPadShortNoteService.collectAndSyncInBackground(from: docsSnapshot, workspaceRoot: currentRoot)
             guard let self, !Task.isCancelled, self.root == currentRoot else { return }
-            if self.shortNoteDocuments != collected.documents { self.shortNoteDocuments = collected.documents }
-            if self.shortNotes != collected.notes { self.shortNotes = collected.notes }
+            var changed = false
+            if self.shortNoteDocuments != collected.documents {
+                self.shortNoteDocuments = collected.documents
+                changed = true
+            }
+            if self.shortNotes != collected.notes {
+                self.shortNotes = collected.notes
+                changed = true
+            }
+            if changed {
+                self.libraryRevision &+= 1
+            }
         }
         shortNoteTask = task; return task
     }
@@ -654,7 +645,7 @@ final class IPadWorkspaceCoordinator: ObservableObject {
                     builtEntries = nil
                     effectiveEntries = entries
                 }
-                let result = LeafspanWorkspaceSearch.search(
+                let result = LeafspanPDFSearchNavigator.searchWorkspaceWithPDFs(
                     entries: effectiveEntries,
                     root: root,
                     query: trimmed,
@@ -762,6 +753,7 @@ final class IPadWorkspaceCoordinator: ObservableObject {
             pathExtension: nil
         )
         do {
+            IPadWorkspaceSaveLifecycle.clearDeletionFences(at: candidate)
             try FileManager.default.createDirectory(at: candidate, withIntermediateDirectories: true)
             let created = LeafspanDocument(url: candidate, kind: .folder, modifiedAt: Date())
             applyLocalInsert(created)
@@ -786,6 +778,7 @@ final class IPadWorkspaceCoordinator: ObservableObject {
         )
         let content = initialContent ?? "# \(safeBase)\n\n"
         do {
+            IPadWorkspaceSaveLifecycle.clearDeletionFences(at: candidate)
             try LeafspanCoordinatedFileIO.coordinatedWrite(Data(content.utf8), to: candidate)
             let created = LeafspanDocument(url: candidate, kind: .markdown, modifiedAt: Date())
             applyLocalInsert(created, selectOnDeepRefresh: selectImmediately)
@@ -807,6 +800,7 @@ final class IPadWorkspaceCoordinator: ObservableObject {
         guard !trimmedBody.isEmpty, let targetRoot = customDir ?? creationDirectory() else { return nil }
 
         do {
+            IPadWorkspaceSaveLifecycle.clearDeletionFences(at: targetRoot)
             let result = try IPadShortNoteService.createQuickCaptureDocument(
                 body: trimmedBody, title: title, tags: tags,
                 targetDirectory: targetRoot, workspaceRoot: root, source: source
@@ -845,9 +839,12 @@ final class IPadWorkspaceCoordinator: ObservableObject {
             copySuffix: "Copy"
         )
         do {
-            try FileManager.default.copyItem(at: document.url, to: destination)
+            IPadWorkspaceSaveLifecycle.clearDeletionFences(at: destination)
+            try LeafspanSafeFileCopier.copyItemSafely(from: document.url, to: destination, workspaceRoot: root)
             let duplicated = LeafspanDocument(url: destination, kind: document.kind, modifiedAt: Date())
             applyLocalInsert(duplicated)
+        } catch LeafspanSafeCopyError.cloudPlaceholderNotDownloaded {
+            errorMessage = String(localized: "This file is stored in iCloud and has not finished downloading.")
         } catch {
             errorMessage = error.localizedDescription
         }
@@ -872,7 +869,7 @@ final class IPadWorkspaceCoordinator: ObservableObject {
     }
 
     private func commitRelocation(of document: LeafspanDocument, to destination: URL) throws {
-        try FileManager.default.moveItem(at: document.url, to: destination)
+        try IPadWorkspaceSaveLifecycle.performRelocation(from: document.url, to: destination)
         _ = applyRelocationState(of: document, to: destination)
     }
 
@@ -897,6 +894,7 @@ final class IPadWorkspaceCoordinator: ObservableObject {
     func promoteShortNote(_ document: LeafspanDocument, selectImmediately: Bool = true) async -> LeafspanDocument? {
         guard let currentRoot = root else { return nil }
         do {
+            await IPadWorkspaceSaveLifecycle.waitForPendingSaves(at: document.url)
             let newURL = try await IPadShortNoteService.promoteToLongNoteAsync(at: document.url, workspaceRoot: currentRoot)
             guard root == currentRoot else { return nil }
             let promoted = applyRelocationState(of: document, to: newURL, selectImmediately: selectImmediately)
@@ -913,7 +911,7 @@ final class IPadWorkspaceCoordinator: ObservableObject {
         do {
             let wasSelected = selectedDocument?.id == document.id
             let selectedDescendant = LeafspanWorkspacePathUtilities.isDescendant(selectedDocument?.url, ofFolder: document.url)
-            try FileManager.default.removeItem(at: document.url)
+            try IPadWorkspaceSaveLifecycle.performDeletion(at: document.url)
             reconcileDocumentLocationChange(from: document.url, to: nil)
             if wasSelected || selectedDescendant {
                 selectedDocument = nil
@@ -926,9 +924,8 @@ final class IPadWorkspaceCoordinator: ObservableObject {
         }
     }
 
-
-
     func registerCreatedDocument(at url: URL, kind: LeafspanDocumentKind, selectImmediately: Bool = true) {
+        IPadWorkspaceSaveLifecycle.clearDeletionFences(at: url)
         let created = LeafspanDocument(url: url, kind: kind, modifiedAt: Date())
         applyLocalInsert(created, selectOnDeepRefresh: selectImmediately)
         if selectImmediately {
@@ -942,11 +939,10 @@ final class IPadWorkspaceCoordinator: ObservableObject {
         let newStd = newURL?.standardizedFileURL
         let newPath = newStd?.path
 
-        IPadShelfThumbnailCache.shared.invalidate(url: oldStd)
-        LeafspanWorkspaceSearchCache.shared.invalidate(path: oldPath)
+        IPadWorkspaceSaveLifecycle.invalidateAllCachesSubtree(at: oldStd)
         if let newStd {
-            IPadShelfThumbnailCache.shared.invalidate(url: newStd)
-            LeafspanWorkspaceSearchCache.shared.invalidate(path: newStd.path)
+            IPadWorkspaceSaveLifecycle.clearDeletionFences(at: newStd)
+            IPadWorkspaceSaveLifecycle.invalidateAllCachesSubtree(at: newStd)
         }
 
         // 1. Update openTabs (including descendants of renamed/moved/deleted folders)
@@ -996,30 +992,7 @@ final class IPadWorkspaceCoordinator: ObservableObject {
         }
 
         // 4. Migrate or prune PDF study-note preferences (both when PDF moves and when note moves)
-        let studyPrefix = "leafspan.ipad.study-note."
-        let defaults = UserDefaults.standard
-        for (key, rawVal) in defaults.dictionaryRepresentation() where key.hasPrefix(studyPrefix) {
-            let pdfPath = String(key.dropFirst(studyPrefix.count))
-            let notePath = rawVal as? String
-
-            let nextPDFPath = LeafspanWorkspacePathUtilities.rebasedPath(pdfPath, oldRootPath: oldPath, newRootPath: newPath)
-            let nextNotePath = notePath.flatMap {
-                LeafspanWorkspacePathUtilities.rebasedPath($0, oldRootPath: oldPath, newRootPath: newPath)
-            }
-
-            if nextPDFPath != pdfPath {
-                defaults.removeObject(forKey: key)
-                if let nextPDFPath, let nextNotePath {
-                    defaults.set(nextNotePath, forKey: studyPrefix + nextPDFPath)
-                }
-            } else if nextNotePath != notePath {
-                if let nextNotePath {
-                    defaults.set(nextNotePath, forKey: key)
-                } else {
-                    defaults.removeObject(forKey: key)
-                }
-            }
-        }
+        IPadWorkspaceSaveLifecycle.migrateStudyNotePreferences(fromPath: oldPath, toPath: newPath)
 
         // 5. Notify foundation state (sessions, primary/companion bindings)
         onDocumentLocationChanged?(oldStd, newStd)
@@ -1129,7 +1102,8 @@ final class IPadWorkspaceCoordinator: ObservableObject {
         let displayTitle = (trimmed.isEmpty || trimmed == "." || trimmed == "..") ? safeBase : trimmed
         let content = "# \(displayTitle)\n\n- \(String(localized: "Topic 1"))\n- \(String(localized: "Topic 2"))\n"
         do {
-            try content.write(to: candidate, atomically: true, encoding: .utf8)
+            IPadWorkspaceSaveLifecycle.clearDeletionFences(at: candidate)
+            try LeafspanCoordinatedFileIO.coordinatedWrite(Data(content.utf8), to: candidate)
             let created = LeafspanDocument(url: candidate, kind: .markdown, modifiedAt: Date())
             applyLocalInsert(created)
             selectedDocument = created
@@ -1153,22 +1127,21 @@ final class IPadWorkspaceCoordinator: ObservableObject {
             return nil
         }
 
-        let base = sourceURL.deletingPathExtension().lastPathComponent
-        let ext = sourceURL.pathExtension
-        var destination = dir.appendingPathComponent(sourceURL.lastPathComponent)
-        var suffix = 2
-        while FileManager.default.fileExists(atPath: destination.path) {
-            let name = ext.isEmpty ? "\(base) \(suffix)" : "\(base) \(suffix).\(ext)"
-            destination = dir.appendingPathComponent(name)
-            suffix += 1
-        }
-
+        let destination = LeafspanSafeFileCopier.importDestinationURL(
+            for: sourceURL,
+            in: dir,
+            fallbackTitle: String(localized: "Untitled Note")
+        )
         do {
-            try FileManager.default.copyItem(at: sourceURL, to: destination)
+            IPadWorkspaceSaveLifecycle.clearDeletionFences(at: destination)
+            try LeafspanSafeFileCopier.copyItemSafely(from: sourceURL, to: destination, workspaceRoot: root)
             let imported = LeafspanDocument(url: destination, kind: kind, modifiedAt: Date())
             applyLocalInsert(imported)
             selectedDocument = imported
             return imported
+        } catch LeafspanSafeCopyError.cloudPlaceholderNotDownloaded {
+            errorMessage = String(localized: "This file is stored in iCloud and has not finished downloading.")
+            return nil
         } catch {
             errorMessage = error.localizedDescription
             return nil
@@ -1224,6 +1197,7 @@ final class IPadWorkspaceCoordinator: ObservableObject {
             connectors: starter.connectors
         )
         do {
+            IPadWorkspaceSaveLifecycle.clearDeletionFences(at: candidate)
             let packageStore = LeafspanInkPackageStore(rootURL: candidate)
             try await packageStore.saveDocument(descriptor)
             try await packageStore.savePayload(Data(), for: initialLayer)
@@ -1251,6 +1225,7 @@ final class IPadWorkspaceCoordinator: ObservableObject {
             ? title!.trimmingCharacters(in: .whitespacesAndNewlines)
             : template.name
         do {
+            IPadWorkspaceSaveLifecycle.clearDeletionFences(at: dir)
             let createdURL = try LeafspanTemplateKit.createNote(
                 from: template,
                 in: dir,
@@ -1283,6 +1258,7 @@ final class IPadWorkspaceCoordinator: ObservableObject {
         guard let dir = customDir ?? creationDirectory() else { return nil }
         let language = LeafspanStarterGuideKit.Language.fromPreferredLanguages()
         do {
+            IPadWorkspaceSaveLifecycle.clearDeletionFences(at: dir)
             let result = try await LeafspanStarterGuideKit.createStarterGuide(
                 in: dir,
                 language: language
@@ -1308,17 +1284,22 @@ final class IPadWorkspaceCoordinator: ObservableObject {
         target: String,
         relativeTo baseURL: URL?
     ) -> LeafspanDocument? {
-        let trimmed = target.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return nil }
-        let decoded = trimmed.removingPercentEncoding ?? trimmed
-        let normalizedName = decoded.hasSuffix(".leafnote") ? decoded : decoded + ".leafnote"
+        let (pathPart, _) = LeafspanMarkdownAttachmentDestination.splitPathAndFragment(target)
+        guard !pathPart.isEmpty else { return nil }
+        let decoded = pathPart.removingPercentEncoding ?? pathPart
+        let normalizedName = decoded.lowercased().hasSuffix(".leafnote") ? decoded : decoded + ".leafnote"
 
         if let baseDir = baseURL?.deletingLastPathComponent() {
             let direct = baseDir.appendingPathComponent(normalizedName).standardizedFileURL
             if let found = document(at: direct) {
                 return found
             }
-            if FileManager.default.fileExists(atPath: direct.path) {
+            if let root {
+                if case .success(let validated) = LeafspanPathSecurity.validateContainedURL(direct, in: root, allowSymlinks: false),
+                   FileManager.default.fileExists(atPath: validated.path) {
+                    return LeafspanDocument(url: validated, kind: .handwritten)
+                }
+            } else if FileManager.default.fileExists(atPath: direct.path) {
                 return LeafspanDocument(url: direct, kind: .handwritten)
             }
         }

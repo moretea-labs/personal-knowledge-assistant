@@ -60,7 +60,7 @@ struct IPadCanvasDiagramOverlay: View {
                         )
                     }
 
-                    let nodesByID = Dictionary(uniqueKeysWithValues: nodes.map { ($0.id, $0) })
+                    let nodesByID = Dictionary(nodes.map { ($0.id, $0) }, uniquingKeysWith: { existing, _ in existing })
                     let inkStrokeColor = appearance.theme.ink.opacity(0.86)
                     let lineWidth = max(1.4, min(2.8, 2.0 * zoomScale))
 
@@ -177,7 +177,7 @@ struct IPadCanvasDiagramOverlay: View {
                         .zIndex(isSelected ? 10 : 1)
                 }
 
-                let nodesByID = Dictionary(uniqueKeysWithValues: nodes.map { ($0.id, $0) })
+                let nodesByID = Dictionary(nodes.map { ($0.id, $0) }, uniquingKeysWith: { existing, _ in existing })
                 ForEach(connectors) { connector in
                     if let from = nodesByID[connector.fromNodeID],
                        let to = nodesByID[connector.toNodeID] {
@@ -244,6 +244,11 @@ struct IPadCanvasDiagramOverlay: View {
                                                         .fill(appearance.theme.canvas)
                                                         .overlay(Circle().strokeBorder(appearance.theme.accent.opacity(0.6), lineWidth: 1))
                                                 )
+                                                .frame(
+                                                    minWidth: LeafspanDesignMetrics.minimumInteractiveTarget,
+                                                    minHeight: LeafspanDesignMetrics.minimumInteractiveTarget
+                                                )
+                                                .contentShape(Rectangle())
                                         }
                                         .buttonStyle(.plain)
                                         .accessibilityLabel(String(localized: "Edit Arrow"))
@@ -259,6 +264,11 @@ struct IPadCanvasDiagramOverlay: View {
                                                 .frame(width: 22, height: 22)
                                                 .background(Circle().fill(Color.red.opacity(0.85)))
                                                 .shadow(color: .black.opacity(0.16), radius: 2, y: 1)
+                                                .frame(
+                                                    minWidth: LeafspanDesignMetrics.minimumInteractiveTarget,
+                                                    minHeight: LeafspanDesignMetrics.minimumInteractiveTarget
+                                                )
+                                                .contentShape(Rectangle())
                                         }
                                         .buttonStyle(.plain)
                                         .accessibilityLabel(String(localized: "Delete Arrow"))
@@ -542,8 +552,20 @@ struct IPadCanvasDiagramOverlay: View {
         }
     }
 
+    private static func swatchLabel(for id: String) -> String {
+        switch id {
+        case "default": return String(localized: "Default")
+        case "blue": return String(localized: "Blue")
+        case "emerald": return String(localized: "Green")
+        case "amber": return String(localized: "Orange")
+        case "rose": return String(localized: "Pink")
+        case "violet": return String(localized: "Violet")
+        default: return id
+        }
+    }
+
     private func nodeSwatchRow(for node: LeafspanCanvasNode) -> some View {
-        HStack(spacing: 5) {
+        HStack(spacing: 0) {
             ForEach(LeafspanDiagramPalette.swatches) { swatch in
                 let active = node.fillColorHex == swatch.fillHex
                 Button {
@@ -557,9 +579,15 @@ struct IPadCanvasDiagramOverlay: View {
                                 .strokeBorder(appearance.theme.ink, lineWidth: active ? 1.8 : 0)
                                 .padding(-2)
                         )
-                        .frame(width: 20, height: 28)
+                        .frame(
+                            minWidth: 32,
+                            minHeight: LeafspanDesignMetrics.minimumInteractiveTarget
+                        )
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel(Self.swatchLabel(for: swatch.id))
+                .accessibilityAddTraits(active ? .isSelected : [])
                 .accessibilityIdentifier("leafspan.diagram.node.swatch.\(swatch.id)")
             }
         }
@@ -596,7 +624,8 @@ struct IPadCanvasDiagramOverlay: View {
             Image(systemName: "arrow.right.circle")
                 .font(.system(size: 13.5, weight: .semibold))
                 .foregroundStyle(connectingFromNodeID == node.id ? Color.orange : appearance.theme.accent)
-                .frame(width: 30, height: 30)
+                .frame(minWidth: 34, minHeight: LeafspanDesignMetrics.minimumInteractiveTarget)
+                .contentShape(Rectangle())
         } primaryAction: {
             onStartConnect(node.id, .curved)
         }
@@ -606,12 +635,13 @@ struct IPadCanvasDiagramOverlay: View {
         let isCompact = horizontalSizeClass == .compact
         return IPadFloatingGlassPill(cornerRadius: 14) {
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 4) {
+                HStack(spacing: 0) {
                     Button { onEditNode(node) } label: {
                         Image(systemName: "pencil")
                             .font(.system(size: 13, weight: .semibold))
                             .foregroundStyle(appearance.theme.ink)
-                            .frame(width: 30, height: 30)
+                            .frame(minWidth: 34, minHeight: LeafspanDesignMetrics.minimumInteractiveTarget)
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(String(localized: "Edit Shape"))
@@ -627,7 +657,8 @@ struct IPadCanvasDiagramOverlay: View {
                             Image(systemName: fillStyleSymbol(node.effectiveFillStyle))
                                 .font(.system(size: 12.5, weight: .semibold))
                                 .foregroundStyle(appearance.theme.accent)
-                                .frame(width: 28, height: 30)
+                                .frame(minWidth: 34, minHeight: LeafspanDesignMetrics.minimumInteractiveTarget)
+                                .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel(String(localized: "Fill Style"))
@@ -643,6 +674,8 @@ struct IPadCanvasDiagramOverlay: View {
                             .padding(.horizontal, 6)
                             .frame(height: 26)
                             .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(appearance.theme.surface))
+                            .frame(minWidth: 34, minHeight: LeafspanDesignMetrics.minimumInteractiveTarget)
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(String(localized: "Font Style"))
@@ -654,7 +687,8 @@ struct IPadCanvasDiagramOverlay: View {
                         Image(systemName: "plus.square.on.square")
                             .font(.system(size: 12.5, weight: .medium))
                             .foregroundStyle(appearance.theme.ink)
-                            .frame(width: 28, height: 30)
+                            .frame(minWidth: 34, minHeight: LeafspanDesignMetrics.minimumInteractiveTarget)
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(String(localized: "Duplicate"))
@@ -664,14 +698,15 @@ struct IPadCanvasDiagramOverlay: View {
                         Image(systemName: "trash")
                             .font(.system(size: 12.5, weight: .semibold))
                             .foregroundStyle(Color.red.opacity(0.85))
-                            .frame(width: 28, height: 30)
+                            .frame(minWidth: 34, minHeight: LeafspanDesignMetrics.minimumInteractiveTarget)
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(String(localized: "Delete"))
                     .accessibilityIdentifier("leafspan.diagram.node.delete")
                 }
-                .padding(.horizontal, 6)
-                .padding(.vertical, 2)
+                .padding(.horizontal, 4)
+                .padding(.vertical, 0)
             }
             .scrollDisabled(!isCompact)
             .frame(maxWidth: isCompact ? max(220, maxWidth - 24) : nil)

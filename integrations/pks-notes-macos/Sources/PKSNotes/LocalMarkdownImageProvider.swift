@@ -39,43 +39,153 @@ struct LocalMarkdownImageProvider: ImageProvider {
         return cache
     }()
 
-    static func resolveLocalAttachment(_ url: URL, from note: URL, in root: URL) -> URL? {
-        if let direct = WorkspaceFiles.resolve(url, from: note, in: root) {
+    /// Normalizes a Markdown image or `.leafnote` destination string into a URL
+    /// without double-encoding already percent-encoded paths or angle-bracket destinations.
+    static func attachmentURL(for rawPath: String) -> URL? {
+        var trimmed = rawPath.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.hasPrefix("<"), trimmed.hasSuffix(">"), trimmed.count >= 2 {
+            trimmed = String(trimmed.dropFirst().dropLast()).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        guard !trimmed.isEmpty, !trimmed.contains("\0") else { return nil }
+        if trimmed.contains("://"), let direct = URL(string: trimmed) {
             return direct
         }
-        // Fallback for workspace-wide `![[Name.leafnote]]` wikilink embeds.
+        if let hashIndex = trimmed.firstIndex(of: "#") {
+            let pathPart = String(trimmed[..<hashIndex])
+            let fragmentPart = String(trimmed[trimmed.index(after: hashIndex)...])
+            let normalizedPath = pathPart.removingPercentEncoding ?? pathPart
+            guard !normalizedPath.isEmpty,
+                  let encodedPath = normalizedPath.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) else {
+                return nil
+            }
+            return URL(string: "\(encodedPath)#\(fragmentPart)")
+        }
+        let normalized = trimmed.removingPercentEncoding ?? trimmed
+        return normalized.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed).flatMap(URL.init(string:))
+    }
+
+    static func resolveLocalPath(_ rawPath: String, from note: URL, in root: URL) -> URL? {
+        guard let url = attachmentURL(for: rawPath) else { return nil }
+        return resolveLocalAttachment(url, from: note, in: root)
+    }
+
+    static func resolveLocalAttachment(_ url: URL, from note: URL, in root: URL) -> URL? {
+        let canonicalRoot = root.standardizedFileURL.resolvingSymlinksInPath().standardizedFileURL
         let decodedName = url.lastPathComponent.removingPercentEncoding ?? url.lastPathComponent
-        guard decodedName.lowercased().hasSuffix(".leafnote"),
+        let ext = (decodedName as NSString).pathExtension.lowercased()
+        let isLeafnote = ext == "leafnote"
+
+        if let scheme = url.scheme?.lowercased(), !scheme.isEmpty {
+            guard scheme == "file",
+                  let direct = WorkspaceFiles.resolve(url, from: note, in: canonicalRoot) else {
+                return nil
+            }
+            return validateContainedCandidate(direct, in: canonicalRoot, allowDirectory: isLeafnote)
+        }
+
+        let decodedRel = url.relativePath.removingPercentEncoding ?? url.relativePath
+        if !decodedRel.isEmpty {
+            let rawDirect = (decodedRel.hasPrefix("/")
+                ? canonicalRoot.appendingPathComponent(String(decodedRel.dropFirst()))
+                : note.deletingLastPathComponent().appendingPathComponent(decodedRel)
+            ).standardizedFileURL
+            var rawStat = Darwin.stat()
+            if rawDirect.path.withCString({ Darwin.lstat($0, &rawStat) }) == 0,
+               (rawStat.st_mode & mode_t(S_IFMT)) == mode_t(S_IFLNK) {
+                return nil
+            }
+        }
+
+        if let direct = WorkspaceFiles.resolve(url, from: note, in: canonicalRoot) {
+            if let validated = validateContainedCandidate(direct, in: canonicalRoot, allowDirectory: isLeafnote) {
+                return validated
+            }
+            // Reject symlink/containment escapes directly (including dangling symlinks
+            // where fileExists returns false); only fall back when no filesystem entry exists.
+            var statBuf = Darwin.stat()
+            if direct.path.withCString({ Darwin.lstat($0, &statBuf) }) == 0 {
+                return nil
+            }
+        }
+
+        // Fallback for workspace-wide `![[Name.leafnote]]` wikilink embeds,
+        // bare-filename image embeds, and PDF region excerpts saved under a
+        // subfolder's `assets/` directory when referenced from another folder.
+        let relComponents = decodedRel.split(separator: "/").map(String.init)
+        let isAssetsImage = relComponents.count >= 2
+            && relComponents[relComponents.count - 2].caseInsensitiveCompare("assets") == .orderedSame
+            && LocalAttachmentImageMetadata.supportedExtensions.contains(ext)
+        let isBareImage = relComponents.count == 1
+            && !decodedRel.contains("/")
+            && LocalAttachmentImageMetadata.supportedExtensions.contains(ext)
+        guard (isLeafnote || isAssetsImage || isBareImage),
               !decodedName.isEmpty,
               !decodedName.contains("/") else {
             return nil
         }
-        let canonicalRoot = root.resolvingSymlinksInPath().standardizedFileURL
-        let cacheKey = "\(canonicalRoot.path)|\(decodedName.lowercased())" as NSString
+
+        let scopeTag = isAssetsImage ? "assets" : (isBareImage ? "bare" : "leafnote")
+        let cacheKey = "\(canonicalRoot.path)|\(scopeTag)|\(decodedName.lowercased())" as NSString
         if let cachedPath = resolvedLeafnoteCache.object(forKey: cacheKey) as String? {
-            if FileManager.default.fileExists(atPath: cachedPath) {
-                return URL(fileURLWithPath: cachedPath)
+            if let validated = validateContainedCandidate(
+                URL(fileURLWithPath: cachedPath),
+                in: canonicalRoot,
+                allowDirectory: isLeafnote
+            ) {
+                return validated
             }
             resolvedLeafnoteCache.removeObject(forKey: cacheKey)
         }
         guard let enumerator = FileManager.default.enumerator(
             at: canonicalRoot,
-            includingPropertiesForKeys: [.isDirectoryKey],
+            includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey],
             options: [.skipsHiddenFiles, .skipsPackageDescendants]
         ) else {
             return nil
         }
         var inspected = 0
+        let maxInspected = 4_000
         for case let candidate as URL in enumerator {
             inspected += 1
-            if inspected > 600 { break }
+            if inspected > maxInspected { break }
             if candidate.lastPathComponent.caseInsensitiveCompare(decodedName) == .orderedSame {
-                let resolved = candidate.standardizedFileURL
-                resolvedLeafnoteCache.setObject(resolved.path as NSString, forKey: cacheKey)
-                return resolved
+                if isAssetsImage,
+                   candidate.deletingLastPathComponent().lastPathComponent.caseInsensitiveCompare("assets") != .orderedSame {
+                    continue
+                }
+                if let validated = validateContainedCandidate(
+                    candidate,
+                    in: canonicalRoot,
+                    allowDirectory: isLeafnote
+                ) {
+                    resolvedLeafnoteCache.setObject(validated.path as NSString, forKey: cacheKey)
+                    return validated
+                }
             }
         }
         return nil
+    }
+
+    private static func validateContainedCandidate(
+        _ candidate: URL,
+        in canonicalRoot: URL,
+        allowDirectory: Bool
+    ) -> URL? {
+        guard case .success(let validated) = LeafspanPathSecurity.validateContainedURL(
+            candidate,
+            in: canonicalRoot,
+            allowSymlinks: false
+        ) else {
+            return nil
+        }
+        var isDirectory: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: validated.path, isDirectory: &isDirectory) else {
+            return nil
+        }
+        if !allowDirectory && isDirectory.boolValue {
+            return nil
+        }
+        return validated
     }
 }
 
@@ -132,7 +242,7 @@ enum LocalAttachmentImageDecoder {
 }
 
 @MainActor
-private enum LocalAttachmentImageCache {
+enum LocalAttachmentImageCache {
     static let images: NSCache<NSString, NSImage> = {
         let cache = NSCache<NSString, NSImage>()
         cache.countLimit = 24
@@ -161,16 +271,48 @@ private enum LocalAttachmentImageCache {
 
 private struct LocalAttachmentImage: View {
     let file: URL
+    @Environment(\.leafspanRichBlockExpand) private var expandRichBlock
     @State private var image: NSImage?
+    @State private var isHovering = false
+
+    private var isChinese: Bool {
+        AppLanguage.current.resolved == .simplifiedChinese
+    }
 
     var body: some View {
         Group {
             if let image {
-                Image(nsImage: image)
-                    .resizable()
-                    .scaledToFit()
-                    .frame(maxWidth: 760)
-                    .accessibilityLabel(file.lastPathComponent)
+                ZStack(alignment: .topTrailing) {
+                    Image(nsImage: image)
+                        .resizable()
+                        .scaledToFit()
+                        .frame(maxWidth: 760)
+                        .accessibilityLabel(file.lastPathComponent)
+                        .onTapGesture(count: 2) {
+                            expandRichBlock(.image(url: file, title: file.lastPathComponent))
+                        }
+
+                    Button {
+                        expandRichBlock(.image(url: file, title: file.lastPathComponent))
+                    } label: {
+                        Image(systemName: "arrow.up.left.and.arrow.down.right")
+                            .symbolRenderingMode(.monochrome)
+                            .font(.system(size: 11.5, weight: .medium))
+                            .foregroundStyle(Color.primary.opacity(0.76))
+                            .frame(width: 26, height: 26)
+                            .background(.ultraThinMaterial, in: Circle())
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .padding(6)
+                    .opacity(isHovering ? 1 : 0.45)
+                    .help(isChinese ? "放大查看图片" : "Expand image")
+                    .accessibilityLabel(isChinese ? "放大查看图片" : "Expand image")
+                    .accessibilityIdentifier("leafspan.image.expand")
+                }
+                .onHover { hovering in
+                    isHovering = hovering
+                }
             } else {
                 Label(AppLanguage.current.text("Loading or missing attachment"), systemImage: "photo")
                     .font(.caption)
@@ -293,7 +435,7 @@ struct LocalLeafnoteEmbedPreview: View {
                         .foregroundStyle(.secondary)
                 }
                 if nodeCount > 0 {
-                    Text("\(nodeCount) nodes")
+                    Text(isChinese ? "\(nodeCount) 个节点" : "\(nodeCount) nodes")
                         .font(.caption2.monospacedDigit())
                         .foregroundStyle(.secondary)
                 }

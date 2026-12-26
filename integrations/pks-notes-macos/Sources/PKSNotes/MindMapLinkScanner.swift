@@ -58,7 +58,7 @@ enum MindMapLinkScanner {
         let indent = leadingIndentColumns(in: line)
         guard indent >= baseIndent, indent - baseIndent <= 3 else { return nil }
         let content = droppingIndentationColumns(from: line, count: baseIndent)
-        let trimmed = content.trimmingCharacters(in: .whitespaces)
+        let trimmed = content.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let marker = trimmed.first, marker == "`" || marker == "~" else { return nil }
         let length = trimmed.prefix(while: { $0 == marker }).count
         guard length >= 3 else { return nil }
@@ -70,7 +70,7 @@ enum MindMapLinkScanner {
         let indent = leadingIndentColumns(in: line)
         guard indent >= fence.baseIndent, indent - fence.baseIndent <= 3 else { return false }
         let content = droppingIndentationColumns(from: line, count: fence.baseIndent)
-        let trimmed = content.trimmingCharacters(in: .whitespaces)
+        let trimmed = content.trimmingCharacters(in: .whitespacesAndNewlines)
         guard trimmed.first == fence.marker else { return false }
         let length = trimmed.prefix(while: { $0 == fence.marker }).count
         guard length >= fence.length else { return false }
@@ -458,8 +458,7 @@ enum MindMapLinkScanner {
             let cleanLabel = (MindMapTaskNode.parse(node.title) != nil
                 ? (MindMapTaskNode.parse(label)?.title ?? label) : label)
                 .trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !cleanLabel.isEmpty, !cleanLabel.contains("\n"),
-                  !cleanLabel.contains("\r") else { return nil }
+            guard !cleanLabel.isEmpty, !containsNewline(cleanLabel) else { return nil }
             let escapedLabel = MindMapOutline.escapeMarkdownLinkLabel(cleanLabel)
             let rawTitle = node.title as NSString
             let target = rawTitle.substring(with: primaryLink.targetRange)
@@ -518,8 +517,7 @@ enum MindMapLinkScanner {
     ) -> String? {
         guard !oldTarget.isEmpty, !newTarget.isEmpty,
               !newTarget.contains("]"), !newTarget.contains(")"),
-              !newTarget.contains("|"), !newTarget.contains("\n"),
-              !newTarget.contains("\r") else { return nil }
+              !newTarget.contains("|"), !containsNewline(newTarget) else { return nil }
         let touched = Set(linkOccurrences(in: source, includeImages: includeImages)
             .filter { $0.link.target == oldTarget }
             .map(\.lineIndex))
@@ -629,12 +627,21 @@ enum MindMapLinkScanner {
             var refLinks: [MindMapLink] = []
             if let refUseRegex {
                 let nsLine = line as NSString
-                for m in refUseRegex.matches(in: line, range: NSRange(location: 0, length: nsLine.length))
-                where m.numberOfRanges >= 3 {
-                    let label = nsLine.substring(with: m.range(at: 1))
-                    let refKey = nsLine.substring(with: m.range(at: 2)).lowercased()
-                    if let target = refDefs[refKey] {
-                        refLinks.append(MindMapLink(label: label, target: target))
+                let refMatches = refUseRegex.matches(in: line, range: NSRange(location: 0, length: nsLine.length))
+                if !refMatches.isEmpty {
+                    let units = Array(line.utf16)
+                    let codeRanges = inlineCodeRanges(in: line)
+                    for m in refMatches where m.numberOfRanges >= 3 {
+                        let start = m.range.location
+                        guard !isEscaped(at: start, in: units),
+                              start == 0 || includeImages || nsLine.character(at: start - 1) != 33,
+                              !codeRanges.contains(where: { NSIntersectionRange($0, m.range).length > 0 })
+                        else { continue }
+                        let label = nsLine.substring(with: m.range(at: 1))
+                        let refKey = nsLine.substring(with: m.range(at: 2)).lowercased()
+                        if let target = refDefs[refKey] {
+                            refLinks.append(MindMapLink(label: label, target: target))
+                        }
                     }
                 }
             }
@@ -759,9 +766,11 @@ enum MindMapLinkScanner {
 
         let nodeIndent = leadingIndentColumns(in: lines[nodeID])
         let continuationIndent = MindMapOutline.listContinuationIndent(in: source, nodeID: nodeID) ?? nodeIndent
-        let blockLines = block.replacingOccurrences(of: "\r\n", with: "\n")
+        let blockLines = block
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\r", with: "\n")
             .trimmingCharacters(in: .newlines)
-            .components(separatedBy: "\n")
+            .components(separatedBy: .newlines)
         guard blockLines.contains(where: {
             !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         }) else { return nil }
@@ -777,17 +786,22 @@ enum MindMapLinkScanner {
         ).text
     }
 
+    private static func containsNewline(_ text: String) -> Bool {
+        text.unicodeScalars.contains(where: { CharacterSet.newlines.contains($0) })
+    }
+
     static func appendMarkdownLinkToNodeBody(
         _ markdownLink: String,
         in source: String,
         nodeID: Int
     ) -> String? {
         let block = markdownLink.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !block.contains("\n") else { return nil }
+        guard !containsNewline(block) else { return nil }
         let incoming = links(in: block)
         guard incoming.count == 1, let link = incoming.first else { return nil }
 
         let parsed = MindMapOutline.nodes(in: source)
+        guard parsed.contains(where: { $0.id == nodeID }) else { return nil }
         let existing = presentations(in: source, nodes: parsed)[nodeID]?.links ?? []
         if existing.contains(where: { $0.target == link.target }) { return source }
         return appendBlockToNodeBody(block, in: source, nodeID: nodeID)
@@ -805,8 +819,7 @@ enum MindMapLinkScanner {
         guard !cleanTarget.isEmpty,
               !cleanTarget.contains("|"),
               !cleanTarget.contains("]"),
-              !cleanTarget.contains("\n"),
-              !cleanTarget.contains("\r"),
+              !containsNewline(cleanTarget),
               let node = parsed.first(where: { $0.id == nodeID }),
               lines.indices.contains(nodeID)
         else { return nil }
@@ -819,8 +832,7 @@ enum MindMapLinkScanner {
         let labelIsSafe = !cleanLabel.isEmpty
             && !cleanLabel.contains("|")
             && !cleanLabel.contains("]")
-            && !cleanLabel.contains("\n")
-            && !cleanLabel.contains("\r")
+            && !containsNewline(cleanLabel)
         let markup = labelIsSafe
             ? "[[\(cleanTarget)|\(cleanLabel)]]"
             : "[[\(cleanTarget)]]"

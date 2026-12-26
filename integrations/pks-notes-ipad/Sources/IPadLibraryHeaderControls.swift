@@ -84,7 +84,13 @@ struct IPadLibraryNewDocumentMenu: View {
                     .fill(appearance.theme.accent)
                     .shadow(color: appearance.theme.accent.opacity(0.24), radius: 6, y: 2)
             )
+            .frame(
+                minWidth: LeafspanDesignMetrics.minimumInteractiveTarget,
+                minHeight: LeafspanDesignMetrics.minimumInteractiveTarget
+            )
+            .contentShape(Rectangle())
         }
+        .accessibilityLabel(String(localized: "New"))
         .accessibilityIdentifier("leafspan.library.newMenu")
     }
 
@@ -181,8 +187,14 @@ struct IPadLibraryCompactMoreMenu: View {
                 .frame(width: size, height: size)
                 .background(Circle().fill(appearance.theme.surface))
                 .overlay(Circle().strokeBorder(appearance.theme.hairline, lineWidth: 0.75))
+                .frame(
+                    minWidth: LeafspanDesignMetrics.minimumInteractiveTarget,
+                    minHeight: LeafspanDesignMetrics.minimumInteractiveTarget
+                )
+                .contentShape(Rectangle())
         }
         .accessibilityLabel(String(localized: "More"))
+        .accessibilityIdentifier("leafspan.library.moreMenu")
         .popover(
             isPresented: Binding(
                 get: { horizontalSizeClass != .compact && showsAppearancePopover },
@@ -232,6 +244,8 @@ struct IPadLibraryBreadcrumbBar: View {
                     Text(String(localized: "All Files"))
                         .font(.system(size: 20, weight: .semibold, design: appearance.fontStyle.fontDesign))
                         .foregroundStyle(appearance.theme.secondaryInk)
+                        .frame(minHeight: LeafspanDesignMetrics.minimumInteractiveTarget)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
 
@@ -247,6 +261,8 @@ struct IPadLibraryBreadcrumbBar: View {
                             .font(.system(size: 20, weight: isLast ? .bold : .semibold, design: appearance.fontStyle.fontDesign))
                             .foregroundStyle(isLast ? appearance.theme.ink : appearance.theme.secondaryInk)
                             .lineLimit(1)
+                            .frame(minHeight: LeafspanDesignMetrics.minimumInteractiveTarget)
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                 }
@@ -281,6 +297,8 @@ struct IPadLibraryCompactSectionStrip: View {
                             .padding(.horizontal, 12)
                             .padding(.vertical, 7)
                             .background(Capsule(style: .continuous).fill(isSelected ? appearance.theme.accent : appearance.theme.surface))
+                            .frame(minHeight: LeafspanDesignMetrics.minimumInteractiveTarget)
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                 }
@@ -316,6 +334,8 @@ struct IPadLibraryCompactSectionStrip: View {
                     .padding(.horizontal, 12)
                     .padding(.vertical, 7)
                     .background(Capsule(style: .continuous).fill(typeActive ? appearance.theme.accent : appearance.theme.surface))
+                    .frame(minHeight: LeafspanDesignMetrics.minimumInteractiveTarget)
+                    .contentShape(Rectangle())
                 }
 
                 if !workspace.tagIndex.tags.isEmpty {
@@ -350,6 +370,8 @@ struct IPadLibraryCompactSectionStrip: View {
                         .padding(.horizontal, 12)
                         .padding(.vertical, 7)
                         .background(Capsule(style: .continuous).fill(tagActive ? appearance.theme.accent : appearance.theme.surface))
+                        .frame(minHeight: LeafspanDesignMetrics.minimumInteractiveTarget)
+                        .contentShape(Rectangle())
                     }
                 }
             }
@@ -400,13 +422,19 @@ struct IPadLibrarySearchField: View {
                     Image(systemName: "xmark.circle.fill")
                         .font(.system(size: 14))
                         .foregroundStyle(appearance.theme.mutedInk)
+                        .frame(
+                            minWidth: LeafspanDesignMetrics.minimumInteractiveTarget,
+                            minHeight: LeafspanDesignMetrics.minimumInteractiveTarget
+                        )
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(String(localized: "Clear Search"))
                 .accessibilityIdentifier("leafspan.library.searchClear")
             }
         }
-        .padding(.horizontal, 12)
+        .padding(.leading, 12)
+        .padding(.trailing, (isSearchActive || (isCompact && isCompactSearchExpanded)) ? 0 : 12)
         .frame(height: 36)
         .background(Capsule(style: .continuous).fill(appearance.theme.surface))
         .overlay(Capsule(style: .continuous).strokeBorder(appearance.theme.hairline, lineWidth: 0.75))
@@ -440,8 +468,14 @@ struct IPadLibrarySortMenuButton: View {
                 .frame(width: size, height: size)
                 .background(Circle().fill(appearance.theme.surface))
                 .overlay(Circle().strokeBorder(appearance.theme.hairline, lineWidth: 0.75))
+                .frame(
+                    minWidth: LeafspanDesignMetrics.minimumInteractiveTarget,
+                    minHeight: LeafspanDesignMetrics.minimumInteractiveTarget
+                )
+                .contentShape(Rectangle())
         }
         .accessibilityLabel(String(localized: "Sort"))
+        .accessibilityIdentifier("leafspan.library.sortMenu")
     }
 }
 
@@ -460,9 +494,15 @@ struct IPadLibraryDisplayModeButton: View {
                 .frame(width: size, height: size)
                 .background(Circle().fill(appearance.theme.surface))
                 .overlay(Circle().strokeBorder(appearance.theme.hairline, lineWidth: 0.75))
+                .frame(
+                    minWidth: LeafspanDesignMetrics.minimumInteractiveTarget,
+                    minHeight: LeafspanDesignMetrics.minimumInteractiveTarget
+                )
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel(displayMode == .grid ? String(localized: "List") : String(localized: "Grid"))
+        .accessibilityIdentifier("leafspan.library.displayMode")
     }
 }
 
@@ -517,7 +557,7 @@ struct IPadLibraryCompactRecentActionStrip: View {
                     .lineLimit(1)
             }
             .frame(maxWidth: .infinity)
-            .frame(height: 40)
+            .frame(minHeight: LeafspanDesignMetrics.minimumInteractiveTarget)
             .padding(.horizontal, 8)
             .background(
                 RoundedRectangle(cornerRadius: 12, style: .continuous)
@@ -567,11 +607,84 @@ struct IPadLibraryPaginationFooter: View {
                         Capsule(style: .continuous)
                             .strokeBorder(appearance.theme.hairline, lineWidth: 0.75)
                     )
+                    .frame(minHeight: LeafspanDesignMetrics.minimumInteractiveTarget)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 16)
         .padding(.bottom, 26)
+    }
+}
+
+struct IPadLibrarySelectModeButton: View {
+    @EnvironmentObject private var appearance: IPadAppearanceStore
+
+    let size: CGFloat
+    let isCompact: Bool
+    let isSelecting: Bool
+    let onToggle: () -> Void
+
+    var body: some View {
+        Button(action: onToggle) {
+            Group {
+                if isSelecting {
+                    Text(String(localized: "Done"))
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(appearance.theme.accent)
+                        .padding(.horizontal, isCompact ? 10 : 14)
+                        .frame(height: size)
+                        .background(Capsule(style: .continuous).fill(appearance.theme.selectionFill))
+                        .overlay(Capsule(style: .continuous).strokeBorder(appearance.theme.accent.opacity(0.35), lineWidth: 0.75))
+                } else {
+                    Image(systemName: "checkmark.circle")
+                        .font(.system(size: 14.5, weight: .medium))
+                        .foregroundStyle(appearance.theme.ink)
+                        .frame(width: size, height: size)
+                        .background(Circle().fill(appearance.theme.surface))
+                        .overlay(Circle().strokeBorder(appearance.theme.hairline, lineWidth: 0.75))
+                }
+            }
+            .frame(
+                minWidth: LeafspanDesignMetrics.minimumInteractiveTarget,
+                minHeight: LeafspanDesignMetrics.minimumInteractiveTarget
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(isSelecting ? String(localized: "Done") : String(localized: "Select"))
+        .accessibilityIdentifier("leafspan.library.selectMode")
+    }
+}
+
+enum IPadLibraryDocumentSorter {
+    nonisolated static func sort(
+        _ base: [LeafspanDocument],
+        by order: IPadLibrarySortOrder,
+        modificationDates: [String: Date]
+    ) -> [LeafspanDocument] {
+        switch order {
+        case .name:
+            return base
+        case .type:
+            return base.sorted { lhs, rhs in
+                if lhs.kind == .folder, rhs.kind != .folder { return true }
+                if lhs.kind != .folder, rhs.kind == .folder { return false }
+                let lTag = IPadLibraryFormatters.kindBadgeLabel(for: lhs.kind)
+                let rTag = IPadLibraryFormatters.kindBadgeLabel(for: rhs.kind)
+                if lTag != rTag { return lTag < rTag }
+                return lhs.name.localizedStandardCompare(rhs.name) == .orderedAscending
+            }
+        case .modified:
+            return base.sorted { lhs, rhs in
+                if lhs.kind == .folder, rhs.kind != .folder { return true }
+                if lhs.kind != .folder, rhs.kind == .folder { return false }
+                let lDate = lhs.modifiedAt ?? modificationDates[lhs.id] ?? .distantPast
+                let rDate = rhs.modifiedAt ?? modificationDates[rhs.id] ?? .distantPast
+                if lDate != rDate { return lDate > rDate }
+                return lhs.name.localizedStandardCompare(rhs.name) == .orderedAscending
+            }
+        }
     }
 }

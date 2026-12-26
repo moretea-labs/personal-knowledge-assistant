@@ -12,7 +12,7 @@ enum MarkdownDocumentTitle {
     }
 
     static func split(_ source: String) -> Split? {
-        let firstLine = source.components(separatedBy: "\n").first ?? ""
+        let firstLine = firstLine(of: source)
         let indentation = firstLine.prefix { $0 == " " }.count
         guard indentation <= 3,
               let heading = MarkdownHeadingScanner.heading(in: String(firstLine.dropFirst(indentation))),
@@ -21,8 +21,37 @@ enum MarkdownDocumentTitle {
     }
 
     static func body(afterFirstLineOf markdown: String) -> String {
-        guard let newline = markdown.firstIndex(of: "\n") else { return "" }
-        return String(markdown[markdown.index(after: newline)...])
+        let scalars = markdown.unicodeScalars
+        var index = scalars.startIndex
+        while index < scalars.endIndex {
+            let scalar = scalars[index]
+            if isLineBreak(scalar) {
+                var after = scalars.index(after: index)
+                if scalar == "\r", after < scalars.endIndex, scalars[after] == "\n" {
+                    after = scalars.index(after: after)
+                }
+                return String(scalars[after...])
+            }
+            index = scalars.index(after: index)
+        }
+        return ""
+    }
+
+    private static func firstLine(of source: String) -> String {
+        let scalars = source.unicodeScalars
+        var index = scalars.startIndex
+        while index < scalars.endIndex {
+            if isLineBreak(scalars[index]) {
+                return String(scalars[..<index])
+            }
+            index = scalars.index(after: index)
+        }
+        return source
+    }
+
+    private static func isLineBreak(_ scalar: Unicode.Scalar) -> Bool {
+        scalar == "\n" || scalar == "\r"
+            || scalar == "\u{0085}" || scalar == "\u{2028}" || scalar == "\u{2029}"
     }
 }
 
@@ -47,11 +76,20 @@ struct MarkdownPreviewPreparation {
 }
 
 enum MarkdownPreviewParsing {
+    private static func splitLF(_ text: String) -> [Substring] {
+        text.utf8.split(separator: 0x0A, omittingEmptySubsequences: false)
+            .map { Substring($0) }
+    }
+
+    private static func strippingTrailingCR(_ line: Substring) -> Substring {
+        line.utf8.last == 0x0D ? Substring(line.utf8.dropLast()) : line
+    }
+
     static func hasSharedDefinitions(
         _ text: String,
         codeLines suppliedCodeLines: [Bool]? = nil
     ) -> Bool {
-        let lines = text.split(separator: "\n", omittingEmptySubsequences: false)
+        let lines = splitLF(text)
         let codeLines = suppliedCodeLines?.count == lines.count
             ? suppliedCodeLines!
             : MindMapOutline.blockCodeLineFlags(in: text)
@@ -103,15 +141,16 @@ enum MarkdownPreviewParsing {
         codeLines: [Bool],
         isCancelled: () -> Bool
     ) -> Bool {
-        let lines = text.split(separator: "\n", omittingEmptySubsequences: false)
+        let lines = splitLF(text)
         guard lines.count == codeLines.count, !codeLines.contains(true) else { return false }
         let hasLeadingDocumentTitle = MarkdownDocumentTitle.split(text) != nil
 
         for (index, rawLine) in lines.enumerated() {
             if index.isMultiple(of: 128), isCancelled() { return false }
-            let indentation = rawLine.prefix { $0 == " " }.count
+            let cleanLine = strippingTrailingCR(rawLine)
+            let indentation = cleanLine.prefix { $0 == " " }.count
             guard indentation <= 3 else { return false }
-            let line = rawLine.dropFirst(indentation)
+            let line = cleanLine.dropFirst(indentation)
             guard !line.isEmpty else { continue }
 
             if index == 0, hasLeadingDocumentTitle {
@@ -158,7 +197,7 @@ enum MarkdownPreviewParsing {
         heading: String?,
         isCancelled: () -> Bool
     ) -> [MarkdownSection] {
-        let lines = text.split(separator: "\n", omittingEmptySubsequences: false)
+        let lines = splitLF(text)
         var result: [MarkdownSection] = []
         var currentLines: [Substring] = []
         var currentBytes = 0
@@ -183,7 +222,7 @@ enum MarkdownPreviewParsing {
 
         for (index, line) in lines.enumerated() {
             if index.isMultiple(of: 128), isCancelled() { return [] }
-            if line.isEmpty, currentBytes >= paragraphChunkByteLimit {
+            if strippingTrailingCR(line).isEmpty, currentBytes >= paragraphChunkByteLimit {
                 // Keep the separator line at the start of the next chunk so line
                 // counts still map to the source editor's canonical lines.
                 flush()
@@ -196,7 +235,7 @@ enum MarkdownPreviewParsing {
         }
 
         if !currentLines.isEmpty {
-            if currentLines.allSatisfy(\.isEmpty), let lastIndex = result.indices.last {
+            if currentLines.allSatisfy({ strippingTrailingCR($0).isEmpty }), let lastIndex = result.indices.last {
                 let suffix = currentLines.joined(separator: "\n")
                 let last = result[lastIndex]
                 result[lastIndex] = MarkdownSection(
@@ -253,11 +292,12 @@ enum MarkdownPreviewParsing {
         guard !isCancelled() else { return cancelled }
         let hasSharedDefinitions = hasSharedDefinitions(text, codeLines: codeLines)
         guard !isCancelled() else { return cancelled }
-        let lazySections = text.utf8.count >= 8_000 && !hasSharedDefinitions
-        let shouldSplit = match != nil || anchorFragment != nil || lazySections
+        let allowParagraphChunking = text.utf8.count >= 8_000 && !hasSharedDefinitions
+        let lazyHeadingSections = text.utf8.count >= 2_400 && !hasSharedDefinitions
+        let shouldSplit = match != nil || anchorFragment != nil || allowParagraphChunking || lazyHeadingSections
         let parts: [MarkdownSection]
         if shouldSplit {
-            parts = lazySections
+            parts = allowParagraphChunking
                 ? previewSections(
                     in: text,
                     codeLines: codeLines,
@@ -613,6 +653,25 @@ private final class MarkdownLinkHoverTrackingNSView: NSView {
                 }
             }
         )
+        // Also pause accessibility hit-testing during discrete mouse-wheel scrolling
+        // (which does not always post willStartLiveScrollNotification on macOS).
+        scrollObservers.append(
+            center.addObserver(
+                forName: NSView.boundsDidChangeNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] note in
+                MainActor.assumeIsolated {
+                    guard let self,
+                          let clipView = note.object as? NSClipView,
+                          clipView.window === self.window else { return }
+                    self.lastLiveScrollEndTime = ProcessInfo.processInfo.systemUptime
+                    if self.hoveredURL != nil {
+                        self.clearHover()
+                    }
+                }
+            }
+        )
     }
 
     override var isFlipped: Bool { true }
@@ -817,8 +876,21 @@ struct MarkdownPreviewPane: View {
     @State private var lastAnchorJumpSequence: UInt64?
     @State private var headingLocationStore = MarkdownHeadingLocationStore()
 
-    private var scrollHeadings: [MarkdownOutlineHeading] { cache?.scrollHeadings ?? [] }
-    private var headingTitles: [Int: String] { cache?.headingTitles ?? [:] }
+    private var activeSnapshot: MarkdownPreviewSnapshot? {
+        let matchID = model.activeMatch?.id
+        if let cache, cache.canDisplay(identity: identity, matchID: matchID) {
+            return cache
+        }
+        return MarkdownPreviewSnapshotStore.shared.snapshot(
+            for: identity,
+            sourceLength: source.utf8.count,
+            sourceHash: source.hashValue,
+            matchID: matchID
+        )
+    }
+
+    private var scrollHeadings: [MarkdownOutlineHeading] { activeSnapshot?.scrollHeadings ?? [] }
+    private var headingTitles: [Int: String] { activeSnapshot?.headingTitles ?? [:] }
 
     private var anchorRequest: MarkdownAnchorRequest? {
         guard let request = model.markdownAnchorRequest,
@@ -828,40 +900,34 @@ struct MarkdownPreviewPane: View {
     }
 
     private var rendered: [ParsedMarkdownSection] {
-        guard let cache,
-              cache.canDisplay(identity: identity, matchID: model.activeMatch?.id)
-        else { return [] }
-        return cache.sections
+        activeSnapshot?.sections ?? []
     }
 
     private var isPreparingReplacement: Bool {
-        guard let cache,
-              cache.canDisplay(identity: identity, matchID: model.activeMatch?.id)
-        else { return false }
-        return cache.revision != revision
+        guard let snapshot = activeSnapshot else { return false }
+        return snapshot.revision != revision
     }
 
     private func linkPresentation(for url: URL) -> MarkdownHoverLinkPresentation? {
         let raw = url.relativeString.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !raw.isEmpty else { return nil }
 
-        if let scheme = url.scheme?.lowercased(), ["http", "https"].contains(scheme) {
+        switch LeafspanLinkKind.classify(url: url, rawString: raw) {
+        case .externalWeb:
             return .web
-        }
-        guard url.scheme == nil || url.isFileURL else { return nil }
-
-        if raw.hasPrefix("#") {
+        case .sameDocumentAnchor:
             return .currentDocument
+        case .internalWorkspace:
+            guard url.scheme == nil || url.isFileURL else { return nil }
+            if let selected = model.selected,
+               let root = model.root,
+               let resolved = WorkspaceFiles.resolveLinkedTarget(raw, from: selected, in: root),
+               resolved.standardizedFileURL.resolvingSymlinksInPath()
+                == selected.standardizedFileURL.resolvingSymlinksInPath() {
+                return .currentDocument
+            }
+            return .leafspanDocument
         }
-
-        if let selected = model.selected,
-           let root = model.root,
-           let resolved = WorkspaceFiles.resolveLinkedTarget(raw, from: selected, in: root),
-           resolved.standardizedFileURL.resolvingSymlinksInPath()
-            == selected.standardizedFileURL.resolvingSymlinksInPath() {
-            return .currentDocument
-        }
-        return .leafspanDocument
     }
 
     private func isInteractiveMarkdownURL(_ url: URL) -> Bool {
@@ -876,7 +942,12 @@ struct MarkdownPreviewPane: View {
             preferredWidth: theme.typography.pageWidth + widthAdjustment,
             horizontalInset: horizontalInset
         )
-        let trackedHeadingLevels = Set(scrollHeadings.map(\.level))
+        let snapshot = activeSnapshot
+        let snapshotSections = snapshot?.sections ?? []
+        let snapshotHeadings = snapshot?.scrollHeadings ?? []
+        let snapshotTitles = snapshot?.headingTitles ?? [:]
+        let snapshotPreparing = snapshot.map { $0.revision != revision } ?? false
+        let trackedHeadingLevels = Set(snapshotHeadings.map(\.level))
         let bodyFont = Font.system(
             size: theme.typography.bodySize + fontAdjustment,
             design: theme.typography.design
@@ -892,23 +963,23 @@ struct MarkdownPreviewPane: View {
                 )
                 return .handled
             }
-            return ["http", "https"].contains(url.scheme?.lowercased() ?? "")
+            return LeafspanLinkKind.classify(url: url, rawString: url.absoluteString) == .externalWeb
                 ? .systemAction : .discarded
         }
         ScrollViewReader { scroll in
             ScrollView {
-                if rendered.isEmpty {
+                if snapshotSections.isEmpty {
                     ProgressView(language.text("Preparing Markdown preview…"))
                         .frame(maxWidth: .infinity, minHeight: 180)
                 } else {
                     LazyVStack(alignment: .leading, spacing: 4) {
-                        if isPreparingReplacement {
+                        if snapshotPreparing {
                             ProgressView()
                                 .controlSize(.small)
                                 .frame(maxWidth: .infinity, alignment: .trailing)
                                 .accessibilityIdentifier("pks-markdown-preview-updating")
                         }
-                        ForEach(rendered) { part in
+                        ForEach(snapshotSections) { part in
                             MarkdownPreviewSectionRow(
                                 part: part,
                                 theme: theme,
@@ -928,23 +999,9 @@ struct MarkdownPreviewPane: View {
                     .scrollTargetLayout()
                     .coordinateSpace(.named("markdown-reading-content"))
                     .background {
-                        if !scrollHeadings.isEmpty {
-                            GeometryReader { contentGeometry in
-                                let rawMinY = contentGeometry.frame(
-                                    in: .named("markdown-reading-viewport")
-                                ).minY
-                                // Quantize to 24pt buckets to avoid high-frequency preference churn during smooth scrolling.
-                                let quantizedMinY = (rawMinY / 24).rounded() * 24
-                                Color.clear.preference(
-                                    key: MarkdownContentOriginKey.self,
-                                    value: quantizedMinY
-                                )
-                            }
-                        }
-                    }
-                    .background {
                         EnclosingScrollViewProbe { scrollView in
                             LeafspanScrollChrome.apply(to: scrollView)
+                            headingLocationStore.attachScrollView(scrollView)
                             onAttachScrollView?(scrollView)
                         }
                         .frame(width: 0, height: 0)
@@ -952,14 +1009,14 @@ struct MarkdownPreviewPane: View {
                     .frame(maxWidth: contentWidth, alignment: .topLeading)
                     .frame(maxWidth: .infinity, alignment: .top)
                     .padding(.leading, horizontalInset)
-                    .padding(.trailing, max(horizontalInset, scrollHeadings.isEmpty ? 24 : 38))
+                    .padding(.trailing, max(horizontalInset, snapshotHeadings.isEmpty ? 24 : 38))
                     .padding(.vertical, NotesGeometry.documentInset)
                     .simultaneousGesture(TapGesture(count: 2).onEnded { onDoubleClick() })
                 }
             }
             .modifier(ReadingPositionRestoration(
                 identity: identity, history: model.navigationHistory,
-                ready: !rendered.isEmpty,
+                ready: !snapshotSections.isEmpty,
                 hasExplicitTarget: model.activeMatch != nil
                     || model.markdownAnchorRequest?.note.standardizedFileURL.path == identity,
                 enabled: !live
@@ -968,15 +1025,12 @@ struct MarkdownPreviewPane: View {
             .onPreferenceChange(MarkdownHeadingLocationsKey.self) { newLocations in
                 headingLocationStore.replace(with: newLocations)
             }
-            .onPreferenceChange(MarkdownContentOriginKey.self) { contentOriginY in
-                headingLocationStore.updateContentOrigin(
-                    contentOriginY ?? 0,
-                    viewportHeight: geometry.size.height
-                )
+            .onDisappear {
+                headingLocationStore.detachScrollView()
             }
             .overlay {
-                if showsScrollOutlineRail, !rendered.isEmpty, !scrollHeadings.isEmpty {
-                    MarkdownPreviewScrollOutline(headings: scrollHeadings, titles: headingTitles,
+                if showsScrollOutlineRail, !snapshotSections.isEmpty, !snapshotHeadings.isEmpty {
+                    MarkdownPreviewScrollOutline(headings: snapshotHeadings, titles: snapshotTitles,
                                                   headingLocationStore: headingLocationStore,
                                                   ink: theme.ink,
                                                   viewportHeight: geometry.size.height) { heading, targetID in
@@ -988,7 +1042,7 @@ struct MarkdownPreviewPane: View {
                             model.requestMarkdownHeadingNavigation(heading)
                         }
                     }
-                    .disabled(isPreparingReplacement)
+                    .disabled(snapshotPreparing)
                 }
             }
             .onAppear { jumpToNavigation(scroll) }
@@ -996,7 +1050,7 @@ struct MarkdownPreviewPane: View {
                 headingLocationStore.reset()
             }
             .onChange(of: renderedRevision) { _, _ in
-                if !live {
+                if !live, !(activeSnapshot?.scrollHeadings.isEmpty == true && activeSnapshot?.sectionedForNavigation == false) {
                     headingLocationStore.reset()
                 }
                 jumpToNavigation(scroll)
@@ -1046,13 +1100,56 @@ struct MarkdownPreviewPane: View {
                 catch { return }
             }
             guard !Task.isCancelled else { return }
-            let input = MarkdownMathPreprocessor.transformForPreview(PDFCitationReferenceComposer.compactPDFLinksForPreview(in: source))
+            let rawSource = source
+            let sourceLength = rawSource.utf8.count
+            let sourceHash = rawSource.hashValue
             let documentID = identity
             let documentRevision = revision
+
+            // Fast path: reuse parsed snapshot from process-wide bounded LRU when switching back.
+            if let cachedSnapshot = MarkdownPreviewSnapshotStore.shared.snapshot(
+                for: documentID,
+                sourceLength: sourceLength,
+                sourceHash: sourceHash,
+                matchID: matchID,
+                requiresSectionedNavigation: anchor != nil
+            ) {
+                let reused = MarkdownPreviewSnapshot(
+                    identity: documentID,
+                    revision: documentRevision,
+                    matchID: matchID,
+                    sections: cachedSnapshot.sections,
+                    sectionedForNavigation: cachedSnapshot.sectionedForNavigation,
+                    scrollHeadings: cachedSnapshot.scrollHeadings,
+                    headingTitles: cachedSnapshot.headingTitles
+                )
+                MarkdownPreviewSnapshotStore.shared.store(
+                    reused,
+                    sourceLength: sourceLength,
+                    sourceHash: sourceHash
+                )
+                preparedAnchorSequence = anchor?.sequence
+                cache = reused
+                renderedRevision &+= 1
+                return
+            }
+
             let reusableSections: [ParsedMarkdownSection] = (cache?.identity == documentID)
                 ? (cache?.sections ?? [])
-                : []
+                : MarkdownPreviewSnapshotStore.shared.reusableSections(for: documentID)
+            if match == nil, anchor == nil, cache?.identity != documentID,
+               let partial = await MarkdownPreviewProgressiveHead.prepare(
+                   rawSource: rawSource, identity: documentID, revision: documentRevision
+               ), !Task.isCancelled {
+                cache = partial
+            }
+            guard !Task.isCancelled else { return }
+
             let parser = Task.detached(priority: .userInitiated) { () -> (MarkdownPreviewPreparation, [MarkdownOutlineHeading], [Int: String])? in
+                guard !Task.isCancelled else { return nil }
+                let compacted = PDFCitationReferenceComposer.compactPDFLinksForPreview(in: rawSource)
+                guard !Task.isCancelled else { return nil }
+                let input = MarkdownMathPreprocessor.transformForPreview(compacted)
                 guard !Task.isCancelled else { return nil }
                 // Fenced/indented code recognition is the expensive structural scan used by
                 // preview splitting and outline extraction. Compute it once per revision.
@@ -1062,7 +1159,10 @@ struct MarkdownPreviewPane: View {
                 guard !Task.isCancelled else { return nil }
                 let headings = MarkdownOutline.scrollHeadings(in: input, codeLines: codeLines)
                 guard !Task.isCancelled else { return nil }
-                let titles = Dictionary(uniqueKeysWithValues: headings.map { ($0.id, MarkdownScrollOutlineTracking.title(for: $0)) })
+                let titles = Dictionary(
+                    headings.map { ($0.id, MarkdownScrollOutlineTracking.title(for: $0)) },
+                    uniquingKeysWith: { existing, _ in existing }
+                )
                 return Task.isCancelled ? nil : (preparation, headings, titles)
             }
             defer { parser.cancel() }
@@ -1073,8 +1173,7 @@ struct MarkdownPreviewPane: View {
             }
             guard !Task.isCancelled,
                   let (preparation, headings, titles) = parsed else { return }
-            preparedAnchorSequence = anchor?.sequence
-            cache = MarkdownPreviewSnapshot(
+            let snapshot = MarkdownPreviewSnapshot(
                 identity: documentID,
                 revision: documentRevision,
                 matchID: matchID,
@@ -1083,6 +1182,13 @@ struct MarkdownPreviewPane: View {
                 scrollHeadings: headings,
                 headingTitles: titles
             )
+            MarkdownPreviewSnapshotStore.shared.store(
+                snapshot,
+                sourceLength: sourceLength,
+                sourceHash: sourceHash
+            )
+            preparedAnchorSequence = anchor?.sequence
+            cache = snapshot
             renderedRevision &+= 1
         }
     }
@@ -1236,7 +1342,7 @@ extension Theme {
                     .markdownTextStyle { FontWeight(.semibold); FontSize(.em(0.67)) }
             }
             .paragraph { configuration in
-                configuration.label
+                MarkdownStyledLinkBlockView(configuration.content, fallback: configuration.label, theme: theme, bodySize: bodySize)
                     .fixedSize(horizontal: false, vertical: true)
                     .relativeLineSpacing(.em(lineHeight))
                     .markdownMargin(top: .zero, bottom: .em(type.paragraphSpacing))
@@ -1283,154 +1389,15 @@ extension Theme {
                     .markdownMargin(top: .em(type.listSpacing))
             }
             .table { configuration in
-                ScrollView(.horizontal) {
-                    configuration.label
-                        .fixedSize(horizontal: false, vertical: true)
-                        .markdownTableBorderStyle(.init(color: theme.ink.opacity(0.14)))
-                        .markdownTableBackgroundStyle(.alternatingRows(theme.canvas, theme.codeBackground))
-                }
-                .scrollIndicators(.automatic)
-                .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                .markdownMargin(top: .rem(0.4), bottom: .rem(type.paragraphSpacing))
+                LeafspanExpandableTableBlock(configuration: configuration, theme: theme)
+                    .markdownMargin(top: .rem(0.4), bottom: .rem(type.paragraphSpacing))
             }
             .tableCell { configuration in
-                configuration.label
-                    .markdownTextStyle {
-                        if configuration.row == 0 {
-                            FontWeight(.semibold)
-                        }
-                    }
+                MarkdownStyledLinkBlockView(configuration.content, fallback: configuration.label, theme: theme, bodySize: bodySize, isHeader: configuration.row == 0)
+                    .markdownTextStyle { if configuration.row == 0 { FontWeight(.semibold) } }
                     .relativePadding(.horizontal, length: .em(0.68))
                     .relativePadding(.vertical, length: .em(0.4))
             }
     }
 }
 
-
-private struct LeafspanCodeBlockView: View {
-    let configuration: CodeBlockConfiguration
-    let theme: NotesTheme
-    let codePadding: CGFloat
-    let codeCorner: CGFloat
-
-    @Environment(\.notesLanguage) private var language
-    @State private var copied = false
-    @State private var showingSource = false
-
-    private var richKind: LeafspanRichBlockKind? {
-        LeafspanRichBlockKind.detect(language: configuration.language)
-    }
-
-    private var languageLabel: String {
-        if let richKind {
-            return richKind == .mermaid ? "MERMAID" : "LATEX"
-        }
-        let raw = (configuration.language ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        return raw.isEmpty ? "CODE" : raw.uppercased()
-    }
-
-    var body: some View {
-        let isChinese = language.resolved == .simplifiedChinese
-
-        Group {
-            if richKind == .mermaid, LeafspanRichRenderAssets.directoryURL != nil {
-                LeafspanDiagramSurface(
-                    source: configuration.content,
-                    theme: theme,
-                    isChinese: isChinese
-                )
-            } else {
-                standardCodeBlock(isChinese: isChinese)
-            }
-        }
-    }
-
-    private func standardCodeBlock(isChinese: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 8) {
-                Text(languageLabel)
-                    .font(.system(size: 10, weight: .semibold, design: .monospaced))
-                    .foregroundStyle(theme.ink.opacity(0.52))
-                Spacer(minLength: 8)
-
-                if richKind == .math, LeafspanRichRenderAssets.directoryURL != nil {
-                    Button {
-                        withAnimation(.easeOut(duration: 0.14)) {
-                            showingSource.toggle()
-                        }
-                    } label: {
-                        Text(showingSource
-                             ? (isChinese ? "公式" : "Math")
-                             : (isChinese ? "源码" : "Source"))
-                            .font(.system(size: 10.5, weight: .medium))
-                            .foregroundStyle(theme.ink.opacity(0.65))
-                            .padding(.horizontal, 7)
-                            .padding(.vertical, 3)
-                            .background(theme.ink.opacity(0.05), in: Capsule())
-                    }
-                    .buttonStyle(.plain)
-                }
-
-                Button {
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(configuration.content, forType: .string)
-                    copied = true
-                    Task { @MainActor in
-                        try? await Task.sleep(nanoseconds: 1_500_000_000)
-                        copied = false
-                    }
-                } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: copied ? "checkmark" : "doc.on.doc")
-                            .symbolRenderingMode(.monochrome)
-                            .font(.system(size: 10.5, weight: .regular))
-                        Text(copied
-                             ? (isChinese ? "已复制" : "Copied")
-                             : (isChinese ? "复制" : "Copy"))
-                            .font(.system(size: 10.5, weight: .medium))
-                    }
-                    .foregroundStyle(copied ? theme.chromeAccent : theme.ink.opacity(0.62))
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 3)
-                    .background(theme.ink.opacity(0.05), in: Capsule())
-                }
-                .buttonStyle(.plain)
-            }
-            .padding(.horizontal, 12)
-            .frame(height: 30)
-            .background(theme.ink.opacity(0.032))
-
-            Rectangle()
-                .fill(theme.ink.opacity(0.07))
-                .frame(height: 0.5)
-
-            if richKind == .math,
-               !showingSource,
-               LeafspanRichRenderAssets.directoryURL != nil {
-                LeafspanRichWebBlockView(
-                    kind: .math,
-                    source: configuration.content,
-                    theme: theme
-                )
-            } else {
-                ScrollView(.horizontal) {
-                    configuration.label
-                        .fixedSize(horizontal: false, vertical: true)
-                        .relativeLineSpacing(.em(0.24))
-                        .markdownTextStyle {
-                            FontFamilyVariant(.monospaced)
-                            FontSize(.em(theme.codeBlockScale))
-                        }
-                        .padding(codePadding)
-                }
-            }
-        }
-        .background(theme.codeBackground)
-        .clipShape(RoundedRectangle(cornerRadius: max(8, codeCorner), style: .continuous))
-        .overlay {
-            RoundedRectangle(cornerRadius: max(8, codeCorner), style: .continuous)
-                .strokeBorder(theme.ink.opacity(0.09), lineWidth: 0.5)
-                .allowsHitTesting(false)
-        }
-    }
-}

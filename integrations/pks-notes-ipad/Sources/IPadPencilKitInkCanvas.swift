@@ -30,6 +30,14 @@ final class IPadCanvasViewportState: ObservableObject {
     }
 }
 
+final class LeafspanPKCanvasView: PKCanvasView {
+    private let dedicatedUndoManager = UndoManager()
+
+    override var undoManager: UndoManager? {
+        dedicatedUndoManager
+    }
+}
+
 @MainActor
 final class IPadInkHostState: ObservableObject {
     @Published var tool: LeafspanInkToolState {
@@ -46,7 +54,7 @@ final class IPadInkHostState: ObservableObject {
     private var previousTool: LeafspanInkToolState = .defaultPen
     private var previousNonEraserTool: LeafspanInkToolState = .defaultPen
     @Published var usesPixelEraser = false
-    @Published private(set) var drawingPayload: Data
+    private(set) var drawingPayload: Data
     @Published private(set) var externalLoadRevision = 0
     @Published private(set) var centerViewportRevision = 0
     @Published private(set) var resetViewportRevision = 0
@@ -62,6 +70,8 @@ final class IPadInkHostState: ObservableObject {
     var onDrawingChange: ((Data) -> Void)?
 
     private weak var undoManager: UndoManager?
+    private var pendingViewportUpdate: (offset: CGPoint, zoom: CGFloat, viewport: CGSize?)?
+    private var viewportUpdateScheduled = false
 
     init(
         tool: LeafspanInkToolState = .defaultPen,
@@ -74,8 +84,10 @@ final class IPadInkHostState: ObservableObject {
     }
 
     func replaceDrawingPayload(_ payload: Data) {
+        undoManager?.removeAllActions()
         drawingPayload = payload
         externalLoadRevision &+= 1
+        refreshUndoAvailability()
     }
 
     func undo() {
@@ -140,7 +152,7 @@ final class IPadInkHostState: ObservableObject {
         panTargetRevision &+= 1
     }
 
-    fileprivate func acceptCanvasChange(
+    func acceptCanvasChange(
         _ payload: Data,
         undoManager: UndoManager?
     ) {
@@ -150,7 +162,7 @@ final class IPadInkHostState: ObservableObject {
         onDrawingChange?(payload)
     }
 
-    fileprivate func bindUndoManager(_ undoManager: UndoManager?) {
+    func bindUndoManager(_ undoManager: UndoManager?) {
         self.undoManager = undoManager
         let nextCanUndo = undoManager?.canUndo ?? false
         let nextCanRedo = undoManager?.canRedo ?? false
@@ -160,8 +172,17 @@ final class IPadInkHostState: ObservableObject {
         }
     }
 
-    fileprivate func updateViewport(offset: CGPoint, zoom: CGFloat, viewport size: CGSize? = nil) {
-        viewport.update(offset: offset, zoom: zoom, viewport: size)
+    func updateViewport(offset: CGPoint, zoom: CGFloat, viewport size: CGSize? = nil) {
+        pendingViewportUpdate = (offset: offset, zoom: zoom, viewport: size ?? pendingViewportUpdate?.viewport)
+        guard !viewportUpdateScheduled else { return }
+        viewportUpdateScheduled = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.viewportUpdateScheduled = false
+            guard let pending = self.pendingViewportUpdate else { return }
+            self.pendingViewportUpdate = nil
+            self.viewport.update(offset: pending.offset, zoom: pending.zoom, viewport: pending.viewport)
+        }
     }
 
     private func refreshUndoAvailability() {
@@ -188,7 +209,7 @@ struct IPadPencilKitInkCanvas: UIViewRepresentable {
     }
 
     func makeUIView(context: Context) -> PKCanvasView {
-        let canvas = PKCanvasView()
+        let canvas = LeafspanPKCanvasView()
         canvas.delegate = context.coordinator
         canvas.backgroundColor = .clear
         canvas.isOpaque = false
@@ -215,6 +236,7 @@ struct IPadPencilKitInkCanvas: UIViewRepresentable {
         if context.coordinator.appliedExternalRevision != host.externalLoadRevision {
             context.coordinator.isApplyingExternalDrawing = true
             canvas.drawing = (try? PKDrawing(data: host.drawingPayload)) ?? PKDrawing()
+            canvas.undoManager?.removeAllActions()
             context.coordinator.appliedExternalRevision = host.externalLoadRevision
             context.coordinator.isApplyingExternalDrawing = false
             host.bindUndoManager(canvas.undoManager)
@@ -355,6 +377,17 @@ struct IPadPencilKitInkCanvas: UIViewRepresentable {
         )
     }
 
+    static func shouldApplyInsets(
+        current: UIEdgeInsets,
+        target: UIEdgeInsets,
+        tolerance: CGFloat = 0.5
+    ) -> Bool {
+        abs(current.top - target.top) > tolerance
+            || abs(current.left - target.left) > tolerance
+            || abs(current.bottom - target.bottom) > tolerance
+            || abs(current.right - target.right) > tolerance
+    }
+
     static func applyCenteredInsets(
         to canvas: PKCanvasView,
         documentSize: CGSize,
@@ -370,7 +403,7 @@ struct IPadPencilKitInkCanvas: UIViewRepresentable {
             isReadOnly: isReadOnly,
             hidesToolbars: hidesToolbars
         )
-        if canvas.contentInset != targetInset {
+        if shouldApplyInsets(current: canvas.contentInset, target: targetInset) {
             canvas.contentInset = targetInset
         }
     }
@@ -407,15 +440,36 @@ struct IPadPencilKitInkCanvas: UIViewRepresentable {
             hidesToolbars: hidesToolbars
         )
 
-        canvas.alwaysBounceVertical = true
-        canvas.alwaysBounceHorizontal = true
+        if !canvas.alwaysBounceVertical { canvas.alwaysBounceVertical = true }
+        if !canvas.alwaysBounceHorizontal { canvas.alwaysBounceHorizontal = true }
         let fitScale = isInfiniteCanvas ? 0.25 : Self.fitZoomScale(for: canvas, documentSize: targetDocumentSize)
-        canvas.minimumZoomScale = isInfiniteCanvas ? 0.2 : min(0.25, fitScale * 0.8)
-        canvas.maximumZoomScale = 5
-        canvas.drawingPolicy = Self.effectiveDrawingPolicy(isReadOnly: isReadOnly, fingerDraws: host.inputPolicy.fingerDraws)
-        canvas.tool = pencilTool
-        canvas.drawingGestureRecognizer.isEnabled = !isReadOnly
-        canvas.panGestureRecognizer.minimumNumberOfTouches = (isReadOnly || !host.inputPolicy.fingerDraws) ? 1 : 2
+        let targetMinZoom = isInfiniteCanvas ? 0.2 : min(0.25, fitScale * 0.8)
+        if abs(canvas.minimumZoomScale - targetMinZoom) > 0.001 {
+            canvas.minimumZoomScale = targetMinZoom
+        }
+        if abs(canvas.maximumZoomScale - 5) > 0.001 {
+            canvas.maximumZoomScale = 5
+        }
+        let targetPolicy = Self.effectiveDrawingPolicy(isReadOnly: isReadOnly, fingerDraws: host.inputPolicy.fingerDraws)
+        if coordinator.appliedDrawingPolicy != targetPolicy {
+            canvas.drawingPolicy = targetPolicy
+            coordinator.appliedDrawingPolicy = targetPolicy
+        }
+        if coordinator.appliedTool != host.tool || coordinator.appliedUsesPixelEraser != host.usesPixelEraser {
+            canvas.tool = pencilTool
+            coordinator.appliedTool = host.tool
+            coordinator.appliedUsesPixelEraser = host.usesPixelEraser
+        }
+        let targetDrawingEnabled = !isReadOnly
+        if coordinator.appliedDrawingEnabled != targetDrawingEnabled {
+            canvas.drawingGestureRecognizer.isEnabled = targetDrawingEnabled
+            coordinator.appliedDrawingEnabled = targetDrawingEnabled
+        }
+        let targetMinTouches = (isReadOnly || !host.inputPolicy.fingerDraws) ? 1 : 2
+        if coordinator.appliedPanMinTouches != targetMinTouches {
+            canvas.panGestureRecognizer.minimumNumberOfTouches = targetMinTouches
+            coordinator.appliedPanMinTouches = targetMinTouches
+        }
     }
 
     private var pencilTool: PKTool {
@@ -480,6 +534,11 @@ struct IPadPencilKitInkCanvas: UIViewRepresentable {
         var isInfiniteCanvas = false
         var isReadOnly = false
         var hidesToolbars = false
+        var appliedTool: LeafspanInkToolState?
+        var appliedUsesPixelEraser: Bool?
+        var appliedDrawingPolicy: PKCanvasViewDrawingPolicy?
+        var appliedDrawingEnabled: Bool?
+        var appliedPanMinTouches: Int?
 
         init(host: IPadInkHostState) {
             self.host = host

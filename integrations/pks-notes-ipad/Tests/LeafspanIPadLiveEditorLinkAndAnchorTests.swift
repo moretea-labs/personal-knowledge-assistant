@@ -1,0 +1,181 @@
+import LeafspanShared
+import SwiftUI
+import UIKit
+import XCTest
+@testable import Leafspan
+
+@MainActor
+final class LeafspanIPadLiveEditorLinkAndAnchorTests: XCTestCase {
+    func testLiveThemeUsesDistinctSystemLinkColorFromAccentColor() {
+        let sepiaTheme = IPadActiveTheme.from(preset: .leafspan)
+        let liveTheme = IPadLiveMarkdownUITextViewRepresentable.makeLiveTheme(
+            theme: sepiaTheme,
+            fontSize: 16,
+            lineSpacing: 6,
+            useSerifFont: false
+        )
+
+        XCTAssertEqual(liveTheme.accentColor, UIColor(sepiaTheme.accent))
+        XCTAssertEqual(liveTheme.linkColor, UIColor.link)
+        XCTAssertNotEqual(liveTheme.linkColor, liveTheme.accentColor)
+
+        let externalAttrs = IPadLiveMarkdownStyler.linkAttributes(
+            forURLString: "https://moretea-lab.tech",
+            theme: liveTheme
+        )
+        let anchorAttrs = IPadLiveMarkdownStyler.linkAttributes(
+            forURLString: "#5-wide-aligned-table--nested-checklists",
+            theme: liveTheme
+        )
+        let internalAttrs = IPadLiveMarkdownStyler.linkAttributes(
+            forURLString: "01-Welcome.md",
+            theme: liveTheme
+        )
+
+        XCTAssertEqual(externalAttrs[.foregroundColor] as? UIColor, UIColor.link)
+        XCTAssertEqual(
+            anchorAttrs[.foregroundColor] as? UIColor,
+            liveTheme.accentColor.withAlphaComponent(0.9)
+        )
+        XCTAssertEqual(internalAttrs[.foregroundColor] as? UIColor, liveTheme.accentColor)
+        XCTAssertNil(externalAttrs[.leafspanIPadInlineCodeBackground])
+        XCTAssertNil(anchorAttrs[.leafspanIPadInlineCodeBackground])
+        XCTAssertNotNil(internalAttrs[.leafspanIPadInlineCodeBackground])
+    }
+
+    func testResolvedHeadingJumpRangeFallsBackWhenCachedHeadingsEmpty() {
+        let markdown = "# Title\n\n## 5. 对齐宽表格与嵌套清单\n\nBody\n"
+        let parsed = LeafspanMarkdownParser.headings(in: markdown)
+        let targetID = parsed[1].id
+
+        let fromFallback = IPadLiveMarkdownEditor.resolvedHeadingJumpRange(
+            for: targetID,
+            in: [],
+            fallbackText: markdown
+        )
+        XCTAssertEqual(fromFallback, NSRange(location: parsed[1].utf16Offset, length: 0))
+
+        XCTAssertNil(
+            IPadLiveMarkdownEditor.resolvedHeadingJumpRange(
+                for: 999,
+                in: parsed,
+                fallbackText: markdown
+            )
+        )
+    }
+
+    func testSegmentedScrollAnchorTracksRelativeHeadingOffsetWithinTextSegment() {
+        let segment = LeafspanLiveDocumentSegment.text(
+            id: "seg-0",
+            range: NSRange(location: 100, length: 200),
+            content: String(repeating: "a", count: 200)
+        )
+
+        let topAnchor = IPadLiveMarkdownEditor.segmentedScrollAnchor(
+            for: NSRange(location: 100, length: 0),
+            in: segment,
+            defaultAnchor: .top
+        )
+        XCTAssertEqual(topAnchor.y, 0.06, accuracy: 0.001)
+
+        let midAnchor = IPadLiveMarkdownEditor.segmentedScrollAnchor(
+            for: NSRange(location: 200, length: 0),
+            in: segment,
+            defaultAnchor: .top
+        )
+        XCTAssertEqual(midAnchor.y, 0.50, accuracy: 0.001)
+
+        let bottomAnchor = IPadLiveMarkdownEditor.segmentedScrollAnchor(
+            for: NSRange(location: 300, length: 0),
+            in: segment,
+            defaultAnchor: .top
+        )
+        XCTAssertEqual(bottomAnchor.y, 0.92, accuracy: 0.001)
+    }
+
+    func testReadingColumnLayoutCentersColumnAcrossViewportWidths() {
+        let base = UIEdgeInsets(top: 20, left: 0, bottom: 100, right: 0)
+
+        let ipadLandscape = IPadMarkdownReadingColumnLayout.textContainerInset(
+            viewportWidth: 1366,
+            maxColumnWidth: IPadMarkdownReadingColumnLayout.maxWidth,
+            minimumPadding: 24,
+            baseInset: base
+        )
+        XCTAssertEqual(ipadLandscape, UIEdgeInsets(top: 20, left: 303, bottom: 100, right: 303))
+
+        let ipadPortrait = IPadMarkdownReadingColumnLayout.textContainerInset(
+            viewportWidth: 834,
+            maxColumnWidth: IPadMarkdownReadingColumnLayout.maxWidth,
+            minimumPadding: 24,
+            baseInset: base
+        )
+        XCTAssertEqual(ipadPortrait, UIEdgeInsets(top: 20, left: 37, bottom: 100, right: 37))
+
+        let splitPane = IPadMarkdownReadingColumnLayout.textContainerInset(
+            viewportWidth: 500,
+            maxColumnWidth: IPadMarkdownReadingColumnLayout.maxWidth,
+            minimumPadding: 24,
+            baseInset: base
+        )
+        XCTAssertEqual(splitPane, UIEdgeInsets(top: 20, left: 24, bottom: 100, right: 24))
+
+        let compactPhone = IPadMarkdownReadingColumnLayout.textContainerInset(
+            viewportWidth: 393,
+            maxColumnWidth: IPadMarkdownReadingColumnLayout.maxWidth,
+            minimumPadding: 16,
+            baseInset: base
+        )
+        XCTAssertEqual(compactPhone, UIEdgeInsets(top: 20, left: 16, bottom: 100, right: 16))
+
+        let segmentedChild = IPadMarkdownReadingColumnLayout.textContainerInset(
+            viewportWidth: 760,
+            maxColumnWidth: nil,
+            minimumPadding: 0,
+            baseInset: UIEdgeInsets(top: 2, left: 0, bottom: 2, right: 0)
+        )
+        XCTAssertEqual(segmentedChild, UIEdgeInsets(top: 2, left: 0, bottom: 2, right: 0))
+    }
+
+    func testLiveMarkdownUITextViewCentersColumnWithFullWidthBoundsAndCheckboxHitTarget() {
+        var text = "- [ ] Centered task\n"
+        var selectionBox: Any? = nil
+        var selectionRange = NSRange(location: 0, length: 0)
+        var requestedFocus: NSRange? = nil
+        let rep = IPadLiveMarkdownUITextViewRepresentable(
+            text: .init(get: { text }, set: { text = $0 }),
+            selectionBox: .init(get: { selectionBox }, set: { selectionBox = $0 }),
+            selectionRange: .init(get: { selectionRange }, set: { selectionRange = $0 }),
+            requestedFocusRange: .init(get: { requestedFocus }, set: { requestedFocus = $0 }),
+            theme: IPadActiveTheme.from(preset: .leafspan),
+            fontSize: 16,
+            lineSpacing: 6,
+            useSerifFont: false,
+            onOpenLink: nil,
+            isScrollEnabled: true,
+            centeredColumnMaxWidth: 760,
+            minimumHorizontalPadding: 24,
+            baseContentInset: UIEdgeInsets(top: 20, left: 0, bottom: 100, right: 0)
+        )
+        let coordinator = rep.makeCoordinator()
+        let textView = LiveMarkdownUITextView.makeConfigured()
+        textView.centeredColumnMaxWidth = 760
+        textView.minimumHorizontalPadding = 24
+        textView.baseContentInset = UIEdgeInsets(top: 20, left: 0, bottom: 100, right: 0)
+        textView.frame = CGRect(x: 0, y: 0, width: 1200, height: 600)
+        textView.text = text
+        textView.layoutIfNeeded()
+        coordinator.restyle(textView, focusedOverride: true)
+        textView.layoutManager.ensureLayout(for: textView.textContainer)
+
+        XCTAssertEqual(textView.bounds.width, 1200, accuracy: 0.5)
+        XCTAssertEqual(textView.textContainerInset.left, 220, accuracy: 0.5)
+        XCTAssertEqual(textView.textContainerInset.right, 220, accuracy: 0.5)
+        XCTAssertEqual(textView.textContainer.size.width, 760, accuracy: 0.5)
+
+        // Left margin outside the 760pt reading column must not trigger checkbox toggle.
+        XCTAssertNil(textView.taskCheckboxHitCharacterIndex(at: CGPoint(x: 10, y: 28)))
+        // Checkbox inside the centered 760pt column (offset by 220pt left inset) must hit.
+        XCTAssertNotNil(textView.taskCheckboxHitCharacterIndex(at: CGPoint(x: 230, y: 28)))
+    }
+}

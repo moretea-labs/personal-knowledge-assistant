@@ -458,6 +458,120 @@ final class InkAndHandwrittenTests: XCTestCase {
         XCTAssertEqual(ocrHits.hits.first?.title, "Architecture")
     }
 
+    func testWorkspaceSearchIndexesCanonicalManifestLeafnoteAndRespectsCacheAndEviction() async throws {
+        let tempRoot = FileManager.default.temporaryDirectory
+            .appendingPathComponent("leafspan-search-manifest-leafnote-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempRoot, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempRoot) }
+
+        let pageID = LeafspanInkPageID(rawValue: "page-1")
+        let page = LeafspanInkPageDescriptor(
+            id: pageID,
+            coordinateSpace: LeafspanInkCoordinateSpace(canvasSize: LeafspanInkCanvasSize(width: 840, height: 1188))
+        )
+        let layer = LeafspanInkLayerDescriptor(id: LeafspanInkLayerID(rawValue: "layer-1"), pageID: pageID)
+
+        // 1. Canonical .leafnote saved via LeafspanInkPackageStore writes manifest.json
+        let canonicalNoteURL = tempRoot.appendingPathComponent("Whiteboard.leafnote", isDirectory: true)
+        let store = LeafspanInkPackageStore(rootURL: canonicalNoteURL)
+        let descriptor = LeafspanInkDocumentDescriptor(
+            pages: [page],
+            layers: [layer],
+            nodes: [
+                LeafspanCanvasNode(
+                    id: "n1",
+                    pageID: pageID,
+                    shape: .rounded,
+                    title: "Raft Consensus Flow",
+                    x: 100,
+                    y: 120,
+                    width: 200,
+                    height: 64
+                )
+            ],
+            connectors: [
+                LeafspanCanvasConnector(id: "c1", pageID: pageID, fromNodeID: "n1", toNodeID: "n1", label: "AppendEntries")
+            ],
+            recognizedTextByPage: [
+                pageID.rawValue: "白板手写总结：分布式锁租约"
+            ]
+        )
+        try await store.saveDocument(descriptor)
+
+        // 2. Evicted manifest.json placeholder must block fallback to stale document.json
+        let evictedNoteURL = tempRoot.appendingPathComponent("EvictedBoard.leafnote", isDirectory: true)
+        try FileManager.default.createDirectory(at: evictedNoteURL, withIntermediateDirectories: true)
+        try Data("evicted".utf8).write(to: evictedNoteURL.appendingPathComponent(".manifest.json.icloud"))
+        let staleLegacy = LeafspanInkDocumentDescriptor(
+            pages: [page],
+            layers: [layer],
+            nodes: [
+                LeafspanCanvasNode(
+                    id: "n2",
+                    pageID: pageID,
+                    shape: .rounded,
+                    title: "Raft Consensus Stale",
+                    x: 80,
+                    y: 80,
+                    width: 180,
+                    height: 60
+                )
+            ]
+        )
+        try JSONEncoder().encode(staleLegacy).write(to: evictedNoteURL.appendingPathComponent("document.json"))
+
+        let entries = [
+            LeafspanSearchEntry(
+                item: LeafspanSearchDocument(url: canonicalNoteURL, name: "Whiteboard", isMarkdown: false),
+                insertionOrder: 0
+            ),
+            LeafspanSearchEntry(
+                item: LeafspanSearchDocument(url: evictedNoteURL, name: "EvictedBoard", isMarkdown: false),
+                insertionOrder: 1
+            )
+        ]
+
+        let cache = LeafspanWorkspaceSearchCache()
+        let nodeHits = LeafspanWorkspaceSearch.search(entries: entries, root: tempRoot, query: "Raft Consensus", cache: cache)
+        XCTAssertEqual(nodeHits.hits.map(\.title), ["Whiteboard"])
+        XCTAssertEqual(nodeHits.coverage.readFiles, 1)
+        XCTAssertEqual(nodeHits.coverage.skippedFiles, 1)
+
+        let connectorHits = LeafspanWorkspaceSearch.search(entries: entries, root: tempRoot, query: "AppendEntries", cache: cache)
+        XCTAssertEqual(connectorHits.hits.map(\.title), ["Whiteboard"])
+
+        let ocrHits = LeafspanWorkspaceSearch.search(entries: entries, root: tempRoot, query: "分布式锁租约", cache: cache)
+        XCTAssertEqual(ocrHits.hits.map(\.title), ["Whiteboard"])
+        XCTAssertEqual(cache.count, 1)
+
+        // 3. prune(underRoot:keepingPaths:) keeps manifest.json entry when Whiteboard.leafnote is valid
+        let prunedKeep = cache.prune(underRoot: tempRoot.path, keepingPaths: [canonicalNoteURL.path])
+        XCTAssertEqual(prunedKeep, 0)
+        XCTAssertEqual(cache.count, 1)
+
+        // 4. invalidate(path:) clears cached manifest.json so updated content is visible immediately
+        let updatedDescriptor = LeafspanInkDocumentDescriptor(
+            pages: [page],
+            layers: [layer],
+            recognizedTextByPage: [pageID.rawValue: "UpdatedCanvasMarker"]
+        )
+        try await store.saveDocument(updatedDescriptor)
+        cache.invalidate(path: canonicalNoteURL.path)
+        XCTAssertEqual(cache.count, 0)
+
+        let updatedHits = LeafspanWorkspaceSearch.search(
+            entries: [entries[0]],
+            root: tempRoot,
+            query: "UpdatedCanvasMarker",
+            cache: cache
+        )
+        XCTAssertEqual(updatedHits.hits.map(\.title), ["Whiteboard"])
+
+        let prunedRemove = cache.prune(underRoot: tempRoot.path, keepingPaths: [])
+        XCTAssertEqual(prunedRemove, 1)
+        XCTAssertEqual(cache.count, 0)
+    }
+
     func testLeafnotePackageStoreSequentialPageDuplicateAndOCRPersistenceRoundTrip() async throws {
         let tempRoot = FileManager.default.temporaryDirectory
             .appendingPathComponent("leafspan-seq-persist-\(UUID().uuidString).leafnote", isDirectory: true)
@@ -561,6 +675,26 @@ final class InkAndHandwrittenTests: XCTestCase {
         XCTAssertTrue(oversizedSearch.hits.isEmpty)
         XCTAssertEqual(oversizedSearch.coverage.skippedFiles, 1)
         XCTAssertEqual(oversizedSearch.coverage.readFiles, 0)
+
+        let symlinkManifestNoteURL = tempRoot.appendingPathComponent("SymlinkedManifest.leafnote", isDirectory: true)
+        try FileManager.default.createDirectory(at: symlinkManifestNoteURL, withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(
+            at: symlinkManifestNoteURL.appendingPathComponent("manifest.json"),
+            withDestinationURL: outsideDescriptorURL
+        )
+
+        let symlinkManifestEntry = LeafspanSearchEntry(
+            item: LeafspanSearchDocument(url: symlinkManifestNoteURL, name: "SymlinkedManifest", isMarkdown: false),
+            insertionOrder: 2
+        )
+        let symlinkManifestSearch = LeafspanWorkspaceSearch.search(
+            entries: [symlinkManifestEntry],
+            root: tempRoot,
+            query: "SECRET_OUTSIDE_TOKEN"
+        )
+        XCTAssertTrue(symlinkManifestSearch.hits.isEmpty)
+        XCTAssertEqual(symlinkManifestSearch.coverage.skippedFiles, 1)
+        XCTAssertEqual(symlinkManifestSearch.coverage.readFiles, 0)
     }
 
     func testInkPackageStoreProtectsEvictedCloudPlaceholdersSymlinksAndOversizedIDs() async throws {

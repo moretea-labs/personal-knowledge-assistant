@@ -46,26 +46,61 @@ struct MindMapViewportNodeSnapshot: View, Equatable {
             && lhs.layoutVersion == rhs.layoutVersion
     }
 
+    static func screenRect(
+        for placement: MindMapPlacement,
+        mapSize: CGSize,
+        viewportSize: CGSize,
+        offset: CGSize,
+        zoom: CGFloat
+    ) -> CGRect? {
+        guard viewportSize.width.isFinite, viewportSize.height.isFinite,
+              viewportSize.width > 0, viewportSize.height > 0,
+              mapSize.width.isFinite, mapSize.height.isFinite,
+              mapSize.width >= 0, mapSize.height >= 0,
+              offset.width.isFinite, offset.height.isFinite,
+              zoom.isFinite, zoom > 0,
+              placement.center.x.isFinite, placement.center.y.isFinite,
+              placement.size.width.isFinite, placement.size.height.isFinite,
+              placement.size.width >= 0, placement.size.height >= 0 else {
+            return nil
+        }
+        let center = MindMapViewportConnectorSnapshot.mapToScreen(
+            placement.center,
+            mapSize: mapSize,
+            viewportSize: viewportSize,
+            offset: offset,
+            zoom: zoom
+        )
+        guard center.x.isFinite, center.y.isFinite else { return nil }
+        let width = max(2, placement.size.width * zoom)
+        let height = max(2, placement.size.height * zoom)
+        guard width.isFinite, height.isFinite else { return nil }
+        let bounds = CGRect(
+            x: center.x - width / 2,
+            y: center.y - height / 2,
+            width: width,
+            height: height
+        )
+        guard bounds.minX.isFinite, bounds.maxX.isFinite,
+              bounds.minY.isFinite, bounds.maxY.isFinite else {
+            return nil
+        }
+        return bounds
+    }
+
     var body: some View {
         Canvas(rendersAsynchronously: true) { context, _ in
+            guard size.width.isFinite, size.height.isFinite,
+                  size.width > 0, size.height > 0 else { return }
             let viewportBounds = CGRect(origin: .zero, size: size)
             for placement in placements {
-                let center = MindMapViewportConnectorSnapshot.mapToScreen(
-                    placement.center,
+                guard let bounds = Self.screenRect(
+                    for: placement,
                     mapSize: mapSize,
                     viewportSize: size,
                     offset: viewportOffset,
                     zoom: zoom
-                )
-                let width = max(2, placement.size.width * zoom)
-                let height = max(2, placement.size.height * zoom)
-                let bounds = CGRect(
-                    x: center.x - width / 2,
-                    y: center.y - height / 2,
-                    width: width,
-                    height: height
-                )
-                guard bounds.intersects(viewportBounds) else { continue }
+                ), bounds.intersects(viewportBounds) else { continue }
 
                 drawOverviewNode(placement, in: bounds, context: &context)
             }

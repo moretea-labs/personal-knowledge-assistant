@@ -104,4 +104,106 @@ final class MindMapViewportNodeSnapshotTests: XCTestCase {
         )
         XCTAssertEqual(String(task.characters), "Verify JobOperator recovery")
     }
+
+    func testScreenRectGuardsNonFiniteAndNonPositiveGeometry() {
+        let validPlacement = MindMapPlacement(
+            node: MindMapNode(id: 0, depth: 0, title: "Root"),
+            parentID: nil,
+            center: CGPoint(x: 500, y: 300),
+            size: CGSize(width: 200, height: 60)
+        )
+        let mapSize = CGSize(width: 1_000, height: 600)
+        let viewport = CGSize(width: 800, height: 600)
+
+        let valid = MindMapViewportNodeSnapshot.screenRect(
+            for: validPlacement, mapSize: mapSize, viewportSize: viewport, offset: .zero, zoom: 1
+        )
+        XCTAssertNotNil(valid)
+        XCTAssertEqual(valid?.midX ?? .nan, 400, accuracy: 0.001)
+        XCTAssertEqual(valid?.midY ?? .nan, 300, accuracy: 0.001)
+
+        XCTAssertNil(MindMapViewportNodeSnapshot.screenRect(
+            for: validPlacement, mapSize: mapSize, viewportSize: viewport, offset: .zero, zoom: 0
+        ))
+        XCTAssertNil(MindMapViewportNodeSnapshot.screenRect(
+            for: validPlacement, mapSize: mapSize, viewportSize: viewport, offset: .zero, zoom: -1
+        ))
+        XCTAssertNil(MindMapViewportNodeSnapshot.screenRect(
+            for: validPlacement, mapSize: mapSize, viewportSize: viewport, offset: .zero, zoom: .nan
+        ))
+        XCTAssertNil(MindMapViewportNodeSnapshot.screenRect(
+            for: validPlacement, mapSize: mapSize, viewportSize: viewport, offset: .zero, zoom: .infinity
+        ))
+        XCTAssertNil(MindMapViewportNodeSnapshot.screenRect(
+            for: validPlacement, mapSize: mapSize, viewportSize: CGSize(width: 0, height: 600), offset: .zero, zoom: 1
+        ))
+        XCTAssertNil(MindMapViewportNodeSnapshot.screenRect(
+            for: validPlacement, mapSize: CGSize(width: -1, height: 600), viewportSize: viewport, offset: .zero, zoom: 1
+        ))
+        XCTAssertNil(MindMapViewportNodeSnapshot.screenRect(
+            for: validPlacement, mapSize: CGSize(width: 1_000, height: -1), viewportSize: viewport, offset: .zero, zoom: 1
+        ))
+        XCTAssertNil(MindMapViewportNodeSnapshot.screenRect(
+            for: validPlacement, mapSize: CGSize(width: CGFloat.nan, height: 600), viewportSize: viewport, offset: .zero, zoom: 1
+        ))
+        XCTAssertNil(MindMapViewportNodeSnapshot.screenRect(
+            for: validPlacement,
+            mapSize: mapSize,
+            viewportSize: viewport,
+            offset: CGSize(width: CGFloat.nan, height: 0),
+            zoom: 1
+        ))
+
+        let nanPlacement = MindMapPlacement(
+            node: MindMapNode(id: 1, depth: 1, title: "NaN"),
+            parentID: 0,
+            center: CGPoint(x: CGFloat.nan, y: 100),
+            size: CGSize(width: 100, height: 40)
+        )
+        XCTAssertNil(MindMapViewportNodeSnapshot.screenRect(
+            for: nanPlacement, mapSize: mapSize, viewportSize: viewport, offset: .zero, zoom: 1
+        ))
+
+        let negativeSizePlacement = MindMapPlacement(
+            node: MindMapNode(id: 2, depth: 1, title: "Negative"),
+            parentID: 0,
+            center: CGPoint(x: 100, y: 100),
+            size: CGSize(width: -50, height: 40)
+        )
+        XCTAssertNil(MindMapViewportNodeSnapshot.screenRect(
+            for: negativeSizePlacement, mapSize: mapSize, viewportSize: viewport, offset: .zero, zoom: 1
+        ))
+    }
+
+    func testBundledSpinesSkipNonFiniteChildGeometry() {
+        let parent = MindMapPlacement(
+            node: MindMapNode(id: 0, depth: 1, title: "Branch"),
+            parentID: nil,
+            center: CGPoint(x: 100, y: 500),
+            size: CGSize(width: 100, height: 40)
+        )
+        let children: [MindMapPlacement] = (1...12).map { index in
+            MindMapPlacement(
+                node: MindMapNode(id: index, depth: 2, title: "Child \(index)"),
+                parentID: 0,
+                center: CGPoint(x: index == 12 ? .nan : 400, y: CGFloat(index) * 80),
+                size: CGSize(width: 120, height: 40)
+            )
+        }
+        let snapshot = MindMapLayoutSnapshot(
+            placements: [parent] + children,
+            size: CGSize(width: 1_000, height: 1_200),
+            style: .classic
+        )
+        // Bundled spine must be skipped so the NaN child does not poison sibling trunks,
+        // while keeping unbundled connectors fail-open for the spatial index contract.
+        XCTAssertEqual(snapshot.connectors.count, 12)
+        let finiteConnectors = snapshot.connectors.filter {
+            $0.start.x.isFinite && $0.start.y.isFinite
+                && $0.end.x.isFinite && $0.end.y.isFinite
+                && $0.control1.x.isFinite && $0.control1.y.isFinite
+                && $0.control2.x.isFinite && $0.control2.y.isFinite
+        }
+        XCTAssertEqual(finiteConnectors.count, 11)
+    }
 }

@@ -1,4 +1,5 @@
 import Darwin
+import LeafspanShared
 import XCTest
 @testable import PKSNotes
 
@@ -614,6 +615,63 @@ final class EmbeddedPKSLibraryTests: XCTestCase {
         XCTAssertNotEqual(readded.id, original.id)
         let pending = await registry.pendingPurgeSourceIDs()
         XCTAssertEqual(pending, [original.id])
+    }
+
+    func testIndexerDecodesUTF16BOMAndNormalizesCRLFInLibraryFolder() async throws {
+        let base = FileManager.default.temporaryDirectory
+            .appendingPathComponent("Leafspan-Encoding-Index-\(UUID().uuidString)", isDirectory: true)
+        let root = base.appendingPathComponent("Library", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: base) }
+
+        let leNote = root.appendingPathComponent("WindowsLE.md")
+        let beText = root.appendingPathComponent("ArchiveBE.txt")
+        let bomNote = root.appendingPathComponent("BomHeader.md")
+        let plainNote = root.appendingPathComponent("PlainUTF8.md")
+
+        try LeafspanTextEncodingPolicy.encode(
+            "# LE Heading\nUniqueTokenUTF16LE line two",
+            preservingLineEnding: .crlf,
+            encoding: .utf16LittleEndian
+        ).write(to: leNote, options: .atomic)
+        try LeafspanTextEncodingPolicy.encode(
+            "BE Title\nUniqueTokenUTF16BE second line",
+            preservingLineEnding: .crlf,
+            encoding: .utf16BigEndian
+        ).write(to: beText, options: .atomic)
+        try LeafspanTextEncodingPolicy.encode(
+            "UniqueTokenBOMStart\nBody line",
+            preservingLineEnding: .crlf,
+            encoding: .utf8BOM
+        ).write(to: bomNote, options: .atomic)
+        try "# Plain\nUniqueTokenPlainUTF8 body".write(to: plainNote, atomically: true, encoding: .utf8)
+
+        let suite = "EmbeddedPKSEncoding-\(UUID().uuidString)"
+        defer { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
+        let registry = EmbeddedPKSLibrarySourceRegistry(suiteName: suite)
+        let source = try await registry.add(folder: root, excludingWorkspace: nil)
+        let core = try EmbeddedPKSCore(databaseURL: base.appendingPathComponent("Index/knowledge.db"))
+        let indexer = EmbeddedPKSLibraryIndexer(core: core)
+
+        let summary = try await indexer.refresh(source)
+        XCTAssertEqual(summary.scannedFiles, 4)
+        XCTAssertEqual(summary.indexedContentFiles, 4)
+        XCTAssertEqual(summary.metadataOnlyFiles, 0)
+
+        let leHits = try await core.search("UniqueTokenUTF16LE", mode: "fts", source: source.id)
+        XCTAssertEqual(leHits.map(\.title), ["WindowsLE.md"])
+        XCTAssertFalse(leHits.first?.snippet?.contains("\r") ?? false)
+
+        let beHits = try await core.search("UniqueTokenUTF16BE", mode: "fts", source: source.id)
+        XCTAssertEqual(beHits.map(\.title), ["ArchiveBE.txt"])
+        XCTAssertFalse(beHits.first?.snippet?.contains("\r") ?? false)
+
+        let bomHits = try await core.search("UniqueTokenBOMStart", mode: "fts", source: source.id)
+        XCTAssertEqual(bomHits.map(\.title), ["BomHeader.md"])
+        XCTAssertFalse(bomHits.first?.snippet?.contains("\u{FEFF}") ?? false)
+
+        let plainHits = try await core.search("UniqueTokenPlainUTF8", mode: "fts", source: source.id)
+        XCTAssertEqual(plainHits.map(\.title), ["PlainUTF8.md"])
     }
 #endif
 }

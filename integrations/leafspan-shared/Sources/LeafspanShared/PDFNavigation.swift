@@ -321,7 +321,7 @@ public enum LeafspanPDFPageReference {
         return sections.joined(separator: "\n\n")
     }
 
-    private static func containsWithoutSymlink(
+    fileprivate static func containsWithoutSymlink(
         _ candidate: URL,
         inCanonicalRootPath canonicalRoot: String
     ) -> Bool {
@@ -349,7 +349,8 @@ public enum LeafspanPDFPageReference {
     }
 
     private static func escapeInlineText(_ text: String) -> String {
-        let flattened = text.components(separatedBy: .newlines)
+        let normalizedNewlines = text.replacingOccurrences(of: "\r\n", with: "\n")
+        let flattened = normalizedNewlines.components(separatedBy: .newlines)
             .joined(separator: " ")
             .trimmingCharacters(in: .whitespacesAndNewlines)
         let entitySafe = flattened.replacingOccurrences(
@@ -357,24 +358,26 @@ public enum LeafspanPDFPageReference {
             with: "&amp;",
             options: .regularExpression
         )
-        let startsOrderedList = flattened.range(
-            of: #"^\d{1,9}[.)]\s"#,
+        let orderedDelimiterOffset: Int? = flattened.range(
+            of: #"^\d{1,9}[.)](?=\s)"#,
             options: .regularExpression
-        ) != nil
+        ).flatMap { match in
+            let prefixLength = flattened.distance(from: flattened.startIndex, to: match.upperBound)
+            return prefixLength > 0 ? prefixLength - 1 : nil
+        }
         let markdownPunctuation: Set<Character> = [
             "\\", "`", "*", "_", "{", "}", "[", "]",
             "#", "+", "-", "!", "|", "~"
         ]
         var escaped = ""
-        for character in entitySafe {
+        for (index, character) in entitySafe.enumerated() {
             switch character {
             case "<":
                 escaped += "&lt;"
             case ">":
                 escaped += "&gt;"
             default:
-                let orderedListMarker = startsOrderedList
-                    && (character == "." || character == ")")
+                let orderedListMarker = index == orderedDelimiterOffset
                 if markdownPunctuation.contains(character) || orderedListMarker {
                     escaped.append("\\")
                 }
@@ -392,6 +395,9 @@ public enum LeafspanPDFPageReference {
 
     static func escapeMarkdownLinkLabel(_ label: String) -> String {
         label
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .components(separatedBy: .newlines)
+            .joined(separator: " ")
             .replacingOccurrences(of: "&", with: "&amp;")
             .replacingOccurrences(of: "<", with: "&lt;")
             .replacingOccurrences(of: ">", with: "&gt;")
@@ -457,20 +463,38 @@ public enum LeafspanPDFStudyHelper {
         page: Int,
         targetDirectory: URL,
         root: URL,
-        asTask: Bool = false
+        asTask: Bool = false,
+        now: Date = Date()
     ) throws -> String? {
-        // Validate the PDF reference before creating directories or writing files on disk.
-        guard let pageRef = LeafspanPDFPageReference.markdown(for: pdfURL, page: page, root: root) else {
+        // Validate payload, PDF reference, and target directory before creating directories or writing files on disk.
+        guard !pngData.isEmpty,
+              let pageRef = LeafspanPDFPageReference.markdown(for: pdfURL, page: page, root: root) else {
             return nil
         }
-        let assetsDir = targetDirectory.appendingPathComponent("assets", isDirectory: true)
+        let canonicalRoot = root.standardizedFileURL
+            .resolvingSymlinksInPath()
+            .standardizedFileURL
+        let canonicalTarget = targetDirectory.standardizedFileURL
+            .resolvingSymlinksInPath()
+            .standardizedFileURL
+        guard canonicalTarget.path == canonicalRoot.path
+            || LeafspanPDFPageReference.containsWithoutSymlink(canonicalTarget, inCanonicalRootPath: canonicalRoot.path) else {
+            return nil
+        }
+        let assetsDir = canonicalTarget.appendingPathComponent("assets", isDirectory: true)
+        var assetsStat = Darwin.stat()
+        if Darwin.lstat(assetsDir.path, &assetsStat) == 0,
+           (assetsStat.st_mode & mode_t(S_IFMT)) == mode_t(S_IFLNK) {
+            return nil
+        }
         try FileManager.default.createDirectory(at: assetsDir, withIntermediateDirectories: true)
         let allowedChars = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-_"))
         let rawStem = pdfURL.deletingPathExtension().lastPathComponent
         let safeStem = String(rawStem.unicodeScalars.map { allowedChars.contains($0) ? Character($0) : "-" })
             .trimmingCharacters(in: CharacterSet(charactersIn: "-"))
         let stemPrefix = safeStem.isEmpty ? "pdf-excerpt" : safeStem
-        let baseName = "\(stemPrefix)-p\(page)-\(Int(Date().timeIntervalSince1970))"
+        let timestamp = max(0, Int(now.timeIntervalSince1970))
+        let baseName = "\(stemPrefix)-p\(page)-\(timestamp)"
         var filename = "\(baseName).png"
         var fileURL = assetsDir.appendingPathComponent(filename)
         var suffix = 2
@@ -649,14 +673,20 @@ public enum LeafspanWikiLinkCodec {
 
     /// Parses a Markdown `[label](url)` destination while preserving `#fragment` on relative paths with spaces.
     public static func linkURL(for raw: String) -> URL? {
-        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        var trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.hasPrefix("<"), trimmed.hasSuffix(">"), trimmed.count >= 2 {
+            trimmed = String(trimmed.dropFirst().dropLast()).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
         guard !trimmed.isEmpty else { return nil }
-        if let direct = URL(string: trimmed) {
+        let hasSchemePrefix = trimmed.range(of: #"^[a-zA-Z][a-zA-Z0-9+.-]*:"#, options: .regularExpression) != nil
+        if hasSchemePrefix, let direct = URL(string: trimmed) {
             return direct
         }
-        let hasSchemePrefix = trimmed.range(of: #"^[a-zA-Z][a-zA-Z0-9+.-]*:"#, options: .regularExpression) != nil
-        if !hasSchemePrefix, let encoded = encodeTarget(trimmed), let url = URL(string: encoded) {
-            return url
+        if !hasSchemePrefix {
+            let normalized = trimmed.removingPercentEncoding ?? trimmed
+            if let encoded = encodeTarget(normalized), let url = URL(string: encoded) {
+                return url
+            }
         }
         if let hashIndex = trimmed.firstIndex(of: "#") {
             let base = String(trimmed[..<hashIndex])
@@ -669,5 +699,220 @@ public enum LeafspanWikiLinkCodec {
         }
         return trimmed.addingPercentEncoding(withAllowedCharacters: .urlFragmentAllowed)
             .flatMap(URL.init(string:))
+    }
+}
+
+/// Pure state resolution and toggle rules for PDF Dark Comfort mode.
+public enum LeafspanPDFDarkComfortPolicy {
+    public struct State: Equatable, Sendable {
+        public var manualEnabled: Bool
+        public var autoFollowsDarkAppearance: Bool
+        public var isDarkAppearance: Bool
+        public var sessionOverride: Bool?
+
+        public init(
+            manualEnabled: Bool,
+            autoFollowsDarkAppearance: Bool,
+            isDarkAppearance: Bool,
+            sessionOverride: Bool? = nil
+        ) {
+            self.manualEnabled = manualEnabled
+            self.autoFollowsDarkAppearance = autoFollowsDarkAppearance
+            self.isDarkAppearance = isDarkAppearance
+            self.sessionOverride = sessionOverride
+        }
+
+        public var isAutoDarkActive: Bool {
+            autoFollowsDarkAppearance && isDarkAppearance
+        }
+
+        public var isEffectiveDarkComfort: Bool {
+            if let sessionOverride {
+                return sessionOverride
+            }
+            return manualEnabled || isAutoDarkActive
+        }
+    }
+
+    /// Toggles effective PDF Dark Comfort in the active reader session.
+    ///
+    /// When Auto-Dark is actively forcing dark mode (`isAutoDarkActive == true`),
+    /// toggling flips `sessionOverride` rather than mutating `manualEnabled` into a
+    /// persistent no-op; otherwise it toggles `manualEnabled` and clears any override.
+    public static func toggled(_ state: State) -> State {
+        var next = state
+        if state.isAutoDarkActive {
+            next.sessionOverride = !state.isEffectiveDarkComfort
+        } else {
+            next.manualEnabled = !state.isEffectiveDarkComfort
+            next.sessionOverride = nil
+        }
+        return next
+    }
+}
+
+/// Shared link classification authority across macOS Read Preview, Live Editor, and iPadOS.
+public enum LeafspanLinkKind: Equatable, Sendable {
+    case externalWeb
+    case sameDocumentAnchor
+    case internalWorkspace
+
+    public static func classify(urlString: String) -> LeafspanLinkKind {
+        let trimmed = urlString.trimmingCharacters(in: .whitespacesAndNewlines)
+        let lower = trimmed.lowercased()
+        if lower.hasPrefix("http://") || lower.hasPrefix("https://") || lower.hasPrefix("mailto:") {
+            return .externalWeb
+        }
+        if trimmed.hasPrefix("#") {
+            return .sameDocumentAnchor
+        }
+        return .internalWorkspace
+    }
+
+    public static func classify(url: URL?, rawString: String) -> LeafspanLinkKind {
+        let lowerScheme = url?.scheme?.lowercased() ?? ""
+        if lowerScheme == "http" || lowerScheme == "https" || lowerScheme == "mailto" {
+            return .externalWeb
+        }
+        if rawString.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("#")
+            || (lowerScheme.isEmpty && url?.path.isEmpty == true && url?.fragment != nil) {
+            return .sameDocumentAnchor
+        }
+        return .internalWorkspace
+    }
+}
+
+/// Percent-encodes spaces and non-ASCII characters inside Markdown inline link destinations
+/// (`[label](destination)`) while skipping inline code spans and preserving existing `%XX` escapes,
+/// so Foundation's `AttributedString(markdown:)` reliably preserves CJK `#anchors` and local paths
+/// across both macOS and iPadOS.
+public enum LeafspanMarkdownLinkNormalizer {
+    public static func normalizeLinkDestinations(in markdown: String) -> String {
+        guard markdown.contains("](") else { return markdown }
+        var output = ""
+        output.reserveCapacity(markdown.count + 16)
+        var i = markdown.startIndex
+        var inCodeSpan = false
+        var codeTickCount = 0
+
+        while i < markdown.endIndex {
+            let ch = markdown[i]
+            if ch == "`" {
+                var runEnd = i
+                var count = 0
+                while runEnd < markdown.endIndex, markdown[runEnd] == "`" {
+                    count += 1
+                    runEnd = markdown.index(after: runEnd)
+                }
+                if !inCodeSpan {
+                    inCodeSpan = true
+                    codeTickCount = count
+                } else if count == codeTickCount {
+                    inCodeSpan = false
+                    codeTickCount = 0
+                }
+                output.append(contentsOf: markdown[i..<runEnd])
+                i = runEnd
+                continue
+            }
+
+            if !inCodeSpan, ch == "]" {
+                let next = markdown.index(after: i)
+                if next < markdown.endIndex, markdown[next] == "(" {
+                    output.append("](")
+                    var cursor = markdown.index(after: next)
+                    var depth = 1
+                    let destStart = cursor
+                    while cursor < markdown.endIndex, depth > 0 {
+                        let c = markdown[cursor]
+                        if c == "\\", markdown.index(after: cursor) < markdown.endIndex {
+                            cursor = markdown.index(cursor, offsetBy: 2)
+                            continue
+                        }
+                        if c == "(" {
+                            depth += 1
+                        } else if c == ")" {
+                            depth -= 1
+                            if depth == 0 { break }
+                        }
+                        cursor = markdown.index(after: cursor)
+                    }
+                    if depth == 0 {
+                        let rawInside = String(markdown[destStart..<cursor])
+                        output.append(encodeDestinationWithOptionalTitle(rawInside))
+                        output.append(")")
+                        i = markdown.index(after: cursor)
+                        continue
+                    }
+                }
+            }
+
+            output.append(ch)
+            i = markdown.index(after: i)
+        }
+        return output
+    }
+
+    private static func encodeDestinationWithOptionalTitle(_ rawInside: String) -> String {
+        let trimmed = rawInside.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return rawInside }
+
+        var destination = trimmed
+        var titleSuffix = ""
+        if let quoteRange = trimmed.range(of: #"(\s+["'][^"']*["'])$"#, options: .regularExpression) {
+            destination = String(trimmed[..<quoteRange.lowerBound])
+            titleSuffix = String(trimmed[quoteRange.lowerBound...])
+        }
+
+        let isAngleBracketed = destination.hasPrefix("<") && destination.hasSuffix(">") && destination.count >= 2
+        let core = isAngleBracketed ? String(destination.dropFirst().dropLast()) : destination
+        let encoded = encodeURLDestination(core)
+        let wrapped = isAngleBracketed ? "<\(encoded)>" : encoded
+        return wrapped + titleSuffix
+    }
+
+    private static func encodeURLDestination(_ raw: String) -> String {
+        var result = ""
+        result.reserveCapacity(raw.utf8.count + 8)
+        let bytes = Array(raw.utf8)
+        var idx = 0
+        while idx < bytes.count {
+            let b = bytes[idx]
+            if b == 0x25, idx + 2 < bytes.count,
+               isHexDigit(bytes[idx + 1]), isHexDigit(bytes[idx + 2]) {
+                result.append("%")
+                result.append(Character(UnicodeScalar(bytes[idx + 1])))
+                result.append(Character(UnicodeScalar(bytes[idx + 2])))
+                idx += 3
+                continue
+            }
+            if isURLAllowedASCIIByte(b) {
+                result.append(Character(UnicodeScalar(b)))
+            } else {
+                result.append(String(format: "%%%02X", b))
+            }
+            idx += 1
+        }
+        return result
+    }
+
+    private static func isHexDigit(_ byte: UInt8) -> Bool {
+        (byte >= 0x30 && byte <= 0x39)
+            || (byte >= 0x41 && byte <= 0x46)
+            || (byte >= 0x61 && byte <= 0x66)
+    }
+
+    private static func isURLAllowedASCIIByte(_ byte: UInt8) -> Bool {
+        if (byte >= 0x41 && byte <= 0x5A) || (byte >= 0x61 && byte <= 0x7A) || (byte >= 0x30 && byte <= 0x39) {
+            return true
+        }
+        switch byte {
+        case 0x2D, 0x2E, 0x5F, 0x7E,
+             0x3A, 0x2F, 0x3F, 0x23, 0x5B, 0x5D, 0x40,
+             0x21, 0x24, 0x26, 0x27, 0x28, 0x29, 0x2A, 0x2B, 0x2C, 0x3B, 0x3D:
+            return true
+        default:
+            return false
+        }
     }
 }

@@ -32,18 +32,20 @@ enum IPadShortNoteService {
         workspaceRoot: URL?
     ) -> (documents: [LeafspanDocument], notes: [LeafspanShortNote]) {
         guard let root = workspaceRoot else { return ([], []) }
-        let rootPath = root.standardizedFileURL.path
         var matchedDocs: [LeafspanDocument] = []
         var parsedNotes: [LeafspanShortNote] = []
 
         for doc in markdownDocuments {
-            let relPath = relativePath(for: doc.url, rootPath: rootPath)
+            let relPath = relativePath(for: doc.url, workspaceRoot: root)
             let isInFolder = LeafspanShortNoteParser.isInShortNotesFolder(relativePath: relPath)
+            let diskModifiedAt = (try? doc.url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate)
+                ?? doc.modifiedAt
+                ?? Date.distantPast
             guard let content = readTextIfShortNoteCandidate(url: doc.url, isInShortNotesFolder: isInFolder),
                   let note = LeafspanShortNoteParser.parse(
                     markdown: content,
                     relativePath: relPath,
-                    modifiedAt: doc.modifiedAt ?? Date()
+                    modifiedAt: diskModifiedAt
                   ) else {
                 continue
             }
@@ -150,6 +152,33 @@ enum IPadShortNoteService {
         }.value
     }
 
+    @MainActor
+    static func togglePinSerialized(at url: URL) async throws -> Bool {
+        try await IPadMarkdownSaveCoordinator.shared.performSerializedMutation(at: url) { targetURL in
+            try togglePin(at: targetURL)
+        }
+    }
+
+    @MainActor
+    static func mergeToLongNoteSerialized(
+        urls: [URL],
+        title: String,
+        workspaceRoot: URL,
+        removeOriginals: Bool = false
+    ) async throws -> URL {
+        for url in urls {
+            await IPadMarkdownSaveCoordinator.shared.waitForPendingSaves(at: url)
+        }
+        return try await Task.detached(priority: .userInitiated) {
+            try LeafspanShortNoteStore.mergeToLongNote(
+                urls: urls,
+                title: title,
+                workspaceRoot: workspaceRoot,
+                removeOriginals: removeOriginals
+            )
+        }.value
+    }
+
     static func togglePin(at url: URL) throws -> Bool {
         let target = url.standardizedFileURL
         if isSymbolicLink(at: target) {
@@ -160,7 +189,7 @@ enum IPadShortNoteService {
         }
         let data = try LeafspanCoordinatedFileIO.coordinatedRead(from: target)
         let decoded = try decodeNoteText(data)
-        let wasPinned = LeafspanShortNoteParser.parse(markdown: decoded.textNormalizedLF, relativePath: target.lastPathComponent)?.isPinned ?? false
+        let wasPinned = LeafspanShortNoteParser.parse(markdown: decoded.textNormalizedLF, relativePath: target.path)?.isPinned ?? false
         let nextPinned = !wasPinned
         let updated = LeafspanShortNoteParser.updatingPinned(in: decoded.textNormalizedLF, isPinned: nextPinned)
         let encoded = LeafspanTextEncodingPolicy.encode(
@@ -189,7 +218,8 @@ enum IPadShortNoteService {
         }
         let data = try LeafspanCoordinatedFileIO.coordinatedRead(from: validatedURL)
         let decoded = try decodeNoteText(data)
-        let parsed = LeafspanShortNoteParser.parse(markdown: decoded.textNormalizedLF, relativePath: validatedURL.lastPathComponent)
+        let relPath = relativePath(for: validatedURL, workspaceRoot: workspaceRoot)
+        let parsed = LeafspanShortNoteParser.parse(markdown: decoded.textNormalizedLF, relativePath: relPath)
         let fallbackTitle = parsed?.title ?? validatedURL.deletingPathExtension().lastPathComponent
         let promoted = LeafspanShortNoteParser.promoteToLongNoteMarkdown(decoded.textNormalizedLF, fallbackTitle: fallbackTitle)
 
@@ -275,9 +305,28 @@ enum IPadShortNoteService {
         return drafts.count
     }
 
+    static func widgetSnapshotSignature(
+        for items: [LeafspanWidgetShortNoteItem],
+        workspaceName: String
+    ) -> String {
+        let serializedItems = items.map { item in
+            [
+                item.id,
+                item.relativePath,
+                item.title,
+                item.preview,
+                item.tags.joined(separator: ","),
+                item.isPinned ? "1" : "0",
+                String(item.createdAt.timeIntervalSince1970),
+                String(item.modifiedAt.timeIntervalSince1970)
+            ].joined(separator: "\u{1F}")
+        }.joined(separator: "\u{1E}")
+        return "\(workspaceName)\u{1D}\(serializedItems)"
+    }
+
     static func syncWidgetSnapshot(shortNotes: [LeafspanShortNote], workspaceName: String) {
-        let items = shortNotes.prefix(20).map { LeafspanWidgetShortNoteItem(from: $0) }
-        let signature = workspaceName + "|" + items.map { "\($0.id)#\($0.isPinned)#\($0.modifiedAt.timeIntervalSince1970)" }.joined(separator: ",")
+        let items = Array(shortNotes.prefix(20).map { LeafspanWidgetShortNoteItem(from: $0) })
+        let signature = widgetSnapshotSignature(for: items, workspaceName: workspaceName)
         widgetSyncLock.lock()
         let unchanged = (signature == lastWidgetSyncSignature)
         if !unchanged {
@@ -289,7 +338,7 @@ enum IPadShortNoteService {
         let snapshot = LeafspanWidgetSnapshot(
             updatedAt: Date(),
             workspaceName: workspaceName,
-            items: Array(items)
+            items: items
         )
         try? LeafspanWidgetSharedStore.saveSnapshot(snapshot)
         #if canImport(WidgetKit)
@@ -317,12 +366,56 @@ enum IPadShortNoteService {
         return drainedIDs.count
     }
 
-    private static func relativePath(for url: URL, rootPath: String) -> String {
-        let full = url.standardizedFileURL.path
-        if full.hasPrefix(rootPath + "/") {
-            return String(full.dropFirst(rootPath.count + 1))
+    @MainActor
+    static func refreshShortNotesIfNeeded(
+        forSavedMarkdownAt url: URL,
+        in coordinator: IPadWorkspaceCoordinator
+    ) {
+        if shouldImmediatelyRefreshShortNotesOnSave(
+            url: url,
+            knownShortNoteDocs: coordinator.shortNoteDocuments,
+            workspaceRoot: coordinator.root
+        ) {
+            coordinator.refreshShortNotes()
+            return
         }
-        return url.lastPathComponent
+        guard let currentRoot = coordinator.root else { return }
+        Task { @MainActor [weak coordinator] in
+            let isExternalShortNote = await Task.detached(priority: .utility) {
+                hasShortNoteFrontmatterPrefix(at: url, workspaceRoot: currentRoot)
+            }.value
+            guard let coordinator,
+                  !Task.isCancelled,
+                  coordinator.root == currentRoot,
+                  isExternalShortNote else {
+                return
+            }
+            coordinator.refreshShortNotes()
+        }
+    }
+
+    static func shouldImmediatelyRefreshShortNotesOnSave(
+        url: URL,
+        knownShortNoteDocs: [LeafspanDocument],
+        workspaceRoot: URL?
+    ) -> Bool {
+        let knownURLs = Set(knownShortNoteDocs.map { $0.url.standardizedFileURL })
+        return LeafspanShortNotesSyncPolicy.shouldImmediatelyRefreshForSavedURL(
+            url,
+            knownShortNoteURLs: knownURLs,
+            workspaceRoot: workspaceRoot
+        )
+    }
+
+    static func hasShortNoteFrontmatterPrefix(at url: URL, workspaceRoot: URL) -> Bool {
+        LeafspanShortNotesSyncPolicy.hasShortNoteFrontmatterPrefix(
+            at: url,
+            workspaceRoot: workspaceRoot
+        )
+    }
+
+    static func relativePath(for url: URL, workspaceRoot: URL) -> String {
+        LeafspanShortNotesSyncPolicy.relativePath(for: url, workspaceRoot: workspaceRoot)
     }
 
     private static let maxScanBytesPerFile = 2 * 1024 * 1024

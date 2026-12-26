@@ -16,11 +16,16 @@ struct IPadLiveMarkdownEditor: View {
     var wikiLinkCandidates: [LeafspanWikiLinkCandidate] = []
     var headings: [LeafspanMarkdownHeading] = []
     var scrollToHeadingID: Binding<Int?>? = nil
+    var scrollToRange: Binding<NSRange?>? = nil
     var undoBridge: IPadMarkdownEditorUndoBridge? = nil
+    var onCommitProgrammaticEdit: ((_ before: String, _ after: String) -> Void)? = nil
+    var onOpenLeafnote: ((LeafspanDocument, Int) -> Void)? = nil
+    var onSplitLeafnote: ((LeafspanDocument, Int) -> Void)? = nil
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
     @State private var selectionRange = NSRange(location: 0, length: 0)
     @State private var requestedFocusRange: NSRange?
+    @State private var requestedHeadingRange: NSRange?
     @State private var cachedFrontmatter: LeafspanLiveFrontmatterSummary?
     @State private var cachedRichBlocks: [LeafspanLiveRichBlock] = []
     @State private var cachedSegments: [LeafspanLiveDocumentSegment] = []
@@ -166,6 +171,28 @@ struct IPadLiveMarkdownEditor: View {
         if result.shouldScheduleStructureRefresh { structureRefreshToken &+= 1 }
     }
 
+    private func commitExternalTextEdit(before: String, after: String) {
+        if let onCommitProgrammaticEdit {
+            onCommitProgrammaticEdit(before, after)
+        } else {
+            text = after
+        }
+    }
+
+    private var activeNonFocusingScrollBinding: Binding<NSRange?> {
+        Binding(
+            get: { requestedHeadingRange ?? scrollToRange?.wrappedValue },
+            set: { newValue in
+                if newValue == nil {
+                    requestedHeadingRange = nil
+                    scrollToRange?.wrappedValue = nil
+                } else {
+                    requestedHeadingRange = newValue
+                }
+            }
+        )
+    }
+
     var body: some View {
         let displayState = Self.resolveSegmentedDisplayState(
             for: text,
@@ -176,16 +203,28 @@ struct IPadLiveMarkdownEditor: View {
             syncedTextLength: lastSplicedTextLength
         )
         let activeSegments = displayState.segments
+        let horizontalPadding: CGFloat = horizontalSizeClass == .compact ? 16 : 24
+        let hasFrontmatter = cachedFrontmatter != nil
         VStack(alignment: .leading, spacing: 0) {
             if let frontmatter = cachedFrontmatter {
                 IPadLiveMarkdownTagCapsuleBar(frontmatter: frontmatter, theme: theme, onTap: onOpenTags)
+                    .frame(maxWidth: IPadMarkdownReadingColumnLayout.maxWidth, alignment: .leading)
+                    .frame(maxWidth: .infinity, alignment: .center)
+                    .padding(.horizontal, horizontalPadding)
+                    .padding(.top, 16)
             }
             if horizontalSizeClass == .compact || displayState.richBlocks.isEmpty {
                 IPadLiveMarkdownUITextViewRepresentable(
                     text: $text, selectionBox: $selectionBox, selectionRange: $selectionRange, requestedFocusRange: $requestedFocusRange,
+                    requestedScrollRange: activeNonFocusingScrollBinding,
                     theme: theme, fontSize: fontSize, lineSpacing: lineSpacing, useSerifFont: useSerifFont,
-                    onOpenLink: onOpenLink, currentNoteURL: currentNoteURL, undoBridge: undoBridge
+                    onOpenLink: onOpenLink, currentNoteURL: currentNoteURL, undoBridge: undoBridge,
+                    centeredColumnMaxWidth: IPadMarkdownReadingColumnLayout.maxWidth,
+                    minimumHorizontalPadding: horizontalPadding,
+                    baseContentInset: UIEdgeInsets(top: hasFrontmatter ? 4 : 20, left: 0, bottom: 100, right: 0),
+                    bottomScrollIndicatorInset: 76
                 )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 ScrollViewReader { scrollProxy in
                     ScrollView {
@@ -234,9 +273,11 @@ struct IPadLiveMarkdownEditor: View {
                                         editingBlockIDs = nextEditingIDs
                                         lastSplicedTextHash = updatedText.hashValue
                                         lastSplicedTextLength = (updatedText as NSString).length
-                                        text = updatedText
+                                        commitExternalTextEdit(before: currentText, after: updatedText)
                                     },
-                                    onEditTable: { editingTable = $0 }
+                                    onEditTable: { editingTable = $0 },
+                                    onOpenLeafnote: onOpenLeafnote,
+                                    onSplitLeafnote: onSplitLeafnote
                                 )
                                     }
                                 }
@@ -244,11 +285,12 @@ struct IPadLiveMarkdownEditor: View {
                             }
                         if case .rich = activeSegments.last {
                             Button {
-                                let updated = text + "\n\n"
+                                let current = text
+                                let updated = current + "\n\n"
                                 structureRefreshToken = 0
                                 lastSplicedTextHash = updated.hashValue
                                 lastSplicedTextLength = (updated as NSString).length
-                                text = updated
+                                commitExternalTextEdit(before: current, after: updated)
                                 refreshDocumentStructure(source: updated)
                                 requestedFocusRange = NSRange(location: (updated as NSString).length, length: 0)
                             } label: {
@@ -261,23 +303,39 @@ struct IPadLiveMarkdownEditor: View {
                             .buttonStyle(.plain)
                         }
                     }
-                    .padding(.bottom, 24)
+                    .frame(maxWidth: IPadMarkdownReadingColumnLayout.maxWidth, alignment: .leading)
+                    .frame(maxWidth: .infinity, alignment: .top)
+                    .padding(.horizontal, horizontalPadding)
+                    .padding(.top, hasFrontmatter ? 4 : 16)
+                    .padding(.bottom, 100)
                     }
                     .scrollDismissesKeyboard(.interactively)
-                    .onChange(of: requestedFocusRange) { _, targetRange in
-                        guard let targetRange else { return }
-                        let targetLoc = targetRange.location
-                        if let targetEntry = activeSegments.enumerated().first(where: { _, seg in
-                            switch seg {
-                            case .text(_, let range, _): return targetLoc >= range.location && targetLoc <= NSMaxRange(range)
-                            case .rich(let block): return targetLoc >= block.range.location && targetLoc <= NSMaxRange(block.range)
-                            }
-                        }) {
-                            let targetID = LeafspanLiveDocumentSegment.stableID(for: targetEntry.element, ordinal: targetEntry.offset)
-                            withAnimation(.easeInOut(duration: 0.2)) { scrollProxy.scrollTo(targetID, anchor: .center) }
+                    .onAppear {
+                        scrollSegmentedTarget(requestedFocusRange, proxy: scrollProxy, activeSegments: activeSegments, anchor: .center)
+                        if let headingRange = requestedHeadingRange {
+                            scrollSegmentedTarget(headingRange, proxy: scrollProxy, activeSegments: activeSegments, anchor: .top, useProportionalAnchor: true)
+                            requestedHeadingRange = nil
+                        }
+                        if let pendingScroll = scrollToRange?.wrappedValue {
+                            scrollSegmentedTarget(pendingScroll, proxy: scrollProxy, activeSegments: activeSegments, anchor: .bottom)
+                            scrollToRange?.wrappedValue = nil
                         }
                     }
+                    .onChange(of: requestedFocusRange) { _, targetRange in
+                        scrollSegmentedTarget(targetRange, proxy: scrollProxy, activeSegments: activeSegments, anchor: .center)
+                    }
+                    .onChange(of: requestedHeadingRange) { _, headingRange in
+                        guard let headingRange else { return }
+                        scrollSegmentedTarget(headingRange, proxy: scrollProxy, activeSegments: activeSegments, anchor: .top, useProportionalAnchor: true)
+                        requestedHeadingRange = nil
+                    }
+                    .onChange(of: scrollToRange?.wrappedValue) { _, targetRange in
+                        guard let targetRange else { return }
+                        scrollSegmentedTarget(targetRange, proxy: scrollProxy, activeSegments: activeSegments, anchor: .bottom)
+                        scrollToRange?.wrappedValue = nil
+                    }
                 }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             IPadWikiLinkSuggestionBar(
                 text: $text,
@@ -286,6 +344,9 @@ struct IPadLiveMarkdownEditor: View {
                 currentNoteURL: currentNoteURL,
                 workspaceRoot: workspaceRoot,
                 theme: theme,
+                maxColumnWidth: IPadMarkdownReadingColumnLayout.maxWidth,
+                horizontalPadding: horizontalPadding,
+                bottomPadding: 76,
                 onInsertedRange: { requestedFocusRange = $0 }
             )
         }
@@ -318,7 +379,7 @@ struct IPadLiveMarkdownEditor: View {
                         editingBlockIDs = nextEditingIDs
                         lastSplicedTextHash = updatedText.hashValue
                         lastSplicedTextLength = (updatedText as NSString).length
-                        text = updatedText
+                        commitExternalTextEdit(before: currentText, after: updatedText)
                         editingTable = nil
                     },
                     onCancel: { editingTable = nil }
@@ -363,6 +424,7 @@ struct IPadLiveMarkdownEditor: View {
             editingBlockIDs.removeAll()
             editingTable = nil
             requestedFocusRange = nil
+            requestedHeadingRange = nil
             selectionRange = NSRange(location: 0, length: 0)
             UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
             refreshDocumentStructure()
@@ -406,13 +468,64 @@ struct IPadLiveMarkdownEditor: View {
         url.scheme == LeafspanWikiLinkCodec.scheme || url.isFileURL || url.scheme == nil
     }
 
+    static func resolvedHeadingJumpRange(
+        for headingID: Int,
+        in headings: [LeafspanMarkdownHeading],
+        fallbackText: String
+    ) -> NSRange? {
+        let pool = headings.isEmpty ? LeafspanMarkdownParser.headings(in: fallbackText) : headings
+        guard let heading = pool.first(where: { $0.id == headingID }) else { return nil }
+        return NSRange(location: heading.utf16Offset, length: 0)
+    }
+
+    static func segmentedScrollAnchor(
+        for targetRange: NSRange,
+        in segment: LeafspanLiveDocumentSegment,
+        defaultAnchor: UnitPoint
+    ) -> UnitPoint {
+        guard case .text(_, let range, _) = segment, range.length > 0 else {
+            return defaultAnchor
+        }
+        let clampedOffset = max(0, min(targetRange.location - range.location, range.length))
+        let relative = Double(clampedOffset) / Double(range.length)
+        return UnitPoint(x: 0.5, y: min(0.92, max(0.06, relative)))
+    }
+
     private func applyPendingHeadingScrollIfNeeded() {
         guard let targetID = scrollToHeadingID?.wrappedValue,
-              let heading = headings.first(where: { $0.id == targetID }) else {
+              let range = Self.resolvedHeadingJumpRange(for: targetID, in: headings, fallbackText: text) else {
             return
         }
-        requestedFocusRange = NSRange(location: heading.utf16Offset, length: 0)
+        requestedHeadingRange = range
         scrollToHeadingID?.wrappedValue = nil
+    }
+
+    private func scrollSegmentedTarget(
+        _ targetRange: NSRange?,
+        proxy: ScrollViewProxy,
+        activeSegments: [LeafspanLiveDocumentSegment],
+        anchor: UnitPoint,
+        useProportionalAnchor: Bool = false
+    ) {
+        guard let targetRange else { return }
+        let targetLoc = targetRange.location
+        guard let targetEntry = activeSegments.enumerated().first(where: { _, seg in
+            switch seg {
+            case .text(_, let range, _): return targetLoc >= range.location && targetLoc <= NSMaxRange(range)
+            case .rich(let block): return targetLoc >= block.range.location && targetLoc <= NSMaxRange(block.range)
+            }
+        }) else {
+            return
+        }
+        let resolvedAnchor = useProportionalAnchor
+            ? Self.segmentedScrollAnchor(for: targetRange, in: targetEntry.element, defaultAnchor: anchor)
+            : anchor
+        let targetID = LeafspanLiveDocumentSegment.stableID(for: targetEntry.element, ordinal: targetEntry.offset)
+        DispatchQueue.main.async {
+            withAnimation(.easeInOut(duration: 0.2)) {
+                proxy.scrollTo(targetID, anchor: resolvedAnchor)
+            }
+        }
     }
 }
 

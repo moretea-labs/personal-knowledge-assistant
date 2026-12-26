@@ -124,6 +124,40 @@ final class MindMapLayoutDensityTests: XCTestCase {
         )
     }
 
+    func testPNGExportBudgetRejectsInvalidAndOverflowDimensions() {
+        let invalidSizes: [CGSize] = [
+            .zero,
+            CGSize(width: -100, height: 100),
+            CGSize(width: 100, height: -100),
+            CGSize(width: CGFloat.nan, height: 100),
+            CGSize(width: 100, height: CGFloat.infinity),
+            CGSize(width: 1e200, height: 1e200)
+        ]
+
+        for size in invalidSizes {
+            XCTAssertFalse(MindMapExportBudget.allowsPNG(size: size))
+            XCTAssertNil(MindMapExportBudget.recommendedPNGScale(size: size))
+        }
+
+        let validSize = CGSize(width: 1_000, height: 1_000)
+        for invalidScale in [CGFloat.zero, -1, CGFloat.nan, CGFloat.infinity] {
+            XCTAssertFalse(MindMapExportBudget.allowsPNG(size: validSize, scale: invalidScale))
+        }
+    }
+
+    func testPNGExportRecommendedScaleEnforcesMinimumScaleCliff() {
+        let justInside = CGSize(width: 5_962, height: 5_963)
+        let justOutside = CGSize(width: 5_963, height: 5_963)
+
+        if let scale = MindMapExportBudget.recommendedPNGScale(size: justInside) {
+            XCTAssertGreaterThanOrEqual(scale, MindMapExportBudget.minimumPNGScale)
+            XCTAssertTrue(MindMapExportBudget.allowsPNG(size: justInside, scale: scale))
+        } else {
+            XCTFail("Expected scale inside minimumPNGScale budget for \(justInside)")
+        }
+        XCTAssertNil(MindMapExportBudget.recommendedPNGScale(size: justOutside))
+    }
+
     func testMultipleRootLayoutPreservesMarkdownPreorderAndVerticalOrder() {
         let nodes = [
             MindMapNode(id: 10, depth: 0, title: "First root"),

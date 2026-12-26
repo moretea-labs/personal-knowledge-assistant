@@ -125,7 +125,6 @@ struct MacLiveInlineRichBlockCard: View {
     let onEditTable: (LeafspanLiveMarkdownTable) -> Void
 
     @State private var draftSource: String = ""
-    @State private var isHovering = false
     @FocusState private var isSourceEditorFocused: Bool
 
     var body: some View {
@@ -137,6 +136,10 @@ struct MacLiveInlineRichBlockCard: View {
                     .lineLimit(1)
 
                 Spacer(minLength: 8)
+
+                if !isEditingSource {
+                    LiveRichBlockExpandButton(kind: block.kind, rawSource: rawSource, currentNoteURL: currentNoteURL, workspaceRoot: workspaceRoot, theme: theme, isChinese: isChinese)
+                }
 
                 if !isEditingSource, case .table(let table) = block.kind {
                     Button {
@@ -203,8 +206,7 @@ struct MacLiveInlineRichBlockCard: View {
                 .keyboardShortcut((isEditingSource && isSourceEditorFocused) ? KeyboardShortcut(.return, modifiers: [.command]) : nil)
                 .accessibilityIdentifier("leafspan.liveRichBlock.toggleSource")
             }
-            .opacity(isEditingSource || isHovering || isAlwaysVisibleHeader ? 1 : 0.72)
-            .animation(.easeOut(duration: 0.14), value: isHovering)
+            .opacity(isEditingSource || isAlwaysVisibleHeader ? 1 : 0.84)
 
             if isEditingSource {
                 TextEditor(text: $draftSource)
@@ -238,7 +240,6 @@ struct MacLiveInlineRichBlockCard: View {
                     lineWidth: (isEditingSource || isFindHighlighted) ? 1.5 : 0.75
                 )
         )
-        .onHover { isHovering = $0 }
         .onAppear {
             draftSource = rawSource
         }
@@ -276,9 +277,7 @@ struct MacLiveInlineRichBlockCard: View {
             .frame(maxWidth: .infinity, maxHeight: 380)
         case .leafnoteEmbed(let path, let pageIndex, _):
             if let currentNoteURL, let workspaceRoot,
-               let encoded = path.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed),
-               let url = URL(string: encoded),
-               let localURL = LocalMarkdownImageProvider.resolveLocalAttachment(url, from: currentNoteURL, in: workspaceRoot) {
+               let localURL = LocalMarkdownImageProvider.resolveLocalPath(path, from: currentNoteURL, in: workspaceRoot) {
                 LocalLeafnoteEmbedPreview(file: localURL, pageIndex: pageIndex)
                     .frame(maxWidth: .infinity, minHeight: 220, maxHeight: 320)
                     .clipped()
@@ -305,6 +304,7 @@ struct MacLiveInlineRichBlockCard: View {
             .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
         case .table(let table):
             MacLiveInlineTableView(table: table, theme: theme)
+                .equatable()
                 .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -314,7 +314,8 @@ struct MacLiveInlineRichBlockCard: View {
         switch kind {
         case .image(let alt, let path):
             if !alt.isEmpty { return alt }
-            return URL(fileURLWithPath: path).lastPathComponent
+            let decoded = path.removingPercentEncoding ?? path
+            return URL(fileURLWithPath: decoded).lastPathComponent
         case .leafnoteEmbed(let path, let pageIndex, let caption):
             let base = caption.isEmpty ? URL(fileURLWithPath: path).deletingPathExtension().lastPathComponent : caption
             return pageIndex > 0 ? "\(base) · P\(pageIndex + 1)" : base
@@ -339,27 +340,40 @@ struct MacLiveInlineRichBlockCard: View {
 }
 
 enum MacLiveInlineTableFormatter {
+    private final class CellCacheBox: NSObject {
+        let attributed: AttributedString
+        init(_ attributed: AttributedString) { self.attributed = attributed }
+    }
+
+    private static let cellCache: NSCache<NSString, CellCacheBox> = {
+        let cache = NSCache<NSString, CellCacheBox>()
+        cache.countLimit = 512
+        return cache
+    }()
+
     /// Renders inline Markdown (`**bold**`, `*italic*`, `` `code` ``, `~~strike~~`, `[link](url)`) inside GFM table cells.
+    /// Results are bounded-cached so scrolling or sibling edits never re-parse every cell on the main thread.
     static func attributedCell(_ raw: String, isHeader: Bool, theme: NotesTheme) -> AttributedString {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return AttributedString("") }
+        let cacheKey = "\(theme.rawValue)|\(isHeader ? "h" : "b")|\(trimmed)" as NSString
+        if let cached = cellCache.object(forKey: cacheKey) {
+            return cached.attributed
+        }
+        let normalized = MarkdownPreviewLinkRenderer.normalizeLinkDestinations(in: trimmed)
         let options = AttributedString.MarkdownParsingOptions(
             allowsExtendedAttributes: true,
             interpretedSyntax: .inlineOnlyPreservingWhitespace
         )
-        var result = (try? AttributedString(markdown: trimmed, options: options))
+        var result = (try? AttributedString(markdown: normalized, options: options))
             ?? AttributedString(LeafspanLiveMarkdownTable.displayCellText(trimmed))
-        for run in result.runs {
-            let range = run.range
-            if let intent = run.inlinePresentationIntent, intent.contains(.code) {
-                result[range].font = .system(size: 12, weight: isHeader ? .semibold : .regular, design: .monospaced)
-                result[range].backgroundColor = theme.codeBackground.opacity(0.95)
-            }
-            if run.link != nil {
-                result[range].foregroundColor = theme.linkColor
-                result[range].underlineStyle = .single
-            }
-        }
+        MarkdownPreviewLinkRenderer.applyLinkStyles(
+            to: &result,
+            theme: theme,
+            codeFontSize: 12,
+            isHeader: isHeader
+        )
+        cellCache.setObject(CellCacheBox(result), forKey: cacheKey)
         return result
     }
 
@@ -457,9 +471,13 @@ private struct ProportionalTableRowLayout: Layout {
     }
 }
 
-private struct MacLiveInlineTableView: View {
+private struct MacLiveInlineTableView: View, Equatable {
     let table: LeafspanLiveMarkdownTable
     let theme: NotesTheme
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.table == rhs.table && lhs.theme == rhs.theme
+    }
 
     private func alignment(for column: Int) -> Alignment {
         guard table.alignments.indices.contains(column) else { return .leading }
@@ -591,32 +609,64 @@ private struct LiveImageThumbnailView: View {
             }
             isLoading = true
             let targetPath = path
-            let noteDir = currentNoteURL?.deletingLastPathComponent()
+            let noteURL = currentNoteURL
             let root = workspaceRoot
-            let decodedImage: NSImage? = await Task.detached(priority: .utility) {
-                var candidateURL: URL?
-                if let url = URL(string: targetPath), url.isFileURL {
-                    candidateURL = url
+            let resolved: (url: URL, metadata: LocalAttachmentImageMetadata)? = await Task.detached(priority: .utility) {
+                let candidateURL: URL? = if let root, let noteURL {
+                    LocalMarkdownImageProvider.resolveLocalPath(targetPath, from: noteURL, in: root)
                 } else {
-                    let decoded = targetPath.removingPercentEncoding ?? targetPath
-                    if let noteDir {
-                        let c = noteDir.appendingPathComponent(decoded).standardizedFileURL
-                        if FileManager.default.fileExists(atPath: c.path) { candidateURL = c }
-                    }
-                    if candidateURL == nil, let root {
-                        let c = root.appendingPathComponent(decoded).standardizedFileURL
-                        if FileManager.default.fileExists(atPath: c.path) { candidateURL = c }
-                    }
+                    nil
                 }
                 guard let fileURL = candidateURL else { return nil }
                 if let vals = try? fileURL.resourceValues(forKeys: [.ubiquitousItemDownloadingStatusKey]),
                    vals.ubiquitousItemDownloadingStatus == .notDownloaded {
                     return nil
                 }
-                return NSImage(contentsOfFile: fileURL.path)
+                guard let metadata = LocalAttachmentImageMetadata.inspect(fileURL) else { return nil }
+                return (fileURL, metadata)
             }.value
             guard !Task.isCancelled else { return }
-            localImage = decodedImage
+            guard let resolved else {
+                isLoading = false
+                return
+            }
+
+            if let cached = LocalAttachmentImageCache.image(for: resolved.metadata.cacheKey) {
+                localImage = cached
+                isLoading = false
+                return
+            }
+
+            if let raster = await Task.detached(priority: .utility, operation: {
+                LocalAttachmentImageDecoder.decodeStatic(resolved.url)
+            }).value {
+                guard !Task.isCancelled else { return }
+                let decoded = NSImage(cgImage: raster.image, size: .zero)
+                LocalAttachmentImageCache.store(
+                    decoded,
+                    key: resolved.metadata.cacheKey,
+                    cost: raster.cost
+                )
+                localImage = decoded
+                isLoading = false
+                return
+            }
+
+            // Fallback for animated GIFs or exotic formats: load mapped data off-main and cache.
+            let loadedImage: NSImage? = await Task.detached(priority: .utility) {
+                guard let data = try? Data(contentsOf: resolved.url, options: .mappedIfSafe),
+                      data.count == resolved.metadata.byteCount else { return nil }
+                return NSImage(data: data)
+            }.value
+            guard !Task.isCancelled else { return }
+            if let loadedImage {
+                LocalAttachmentImageCache.store(
+                    loadedImage,
+                    key: resolved.metadata.cacheKey,
+                    cost: resolved.metadata.byteCount
+                )
+            }
+            localImage = loadedImage
             isLoading = false
         }
     }

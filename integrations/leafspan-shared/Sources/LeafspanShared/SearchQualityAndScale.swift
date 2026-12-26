@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import NaturalLanguage
 #if canImport(PDFKit)
@@ -98,18 +99,22 @@ public enum LeafspanPDFContentExtractor {
         nativePageProvider: NativePageProvider? = nil,
         ocrPageHandler: OCRPageHandler? = nil
     ) -> LeafspanPDFContentExtractionResult {
-        if let failure = preflightFailure(
-            url: url,
+        let canonicalURL: URL
+        switch validateLocalPDF(
+            url,
             workspaceRoot: workspaceRoot,
             policy: policy,
             fileSizeBytes: fileSizeBytes,
             isDataless: isDataless
         ) {
+        case .valid(let validated):
+            canonicalURL = validated
+        case .failure(let failure):
             return failure
         }
 
-        let nativeData = nativePageProvider?(url, policy.maxPagesPerDocument)
-            ?? defaultNativePages(url: url, maxPages: policy.maxPagesPerDocument)
+        let nativeData = nativePageProvider?(canonicalURL, policy.maxPagesPerDocument)
+            ?? defaultNativePages(url: canonicalURL, maxPages: policy.maxPagesPerDocument)
         guard let nativeData else {
             return emptyResult(status: .noExtractableTextMetadataOnly)
         }
@@ -124,7 +129,7 @@ public enum LeafspanPDFContentExtractor {
         for pageIndex in 0..<pageLimit {
             let rawNative = pageIndex < nativeData.pageTexts.count ? nativeData.pageTexts[pageIndex] : ""
             let (pageText, usedOCR) = extractPageText(
-                url: url,
+                url: canonicalURL,
                 pageIndex: pageIndex,
                 rawNative: rawNative,
                 policy: policy,
@@ -183,36 +188,89 @@ public enum LeafspanPDFContentExtractor {
         )
     }
 
-    private static func preflightFailure(
-        url: URL,
+    private enum PDFValidationOutcome {
+        case valid(URL)
+        case failure(LeafspanPDFContentExtractionResult)
+    }
+
+    private static func validateLocalPDF(
+        _ url: URL,
         workspaceRoot: URL?,
         policy: LeafspanPDFContentScopePolicy,
         fileSizeBytes: Int?,
         isDataless: Bool
-    ) -> LeafspanPDFContentExtractionResult? {
+    ) -> PDFValidationOutcome {
         guard policy.enabled else {
-            return emptyResult(status: .disabledMetadataOnly)
+            return .failure(emptyResult(status: .disabledMetadataOnly))
+        }
+        let standardized = url.standardizedFileURL
+        guard standardized.isFileURL else {
+            return .failure(emptyResult(status: .skippedUnsafePath))
         }
         if isDataless {
-            return emptyResult(status: .skippedDataless)
+            return .failure(emptyResult(status: .skippedDataless))
         }
-        if let workspaceRoot,
-           case .failure = LeafspanPathSecurity.validateContainedURL(url, in: workspaceRoot, allowSymlinks: false) {
-            return emptyResult(status: .skippedUnsafePath)
-        }
-        let resolvedSize: Int
-        if let fileSizeBytes {
-            resolvedSize = fileSizeBytes
-        } else if let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
-                  let size = attrs[.size] as? Int {
-            resolvedSize = size
+
+        var directInfo = Darwin.stat()
+        if standardized.path.withCString({ Darwin.lstat($0, &directInfo) }) == 0 {
+            if (directInfo.st_mode & mode_t(S_IFMT)) == mode_t(S_IFLNK) {
+                return .failure(emptyResult(status: .skippedUnsafePath))
+            }
+            if (directInfo.st_flags & UInt32(SF_DATALESS)) != 0 {
+                return .failure(emptyResult(status: .skippedDataless))
+            }
+        } else if LeafspanCloudFileInspector.hasEvictedPlaceholder(at: standardized) {
+            return .failure(emptyResult(status: .skippedDataless))
         } else {
-            resolvedSize = 0
+            return .failure(emptyResult(status: .noExtractableTextMetadataOnly))
         }
-        if resolvedSize > policy.maxFileSizeBytes {
-            return emptyResult(status: .skippedOversize)
+
+        if LeafspanSearchFileAccess.isDataless(standardized)
+            || LeafspanCloudFileInspector.hasEvictedPlaceholder(at: standardized) {
+            return .failure(emptyResult(status: .skippedDataless))
         }
-        return nil
+
+        let canonicalURL: URL
+        if let workspaceRoot {
+            guard case .success(let containedURL) = LeafspanPathSecurity.validateContainedURL(
+                standardized,
+                in: workspaceRoot,
+                allowSymlinks: false
+            ) else {
+                return .failure(emptyResult(status: .skippedUnsafePath))
+            }
+            canonicalURL = containedURL.standardizedFileURL
+        } else {
+            canonicalURL = standardized.resolvingSymlinksInPath().standardizedFileURL
+        }
+
+        var canonicalInfo = Darwin.stat()
+        guard canonicalURL.path.withCString({ Darwin.lstat($0, &canonicalInfo) }) == 0 else {
+            return .failure(emptyResult(status: .noExtractableTextMetadataOnly))
+        }
+        if (canonicalInfo.st_mode & mode_t(S_IFMT)) == mode_t(S_IFLNK) {
+            return .failure(emptyResult(status: .skippedUnsafePath))
+        }
+        if (canonicalInfo.st_flags & UInt32(SF_DATALESS)) != 0
+            || LeafspanSearchFileAccess.isDataless(canonicalURL)
+            || LeafspanCloudFileInspector.hasEvictedPlaceholder(at: canonicalURL) {
+            return .failure(emptyResult(status: .skippedDataless))
+        }
+        guard (canonicalInfo.st_mode & mode_t(S_IFMT)) == mode_t(S_IFREG) else {
+            return .failure(emptyResult(status: .noExtractableTextMetadataOnly))
+        }
+
+        let maxBytes = Int64(policy.maxFileSizeBytes)
+        if let fileSizeBytes, Int64(fileSizeBytes) > maxBytes {
+            return .failure(emptyResult(status: .skippedOversize))
+        }
+        if canonicalInfo.st_size > maxBytes {
+            return .failure(emptyResult(status: .skippedOversize))
+        }
+        if canonicalInfo.st_size <= 0 {
+            return .failure(emptyResult(status: .noExtractableTextMetadataOnly))
+        }
+        return .valid(canonicalURL)
     }
 
     private static func extractPageText(
@@ -268,7 +326,7 @@ public enum LeafspanPDFContentExtractor {
 
     private static func defaultNativePages(url: URL, maxPages: Int) -> (pageCount: Int, pageTexts: [String])? {
         #if canImport(PDFKit)
-        guard let document = PDFDocument(url: url) else { return nil }
+        guard let document = PDFDocument(url: url), document.pageCount > 0 else { return nil }
         let count = document.pageCount
         let limit = min(count, maxPages)
         var texts: [String] = []

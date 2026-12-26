@@ -1,6 +1,46 @@
+import LeafspanShared
 import PDFKit
 import SwiftUI
 import UIKit
+
+enum IPadPDFSearchPresentationKind: Equatable {
+    case sheet
+    case popover
+}
+
+enum IPadPDFSearchPresentationPolicy {
+    static func presentationKind(isCompact: Bool) -> IPadPDFSearchPresentationKind {
+        isCompact ? .sheet : .popover
+    }
+}
+
+enum IPadPDFActionPillLayoutPolicy {
+    static var minimumInteractiveTarget: CGFloat {
+        LeafspanDesignMetrics.minimumInteractiveTarget
+    }
+
+    static func spacing(isCompact: Bool) -> CGFloat {
+        isCompact ? 0 : 2
+    }
+
+    static func horizontalPadding(isCompact: Bool) -> CGFloat {
+        isCompact ? 6 : 8
+    }
+
+    static func dividerHorizontalPadding(isCompact: Bool) -> CGFloat {
+        isCompact ? 2 : 4
+    }
+}
+
+private extension View {
+    func pdfPillInteractiveTarget() -> some View {
+        frame(
+            minWidth: IPadPDFActionPillLayoutPolicy.minimumInteractiveTarget,
+            minHeight: IPadPDFActionPillLayoutPolicy.minimumInteractiveTarget
+        )
+        .contentShape(Rectangle())
+    }
+}
 
 struct IPadPDFActionPill<SearchPopover: View, OutlinePopover: View, HighlightsPopover: View>: View {
     let currentPage: Int
@@ -13,6 +53,7 @@ struct IPadPDFActionPill<SearchPopover: View, OutlinePopover: View, HighlightsPo
     let isOutlinePresented: Binding<Bool>
     @Binding var showsPDFSearch: Bool
     @Binding var showsPDFHighlights: Bool
+    @Binding var showsPDFDictation: Bool
     @Binding var highlightRequest: IPadPDFHighlightRequest?
     @Binding var pdfLastMarkupTypeKey: String
     @Binding var pdfLastMarkupColorKey: String
@@ -20,6 +61,7 @@ struct IPadPDFActionPill<SearchPopover: View, OutlinePopover: View, HighlightsPo
     let canUndo: Bool
     let canRedo: Bool
     let highlightsCount: Int
+    var citedRegionsCount: Int = 0
     let isPDFInkMode: Bool
     let isRegionExcerptMode: Bool
     let pdfDarkComfort: Bool
@@ -48,6 +90,9 @@ struct IPadPDFActionPill<SearchPopover: View, OutlinePopover: View, HighlightsPo
     let onCreateMindMapFromPDF: () -> Void
     let onInsertPageReference: () -> Void
     let onDictateSummary: (String) -> Void
+    var onPrimaryInteraction: (() -> Void)? = nil
+    var onHighlightsDismiss: (() -> Void)? = nil
+    var onDictationDismiss: (() -> Void)? = nil
     @ViewBuilder let searchPopover: () -> SearchPopover
     @ViewBuilder let outlinePopover: () -> OutlinePopover
     @ViewBuilder let highlightsPopover: () -> HighlightsPopover
@@ -55,29 +100,54 @@ struct IPadPDFActionPill<SearchPopover: View, OutlinePopover: View, HighlightsPo
     var body: some View {
         IPadFloatingGlassPill(cornerRadius: 20) {
             if isCompact {
-                HStack(spacing: 4) {
+                HStack(spacing: IPadPDFActionPillLayoutPolicy.spacing(isCompact: true)) {
                     pageNavigationControls
                     divider
                     highlightMenu
                     IPadDictationSummaryButton(
                         theme: theme,
                         compact: true,
+                        isCompactLayout: true,
                         pageNumber: currentPage,
+                        isPresented: $showsPDFDictation,
+                        onPrimaryInteraction: onPrimaryInteraction,
                         onInsertSummary: onDictateSummary
                     )
                     searchButton
                     compactMoreMenu
                 }
-                .padding(.horizontal, 8)
-                .padding(.vertical, 4)
-                .sheet(isPresented: isOutlinePresented) {
-                    outlinePopover()
+                .padding(.horizontal, IPadPDFActionPillLayoutPolicy.horizontalPadding(isCompact: true))
+                .padding(.vertical, 2)
+                .background {
+                    Color.clear
+                        .sheet(isPresented: isOutlinePresented) {
+                            outlinePopover()
+                        }
                 }
-                .sheet(isPresented: $showsPDFHighlights) {
-                    highlightsPopover()
+                .background {
+                    Color.clear
+                        .sheet(isPresented: $showsPDFHighlights, onDismiss: onHighlightsDismiss) {
+                            highlightsPopover()
+                        }
+                }
+                .background {
+                    Color.clear
+                        .sheet(isPresented: $showsPDFDictation, onDismiss: onDictationDismiss) {
+                            IPadPDFDictationSheet(
+                                theme: theme,
+                                pageNumber: currentPage,
+                                onInsertSummary: onDictateSummary
+                            )
+                        }
+                }
+                .background {
+                    Color.clear
+                        .sheet(isPresented: $showsPDFSearch) {
+                            searchPopover()
+                        }
                 }
             } else {
-                HStack(spacing: 4) {
+                HStack(spacing: IPadPDFActionPillLayoutPolicy.spacing(isCompact: false)) {
                     pageNavigationControls
                     if hasPageReference {
                         divider
@@ -86,13 +156,19 @@ struct IPadPDFActionPill<SearchPopover: View, OutlinePopover: View, HighlightsPo
                     IPadDictationSummaryButton(
                         theme: theme,
                         compact: true,
+                        isCompactLayout: false,
                         pageNumber: currentPage,
+                        isPresented: $showsPDFDictation,
+                        onPrimaryInteraction: onPrimaryInteraction,
                         onInsertSummary: onDictateSummary
                     )
                     divider
                     searchButton
                     if hasOutlineItems {
                         outlineButton
+                    }
+                    if citedRegionsCount > 0 {
+                        citedBadgeButton
                     }
                     highlightMenu
                     regionExcerptButton
@@ -101,8 +177,8 @@ struct IPadPDFActionPill<SearchPopover: View, OutlinePopover: View, HighlightsPo
                     divider
                     studyNoteMenu
                 }
-                .padding(.horizontal, 8)
-                .padding(.vertical, 4)
+                .padding(.horizontal, IPadPDFActionPillLayoutPolicy.horizontalPadding(isCompact: false))
+                .padding(.vertical, 2)
                 .fixedSize(horizontal: true, vertical: true)
             }
         }
@@ -122,15 +198,40 @@ struct IPadPDFActionPill<SearchPopover: View, OutlinePopover: View, HighlightsPo
             }
             if hasOutlineItems {
                 Button {
+                    var outline = isOutlinePresented.wrappedValue
+                    IPadPDFModalCoordinationPolicy.clearCompetingModals(
+                        for: .outline,
+                        isOutlinePresented: &outline,
+                        showsHighlights: &showsPDFHighlights,
+                        showsSearch: &showsPDFSearch,
+                        showsDictation: &showsPDFDictation
+                    )
                     onToggleOutline()
                 } label: {
                     Label(String(localized: "Outline"), systemImage: "list.bullet.indent")
                 }
             }
             Button {
+                var outline = isOutlinePresented.wrappedValue
+                IPadPDFModalCoordinationPolicy.clearCompetingModals(
+                    for: .highlights,
+                    isOutlinePresented: &outline,
+                    showsHighlights: &showsPDFHighlights,
+                    showsSearch: &showsPDFSearch,
+                    showsDictation: &showsPDFDictation
+                )
+                if outline != isOutlinePresented.wrappedValue {
+                    isOutlinePresented.wrappedValue = outline
+                }
                 onShowHighlights()
             } label: {
-                Label(String(localized: "Highlights"), systemImage: "list.bullet.rectangle")
+                let totalCount = highlightsCount + citedRegionsCount
+                Label(
+                    totalCount == 0
+                        ? String(localized: "Highlights")
+                        : "\(String(localized: "Highlights")) (\(totalCount))",
+                    systemImage: "list.bullet.rectangle"
+                )
             }
             Divider()
             Button {
@@ -158,6 +259,7 @@ struct IPadPDFActionPill<SearchPopover: View, OutlinePopover: View, HighlightsPo
             } label: {
                 Label(String(localized: "PDF Dark Comfort"), systemImage: pdfDarkComfort ? "moon.stars.fill" : "moon.stars")
             }
+            .accessibilityIdentifier("leafspan.pdf.darkComfort")
             Divider()
             if hasStudyNote {
                 Button {
@@ -211,7 +313,7 @@ struct IPadPDFActionPill<SearchPopover: View, OutlinePopover: View, HighlightsPo
             Image(systemName: "ellipsis.circle")
                 .font(.system(size: 15, weight: .semibold))
                 .foregroundStyle((isPDFInkMode || isRegionExcerptMode || showsStudyNote) ? theme.accent : theme.ink)
-                .frame(width: 38, height: 38)
+                .pdfPillInteractiveTarget()
         }
         .accessibilityLabel(String(localized: "More Actions"))
         .accessibilityIdentifier("leafspan.pdf.more")
@@ -221,17 +323,18 @@ struct IPadPDFActionPill<SearchPopover: View, OutlinePopover: View, HighlightsPo
         Rectangle()
             .fill(theme.hairline)
             .frame(width: 1, height: 18)
-            .padding(.horizontal, 4)
+            .padding(.horizontal, IPadPDFActionPillLayoutPolicy.dividerHorizontalPadding(isCompact: isCompact))
     }
 
     @ViewBuilder
     private var pageNavigationControls: some View {
         Button {
+            onPrimaryInteraction?()
             onPreviousPage()
         } label: {
             Image(systemName: "chevron.left")
                 .font(.system(size: 14, weight: .semibold))
-                .frame(width: 40, height: 40)
+                .pdfPillInteractiveTarget()
         }
         .buttonStyle(.plain)
         .disabled(currentPage <= 1)
@@ -244,11 +347,12 @@ struct IPadPDFActionPill<SearchPopover: View, OutlinePopover: View, HighlightsPo
             .padding(.horizontal, 6)
 
         Button {
+            onPrimaryInteraction?()
             onNextPage()
         } label: {
             Image(systemName: "chevron.right")
                 .font(.system(size: 14, weight: .semibold))
-                .frame(width: 40, height: 40)
+                .pdfPillInteractiveTarget()
         }
         .buttonStyle(.plain)
         .disabled(currentPage >= pageCount)
@@ -268,7 +372,7 @@ struct IPadPDFActionPill<SearchPopover: View, OutlinePopover: View, HighlightsPo
             }
             .foregroundStyle(copiedReference ? theme.accent : theme.ink)
             .padding(.horizontal, 10)
-            .frame(height: 36)
+            .frame(minHeight: LeafspanDesignMetrics.minimumInteractiveTarget)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -277,36 +381,96 @@ struct IPadPDFActionPill<SearchPopover: View, OutlinePopover: View, HighlightsPo
 
     private var searchButton: some View {
         Button {
+            onPrimaryInteraction?()
+            if !showsPDFSearch {
+                var outline = isOutlinePresented.wrappedValue
+                IPadPDFModalCoordinationPolicy.clearCompetingModals(
+                    for: .search,
+                    isOutlinePresented: &outline,
+                    showsHighlights: &showsPDFHighlights,
+                    showsSearch: &showsPDFSearch,
+                    showsDictation: &showsPDFDictation
+                )
+                if outline != isOutlinePresented.wrappedValue {
+                    isOutlinePresented.wrappedValue = outline
+                }
+            }
             showsPDFSearch.toggle()
         } label: {
             Image(systemName: "magnifyingglass")
                 .font(.system(size: 14, weight: .semibold))
                 .foregroundStyle(showsPDFSearch ? theme.accent : theme.ink)
-                .frame(width: 38, height: 38)
+                .pdfPillInteractiveTarget()
         }
         .buttonStyle(.plain)
         .conditionalKeyboardShortcut(isPDFPaneActive, "f", modifiers: .command)
         .accessibilityLabel(String(localized: "Search PDF"))
+        .accessibilityAddTraits(showsPDFSearch ? .isSelected : [])
         .accessibilityIdentifier("leafspan.pdf.search")
-        .popover(isPresented: $showsPDFSearch) {
-            searchPopover()
+        .popover(
+            isPresented: Binding(
+                get: {
+                    IPadPDFSearchPresentationPolicy.presentationKind(isCompact: isCompact) == .popover
+                        && showsPDFSearch
+                },
+                set: { showsPDFSearch = $0 }
+            )
+        ) {
+            searchPopover().frame(width: 340, height: 420)
         }
     }
 
     private var outlineButton: some View {
         Button {
+            onPrimaryInteraction?()
             onToggleOutline()
         } label: {
             Image(systemName: "list.bullet.indent")
                 .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(theme.ink)
-                .frame(width: 38, height: 38)
+                .foregroundStyle(isOutlinePresented.wrappedValue ? theme.accent : theme.ink)
+                .pdfPillInteractiveTarget()
         }
         .buttonStyle(.plain)
         .accessibilityLabel(String(localized: "Outline"))
+        .accessibilityAddTraits(isOutlinePresented.wrappedValue ? .isSelected : [])
+        .accessibilityIdentifier("leafspan.pdf.outline")
         .popover(isPresented: isOutlinePresented) {
-            outlinePopover()
+            outlinePopover().frame(width: 320, height: 420)
         }
+    }
+
+    private var citedBadgeButton: some View {
+        Button {
+            onPrimaryInteraction?()
+            var outline = isOutlinePresented.wrappedValue
+            IPadPDFModalCoordinationPolicy.clearCompetingModals(
+                for: .highlights,
+                isOutlinePresented: &outline,
+                showsHighlights: &showsPDFHighlights,
+                showsSearch: &showsPDFSearch,
+                showsDictation: &showsPDFDictation
+            )
+            if outline != isOutlinePresented.wrappedValue {
+                isOutlinePresented.wrappedValue = outline
+            }
+            onShowHighlights()
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: "text.quote")
+                    .font(.system(size: 12, weight: .semibold))
+                Text("\(citedRegionsCount)")
+                    .font(.caption.weight(.semibold).monospacedDigit())
+            }
+            .foregroundStyle(theme.accent)
+            .padding(.horizontal, 9)
+            .frame(height: 30)
+            .background(Capsule(style: .continuous).fill(theme.selectionFill))
+            .frame(minHeight: LeafspanDesignMetrics.minimumInteractiveTarget)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(String(format: String(localized: "Cited in Notes (%d)"), citedRegionsCount))
+        .accessibilityIdentifier("leafspan.pdf.citedBadge")
     }
 
     private var highlightMenu: some View {
@@ -386,10 +550,11 @@ struct IPadPDFActionPill<SearchPopover: View, OutlinePopover: View, HighlightsPo
             Button {
                 onShowHighlights()
             } label: {
+                let totalCount = highlightsCount + citedRegionsCount
                 Label(
-                    highlightsCount == 0
+                    totalCount == 0
                         ? String(localized: "Highlights")
-                        : "\(String(localized: "Highlights")) (\(highlightsCount))",
+                        : "\(String(localized: "Highlights")) (\(totalCount))",
                     systemImage: "list.bullet.rectangle"
                 )
             }
@@ -397,57 +562,73 @@ struct IPadPDFActionPill<SearchPopover: View, OutlinePopover: View, HighlightsPo
             Image(systemName: "highlighter")
                 .font(.system(size: 14, weight: .semibold))
                 .foregroundStyle(hasSelectedAnnotation ? theme.accent : theme.ink)
-                .frame(width: 38, height: 38)
+                .pdfPillInteractiveTarget()
         } primaryAction: {
+            onPrimaryInteraction?()
             onPrimaryHighlight()
         }
         .accessibilityLabel(String(localized: "Highlight"))
         .accessibilityIdentifier("leafspan.pdf.highlight")
-        .popover(isPresented: $showsPDFHighlights) {
-            highlightsPopover()
+        .popover(
+            isPresented: Binding(
+                get: {
+                    IPadPDFHighlightsFollowUpPolicy.presentationKind(isCompact: isCompact) == .popover
+                        && showsPDFHighlights
+                },
+                set: { showsPDFHighlights = $0 }
+            )
+        ) {
+            highlightsPopover().frame(width: 340, height: 420)
         }
     }
 
     private var regionExcerptButton: some View {
         Button {
+            onPrimaryInteraction?()
             onToggleRegionExcerpt()
         } label: {
             Image(systemName: isRegionExcerptMode ? "crop.rotate" : "crop")
                 .font(.system(size: 14, weight: .semibold))
                 .foregroundStyle(isRegionExcerptMode ? theme.accent : theme.ink)
-                .frame(width: 38, height: 38)
+                .pdfPillInteractiveTarget()
         }
         .buttonStyle(.plain)
-        .keyboardShortcut("e", modifiers: [.command, .shift])
+        .conditionalKeyboardShortcut(isPDFPaneActive, "e", modifiers: [.command, .shift])
         .accessibilityLabel(String(localized: "Box Excerpt"))
+        .accessibilityAddTraits(isRegionExcerptMode ? .isSelected : [])
         .accessibilityIdentifier("leafspan.pdf.regionExcerpt")
     }
 
     private var inkModeButton: some View {
         Button {
+            onPrimaryInteraction?()
             onToggleInkMode()
         } label: {
             Image(systemName: isPDFInkMode ? "pencil.tip.crop.circle.fill" : "pencil.tip.crop.circle")
                 .font(.system(size: 15, weight: .semibold))
                 .foregroundStyle(isPDFInkMode ? theme.accent : theme.ink)
-                .frame(width: 38, height: 38)
+                .pdfPillInteractiveTarget()
         }
         .buttonStyle(.plain)
         .accessibilityLabel(String(localized: "Draw on PDF"))
+        .accessibilityAddTraits(isPDFInkMode ? .isSelected : [])
         .accessibilityIdentifier("leafspan.pdf.ink")
     }
 
     private var darkComfortButton: some View {
         Button {
+            onPrimaryInteraction?()
             onToggleDarkComfort()
         } label: {
             Image(systemName: pdfDarkComfort ? "moon.stars.fill" : "moon.stars")
                 .font(.system(size: 14, weight: .semibold))
                 .foregroundStyle(pdfDarkComfort ? theme.accent : theme.ink)
-                .frame(width: 40, height: 40)
+                .pdfPillInteractiveTarget()
         }
         .buttonStyle(.plain)
         .accessibilityLabel(String(localized: "PDF Dark Comfort"))
+        .accessibilityAddTraits(pdfDarkComfort ? .isSelected : [])
+        .accessibilityIdentifier("leafspan.pdf.darkComfort")
     }
 
     private var studyNoteMenu: some View {
@@ -504,7 +685,7 @@ struct IPadPDFActionPill<SearchPopover: View, OutlinePopover: View, HighlightsPo
             Image(systemName: showsStudyNote ? "rectangle.split.2x1.fill" : "rectangle.split.2x1")
                 .font(.system(size: 14, weight: .semibold))
                 .foregroundStyle(showsStudyNote ? theme.accent : theme.ink)
-                .frame(width: 40, height: 40)
+                .pdfPillInteractiveTarget()
         } primaryAction: {
             if hasStudyNote {
                 onToggleStudyNote()

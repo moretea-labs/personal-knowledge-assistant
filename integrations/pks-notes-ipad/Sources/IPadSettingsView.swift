@@ -3,6 +3,35 @@ import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
 
+enum IPadSettingsFeatureGuideFollowUp: Equatable {
+    case showProPaywall
+    case createStarterGuide
+}
+
+enum IPadSettingsFeatureGuideResolution: Equatable {
+    case presentProPaywall
+    case createStarterGuideAndDismissSettings
+    case dismissSettingsAndOpenWorkspacePicker
+}
+
+enum IPadSettingsFeatureGuideFollowUpPlanner {
+    static func consumeFollowUp(
+        _ pending: inout IPadSettingsFeatureGuideFollowUp?,
+        hasWorkspaceRoot: Bool
+    ) -> IPadSettingsFeatureGuideResolution? {
+        guard let next = pending else { return nil }
+        pending = nil
+        switch next {
+        case .showProPaywall:
+            return .presentProPaywall
+        case .createStarterGuide:
+            return hasWorkspaceRoot
+                ? .createStarterGuideAndDismissSettings
+                : .dismissSettingsAndOpenWorkspacePicker
+        }
+    }
+}
+
 struct IPadSettingsView: View {
     @EnvironmentObject private var appearance: IPadAppearanceStore
     @EnvironmentObject private var workspace: IPadWorkspaceCoordinator
@@ -21,7 +50,7 @@ struct IPadSettingsView: View {
     @State private var showingThemeImporter = false
     @State private var showingProPaywall = false
     @State private var showingFeatureGuide = false
-    @State private var pendingProPaywallAfterGuide = false
+    @State private var pendingFeatureGuideFollowUp: IPadSettingsFeatureGuideFollowUp?
     @State private var exportedTemplateShare: IPadShareRequest?
     @State private var statusBanner: String?
     @State private var errorMessage: String?
@@ -45,6 +74,9 @@ struct IPadSettingsView: View {
     var body: some View {
         NavigationStack {
             List {
+                if !isProActive {
+                    proSpotlightSection
+                }
                 appearanceSection
                 markdownEditorSection
                 communityThemesSection
@@ -98,15 +130,15 @@ struct IPadSettingsView: View {
                 }
             }
             .sheet(isPresented: $showingFeatureGuide, onDismiss: {
-                if pendingProPaywallAfterGuide {
-                    pendingProPaywallAfterGuide = false
-                    showingProPaywall = true
-                }
+                handleFeatureGuideDismissed()
             }) {
                 IPadFeatureGuideView(
-                    onCreateStarterGuide: handleCreateStarterGuideFromFeatureGuide,
+                    onCreateStarterGuide: {
+                        pendingFeatureGuideFollowUp = .createStarterGuide
+                        showingFeatureGuide = false
+                    },
                     onShowProPaywall: {
-                        pendingProPaywallAfterGuide = true
+                        pendingFeatureGuideFollowUp = .showProPaywall
                         showingFeatureGuide = false
                     }
                 )
@@ -132,9 +164,63 @@ struct IPadSettingsView: View {
         }
     }
 
-    private func handleCreateStarterGuideFromFeatureGuide() {
-        showingFeatureGuide = false
-        Task { _ = await workspace.createStarterGuide() }
+    private func handleFeatureGuideDismissed() {
+        guard let resolution = IPadSettingsFeatureGuideFollowUpPlanner.consumeFollowUp(
+            &pendingFeatureGuideFollowUp,
+            hasWorkspaceRoot: workspace.root != nil
+        ) else { return }
+
+        switch resolution {
+        case .presentProPaywall:
+            showingProPaywall = true
+        case .createStarterGuideAndDismissSettings:
+            dismiss()
+            Task { @MainActor [workspace] in
+                _ = await workspace.createStarterGuide()
+            }
+        case .dismissSettingsAndOpenWorkspacePicker:
+            dismiss()
+            Task { @MainActor [platform] in
+                try? await Task.sleep(for: .milliseconds(350))
+                platform.requestWorkspacePicker()
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var proSpotlightSection: some View {
+        Section {
+            Button {
+                showingProPaywall = true
+            } label: {
+                HStack(spacing: 12) {
+                    Image(systemName: "sparkles")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(appearance.theme.accent)
+                        .frame(width: 34, height: 34)
+                        .background(appearance.theme.accent.opacity(0.14), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                    VStack(alignment: .leading, spacing: 3) {
+                        HStack(spacing: 6) {
+                            Text(String(localized: "Leafspan Pro"))
+                                .font(.subheadline.weight(.bold))
+                                .foregroundStyle(appearance.theme.ink)
+                            LeafspanProBadge(compact: true)
+                        }
+                        Text(LeafspanProAccess.pricingReassurance(chinese: chinese))
+                            .font(.caption)
+                            .foregroundStyle(appearance.theme.secondaryInk)
+                            .lineLimit(2)
+                    }
+                    Spacer(minLength: 4)
+                    Image(systemName: "chevron.right")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(appearance.theme.mutedInk)
+                }
+                .padding(.vertical, 4)
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("leafspan.settings.proBanner")
+        }
     }
 
     @ViewBuilder
@@ -239,6 +325,7 @@ struct IPadSettingsView: View {
                 Image(systemName: "checkmark")
                     .foregroundStyle(appearance.theme.accent)
                     .fontWeight(.semibold)
+                    .accessibilityAddTraits(.isSelected)
             } else {
                 Button(String(localized: "Apply")) {
                     appearance.selectCommunityTheme(community)
@@ -249,6 +336,7 @@ struct IPadSettingsView: View {
                 .accessibilityIdentifier("leafspan.settings.applyTheme.\(community.id)")
             }
         }
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
         .swipeActions(edge: .trailing, allowsFullSwipe: true) {
             Button(role: .destructive) {
                 do {
@@ -363,13 +451,6 @@ struct IPadSettingsView: View {
                 Text(isProActive ? String(localized: "Pro Active") : String(localized: "Free"))
                     .foregroundStyle(isProActive ? appearance.theme.accent : .secondary)
                     .fontWeight(.medium)
-            }
-
-            if !isProActive {
-                Button { showingProPaywall = true } label: {
-                    Label(String(localized: "Upgrade to Leafspan Pro"), systemImage: "sparkles")
-                }
-                .accessibilityIdentifier("leafspan.settings.upgradePro")
             }
 
             if !purchases.isLocalQA {
