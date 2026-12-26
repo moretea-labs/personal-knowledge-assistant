@@ -277,9 +277,7 @@ struct MacLiveInlineRichBlockCard: View {
             .frame(maxWidth: .infinity, maxHeight: 380)
         case .leafnoteEmbed(let path, let pageIndex, _):
             if let currentNoteURL, let workspaceRoot,
-               let encoded = path.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed),
-               let url = URL(string: encoded),
-               let localURL = LocalMarkdownImageProvider.resolveLocalAttachment(url, from: currentNoteURL, in: workspaceRoot) {
+               let localURL = LocalMarkdownImageProvider.resolveLocalPath(path, from: currentNoteURL, in: workspaceRoot) {
                 LocalLeafnoteEmbedPreview(file: localURL, pageIndex: pageIndex)
                     .frame(maxWidth: .infinity, minHeight: 220, maxHeight: 320)
                     .clipped()
@@ -316,7 +314,8 @@ struct MacLiveInlineRichBlockCard: View {
         switch kind {
         case .image(let alt, let path):
             if !alt.isEmpty { return alt }
-            return URL(fileURLWithPath: path).lastPathComponent
+            let decoded = path.removingPercentEncoding ?? path
+            return URL(fileURLWithPath: decoded).lastPathComponent
         case .leafnoteEmbed(let path, let pageIndex, let caption):
             let base = caption.isEmpty ? URL(fileURLWithPath: path).deletingPathExtension().lastPathComponent : caption
             return pageIndex > 0 ? "\(base) · P\(pageIndex + 1)" : base
@@ -613,21 +612,10 @@ private struct LiveImageThumbnailView: View {
             let noteURL = currentNoteURL
             let root = workspaceRoot
             let resolved: (url: URL, metadata: LocalAttachmentImageMetadata)? = await Task.detached(priority: .utility) {
-                let candidateURL: URL?
-                if let root, let noteURL {
-                    let attachmentURL: URL?
-                    if let url = URL(string: targetPath), url.isFileURL {
-                        attachmentURL = url
-                    } else if let encoded = targetPath.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) {
-                        attachmentURL = URL(string: encoded)
-                    } else {
-                        attachmentURL = URL(string: targetPath)
-                    }
-                    candidateURL = attachmentURL.flatMap {
-                        LocalMarkdownImageProvider.resolveLocalAttachment($0, from: noteURL, in: root)
-                    }
+                let candidateURL: URL? = if let root, let noteURL {
+                    LocalMarkdownImageProvider.resolveLocalPath(targetPath, from: noteURL, in: root)
                 } else {
-                    candidateURL = nil
+                    nil
                 }
                 guard let fileURL = candidateURL else { return nil }
                 if let vals = try? fileURL.resourceValues(forKeys: [.ubiquitousItemDownloadingStatusKey]),

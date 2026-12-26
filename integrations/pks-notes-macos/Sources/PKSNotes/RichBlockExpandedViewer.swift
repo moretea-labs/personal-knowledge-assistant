@@ -153,9 +153,7 @@ struct LiveRichBlockExpandButton: View {
             return .table(markdown: rawSource)
         case .image(let alt, let path):
             guard let currentNoteURL, let workspaceRoot,
-                  let encoded = path.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed),
-                  let url = URL(string: encoded),
-                  let localURL = LocalMarkdownImageProvider.resolveLocalAttachment(url, from: currentNoteURL, in: workspaceRoot) else {
+                  let localURL = LocalMarkdownImageProvider.resolveLocalPath(path, from: currentNoteURL, in: workspaceRoot) else {
                 return nil
             }
             return .image(url: localURL, title: alt.isEmpty ? localURL.lastPathComponent : alt)

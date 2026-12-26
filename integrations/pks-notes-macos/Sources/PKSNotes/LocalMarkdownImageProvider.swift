@@ -39,11 +39,49 @@ struct LocalMarkdownImageProvider: ImageProvider {
         return cache
     }()
 
+    /// Normalizes a Markdown image or `.leafnote` destination string into a URL
+    /// without double-encoding already percent-encoded paths or angle-bracket destinations.
+    static func attachmentURL(for rawPath: String) -> URL? {
+        var trimmed = rawPath.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.hasPrefix("<"), trimmed.hasSuffix(">"), trimmed.count >= 2 {
+            trimmed = String(trimmed.dropFirst().dropLast()).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        guard !trimmed.isEmpty, !trimmed.contains("\0") else { return nil }
+        if trimmed.contains("://"), let direct = URL(string: trimmed) {
+            return direct
+        }
+        if let hashIndex = trimmed.firstIndex(of: "#") {
+            let pathPart = String(trimmed[..<hashIndex])
+            let fragmentPart = String(trimmed[trimmed.index(after: hashIndex)...])
+            let normalizedPath = pathPart.removingPercentEncoding ?? pathPart
+            guard !normalizedPath.isEmpty,
+                  let encodedPath = normalizedPath.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) else {
+                return nil
+            }
+            return URL(string: "\(encodedPath)#\(fragmentPart)")
+        }
+        let normalized = trimmed.removingPercentEncoding ?? trimmed
+        return normalized.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed).flatMap(URL.init(string:))
+    }
+
+    static func resolveLocalPath(_ rawPath: String, from note: URL, in root: URL) -> URL? {
+        guard let url = attachmentURL(for: rawPath) else { return nil }
+        return resolveLocalAttachment(url, from: note, in: root)
+    }
+
     static func resolveLocalAttachment(_ url: URL, from note: URL, in root: URL) -> URL? {
         let canonicalRoot = root.standardizedFileURL.resolvingSymlinksInPath().standardizedFileURL
         let decodedName = url.lastPathComponent.removingPercentEncoding ?? url.lastPathComponent
         let ext = (decodedName as NSString).pathExtension.lowercased()
         let isLeafnote = ext == "leafnote"
+
+        if let scheme = url.scheme?.lowercased(), !scheme.isEmpty {
+            guard scheme == "file",
+                  let direct = WorkspaceFiles.resolve(url, from: note, in: canonicalRoot) else {
+                return nil
+            }
+            return validateContainedCandidate(direct, in: canonicalRoot, allowDirectory: isLeafnote)
+        }
 
         let decodedRel = url.relativePath.removingPercentEncoding ?? url.relativePath
         if !decodedRel.isEmpty {
@@ -70,20 +108,23 @@ struct LocalMarkdownImageProvider: ImageProvider {
             }
         }
 
-        // Fallback for workspace-wide `![[Name.leafnote]]` wikilink embeds and
-        // PDF region excerpts saved under a subfolder's `assets/` directory when
-        // referenced from Drafts or notes in another folder.
+        // Fallback for workspace-wide `![[Name.leafnote]]` wikilink embeds,
+        // bare-filename image embeds, and PDF region excerpts saved under a
+        // subfolder's `assets/` directory when referenced from another folder.
         let relComponents = decodedRel.split(separator: "/").map(String.init)
         let isAssetsImage = relComponents.count >= 2
             && relComponents[relComponents.count - 2].caseInsensitiveCompare("assets") == .orderedSame
             && LocalAttachmentImageMetadata.supportedExtensions.contains(ext)
-        guard (isLeafnote || isAssetsImage),
+        let isBareImage = relComponents.count == 1
+            && !decodedRel.contains("/")
+            && LocalAttachmentImageMetadata.supportedExtensions.contains(ext)
+        guard (isLeafnote || isAssetsImage || isBareImage),
               !decodedName.isEmpty,
               !decodedName.contains("/") else {
             return nil
         }
 
-        let scopeTag = isAssetsImage ? "assets" : "leafnote"
+        let scopeTag = isAssetsImage ? "assets" : (isBareImage ? "bare" : "leafnote")
         let cacheKey = "\(canonicalRoot.path)|\(scopeTag)|\(decodedName.lowercased())" as NSString
         if let cachedPath = resolvedLeafnoteCache.object(forKey: cacheKey) as String? {
             if let validated = validateContainedCandidate(
