@@ -1,33 +1,73 @@
 {
   "appID": "6831932674",
   "bundleID": "com.moretea.pks.notes",
-  "status": "ready-for-asc-v1.5-upload",
+  "status": "synced-to-asc-v1.5",
   "version": "1.5",
-  "notes": "Aligned with release/1.5 iOS/iPadOS + macOS capabilities. Ready to sync to App Store Connect.",
+  "notes": "Synced live to App Store Connect (App Info bd442c8b-d59f-46a5-b169-2a1a777473f8, iOS 1.5 dcc2abf2-25fa-4080-921a-21a180ff7f93, macOS 1.5 a7f4de69-05e7-4ccc-9ae1-b211af67846d) across 8 global markets on 2026-12-26.",
   "localizations": {
     "en-US": {
       "name": "Leafspan: PDF Notes & Markup",
       "subtitle": "Local Markdown & Mind Maps",
-      "keywords": "notebook,annotate,handwriting,pencil,reader,highlight,study,outline,sketch,wiki,backlinks,offline",
-      "promotionalText": "Own your notes as plain Markdown. Annotate PDFs, sketch with Apple Pencil, visualize outlines as mind maps, and unlock Pro once with no subscription."
+      "iosKeywords": "notebook,annotate,reader,highlight,handwriting,pencil,study,student,journal,outline,sketch,offline",
+      "macKeywords": "annotate,reader,highlight,research,study,outline,editor,offline,writing,backlinks,wiki,knowledge",
+      "iosPromotionalText": "Plain Markdown, PDF annotation, Apple Pencil notebooks, voice notes, and editable mind maps in one local-first workspace. Offline, no account, one-time Pro unlock.",
+      "macPromotionalText": "Own your notes as plain Markdown. Live WYSIWYG editing, side-by-side PDF study, voice capture, whiteboards, and editable mind maps—offline, one-time Pro unlock."
     },
     "zh-Hans": {
       "name": "Leafspan - PDF批注与阅读笔记",
       "subtitle": "Markdown 编辑器与思维导图",
-      "keywords": "笔记本,手写,手写笔,无纸化,手账,论文,文献,摘录,高亮,双链,大纲,脑图,白板,知识库,考研,复习,读书,写作,本地,离线",
-      "promotionalText": "笔记始终是你自己的 Markdown 文件。支持 PDF 批注、手写笔记、思维导图与双链知识库，一次性买断无订阅。"
+      "iosKeywords": "笔记本,记事本,无纸化,手账,手写,手写笔,论文,文献,阅读器,考研,学习,复习,读书,脑图,大纲,画板,白板,备忘录,写作,日记,文档,知识库,双链,离线,摘录,高亮,流程图,公式",
+      "macKeywords": "笔记本,知识库,知识管理,双链,反向链接,大纲,论文,文献,摘录,高亮,写作,白板,手绘,脑图,卡片盒,本地文件,离线,读书,学习,考研,无纸化,流程图,公式,语音速记",
+      "iosPromotionalText": "纯文本 Markdown、PDF 精读批注、Apple Pencil 手写白板、离线语音速记与可编辑思维导图合二为一。数据存于本地文件夹，零账号，一次买断无订阅。",
+      "macPromotionalText": "笔记始终是你自己的 Markdown 文件。Live 所见即所得编辑、PDF 双向精读、本地语音速记、无限白板与思维导图，一次买断无订阅。"
     },
     "zh-Hant": {
       "name": "Leafspan - PDF批註與閱讀筆記",
       "subtitle": "Markdown 編輯器與心智圖",
-      "keywords": "筆記本,手寫,手寫筆,無紙化,手帳,論文,文獻,摘錄,螢光筆,雙鏈,大綱,腦圖,白板,知識庫,考試,複習,讀書,寫作,本機,離線",
-      "promotionalText": "筆記始終屬於你自己的 Markdown 檔案。支援 PDF 批註、手寫筆記、心智圖與雙鏈知識庫，一次性買斷無訂閱。"
+      "iosKeywords": "筆記本,記事本,無紙化,手帳,手寫,手寫筆,論文,文獻,閱讀器,考試,學習,複習,讀書,腦圖,大綱,畫板,白板,備忘錄,寫作,日記,文件,知識庫,雙鏈,離線,摘錄,螢光筆,流程圖,公式",
+      "macKeywords": "筆記本,知識庫,知識管理,雙鏈,反向連結,大綱,論文,文獻,摘錄,螢光筆,寫作,白板,手繪,腦圖,卡片盒,本機檔案,離線,讀書,學習,考試,無紙化,流程圖,公式,語音速記",
+      "iosPromotionalText": "純文字 Markdown、PDF 精讀批註、手寫白板、離線語音速記與可編輯心智圖合而為一。檔案留在自己的資料夾，免帳號、純離線，一次買斷無訂閱。",
+      "macPromotionalText": "筆記始終屬於你自己的 Markdown 檔案。原生即時預覽編輯、PDF 雙向精讀、本機語音速記、無限白板與心智圖，一次買斷無訂閱。"
     },
     "ja": {
       "name": "Leafspan: PDF注釈とノート",
       "subtitle": "ローカルMarkdown・マインドマップ",
-      "keywords": "手書き,ノート,メモ,ApplePencil,論文,勉強,読書,アウトライン,思考整理,知識管理,オフライン,PDF,図解,日記,カード",
-      "promotionalText": "ノートを標準Markdownで手元に保管。PDF注釈、手書きメモ、マインドマップ、双方向リンクを買い切りProで利用可能。"
+      "iosKeywords": "手書き,ノート,メモ,スタイラス,ペン,論文,勉強,読書,アウトライン,思考整理,知識管理,オフライン,図解,日記,カード,ハイライト,ホワイトボード,音声入力,資格,受験",
+      "macKeywords": "ノート,メモ,論文,研究,勉強,読書,アウトライン,思考整理,知識管理,オフライン,図解,執筆,ハイライト,ホワイトボード,音声入力,双方向リンク,ローカル,フローチャート,数式",
+      "iosPromotionalText": "標準Markdown、PDF注釈、手書きノート、オフライン音声メモ、編集可能なマインドマップを一つに。アカウント不要、買い切りProでサブスクなし。",
+      "macPromotionalText": "ノートはいつも標準Markdownファイルで手元に。リアルタイム編集、PDF並べて精読、オフライン音声メモ、ホワイトボードとマインドマップを買い切りで。"
+    },
+    "ko": {
+      "name": "Leafspan: PDF 필기와 마크다운 노트",
+      "subtitle": "로컬 마크다운・마인드맵・화이트보드",
+      "iosKeywords": "필기,노트,메모,공부,논문,독서,형광펜,하이라이트,손글씨,다이어리,아웃라인,지식관리,오프라인,음성메모,시험,복습,다이어그램,수식,링크,로컬,학습,문서",
+      "macKeywords": "필기,노트,메모,공부,논문,연구,독서,형광펜,하이라이트,글쓰기,아웃라인,지식관리,오프라인,음성메모,백링크,위키,다이어그램,수식,로컬,문서,정리",
+      "iosPromotionalText": "순수 Markdown, PDF 주석, 손글씨 화이트보드, 오프라인 음성 메모, 편집 가능한 마인드맵을 하나의 로컬 워크스페이스에서. 구독 없는 1회 구매 Pro.",
+      "macPromotionalText": "내 폴더의 순수 Markdown 파일로 지식을 관리하세요. 실시간 편집, PDF 나란히 읽기, 오프라인 음성 메모, 화이트보드와 마인드맵을 구독 없이."
+    },
+    "de-DE": {
+      "name": "Leafspan: PDF-Notizen & Markup",
+      "subtitle": "Lokales Markdown & Mindmaps",
+      "iosKeywords": "notizen,handschrift,stift,lesen,studium,lernen,forschung,gliederung,skizze,offline,wiki,zitate",
+      "macKeywords": "notizen,editor,lesen,studium,forschung,gliederung,schreiben,offline,wissen,wiki,backlinks,diagramm",
+      "iosPromotionalText": "Klartext-Markdown, PDF-Anmerkungen, Handschrift-Whiteboard, Offline-Sprachnotizen und Mindmaps in einem lokalen Workspace. Ohne Konto, Einmalkauf ohne Abo.",
+      "macPromotionalText": "Deine Notizen bleiben Klartext-Markdown in deinem Ordner. Live-Editor, PDF-Split-Ansicht, Offline-Diktat, Whiteboard und Mindmaps—Einmalkauf ohne Abo."
+    },
+    "fr-FR": {
+      "name": "Leafspan: Notes PDF & Markdown",
+      "subtitle": "Markdown local et cartes",
+      "iosKeywords": "cahier,annoter,lecteur,surligner,stylet,etude,revisions,plan,croquis,tableau,offline,vocal,wiki",
+      "macKeywords": "editeur,annoter,lecteur,surligner,recherche,etude,plan,ecriture,offline,liens,wiki,savoir,schema",
+      "iosPromotionalText": "Markdown brut, annotations PDF, tableau blanc manuscrit, dictée hors ligne et cartes mentales dans un espace local. Sans compte, achat unique sans abonnement.",
+      "macPromotionalText": "Gardez vos notes en Markdown standard dans votre dossier. Édition en direct, lecture PDF côte à côte, dictée locale, tableau blanc et cartes mentales sans abonnement."
+    },
+    "es-ES": {
+      "name": "Leafspan: Notas PDF y Markdown",
+      "subtitle": "Markdown local y mapas",
+      "iosKeywords": "cuaderno,anotar,lector,subrayar,escritura,lapiz,estudio,resumen,esquema,pizarra,offline,voz,wiki",
+      "macKeywords": "editor,anotar,lector,subrayar,investigacion,estudio,esquema,escritura,offline,enlaces,wiki,saber",
+      "iosPromotionalText": "Markdown plano, anotaciones PDF, pizarra a mano alzada, notas de voz sin conexión y mapas mentales editables en un espacio local. Sin cuenta ni suscripciones.",
+      "macPromotionalText": "Tus notas siempre en archivos Markdown en tu carpeta. Edición en vivo, lectura PDF en paralelo, dictado local, pizarra y mapas mentales con pago único sin suscripción."
     }
   }
 }
