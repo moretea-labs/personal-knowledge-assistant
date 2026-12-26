@@ -48,6 +48,29 @@ enum MacPDFRegionExcerptRenderer {
         )
     }
 
+    nonisolated static let preferredScale: CGFloat = 2.0
+    nonisolated static let maxPixelDimension: CGFloat = 3000
+    nonisolated static let minPointDimension: CGFloat = 8
+    nonisolated static let maxPointDimension: CGFloat = 20_000
+
+    nonisolated static func effectiveScale(
+        for size: CGSize,
+        preferredScale: CGFloat = preferredScale,
+        maxPixelDimension: CGFloat = maxPixelDimension,
+        maxPointDimension: CGFloat = maxPointDimension
+    ) -> CGFloat? {
+        guard size.width.isFinite, size.height.isFinite,
+              preferredScale.isFinite, maxPixelDimension.isFinite, maxPointDimension.isFinite,
+              preferredScale > 0, maxPixelDimension > 0, maxPointDimension > 0,
+              size.width >= minPointDimension, size.height >= minPointDimension,
+              size.width <= maxPointDimension, size.height <= maxPointDimension else {
+            return nil
+        }
+        let maxSide = max(size.width, size.height)
+        let cappedScale = min(preferredScale, maxPixelDimension / maxSide)
+        return cappedScale.isFinite && cappedScale > 0 ? cappedScale : nil
+    }
+
     static func renderCroppedImage(viewRect: CGRect, in pdfView: PDFView) -> (NSImage, Int)? {
         guard viewRect.width >= 16, viewRect.height >= 16,
               let page = pdfView.page(for: CGPoint(x: viewRect.midX, y: viewRect.midY), nearest: true),
@@ -57,17 +80,15 @@ enum MacPDFRegionExcerptRenderer {
         let pageRect = pdfView.convert(viewRect, to: page)
         let cropBounds = pageRect.intersection(page.bounds(for: .cropBox))
         let displayRect = cropBounds.applying(page.transform(for: .cropBox)).standardized
-        guard displayRect.width.isFinite,
-              displayRect.height.isFinite,
-              displayRect.width >= 8,
-              displayRect.height >= 8 else { return nil }
+        guard displayRect.origin.x.isFinite,
+              displayRect.origin.y.isFinite,
+              let scale = effectiveScale(for: displayRect.size) else { return nil }
 
-        let scale: CGFloat = 2.0
         let rawW = (displayRect.width * scale).rounded()
         let rawH = (displayRect.height * scale).rounded()
         guard rawW.isFinite, rawH.isFinite else { return nil }
-        let pixelW = max(1, Int(min(8192, rawW)))
-        let pixelH = max(1, Int(min(8192, rawH)))
+        let pixelW = max(1, min(Int(maxPixelDimension), Int(rawW)))
+        let pixelH = max(1, min(Int(maxPixelDimension), Int(rawH)))
         guard let rep = NSBitmapImageRep(
             bitmapDataPlanes: nil,
             pixelsWide: pixelW,
@@ -79,10 +100,13 @@ enum MacPDFRegionExcerptRenderer {
             colorSpaceName: .deviceRGB,
             bytesPerRow: 0,
             bitsPerPixel: 0
-        ), let graphicsCtx = NSGraphicsContext(bitmapImageRep: rep) else {
+        ) else {
             return nil
         }
         rep.size = displayRect.size
+        guard let graphicsCtx = NSGraphicsContext(bitmapImageRep: rep) else {
+            return nil
+        }
         NSGraphicsContext.saveGraphicsState()
         NSGraphicsContext.current = graphicsCtx
         let cg = graphicsCtx.cgContext
