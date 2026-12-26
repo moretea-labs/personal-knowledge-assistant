@@ -248,10 +248,42 @@ enum IPadCoordinatedFileReader {
 /// Compact cloud/File Provider status indicator for iPadOS/iOS documents.
 /// Uses `LeafspanCloudFileInspector` and live `LeafspanDocumentFilePresenter`
 /// notifications; stays hidden for local-only files.
+@MainActor
+final class IPadCloudStatusRefreshCoalescer {
+    private let delay: Duration
+    private var pendingTask: Task<Void, Never>?
+    private(set) var scheduledCount: Int = 0
+    private(set) var executedCount: Int = 0
+
+    init(delay: Duration = .milliseconds(180)) {
+        self.delay = delay
+    }
+
+    func schedule(_ work: @escaping @MainActor () async -> Void) {
+        scheduledCount += 1
+        pendingTask?.cancel()
+        let delay = self.delay
+        pendingTask = Task { @MainActor [weak self] in
+            if delay > .zero {
+                try? await Task.sleep(for: delay)
+            }
+            guard !Task.isCancelled else { return }
+            self?.executedCount += 1
+            await work()
+        }
+    }
+
+    func cancel() {
+        pendingTask?.cancel()
+        pendingTask = nil
+    }
+}
+
 struct IPadCloudStatusBadge: View {
     let url: URL
     @State private var status: LeafspanCloudFileStatus = .local
     @State private var presenter: LeafspanDocumentFilePresenter?
+    @State private var refreshCoalescer = IPadCloudStatusRefreshCoalescer()
 
     var body: some View {
         Group {
@@ -266,6 +298,7 @@ struct IPadCloudStatusBadge: View {
             await observeCloudStatus(for: url)
         }
         .onDisappear {
+            refreshCoalescer.cancel()
             presenter?.stop()
             presenter = nil
         }
@@ -273,6 +306,7 @@ struct IPadCloudStatusBadge: View {
 
     @MainActor
     private func observeCloudStatus(for url: URL) async {
+        refreshCoalescer.cancel()
         presenter?.stop()
         presenter = nil
         let target = url.standardizedFileURL
@@ -284,15 +318,19 @@ struct IPadCloudStatusBadge: View {
             status = detected
         }
         if detected != .local {
+            let coalescer = refreshCoalescer
             let filePresenter = LeafspanDocumentFilePresenter(url: target) { _ in
                 Task { @MainActor in
-                    guard !Task.isCancelled, self.url.standardizedFileURL == target else { return }
-                    let refreshed = await Task.detached(priority: .utility) {
-                        LeafspanCloudFileInspector.status(for: target)
-                    }.value
-                    guard !Task.isCancelled, self.url.standardizedFileURL == target else { return }
-                    if status != refreshed {
-                        status = refreshed
+                    guard self.url.standardizedFileURL == target else { return }
+                    coalescer.schedule {
+                        guard !Task.isCancelled, self.url.standardizedFileURL == target else { return }
+                        let refreshed = await Task.detached(priority: .utility) {
+                            LeafspanCloudFileInspector.status(for: target)
+                        }.value
+                        guard !Task.isCancelled, self.url.standardizedFileURL == target else { return }
+                        if status != refreshed {
+                            status = refreshed
+                        }
                     }
                 }
             }

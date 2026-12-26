@@ -3501,6 +3501,26 @@ final class LeafspanIPadLifecycleTests: XCTestCase {
         IPadMarkdownMemoryCache.shared.evictAll()
     }
 
+    @MainActor
+    func testCloudStatusRefreshCoalescerDebouncesBurstsAndCancelsCleanly() async {
+        let coalescer = IPadCloudStatusRefreshCoalescer(delay: .milliseconds(30))
+        var runs: [Int] = []
+
+        for i in 1...5 {
+            coalescer.schedule { runs.append(i) }
+        }
+        XCTAssertEqual(coalescer.scheduledCount, 5)
+        try? await Task.sleep(for: .milliseconds(80))
+        XCTAssertEqual(coalescer.executedCount, 1)
+        XCTAssertEqual(runs, [5])
+
+        coalescer.schedule { runs.append(99) }
+        coalescer.cancel()
+        try? await Task.sleep(for: .milliseconds(80))
+        XCTAssertEqual(coalescer.executedCount, 1)
+        XCTAssertEqual(runs, [5])
+    }
+
     func testCoordinatedFileReaderSkipsDirectReadForEvictedPlaceholder() throws {
         let dir = FileManager.default.temporaryDirectory
             .appendingPathComponent("LeafspanCloudReaderTests-\(UUID().uuidString)", isDirectory: true)
