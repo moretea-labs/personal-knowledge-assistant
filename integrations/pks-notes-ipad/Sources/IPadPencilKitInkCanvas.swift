@@ -402,15 +402,22 @@ struct IPadPencilKitInkCanvas: UIViewRepresentable {
         return CGSize(width: width, height: height)
     }
 
+    private static func fallbackScreenWidth(for canvas: PKCanvasView?) -> CGFloat {
+        if let windowWidth = canvas?.window?.windowScene?.screen.bounds.width, windowWidth > 0 {
+            return windowWidth
+        }
+        return 768
+    }
+
     private static func fitZoomScale(for canvas: PKCanvasView, documentSize: CGSize) -> CGFloat {
-        let viewportW = canvas.bounds.width > 0 ? canvas.bounds.width : UIScreen.main.bounds.width
+        let viewportW = canvas.bounds.width > 0 ? canvas.bounds.width : fallbackScreenWidth(for: canvas)
         let horizontalInset = canvas.contentInset.left + canvas.contentInset.right
         let availableW = max(200, viewportW - horizontalInset)
         return min(1.0, max(0.2, availableW / max(1, documentSize.width)))
     }
 
     private static func initialPageOffset(for canvas: PKCanvasView, documentSize: CGSize, zoomScale: CGFloat) -> CGPoint {
-        let viewportW = canvas.bounds.width > 0 ? canvas.bounds.width : UIScreen.main.bounds.width
+        let viewportW = canvas.bounds.width > 0 ? canvas.bounds.width : fallbackScreenWidth(for: canvas)
         let scaledW = documentSize.width * zoomScale
         let horizontalInset = canvas.contentInset.left + canvas.contentInset.right
         let availableW = viewportW - horizontalInset
@@ -429,9 +436,10 @@ struct IPadPencilKitInkCanvas: UIViewRepresentable {
         zoomScale: CGFloat,
         isInfiniteCanvas: Bool,
         isReadOnly: Bool,
-        hidesToolbars: Bool
+        hidesToolbars: Bool,
+        fallbackViewportWidth: CGFloat = 768
     ) -> UIEdgeInsets {
-        let isCompactViewport = (viewportSize.width > 0 ? viewportSize.width : UIScreen.main.bounds.width) < 500
+        let isCompactViewport = (viewportSize.width > 0 ? viewportSize.width : fallbackViewportWidth) < 500
         let baseTop: CGFloat
         if isReadOnly {
             baseTop = isCompactViewport ? 62 : 20
@@ -483,7 +491,8 @@ struct IPadPencilKitInkCanvas: UIViewRepresentable {
             zoomScale: canvas.zoomScale,
             isInfiniteCanvas: isInfiniteCanvas,
             isReadOnly: isReadOnly,
-            hidesToolbars: hidesToolbars
+            hidesToolbars: hidesToolbars,
+            fallbackViewportWidth: fallbackScreenWidth(for: canvas)
         )
         if shouldApplyInsets(current: canvas.contentInset, target: targetInset) {
             canvas.contentInset = targetInset
