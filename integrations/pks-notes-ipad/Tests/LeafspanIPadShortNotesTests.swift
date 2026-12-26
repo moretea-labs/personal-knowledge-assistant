@@ -627,7 +627,7 @@ final class LeafspanIPadShortNotesTests: XCTestCase {
         textView.replaceTextPreservingUndo("Note 😂")
         XCTAssertEqual(textView.text, "Note 😂")
         // Let the run loop close the first undo group (UIKit groups undo by event).
-        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        try? await Task.sleep(for: .milliseconds(50))
         textView.replaceTextPreservingUndo("Note 😂 updated")
         XCTAssertEqual(textView.text, "Note 😂 updated")
 

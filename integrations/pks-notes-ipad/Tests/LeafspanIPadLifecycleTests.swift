@@ -1875,6 +1875,27 @@ final class LeafspanIPadLifecycleTests: XCTestCase {
         XCTAssertEqual(milestoneCount, 2)
     }
 
+    private final class LockedTestValue<Value: Sendable>: @unchecked Sendable {
+        private let lock = NSLock()
+        private var storage: Value
+
+        init(_ initialValue: Value) {
+            self.storage = initialValue
+        }
+
+        func withLock<R>(_ body: (inout Value) -> R) -> R {
+            lock.lock()
+            defer { lock.unlock() }
+            return body(&storage)
+        }
+
+        var value: Value {
+            lock.lock()
+            defer { lock.unlock() }
+            return storage
+        }
+    }
+
     func testPDFAnnotationSessionResetCancelsPendingSaveAndGuardsCrossURLFlush() async throws {
         let pdfURLA = tempWorkspace.appendingPathComponent("DocA.pdf")
         let pdfURLB = tempWorkspace.appendingPathComponent("DocB.pdf")
@@ -1889,11 +1910,11 @@ final class LeafspanIPadLifecycleTests: XCTestCase {
         let pdfDocB = try XCTUnwrap(PDFDocument(data: pdfData))
 
         let session = IPadPDFAnnotationSession()
-        var persistCount = 0
+        let persistCount = LockedTestValue(0)
 
         // 1. reset() cancels a pending debounced save and clears hasPendingSave.
         session.scheduleSave(pdfDocA, to: pdfURLA, debounceMilliseconds: 80, persist: { _, _ in
-            persistCount += 1
+            persistCount.withLock { $0 += 1 }
             return true
         }, onMilestone: {})
         XCTAssertTrue(session.hasPendingSave)
@@ -1901,7 +1922,7 @@ final class LeafspanIPadLifecycleTests: XCTestCase {
         XCTAssertFalse(session.hasPendingSave)
         XCTAssertNil(session.saveErrorMessage)
         try await Task.sleep(for: .milliseconds(120))
-        XCTAssertEqual(persistCount, 0)
+        XCTAssertEqual(persistCount.value, 0)
 
         // 2. reset() ignores a late in-flight failure from before the reset.
         session.scheduleSave(pdfDocA, to: pdfURLA, debounceMilliseconds: 0, persist: { _, _ in
@@ -1916,24 +1937,24 @@ final class LeafspanIPadLifecycleTests: XCTestCase {
 
         // 3. flushPendingSave refuses to flush a pending save for DocA using DocB's URL.
         session.scheduleSave(pdfDocA, to: pdfURLA, debounceMilliseconds: 500, persist: { _, _ in
-            persistCount += 1
+            persistCount.withLock { $0 += 1 }
             return true
         }, onMilestone: {})
-        var flushedURLs: [String] = []
+        let flushedURLs = LockedTestValue<[String]>([])
         session.flushPendingSave(pdfDocB, to: pdfURLB, persist: { _, url in
-            flushedURLs.append(url.lastPathComponent)
+            flushedURLs.withLock { $0.append(url.lastPathComponent) }
             return true
         })
         try await Task.sleep(for: .milliseconds(25))
-        XCTAssertTrue(flushedURLs.isEmpty)
+        XCTAssertTrue(flushedURLs.value.isEmpty)
         XCTAssertTrue(session.hasPendingSave)
 
         session.flushPendingSave(pdfDocA, to: pdfURLA, persist: { _, url in
-            flushedURLs.append(url.lastPathComponent)
+            flushedURLs.withLock { $0.append(url.lastPathComponent) }
             return true
         })
         try await Task.sleep(for: .milliseconds(40))
-        XCTAssertEqual(flushedURLs, ["DocA.pdf"])
+        XCTAssertEqual(flushedURLs.value, ["DocA.pdf"])
         XCTAssertFalse(session.hasPendingSave)
         XCTAssertNil(session.saveErrorMessage)
     }
@@ -1948,7 +1969,7 @@ final class LeafspanIPadLifecycleTests: XCTestCase {
         try pdfData.write(to: pdfURLA)
         let pdfDocA = try XCTUnwrap(PDFDocument(data: pdfData))
 
-        let persisted = NSMutableArray()
+        let persisted = LockedTestValue<[String]>([])
 
         // 1. Flush on SwiftUI @StateObject teardown (session deallocated immediately after flush).
         var ephemeralSession: IPadPDFAnnotationSession? = IPadPDFAnnotationSession()
@@ -1956,12 +1977,12 @@ final class LeafspanIPadLifecycleTests: XCTestCase {
             false
         }, onMilestone: {})
         ephemeralSession?.flushPendingSave(pdfDocA, to: pdfURLA, persist: { _, url in
-            persisted.add(url.lastPathComponent)
+            persisted.withLock { $0.append(url.lastPathComponent) }
             return true
         })
         ephemeralSession = nil
         try await Task.sleep(for: .milliseconds(50))
-        XCTAssertEqual(persisted as? [String], ["DeallocDocA.pdf"])
+        XCTAssertEqual(persisted.value, ["DeallocDocA.pdf"])
 
         // 2. Flush followed immediately by reset() (same view reused across PDF switch) still persists DocA.
         let reusedSession = IPadPDFAnnotationSession()
@@ -1969,12 +1990,12 @@ final class LeafspanIPadLifecycleTests: XCTestCase {
             false
         }, onMilestone: {})
         reusedSession.flushPendingSave(pdfDocA, to: pdfURLA, persist: { _, url in
-            persisted.add("reset:\(url.lastPathComponent)")
+            persisted.withLock { $0.append("reset:\(url.lastPathComponent)") }
             return true
         })
         reusedSession.reset(highlights: [])
         try await Task.sleep(for: .milliseconds(50))
-        XCTAssertEqual(persisted as? [String], ["DeallocDocA.pdf", "reset:DeallocDocA.pdf"])
+        XCTAssertEqual(persisted.value, ["DeallocDocA.pdf", "reset:DeallocDocA.pdf"])
         XCTAssertFalse(reusedSession.hasPendingSave)
         XCTAssertNil(reusedSession.saveErrorMessage)
 
@@ -1987,11 +2008,11 @@ final class LeafspanIPadLifecycleTests: XCTestCase {
             false
         }, onMilestone: {})
         supersededSession.flushPendingSave(pdfDocA, to: pdfURLA, persist: { _, url in
-            persisted.add("superseded:\(url.lastPathComponent)")
+            persisted.withLock { $0.append("superseded:\(url.lastPathComponent)") }
             return true
         })
         supersededSession.scheduleSave(pdfDocB, to: pdfURLB, debounceMilliseconds: 120, persist: { _, url in
-            persisted.add("next:\(url.lastPathComponent)")
+            persisted.withLock { $0.append("next:\(url.lastPathComponent)") }
             return true
         }, onMilestone: {})
         try await Task.sleep(for: .milliseconds(40))
@@ -1999,7 +2020,7 @@ final class LeafspanIPadLifecycleTests: XCTestCase {
         try await Task.sleep(for: .milliseconds(150))
         XCTAssertFalse(supersededSession.hasPendingSave)
         XCTAssertNil(supersededSession.saveErrorMessage)
-        XCTAssertEqual(persisted as? [String], ["DeallocDocA.pdf", "reset:DeallocDocA.pdf", "superseded:DeallocDocA.pdf", "next:DeallocDocB.pdf"])
+        XCTAssertEqual(persisted.value, ["DeallocDocA.pdf", "reset:DeallocDocA.pdf", "superseded:DeallocDocA.pdf", "next:DeallocDocB.pdf"])
     }
 
     func testPDFAnnotationSessionDoubleFlushSameTurnPersistsOnce() async throws {
@@ -2013,23 +2034,23 @@ final class LeafspanIPadLifecycleTests: XCTestCase {
         let pdfDoc = try XCTUnwrap(PDFDocument(data: pdfData))
 
         let session = IPadPDFAnnotationSession()
-        let persisted = NSMutableArray()
+        let persisted = LockedTestValue<[String]>([])
         session.scheduleSave(pdfDoc, to: pdfURL, debounceMilliseconds: 500, persist: { _, _ in
             false
         }, onMilestone: {})
         XCTAssertTrue(session.hasPendingSave)
 
         session.flushPendingSave(pdfDoc, to: pdfURL, persist: { _, url in
-            persisted.add("first:\(url.lastPathComponent)")
+            persisted.withLock { $0.append("first:\(url.lastPathComponent)") }
             return true
         })
         XCTAssertFalse(session.hasPendingSave)
         session.flushPendingSave(pdfDoc, to: pdfURL, persist: { _, url in
-            persisted.add("second:\(url.lastPathComponent)")
+            persisted.withLock { $0.append("second:\(url.lastPathComponent)") }
             return true
         })
         try await Task.sleep(for: .milliseconds(50))
-        XCTAssertEqual(persisted as? [String], ["first:DoubleFlush.pdf"])
+        XCTAssertEqual(persisted.value, ["first:DoubleFlush.pdf"])
         XCTAssertFalse(session.hasPendingSave)
         XCTAssertNil(session.saveErrorMessage)
     }
