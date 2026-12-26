@@ -431,6 +431,9 @@ public enum LeafspanCloudConflictDetector: Sendable {
         var archivedURL: URL?
         let versions = NSFileVersion.unresolvedConflictVersionsOfItem(at: target) ?? []
         for version in versions {
+            guard !isEvictedCloudPlaceholder(at: version.url, fileManager: fileManager) else {
+                throw CocoaError(.fileReadUnknown)
+            }
             let copyURL = LeafspanSafeFileWriter.uniqueConflictURL(for: target, now: now, fileManager: fileManager)
             let data = try Data(contentsOf: version.url)
             try LeafspanCoordinatedFileIO.coordinatedWrite(data, to: copyURL, fileManager: fileManager)
