@@ -595,4 +595,90 @@ final class LeafspanIPadPDFStudyNoteTests: XCTestCase {
         XCTAssertEqual(IPadPDFActionPillLayoutPolicy.horizontalPadding(isCompact: true), 6)
         XCTAssertEqual(IPadPDFActionPillLayoutPolicy.horizontalPadding(isCompact: false), 8)
     }
+
+    func testPDFSelectedAnnotationStylePolicyMatchesInkAndHighlightSwatches() {
+        XCTAssertGreaterThanOrEqual(IPadPDFSelectedAnnotationStylePolicy.minimumInteractiveTarget, 44)
+
+        let inkSwatches: [(id: String, uiColor: UIColor)] = [
+            ("ink", UIColor(red: 0.12, green: 0.15, blue: 0.20, alpha: 1.0)),
+            ("blue", .systemBlue),
+            ("red", .systemRed),
+            ("orange", .systemOrange),
+        ]
+        XCTAssertEqual(
+            IPadPDFSelectedAnnotationStylePolicy.matchingSwatchID(
+                for: UIColor(red: 0.12, green: 0.15, blue: 0.20, alpha: 1.0),
+                swatches: inkSwatches
+            ),
+            "ink"
+        )
+        XCTAssertEqual(
+            IPadPDFSelectedAnnotationStylePolicy.matchingSwatchID(for: .systemRed, swatches: inkSwatches),
+            "red"
+        )
+        XCTAssertEqual(
+            IPadPDFSelectedAnnotationStylePolicy.matchingSwatchID(
+                for: UIColor.systemBlue.withAlphaComponent(0.35),
+                swatches: inkSwatches
+            ),
+            "blue"
+        )
+
+        let highlightSwatches: [(id: String, uiColor: UIColor)] = [
+            ("yellow", UIColor.systemYellow.withAlphaComponent(0.45)),
+            ("green", UIColor.systemGreen.withAlphaComponent(0.38)),
+            ("blue", UIColor.systemBlue.withAlphaComponent(0.32)),
+            ("pink", UIColor.systemPink.withAlphaComponent(0.36)),
+        ]
+        XCTAssertEqual(
+            IPadPDFSelectedAnnotationStylePolicy.matchingSwatchID(
+                for: UIColor.systemYellow.withAlphaComponent(0.45),
+                swatches: highlightSwatches
+            ),
+            "yellow"
+        )
+        XCTAssertEqual(
+            IPadPDFSelectedAnnotationStylePolicy.matchingSwatchID(
+                for: UIColor.systemPink.withAlphaComponent(0.36),
+                swatches: highlightSwatches
+            ),
+            "pink"
+        )
+        XCTAssertNil(
+            IPadPDFSelectedAnnotationStylePolicy.matchingSwatchID(for: .systemPurple, swatches: highlightSwatches),
+            "Unrelated colors must not falsely match a preset swatch"
+        )
+        XCTAssertNil(IPadPDFSelectedAnnotationStylePolicy.matchingSwatchID(for: nil, swatches: highlightSwatches))
+    }
+
+    func testPDFAnnotationSessionAdvancesSelectionRevisionOnColorWidthAndUndo() {
+        let doc = PDFDocument()
+        let page = PDFPage()
+        doc.insert(page, at: 0)
+
+        let border = PDFBorder()
+        border.lineWidth = 2.0
+        let annotation = PDFAnnotation(bounds: CGRect(x: 20, y: 20, width: 120, height: 40), forType: .ink, withProperties: nil)
+        annotation.color = .systemBlue
+        annotation.border = border
+        page.addAnnotation(annotation)
+
+        let session = IPadPDFAnnotationSession()
+        let active = IPadSelectedPDFAnnotation(page: page, annotation: annotation, excerpt: "")
+        session.selectedAnnotation = active
+        let initialRevision = session.selectionRevision
+
+        session.changeColor(for: active, to: .systemRed, in: doc) { _ in }
+        XCTAssertGreaterThan(session.selectionRevision, initialRevision)
+        let afterColorRevision = session.selectionRevision
+
+        session.changeWidth(for: active, to: 9.0, in: doc) { _ in }
+        XCTAssertGreaterThan(session.selectionRevision, afterColorRevision)
+        XCTAssertEqual(annotation.border?.lineWidth ?? 0, 9.0, accuracy: 0.01)
+        let afterWidthRevision = session.selectionRevision
+
+        session.undo(in: doc) { _ in }
+        XCTAssertGreaterThan(session.selectionRevision, afterWidthRevision)
+        XCTAssertEqual(annotation.border?.lineWidth ?? 0, 2.0, accuracy: 0.01)
+    }
 }

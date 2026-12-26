@@ -146,7 +146,8 @@ struct IPadPDFInkToolbar: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel(String(localized: "Draw with Finger"))
+                .accessibilityLabel(String(localized: "Apple Pencil Only"))
+                .accessibilityAddTraits(pencilOnly ? .isSelected : [])
                 .accessibilityIdentifier("leafspan.pdf.ink.pencilOnly")
             }
 
@@ -204,10 +205,52 @@ struct IPadPDFInkToolbar: View {
     }
 }
 
+enum IPadPDFSelectedAnnotationStylePolicy {
+    static let minimumInteractiveTarget: CGFloat = LeafspanDesignMetrics.minimumInteractiveTarget
+
+    static func matchingSwatchID(
+        for color: UIColor?,
+        swatches: [(id: String, uiColor: UIColor)]
+    ) -> String? {
+        guard let target = srgbComponents(of: color) else { return nil }
+        var bestID: String?
+        var bestDistance = CGFloat.greatestFiniteMagnitude
+        for swatch in swatches {
+            guard let candidate = srgbComponents(of: swatch.uiColor) else { continue }
+            let dr = target.r - candidate.r
+            let dg = target.g - candidate.g
+            let db = target.b - candidate.b
+            let distance = sqrt(dr * dr + dg * dg + db * db)
+            if distance < bestDistance {
+                bestDistance = distance
+                bestID = swatch.id
+            }
+        }
+        return bestDistance <= 0.18 ? bestID : nil
+    }
+
+    private static func srgbComponents(of color: UIColor?) -> (r: CGFloat, g: CGFloat, b: CGFloat)? {
+        guard let color else { return nil }
+        if let srgbSpace = CGColorSpace(name: CGColorSpace.sRGB),
+           let converted = color.cgColor.converted(to: srgbSpace, intent: .defaultIntent, options: nil),
+           let components = converted.components,
+           components.count >= 3 {
+            return (components[0], components[1], components[2])
+        }
+        var r: CGFloat = 0
+        var g: CGFloat = 0
+        var b: CGFloat = 0
+        var a: CGFloat = 0
+        guard color.getRed(&r, green: &g, blue: &b, alpha: &a) else { return nil }
+        return (r, g, b)
+    }
+}
+
 struct IPadPDFSelectedAnnotationBar: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
     let active: IPadSelectedPDFAnnotation
+    var selectionRevision: UInt64 = 0
     let pageNumber: Int
     let citationText: String
     let theme: IPadActiveTheme
@@ -284,20 +327,37 @@ struct IPadPDFSelectedAnnotationBar: View {
     }
 
     private var colorSwatchesRow: some View {
-        HStack(spacing: 0) {
+        let _ = selectionRevision
+        let selectedID = IPadPDFSelectedAnnotationStylePolicy.matchingSwatchID(
+            for: active.annotation.color,
+            swatches: activeSwatches.map { ($0.id, $0.uiColor) }
+        )
+        return HStack(spacing: 0) {
             ForEach(activeSwatches, id: \.id) { swatch in
+                let isSelected = selectedID == swatch.id
                 Button {
                     onChangeColor(swatch.uiColor)
                 } label: {
                     Circle()
                         .fill(swatch.preview.opacity(isInk ? 0.95 : 0.75))
                         .frame(width: 22, height: 22)
-                        .overlay(Circle().strokeBorder(theme.ink.opacity(0.25), lineWidth: 1))
-                        .frame(minWidth: LeafspanDesignMetrics.minimumInteractiveTarget, minHeight: LeafspanDesignMetrics.minimumInteractiveTarget)
+                        .overlay(
+                            Circle()
+                                .strokeBorder(
+                                    isSelected ? theme.accent : theme.ink.opacity(0.25),
+                                    lineWidth: isSelected ? 2.2 : 1
+                                )
+                                .padding(isSelected ? -2.5 : 0)
+                        )
+                        .frame(
+                            minWidth: IPadPDFSelectedAnnotationStylePolicy.minimumInteractiveTarget,
+                            minHeight: IPadPDFSelectedAnnotationStylePolicy.minimumInteractiveTarget
+                        )
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(Self.swatchLabel(for: swatch.id))
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
                 .accessibilityIdentifier("leafspan.pdf.selection.color.\(swatch.id)")
             }
         }
@@ -307,6 +367,7 @@ struct IPadPDFSelectedAnnotationBar: View {
         HStack(spacing: 0) {
             Rectangle().fill(theme.hairline).frame(width: 1, height: 18).padding(.trailing, 2)
             ForEach([2.0, 4.5, 9.0], id: \.self) { width in
+                let _ = selectionRevision
                 let isSelected = abs((active.annotation.border?.lineWidth ?? 2.5) - width) < 0.8
                 Button {
                     onChangeWidth(width)
@@ -335,6 +396,11 @@ struct IPadPDFSelectedAnnotationBar: View {
                     .padding(.horizontal, 8)
                     .padding(.vertical, 5)
                     .background(Capsule(style: .continuous).fill(theme.canvas))
+                    .frame(
+                        minWidth: IPadPDFSelectedAnnotationStylePolicy.minimumInteractiveTarget,
+                        minHeight: IPadPDFSelectedAnnotationStylePolicy.minimumInteractiveTarget
+                    )
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel(String(localized: "Edit Note"))
@@ -351,6 +417,11 @@ struct IPadPDFSelectedAnnotationBar: View {
                     .padding(.horizontal, 8)
                     .padding(.vertical, 5)
                     .background(Capsule(style: .continuous).fill(theme.selectionFill))
+                    .frame(
+                        minWidth: IPadPDFSelectedAnnotationStylePolicy.minimumInteractiveTarget,
+                        minHeight: IPadPDFSelectedAnnotationStylePolicy.minimumInteractiveTarget
+                    )
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .draggable(citationText)
@@ -416,13 +487,20 @@ struct IPadPDFStatusToast: View {
                     Text(String(localized: "Undo"))
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(theme.accent)
+                        .padding(.horizontal, 8)
+                        .frame(
+                            minWidth: IPadPDFSelectedAnnotationStylePolicy.minimumInteractiveTarget,
+                            minHeight: IPadPDFSelectedAnnotationStylePolicy.minimumInteractiveTarget
+                        )
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("leafspan.pdf.toast.undo")
             }
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 8)
+        .padding(.leading, 14)
+        .padding(.trailing, canUndo ? 6 : 14)
+        .padding(.vertical, canUndo ? 0 : 8)
         .background(Capsule(style: .continuous).fill(theme.surface.opacity(0.96)))
         .overlay(Capsule(style: .continuous).strokeBorder(theme.hairline, lineWidth: 0.75))
         .shadow(color: Color.black.opacity(0.08), radius: 8, y: 3)
@@ -586,6 +664,7 @@ struct IPadPDFModeOverlayBar: View {
                     : IPadPDFAnchorHelper.sourceAnchor(for: active.page, bounds: active.annotation.bounds, pageNumber: pageNumber)
                 IPadPDFSelectedAnnotationBar(
                     active: active,
+                    selectionRevision: annotations.selectionRevision,
                     pageNumber: pageNumber,
                     citationText: formatCitation(active.excerpt, pageNumber, anchor),
                     theme: theme,

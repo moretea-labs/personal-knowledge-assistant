@@ -10,6 +10,7 @@ final class IPadPDFAnnotationSession: ObservableObject {
     @Published var citedPageCounts: [Int: Int] = [:]
     @Published var citedRegionsRevision: UInt64 = 0
     @Published var selectedAnnotation: IPadSelectedPDFAnnotation?
+    @Published var selectionRevision: UInt64 = 0
     @Published var undoStack: [IPadPDFAnnotationUndoEntry] = []
     @Published var redoStack: [IPadPDFAnnotationUndoEntry] = []
     @Published var statusMessage: String?
@@ -35,6 +36,7 @@ final class IPadPDFAnnotationSession: ObservableObject {
         self.citedPageCounts = [:]
         self.citedRegionsRevision &+= 1
         self.selectedAnnotation = nil
+        self.selectionRevision &+= 1
         self.undoStack = []
         self.redoStack = []
         self.saveErrorMessage = nil
@@ -137,6 +139,7 @@ final class IPadPDFAnnotationSession: ObservableObject {
     func undo(in doc: PDFDocument, onSave: (PDFDocument) -> Void) {
         guard let last = undoStack.popLast() else { return }
         let inverse = IPadPDFDocumentHelpers.applyUndoEntry(last, selectedAnnotation: &selectedAnnotation)
+        selectionRevision &+= 1
         redoStack.append(inverse)
         highlights = IPadPDFHighlightItem.extract(from: doc)
         onSave(doc)
@@ -146,6 +149,7 @@ final class IPadPDFAnnotationSession: ObservableObject {
     func redo(in doc: PDFDocument, onSave: (PDFDocument) -> Void) {
         guard let last = redoStack.popLast() else { return }
         let inverse = IPadPDFDocumentHelpers.applyUndoEntry(last, selectedAnnotation: &selectedAnnotation)
+        selectionRevision &+= 1
         undoStack.append(inverse)
         highlights = IPadPDFHighlightItem.extract(from: doc)
         onSave(doc)
@@ -164,6 +168,7 @@ final class IPadPDFAnnotationSession: ObservableObject {
             ? swatchColor.withAlphaComponent(0.35)
             : swatchColor
         active.annotation.color = targetColor
+        selectionRevision &+= 1
         pushUndo(.colorChanged(page: active.page, annotation: active.annotation, oldColor: oldColor, newColor: targetColor))
         highlights = IPadPDFHighlightItem.extract(from: doc)
         onSave(doc)
@@ -180,6 +185,7 @@ final class IPadPDFAnnotationSession: ObservableObject {
         let border = active.annotation.border ?? PDFBorder()
         border.lineWidth = width
         active.annotation.border = border
+        selectionRevision &+= 1
         pushUndo(.borderWidthChanged(page: active.page, annotation: active.annotation, oldWidth: oldW, newWidth: width))
         onSave(doc)
     }

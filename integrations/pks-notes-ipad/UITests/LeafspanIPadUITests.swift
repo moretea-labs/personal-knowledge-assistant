@@ -262,6 +262,29 @@ final class LeafspanIPadUITests: XCTestCase {
             drawItem.tap()
         }
 
+        let inkDone = app.buttons["leafspan.pdf.ink.done"]
+        XCTAssertTrue(inkDone.waitForExistence(timeout: 5), "PDF ink toolbar Done button must appear")
+        XCTAssertGreaterThanOrEqual(inkDone.frame.width, 43.5, "PDF ink Done button must meet 44pt width target")
+        XCTAssertGreaterThanOrEqual(inkDone.frame.height, 43.5, "PDF ink Done button must meet 44pt height target")
+
+        let pencilOnlyButton = app.buttons["leafspan.pdf.ink.pencilOnly"]
+        if pencilOnlyButton.waitForExistence(timeout: 2) {
+            XCTAssertGreaterThanOrEqual(pencilOnlyButton.frame.width, 43.5, "PDF Pencil-only toggle must meet 44pt width target")
+            XCTAssertGreaterThanOrEqual(pencilOnlyButton.frame.height, 43.5, "PDF Pencil-only toggle must meet 44pt height target")
+            let initialSelected = pencilOnlyButton.isSelected
+            pencilOnlyButton.tap()
+            XCTAssertNotEqual(pencilOnlyButton.isSelected, initialSelected, "Tapping Pencil-only toggle must flip selected trait")
+            if let shotDir = ProcessInfo.processInfo.environment["LEAFSPAN_UI_SHOT_DIR"], !shotDir.isEmpty {
+                let dirURL = URL(fileURLWithPath: shotDir, isDirectory: true)
+                try? FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
+                try? XCUIScreen.main.screenshot().pngRepresentation
+                    .write(to: dirURL.appendingPathComponent("pdf_ink_toolbar_44pt.png"), options: .atomic)
+            }
+            pencilOnlyButton.tap()
+            XCTAssertEqual(pencilOnlyButton.isSelected, initialSelected, "Tapping Pencil-only toggle again must restore selected trait")
+        }
+        inkDone.tap()
+
         let backToLib = app.buttons["leafspan.host.backToLibrary"]
         XCTAssertTrue(backToLib.exists)
         backToLib.tap()
@@ -411,6 +434,29 @@ final class LeafspanIPadUITests: XCTestCase {
             XCTAssertTrue(drawItem.waitForExistence(timeout: 4))
             drawItem.tap()
         }
+
+        let inkDone = app.buttons["leafspan.pdf.ink.done"]
+        XCTAssertTrue(inkDone.waitForExistence(timeout: 5), "PDF ink toolbar Done button must appear")
+        XCTAssertGreaterThanOrEqual(inkDone.frame.width, 43.5, "PDF ink Done button must meet 44pt width target")
+        XCTAssertGreaterThanOrEqual(inkDone.frame.height, 43.5, "PDF ink Done button must meet 44pt height target")
+
+        let pencilOnlyButton = app.buttons["leafspan.pdf.ink.pencilOnly"]
+        if pencilOnlyButton.waitForExistence(timeout: 2) {
+            XCTAssertGreaterThanOrEqual(pencilOnlyButton.frame.width, 43.5, "PDF Pencil-only toggle must meet 44pt width target")
+            XCTAssertGreaterThanOrEqual(pencilOnlyButton.frame.height, 43.5, "PDF Pencil-only toggle must meet 44pt height target")
+            let initialSelected = pencilOnlyButton.isSelected
+            pencilOnlyButton.tap()
+            XCTAssertNotEqual(pencilOnlyButton.isSelected, initialSelected, "Tapping Pencil-only toggle must flip selected trait")
+            if let shotDir = ProcessInfo.processInfo.environment["LEAFSPAN_UI_SHOT_DIR"], !shotDir.isEmpty {
+                let dirURL = URL(fileURLWithPath: shotDir, isDirectory: true)
+                try? FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
+                try? XCUIScreen.main.screenshot().pngRepresentation
+                    .write(to: dirURL.appendingPathComponent("pdf_ink_toolbar_44pt.png"), options: .atomic)
+            }
+            pencilOnlyButton.tap()
+            XCTAssertEqual(pencilOnlyButton.isSelected, initialSelected, "Tapping Pencil-only toggle again must restore selected trait")
+        }
+        inkDone.tap()
 
         // Confirm chrome stays interactive across landscape/portrait rotation
         let originalOrientation = XCUIDevice.shared.orientation
