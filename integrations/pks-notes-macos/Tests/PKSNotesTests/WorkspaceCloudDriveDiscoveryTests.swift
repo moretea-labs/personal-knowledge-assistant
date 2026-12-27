@@ -1,4 +1,5 @@
 import Foundation
+import LeafspanShared
 import XCTest
 @testable import PKSNotes
 
@@ -147,5 +148,44 @@ final class WorkspaceCloudDriveDiscoveryTests: XCTestCase {
         let children = updated.first?.children ?? []
         XCTAssertEqual(children.first(where: { $0.url == noteA })?.isCloudOnly, false)
         XCTAssertEqual(children.first(where: { $0.url == noteB })?.isCloudOnly, true)
+    }
+
+    @MainActor
+    func testResolveStatusPreservesDownloadErrorOnlyForMetadataOnly() {
+        XCTAssertEqual(
+            WorkspaceCloudStatusObserver.resolveStatus(
+                detected: .metadataOnly,
+                lastDownloadError: "Network unavailable"
+            ),
+            .downloadFailed(message: "Network unavailable")
+        )
+        XCTAssertEqual(
+            WorkspaceCloudStatusObserver.resolveStatus(
+                detected: .metadataOnly,
+                lastDownloadError: nil
+            ),
+            .metadataOnly
+        )
+        XCTAssertEqual(
+            WorkspaceCloudStatusObserver.resolveStatus(
+                detected: .metadataOnly,
+                lastDownloadError: ""
+            ),
+            .metadataOnly
+        )
+        XCTAssertEqual(
+            WorkspaceCloudStatusObserver.resolveStatus(
+                detected: .downloaded,
+                lastDownloadError: "Network unavailable"
+            ),
+            .downloaded
+        )
+        XCTAssertEqual(
+            WorkspaceCloudStatusObserver.resolveStatus(
+                detected: .downloading,
+                lastDownloadError: "Network unavailable"
+            ),
+            .downloading
+        )
     }
 }

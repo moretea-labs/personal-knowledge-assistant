@@ -1,7 +1,10 @@
 import AppKit
 import Foundation
 import LeafspanShared
+import OSLog
 import SwiftUI
+
+private let cloudStatusLogger = Logger(subsystem: "com.moretea.pks.notes", category: "cloud-status")
 
 /// Observes the active macOS document's cloud/File Provider state via
 /// `LeafspanCloudFileInspector` and live `NSFilePresenter` notifications.
@@ -10,6 +13,7 @@ final class WorkspaceCloudStatusObserver: ObservableObject {
     @Published private(set) var status: LeafspanCloudFileStatus = .local
     @Published private(set) var hasRemoteChange = false
     @Published private(set) var isRefreshing = false
+    @Published private(set) var lastDownloadError: String?
 
     private var observedURL: URL?
     private var presenter: LeafspanDocumentFilePresenter?
@@ -28,6 +32,7 @@ final class WorkspaceCloudStatusObserver: ObservableObject {
         guard normalized != observedURL else { return }
         observedURL = normalized
         if hasRemoteChange { hasRemoteChange = false }
+        if lastDownloadError != nil { lastDownloadError = nil }
         presenter?.stop()
         presenter = nil
         inspectTask?.cancel()
@@ -45,8 +50,14 @@ final class WorkspaceCloudStatusObserver: ObservableObject {
                 LeafspanCloudFileInspector.status(for: target)
             }.value
             guard !Task.isCancelled, let self, self.observedURL == target else { return }
-            if self.status != detected {
-                self.status = detected
+            let resolved = Self.resolveStatus(detected: detected, lastDownloadError: self.lastDownloadError)
+            if case .metadataOnly = detected {
+                // Keep lastDownloadError until resolved or explicitly cleared.
+            } else if self.lastDownloadError != nil {
+                self.lastDownloadError = nil
+            }
+            if self.status != resolved {
+                self.status = resolved
             }
 
             if detected != .local {
@@ -80,6 +91,7 @@ final class WorkspaceCloudStatusObserver: ObservableObject {
     func refreshNow() {
         guard let target = observedURL else { return }
         if hasRemoteChange { hasRemoteChange = false }
+        if lastDownloadError != nil { lastDownloadError = nil }
         debounceTask?.cancel()
         debounceTask = nil
         refreshStatus(for: target)
@@ -87,17 +99,33 @@ final class WorkspaceCloudStatusObserver: ObservableObject {
 
     func requestDownload() {
         guard let target = observedURL else { return }
-        Task.detached(priority: .userInitiated) {
+        if lastDownloadError != nil { lastDownloadError = nil }
+        Task.detached(priority: .userInitiated) { [weak self] in
             let fm = FileManager.default
             let downloadTarget = (!fm.fileExists(atPath: target.path)
                 && LeafspanCloudFileInspector.hasEvictedPlaceholder(at: target, fileManager: fm))
                 ? LeafspanCloudFileInspector.hiddenICloudPlaceholderURL(for: target)
                 : target
-            try? fm.startDownloadingUbiquitousItem(at: downloadTarget)
+            var triggerError: String?
+            do {
+                try fm.startDownloadingUbiquitousItem(at: downloadTarget)
+            } catch {
+                triggerError = error.localizedDescription
+                cloudStatusLogger.error("startDownloadingUbiquitousItem failed for \(downloadTarget.lastPathComponent, privacy: .public): \(error.localizedDescription, privacy: .public)")
+            }
+            let capturedError = triggerError
+            await MainActor.run { [weak self] in
+                guard let self, self.observedURL == target else { return }
+                if let capturedError {
+                    self.lastDownloadError = capturedError
+                    self.status = .downloadFailed(message: capturedError)
+                } else {
+                    self.refreshStatus(for: target)
+                }
+            }
         }
         debounceTask?.cancel()
         debounceTask = nil
-        refreshStatus(for: target)
     }
 
     private func scheduleDebouncedRefresh(for url: URL) {
@@ -110,6 +138,16 @@ final class WorkspaceCloudStatusObserver: ObservableObject {
         }
     }
 
+    static func resolveStatus(
+        detected: LeafspanCloudFileStatus,
+        lastDownloadError: String?
+    ) -> LeafspanCloudFileStatus {
+        if case .metadataOnly = detected, let lastDownloadError, !lastDownloadError.isEmpty {
+            return .downloadFailed(message: lastDownloadError)
+        }
+        return detected
+    }
+
     private func refreshStatus(for url: URL) {
         inspectTask?.cancel()
         if !isRefreshing { isRefreshing = true }
@@ -118,8 +156,14 @@ final class WorkspaceCloudStatusObserver: ObservableObject {
                 LeafspanCloudFileInspector.status(for: url)
             }.value
             guard !Task.isCancelled, let self, self.observedURL == url else { return }
-            if self.status != detected {
-                self.status = detected
+            let resolved = Self.resolveStatus(detected: detected, lastDownloadError: self.lastDownloadError)
+            if case .metadataOnly = detected {
+                // Keep lastDownloadError while the file remains a cloud placeholder.
+            } else if self.lastDownloadError != nil {
+                self.lastDownloadError = nil
+            }
+            if self.status != resolved {
+                self.status = resolved
             }
             if self.isRefreshing {
                 self.isRefreshing = false
@@ -468,14 +512,20 @@ enum WorkspaceCloudDownloadActions {
             model?.message = zh
                 ? "正在从云端下载 \(totalCount) 个文件（\(folderName)）…"
                 : "Downloading \(totalCount) cloud file(s) from \(folderName)…"
-            let result = await Task.detached(priority: .utility) { () -> (completedCount: Int, remainingCount: Int) in
+            let result = await Task.detached(priority: .utility) { () -> (completedCount: Int, remainingCount: Int, failedCount: Int) in
                 let fm = FileManager.default
+                var failedCount = 0
                 for fileURL in pending {
                     let downloadTarget = (!fm.fileExists(atPath: fileURL.path)
                         && LeafspanCloudFileInspector.hasEvictedPlaceholder(at: fileURL, fileManager: fm))
                         ? LeafspanCloudFileInspector.hiddenICloudPlaceholderURL(for: fileURL)
                         : fileURL
-                    try? fm.startDownloadingUbiquitousItem(at: downloadTarget)
+                    do {
+                        try fm.startDownloadingUbiquitousItem(at: downloadTarget)
+                    } catch {
+                        failedCount += 1
+                        cloudStatusLogger.error("Batch startDownloadingUbiquitousItem failed for \(downloadTarget.lastPathComponent, privacy: .public): \(error.localizedDescription, privacy: .public)")
+                    }
                 }
                 let clock = ContinuousClock()
                 let deadline = clock.now.advanced(by: .seconds(45))
@@ -496,12 +546,16 @@ enum WorkspaceCloudDownloadActions {
                         await onBatchDownloaded(newlyDone)
                     }
                 }
-                return (completedCount, remaining.count)
+                return (completedCount, remaining.count, failedCount)
             }.value
-            if result.remainingCount == 0 {
+            if result.remainingCount == 0 && result.failedCount == 0 {
                 model?.message = zh
                     ? "已下载 \(result.completedCount) 个文件到本地（\(folderName)）"
                     : "Downloaded \(result.completedCount) file(s) locally (\(folderName))"
+            } else if result.failedCount > 0 {
+                model?.message = zh
+                    ? "已完成 \(result.completedCount)/\(totalCount) 个文件，\(result.failedCount) 个触发下载失败，请检查网络或重试"
+                    : "Downloaded \(result.completedCount)/\(totalCount); \(result.failedCount) failed to start downloading"
             } else {
                 model?.message = zh
                     ? "已完成 \(result.completedCount)/\(totalCount) 个文件，其余仍在后台下载"

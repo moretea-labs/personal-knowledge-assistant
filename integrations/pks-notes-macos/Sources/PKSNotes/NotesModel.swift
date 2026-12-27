@@ -2587,9 +2587,17 @@ final class NotesModel: ObservableObject {
                     && LeafspanCloudFileInspector.hasEvictedPlaceholder(at: candidate, fileManager: fm)
                 if hasHiddenPlaceholder {
                     let placeholder = LeafspanCloudFileInspector.hiddenICloudPlaceholderURL(for: candidate)
-                    try? fm.startDownloadingUbiquitousItem(at: placeholder)
+                    do {
+                        try fm.startDownloadingUbiquitousItem(at: placeholder)
+                    } catch {
+                        Self.workspaceLogger.error("Prefetch startDownloadingUbiquitousItem failed for \(placeholder.lastPathComponent, privacy: .public): \(error.localizedDescription, privacy: .public)")
+                    }
                 } else if fm.isUbiquitousItem(at: candidate), WorkspaceFiles.isDataless(candidate) {
-                    try? fm.startDownloadingUbiquitousItem(at: candidate)
+                    do {
+                        try fm.startDownloadingUbiquitousItem(at: candidate)
+                    } catch {
+                        Self.workspaceLogger.error("Prefetch startDownloadingUbiquitousItem failed for \(candidate.lastPathComponent, privacy: .public): \(error.localizedDescription, privacy: .public)")
+                    }
                 }
             }
         }
