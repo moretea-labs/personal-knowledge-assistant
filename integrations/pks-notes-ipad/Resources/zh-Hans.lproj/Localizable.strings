@@ -867,3 +867,15 @@
 "Waiting for cloud download (%ds)…" = "正在等待云端下载（%d 秒）…";
 "Check your connection if download does not start." = "若下载长时间未开始，请检查网络连接。";
 "Cloud download cancelled. Tap Retry to try again." = "已取消云端下载，点击“重试”可重新开始。";
+
+"Hold to Snap Shapes" = "停顿自动规整图形";
+"Hold-to-snap disabled" = "已关闭停顿自动规整";
+"Hold-to-snap enabled · Pause to straighten shapes" = "已开启停顿自动规整 · 停顿即可规整图形";
+"Laser Pointer" = "激光笔";
+"Laser Pointer Canvas" = "激光笔画布";
+"Laser pointer · Traces fade automatically" = "激光笔 · 轨迹将自动淡出";
+"Snapped to Circle" = "已规整为圆形";
+"Snapped to Ellipse" = "已规整为椭圆";
+"Snapped to Line" = "已规整为直线";
+"Snapped to Rectangle" = "已规整为矩形";
+"Snapped to Triangle" = "已规整为三角形";

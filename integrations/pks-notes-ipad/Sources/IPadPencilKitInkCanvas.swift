@@ -54,12 +54,14 @@ final class LeafspanPKCanvasView: PKCanvasView {
             }
         }
     }
-    var onHoldToSnapTriggered: (() -> Void)?
+    var onHoldToSnapTriggered: ((Int) -> Void)?
+    var onHoldToSnapCancelled: (() -> Void)?
 
     private var holdTimer: Timer?
     private var trackedTouchID: ObjectIdentifier?
     private var holdAnchorPoint: CGPoint?
     private var strokeBeganAt: TimeInterval?
+    private var strokeCountAtBegan = 0
     private var didFireHoldForCurrentStroke = false
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
@@ -71,6 +73,7 @@ final class LeafspanPKCanvasView: PKCanvasView {
             trackedTouchID = ObjectIdentifier(touch)
             holdAnchorPoint = touch.location(in: self)
             strokeBeganAt = ProcessInfo.processInfo.systemUptime
+            strokeCountAtBegan = drawing.strokes.count
             didFireHoldForCurrentStroke = false
             scheduleHoldToSnapTimer()
         }
@@ -107,6 +110,7 @@ final class LeafspanPKCanvasView: PKCanvasView {
     override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
         if let trackedTouchID, touches.contains(where: { ObjectIdentifier($0) == trackedTouchID }) {
             cancelHoldToSnapTimer()
+            onHoldToSnapCancelled?()
         }
         super.touchesCancelled(touches, with: event)
     }
@@ -122,7 +126,7 @@ final class LeafspanPKCanvasView: PKCanvasView {
                 let elapsed = self.strokeBeganAt.map { ProcessInfo.processInfo.systemUptime - $0 } ?? 0
                 guard elapsed >= LeafspanInkShapeSnapper.defaultHoldDurationSeconds else { return }
                 self.didFireHoldForCurrentStroke = true
-                self.onHoldToSnapTriggered?()
+                self.onHoldToSnapTriggered?(self.strokeCountAtBegan)
             }
         }
     }
@@ -480,8 +484,11 @@ struct IPadPencilKitInkCanvas: UIViewRepresentable {
         canvas.onPencilTouchDetected = { [weak coordinator = context.coordinator] in
             coordinator?.handlePencilTouchDetected()
         }
-        canvas.onHoldToSnapTriggered = { [weak coordinator = context.coordinator] in
-            coordinator?.handleHoldToSnapTriggered()
+        canvas.onHoldToSnapTriggered = { [weak coordinator = context.coordinator] strokeCountAtBegan in
+            coordinator?.handleHoldToSnapTriggered(strokeCountAtBegan: strokeCountAtBegan)
+        }
+        canvas.onHoldToSnapCancelled = { [weak coordinator = context.coordinator] in
+            coordinator?.handleHoldToSnapCancelled()
         }
         let threeFingerRedoTap = UITapGestureRecognizer(
             target: context.coordinator,
@@ -1019,6 +1026,7 @@ struct IPadPencilKitInkCanvas: UIViewRepresentable {
         var appliedPanRevision = 0
         var didInitiallyPosition = false
         var isApplyingExternalDrawing = false
+        var pendingSnapStrokeCount: Int?
         var documentSize = CGSize(width: 1, height: 1)
         var baseCanvasSize = CGSize(width: 1, height: 1)
         var lastViewportSize = CGSize.zero
@@ -1055,6 +1063,12 @@ struct IPadPencilKitInkCanvas: UIViewRepresentable {
                 canvasView.drawing,
                 undoManager: canvasView.undoManager
             )
+            if let expectedCount = pendingSnapStrokeCount {
+                pendingSnapStrokeCount = nil
+                if !isReadOnly, host.holdToSnapEnabled, canvasView.drawing.strokes.count > expectedCount {
+                    snapLastStroke(on: canvasView)
+                }
+            }
             if isInfiniteCanvas, !canvasView.isZooming, !canvasView.isDragging {
                 expandInfiniteCanvasIfNeeded(canvasView)
             }
@@ -1143,14 +1157,31 @@ struct IPadPencilKitInkCanvas: UIViewRepresentable {
             host.onFirstPencilDetected?()
         }
 
-        func handleHoldToSnapTriggered() {
+        func handleHoldToSnapTriggered(strokeCountAtBegan: Int) {
             guard !isReadOnly,
                   host.holdToSnapEnabled,
                   host.tool.kind == .pen || host.tool.kind == .highlighter,
-                  let canvas,
-                  !canvas.drawing.strokes.isEmpty else {
+                  let canvas else {
+                pendingSnapStrokeCount = nil
                 return
             }
+            // PKCanvasView does not commit the active stroke into `drawing.strokes` until touch ends.
+            // Defer snapping until `canvasViewDrawingDidChange` when no new stroke has been committed yet
+            // so we never corrupt the previous stroke.
+            if canvas.drawing.strokes.count > strokeCountAtBegan {
+                pendingSnapStrokeCount = nil
+                snapLastStroke(on: canvas)
+            } else {
+                pendingSnapStrokeCount = strokeCountAtBegan
+            }
+        }
+
+        func handleHoldToSnapCancelled() {
+            pendingSnapStrokeCount = nil
+        }
+
+        private func snapLastStroke(on canvas: PKCanvasView) {
+            guard !canvas.drawing.strokes.isEmpty else { return }
             var strokes = canvas.drawing.strokes
             guard let originalStroke = strokes.last else { return }
             let rawPoints = originalStroke.path.map {

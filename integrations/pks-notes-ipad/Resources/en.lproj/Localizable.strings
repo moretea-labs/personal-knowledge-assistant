@@ -867,3 +867,15 @@
 "Waiting for cloud download (%ds)…" = "Waiting for cloud download (%ds)…";
 "Check your connection if download does not start." = "Check your connection if download does not start.";
 "Cloud download cancelled. Tap Retry to try again." = "Cloud download cancelled. Tap Retry to try again.";
+
+"Hold to Snap Shapes" = "Hold to Snap Shapes";
+"Hold-to-snap disabled" = "Hold-to-snap disabled";
+"Hold-to-snap enabled · Pause to straighten shapes" = "Hold-to-snap enabled · Pause to straighten shapes";
+"Laser Pointer" = "Laser Pointer";
+"Laser Pointer Canvas" = "Laser Pointer Canvas";
+"Laser pointer · Traces fade automatically" = "Laser pointer · Traces fade automatically";
+"Snapped to Circle" = "Snapped to Circle";
+"Snapped to Ellipse" = "Snapped to Ellipse";
+"Snapped to Line" = "Snapped to Line";
+"Snapped to Rectangle" = "Snapped to Rectangle";
+"Snapped to Triangle" = "Snapped to Triangle";
