@@ -488,6 +488,7 @@ struct NotesWindow: View {
     @StateObject private var secondaryPDFReaderController = PDFReaderController()
     @State private var secondaryPDFNavigation: (url: URL, page: Int?, anchor: PDFSourceAnchor?, sequence: Int)?
     @State private var secondaryLeafnoteInsertion: (url: URL, text: String, sequence: Int)?
+    @State private var secondaryLeafnoteInsertionSequence = 0
     @State private var multiSelectedSidebarURLs: [URL] = []
     @State private var isPrimaryDropTargeted = false
 
@@ -7719,8 +7720,8 @@ struct NotesWindow: View {
                     quote: selectedText, destination: destination, page: page, to: ""
                 ).trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !reference.isEmpty else { return }
-                let nextSeq = (secondaryLeafnoteInsertion?.sequence ?? 0) &+ 1
-                secondaryLeafnoteInsertion = (url: leafnoteURL.standardizedFileURL, text: reference, sequence: nextSeq)
+                secondaryLeafnoteInsertionSequence &+= 1
+                secondaryLeafnoteInsertion = (url: leafnoteURL.standardizedFileURL, text: reference, sequence: secondaryLeafnoteInsertionSequence)
                 activePane = .secondary
             }
         }
