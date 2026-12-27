@@ -768,3 +768,10 @@
 "Deleted page %lld" = "已删除第 %lld 页";
 "%lld selected" = "已选 %lld 页";
 "Current" = "当前页";
+"Page Layout" = "页面布局";
+"Single Page" = "单页";
+"Two-Page Spread" = "双页对开";
+"Book Mode (Cover Separate)" = "书本模式（封面独立）";
+"Scroll Direction" = "翻页方向";
+"Vertical Scroll" = "垂直滚动";
+"Horizontal Paging" = "水平翻页";

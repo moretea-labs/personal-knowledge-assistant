@@ -60,6 +60,24 @@ struct PDFFilePreview: View {
     @AppStorage("leafspan.ipad.pdfInkPencilOnly") private var pdfInkPencilOnly = true
     @AppStorage("leafspan.ipad.pdfLastMarkupColor") private var pdfLastMarkupColorKey = "yellow"
     @AppStorage("leafspan.ipad.pdfLastMarkupType") private var pdfLastMarkupTypeKey = "highlight"
+    @AppStorage("leafspan.ipad.pdfPageLayoutMode") private var pdfPageLayoutModeRaw = IPadPDFPageLayoutMode.singlePage.rawValue
+    @AppStorage("leafspan.ipad.pdfScrollDirection") private var pdfScrollDirectionRaw = IPadPDFScrollDirection.vertical.rawValue
+
+    private var pdfPageLayoutMode: IPadPDFPageLayoutMode {
+        IPadPDFPageLayoutMode(rawValue: pdfPageLayoutModeRaw) ?? .singlePage
+    }
+
+    private var pdfScrollDirection: IPadPDFScrollDirection {
+        IPadPDFScrollDirection(rawValue: pdfScrollDirectionRaw) ?? .vertical
+    }
+
+    private var resolvedPDFDisplayConfiguration: (displayMode: PDFDisplayMode, displayDirection: PDFDisplayDirection, displaysAsBook: Bool) {
+        IPadPDFDisplayConfiguration.resolve(
+            layoutMode: pdfPageLayoutMode,
+            scrollDirection: pdfScrollDirection,
+            isCompact: horizontalSizeClass == .compact
+        )
+    }
 
     init(
         url: URL,
@@ -327,11 +345,15 @@ struct PDFFilePreview: View {
     private var pdfSurface: some View {
         if let document {
             ZStack(alignment: .bottom) {
+                let displayConfig = resolvedPDFDisplayConfiguration
                 PDFKitReader(
                     document: document,
                     currentPage: $currentPage,
                     highlightRequest: $highlightRequest,
                     focusedSelection: $focusedSelection,
+                    displayMode: displayConfig.displayMode,
+                    displayDirection: displayConfig.displayDirection,
+                    displaysAsBook: displayConfig.displaysAsBook,
                     selectedAnnotationBounds: annotations.selectedAnnotation.map { ($0.page, $0.annotation.bounds) },
                     isInkMode: isPDFInkMode,
                     inkTool: pdfInkTool,
@@ -451,12 +473,38 @@ struct PDFFilePreview: View {
                             isPDFInkMode: isPDFInkMode,
                             isRegionExcerptMode: isRegionExcerptMode,
                             pdfDarkComfort: effectivePDFDarkComfort,
+                            layoutMode: pdfPageLayoutMode,
+                            scrollDirection: pdfScrollDirection,
+                            onSelectLayoutMode: { mode in
+                                activatePDFPane()
+                                pdfPageLayoutModeRaw = mode.rawValue
+                            },
+                            onSelectScrollDirection: { direction in
+                                activatePDFPane()
+                                pdfScrollDirectionRaw = direction.rawValue
+                            },
                             hasStudyNote: studyNoteURL != nil,
                             showsStudyNote: showsStudyNote,
                             isCompact: horizontalSizeClass == .compact,
                             theme: appearance.theme,
-                            onPreviousPage: { currentPage = max(1, currentPage - 1) },
-                            onNextPage: { if let d = self.document { currentPage = min(d.pageCount, currentPage + 1) } },
+                            onPreviousPage: {
+                                currentPage = IPadPDFDisplayConfiguration.pageStep(
+                                    layoutMode: pdfPageLayoutMode,
+                                    isCompact: horizontalSizeClass == .compact,
+                                    currentPage: currentPage,
+                                    pageCount: document.pageCount,
+                                    forward: false
+                                )
+                            },
+                            onNextPage: {
+                                currentPage = IPadPDFDisplayConfiguration.pageStep(
+                                    layoutMode: pdfPageLayoutMode,
+                                    isCompact: horizontalSizeClass == .compact,
+                                    currentPage: currentPage,
+                                    pageCount: document.pageCount,
+                                    forward: true
+                                )
+                            },
                             onCiteAction: { (showsStudyNote && isMarkdownStudyNote) ? insertCurrentPageReference() : copyPageReference() },
                             onToggleOutline: { foundation.toggleInspector(.outline, forDocumentURL: url) },
                             onPrimaryHighlight: { let p = preferredMarkupPreset; highlightRequest = .add(color: p.color, subtype: p.subtype) },

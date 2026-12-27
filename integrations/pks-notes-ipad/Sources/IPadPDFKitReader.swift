@@ -29,11 +29,116 @@ enum IPadPDFRegionExcerptGeometry {
     }
 }
 
+enum IPadPDFPageLayoutMode: String, CaseIterable, Identifiable {
+    case singlePage
+    case twoPageSpread
+    case bookMode
+
+    var id: String { rawValue }
+}
+
+enum IPadPDFScrollDirection: String, CaseIterable, Identifiable {
+    case vertical
+    case horizontal
+
+    var id: String { rawValue }
+}
+
+enum IPadPDFDisplayConfiguration {
+    static func resolve(
+        layoutMode: IPadPDFPageLayoutMode,
+        scrollDirection: IPadPDFScrollDirection,
+        isCompact: Bool
+    ) -> (displayMode: PDFDisplayMode, displayDirection: PDFDisplayDirection, displaysAsBook: Bool) {
+        let direction: PDFDisplayDirection = scrollDirection == .horizontal ? .horizontal : .vertical
+        let effectiveLayout: IPadPDFPageLayoutMode = isCompact ? .singlePage : layoutMode
+        switch effectiveLayout {
+        case .singlePage:
+            return (
+                displayMode: scrollDirection == .horizontal ? .singlePage : .singlePageContinuous,
+                displayDirection: direction,
+                displaysAsBook: false
+            )
+        case .twoPageSpread:
+            return (
+                displayMode: scrollDirection == .horizontal ? .twoUp : .twoUpContinuous,
+                displayDirection: direction,
+                displaysAsBook: false
+            )
+        case .bookMode:
+            return (
+                displayMode: scrollDirection == .horizontal ? .twoUp : .twoUpContinuous,
+                displayDirection: direction,
+                displaysAsBook: true
+            )
+        }
+    }
+
+    static func pageStep(
+        layoutMode: IPadPDFPageLayoutMode,
+        isCompact: Bool,
+        currentPage: Int,
+        pageCount: Int,
+        forward: Bool
+    ) -> Int {
+        guard pageCount > 0 else { return 1 }
+        let clampedCurrent = min(max(1, currentPage), pageCount)
+        let effectiveLayout: IPadPDFPageLayoutMode = isCompact ? .singlePage : layoutMode
+        let delta: Int
+        switch effectiveLayout {
+        case .singlePage:
+            delta = 1
+        case .twoPageSpread:
+            delta = 2
+        case .bookMode:
+            if forward {
+                delta = clampedCurrent == 1 ? 1 : 2
+            } else {
+                delta = clampedCurrent <= 2 ? 1 : 2
+            }
+        }
+        return forward
+            ? min(pageCount, clampedCurrent + delta)
+            : max(1, clampedCurrent - delta)
+    }
+
+    static func pageIndicatorText(
+        currentPage: Int,
+        pageCount: Int,
+        layoutMode: IPadPDFPageLayoutMode,
+        isCompact: Bool
+    ) -> String {
+        guard pageCount > 0 else { return "0 / 0" }
+        let clamped = min(max(1, currentPage), pageCount)
+        let effectiveLayout: IPadPDFPageLayoutMode = isCompact ? .singlePage : layoutMode
+        guard pageCount > 1 else { return "\(clamped) / \(pageCount)" }
+
+        switch effectiveLayout {
+        case .singlePage:
+            return "\(clamped) / \(pageCount)"
+        case .twoPageSpread:
+            let left = clamped % 2 == 1 ? clamped : clamped - 1
+            let right = min(pageCount, left + 1)
+            return right > left ? "\(left)–\(right) / \(pageCount)" : "\(left) / \(pageCount)"
+        case .bookMode:
+            if clamped == 1 {
+                return "1 / \(pageCount)"
+            }
+            let left = clamped % 2 == 0 ? clamped : clamped - 1
+            let right = min(pageCount, left + 1)
+            return right > left ? "\(left)–\(right) / \(pageCount)" : "\(left) / \(pageCount)"
+        }
+    }
+}
+
 struct PDFKitReader: UIViewRepresentable {
     let document: PDFDocument
     @Binding var currentPage: Int
     @Binding var highlightRequest: IPadPDFHighlightRequest?
     @Binding var focusedSelection: PDFSelection?
+    var displayMode: PDFDisplayMode = .singlePageContinuous
+    var displayDirection: PDFDisplayDirection = .vertical
+    var displaysAsBook: Bool = false
     var selectedAnnotationBounds: (PDFPage, CGRect)? = nil
     var isInkMode: Bool = false
     var inkTool: IPadPDFInkTool = .pen
@@ -58,8 +163,9 @@ struct PDFKitReader: UIViewRepresentable {
     func makeUIView(context: Context) -> PDFView {
         let view = PDFView()
         view.autoScales = true
-        view.displayMode = .singlePageContinuous
-        view.displayDirection = .vertical
+        view.displayMode = displayMode
+        view.displayDirection = displayDirection
+        view.displaysAsBook = displaysAsBook
         context.coordinator.attach(to: view)
         return view
     }
@@ -86,14 +192,41 @@ struct PDFKitReader: UIViewRepresentable {
         if view.document !== document {
             context.coordinator.flushPendingInkIfNeeded()
             view.document = document
+            view.displayMode = displayMode
+            view.displayDirection = displayDirection
+            view.displaysAsBook = displaysAsBook
             view.autoScales = true
             context.coordinator.lastPublishedPage = nil
             context.coordinator.pendingTargetPage = currentPage
             context.coordinator.lastCitedRegionsRevision = citedRegionsRevision
-        } else if context.coordinator.lastCitedRegionsRevision != citedRegionsRevision {
-            context.coordinator.lastCitedRegionsRevision = citedRegionsRevision
-            view.setNeedsDisplay()
-            view.documentView?.setNeedsDisplay()
+        } else {
+            let layoutChanged = view.displayMode != displayMode
+                || view.displayDirection != displayDirection
+                || view.displaysAsBook != displaysAsBook
+            if layoutChanged {
+                context.coordinator.flushPendingInkIfNeeded()
+                let anchorPageIndex = min(
+                    max(0, currentPage - 1),
+                    max(0, document.pageCount - 1)
+                )
+                view.displayMode = displayMode
+                view.displayDirection = displayDirection
+                view.displaysAsBook = displaysAsBook
+                view.autoScales = true
+                if view.window != nil && view.bounds.width > 1 && view.bounds.height > 1 {
+                    view.layoutDocumentView()
+                    if let anchorPage = document.page(at: anchorPageIndex) {
+                        view.go(to: anchorPage)
+                    }
+                    context.coordinator.updateSelectionHighlight(selectedAnnotationBounds)
+                }
+                context.coordinator.pendingTargetPage = currentPage
+            }
+            if context.coordinator.lastCitedRegionsRevision != citedRegionsRevision {
+                context.coordinator.lastCitedRegionsRevision = citedRegionsRevision
+                view.setNeedsDisplay()
+                view.documentView?.setNeedsDisplay()
+            }
         }
 
         let targetIndex = min(

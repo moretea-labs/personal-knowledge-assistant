@@ -1,0 +1,110 @@
+import PDFKit
+import UIKit
+import XCTest
+@testable import Leafspan
+
+final class LeafspanIPadPDFDisplayModeTests: XCTestCase {
+    private func makePDF(pageCount: Int) -> PDFDocument {
+        let pageRect = CGRect(x: 0, y: 0, width: 612, height: 792)
+        let data = UIGraphicsPDFRenderer(bounds: pageRect).pdfData { ctx in
+            for idx in 1...pageCount {
+                ctx.beginPage()
+                ("Page \(idx)" as NSString).draw(
+                    in: CGRect(x: 40, y: 40, width: 200, height: 40),
+                    withAttributes: [.font: UIFont.systemFont(ofSize: 20)]
+                )
+            }
+        }
+        return PDFDocument(data: data)!
+    }
+
+    func testResolveDisplayConfigurationForRegularAndCompact() {
+        let singleV = IPadPDFDisplayConfiguration.resolve(layoutMode: .singlePage, scrollDirection: .vertical, isCompact: false)
+        XCTAssertEqual(singleV.displayMode, .singlePageContinuous)
+        XCTAssertEqual(singleV.displayDirection, .vertical)
+        XCTAssertFalse(singleV.displaysAsBook)
+
+        let singleH = IPadPDFDisplayConfiguration.resolve(layoutMode: .singlePage, scrollDirection: .horizontal, isCompact: false)
+        XCTAssertEqual(singleH.displayMode, .singlePage)
+        XCTAssertEqual(singleH.displayDirection, .horizontal)
+        XCTAssertFalse(singleH.displaysAsBook)
+
+        let twoUpV = IPadPDFDisplayConfiguration.resolve(layoutMode: .twoPageSpread, scrollDirection: .vertical, isCompact: false)
+        XCTAssertEqual(twoUpV.displayMode, .twoUpContinuous)
+        XCTAssertEqual(twoUpV.displayDirection, .vertical)
+        XCTAssertFalse(twoUpV.displaysAsBook)
+
+        let bookH = IPadPDFDisplayConfiguration.resolve(layoutMode: .bookMode, scrollDirection: .horizontal, isCompact: false)
+        XCTAssertEqual(bookH.displayMode, .twoUp)
+        XCTAssertEqual(bookH.displayDirection, .horizontal)
+        XCTAssertTrue(bookH.displaysAsBook)
+
+        // Compact width always falls back to single page to keep text legible.
+        let compactBook = IPadPDFDisplayConfiguration.resolve(layoutMode: .bookMode, scrollDirection: .horizontal, isCompact: true)
+        XCTAssertEqual(compactBook.displayMode, .singlePage)
+        XCTAssertEqual(compactBook.displayDirection, .horizontal)
+        XCTAssertFalse(compactBook.displaysAsBook)
+    }
+
+    func testPageStepRespectsSpreadAndBookCover() {
+        // Two-page spread jumps by 2.
+        XCTAssertEqual(IPadPDFDisplayConfiguration.pageStep(layoutMode: .twoPageSpread, isCompact: false, currentPage: 1, pageCount: 6, forward: true), 3)
+        XCTAssertEqual(IPadPDFDisplayConfiguration.pageStep(layoutMode: .twoPageSpread, isCompact: false, currentPage: 5, pageCount: 6, forward: true), 6)
+        XCTAssertEqual(IPadPDFDisplayConfiguration.pageStep(layoutMode: .twoPageSpread, isCompact: false, currentPage: 3, pageCount: 6, forward: false), 1)
+
+        // Book mode keeps cover (page 1) standalone.
+        XCTAssertEqual(IPadPDFDisplayConfiguration.pageStep(layoutMode: .bookMode, isCompact: false, currentPage: 1, pageCount: 6, forward: true), 2)
+        XCTAssertEqual(IPadPDFDisplayConfiguration.pageStep(layoutMode: .bookMode, isCompact: false, currentPage: 2, pageCount: 6, forward: true), 4)
+        XCTAssertEqual(IPadPDFDisplayConfiguration.pageStep(layoutMode: .bookMode, isCompact: false, currentPage: 2, pageCount: 6, forward: false), 1)
+        XCTAssertEqual(IPadPDFDisplayConfiguration.pageStep(layoutMode: .bookMode, isCompact: false, currentPage: 4, pageCount: 6, forward: false), 2)
+
+        // Compact falls back to 1-page step.
+        XCTAssertEqual(IPadPDFDisplayConfiguration.pageStep(layoutMode: .twoPageSpread, isCompact: true, currentPage: 1, pageCount: 6, forward: true), 2)
+    }
+
+    func testPageIndicatorTextFormatting() {
+        XCTAssertEqual(IPadPDFDisplayConfiguration.pageIndicatorText(currentPage: 1, pageCount: 6, layoutMode: .singlePage, isCompact: false), "1 / 6")
+        XCTAssertEqual(IPadPDFDisplayConfiguration.pageIndicatorText(currentPage: 1, pageCount: 6, layoutMode: .twoPageSpread, isCompact: false), "1–2 / 6")
+        XCTAssertEqual(IPadPDFDisplayConfiguration.pageIndicatorText(currentPage: 2, pageCount: 6, layoutMode: .twoPageSpread, isCompact: false), "1–2 / 6")
+        XCTAssertEqual(IPadPDFDisplayConfiguration.pageIndicatorText(currentPage: 5, pageCount: 5, layoutMode: .twoPageSpread, isCompact: false), "5 / 5")
+
+        XCTAssertEqual(IPadPDFDisplayConfiguration.pageIndicatorText(currentPage: 1, pageCount: 6, layoutMode: .bookMode, isCompact: false), "1 / 6")
+        XCTAssertEqual(IPadPDFDisplayConfiguration.pageIndicatorText(currentPage: 2, pageCount: 6, layoutMode: .bookMode, isCompact: false), "2–3 / 6")
+        XCTAssertEqual(IPadPDFDisplayConfiguration.pageIndicatorText(currentPage: 3, pageCount: 6, layoutMode: .bookMode, isCompact: false), "2–3 / 6")
+        XCTAssertEqual(IPadPDFDisplayConfiguration.pageIndicatorText(currentPage: 6, pageCount: 6, layoutMode: .bookMode, isCompact: false), "6 / 6")
+
+        XCTAssertEqual(IPadPDFDisplayConfiguration.pageIndicatorText(currentPage: 2, pageCount: 6, layoutMode: .bookMode, isCompact: true), "2 / 6")
+        XCTAssertEqual(IPadPDFDisplayConfiguration.pageIndicatorText(currentPage: 1, pageCount: 1, layoutMode: .twoPageSpread, isCompact: false), "1 / 1")
+    }
+
+    @MainActor
+    func testPDFViewSpreadAndBookCoordinateRoundTrip() {
+        let doc = makePDF(pageCount: 4)
+        let pdfView = PDFView(frame: CGRect(x: 0, y: 0, width: 1024, height: 768))
+        pdfView.document = doc
+        pdfView.displayMode = .twoUp
+        pdfView.displayDirection = .horizontal
+        pdfView.displaysAsBook = true
+        pdfView.autoScales = true
+        pdfView.layoutDocumentView()
+
+        if let page2 = doc.page(at: 1), let page3 = doc.page(at: 2) {
+            pdfView.go(to: page2)
+            pdfView.layoutDocumentView()
+
+            let pt2 = CGPoint(x: 120, y: 200)
+            let viewPt2 = pdfView.convert(pt2, from: page2)
+            let resolved2 = pdfView.convert(viewPt2, to: page2)
+            XCTAssertEqual(resolved2.x, pt2.x, accuracy: 1.5)
+            XCTAssertEqual(resolved2.y, pt2.y, accuracy: 1.5)
+
+            let pt3 = CGPoint(x: 180, y: 320)
+            let viewPt3 = pdfView.convert(pt3, from: page3)
+            let resolved3 = pdfView.convert(viewPt3, to: page3)
+            XCTAssertEqual(resolved3.x, pt3.x, accuracy: 1.5)
+            XCTAssertEqual(resolved3.y, pt3.y, accuracy: 1.5)
+        } else {
+            XCTFail("Expected 4 pages in synthetic PDF")
+        }
+    }
+}

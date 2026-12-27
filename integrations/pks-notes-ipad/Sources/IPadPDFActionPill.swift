@@ -66,6 +66,10 @@ struct IPadPDFActionPill<SearchPopover: View, OutlinePopover: View, HighlightsPo
     let isPDFInkMode: Bool
     let isRegionExcerptMode: Bool
     let pdfDarkComfort: Bool
+    var layoutMode: IPadPDFPageLayoutMode = .singlePage
+    var scrollDirection: IPadPDFScrollDirection = .vertical
+    var onSelectLayoutMode: ((IPadPDFPageLayoutMode) -> Void)? = nil
+    var onSelectScrollDirection: ((IPadPDFScrollDirection) -> Void)? = nil
     let hasStudyNote: Bool
     let showsStudyNote: Bool
     let isCompact: Bool
@@ -177,6 +181,7 @@ struct IPadPDFActionPill<SearchPopover: View, OutlinePopover: View, HighlightsPo
                     highlightMenu
                     regionExcerptButton
                     inkModeButton
+                    displayModeMenu
                     darkComfortButton
                     divider
                     studyNoteMenu
@@ -272,6 +277,29 @@ struct IPadPDFActionPill<SearchPopover: View, OutlinePopover: View, HighlightsPo
                 Label(String(localized: "PDF Dark Comfort"), systemImage: pdfDarkComfort ? "moon.stars.fill" : "moon.stars")
             }
             .accessibilityIdentifier("leafspan.pdf.darkComfort")
+            if let onSelectScrollDirection {
+                Menu {
+                    Button {
+                        onSelectScrollDirection(.vertical)
+                    } label: {
+                        Label(
+                            String(localized: "Vertical Scroll"),
+                            systemImage: scrollDirection == .vertical ? "checkmark" : "arrow.up.and.down"
+                        )
+                    }
+                    Button {
+                        onSelectScrollDirection(.horizontal)
+                    } label: {
+                        Label(
+                            String(localized: "Horizontal Paging"),
+                            systemImage: scrollDirection == .horizontal ? "checkmark" : "arrow.left.and.right"
+                        )
+                    }
+                } label: {
+                    Label(String(localized: "Page Layout"), systemImage: scrollDirection == .horizontal ? "arrow.left.and.right" : "arrow.up.and.down")
+                }
+                .accessibilityIdentifier("leafspan.pdf.displayMode.compact")
+            }
             Divider()
             if hasStudyNote {
                 Button {
@@ -353,7 +381,14 @@ struct IPadPDFActionPill<SearchPopover: View, OutlinePopover: View, HighlightsPo
         .foregroundStyle(currentPage <= 1 ? theme.mutedInk : theme.ink)
         .accessibilityLabel(String(localized: "Previous Page"))
 
-        Text("\(currentPage) / \(pageCount)")
+        Text(
+            IPadPDFDisplayConfiguration.pageIndicatorText(
+                currentPage: currentPage,
+                pageCount: pageCount,
+                layoutMode: layoutMode,
+                isCompact: isCompact
+            )
+        )
             .font(.subheadline.weight(.semibold).monospacedDigit())
             .foregroundStyle(theme.ink)
             .padding(.horizontal, 6)
@@ -644,6 +679,79 @@ struct IPadPDFActionPill<SearchPopover: View, OutlinePopover: View, HighlightsPo
         .accessibilityAddTraits(isPDFInkMode ? .isSelected : [])
         .accessibilityRemoveTraits(isPDFInkMode ? [] : .isSelected)
         .accessibilityIdentifier("leafspan.pdf.ink")
+    }
+
+    private var displayModeIconName: String {
+        switch layoutMode {
+        case .singlePage:
+            return scrollDirection == .horizontal ? "doc.plaintext" : "doc"
+        case .twoPageSpread:
+            return "book"
+        case .bookMode:
+            return "book.pages"
+        }
+    }
+
+    private var displayModeMenu: some View {
+        Menu {
+            Section(String(localized: "Page Layout")) {
+                Button {
+                    onSelectLayoutMode?(.singlePage)
+                } label: {
+                    Label(
+                        String(localized: "Single Page"),
+                        systemImage: layoutMode == .singlePage ? "checkmark" : "doc"
+                    )
+                }
+                .accessibilityIdentifier("leafspan.pdf.layout.single")
+                Button {
+                    onSelectLayoutMode?(.twoPageSpread)
+                } label: {
+                    Label(
+                        String(localized: "Two-Page Spread"),
+                        systemImage: layoutMode == .twoPageSpread ? "checkmark" : "book"
+                    )
+                }
+                .accessibilityIdentifier("leafspan.pdf.layout.twoUp")
+                Button {
+                    onSelectLayoutMode?(.bookMode)
+                } label: {
+                    Label(
+                        String(localized: "Book Mode (Cover Separate)"),
+                        systemImage: layoutMode == .bookMode ? "checkmark" : "book.pages"
+                    )
+                }
+                .accessibilityIdentifier("leafspan.pdf.layout.book")
+            }
+            Divider()
+            Section(String(localized: "Scroll Direction")) {
+                Button {
+                    onSelectScrollDirection?(.vertical)
+                } label: {
+                    Label(
+                        String(localized: "Vertical Scroll"),
+                        systemImage: scrollDirection == .vertical ? "checkmark" : "arrow.up.and.down"
+                    )
+                }
+                .accessibilityIdentifier("leafspan.pdf.scroll.vertical")
+                Button {
+                    onSelectScrollDirection?(.horizontal)
+                } label: {
+                    Label(
+                        String(localized: "Horizontal Paging"),
+                        systemImage: scrollDirection == .horizontal ? "checkmark" : "arrow.left.and.right"
+                    )
+                }
+                .accessibilityIdentifier("leafspan.pdf.scroll.horizontal")
+            }
+        } label: {
+            Image(systemName: displayModeIconName)
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(layoutMode == .singlePage && scrollDirection == .vertical ? theme.ink : theme.accent)
+                .pdfPillInteractiveTarget()
+        }
+        .accessibilityLabel(String(localized: "Page Layout"))
+        .accessibilityIdentifier("leafspan.pdf.displayMode")
     }
 
     private var darkComfortButton: some View {
