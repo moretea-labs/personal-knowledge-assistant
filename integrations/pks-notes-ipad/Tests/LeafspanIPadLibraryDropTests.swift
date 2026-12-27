@@ -1,0 +1,104 @@
+import Foundation
+import LeafspanShared
+import XCTest
+@testable import Leafspan
+
+final class LeafspanIPadLibraryDropTests: XCTestCase {
+    private func makeTempWorkspace() throws -> URL {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("leafspan-drop-tests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir
+    }
+
+    func testClassifyInternalMoveAndGuards() throws {
+        let root = try makeTempWorkspace()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let folderA = root.appendingPathComponent("FolderA", isDirectory: true)
+        let folderB = root.appendingPathComponent("FolderB", isDirectory: true)
+        let childFolder = folderA.appendingPathComponent("Child", isDirectory: true)
+        let noteInRoot = root.appendingPathComponent("Note.md")
+
+        XCTAssertEqual(
+            IPadLibraryDropPolicy.classify(droppedURL: noteInRoot, destinationFolder: folderA, workspaceRoot: root),
+            .move(sourceURL: noteInRoot)
+        )
+        // Same parent directory -> ignored
+        XCTAssertEqual(
+            IPadLibraryDropPolicy.classify(droppedURL: noteInRoot, destinationFolder: root, workspaceRoot: root),
+            .ignored
+        )
+        // Dropping folder onto itself -> ignored
+        XCTAssertEqual(
+            IPadLibraryDropPolicy.classify(droppedURL: folderA, destinationFolder: folderA, workspaceRoot: root),
+            .ignored
+        )
+        // Dropping folder into its own descendant -> ignored
+        XCTAssertEqual(
+            IPadLibraryDropPolicy.classify(droppedURL: folderA, destinationFolder: childFolder, workspaceRoot: root),
+            .ignored
+        )
+        // Moving folder into sibling folder -> allowed
+        XCTAssertEqual(
+            IPadLibraryDropPolicy.classify(droppedURL: folderA, destinationFolder: folderB, workspaceRoot: root),
+            .move(sourceURL: folderA)
+        )
+    }
+
+    func testClassifyExternalFilesAndNonFileURLs() throws {
+        let root = try makeTempWorkspace()
+        let externalDir = try makeTempWorkspace()
+        defer {
+            try? FileManager.default.removeItem(at: root)
+            try? FileManager.default.removeItem(at: externalDir)
+        }
+
+        let externalPDF = externalDir.appendingPathComponent("Paper.pdf")
+        let externalMD = externalDir.appendingPathComponent("Clip.md")
+        let unsupported = externalDir.appendingPathComponent("Archive.zip")
+        let webURL = URL(string: "https://example.com/file.pdf")!
+
+        XCTAssertEqual(
+            IPadLibraryDropPolicy.classify(droppedURL: externalPDF, destinationFolder: root, workspaceRoot: root),
+            .importExternal(sourceURL: externalPDF)
+        )
+        XCTAssertEqual(
+            IPadLibraryDropPolicy.classify(droppedURL: externalMD, destinationFolder: root, workspaceRoot: root),
+            .importExternal(sourceURL: externalMD)
+        )
+        XCTAssertEqual(
+            IPadLibraryDropPolicy.classify(droppedURL: unsupported, destinationFolder: root, workspaceRoot: root),
+            .ignored
+        )
+        XCTAssertEqual(
+            IPadLibraryDropPolicy.classify(droppedURL: webURL, destinationFolder: root, workspaceRoot: root),
+            .ignored
+        )
+    }
+
+    func testDeduplicatedURLsPreservesOrder() {
+        let a = URL(fileURLWithPath: "/tmp/a.md")
+        let aDup = URL(fileURLWithPath: "/tmp//a.md")
+        let b = URL(fileURLWithPath: "/tmp/b.pdf")
+
+        let deduped = IPadLibraryDropPolicy.deduplicatedURLs([a, aDup, b, b])
+        XCTAssertEqual(deduped, [a, b])
+    }
+
+    func testSummaryToast() {
+        XCTAssertNil(IPadLibraryDropPolicy.summaryToast(movedCount: 0, importedCount: 0, destinationName: "Inbox"))
+        XCTAssertEqual(
+            IPadLibraryDropPolicy.summaryToast(movedCount: 1, importedCount: 0, destinationName: "Inbox"),
+            "Moved 1 item to Inbox"
+        )
+        XCTAssertEqual(
+            IPadLibraryDropPolicy.summaryToast(movedCount: 0, importedCount: 2, destinationName: "All Files"),
+            "Imported 2 items to All Files"
+        )
+        XCTAssertEqual(
+            IPadLibraryDropPolicy.summaryToast(movedCount: 1, importedCount: 2, destinationName: "Study"),
+            "Moved 1 and imported 2 items to Study"
+        )
+    }
+}

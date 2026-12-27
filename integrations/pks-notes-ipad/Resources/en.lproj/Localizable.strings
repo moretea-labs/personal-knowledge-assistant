@@ -854,3 +854,8 @@
 "Image" = "Image";
 "Folder" = "Folder";
 "Document" = "Document";
+"Moved 1 item to %@" = "Moved 1 item to %@";
+"Moved %d items to %@" = "Moved %d items to %@";
+"Imported 1 item to %@" = "Imported 1 item to %@";
+"Imported %d items to %@" = "Imported %d items to %@";
+"Moved %d and imported %d items to %@" = "Moved %d and imported %d items to %@";

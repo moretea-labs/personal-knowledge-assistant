@@ -40,6 +40,7 @@ struct IPadLibraryHubView: View {
     @State private var showsBatchDeleteAlert = false
     @State private var shelfToastMessage: String?
     @State private var shelfToastTask: Task<Void, Never>?
+    @State private var isShelfDropTargeted = false
     @AppStorage("leafspan.ipad.libraryDisplayMode") private var displayModeRaw = IPadLibraryDisplayMode.grid.rawValue
     @AppStorage("leafspan.ipad.librarySortOrder") private var sortOrderRaw = IPadLibrarySortOrder.name.rawValue
 
@@ -543,6 +544,25 @@ struct IPadLibraryHubView: View {
                 }
             }
         }
+        .overlay {
+            if isShelfDropTargeted {
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .strokeBorder(appearance.theme.accent.opacity(0.65), style: StrokeStyle(lineWidth: 2, dash: [8, 6]))
+                    .padding(6)
+                    .allowsHitTesting(false)
+            }
+        }
+        .dropDestination(for: URL.self) { urls, _ in
+            handleLibraryDrop(
+                urls: urls,
+                onto: currentFolder?.url,
+                destinationName: currentFolder?.name ?? String(localized: "All Files")
+            )
+        } isTargeted: { targeted in
+            withAnimation(.easeInOut(duration: 0.14)) {
+                isShelfDropTargeted = targeted
+            }
+        }
         .overlay(alignment: .bottom) {
             VStack(spacing: 10) {
                 if let shelfToastMessage {
@@ -766,8 +786,59 @@ struct IPadLibraryHubView: View {
         )
     }
 
+    private func handleLibraryDrop(
+        urls: [URL],
+        onto targetFolderURL: URL?,
+        destinationName: String
+    ) -> Bool {
+        guard let root = workspace.root else { return false }
+        let destination = targetFolderURL ?? root
+        let uniqueURLs = IPadLibraryDropPolicy.deduplicatedURLs(urls)
+        var movedCount = 0
+        var importedCount = 0
+
+        for url in uniqueURLs {
+            switch IPadLibraryDropPolicy.classify(
+                droppedURL: url,
+                destinationFolder: destination,
+                workspaceRoot: root
+            ) {
+            case .move(let sourceURL):
+                let doc = workspace.document(at: sourceURL)
+                    ?? LeafspanDocument(url: sourceURL, kind: LeafspanDocumentKind(url: sourceURL))
+                if workspace.moveDocument(doc, toFolder: destination) {
+                    movedCount += 1
+                }
+            case .importExternal(let sourceURL):
+                if workspace.importDocument(from: sourceURL, inDirectory: destination) != nil {
+                    importedCount += 1
+                }
+            case .ignored:
+                continue
+            }
+        }
+
+        if let toast = IPadLibraryDropPolicy.summaryToast(
+            movedCount: movedCount,
+            importedCount: importedCount,
+            destinationName: destinationName
+        ) {
+            showShelfToast(toast)
+        }
+        return movedCount > 0 || importedCount > 0
+    }
+
     private var breadcrumbBar: some View {
-        IPadLibraryBreadcrumbBar(folderStack: $folderStack)
+        IPadLibraryBreadcrumbBar(folderStack: $folderStack) { urls, targetURL in
+            let destName: String
+            if let targetURL,
+               let match = folderStack.first(where: { $0.url.standardizedFileURL == targetURL.standardizedFileURL }) {
+                destName = match.name
+            } else {
+                destName = String(localized: "All Files")
+            }
+            return handleLibraryDrop(urls: urls, onto: targetURL, destinationName: destName)
+        }
     }
 
     private var compactSectionStrip: some View {
@@ -794,6 +865,9 @@ struct IPadLibraryHubView: View {
             isSelecting: isSelecting,
             isSelected: isSelecting && selectedDocumentIDs.contains(item.id),
             onTap: { handleItemTap(item) },
+            onDropURLs: { urls in
+                handleLibraryDrop(urls: urls, onto: item.url, destinationName: item.name)
+            },
             contextMenuContent: { documentContextMenu(for: item) }
         )
     }
@@ -832,6 +906,9 @@ struct IPadLibraryHubView: View {
             isSelecting: isSelecting,
             isSelected: isSelecting && selectedDocumentIDs.contains(item.id),
             onTap: { handleItemTap(item) },
+            onDropURLs: item.kind == .folder ? { urls in
+                handleLibraryDrop(urls: urls, onto: item.url, destinationName: item.name)
+            } : nil,
             contextMenuContent: { documentContextMenu(for: item) }
         )
     }

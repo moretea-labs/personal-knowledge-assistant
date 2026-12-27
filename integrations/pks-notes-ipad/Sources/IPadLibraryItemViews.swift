@@ -192,10 +192,14 @@ struct IPadLibraryCompactFolderCard<MenuContent: View>: View {
     let isSelecting: Bool
     let isSelected: Bool
     let onTap: () -> Void
+    var onDropURLs: (([URL]) -> Bool)? = nil
     @ViewBuilder let contextMenuContent: () -> MenuContent
+
+    @State private var isDropTargeted = false
 
     var body: some View {
         let tint = item.kind.iPadTint(theme: appearance.theme)
+        let isHighlighted = isSelected || isDropTargeted
         Button(action: onTap) {
             HStack(spacing: 10) {
                 Image(systemName: "folder.fill")
@@ -227,13 +231,13 @@ struct IPadLibraryCompactFolderCard<MenuContent: View>: View {
             .padding(.vertical, 10)
             .background(
                 RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .fill(isSelected ? appearance.theme.selectionFill : appearance.theme.surface)
+                    .fill(isHighlighted ? appearance.theme.selectionFill : appearance.theme.surface)
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 12, style: .continuous)
                     .strokeBorder(
-                        isSelected ? appearance.theme.accent : appearance.theme.hairline,
-                        lineWidth: isSelected ? 1.5 : 0.75
+                        isHighlighted ? appearance.theme.accent : appearance.theme.hairline,
+                        lineWidth: isDropTargeted ? 2.0 : (isSelected ? 1.5 : 0.75)
                     )
             )
             .contentShape(Rectangle())
@@ -242,6 +246,18 @@ struct IPadLibraryCompactFolderCard<MenuContent: View>: View {
         .hoverEffect(.highlight)
         .accessibilityIdentifier("leafspan.library.card.\(item.url.lastPathComponent)")
         .draggable(item.url)
+        .dropDestination(for: URL.self) { urls, _ in
+            guard let onDropURLs else { return false }
+            return onDropURLs(urls)
+        } isTargeted: { targeted in
+            guard onDropURLs != nil else {
+                isDropTargeted = false
+                return
+            }
+            withAnimation(.easeInOut(duration: 0.14)) {
+                isDropTargeted = targeted
+            }
+        }
         .contextMenu { contextMenuContent() }
     }
 }
@@ -254,11 +270,15 @@ struct IPadLibraryShelfListRow<MenuContent: View>: View {
     let isSelecting: Bool
     let isSelected: Bool
     let onTap: () -> Void
+    var onDropURLs: (([URL]) -> Bool)? = nil
     @ViewBuilder let contextMenuContent: () -> MenuContent
+
+    @State private var isDropTargeted = false
 
     var body: some View {
         let tint = item.kind.iPadTint(theme: appearance.theme)
         let isFav = item.kind.opensInsideLeafspan && workspace.isFavorite(item)
+        let isHighlighted = isSelected || isDropTargeted
         return HStack(spacing: 12) {
             Button(action: onTap) {
                 HStack(spacing: 12) {
@@ -310,10 +330,22 @@ struct IPadLibraryShelfListRow<MenuContent: View>: View {
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
-        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(isSelected ? appearance.theme.selectionFill : appearance.theme.surface.opacity(0.65)))
-        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(isSelected ? appearance.theme.accent.opacity(0.55) : appearance.theme.hairline.opacity(0.6), lineWidth: isSelected ? 1.2 : 0.5))
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(isHighlighted ? appearance.theme.selectionFill : appearance.theme.surface.opacity(0.65)))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(isHighlighted ? appearance.theme.accent.opacity(isDropTargeted ? 0.9 : 0.55) : appearance.theme.hairline.opacity(0.6), lineWidth: isDropTargeted ? 1.8 : (isSelected ? 1.2 : 0.5)))
         .hoverEffect(.highlight)
         .draggable(item.url)
+        .dropDestination(for: URL.self) { urls, _ in
+            guard item.kind == .folder, let onDropURLs else { return false }
+            return onDropURLs(urls)
+        } isTargeted: { targeted in
+            guard item.kind == .folder, onDropURLs != nil else {
+                isDropTargeted = false
+                return
+            }
+            withAnimation(.easeInOut(duration: 0.14)) {
+                isDropTargeted = targeted
+            }
+        }
         .contextMenu { contextMenuContent() }
     }
 }

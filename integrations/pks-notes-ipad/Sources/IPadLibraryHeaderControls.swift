@@ -234,37 +234,78 @@ struct IPadLibraryBreadcrumbBar: View {
     @EnvironmentObject private var appearance: IPadAppearanceStore
 
     @Binding var folderStack: [LeafspanDocument]
+    var onDropURLs: (([URL], URL?) -> Bool)? = nil
+
+    @State private var targetedBreadcrumbID: String?
 
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 6) {
+                let isRootTargeted = targetedBreadcrumbID == "__root__"
                 Button {
                     folderStack = []
                 } label: {
                     Text(String(localized: "All Files"))
                         .font(.system(size: 20, weight: .semibold, design: appearance.fontStyle.fontDesign))
-                        .foregroundStyle(appearance.theme.secondaryInk)
+                        .foregroundStyle(isRootTargeted ? appearance.theme.accent : appearance.theme.secondaryInk)
+                        .padding(.horizontal, isRootTargeted ? 8 : 0)
                         .frame(minHeight: LeafspanDesignMetrics.minimumInteractiveTarget)
+                        .background(
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .fill(isRootTargeted ? appearance.theme.selectionFill : Color.clear)
+                        )
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .dropDestination(for: URL.self) { urls, _ in
+                    guard let onDropURLs else { return false }
+                    return onDropURLs(urls, nil)
+                } isTargeted: { targeted in
+                    guard onDropURLs != nil else { return }
+                    withAnimation(.easeInOut(duration: 0.14)) {
+                        if targeted {
+                            targetedBreadcrumbID = "__root__"
+                        } else if targetedBreadcrumbID == "__root__" {
+                            targetedBreadcrumbID = nil
+                        }
+                    }
+                }
 
                 ForEach(Array(folderStack.enumerated()), id: \.element.id) { idx, folder in
                     Image(systemName: "chevron.right")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(appearance.theme.mutedInk)
                     let isLast = idx == folderStack.count - 1
+                    let isTargeted = targetedBreadcrumbID == folder.id
                     Button {
                         folderStack = Array(folderStack.prefix(idx + 1))
                     } label: {
                         Text(folder.name)
                             .font(.system(size: 20, weight: isLast ? .bold : .semibold, design: appearance.fontStyle.fontDesign))
-                            .foregroundStyle(isLast ? appearance.theme.ink : appearance.theme.secondaryInk)
+                            .foregroundStyle(isTargeted ? appearance.theme.accent : (isLast ? appearance.theme.ink : appearance.theme.secondaryInk))
                             .lineLimit(1)
+                            .padding(.horizontal, isTargeted ? 8 : 0)
                             .frame(minHeight: LeafspanDesignMetrics.minimumInteractiveTarget)
+                            .background(
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .fill(isTargeted ? appearance.theme.selectionFill : Color.clear)
+                            )
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    .dropDestination(for: URL.self) { urls, _ in
+                        guard let onDropURLs else { return false }
+                        return onDropURLs(urls, folder.url)
+                    } isTargeted: { targeted in
+                        guard onDropURLs != nil else { return }
+                        withAnimation(.easeInOut(duration: 0.14)) {
+                            if targeted {
+                                targetedBreadcrumbID = folder.id
+                            } else if targetedBreadcrumbID == folder.id {
+                                targetedBreadcrumbID = nil
+                            }
+                        }
+                    }
                 }
             }
         }

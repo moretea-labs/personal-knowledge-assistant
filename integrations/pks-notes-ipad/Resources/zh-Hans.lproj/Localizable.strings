@@ -854,3 +854,8 @@
 "Image" = "图片";
 "Folder" = "文件夹";
 "Document" = "文档";
+"Moved 1 item to %@" = "已将 1 项移至%@";
+"Moved %d items to %@" = "已将 %d 项移至%@";
+"Imported 1 item to %@" = "已将 1 项导入%@";
+"Imported %d items to %@" = "已将 %d 项导入%@";
+"Moved %d and imported %d items to %@" = "已将 %d 项移动并导入 %d 项至%@";
