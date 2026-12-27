@@ -3953,4 +3953,33 @@ final class LeafspanIPadLifecycleTests: XCTestCase {
         XCTAssertEqual(img.size.width, 64, accuracy: 0.5)
         XCTAssertEqual(img.size.height, 32, accuracy: 0.5)
     }
+
+    func testInkPagePayloadCacheLRUAndNeighborIndices() {
+        var cache = IPadInkPagePayloadCache(maxEntries: 3)
+        let l1 = LeafspanInkLayerID(rawValue: "layer-1")
+        let l2 = LeafspanInkLayerID(rawValue: "layer-2")
+        let l3 = LeafspanInkLayerID(rawValue: "layer-3")
+        let l4 = LeafspanInkLayerID(rawValue: "layer-4")
+
+        cache.set(Data([1]), for: l1)
+        cache.set(Data([2]), for: l2)
+        cache.set(Data([3]), for: l3)
+        XCTAssertEqual(cache.payload(for: l1), Data([1])) // touches l1; l2 is now LRU
+
+        cache.set(Data([4]), for: l4)
+        XCTAssertFalse(cache.contains(layerID: l2))
+        XCTAssertEqual(cache.payload(for: l1), Data([1]))
+        XCTAssertEqual(cache.payload(for: l3), Data([3]))
+        XCTAssertEqual(cache.payload(for: l4), Data([4]))
+
+        cache.remove(layerID: l3)
+        XCTAssertFalse(cache.contains(layerID: l3))
+        cache.removeAll()
+        XCTAssertFalse(cache.contains(layerID: l1))
+
+        XCTAssertEqual(IPadInkPagePayloadCache.neighborIndices(around: 0, pageCount: 3), [1])
+        XCTAssertEqual(IPadInkPagePayloadCache.neighborIndices(around: 1, pageCount: 3), [0, 2])
+        XCTAssertEqual(IPadInkPagePayloadCache.neighborIndices(around: 2, pageCount: 3), [1])
+        XCTAssertEqual(IPadInkPagePayloadCache.neighborIndices(around: 0, pageCount: 1), [])
+    }
 }

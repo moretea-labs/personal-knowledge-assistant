@@ -4,6 +4,77 @@ import Vision
 import SwiftUI
 import UIKit
 
+enum IPadHandwrittenHaptics {
+    @MainActor static func selectionChanged() {
+        let generator = UISelectionFeedbackGenerator()
+        generator.selectionChanged()
+    }
+
+    @MainActor static func pageTurn() {
+        let generator = UIImpactFeedbackGenerator(style: .light)
+        generator.impactOccurred()
+    }
+
+    @MainActor static func undoRedo() {
+        let generator = UIImpactFeedbackGenerator(style: .light)
+        generator.impactOccurred()
+    }
+
+    @MainActor static func destructiveConfirm() {
+        let generator = UINotificationFeedbackGenerator()
+        generator.notificationOccurred(.warning)
+    }
+}
+
+struct IPadInkPagePayloadCache {
+    let maxEntries: Int
+    private var payloads: [LeafspanInkLayerID: Data] = [:]
+    private var order: [LeafspanInkLayerID] = []
+
+    init(maxEntries: Int = 6) {
+        self.maxEntries = max(1, maxEntries)
+    }
+
+    func contains(layerID: LeafspanInkLayerID) -> Bool {
+        payloads[layerID] != nil
+    }
+
+    mutating func payload(for layerID: LeafspanInkLayerID) -> Data? {
+        guard let value = payloads[layerID] else { return nil }
+        touch(layerID)
+        return value
+    }
+
+    mutating func set(_ payload: Data, for layerID: LeafspanInkLayerID) {
+        payloads[layerID] = payload
+        touch(layerID)
+        while order.count > maxEntries {
+            let evicted = order.removeFirst()
+            payloads.removeValue(forKey: evicted)
+        }
+    }
+
+    mutating func remove(layerID: LeafspanInkLayerID) {
+        payloads.removeValue(forKey: layerID)
+        order.removeAll { $0 == layerID }
+    }
+
+    mutating func removeAll() {
+        payloads.removeAll()
+        order.removeAll()
+    }
+
+    private mutating func touch(_ layerID: LeafspanInkLayerID) {
+        order.removeAll { $0 == layerID }
+        order.append(layerID)
+    }
+
+    static func neighborIndices(around currentIndex: Int, pageCount: Int) -> [Int] {
+        guard pageCount > 0 else { return [] }
+        return [currentIndex - 1, currentIndex + 1].filter { $0 >= 0 && $0 < pageCount }
+    }
+}
+
 private enum IPadPaperTemplate: String, CaseIterable, Identifiable {
     case dotGrid
     case lined
@@ -127,6 +198,8 @@ struct IPadHandwrittenNoteView: View {
         var editRedoOrder: [EditHistorySource] = []
     }
     @State private var pageEditHistoryByID: [LeafspanInkPageID: PageEditHistory] = [:]
+    @State private var pagePayloadCache = IPadInkPagePayloadCache()
+    @State private var preloadTask: Task<Void, Never>?
     @State private var pendingProgrammaticInkCallbacks = 0
     @State private var programmaticInkResetTask: Task<Void, Never>?
 
@@ -1404,6 +1477,9 @@ struct IPadHandwrittenNoteView: View {
                     )
                     editRedoOrder.append(.pageClear)
                     inkState.replaceDrawingPayload(snap.inkPayload, clearsUndo: false)
+                    if let layer = loadedLayer {
+                        pagePayloadCache.set(snap.inkPayload, for: layer.id)
+                    }
                     scheduleSave(payload: snap.inkPayload)
                     current.nodes = snap.diagram.nodes
                     current.connectors = snap.diagram.connectors
@@ -1411,6 +1487,7 @@ struct IPadHandwrittenNoteView: View {
                     selectedNodeID = nil
                     connectingFromNodeID = nil
                     persistDescriptor(current)
+                    IPadHandwrittenHaptics.undoRedo()
                     return
                 }
             case .diagram:
@@ -1423,6 +1500,7 @@ struct IPadHandwrittenNoteView: View {
                     selectedNodeID = nil
                     connectingFromNodeID = nil
                     persistDescriptor(current)
+                    IPadHandwrittenHaptics.undoRedo()
                     return
                 }
             case .ink:
@@ -1430,6 +1508,7 @@ struct IPadHandwrittenNoteView: View {
                     editRedoOrder.append(.ink)
                     beginProgrammaticInkUndoRedo()
                     inkState.undo()
+                    IPadHandwrittenHaptics.undoRedo()
                     return
                 }
             }
@@ -1483,6 +1562,9 @@ struct IPadHandwrittenNoteView: View {
                     )
                     editUndoOrder.append(.pageClear)
                     inkState.replaceDrawingPayload(snap.inkPayload, clearsUndo: false)
+                    if let layer = loadedLayer {
+                        pagePayloadCache.set(snap.inkPayload, for: layer.id)
+                    }
                     scheduleSave(payload: snap.inkPayload)
                     current.nodes = snap.diagram.nodes
                     current.connectors = snap.diagram.connectors
@@ -1490,6 +1572,7 @@ struct IPadHandwrittenNoteView: View {
                     selectedNodeID = nil
                     connectingFromNodeID = nil
                     persistDescriptor(current)
+                    IPadHandwrittenHaptics.undoRedo()
                     return
                 }
             case .diagram:
@@ -1502,6 +1585,7 @@ struct IPadHandwrittenNoteView: View {
                     selectedNodeID = nil
                     connectingFromNodeID = nil
                     persistDescriptor(current)
+                    IPadHandwrittenHaptics.undoRedo()
                     return
                 }
             case .ink:
@@ -2067,6 +2151,9 @@ struct IPadHandwrittenNoteView: View {
             isShapeSelectMode = false
             selectedNodeID = nil
             connectingFromNodeID = nil
+            if inkState.tool.kind != kind || isShapeSelectMode {
+                IPadHandwrittenHaptics.selectionChanged()
+            }
             inkState.tool.kind = kind
             applyToolSettings()
         } label: {
@@ -2163,6 +2250,9 @@ struct IPadHandwrittenNoteView: View {
         loadErrorMessage = nil
         // Nothing is loaded in the canvas until `loadPagePayload` finishes for this document.
         pageLoadTask?.cancel()
+        preloadTask?.cancel()
+        preloadTask = nil
+        pagePayloadCache.removeAll()
         loadedLayer = nil
         packageGeneration &+= 1
         if let savedRaw = UserDefaults.standard.string(forKey: paperPreferenceKey),
@@ -2249,15 +2339,54 @@ struct IPadHandwrittenNoteView: View {
             inkState.replaceDrawingPayload(Data())
             return
         }
+        if let cachedPayload = pagePayloadCache.payload(for: layer.id) {
+            guard !Task.isCancelled,
+                  layerForPage(at: currentPageIndex)?.pageID == layer.pageID else { return }
+            inkState.activeUndoScopeKey = layer.pageID.rawValue
+            inkState.replaceDrawingPayload(cachedPayload, clearsUndo: false)
+            loadedLayer = layer
+            scheduleNeighborPreload(around: index)
+            return
+        }
         // Let queued writes (e.g. the ink of the page just left, a duplicated
         // page's copy, or a just-closed view's flush) land before reading back.
         await IPadInkPackageSaveCoordinator.shared.waitForPendingWrites(at: url)
         let payload = (try? await store.loadPayload(for: layer)) ?? Data()
         guard !Task.isCancelled,
               layerForPage(at: currentPageIndex)?.pageID == layer.pageID else { return }
+        pagePayloadCache.set(payload, for: layer.id)
         inkState.activeUndoScopeKey = layer.pageID.rawValue
         inkState.replaceDrawingPayload(payload, clearsUndo: false)
         loadedLayer = layer
+        scheduleNeighborPreload(around: index)
+    }
+
+    private func scheduleNeighborPreload(around index: Int) {
+        preloadTask?.cancel()
+        guard let currentDesc = descriptor else { return }
+        let neighbors = IPadInkPagePayloadCache.neighborIndices(
+            around: index,
+            pageCount: currentDesc.pages.count
+        )
+        let targets: [LeafspanInkLayerDescriptor] = neighbors.compactMap { neighborIndex in
+            guard let layer = layerForPage(at: neighborIndex),
+                  !pagePayloadCache.contains(layerID: layer.id) else {
+                return nil
+            }
+            return layer
+        }
+        guard !targets.isEmpty else { return }
+        let targetStore = store
+        let generation = packageGeneration
+        preloadTask = Task { @MainActor in
+            for layer in targets {
+                guard !Task.isCancelled, generation == packageGeneration else { return }
+                if pagePayloadCache.contains(layerID: layer.id) { continue }
+                let loaded = (try? await targetStore.loadPayload(for: layer)) ?? Data()
+                guard !Task.isCancelled, generation == packageGeneration else { return }
+                pagePayloadCache.set(loaded, for: layer.id)
+            }
+        }
     }
 
     /// Shows the page at `index`. When the index does not change (the page list changed
@@ -2308,6 +2437,7 @@ struct IPadHandwrittenNoteView: View {
             saveCurrentPageEditHistory(for: previousPageID)
         }
         loadedLayer = nil
+        IPadHandwrittenHaptics.pageTurn()
         currentPageIndex = current.pages.count - 1
     }
 
@@ -2329,6 +2459,7 @@ struct IPadHandwrittenNoteView: View {
                 resolvedPayload = await inkState.serializedDrawingPayload()
             }
             guard let payload = resolvedPayload else { return }
+            pagePayloadCache.set(payload, for: layer.id)
             // Write the descriptor as it is now, not the copy taken when the stroke ended,
             // so shape/paper edits made in the meantime are not rolled back on disk.
             // If the package was reloaded meanwhile, fall back to the scheduled snapshot.
@@ -2367,6 +2498,7 @@ struct IPadHandwrittenNoteView: View {
         loadedLayer = nil
         selectedNodeID = nil
         connectingFromNodeID = nil
+        IPadHandwrittenHaptics.pageTurn()
         restorePageEditHistory(for: layerForPage(at: newIndex)?.pageID)
         pageLoadTask = Task { await loadPagePayload(at: newIndex) }
     }
@@ -2375,6 +2507,7 @@ struct IPadHandwrittenNoteView: View {
         guard let layer = loadedLayer,
               let doc = descriptor else { return }
         let payload = inkState.drawingPayload
+        pagePayloadCache.set(payload, for: layer.id)
         enqueueStoreWrite(invalidating: url) { packageStore in
             try await packageStore.savePayload(payload, for: layer)
             try await packageStore.saveDocument(doc)
@@ -2651,6 +2784,10 @@ struct IPadHandwrittenNoteView: View {
         }
 
         inkState.replaceDrawingPayload(Data(), clearsUndo: false)
+        if let layer = loadedLayer {
+            pagePayloadCache.set(Data(), for: layer.id)
+        }
+        IPadHandwrittenHaptics.destructiveConfirm()
         scheduleSave(payload: Data())
         if var current = descriptor {
             current.nodes.removeAll { $0.pageID == currentPageID }
@@ -2722,6 +2859,10 @@ struct IPadHandwrittenNoteView: View {
         selectedNodeID = nil
         connectingFromNodeID = nil
         pageEditHistoryByID.removeValue(forKey: deletedPageID)
+        for layer in removedLayers {
+            pagePayloadCache.remove(layerID: layer.id)
+        }
+        IPadHandwrittenHaptics.destructiveConfirm()
         inkState.requestRemoveUndoScope(for: deletedPageID.rawValue)
         if deletesCurrentPage {
             resetEditHistory()
