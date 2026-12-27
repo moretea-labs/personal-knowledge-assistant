@@ -1,0 +1,296 @@
+import Foundation
+import PDFKit
+#if canImport(CoreGraphics)
+import CoreGraphics
+#endif
+
+public struct LeafspanPDFBookmark: Equatable, Codable, Identifiable, Sendable {
+    public var id: Int { pageNumber }
+    public let pageNumber: Int
+    public var label: String?
+    public let createdAt: TimeInterval
+
+    public init(pageNumber: Int, label: String? = nil, createdAt: TimeInterval = Date().timeIntervalSince1970) {
+        self.pageNumber = max(1, pageNumber)
+        let trimmed = label?.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.label = (trimmed?.isEmpty == false) ? trimmed : nil
+        self.createdAt = createdAt
+    }
+}
+
+public enum LeafspanPDFPageOperations {
+    /// Normalizes any integer degree angle into {0, 90, 180, 270}.
+    public static func normalizedRotation(_ degrees: Int) -> Int {
+        let mod = degrees % 360
+        let positive = mod < 0 ? mod + 360 : mod
+        let snapped = (Int((Double(positive) / 90.0).rounded()) * 90) % 360
+        return snapped
+    }
+
+    @discardableResult
+    public static func rotatePage(_ document: PDFDocument, at zeroBasedIndex: Int, clockwise: Bool) -> Bool {
+        guard zeroBasedIndex >= 0, zeroBasedIndex < document.pageCount,
+              let page = document.page(at: zeroBasedIndex) else {
+            return false
+        }
+        let delta = clockwise ? 90 : -90
+        page.rotation = normalizedRotation(page.rotation + delta)
+        return true
+    }
+
+    /// Inserts a blank PDFPage after `zeroBasedIndex` (or at index 0 when `zeroBasedIndex < 0`).
+    /// Returns the 1-based page number of the newly inserted page, or nil on failure.
+    @discardableResult
+    public static func insertBlankPage(
+        in document: PDFDocument,
+        after zeroBasedIndex: Int,
+        size: CGSize? = nil
+    ) -> Int? {
+        let targetIndex = min(max(0, zeroBasedIndex + 1), document.pageCount)
+        let referencePage = (zeroBasedIndex >= 0 && zeroBasedIndex < document.pageCount)
+            ? document.page(at: zeroBasedIndex)
+            : document.page(at: 0)
+        let referenceBounds = referencePage?.bounds(for: .mediaBox)
+            ?? CGRect(x: 0, y: 0, width: 612, height: 792)
+        let resolvedSize = size ?? referenceBounds.size
+        let safeWidth = max(72, resolvedSize.width)
+        let safeHeight = max(72, resolvedSize.height)
+
+        let blankPage = makeBlankPDFPage(size: CGSize(width: safeWidth, height: safeHeight))
+            ?? PDFPage()
+        if blankPage.bounds(for: .mediaBox).size != CGSize(width: safeWidth, height: safeHeight) {
+            blankPage.setBounds(CGRect(origin: .zero, size: CGSize(width: safeWidth, height: safeHeight)), for: .mediaBox)
+        }
+        document.insert(blankPage, at: targetIndex)
+        return targetIndex + 1
+    }
+
+    /// Deletes the page at `zeroBasedIndex`, refusing to remove the final remaining page.
+    @discardableResult
+    public static func deletePage(in document: PDFDocument, at zeroBasedIndex: Int) -> Bool {
+        guard document.pageCount > 1,
+              zeroBasedIndex >= 0,
+              zeroBasedIndex < document.pageCount else {
+            return false
+        }
+        document.removePage(at: zeroBasedIndex)
+        return true
+    }
+
+    /// Moves a page from `sourceIndex` to `destinationIndex` (both 0-based).
+    @discardableResult
+    public static func movePage(in document: PDFDocument, from sourceIndex: Int, to destinationIndex: Int) -> Bool {
+        let count = document.pageCount
+        guard sourceIndex >= 0, sourceIndex < count,
+              destinationIndex >= 0, destinationIndex < count,
+              sourceIndex != destinationIndex,
+              let page = document.page(at: sourceIndex) else {
+            return false
+        }
+        document.removePage(at: sourceIndex)
+        document.insert(page, at: destinationIndex)
+        return true
+    }
+
+    /// Extracts the specified 1-based page numbers (in order, deduplicated preserving first occurrence)
+    /// into a standalone PDF written to `destinationURL`.
+    @discardableResult
+    public static func extractPages(
+        from document: PDFDocument,
+        oneBasedPages: [Int],
+        to destinationURL: URL
+    ) -> Bool {
+        guard document.pageCount > 0 else { return false }
+        var seen = Set<Int>()
+        let validPages = oneBasedPages.filter { pageNumber in
+            pageNumber >= 1 && pageNumber <= document.pageCount && seen.insert(pageNumber).inserted
+        }
+        guard !validPages.isEmpty else { return false }
+
+        let output = PDFDocument()
+        for (insertIdx, pageNumber) in validPages.enumerated() {
+            guard let sourcePage = document.page(at: pageNumber - 1),
+                  let copied = sourcePage.copy() as? PDFPage else {
+                continue
+            }
+            output.insert(copied, at: insertIdx)
+        }
+        guard output.pageCount > 0 else { return false }
+        let dir = destinationURL.deletingLastPathComponent()
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return output.write(to: destinationURL)
+    }
+
+    /// Builds a conflict-safe sibling URL for extracted PDF pages (e.g. `Lecture-p3.pdf` or `Lecture-p3-5.pdf`).
+    public static func uniqueExtractedURL(
+        nextTo sourceURL: URL,
+        pages: [Int],
+        fileExists: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) }
+    ) -> URL {
+        let sorted = Array(Set(pages.filter { $0 >= 1 })).sorted()
+        let baseName = sourceURL.deletingPathExtension().lastPathComponent
+        let suffix: String
+        if sorted.count == 1 {
+            suffix = "p\(sorted[0])"
+        } else if let first = sorted.first, let last = sorted.last {
+            suffix = "p\(first)-\(last)"
+        } else {
+            suffix = "extract"
+        }
+        let dir = sourceURL.deletingLastPathComponent()
+        var candidate = dir.appendingPathComponent("\(baseName)-\(suffix).pdf")
+        var counter = 2
+        while fileExists(candidate.path) {
+            candidate = dir.appendingPathComponent("\(baseName)-\(suffix)-\(counter).pdf")
+            counter += 1
+        }
+        return candidate
+    }
+
+    // MARK: - Bookmark Rebasing
+
+    public static func toggleBookmark(
+        _ bookmarks: [LeafspanPDFBookmark],
+        page: Int,
+        label: String? = nil,
+        createdAt: TimeInterval = Date().timeIntervalSince1970
+    ) -> [LeafspanPDFBookmark] {
+        guard page >= 1 else { return bookmarks }
+        if let idx = bookmarks.firstIndex(where: { $0.pageNumber == page }) {
+            var updated = bookmarks
+            updated.remove(at: idx)
+            return updated.sorted { $0.pageNumber < $1.pageNumber }
+        }
+        var updated = bookmarks
+        updated.append(LeafspanPDFBookmark(pageNumber: page, label: label, createdAt: createdAt))
+        return updated.sorted { $0.pageNumber < $1.pageNumber }
+    }
+
+    public static func updateBookmarkLabel(
+        _ bookmarks: [LeafspanPDFBookmark],
+        page: Int,
+        label: String?
+    ) -> [LeafspanPDFBookmark] {
+        bookmarks.map { bookmark in
+            guard bookmark.pageNumber == page else { return bookmark }
+            return LeafspanPDFBookmark(pageNumber: bookmark.pageNumber, label: label, createdAt: bookmark.createdAt)
+        }
+    }
+
+    /// Shifts bookmarks strictly after `afterOneBasedPage` forward by 1 when a blank page is inserted.
+    public static func bookmarksAfterInsert(
+        in bookmarks: [LeafspanPDFBookmark],
+        afterOneBasedPage: Int
+    ) -> [LeafspanPDFBookmark] {
+        bookmarks.map { bookmark in
+            guard bookmark.pageNumber > afterOneBasedPage else { return bookmark }
+            return LeafspanPDFBookmark(
+                pageNumber: bookmark.pageNumber + 1,
+                label: bookmark.label,
+                createdAt: bookmark.createdAt
+            )
+        }.sorted { $0.pageNumber < $1.pageNumber }
+    }
+
+    /// Drops any bookmark on `deletedOneBasedPage` and shifts subsequent bookmarks down by 1.
+    public static func bookmarksAfterDelete(
+        in bookmarks: [LeafspanPDFBookmark],
+        deletedOneBasedPage: Int
+    ) -> [LeafspanPDFBookmark] {
+        bookmarks.compactMap { bookmark in
+            if bookmark.pageNumber == deletedOneBasedPage {
+                return nil
+            }
+            if bookmark.pageNumber > deletedOneBasedPage {
+                return LeafspanPDFBookmark(
+                    pageNumber: bookmark.pageNumber - 1,
+                    label: bookmark.label,
+                    createdAt: bookmark.createdAt
+                )
+            }
+            return bookmark
+        }.sorted { $0.pageNumber < $1.pageNumber }
+    }
+
+    /// Remaps bookmark page numbers when a page moves from `fromOneBasedPage` to `toOneBasedPage`.
+    public static func bookmarksAfterMove(
+        in bookmarks: [LeafspanPDFBookmark],
+        fromOneBasedPage source: Int,
+        toOneBasedPage destination: Int
+    ) -> [LeafspanPDFBookmark] {
+        guard source != destination else { return bookmarks }
+        return bookmarks.map { bookmark in
+            let p = bookmark.pageNumber
+            let next: Int
+            if p == source {
+                next = destination
+            } else if source < destination && p > source && p <= destination {
+                next = p - 1
+            } else if source > destination && p >= destination && p < source {
+                next = p + 1
+            } else {
+                next = p
+            }
+            return LeafspanPDFBookmark(pageNumber: next, label: bookmark.label, createdAt: bookmark.createdAt)
+        }.sorted { $0.pageNumber < $1.pageNumber }
+    }
+
+    private static func makeBlankPDFPage(size: CGSize) -> PDFPage? {
+        let data = NSMutableData()
+        var mediaBox = CGRect(origin: .zero, size: size)
+        guard let consumer = CGDataConsumer(data: data as CFMutableData),
+              let ctx = CGContext(consumer: consumer, mediaBox: &mediaBox, nil) else {
+            return nil
+        }
+        ctx.beginPDFPage(nil)
+        ctx.setFillColor(red: 1, green: 1, blue: 1, alpha: 1)
+        ctx.fill(mediaBox)
+        ctx.endPDFPage()
+        ctx.closePDF()
+        guard let tempDoc = PDFDocument(data: data as Data) else { return nil }
+        return tempDoc.page(at: 0)
+    }
+}
+
+public final class LeafspanPDFBookmarkStore: @unchecked Sendable {
+    public static let shared = LeafspanPDFBookmarkStore()
+
+    private let defaults: UserDefaults
+    private let keyPrefix: String
+
+    public init(
+        defaults: UserDefaults = .standard,
+        keyPrefix: String = "leafspan.pdf.bookmarks.v1."
+    ) {
+        self.defaults = defaults
+        self.keyPrefix = keyPrefix
+    }
+
+    public func key(for pdfURL: URL) -> String {
+        keyPrefix + pdfURL.standardizedFileURL.path
+    }
+
+    public func loadBookmarks(for pdfURL: URL) -> [LeafspanPDFBookmark] {
+        guard let data = defaults.data(forKey: key(for: pdfURL)) else { return [] }
+        guard let decoded = try? JSONDecoder().decode([LeafspanPDFBookmark].self, from: data) else {
+            return []
+        }
+        return decoded
+            .filter { $0.pageNumber >= 1 }
+            .sorted { $0.pageNumber < $1.pageNumber }
+    }
+
+    public func saveBookmarks(_ bookmarks: [LeafspanPDFBookmark], for pdfURL: URL) {
+        let normalized = bookmarks
+            .filter { $0.pageNumber >= 1 }
+            .sorted { $0.pageNumber < $1.pageNumber }
+        let storageKey = key(for: pdfURL)
+        if normalized.isEmpty {
+            defaults.removeObject(forKey: storageKey)
+            return
+        }
+        if let encoded = try? JSONEncoder().encode(normalized) {
+            defaults.set(encoded, forKey: storageKey)
+        }
+    }
+}

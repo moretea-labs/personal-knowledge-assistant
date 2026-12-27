@@ -1,0 +1,162 @@
+import Foundation
+import PDFKit
+import XCTest
+@testable import LeafspanShared
+
+final class PDFPageManagementTests: XCTestCase {
+    private func makePDF(pageCount: Int, size: CGSize = CGSize(width: 400, height: 600)) -> PDFDocument {
+        let data = NSMutableData()
+        var mediaBox = CGRect(origin: .zero, size: size)
+        guard let consumer = CGDataConsumer(data: data as CFMutableData),
+              let ctx = CGContext(consumer: consumer, mediaBox: &mediaBox, nil) else {
+            XCTFail("Failed to create PDF context")
+            return PDFDocument()
+        }
+        for _ in 0..<pageCount {
+            ctx.beginPDFPage(nil)
+            ctx.setFillColor(red: 1, green: 1, blue: 1, alpha: 1)
+            ctx.fill(mediaBox)
+            ctx.endPDFPage()
+        }
+        ctx.closePDF()
+        return PDFDocument(data: data as Data) ?? PDFDocument()
+    }
+
+    func testNormalizedRotationSnapsAndWraps() {
+        XCTAssertEqual(LeafspanPDFPageOperations.normalizedRotation(0), 0)
+        XCTAssertEqual(LeafspanPDFPageOperations.normalizedRotation(90), 90)
+        XCTAssertEqual(LeafspanPDFPageOperations.normalizedRotation(360), 0)
+        XCTAssertEqual(LeafspanPDFPageOperations.normalizedRotation(-90), 270)
+        XCTAssertEqual(LeafspanPDFPageOperations.normalizedRotation(450), 90)
+    }
+
+    func testRotatePageClockwiseAndCounterClockwise() {
+        let doc = makePDF(pageCount: 2)
+        XCTAssertTrue(LeafspanPDFPageOperations.rotatePage(doc, at: 0, clockwise: true))
+        XCTAssertEqual(doc.page(at: 0)?.rotation, 90)
+        XCTAssertTrue(LeafspanPDFPageOperations.rotatePage(doc, at: 0, clockwise: false))
+        XCTAssertEqual(doc.page(at: 0)?.rotation, 0)
+        XCTAssertTrue(LeafspanPDFPageOperations.rotatePage(doc, at: 0, clockwise: false))
+        XCTAssertEqual(doc.page(at: 0)?.rotation, 270)
+        XCTAssertFalse(LeafspanPDFPageOperations.rotatePage(doc, at: 5, clockwise: true))
+    }
+
+    func testInsertBlankPageInheritsSizeAndUpdatesCount() {
+        let doc = makePDF(pageCount: 2, size: CGSize(width: 500, height: 700))
+        let inserted = LeafspanPDFPageOperations.insertBlankPage(in: doc, after: 0)
+        XCTAssertEqual(inserted, 2)
+        XCTAssertEqual(doc.pageCount, 3)
+        let insertedSize = doc.page(at: 1)?.bounds(for: .mediaBox).size
+        XCTAssertEqual(insertedSize?.width, 500)
+        XCTAssertEqual(insertedSize?.height, 700)
+    }
+
+    func testDeletePageGuardsLastRemainingPage() {
+        let doc = makePDF(pageCount: 2)
+        XCTAssertTrue(LeafspanPDFPageOperations.deletePage(in: doc, at: 1))
+        XCTAssertEqual(doc.pageCount, 1)
+        XCTAssertFalse(LeafspanPDFPageOperations.deletePage(in: doc, at: 0))
+        XCTAssertEqual(doc.pageCount, 1)
+    }
+
+    func testMovePageReordersDocument() {
+        let doc = makePDF(pageCount: 3)
+        doc.page(at: 0)?.rotation = 90
+        doc.page(at: 1)?.rotation = 180
+        doc.page(at: 2)?.rotation = 270
+
+        XCTAssertTrue(LeafspanPDFPageOperations.movePage(in: doc, from: 0, to: 2))
+        XCTAssertEqual(doc.page(at: 0)?.rotation, 180)
+        XCTAssertEqual(doc.page(at: 1)?.rotation, 270)
+        XCTAssertEqual(doc.page(at: 2)?.rotation, 90)
+        XCTAssertFalse(LeafspanPDFPageOperations.movePage(in: doc, from: 1, to: 1))
+    }
+
+    func testExtractPagesWritesValidSubsetAndRejectsEmpty() throws {
+        let doc = makePDF(pageCount: 4)
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("leafspan-pdf-extract-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let targetURL = tempDir.appendingPathComponent("subset.pdf")
+        XCTAssertFalse(LeafspanPDFPageOperations.extractPages(from: doc, oneBasedPages: [], to: targetURL))
+        XCTAssertFalse(LeafspanPDFPageOperations.extractPages(from: doc, oneBasedPages: [99], to: targetURL))
+        XCTAssertTrue(LeafspanPDFPageOperations.extractPages(from: doc, oneBasedPages: [2, 4, 2], to: targetURL))
+
+        let extracted = PDFDocument(url: targetURL)
+        XCTAssertEqual(extracted?.pageCount, 2)
+    }
+
+    func testUniqueExtractedURLAvoidsCollisions() {
+        let source = URL(fileURLWithPath: "/tmp/Lecture.pdf")
+        let first = LeafspanPDFPageOperations.uniqueExtractedURL(
+            nextTo: source,
+            pages: [3],
+            fileExists: { _ in false }
+        )
+        XCTAssertEqual(first.lastPathComponent, "Lecture-p3.pdf")
+
+        let second = LeafspanPDFPageOperations.uniqueExtractedURL(
+            nextTo: source,
+            pages: [3],
+            fileExists: { $0.hasSuffix("Lecture-p3.pdf") }
+        )
+        XCTAssertEqual(second.lastPathComponent, "Lecture-p3-2.pdf")
+
+        let range = LeafspanPDFPageOperations.uniqueExtractedURL(
+            nextTo: source,
+            pages: [5, 2, 2],
+            fileExists: { _ in false }
+        )
+        XCTAssertEqual(range.lastPathComponent, "Lecture-p2-5.pdf")
+    }
+
+    func testBookmarkToggleAndRebasing() {
+        var bookmarks: [LeafspanPDFBookmark] = []
+        bookmarks = LeafspanPDFPageOperations.toggleBookmark(bookmarks, page: 2, label: "Midterm", createdAt: 100)
+        bookmarks = LeafspanPDFPageOperations.toggleBookmark(bookmarks, page: 5, label: "Formula", createdAt: 200)
+        XCTAssertEqual(bookmarks.map(\.pageNumber), [2, 5])
+
+        // Insert after page 2 -> page 5 shifts to 6, page 2 stays 2
+        bookmarks = LeafspanPDFPageOperations.bookmarksAfterInsert(in: bookmarks, afterOneBasedPage: 2)
+        XCTAssertEqual(bookmarks.map(\.pageNumber), [2, 6])
+
+        // Move page 2 to page 6 -> page 6 shifts to 5, former 2 becomes 6
+        bookmarks = LeafspanPDFPageOperations.bookmarksAfterMove(in: bookmarks, fromOneBasedPage: 2, toOneBasedPage: 6)
+        XCTAssertEqual(bookmarks.map(\.pageNumber), [5, 6])
+        XCTAssertEqual(bookmarks.first(where: { $0.pageNumber == 6 })?.label, "Midterm")
+
+        // Delete page 5 -> removes page 5, shifts page 6 down to 5
+        bookmarks = LeafspanPDFPageOperations.bookmarksAfterDelete(in: bookmarks, deletedOneBasedPage: 5)
+        XCTAssertEqual(bookmarks.map(\.pageNumber), [5])
+        XCTAssertEqual(bookmarks.first?.label, "Midterm")
+
+        // Toggle off
+        bookmarks = LeafspanPDFPageOperations.toggleBookmark(bookmarks, page: 5)
+        XCTAssertTrue(bookmarks.isEmpty)
+    }
+
+    func testBookmarkStoreRoundTrip() {
+        let suiteName = "leafspan.pdf.bookmarks.test.\(UUID().uuidString)"
+        guard let defaults = UserDefaults(suiteName: suiteName) else {
+            return XCTFail("Failed to create isolated UserDefaults suite")
+        }
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let store = LeafspanPDFBookmarkStore(defaults: defaults)
+        let pdfURL = URL(fileURLWithPath: "/tmp/Textbook.pdf")
+        XCTAssertTrue(store.loadBookmarks(for: pdfURL).isEmpty)
+
+        let items = [
+            LeafspanPDFBookmark(pageNumber: 7, label: "Theorem 1", createdAt: 10),
+            LeafspanPDFBookmark(pageNumber: 1, label: nil, createdAt: 20)
+        ]
+        store.saveBookmarks(items, for: pdfURL)
+        let loaded = store.loadBookmarks(for: pdfURL)
+        XCTAssertEqual(loaded.map(\.pageNumber), [1, 7])
+        XCTAssertEqual(loaded.last?.label, "Theorem 1")
+
+        store.saveBookmarks([], for: pdfURL)
+        XCTAssertTrue(store.loadBookmarks(for: pdfURL).isEmpty)
+    }
+}

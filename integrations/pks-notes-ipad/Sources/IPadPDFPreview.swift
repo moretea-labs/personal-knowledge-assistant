@@ -36,6 +36,8 @@ struct PDFFilePreview: View {
     @State private var pdfReloadToken = 0
     @State private var copiedReference = false
     @State private var pdfOutlineItems: [IPadPDFOutlineItem] = []
+    @State private var pdfBookmarks: [LeafspanPDFBookmark] = []
+    @State private var showsPageManager = false
     @StateObject private var annotations = IPadPDFAnnotationSession()
     @StateObject private var searchSession = IPadPDFSearchSession()
     @StateObject private var highlightsFollowUp = IPadPDFHighlightsFollowUpController()
@@ -186,6 +188,7 @@ struct PDFFilePreview: View {
                 document = loaded
                 loadedDocumentURL = targetURL
                 pdfOutlineItems = loadedResult.outlines
+                pdfBookmarks = LeafspanPDFBookmarkStore.shared.loadBookmarks(for: targetURL)
                 annotations.reset(highlights: loadedResult.highlights)
                 searchSession.reset()
                 if jumpNavigationToken == 0 {
@@ -198,6 +201,7 @@ struct PDFFilePreview: View {
                 document = nil
                 loadedDocumentURL = nil
                 pdfOutlineItems = []
+                pdfBookmarks = []
                 annotations.reset(highlights: [])
                 loadFailed = true
             }
@@ -443,6 +447,7 @@ struct PDFFilePreview: View {
                             canRedo: annotations.canRedo,
                             highlightsCount: annotations.highlights.count,
                             citedRegionsCount: annotations.citedRegions.count,
+                            onShowPageManager: { activatePDFPane(); showsPageManager = true },
                             isPDFInkMode: isPDFInkMode,
                             isRegionExcerptMode: isRegionExcerptMode,
                             pdfDarkComfort: effectivePDFDarkComfort,
@@ -511,6 +516,35 @@ struct PDFFilePreview: View {
                 }
                 .padding(.horizontal, horizontalSizeClass == .compact ? 12 : 0)
                 .padding(.bottom, 18)
+            }
+            .sheet(isPresented: $showsPageManager) {
+                IPadPDFPageManagerSheet(
+                    document: document,
+                    pdfURL: loadedDocumentURL ?? url,
+                    currentPage: $currentPage,
+                    bookmarks: $pdfBookmarks,
+                    theme: appearance.theme,
+                    onDocumentMutated: { newCurrentPage, status in
+                        currentPage = min(max(1, newCurrentPage), max(1, document.pageCount))
+                        pdfOutlineItems = IPadPDFOutlineItem.extract(from: document)
+                        annotations.highlights = IPadPDFHighlightItem.extract(from: document)
+                        savePDFAnnotations(document)
+                        annotations.showStatus(status)
+                    },
+                    onExtractedPDF: { extractedURL, count in
+                        workspace.refresh()
+                        annotations.showStatus(
+                            String(
+                                format: String(localized: "Extracted %lld pages to %@"),
+                                Int64(count),
+                                extractedURL.lastPathComponent
+                            )
+                        )
+                    },
+                    onStatus: { message in
+                        annotations.showStatus(message)
+                    }
+                )
             }
             .modifier(
                 IPadPDFCitedRegionsSyncModifier(

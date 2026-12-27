@@ -62,6 +62,7 @@ struct IPadPDFActionPill<SearchPopover: View, OutlinePopover: View, HighlightsPo
     let canRedo: Bool
     let highlightsCount: Int
     var citedRegionsCount: Int = 0
+    var onShowPageManager: (() -> Void)? = nil
     let isPDFInkMode: Bool
     let isRegionExcerptMode: Bool
     let pdfDarkComfort: Bool
@@ -167,6 +168,9 @@ struct IPadPDFActionPill<SearchPopover: View, OutlinePopover: View, HighlightsPo
                     if hasOutlineItems {
                         outlineButton
                     }
+                    if onShowPageManager != nil {
+                        pageManagerButton
+                    }
                     if citedRegionsCount > 0 {
                         citedBadgeButton
                     }
@@ -195,6 +199,14 @@ struct IPadPDFActionPill<SearchPopover: View, OutlinePopover: View, HighlightsPo
                         systemImage: copiedReference ? "checkmark" : (showsStudyNote ? "text.badge.plus" : "quote.opening")
                     )
                 }
+            }
+            if let onShowPageManager {
+                Button {
+                    onShowPageManager()
+                } label: {
+                    Label(String(localized: "Pages & Bookmarks"), systemImage: "square.grid.2x2")
+                }
+                .accessibilityIdentifier("leafspan.pdf.pageManager.menuItem")
             }
             if hasOutlineItems {
                 Button {
@@ -582,6 +594,21 @@ struct IPadPDFActionPill<SearchPopover: View, OutlinePopover: View, HighlightsPo
         ) {
             highlightsPopover().frame(width: 340, height: 420)
         }
+    }
+
+    private var pageManagerButton: some View {
+        Button {
+            onPrimaryInteraction?()
+            onShowPageManager?()
+        } label: {
+            Image(systemName: "square.grid.2x2")
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(theme.ink)
+                .pdfPillInteractiveTarget()
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(String(localized: "Pages & Bookmarks"))
+        .accessibilityIdentifier("leafspan.pdf.pageManager")
     }
 
     private var regionExcerptButton: some View {

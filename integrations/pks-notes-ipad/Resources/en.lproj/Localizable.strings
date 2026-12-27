@@ -738,3 +738,33 @@
 "Kept both versions" = "Kept both versions";
 "%d cloud conflict(s) need attention" = "%d cloud conflict(s) need attention";
 "Review" = "Review";
+
+/* PDF Page Management & Bookmarks */
+"Bookmarks" = "Bookmarks";
+"Pages & Bookmarks" = "Pages & Bookmarks";
+"Bookmark Current Page" = "Bookmark Current Page";
+"Remove Bookmark" = "Remove Bookmark";
+"Add Bookmark" = "Add Bookmark";
+"Edit Bookmark Label" = "Edit Bookmark Label";
+"Optional label" = "Optional label";
+"No bookmarks yet" = "No bookmarks yet";
+"Bookmark Page %lld" = "Bookmark Page %lld";
+"Page %lld" = "Page %lld";
+"Bookmarked page %lld" = "Bookmarked page %lld";
+"Removed bookmark on page %lld" = "Removed bookmark on page %lld";
+"Rotate Right" = "Rotate Right";
+"Rotate Left" = "Rotate Left";
+"Rotated page %lld right" = "Rotated page %lld right";
+"Rotated page %lld left" = "Rotated page %lld left";
+"Insert Blank Page After" = "Insert Blank Page After";
+"Inserted blank page at %lld" = "Inserted blank page at %lld";
+"Move Earlier" = "Move Earlier";
+"Move Later" = "Move Later";
+"Moved page %lld to %lld" = "Moved page %lld to %lld";
+"Extract Page as PDF" = "Extract Page as PDF";
+"Extract PDF" = "Extract PDF";
+"Extracted %lld pages to %@" = "Extracted %lld pages to %@";
+"Could not extract selected pages" = "Could not extract selected pages";
+"Deleted page %lld" = "Deleted page %lld";
+"%lld selected" = "%lld selected";
+"Current" = "Current";

@@ -738,3 +738,33 @@
 "Kept both versions" = "已保留两个版本";
 "%d cloud conflict(s) need attention" = "发现 %d 个云端冲突待处理";
 "Review" = "查看";
+
+/* PDF Page Management & Bookmarks */
+"Bookmarks" = "书签";
+"Pages & Bookmarks" = "页面与书签";
+"Bookmark Current Page" = "收藏当前页";
+"Remove Bookmark" = "移除书签";
+"Add Bookmark" = "添加书签";
+"Edit Bookmark Label" = "编辑书签备注";
+"Optional label" = "可选备注";
+"No bookmarks yet" = "暂无书签";
+"Bookmark Page %lld" = "收藏第 %lld 页";
+"Page %lld" = "第 %lld 页";
+"Bookmarked page %lld" = "已收藏第 %lld 页";
+"Removed bookmark on page %lld" = "已移除第 %lld 页书签";
+"Rotate Right" = "向右旋转 90°";
+"Rotate Left" = "向左旋转 90°";
+"Rotated page %lld right" = "已将第 %lld 页向右旋转";
+"Rotated page %lld left" = "已将第 %lld 页向左旋转";
+"Insert Blank Page After" = "在之后插入空白页";
+"Inserted blank page at %lld" = "已在第 %lld 页插入空白页";
+"Move Earlier" = "向前移动";
+"Move Later" = "向后移动";
+"Moved page %lld to %lld" = "已将第 %lld 页移至第 %lld 页";
+"Extract Page as PDF" = "提取为 PDF";
+"Extract PDF" = "提取 PDF";
+"Extracted %lld pages to %@" = "已提取 %lld 页到 %@";
+"Could not extract selected pages" = "无法提取所选页面";
+"Deleted page %lld" = "已删除第 %lld 页";
+"%lld selected" = "已选 %lld 页";
+"Current" = "当前页";
