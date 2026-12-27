@@ -32,9 +32,38 @@ final class IPadCanvasViewportState: ObservableObject {
 
 final class LeafspanPKCanvasView: PKCanvasView {
     private let dedicatedUndoManager = UndoManager()
+    private var pageUndoManagers: [String: UndoManager] = [:]
+    private var activePageUndoKey: String?
 
     override var undoManager: UndoManager? {
-        dedicatedUndoManager
+        if let key = activePageUndoKey {
+            if let existing = pageUndoManagers[key] {
+                return existing
+            }
+            let created = UndoManager()
+            pageUndoManagers[key] = created
+            return created
+        }
+        return dedicatedUndoManager
+    }
+
+    func switchUndoScope(to pageKey: String?) {
+        activePageUndoKey = pageKey
+    }
+
+    func removeUndoScope(for pageKey: String) {
+        pageUndoManagers.removeValue(forKey: pageKey)?.removeAllActions()
+        if activePageUndoKey == pageKey {
+            activePageUndoKey = nil
+        }
+    }
+
+    func resetAllUndoScopes() {
+        for manager in pageUndoManagers.values {
+            manager.removeAllActions()
+        }
+        pageUndoManagers.removeAll()
+        dedicatedUndoManager.removeAllActions()
     }
 }
 
@@ -79,6 +108,11 @@ final class IPadInkHostState: ObservableObject {
     }
 
     @Published private(set) var externalLoadRevision = 0
+    @Published private(set) var shouldClearUndoOnExternalLoad = true
+    @Published var activeUndoScopeKey: String? = nil
+    @Published private(set) var removedUndoScopeKey: String? = nil
+    @Published private(set) var removedUndoScopeRevision = 0
+    @Published private(set) var resetAllUndoScopesRevision = 0
     @Published private(set) var centerViewportRevision = 0
     @Published private(set) var resetViewportRevision = 0
     @Published private(set) var panTargetPoint: CGPoint?
@@ -109,13 +143,27 @@ final class IPadInkHostState: ObservableObject {
         self.liveDrawing = drawingPayload.isEmpty ? PKDrawing() : nil
     }
 
-    func replaceDrawingPayload(_ payload: Data) {
-        undoManager?.removeAllActions()
+    func replaceDrawingPayload(_ payload: Data, clearsUndo: Bool = true) {
+        if clearsUndo {
+            undoManager?.removeAllActions()
+        }
+        shouldClearUndoOnExternalLoad = clearsUndo
         storedDrawingPayload = payload
         isPayloadDirty = false
         liveDrawing = payload.isEmpty ? PKDrawing() : nil
         drawingRevision &+= 1
         externalLoadRevision &+= 1
+        refreshUndoAvailability()
+    }
+
+    func requestRemoveUndoScope(for pageKey: String) {
+        removedUndoScopeKey = pageKey
+        removedUndoScopeRevision &+= 1
+    }
+
+    func requestResetAllUndoScopes() {
+        resetAllUndoScopesRevision &+= 1
+        undoManager?.removeAllActions()
         refreshUndoAvailability()
     }
 
@@ -306,6 +354,7 @@ struct IPadPencilKitInkCanvas: UIViewRepresentable {
     func updateUIView(_ canvas: PKCanvasView, context: Context) {
         context.coordinator.host = host
         configure(canvas, coordinator: context.coordinator)
+        syncUndoScopeIfNeeded(canvas, coordinator: context.coordinator)
 
         if context.coordinator.appliedExternalRevision != host.externalLoadRevision {
             context.coordinator.isApplyingExternalDrawing = true
@@ -318,7 +367,9 @@ struct IPadPencilKitInkCanvas: UIViewRepresentable {
                 host.setLiveDrawing(resolvedDrawing)
             }
             canvas.drawing = resolvedDrawing
-            canvas.undoManager?.removeAllActions()
+            if host.shouldClearUndoOnExternalLoad {
+                canvas.undoManager?.removeAllActions()
+            }
             context.coordinator.appliedExternalRevision = host.externalLoadRevision
             context.coordinator.isApplyingExternalDrawing = false
             host.bindUndoManager(canvas.undoManager)
@@ -395,6 +446,29 @@ struct IPadPencilKitInkCanvas: UIViewRepresentable {
                 canvas.setContentOffset(nextOffset, animated: true)
                 host.updateViewport(offset: nextOffset, zoom: scale, viewport: bounds.size)
             }
+        }
+    }
+
+    private func syncUndoScopeIfNeeded(_ canvas: PKCanvasView, coordinator: Coordinator) {
+        guard let leafspanCanvas = canvas as? LeafspanPKCanvasView else { return }
+        if coordinator.appliedResetUndoScopesRevision != host.resetAllUndoScopesRevision {
+            coordinator.appliedResetUndoScopesRevision = host.resetAllUndoScopesRevision
+            leafspanCanvas.resetAllUndoScopes()
+            coordinator.appliedUndoScopeKey = nil
+        }
+        if coordinator.appliedRemovedUndoScopeRevision != host.removedUndoScopeRevision {
+            coordinator.appliedRemovedUndoScopeRevision = host.removedUndoScopeRevision
+            if let key = host.removedUndoScopeKey {
+                leafspanCanvas.removeUndoScope(for: key)
+                if coordinator.appliedUndoScopeKey == key {
+                    coordinator.appliedUndoScopeKey = nil
+                }
+            }
+        }
+        if coordinator.appliedUndoScopeKey != host.activeUndoScopeKey {
+            leafspanCanvas.switchUndoScope(to: host.activeUndoScopeKey)
+            coordinator.appliedUndoScopeKey = host.activeUndoScopeKey
+            host.bindUndoManager(leafspanCanvas.undoManager)
         }
     }
 
@@ -636,6 +710,9 @@ struct IPadPencilKitInkCanvas: UIViewRepresentable {
         var host: IPadInkHostState
         weak var canvas: PKCanvasView?
         var appliedExternalRevision = -1
+        var appliedUndoScopeKey: String? = nil
+        var appliedRemovedUndoScopeRevision = 0
+        var appliedResetUndoScopesRevision = 0
         var appliedCenterRevision = 0
         var appliedResetRevision = 0
         var appliedPanRevision = 0

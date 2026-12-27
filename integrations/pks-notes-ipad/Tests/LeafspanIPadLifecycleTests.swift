@@ -677,6 +677,77 @@ final class LeafspanIPadLifecycleTests: XCTestCase {
         XCTAssertEqual(externalValue, 0)
     }
 
+    func testHandwrittenCanvasPerPageUndoScopesPreserveHistoryAcrossPageSwitches() {
+        let canvas = LeafspanPKCanvasView()
+        let host = IPadInkHostState()
+
+        canvas.switchUndoScope(to: "page-1")
+        guard let undoPage1 = canvas.undoManager else {
+            return XCTFail("Expected UndoManager for page-1")
+        }
+        var page1StrokePresent = true
+        undoPage1.registerUndo(withTarget: canvas) { _ in
+            page1StrokePresent = false
+        }
+        host.bindUndoManager(undoPage1)
+        XCTAssertTrue(undoPage1.canUndo)
+
+        // Switching to page-2 isolates its undo stack without wiping page-1.
+        canvas.switchUndoScope(to: "page-2")
+        guard let undoPage2 = canvas.undoManager else {
+            return XCTFail("Expected UndoManager for page-2")
+        }
+        XCTAssertFalse(undoPage1 === undoPage2)
+        host.bindUndoManager(undoPage2)
+        XCTAssertFalse(undoPage2.canUndo)
+
+        var page2StrokePresent = true
+        undoPage2.registerUndo(withTarget: canvas) { _ in
+            page2StrokePresent = false
+        }
+        XCTAssertTrue(undoPage2.canUndo)
+
+        // Returning to page-1 restores its preserved undo stack untouched.
+        canvas.switchUndoScope(to: "page-1")
+        guard let restoredPage1 = canvas.undoManager else {
+            return XCTFail("Expected restored UndoManager for page-1")
+        }
+        XCTAssertTrue(restoredPage1 === undoPage1)
+        XCTAssertTrue(restoredPage1.canUndo)
+
+        restoredPage1.undo()
+        XCTAssertFalse(page1StrokePresent)
+        XCTAssertTrue(page2StrokePresent)
+
+        // Removing page-1 drops its scope while preserving page-2.
+        canvas.removeUndoScope(for: "page-1")
+        canvas.switchUndoScope(to: "page-2")
+        XCTAssertTrue(canvas.undoManager === undoPage2)
+        XCTAssertTrue(undoPage2.canUndo)
+
+        canvas.resetAllUndoScopes()
+        XCTAssertFalse(undoPage2.canUndo)
+    }
+
+    func testInkHostStateReplaceDrawingPayloadCanPreserveUndo() {
+        let host = IPadInkHostState()
+        let undoManager = UndoManager()
+        let target = NSObject()
+        undoManager.registerUndo(withTarget: target) { _ in }
+        host.acceptCanvasChange(Data([0x01]), undoManager: undoManager)
+        XCTAssertTrue(host.canUndo)
+
+        host.replaceDrawingPayload(Data(), clearsUndo: false)
+        XCTAssertFalse(host.shouldClearUndoOnExternalLoad)
+        XCTAssertTrue(undoManager.canUndo)
+        XCTAssertTrue(host.canUndo)
+
+        host.replaceDrawingPayload(Data())
+        XCTAssertTrue(host.shouldClearUndoOnExternalLoad)
+        XCTAssertFalse(undoManager.canUndo)
+        XCTAssertFalse(host.canUndo)
+    }
+
     func testInkHostStateCoalescesViewportUpdatesAndPreservesNonNilSize() {
         let host = IPadInkHostState()
         let initialSize = CGSize(width: 1024, height: 768)

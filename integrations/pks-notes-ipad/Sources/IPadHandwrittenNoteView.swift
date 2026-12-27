@@ -118,6 +118,15 @@ struct IPadHandwrittenNoteView: View {
     @State private var pageClearRedoStack: [PageClearSnapshot] = []
     @State private var editUndoOrder: [EditHistorySource] = []
     @State private var editRedoOrder: [EditHistorySource] = []
+    private struct PageEditHistory {
+        var diagramUndoStack: [DiagramSnapshot] = []
+        var diagramRedoStack: [DiagramSnapshot] = []
+        var pageClearUndoStack: [PageClearSnapshot] = []
+        var pageClearRedoStack: [PageClearSnapshot] = []
+        var editUndoOrder: [EditHistorySource] = []
+        var editRedoOrder: [EditHistorySource] = []
+    }
+    @State private var pageEditHistoryByID: [LeafspanInkPageID: PageEditHistory] = [:]
     @State private var pendingProgrammaticInkCallbacks = 0
     @State private var programmaticInkResetTask: Task<Void, Never>?
 
@@ -1306,13 +1315,41 @@ struct IPadHandwrittenNoteView: View {
         )
     }
 
-    private func resetEditHistory() {
+    private func resetEditHistory(clearAllPages: Bool = false) {
         diagramUndoStack.removeAll()
         diagramRedoStack.removeAll()
         pageClearUndoStack.removeAll()
         pageClearRedoStack.removeAll()
         editUndoOrder.removeAll()
         editRedoOrder.removeAll()
+        if clearAllPages {
+            pageEditHistoryByID.removeAll()
+            inkState.requestResetAllUndoScopes()
+        }
+        pendingProgrammaticInkCallbacks = 0
+        programmaticInkResetTask?.cancel()
+        programmaticInkResetTask = nil
+    }
+
+    private func saveCurrentPageEditHistory(for pageID: LeafspanInkPageID) {
+        pageEditHistoryByID[pageID] = PageEditHistory(
+            diagramUndoStack: diagramUndoStack,
+            diagramRedoStack: diagramRedoStack,
+            pageClearUndoStack: pageClearUndoStack,
+            pageClearRedoStack: pageClearRedoStack,
+            editUndoOrder: editUndoOrder,
+            editRedoOrder: editRedoOrder
+        )
+    }
+
+    private func restorePageEditHistory(for pageID: LeafspanInkPageID?) {
+        let saved = pageID.flatMap { pageEditHistoryByID[$0] } ?? PageEditHistory()
+        diagramUndoStack = saved.diagramUndoStack
+        diagramRedoStack = saved.diagramRedoStack
+        pageClearUndoStack = saved.pageClearUndoStack
+        pageClearRedoStack = saved.pageClearRedoStack
+        editUndoOrder = saved.editUndoOrder
+        editRedoOrder = saved.editRedoOrder
         pendingProgrammaticInkCallbacks = 0
         programmaticInkResetTask?.cancel()
         programmaticInkResetTask = nil
@@ -1352,6 +1389,7 @@ struct IPadHandwrittenNoteView: View {
     }
 
     private func performUnifiedUndo() {
+        guard loadedLayer != nil else { return }
         if let last = editUndoOrder.last {
             editUndoOrder.removeLast()
             switch last {
@@ -1365,7 +1403,7 @@ struct IPadHandwrittenNoteView: View {
                         )
                     )
                     editRedoOrder.append(.pageClear)
-                    inkState.replaceDrawingPayload(snap.inkPayload)
+                    inkState.replaceDrawingPayload(snap.inkPayload, clearsUndo: false)
                     scheduleSave(payload: snap.inkPayload)
                     current.nodes = snap.diagram.nodes
                     current.connectors = snap.diagram.connectors
@@ -1405,7 +1443,7 @@ struct IPadHandwrittenNoteView: View {
                 )
             )
             editRedoOrder.append(.pageClear)
-            inkState.replaceDrawingPayload(snap.inkPayload)
+            inkState.replaceDrawingPayload(snap.inkPayload, clearsUndo: false)
             scheduleSave(payload: snap.inkPayload)
             current.nodes = snap.diagram.nodes
             current.connectors = snap.diagram.connectors
@@ -1430,6 +1468,7 @@ struct IPadHandwrittenNoteView: View {
     }
 
     private func performUnifiedRedo() {
+        guard loadedLayer != nil else { return }
         if let last = editRedoOrder.last {
             editRedoOrder.removeLast()
             switch last {
@@ -1443,7 +1482,7 @@ struct IPadHandwrittenNoteView: View {
                         )
                     )
                     editUndoOrder.append(.pageClear)
-                    inkState.replaceDrawingPayload(snap.inkPayload)
+                    inkState.replaceDrawingPayload(snap.inkPayload, clearsUndo: false)
                     scheduleSave(payload: snap.inkPayload)
                     current.nodes = snap.diagram.nodes
                     current.connectors = snap.diagram.connectors
@@ -1483,7 +1522,7 @@ struct IPadHandwrittenNoteView: View {
                 )
             )
             editUndoOrder.append(.pageClear)
-            inkState.replaceDrawingPayload(snap.inkPayload)
+            inkState.replaceDrawingPayload(snap.inkPayload, clearsUndo: false)
             scheduleSave(payload: snap.inkPayload)
             current.nodes = snap.diagram.nodes
             current.connectors = snap.diagram.connectors
@@ -2130,7 +2169,7 @@ struct IPadHandwrittenNoteView: View {
            let savedTemplate = IPadPaperTemplate(rawValue: savedRaw) {
             paperTemplate = savedTemplate
         }
-        resetEditHistory()
+        resetEditHistory(clearAllPages: true)
         inkState.onDrawingChange = nil
         inkState.onDrawingRevisionChange = {
             if pendingProgrammaticInkCallbacks > 0 {
@@ -2216,7 +2255,8 @@ struct IPadHandwrittenNoteView: View {
         let payload = (try? await store.loadPayload(for: layer)) ?? Data()
         guard !Task.isCancelled,
               layerForPage(at: currentPageIndex)?.pageID == layer.pageID else { return }
-        inkState.replaceDrawingPayload(payload)
+        inkState.activeUndoScopeKey = layer.pageID.rawValue
+        inkState.replaceDrawingPayload(payload, clearsUndo: false)
         loadedLayer = layer
     }
 
@@ -2263,6 +2303,9 @@ struct IPadHandwrittenNoteView: View {
             flushCurrentPageSync()
         } else {
             persistDescriptor(current)
+        }
+        if let previousPageID = loadedLayer?.pageID {
+            saveCurrentPageEditHistory(for: previousPageID)
         }
         loadedLayer = nil
         currentPageIndex = current.pages.count - 1
@@ -2318,10 +2361,13 @@ struct IPadHandwrittenNoteView: View {
         // Save the ink only to the layer it was loaded from, never to
         // `layerForPage(at: oldIndex)` of a descriptor that may already have changed.
         flushCurrentPageSync()
+        if let previousPageID = loadedLayer?.pageID {
+            saveCurrentPageEditHistory(for: previousPageID)
+        }
         loadedLayer = nil
         selectedNodeID = nil
         connectingFromNodeID = nil
-        resetEditHistory()
+        restorePageEditHistory(for: layerForPage(at: newIndex)?.pageID)
         pageLoadTask = Task { await loadPagePayload(at: newIndex) }
     }
 
@@ -2600,12 +2646,11 @@ struct IPadHandwrittenNoteView: View {
             pageClearRedoStack.removeAll()
             diagramRedoStack.removeAll()
             editRedoOrder.removeAll()
-            editUndoOrder.removeAll { $0 == .ink }
             editUndoOrder.append(.pageClear)
             if editUndoOrder.count > 80 { editUndoOrder.removeFirst(editUndoOrder.count - 80) }
         }
 
-        inkState.replaceDrawingPayload(Data())
+        inkState.replaceDrawingPayload(Data(), clearsUndo: false)
         scheduleSave(payload: Data())
         if var current = descriptor {
             current.nodes.removeAll { $0.pageID == currentPageID }
@@ -2653,6 +2698,9 @@ struct IPadHandwrittenNoteView: View {
         // Move to the new page in the same update as the descriptor change, so the index
         // never points at a different page than the one shown. The load waits for the
         // queued copy above.
+        if let previousPageID = previousLayer?.pageID {
+            saveCurrentPageEditHistory(for: previousPageID)
+        }
         loadedLayer = nil
         pagesFollowUp.cancelPending()
         showsPagesPopover = false
@@ -2673,7 +2721,11 @@ struct IPadHandwrittenNoteView: View {
         descriptor = current
         selectedNodeID = nil
         connectingFromNodeID = nil
-        resetEditHistory()
+        pageEditHistoryByID.removeValue(forKey: deletedPageID)
+        inkState.requestRemoveUndoScope(for: deletedPageID.rawValue)
+        if deletesCurrentPage {
+            resetEditHistory()
+        }
 
         let snapshot = current
         enqueueStoreWrite(invalidating: url) { packageStore in
