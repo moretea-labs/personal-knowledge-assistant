@@ -26,6 +26,7 @@ struct IPadCanvasDiagramOverlay: View {
     let onAddConnectedStep: (LeafspanCanvasNode) -> Void
     let onEditConnector: (LeafspanCanvasConnector) -> Void
     var onQuickAddAtPoint: ((CGPoint) -> Void)? = nil
+    var onOpenLink: ((URL) -> Bool)? = nil
 
     @EnvironmentObject private var appearance: IPadAppearanceStore
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
@@ -637,6 +638,28 @@ struct IPadCanvasDiagramOverlay: View {
         return IPadFloatingGlassPill(cornerRadius: 14) {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 0) {
+                    if let onOpenLink,
+                       let pdfLink = IPadHandwrittenOCRGeometry.extractFirstPDFReference(from: node.title) {
+                        Button {
+                            _ = onOpenLink(pdfLink.url)
+                        } label: {
+                            HStack(spacing: 3) {
+                                Image(systemName: "arrow.up.left.square")
+                                    .font(.system(size: 12.5, weight: .semibold))
+                                Text("p.\(pdfLink.page)")
+                                    .font(.system(size: 11.5, weight: .semibold))
+                                    .monospacedDigit()
+                            }
+                            .foregroundStyle(appearance.theme.accent)
+                            .padding(.horizontal, 6)
+                            .frame(minHeight: LeafspanDesignMetrics.minimumInteractiveTarget)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(String(localized: "Jump to PDF"))
+                        .accessibilityIdentifier("leafspan.diagram.node.openPDFLink")
+                    }
+
                     Button { onEditNode(node) } label: {
                         Image(systemName: "pencil")
                             .font(.system(size: 13, weight: .semibold))

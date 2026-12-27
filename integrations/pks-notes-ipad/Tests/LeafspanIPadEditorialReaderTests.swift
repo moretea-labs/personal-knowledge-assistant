@@ -842,4 +842,38 @@ final class LeafspanIPadEditorialReaderTests: XCTestCase {
         XCTAssertLessThanOrEqual(clamped.x, 654)
         XCTAssertLessThanOrEqual(clamped.y, 1023)
     }
+
+    func testExtractFirstPDFReferenceAndPreserveBacklinkOnTruncation() {
+        let bareRef = "[Paper.pdf · p. 12](/docs/Paper.pdf#page=12)"
+        let parsed = IPadHandwrittenOCRGeometry.extractFirstPDFReference(from: bareRef)
+        XCTAssertEqual(parsed?.page, 12)
+        XCTAssertEqual(parsed?.url.absoluteString, "/docs/Paper.pdf#page=12")
+
+        let excerpt = "![excerpt](assets/crop.png)\n\n[Guide.pdf · p. 5](/Guide.pdf#page=5&quote=abc)"
+        let excerptParsed = IPadHandwrittenOCRGeometry.extractFirstPDFReference(from: excerpt)
+        XCTAssertEqual(excerptParsed?.page, 5)
+        XCTAssertEqual(excerptParsed?.url.path, "/Guide.pdf")
+
+        let leafspanScheme = "See [Paper.pdf](leafspan://pdf?path=Paper.pdf#page=3)"
+        let schemeParsed = IPadHandwrittenOCRGeometry.extractFirstPDFReference(from: leafspanScheme)
+        XCTAssertEqual(schemeParsed?.page, 3)
+
+        XCTAssertNil(IPadHandwrittenOCRGeometry.extractFirstPDFReference(from: "Plain note card"))
+        XCTAssertNil(IPadHandwrittenOCRGeometry.extractFirstPDFReference(from: "[Web](https://example.com#page=2)"))
+
+        let pageID = LeafspanInkPageID(rawValue: "page-1")
+        let longExcerpt = String(repeating: "B", count: 280) + "\n" + bareRef
+        let card = IPadHandwrittenOCRGeometry.makeStudyReferenceCard(
+            text: longExcerpt,
+            pageID: pageID,
+            existingCount: 0,
+            zoomScale: 1.0,
+            contentOffset: .zero,
+            canvasSize: CGSize(width: 794, height: 1123),
+            isInfiniteCanvas: false
+        )
+        XCTAssertLessThanOrEqual(card.title.count, 240)
+        XCTAssertTrue(card.title.contains(bareRef))
+        XCTAssertEqual(IPadHandwrittenOCRGeometry.extractFirstPDFReference(from: card.title)?.page, 12)
+    }
 }

@@ -562,6 +562,7 @@ struct IPadPDFStudyNoteSplitView<PDFSurface: View>: View {
                     IPadHandwrittenNoteView(
                         url: studyNoteURL,
                         insertionRequest: $pendingPageReference,
+                        onOpenLink: onOpenStudyNoteLink,
                         isActive: companionActive,
                         onActivate: activateCompanion
                     )

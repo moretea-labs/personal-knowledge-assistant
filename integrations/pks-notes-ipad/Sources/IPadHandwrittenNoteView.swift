@@ -35,6 +35,7 @@ struct IPadHandwrittenNoteView: View {
     let url: URL
     var initialPage: Int? = nil
     var insertionRequest: Binding<String?>? = nil
+    var onOpenLink: ((URL) -> Bool)? = nil
     var isActive: Bool = true
     var onActivate: (() -> Void)? = nil
 
@@ -1300,7 +1301,8 @@ struct IPadHandwrittenNoteView: View {
             },
             onQuickAddAtPoint: { pt in
                 addFlowchartNode(shape: .rectangle, defaultTitle: String(localized: "Process"), atCanvasPoint: pt)
-            }
+            },
+            onOpenLink: onOpenLink
         )
     }
 
