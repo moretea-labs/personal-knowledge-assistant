@@ -644,6 +644,28 @@ enum IPadDocumentHostChromePolicy {
     ) -> Bool {
         isSplit ? isCompactChromeVisible : false
     }
+
+    static func navigationBarTitle(hasDocument: Bool) -> String {
+        hasDocument ? "" : "Leafspan"
+    }
+
+    static func showsBackToLibraryText(isCompact: Bool) -> Bool {
+        !isCompact
+    }
+
+    static func documentSwitcherMaxWidth(isCompact: Bool, isSplit: Bool) -> CGFloat {
+        if isCompact { return 188 }
+        return isSplit ? 180 : 240
+    }
+
+    static func documentSwitcherTitleMaxChars(isCompact: Bool, isSplit: Bool) -> Int {
+        if isCompact || isSplit { return 18 }
+        return 24
+    }
+
+    static func shouldDrawCustomSwitcherCapsule(usesSystemGlassToolbar: Bool) -> Bool {
+        !usesSystemGlassToolbar
+    }
 }
 
 enum IPadDocumentSwitcherFollowUp: Equatable {

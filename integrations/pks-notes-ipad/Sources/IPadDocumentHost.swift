@@ -192,7 +192,7 @@ struct IPadDocumentHost: View {
                     }
                 }
             }
-            .navigationTitle(document?.name ?? "Leafspan")
+            .navigationTitle(IPadDocumentHostChromePolicy.navigationBarTitle(hasDocument: document != nil))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar(hidesCompactPDFChrome ? .hidden : .visible, for: .navigationBar)
             .overlay(alignment: .topLeading) {
@@ -390,7 +390,7 @@ struct IPadDocumentHost: View {
 
     @ToolbarContentBuilder
     private var documentToolbarContent: some ToolbarContent {
-            ToolbarItemGroup(placement: .topBarLeading) {
+            ToolbarItem(placement: .topBarLeading) {
                 if let onBackToLibrary {
                     Button {
                         withAnimation(.spring(response: 0.26, dampingFraction: 0.86)) {
@@ -403,15 +403,33 @@ struct IPadDocumentHost: View {
                         HStack(spacing: 4) {
                             Image(systemName: "chevron.left")
                                 .font(.system(size: 14.5, weight: .semibold))
-                            Text(String(localized: "Library"))
-                                .font(.subheadline.weight(.medium))
+                            if IPadDocumentHostChromePolicy.showsBackToLibraryText(isCompact: horizontalSizeClass == .compact) {
+                                Text(String(localized: "Library"))
+                                    .font(.subheadline.weight(.medium))
+                                    .lineLimit(1)
+                            }
                         }
                     }
                     .keyboardShortcut("[", modifiers: [.command, .shift])
+                    .accessibilityLabel(String(localized: "Back to Library"))
                     .accessibilityIdentifier("leafspan.host.backToLibrary")
                 }
+            }
 
-                if horizontalSizeClass != .compact && foundation.isSplit && !(document?.kind == .pdf && isPDFStudyNoteActive) {
+            if let document {
+                if horizontalSizeClass == .compact {
+                    ToolbarItem(placement: .principal) {
+                        documentSwitcherButton(for: document)
+                    }
+                } else {
+                    ToolbarItem(placement: .topBarLeading) {
+                        documentSwitcherButton(for: document)
+                    }
+                }
+            }
+
+            if horizontalSizeClass != .compact && foundation.isSplit && !(document?.kind == .pdf && isPDFStudyNoteActive) {
+                ToolbarItemGroup(placement: .topBarLeading) {
                     if let currentDoc = document, let compDoc = companionDocument {
                         Button {
                             swapPrimaryAndCompanion(current: currentDoc, companion: compDoc)
@@ -430,18 +448,6 @@ struct IPadDocumentHost: View {
                         Label(String(localized: "Close Companion"), systemImage: "xmark.rectangle")
                     }
                     .accessibilityIdentifier("leafspan.host.closeCompanion")
-                }
-            }
-
-            if let document {
-                if horizontalSizeClass == .compact {
-                    ToolbarItem(placement: .principal) {
-                        documentSwitcherButton(for: document)
-                    }
-                } else {
-                    ToolbarItem(placement: .topBarLeading) {
-                        documentSwitcherButton(for: document)
-                    }
                 }
             }
 
@@ -551,33 +557,58 @@ struct IPadDocumentHost: View {
         }
 
 
+    private var usesSystemGlassToolbar: Bool {
+        if #available(iOS 26.0, *) {
+            return true
+        }
+        return false
+    }
+
     private func documentSwitcherButton(for document: LeafspanDocument) -> some View {
-        Button {
+        let isCompact = horizontalSizeClass == .compact
+        let drawsCustomCapsule = IPadDocumentHostChromePolicy.shouldDrawCustomSwitcherCapsule(
+            usesSystemGlassToolbar: usesSystemGlassToolbar
+        )
+        let titleMaxChars = IPadDocumentHostChromePolicy.documentSwitcherTitleMaxChars(
+            isCompact: isCompact,
+            isSplit: foundation.isSplit
+        )
+        let maxWidth = IPadDocumentHostChromePolicy.documentSwitcherMaxWidth(
+            isCompact: isCompact,
+            isSplit: foundation.isSplit
+        )
+        return Button {
             showsDocumentSwitcher.toggle()
         } label: {
             HStack(spacing: 6) {
                 Image(systemName: document.kind.iPadSymbolName)
                     .font(.system(size: 12.5, weight: .semibold))
                     .foregroundStyle(document.kind.iPadTint(theme: appearance.theme))
-                Text(compactDocumentTitle(document.name, maxChars: horizontalSizeClass == .compact ? 18 : 24))
+                Text(compactDocumentTitle(document.name, maxChars: titleMaxChars))
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(appearance.theme.ink)
                     .lineLimit(1)
-                    .fixedSize(horizontal: true, vertical: false)
+                    .truncationMode(.tail)
+                    .layoutPriority(-1)
                 Image(systemName: "chevron.down")
                     .font(.system(size: 10, weight: .bold))
                     .foregroundStyle(appearance.theme.mutedInk)
             }
-            .padding(.horizontal, horizontalSizeClass == .compact ? 8 : 12)
-            .padding(.vertical, 6)
-            .background(
-                Capsule(style: .continuous)
-                    .fill(appearance.theme.surface.opacity(0.92))
-            )
-            .overlay(
-                Capsule(style: .continuous)
-                    .strokeBorder(appearance.theme.hairline, lineWidth: 0.75)
-            )
+            .padding(.horizontal, drawsCustomCapsule ? (isCompact ? 8 : 12) : (isCompact ? 6 : 8))
+            .padding(.vertical, drawsCustomCapsule ? 6 : 4)
+            .frame(maxWidth: maxWidth)
+            .background {
+                if drawsCustomCapsule {
+                    Capsule(style: .continuous)
+                        .fill(appearance.theme.surface.opacity(0.92))
+                }
+            }
+            .overlay {
+                if drawsCustomCapsule {
+                    Capsule(style: .continuous)
+                        .strokeBorder(appearance.theme.hairline, lineWidth: 0.75)
+                }
+            }
             .frame(
                 minWidth: LeafspanDesignMetrics.minimumInteractiveTarget,
                 minHeight: LeafspanDesignMetrics.minimumInteractiveTarget

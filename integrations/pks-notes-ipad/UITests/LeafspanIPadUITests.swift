@@ -1105,12 +1105,25 @@ final class LeafspanIPadUITests: XCTestCase {
 
         let readModePill = app.buttons["leafspan.markdown.mode.read"]
         let editModePill = app.buttons["leafspan.markdown.mode.edit"]
-        XCTAssertTrue(app.buttons["leafspan.host.documentSwitcher"].waitForExistence(timeout: 4), "Document switcher should remain visible alongside mode pill")
+        let switcherButton = app.buttons["leafspan.host.documentSwitcher"]
+        XCTAssertTrue(switcherButton.waitForExistence(timeout: 4), "Document switcher should remain visible alongside mode pill")
         XCTAssertTrue(editModePill.waitForExistence(timeout: 6), "Live Preview toolbar pill should show Edit")
         XCTAssertFalse(readModePill.exists, "Live Preview toolbar pill should not show Read")
+        XCTAssertFalse(
+            backButton.frame.intersects(switcherButton.frame),
+            "Back to Library (\(backButton.frame)) must not overlap document switcher (\(switcherButton.frame))"
+        )
+        XCTAssertFalse(
+            switcherButton.frame.intersects(editModePill.frame),
+            "Document switcher (\(switcherButton.frame)) must not overlap mode pill (\(editModePill.frame))"
+        )
 
         let docMenu = app.buttons["Document"]
         XCTAssertTrue(docMenu.waitForExistence(timeout: 5))
+        XCTAssertFalse(
+            switcherButton.frame.intersects(docMenu.frame),
+            "Document switcher (\(switcherButton.frame)) must not overlap Document menu (\(docMenu.frame))"
+        )
         docMenu.tap()
 
         let splitButton = app.buttons["Split View"]

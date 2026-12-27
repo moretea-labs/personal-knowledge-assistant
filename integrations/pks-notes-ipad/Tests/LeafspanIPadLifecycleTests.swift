@@ -2460,6 +2460,27 @@ final class LeafspanIPadLifecycleTests: XCTestCase {
         )
     }
 
+    func testNavigationBarTitleAndSwitcherPolicyPreventDuplicateTitleAndCapsuleOverlap() {
+        XCTAssertEqual(IPadDocumentHostChromePolicy.navigationBarTitle(hasDocument: true), "")
+        XCTAssertEqual(IPadDocumentHostChromePolicy.navigationBarTitle(hasDocument: false), "Leafspan")
+        XCTAssertFalse(IPadDocumentHostChromePolicy.showsBackToLibraryText(isCompact: true))
+        XCTAssertTrue(IPadDocumentHostChromePolicy.showsBackToLibraryText(isCompact: false))
+        XCTAssertLessThanOrEqual(
+            IPadDocumentHostChromePolicy.documentSwitcherMaxWidth(isCompact: true, isSplit: false),
+            200
+        )
+        XCTAssertLessThan(
+            IPadDocumentHostChromePolicy.documentSwitcherMaxWidth(isCompact: false, isSplit: true),
+            IPadDocumentHostChromePolicy.documentSwitcherMaxWidth(isCompact: false, isSplit: false)
+        )
+        XCTAssertLessThan(
+            IPadDocumentHostChromePolicy.documentSwitcherTitleMaxChars(isCompact: false, isSplit: true),
+            IPadDocumentHostChromePolicy.documentSwitcherTitleMaxChars(isCompact: false, isSplit: false)
+        )
+        XCTAssertFalse(IPadDocumentHostChromePolicy.shouldDrawCustomSwitcherCapsule(usesSystemGlassToolbar: true))
+        XCTAssertTrue(IPadDocumentHostChromePolicy.shouldDrawCustomSwitcherCapsule(usesSystemGlassToolbar: false))
+    }
+
     func testDocumentSwitcherFollowUpPolicyDefersCompactSheetsAndConsumesOnce() {
         let companionDoc = LeafspanDocument(
             url: URL(fileURLWithPath: "/tmp/Companion.md"),
