@@ -1,5 +1,8 @@
 import CryptoKit
 import Foundation
+#if canImport(os)
+import os
+#endif
 
 public enum LeafspanSafeWriteOutcome: Equatable, Sendable {
     case written(modifiedAt: Date?)
@@ -320,8 +323,7 @@ public enum LeafspanSafeFileCopier: Sendable {
         let placeholder = LeafspanCloudFileInspector.hiddenICloudPlaceholderURL(for: source)
         let sourceExists = fileManager.fileExists(atPath: source.path)
         if !sourceExists && (fileManager.fileExists(atPath: placeholder.path) || LeafspanCloudFileInspector.isDataless(source)) {
-            let downloadTarget = LeafspanCloudFileInspector.downloadTargetURL(for: source, fileManager: fileManager)
-            try? fileManager.startDownloadingUbiquitousItem(at: downloadTarget)
+            triggerCloudDownload(for: source, fileManager: fileManager)
             throw LeafspanSafeCopyError.cloudPlaceholderNotDownloaded(source.lastPathComponent)
         }
 
@@ -330,8 +332,7 @@ public enum LeafspanSafeFileCopier: Sendable {
         }
 
         if LeafspanCloudFileInspector.isDataless(source) {
-            let downloadTarget = LeafspanCloudFileInspector.downloadTargetURL(for: source, fileManager: fileManager)
-            try? fileManager.startDownloadingUbiquitousItem(at: downloadTarget)
+            triggerCloudDownload(for: source, fileManager: fileManager)
             throw LeafspanSafeCopyError.cloudPlaceholderNotDownloaded(source.lastPathComponent)
         }
 
@@ -354,10 +355,21 @@ public enum LeafspanSafeFileCopier: Sendable {
                 throw LeafspanSafeCopyError.symlinkNotAllowed(entryURL.lastPathComponent)
             }
             if LeafspanCloudFileInspector.isDataless(entryURL) {
-                let downloadTarget = LeafspanCloudFileInspector.downloadTargetURL(for: entryURL, fileManager: fileManager)
-                try? fileManager.startDownloadingUbiquitousItem(at: downloadTarget)
+                triggerCloudDownload(for: entryURL, fileManager: fileManager)
                 throw LeafspanSafeCopyError.cloudPlaceholderNotDownloaded(source.lastPathComponent)
             }
+        }
+    }
+
+    private static func triggerCloudDownload(for url: URL, fileManager: FileManager) {
+        let downloadTarget = LeafspanCloudFileInspector.downloadTargetURL(for: url, fileManager: fileManager)
+        do {
+            try fileManager.startDownloadingUbiquitousItem(at: downloadTarget)
+        } catch {
+            #if canImport(os)
+            Logger(subsystem: "com.moretea.leafspan.shared", category: "safe-copy")
+                .error("startDownloadingUbiquitousItem failed for \(downloadTarget.lastPathComponent, privacy: .public): \(error.localizedDescription, privacy: .public)")
+            #endif
         }
     }
 

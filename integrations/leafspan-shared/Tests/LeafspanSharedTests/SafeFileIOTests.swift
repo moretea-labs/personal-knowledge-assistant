@@ -738,4 +738,45 @@ final class SafeFileIOTests: XCTestCase {
         XCTAssertEqual(try String(contentsOf: validDest, encoding: .utf8), "# Good\n")
     }
 
+    func testCopyItemSafelyRequestsPlaceholderDownloadAndPreservesCloudErrorWhenDownloadFails() throws {
+        final class RecordingDownloadFileManager: FileManager {
+            var requestedDownloadURLs: [URL] = []
+            var downloadError: Error?
+
+            override func startDownloadingUbiquitousItem(at url: URL) throws {
+                requestedDownloadURLs.append(url)
+                if let downloadError {
+                    throw downloadError
+                }
+            }
+        }
+
+        let workspace = tempRoot.appendingPathComponent("Workspace", isDirectory: true)
+        let external = tempRoot.appendingPathComponent("External", isDirectory: true)
+        try fm.createDirectory(at: workspace, withIntermediateDirectories: true)
+        try fm.createDirectory(at: external, withIntermediateDirectories: true)
+
+        let evictedSource = external.appendingPathComponent("CloudNote.md")
+        let placeholder = LeafspanCloudFileInspector.hiddenICloudPlaceholderURL(for: evictedSource)
+        try Data("stub".utf8).write(to: placeholder)
+
+        let recordingFM = RecordingDownloadFileManager()
+        recordingFM.downloadError = CocoaError(.fileReadUnknown)
+        let dest = workspace.appendingPathComponent("CloudNote.md")
+
+        XCTAssertThrowsError(
+            try LeafspanSafeFileCopier.copyItemSafely(
+                from: evictedSource,
+                to: dest,
+                workspaceRoot: workspace,
+                fileManager: recordingFM
+            )
+        ) { error in
+            XCTAssertEqual(error as? LeafspanSafeCopyError, .cloudPlaceholderNotDownloaded("CloudNote.md"))
+        }
+
+        XCTAssertEqual(recordingFM.requestedDownloadURLs.map(\.standardizedFileURL), [placeholder.standardizedFileURL])
+        XCTAssertFalse(fm.fileExists(atPath: dest.path))
+    }
+
 }
