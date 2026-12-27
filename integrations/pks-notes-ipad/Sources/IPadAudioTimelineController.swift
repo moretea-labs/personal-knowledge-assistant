@@ -76,6 +76,7 @@ final class IPadAudioTimelineController: NSObject, ObservableObject, AVAudioReco
             return
         }
 
+        var didActivateSession = false
         do {
             try store.ensureAudioDirectory()
             let index = manifest.recordings.count + 1
@@ -86,6 +87,7 @@ final class IPadAudioTimelineController: NSObject, ObservableObject, AVAudioReco
             let session = AVAudioSession.sharedInstance()
             try session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .allowBluetoothHFP])
             try session.setActive(true)
+            didActivateSession = true
 
             let settings: [String: Any] = [
                 AVFormatIDKey: Int(kAudioFormatMPEG4AAC),
@@ -114,13 +116,16 @@ final class IPadAudioTimelineController: NSObject, ObservableObject, AVAudioReco
                 label: String.localizedStringWithFormat(String(localized: "Page %d"), currentPageIndex + 1)
             )
             manifest.markers.append(startMarker)
-            try? store.saveManifest(manifest)
+            persistManifest(manifest, using: store)
 
             isRecording = true
             currentTimeSeconds = 0
             durationSeconds = 0
             startTimer()
         } catch {
+            if didActivateSession {
+                deactivateAudioSession()
+            }
             errorMessage = error.localizedDescription
         }
     }
@@ -128,7 +133,9 @@ final class IPadAudioTimelineController: NSObject, ObservableObject, AVAudioReco
     func stopRecording() {
         guard isRecording else { return }
         let recordedDuration = recorder?.currentTime ?? currentTimeSeconds
-        recorder?.stop()
+        let activeRecorder = recorder
+        activeRecorder?.delegate = nil
+        activeRecorder?.stop()
         recorder = nil
         isRecording = false
         stopTimer()
@@ -137,7 +144,9 @@ final class IPadAudioTimelineController: NSObject, ObservableObject, AVAudioReco
            let idx = manifest.recordings.firstIndex(where: { $0.id == active.id }) {
             manifest.recordings[idx].durationSeconds = max(0, recordedDuration)
             durationSeconds = manifest.recordings[idx].durationSeconds
-            try? store?.saveManifest(manifest)
+            if let store {
+                persistManifest(manifest, using: store)
+            }
         }
         activeRecordingEntry = nil
         currentTimeSeconds = 0
@@ -156,6 +165,7 @@ final class IPadAudioTimelineController: NSObject, ObservableObject, AVAudioReco
         guard !isRecording, let store, let entry = selectedRecording else { return }
         errorMessage = nil
 
+        var didActivateSession = false
         do {
             let fileURL = try store.audioFileURL(for: entry)
             guard FileManager.default.fileExists(atPath: fileURL.path) else {
@@ -167,6 +177,7 @@ final class IPadAudioTimelineController: NSObject, ObservableObject, AVAudioReco
                 let session = AVAudioSession.sharedInstance()
                 try session.setCategory(.playback, mode: .default)
                 try session.setActive(true)
+                didActivateSession = true
                 let newPlayer = try AVAudioPlayer(contentsOf: fileURL)
                 newPlayer.delegate = self
                 newPlayer.enableRate = true
@@ -187,6 +198,9 @@ final class IPadAudioTimelineController: NSObject, ObservableObject, AVAudioReco
             isPlaying = true
             startTimer()
         } catch {
+            if didActivateSession && !isRecording {
+                deactivateAudioSession()
+            }
             errorMessage = error.localizedDescription
         }
     }
@@ -236,7 +250,7 @@ final class IPadAudioTimelineController: NSObject, ObservableObject, AVAudioReco
             label: String.localizedStringWithFormat(String(localized: "Page %d"), pageIndex + 1)
         )
         manifest.markers.append(marker)
-        try? store.saveManifest(manifest)
+        persistManifest(manifest, using: store)
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
     }
 
@@ -298,6 +312,14 @@ final class IPadAudioTimelineController: NSObject, ObservableObject, AVAudioReco
         meterTimer = nil
     }
 
+    private func persistManifest(_ value: LeafspanAudioTimelineManifest, using store: LeafspanAudioTimelineStore) {
+        do {
+            try store.saveManifest(value)
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
     private func deactivateAudioSession() {
         DispatchQueue.global(qos: .utility).async {
             try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
@@ -310,6 +332,19 @@ final class IPadAudioTimelineController: NSObject, ObservableObject, AVAudioReco
             self.isPlaying = false
             self.stopTimer()
             self.currentTimeSeconds = self.durationSeconds
+            if !self.isRecording {
+                self.deactivateAudioSession()
+            }
+        }
+    }
+
+    nonisolated func audioRecorderDidFinishRecording(_ recorder: AVAudioRecorder, successfully flag: Bool) {
+        Task { @MainActor [weak self] in
+            guard let self, self.recorder === recorder, self.isRecording else { return }
+            if !flag {
+                self.errorMessage = String(localized: "Audio recording failed.")
+            }
+            self.stopRecording()
         }
     }
 
@@ -481,6 +516,7 @@ struct IPadAudioTimelineBar: View {
                                             .foregroundStyle(Color.red.opacity(0.85))
                                     }
                                     .buttonStyle(.plain)
+                                    .accessibilityLabel(String(localized: "Delete"))
                                 }
                             }
 
