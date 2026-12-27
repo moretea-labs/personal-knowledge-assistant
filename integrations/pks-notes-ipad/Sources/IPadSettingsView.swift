@@ -433,6 +433,22 @@ struct IPadSettingsView: View {
             .accessibilityIdentifier("leafspan.settings.clearThumbnailCache")
 
             NavigationLink {
+                IPadCloudConflictListView()
+            } label: {
+                HStack {
+                    Label(String(localized: "Cloud Conflicts"), systemImage: "exclamationmark.icloud")
+                    Spacer()
+                    let conflictCount = workspace.unresolvedCloudConflicts.count
+                    if conflictCount > 0 {
+                        Text("\(conflictCount)")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.orange)
+                    }
+                }
+            }
+            .accessibilityIdentifier("leafspan.settings.cloudConflicts")
+
+            NavigationLink {
                 IPadRecentlyDeletedView()
             } label: {
                 HStack {

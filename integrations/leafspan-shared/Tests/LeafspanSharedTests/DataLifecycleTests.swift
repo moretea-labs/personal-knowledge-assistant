@@ -1329,6 +1329,80 @@ final class DataLifecycleTests: XCTestCase {
         XCTAssertEqual(conflicts.map(\.relativePath), ["Note (Conflict 2026-12-22 10-00-00).md"])
     }
 
+    func testOriginalDocumentURLAndLineDiffForCloudConflictResolver() {
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent("ws", isDirectory: true)
+        let std = base.appendingPathComponent("Project Note (Conflict 2026-12-27 12-00-00).md")
+        XCTAssertEqual(
+            LeafspanCloudConflictDetector.originalDocumentURL(forConflictCopy: std)?.lastPathComponent,
+            "Project Note.md"
+        )
+        let indexed = base.appendingPathComponent("Project Note (Conflict 2026-12-27 12-00-00-2).md")
+        XCTAssertEqual(
+            LeafspanCloudConflictDetector.originalDocumentURL(forConflictCopy: indexed)?.lastPathComponent,
+            "Project Note.md"
+        )
+        let noExt = base.appendingPathComponent("README (Conflict 2026-12-27 12-00-00)")
+        XCTAssertEqual(
+            LeafspanCloudConflictDetector.originalDocumentURL(forConflictCopy: noExt)?.lastPathComponent,
+            "README"
+        )
+        let normal = base.appendingPathComponent("Project Note.md")
+        XCTAssertNil(LeafspanCloudConflictDetector.originalDocumentURL(forConflictCopy: normal))
+
+        let diff = LeafspanCloudConflictDetector.computeLineDiff(
+            current: "line1\nold\nline3",
+            conflict: "line1\nnew\nline3"
+        )
+        XCTAssertEqual(diff.map(\.kind), [.unchanged, .removed, .added, .unchanged])
+        XCTAssertEqual(diff[1].text, "old")
+        XCTAssertEqual(diff[2].text, "new")
+    }
+
+    func testResolveStandaloneConflictCopyArchivesWithoutSilentNoOpOrDataLoss() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("Leafspan-StandaloneConflict-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+
+        let orig = root.appendingPathComponent("Guide.md")
+        let copy = root.appendingPathComponent("Guide (Conflict 2026-12-27 12-00-00).md")
+        try "Current body".write(to: orig, atomically: true, encoding: .utf8)
+        try "Conflict body".write(to: copy, atomically: true, encoding: .utf8)
+
+        let bothRes = try LeafspanCloudConflictDetector.resolveStandaloneConflictCopy(
+            at: copy,
+            strategy: .keepBoth,
+            workspaceRoot: root
+        )
+        XCTAssertNil(bothRes)
+        XCTAssertTrue(fm.fileExists(atPath: copy.path))
+        XCTAssertEqual(try String(contentsOf: orig, encoding: .utf8), "Current body")
+
+        let archived = try LeafspanCloudConflictDetector.resolveStandaloneConflictCopy(
+            at: copy,
+            strategy: .keepConflictCopyAndArchiveCurrent(conflictCopyURL: copy),
+            workspaceRoot: root,
+            now: Date(timeIntervalSince1970: 1_766_800_000)
+        )
+        XCTAssertNotNil(archived)
+        XCTAssertEqual(try String(contentsOf: orig, encoding: .utf8), "Conflict body")
+        XCTAssertEqual(try String(contentsOf: XCTUnwrap(archived), encoding: .utf8), "Current body")
+        XCTAssertFalse(fm.fileExists(atPath: copy.path))
+        XCTAssertTrue(LeafspanCloudConflictDetector.scanWorkspaceConflicts(root: root).isEmpty)
+
+        let copy2 = root.appendingPathComponent("Guide (Conflict 2026-12-27 12-05-00).md")
+        try "Second conflict".write(to: copy2, atomically: true, encoding: .utf8)
+        let archived2 = try LeafspanCloudConflictDetector.resolveStandaloneConflictCopy(
+            at: copy2,
+            strategy: .keepCurrentAndPreserveConflictCopies,
+            workspaceRoot: root
+        )
+        XCTAssertEqual(try String(contentsOf: XCTUnwrap(archived2), encoding: .utf8), "Second conflict")
+        XCTAssertEqual(try String(contentsOf: orig, encoding: .utf8), "Conflict body")
+        XCTAssertFalse(fm.fileExists(atPath: copy2.path))
+        XCTAssertTrue(LeafspanCloudConflictDetector.scanWorkspaceConflicts(root: root).isEmpty)
+    }
+
     func testCloudConflictResolveGuardsSymlinksPlaceholdersAndMissingCopyWithoutOrphanBackup() throws {
         let fm = FileManager.default
         let base = fm.temporaryDirectory.appendingPathComponent("Leafspan-ResolveGuards-\(UUID().uuidString)", isDirectory: true)

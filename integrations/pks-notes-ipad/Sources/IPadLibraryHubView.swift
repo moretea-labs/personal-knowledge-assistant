@@ -29,6 +29,7 @@ struct IPadLibraryHubView: View {
     @State private var quickCapturePresentation: QuickCapturePresentation?
     @State private var tagEditorTarget: LeafspanDocument? = nil
     @State private var showsFeatureGuide = false
+    @State private var showsCloudConflictsSheet = false
     @State private var pendingPaywallAfterFeatureGuide = false
     @State private var isCompactSearchExpanded = false
     @State private var cachedDisplayedItems: [LeafspanDocument] = []
@@ -332,6 +333,13 @@ struct IPadLibraryHubView: View {
             )
             .environmentObject(appearance)
         }
+        .sheet(isPresented: $showsCloudConflictsSheet) {
+            NavigationStack {
+                IPadCloudConflictListView(showsDoneButton: true)
+            }
+            .environmentObject(appearance)
+            .environmentObject(workspace)
+        }
         .sheet(item: $tagEditorTarget) { target in
             IPadFileTagEditorSheet(
                 fileURL: target.url,
@@ -423,6 +431,32 @@ struct IPadLibraryHubView: View {
                 compactSectionStrip.padding(.bottom, 10)
             }
             Rectangle().fill(appearance.theme.hairline).frame(height: 0.5)
+
+            if !workspace.unresolvedCloudConflicts.isEmpty {
+                Button {
+                    showsCloudConflictsSheet = true
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: "exclamationmark.icloud")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.orange)
+                        Text(String(format: String(localized: "%d cloud conflict(s) need attention"), workspace.unresolvedCloudConflicts.count))
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(appearance.theme.ink)
+                            .lineLimit(1)
+                        Spacer()
+                        Text(String(localized: "Review"))
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(appearance.theme.accent)
+                    }
+                    .padding(.horizontal, isCompact ? 16 : 26)
+                    .padding(.vertical, 8)
+                    .background(Color.orange.opacity(0.08))
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("leafspan.library.cloudConflictBanner")
+                Rectangle().fill(Color.orange.opacity(0.18)).frame(height: 0.5)
+            }
 
             if isSearchActive {
                 searchResultsShelf

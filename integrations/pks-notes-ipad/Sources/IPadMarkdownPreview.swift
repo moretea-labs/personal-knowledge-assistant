@@ -38,7 +38,8 @@ struct MarkdownFilePreview: View {
     @State private var loadErrorDetail: String?
     @State private var reloadToken = 0
     @State private var saveFailed = false
-    @State private var conflictCopyFilename: String?
+    @State private var conflictCopyURL: URL?
+    @State private var presentedConflictItem: LeafspanCloudConflictItem?
     @State private var loadedURL: URL?
     @State private var lastCompletedReloadVersion = 0
     @State private var scrollToHeadingID: Int?
@@ -404,15 +405,41 @@ struct MarkdownFilePreview: View {
         .alert(
             String(localized: "External Change Detected"),
             isPresented: Binding(
-                get: { conflictCopyFilename != nil },
-                set: { if !$0 { conflictCopyFilename = nil } }
+                get: { conflictCopyURL != nil },
+                set: { if !$0 { conflictCopyURL = nil } }
             )
         ) {
-            Button(String(localized: "OK"), role: .cancel) {}
-        } message: {
-            if let conflictCopyFilename {
-                Text(String(format: String(localized: "This file changed on disk, so your edits were saved as a conflict copy: %@."), conflictCopyFilename))
+            Button(String(localized: "Compare & Resolve")) {
+                if let copyURL = conflictCopyURL {
+                    let rel = workspace.root.flatMap { LeafspanWorkspaceIdentity.relativePath(of: copyURL, under: $0) } ?? copyURL.lastPathComponent
+                    presentedConflictItem = LeafspanCloudConflictItem(
+                        url: copyURL,
+                        relativePath: rel,
+                        kind: .conflictCopy,
+                        unresolvedVersionCount: 0,
+                        conflictCopyURLs: [copyURL]
+                    )
+                }
+                conflictCopyURL = nil
             }
+            Button(String(localized: "Later"), role: .cancel) {
+                conflictCopyURL = nil
+            }
+        } message: {
+            if let conflictCopyURL {
+                Text(String(format: String(localized: "This file changed on disk, so your edits were saved as a conflict copy: %@."), conflictCopyURL.lastPathComponent))
+            }
+        }
+        .sheet(item: $presentedConflictItem) { item in
+            IPadCloudConflictDetailSheet(
+                item: item,
+                onReplacedOriginal: {
+                    IPadMarkdownMemoryCache.shared.invalidate(url: url)
+                    reloadToken &+= 1
+                }
+            )
+            .environmentObject(appearance)
+            .environmentObject(workspace)
         }
         .focusedSceneValue(
             \.leafspanDocumentCommands,
@@ -966,7 +993,7 @@ struct MarkdownFilePreview: View {
                     document = saved
                 }
                 if let conflictURL = saved.lastConflictCopyURL {
-                    conflictCopyFilename = conflictURL.lastPathComponent
+                    conflictCopyURL = conflictURL
                     workspace.refresh()
                 }
                 saveFailed = false

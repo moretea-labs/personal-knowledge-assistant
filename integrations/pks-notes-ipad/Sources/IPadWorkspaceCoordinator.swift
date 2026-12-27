@@ -105,6 +105,44 @@ final class IPadWorkspaceCoordinator: ObservableObject {
         return reclaimed
     }
 
+    func refreshCloudConflicts() async {
+        guard let root else {
+            unresolvedCloudConflicts = []
+            return
+        }
+        let detected = await Task.detached(priority: .utility) {
+            LeafspanCloudConflictDetector.scanWorkspaceConflicts(root: root)
+        }.value
+        unresolvedCloudConflicts = detected
+    }
+
+    @discardableResult
+    func resolveCloudConflict(
+        _ item: LeafspanCloudConflictItem,
+        strategy: LeafspanCloudConflictResolutionStrategy
+    ) async throws -> URL? {
+        let workspaceRoot = root
+        let archivedURL = try await Task.detached(priority: .userInitiated) { () -> URL? in
+            if item.kind == .conflictCopy {
+                return try LeafspanCloudConflictDetector.resolveStandaloneConflictCopy(
+                    at: item.url,
+                    strategy: strategy,
+                    workspaceRoot: workspaceRoot
+                )
+            } else {
+                return try LeafspanCloudConflictDetector.resolveConflict(
+                    at: item.url,
+                    strategy: strategy
+                )
+            }
+        }.value
+        await refreshCloudConflicts()
+        if strategy != .keepBoth {
+            refresh()
+        }
+        return archivedURL
+    }
+
     func verifyWorkspaceIntegrity() async {
         guard let root else {
             maintenanceStatus.lastIntegrityCheckAt = Date()

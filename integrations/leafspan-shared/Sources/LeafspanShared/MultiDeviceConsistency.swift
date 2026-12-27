@@ -423,6 +423,215 @@ public enum LeafspanCloudConflictDetector: Sendable {
         }
     }
 
+    public struct DiffLine: Identifiable, Equatable, Sendable {
+        public enum Kind: Equatable, Sendable {
+            case unchanged
+            case removed
+            case added
+        }
+        public let id: Int
+        public let kind: Kind
+        public let text: String
+
+        public init(id: Int, kind: Kind, text: String) {
+            self.id = id
+            self.kind = kind
+            self.text = text
+        }
+    }
+
+    private static let conflictCopySuffixRegex: NSRegularExpression? = try? NSRegularExpression(
+        pattern: #" \(Conflict \d{4}-\d{2}-\d{2} \d{2}-\d{2}-\d{2}(?:-\d+)?\)$"#
+    )
+
+    public static let resolvedArchiveDirectoryName = ".leafspan-resolved-conflicts"
+
+    /// Extracts the sibling original document URL from a conflict copy filename such as
+    /// `Note (Conflict 2026-12-27 12-00-00).md` -> `Note.md`.
+    public static func originalDocumentURL(forConflictCopy url: URL) -> URL? {
+        let dir = url.deletingLastPathComponent()
+        let ext = url.pathExtension
+        let stem = url.deletingPathExtension().lastPathComponent
+        guard isConflictCopyFilename(url.lastPathComponent) else {
+            return nil
+        }
+        let cleanedStem: String
+        if let regex = conflictCopySuffixRegex,
+           let match = regex.firstMatch(in: stem, range: NSRange(stem.startIndex..., in: stem)),
+           let range = Range(match.range, in: stem) {
+            cleanedStem = String(stem[..<range.lowerBound])
+        } else if let fallbackRange = stem.range(of: " (Conflict ", options: .backwards) {
+            cleanedStem = String(stem[..<fallbackRange.lowerBound])
+        } else {
+            return nil
+        }
+        guard !cleanedStem.isEmpty else { return nil }
+        let filename = ext.isEmpty ? cleanedStem : "\(cleanedStem).\(ext)"
+        return dir.appendingPathComponent(filename, isDirectory: false)
+    }
+
+    /// Computes a bounded line-level diff between the current document and a conflict copy.
+    public static func computeLineDiff(
+        current: String,
+        conflict: String,
+        maxLines: Int = 400
+    ) -> [DiffLine] {
+        let currentLines = current.replacingOccurrences(of: "\r\n", with: "\n").split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        let conflictLines = conflict.replacingOccurrences(of: "\r\n", with: "\n").split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+
+        var prefix = 0
+        let minCount = min(currentLines.count, conflictLines.count)
+        while prefix < minCount && currentLines[prefix] == conflictLines[prefix] {
+            prefix += 1
+        }
+
+        var suffix = 0
+        while suffix < (minCount - prefix)
+            && currentLines[currentLines.count - 1 - suffix] == conflictLines[conflictLines.count - 1 - suffix] {
+            suffix += 1
+        }
+
+        let midCurrent = Array(currentLines[prefix..<(currentLines.count - suffix)])
+        let midConflict = Array(conflictLines[prefix..<(conflictLines.count - suffix)])
+
+        var raw: [(DiffLine.Kind, String)] = []
+        raw.reserveCapacity(min(currentLines.count + conflictLines.count, maxLines))
+
+        for line in currentLines[..<prefix] {
+            raw.append((.unchanged, line))
+        }
+
+        let n = midCurrent.count
+        let m = midConflict.count
+        if n * m <= 40_000 && n > 0 && m > 0 {
+            var dp = Array(repeating: Array(repeating: 0, count: m + 1), count: n + 1)
+            for i in stride(from: n - 1, through: 0, by: -1) {
+                for j in stride(from: m - 1, through: 0, by: -1) {
+                    if midCurrent[i] == midConflict[j] {
+                        dp[i][j] = dp[i + 1][j + 1] + 1
+                    } else {
+                        dp[i][j] = max(dp[i + 1][j], dp[i][j + 1])
+                    }
+                }
+            }
+            var i = 0
+            var j = 0
+            while i < n && j < m {
+                if midCurrent[i] == midConflict[j] {
+                    raw.append((.unchanged, midCurrent[i]))
+                    i += 1
+                    j += 1
+                } else if dp[i + 1][j] >= dp[i][j + 1] {
+                    raw.append((.removed, midCurrent[i]))
+                    i += 1
+                } else {
+                    raw.append((.added, midConflict[j]))
+                    j += 1
+                }
+            }
+            while i < n { raw.append((.removed, midCurrent[i])); i += 1 }
+            while j < m { raw.append((.added, midConflict[j])); j += 1 }
+        } else {
+            for line in midCurrent { raw.append((.removed, line)) }
+            for line in midConflict { raw.append((.added, line)) }
+        }
+
+        if suffix > 0 {
+            for line in currentLines[(currentLines.count - suffix)...] {
+                raw.append((.unchanged, line))
+            }
+        }
+
+        let capped = raw.prefix(maxLines)
+        return capped.enumerated().map { DiffLine(id: $0.offset, kind: $0.element.0, text: $0.element.1) }
+    }
+
+    /// Resolves a standalone `.conflictCopy` file without silent data loss or silent no-op.
+    /// Archived files are moved into `.leafspan-resolved-conflicts` so they are no longer
+    /// flagged by `scanWorkspaceConflicts` while remaining 100% recoverable.
+    @discardableResult
+    public static func resolveStandaloneConflictCopy(
+        at conflictCopyURL: URL,
+        strategy: LeafspanCloudConflictResolutionStrategy,
+        workspaceRoot: URL? = nil,
+        now: Date = Date(),
+        fileManager: FileManager = .default
+    ) throws -> URL? {
+        let cleanCopy = conflictCopyURL.standardizedFileURL
+        guard !LeafspanPathSecurity.isSymbolicLink(at: cleanCopy, fileManager: fileManager) else {
+            throw CocoaError(.fileWriteNoPermission)
+        }
+        guard !isEvictedCloudPlaceholder(at: cleanCopy, fileManager: fileManager) else {
+            throw CocoaError(.fileReadUnknown)
+        }
+        guard fileManager.fileExists(atPath: cleanCopy.path) else {
+            throw CocoaError(.fileNoSuchFile)
+        }
+
+        let archiveBase = (workspaceRoot.map { LeafspanWorkspaceIdentity.canonicalRoot($0) } ?? cleanCopy.deletingLastPathComponent())
+            .appendingPathComponent(resolvedArchiveDirectoryName, isDirectory: true)
+
+        func uniqueArchiveURL(for source: URL) -> URL {
+            let ext = source.pathExtension
+            let stem = source.deletingPathExtension().lastPathComponent
+            var idx = 0
+            while true {
+                let suffix = idx == 0 ? "" : "-\(idx)"
+                let name = ext.isEmpty ? "\(stem)\(suffix)" : "\(stem)\(suffix).\(ext)"
+                let candidate = archiveBase.appendingPathComponent(name, isDirectory: false)
+                if !fileManager.fileExists(atPath: candidate.path) {
+                    return candidate
+                }
+                idx += 1
+            }
+        }
+
+        switch strategy {
+        case .keepBoth:
+            return nil
+
+        case .keepCurrentAndPreserveConflictCopies:
+            try fileManager.createDirectory(at: archiveBase, withIntermediateDirectories: true)
+            let archivedCopyURL = uniqueArchiveURL(for: cleanCopy)
+            try fileManager.moveItem(at: cleanCopy, to: archivedCopyURL)
+            return archivedCopyURL
+
+        case .keepConflictCopyAndArchiveCurrent:
+            guard let originalURL = originalDocumentURL(forConflictCopy: cleanCopy) else {
+                throw CocoaError(.fileWriteInvalidFileName)
+            }
+            guard !LeafspanPathSecurity.isSymbolicLink(at: originalURL, fileManager: fileManager) else {
+                throw CocoaError(.fileWriteNoPermission)
+            }
+            guard !isEvictedCloudPlaceholder(at: originalURL, fileManager: fileManager) else {
+                throw CocoaError(.fileWriteNoPermission)
+            }
+            // Read replacement data before creating any archive directory or backup file.
+            let replacementData = try LeafspanCoordinatedFileIO.coordinatedRead(from: cleanCopy, fileManager: fileManager)
+            try fileManager.createDirectory(at: archiveBase, withIntermediateDirectories: true)
+
+            var archivedOriginalURL: URL?
+            if fileManager.fileExists(atPath: originalURL.path) {
+                let currentData = try LeafspanCoordinatedFileIO.coordinatedRead(from: originalURL, fileManager: fileManager)
+                let backupNameSource = LeafspanSafeFileWriter.uniqueConflictURL(for: originalURL, now: now, fileManager: fileManager)
+                let archiveTarget = uniqueArchiveURL(for: backupNameSource)
+                try LeafspanCoordinatedFileIO.coordinatedWrite(currentData, to: archiveTarget, fileManager: fileManager)
+                archivedOriginalURL = archiveTarget
+            }
+
+            try LeafspanCoordinatedFileIO.coordinatedWrite(replacementData, to: originalURL, fileManager: fileManager)
+
+            let archivedCopyURL = uniqueArchiveURL(for: cleanCopy)
+            try fileManager.moveItem(at: cleanCopy, to: archivedCopyURL)
+
+            let versions = NSFileVersion.unresolvedConflictVersionsOfItem(at: originalURL) ?? []
+            for version in versions {
+                version.isResolved = true
+            }
+            return archivedOriginalURL ?? archivedCopyURL
+        }
+    }
+
     private static func preserveConflictVersions(
         for target: URL,
         now: Date,
