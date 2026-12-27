@@ -137,7 +137,7 @@ final class IPadWorkspaceCoordinator: ObservableObject {
             }
         }.value
         await refreshCloudConflicts()
-        if strategy != .keepBoth {
+        if archivedURL != nil || strategy != .keepBoth {
             refresh()
         }
         return archivedURL

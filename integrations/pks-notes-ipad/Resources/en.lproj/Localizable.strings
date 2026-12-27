@@ -859,3 +859,6 @@
 "Imported 1 item to %@" = "Imported 1 item to %@";
 "Imported %d items to %@" = "Imported %d items to %@";
 "Moved %d and imported %d items to %@" = "Moved %d and imported %d items to %@";
+"Keep Current & Save Versions" = "Keep Current & Save Versions";
+"Saved cloud versions as conflict copies" = "Saved cloud versions as conflict copies";
+"Kept both versions as separate notes" = "Kept both versions as separate notes";

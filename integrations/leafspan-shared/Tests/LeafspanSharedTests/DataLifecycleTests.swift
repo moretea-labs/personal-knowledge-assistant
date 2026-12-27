@@ -1374,9 +1374,16 @@ final class DataLifecycleTests: XCTestCase {
             strategy: .keepBoth,
             workspaceRoot: root
         )
-        XCTAssertNil(bothRes)
-        XCTAssertTrue(fm.fileExists(atPath: copy.path))
+        let keptURL = try XCTUnwrap(bothRes)
+        XCTAssertFalse(fm.fileExists(atPath: copy.path))
+        XCTAssertTrue(fm.fileExists(atPath: keptURL.path))
+        XCTAssertEqual(try String(contentsOf: keptURL, encoding: .utf8), "Conflict body")
         XCTAssertEqual(try String(contentsOf: orig, encoding: .utf8), "Current body")
+        XCTAssertFalse(LeafspanCloudConflictDetector.isConflictCopyFilename(keptURL.lastPathComponent))
+        XCTAssertTrue(LeafspanCloudConflictDetector.scanWorkspaceConflicts(root: root).isEmpty)
+
+        // Recreate conflict copy to verify archive-safe replacement and keep-current flows.
+        try "Conflict body".write(to: copy, atomically: true, encoding: .utf8)
 
         let archived = try LeafspanCloudConflictDetector.resolveStandaloneConflictCopy(
             at: copy,

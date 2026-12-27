@@ -231,11 +231,27 @@ struct IPadCloudConflictDetailSheet: View {
         }
     }
 
+    private var headerIconName: String {
+        switch item.kind {
+        case .conflictCopy: return "doc.on.doc"
+        case .unresolvedFileProviderVersions: return "exclamationmark.icloud"
+        case .evictedPlaceholder: return "icloud.and.arrow.down"
+        }
+    }
+
+    private var headerIconColor: Color {
+        switch item.kind {
+        case .conflictCopy: return .orange
+        case .unresolvedFileProviderVersions: return .red
+        case .evictedPlaceholder: return .blue
+        }
+    }
+
     private var headerCard: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
-                Image(systemName: "doc.on.doc")
-                    .foregroundStyle(.orange)
+                Image(systemName: headerIconName)
+                    .foregroundStyle(headerIconColor)
                 Text(item.url.lastPathComponent)
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(appearance.theme.ink)
@@ -343,40 +359,57 @@ struct IPadCloudConflictDetailSheet: View {
 
     private var actionFooter: some View {
         VStack(spacing: 10) {
-            HStack(spacing: 10) {
+            if item.kind == .unresolvedFileProviderVersions {
                 Button {
-                    applyResolution(.keepCurrentAndPreserveConflictCopies, message: String(localized: "Kept current version and archived conflict copy"))
+                    applyResolution(
+                        .keepCurrentAndPreserveConflictCopies,
+                        message: String(localized: "Saved cloud versions as conflict copies")
+                    )
                 } label: {
-                    Text(String(localized: "Keep Current"))
-                        .font(.subheadline.weight(.semibold))
-                        .frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.bordered)
-                .disabled(isResolving)
-                .accessibilityIdentifier("leafspan.conflicts.keepCurrent")
-
-                Button {
-                    applyResolution(.keepConflictCopyAndArchiveCurrent(conflictCopyURL: item.url), message: String(localized: "Restored conflict copy and archived previous version"))
-                } label: {
-                    Text(String(localized: "Use Conflict Copy"))
+                    Text(String(localized: "Keep Current & Save Versions"))
                         .font(.subheadline.weight(.semibold))
                         .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(appearance.theme.accent)
-                .disabled(isResolving || originalURL == nil)
-                .accessibilityIdentifier("leafspan.conflicts.useConflictCopy")
-            }
+                .disabled(isResolving)
+                .accessibilityIdentifier("leafspan.conflicts.keepCurrent")
+            } else {
+                HStack(spacing: 10) {
+                    Button {
+                        applyResolution(.keepCurrentAndPreserveConflictCopies, message: String(localized: "Kept current version and archived conflict copy"))
+                    } label: {
+                        Text(String(localized: "Keep Current"))
+                            .font(.subheadline.weight(.semibold))
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.bordered)
+                    .disabled(isResolving)
+                    .accessibilityIdentifier("leafspan.conflicts.keepCurrent")
 
-            Button {
-                applyResolution(.keepBoth, message: String(localized: "Kept both versions"))
-            } label: {
-                Text(String(localized: "Keep Both"))
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(appearance.theme.secondaryInk)
+                    Button {
+                        applyResolution(.keepConflictCopyAndArchiveCurrent(conflictCopyURL: item.url), message: String(localized: "Restored conflict copy and archived previous version"))
+                    } label: {
+                        Text(String(localized: "Use Conflict Copy"))
+                            .font(.subheadline.weight(.semibold))
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(appearance.theme.accent)
+                    .disabled(isResolving || originalURL == nil)
+                    .accessibilityIdentifier("leafspan.conflicts.useConflictCopy")
+                }
+
+                Button {
+                    applyResolution(.keepBoth, message: String(localized: "Kept both versions as separate notes"))
+                } label: {
+                    Text(String(localized: "Keep Both"))
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(appearance.theme.secondaryInk)
+                }
+                .disabled(isResolving)
+                .accessibilityIdentifier("leafspan.conflicts.keepBoth")
             }
-            .disabled(isResolving)
-            .accessibilityIdentifier("leafspan.conflicts.keepBoth")
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 12)

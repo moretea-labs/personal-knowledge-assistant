@@ -588,7 +588,29 @@ public enum LeafspanCloudConflictDetector: Sendable {
 
         switch strategy {
         case .keepBoth:
-            return nil
+            let dir = cleanCopy.deletingLastPathComponent()
+            let ext = cleanCopy.pathExtension
+            let stem = cleanCopy.deletingPathExtension().lastPathComponent
+            let baseStem: String
+            if let range = stem.range(of: " (Conflict ", options: .backwards) {
+                baseStem = stem.replacingCharacters(in: range, with: " (Kept Copy ")
+            } else {
+                baseStem = "\(stem) (Kept Copy)"
+            }
+            var idx = 0
+            let destinationURL: URL
+            while true {
+                let suffix = idx == 0 ? "" : "-\(idx)"
+                let name = ext.isEmpty ? "\(baseStem)\(suffix)" : "\(baseStem)\(suffix).\(ext)"
+                let candidate = dir.appendingPathComponent(name, isDirectory: false)
+                if !fileManager.fileExists(atPath: candidate.path) {
+                    destinationURL = candidate
+                    break
+                }
+                idx += 1
+            }
+            try fileManager.moveItem(at: cleanCopy, to: destinationURL)
+            return destinationURL
 
         case .keepCurrentAndPreserveConflictCopies:
             try fileManager.createDirectory(at: archiveBase, withIntermediateDirectories: true)

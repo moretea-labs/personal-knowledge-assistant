@@ -859,3 +859,6 @@
 "Imported 1 item to %@" = "已将 1 项导入%@";
 "Imported %d items to %@" = "已将 %d 项导入%@";
 "Moved %d and imported %d items to %@" = "已将 %d 项移动并导入 %d 项至%@";
+"Keep Current & Save Versions" = "保留当前并导出云端版本";
+"Saved cloud versions as conflict copies" = "已将云端版本保存为冲突副本";
+"Kept both versions as separate notes" = "已将两个版本分别保留为独立笔记";
