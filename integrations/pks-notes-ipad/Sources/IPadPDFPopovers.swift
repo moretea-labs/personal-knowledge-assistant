@@ -192,6 +192,8 @@ struct IPadPDFHighlightsSheet: View {
     let onQuoteToNote: (IPadPDFHighlightItem) -> Void
     let onDeleteHighlight: (IPadPDFHighlightItem) -> Void
     let onCopyAll: () -> Void
+    var onExportDigest: (() -> Void)? = nil
+    var onStartReview: (() -> Void)? = nil
     var onSelectCitedRegion: (LeafspanPDFCitedRegion) -> Void = { _ in }
     var onOpenCitingNote: (LeafspanPDFCitedRegion) -> Void = { _ in }
 
@@ -249,9 +251,28 @@ struct IPadPDFHighlightsSheet: View {
                 }
                 if !highlights.isEmpty {
                     ToolbarItem(placement: .topBarTrailing) {
-                        Button(String(localized: "Copy All"), action: onCopyAll)
-                            .font(.subheadline.weight(.medium))
+                        Menu {
+                            if let onStartReview {
+                                Button(action: onStartReview) {
+                                    Label(String(localized: "Study Review"), systemImage: "rectangle.stack")
+                                }
+                                .accessibilityIdentifier("leafspan.pdf.highlights.review")
+                            }
+                            if let onExportDigest {
+                                Button(action: onExportDigest) {
+                                    Label(String(localized: "Export Study Digest"), systemImage: "doc.badge.plus")
+                                }
+                                .accessibilityIdentifier("leafspan.pdf.highlights.exportDigest")
+                            }
+                            Button(action: onCopyAll) {
+                                Label(String(localized: "Copy All"), systemImage: "doc.on.doc")
+                            }
                             .accessibilityIdentifier("leafspan.pdf.highlights.copyAll")
+                        } label: {
+                            Image(systemName: "ellipsis.circle")
+                                .font(.body)
+                        }
+                        .accessibilityIdentifier("leafspan.pdf.highlights.actionsMenu")
                     }
                 }
             }

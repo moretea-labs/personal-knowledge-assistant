@@ -812,3 +812,16 @@
 "Today's Date" = "Today's Date";
 "Focus Mode" = "Focus Mode";
 "Exit Focus Mode" = "Exit Focus Mode";
+"Export Study Digest" = "Export Study Digest";
+"Study Review" = "Study Review";
+"Tap to reveal note" = "Tap to reveal note";
+"Tap to hide note" = "Tap to hide note";
+"No note added for this highlight." = "No note added for this highlight.";
+"Jump" = "Jump";
+"Again" = "Again";
+"Got It" = "Got It";
+"Review Complete" = "Review Complete";
+"Reviewed %lld items (%lld repeated)." = "Reviewed %lld items (%lld repeated).";
+"Review Again" = "Review Again";
+"Exported digest to %@" = "Exported digest to %@";
+"Unable to export study digest." = "Unable to export study digest.";

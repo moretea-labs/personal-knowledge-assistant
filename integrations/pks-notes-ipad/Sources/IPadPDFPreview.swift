@@ -39,6 +39,7 @@ struct PDFFilePreview: View {
     @State private var pdfBookmarks: [LeafspanPDFBookmark] = []
     @State private var showsPageManager = false
     @State private var showsExportSheet = false
+    @State private var showsHighlightReview = false
     @StateObject private var annotations = IPadPDFAnnotationSession()
     @StateObject private var searchSession = IPadPDFSearchSession()
     @StateObject private var highlightsFollowUp = IPadPDFHighlightsFollowUpController()
@@ -607,6 +608,16 @@ struct PDFFilePreview: View {
                     }
                 )
             }
+            .sheet(isPresented: $showsHighlightReview) {
+                IPadPDFHighlightReviewSheet(
+                    title: url.deletingPathExtension().lastPathComponent,
+                    entries: highlightDigestEntries(),
+                    theme: appearance.theme,
+                    onJumpToPage: { page in
+                        currentPage = min(max(1, page), max(1, document.pageCount))
+                    }
+                )
+            }
             .modifier(
                 IPadPDFCitedRegionsSyncModifier(
                     url: url,
@@ -866,6 +877,11 @@ struct PDFFilePreview: View {
             onSave: savePDFAnnotations,
             onQuoteToNote: { sendPDFQuoteToNote(excerpt: $0, pageNumber: $1, anchor: $2) },
             onCopyAll: copyAllHighlightsAsMarkdown,
+            onExportDigest: exportHighlightsDigestNote,
+            onStartReview: {
+                showsPDFHighlights = false
+                showsHighlightReview = true
+            },
             onSelectCitedRegion: { region in
                 guard let jump = IPadPDFAnchorHelper.jumpResolution(for: region, in: doc) else { return }
                 applyJump(page: jump.page, selection: jump.selection, resolution: jump.resolution)
@@ -878,6 +894,56 @@ struct PDFFilePreview: View {
                 }
             }
         )
+    }
+
+    private func highlightDigestEntries() -> [LeafspanPDFHighlightDigestEntry] {
+        annotations.highlights.map { item in
+            let anchor = item.annotation.type == "Text"
+                ? nil
+                : IPadPDFAnchorHelper.sourceAnchor(for: item.page, bounds: item.annotation.bounds, pageNumber: item.pageNumber)
+            let link = IPadPDFDocumentHelpers.formattedCitation(
+                url: url,
+                workspaceRoot: workspaceRoot,
+                excerpt: nil,
+                pageNumber: item.pageNumber,
+                anchor: anchor
+            )
+            return LeafspanPDFHighlightDigestEntry(
+                id: item.id,
+                pageNumber: item.pageNumber,
+                kind: LeafspanPDFHighlightKind(annotationType: item.annotation.type),
+                excerpt: item.excerpt,
+                note: item.noteContents,
+                citationLink: link
+            )
+        }
+    }
+
+    private func exportHighlightsDigestNote() {
+        let entries = highlightDigestEntries()
+        guard !entries.isEmpty else { return }
+        let isChinese = Locale.preferredLanguages.first?.hasPrefix("zh") == true
+        let title = url.deletingPathExtension().lastPathComponent
+        let markdown = LeafspanPDFHighlightDigestFormatter.markdown(
+            title: title,
+            entries: entries,
+            includeNotes: true,
+            localizedChinese: isChinese
+        )
+        let digestURL = LeafspanPDFHighlightDigestFormatter.uniqueDigestURL(for: url)
+        do {
+            try LeafspanCoordinatedFileIO.coordinatedWrite(Data(markdown.utf8), to: digestURL)
+            workspace.refresh()
+            workspace.selectDocument(at: digestURL)
+            annotations.showStatus(
+                String(
+                    format: String(localized: "Exported digest to %@"),
+                    digestURL.lastPathComponent
+                )
+            )
+        } catch {
+            annotations.showStatus(String(localized: "Unable to export study digest."))
+        }
     }
 
     private func copyAllHighlightsAsMarkdown() {

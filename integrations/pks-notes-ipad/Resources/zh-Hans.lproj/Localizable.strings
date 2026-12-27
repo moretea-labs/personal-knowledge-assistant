@@ -812,3 +812,16 @@
 "Today's Date" = "今日日期";
 "Focus Mode" = "专注模式";
 "Exit Focus Mode" = "退出专注";
+"Export Study Digest" = "导出复习提纲";
+"Study Review" = "闪卡复习";
+"Tap to reveal note" = "轻点显示备注";
+"Tap to hide note" = "轻点隐藏备注";
+"No note added for this highlight." = "这条高亮暂无备注。";
+"Jump" = "跳转页码";
+"Again" = "再看一次";
+"Got It" = "已掌握";
+"Review Complete" = "复习完成";
+"Reviewed %lld items (%lld repeated)." = "已复习 %lld 条（重看 %lld 次）。";
+"Review Again" = "重新复习";
+"Exported digest to %@" = "已导出提纲至 %@";
+"Unable to export study digest." = "无法导出复习提纲。";

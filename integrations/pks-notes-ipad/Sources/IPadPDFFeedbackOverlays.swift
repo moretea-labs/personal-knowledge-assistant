@@ -495,6 +495,8 @@ struct IPadPDFHighlightsPopoverContent: View {
     let onSave: (PDFDocument) -> Void
     let onQuoteToNote: (String, Int, LeafspanPDFSourceAnchor?) -> Void
     let onCopyAll: () -> Void
+    var onExportDigest: (() -> Void)? = nil
+    var onStartReview: (() -> Void)? = nil
     var onSelectCitedRegion: (LeafspanPDFCitedRegion) -> Void = { _ in }
     var onOpenCitingNote: (LeafspanPDFCitedRegion) -> Void = { _ in }
 
@@ -566,6 +568,24 @@ struct IPadPDFHighlightsPopoverContent: View {
                     dismissHighlights: { showsPDFHighlights = false },
                     perform: onCopyAll
                 )
+            },
+            onExportDigest: onExportDigest.map { action in
+                {
+                    highlightsFollowUp.requestDeferredAction(
+                        isCompact: isCompact,
+                        dismissHighlights: { showsPDFHighlights = false },
+                        perform: action
+                    )
+                }
+            },
+            onStartReview: onStartReview.map { action in
+                {
+                    highlightsFollowUp.requestDeferredAction(
+                        isCompact: isCompact,
+                        dismissHighlights: { showsPDFHighlights = false },
+                        perform: action
+                    )
+                }
             },
             onSelectCitedRegion: { region in
                 highlightsFollowUp.cancelPending()
