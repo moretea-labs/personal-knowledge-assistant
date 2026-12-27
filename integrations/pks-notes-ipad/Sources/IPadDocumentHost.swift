@@ -20,6 +20,7 @@ struct IPadDocumentHost: View {
     @State private var showsDocumentSwitcher = false
     @State private var isChoosingCompanion = false
     @State private var showingProPaywall = false
+    @State private var showsMarkdownExportSheet = false
     @State private var activeCompanionPane: IPadCompanionPane = .primary
     @State private var isPDFStudyNoteActive = false
     @State private var isCompactChromeVisible = false
@@ -331,6 +332,15 @@ struct IPadDocumentHost: View {
                     .environmentObject(purchases)
                     .environmentObject(appearance)
             }
+            .sheet(isPresented: $showsMarkdownExportSheet) {
+                if let activeDoc = document, activeDoc.kind == .markdown {
+                    IPadMarkdownExportSheet(
+                        document: activeDoc,
+                        communityTheme: appearance.activeCommunityTheme,
+                        theme: appearance.theme
+                    )
+                }
+            }
             .sheet(
                 isPresented: Binding(
                     get: {
@@ -531,6 +541,15 @@ struct IPadDocumentHost: View {
                                 ),
                                 systemImage: "link"
                             )
+                        }
+
+                        if document.kind == .markdown {
+                            Button {
+                                showsMarkdownExportSheet = true
+                            } label: {
+                                Label(String(localized: "Export & Print…"), systemImage: "printer")
+                            }
+                            .accessibilityIdentifier("leafspan.host.markdownExport")
                         }
 
                         Button {

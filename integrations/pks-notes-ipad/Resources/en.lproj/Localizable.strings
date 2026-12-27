@@ -924,3 +924,13 @@
 "Restore Failed" = "Restore Failed";
 "Version restored (safety snapshot saved)" = "Version restored (safety snapshot saved)";
 "Before Restore" = "Before Restore";
+
+"Could not create export file." = "Could not create export file.";
+"Could not read this Markdown document." = "Could not read this Markdown document.";
+"Could not render PDF output for this document." = "Could not render PDF output for this document.";
+"Dark Appearance" = "Dark Appearance";
+"Export & Print…" = "Export & Print…";
+"Export & Share HTML" = "Export & Share HTML";
+"HTML" = "HTML";
+"Renders formatted Markdown, tables, math, and diagrams into a print-ready PDF." = "Renders formatted Markdown, tables, math, and diagrams into a print-ready PDF.";
+"Saves a standalone HTML file with embedded styles and offline rich assets." = "Saves a standalone HTML file with embedded styles and offline rich assets.";

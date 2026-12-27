@@ -924,3 +924,13 @@
 "Restore Failed" = "復元に失敗しました";
 "Version restored (safety snapshot saved)" = "バージョンを復元しました（安全スナップショット保存済み）";
 "Before Restore" = "復元前";
+
+"Could not create export file." = "書き出しファイルを作成できませんでした。";
+"Could not read this Markdown document." = "この Markdown ドキュメントを読み込めませんでした。";
+"Could not render PDF output for this document." = "このドキュメントの PDF 出力を生成できませんでした。";
+"Dark Appearance" = "ダーク外観";
+"Export & Print…" = "書き出しとプリント…";
+"Export & Share HTML" = "HTML を書き出して共有";
+"HTML" = "HTML";
+"Renders formatted Markdown, tables, math, and diagrams into a print-ready PDF." = "整形された Markdown、表、数式、図を印刷用 PDF として書き出します。";
+"Saves a standalone HTML file with embedded styles and offline rich assets." = "スタイルとオフラインのリッチアセットを埋め込んだ独立した HTML ファイルを保存します。";

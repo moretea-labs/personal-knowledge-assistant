@@ -924,3 +924,13 @@
 "Restore Failed" = "恢复失败";
 "Version restored (safety snapshot saved)" = "已恢复此版本（已自动保存当前版本快照）";
 "Before Restore" = "恢复前备份";
+
+"Could not create export file." = "无法创建导出文件。";
+"Could not read this Markdown document." = "无法读取此 Markdown 文档。";
+"Could not render PDF output for this document." = "无法为此文档渲染 PDF 输出。";
+"Dark Appearance" = "深色外观";
+"Export & Print…" = "导出与打印…";
+"Export & Share HTML" = "导出并分享 HTML";
+"HTML" = "HTML";
+"Renders formatted Markdown, tables, math, and diagrams into a print-ready PDF." = "将排版后的 Markdown、表格、公式与图表渲染为适合打印的 PDF。";
+"Saves a standalone HTML file with embedded styles and offline rich assets." = "保存包含内嵌样式与离线富媒体资源的独立 HTML 文件。";
