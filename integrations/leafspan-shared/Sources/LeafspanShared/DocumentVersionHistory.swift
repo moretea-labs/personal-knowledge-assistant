@@ -1,0 +1,574 @@
+import CryptoKit
+import Foundation
+
+// MARK: - Cross-Platform Document Version History Timeline
+
+public enum LeafspanDocumentVersionSource: String, Codable, Equatable, Sendable {
+    case localSnapshot
+    case cloudVersion
+    case conflictCopy
+    case resolvedConflictArchive
+}
+
+public struct LeafspanDocumentVersionEntry: Identifiable, Equatable, Sendable {
+    public let id: String
+    public let source: LeafspanDocumentVersionSource
+    public let displayDate: Date
+    public let fileSize: Int64?
+    public let contentSHA256: String?
+    public let label: String?
+    public let versionURL: URL
+    public let isDeletable: Bool
+
+    public init(
+        id: String,
+        source: LeafspanDocumentVersionSource,
+        displayDate: Date,
+        fileSize: Int64? = nil,
+        contentSHA256: String? = nil,
+        label: String? = nil,
+        versionURL: URL,
+        isDeletable: Bool = false
+    ) {
+        self.id = id
+        self.source = source
+        self.displayDate = displayDate
+        self.fileSize = fileSize
+        self.contentSHA256 = contentSHA256
+        self.label = label
+        self.versionURL = versionURL
+        self.isDeletable = isDeletable
+    }
+}
+
+public struct LeafspanVersionSnapshotRecord: Codable, Equatable, Sendable {
+    public let id: String
+    public let filename: String
+    public let createdAt: Date
+    public let byteSize: Int64
+    public let contentSHA256: String
+    public let label: String?
+
+    public init(
+        id: String,
+        filename: String,
+        createdAt: Date,
+        byteSize: Int64,
+        contentSHA256: String,
+        label: String? = nil
+    ) {
+        self.id = id
+        self.filename = filename
+        self.createdAt = createdAt
+        self.byteSize = byteSize
+        self.contentSHA256 = contentSHA256
+        self.label = label
+    }
+}
+
+private struct LeafspanVersionManifest: Codable, Equatable, Sendable {
+    var relativePath: String
+    var snapshots: [LeafspanVersionSnapshotRecord]
+}
+
+public enum LeafspanVersionDiffResult: Equatable, Sendable {
+    case text([LeafspanCloudConflictDetector.DiffLine])
+    case binaryOrUnavailable
+}
+
+public struct LeafspanVersionRestoreResult: Equatable, Sendable {
+    public let restoredFrom: LeafspanDocumentVersionEntry
+    public let safetySnapshot: LeafspanDocumentVersionEntry?
+    public let restoredAt: Date
+
+    public init(
+        restoredFrom: LeafspanDocumentVersionEntry,
+        safetySnapshot: LeafspanDocumentVersionEntry?,
+        restoredAt: Date
+    ) {
+        self.restoredFrom = restoredFrom
+        self.safetySnapshot = safetySnapshot
+        self.restoredAt = restoredAt
+    }
+}
+
+public enum LeafspanDocumentVersionHistoryError: LocalizedError, Equatable, Sendable {
+    case outsideWorkspace
+    case symbolicLinkNotAllowed
+    case missingSourceFile
+    case cloudPlaceholderNotDownloaded
+    case snapshotNotFound
+    case deleteNotAllowedForSource
+    case unreadableVersion
+
+    public var errorDescription: String? {
+        switch self {
+        case .outsideWorkspace:
+            return "Document path is outside the workspace folder."
+        case .symbolicLinkNotAllowed:
+            return "Symbolic links are not supported for version history."
+        case .missingSourceFile:
+            return "The document no longer exists on disk."
+        case .cloudPlaceholderNotDownloaded:
+            return "This file is stored in the cloud and has not been downloaded yet."
+        case .snapshotNotFound:
+            return "The selected version snapshot could not be found."
+        case .deleteNotAllowedForSource:
+            return "Only local snapshots can be deleted from Version History."
+        case .unreadableVersion:
+            return "The selected version could not be read."
+        }
+    }
+}
+
+/// Manages a zero-lock-in, cross-platform version history timeline on top of any unified user folder.
+///
+/// Combines:
+/// 1. Local deduplicated snapshots stored under `<workspace>/.leafspan/history/<doc-hash>/`
+/// 2. Native `NSFileVersion.otherVersionsOfItem(at:)` (iCloud Drive / APFS / Time Machine)
+/// 3. Sibling conflict copies (`Note (Conflict ...).md`)
+/// 4. Archived resolved conflicts in `.leafspan-resolved-conflicts/`
+public enum LeafspanDocumentVersionHistory: Sendable {
+    public static let defaultMaxSnapshotsPerDocument = 25
+    public static let maxSnapshotByteSize: Int64 = 10 * 1024 * 1024 // 10 MB per regular file snapshot
+
+    private static let historyRootComponents = [".leafspan", "history"]
+    private static let manifestFilename = "index.json"
+
+    public static func historyRootURL(for workspaceRoot: URL) -> URL {
+        var url = LeafspanWorkspaceIdentity.canonicalRoot(workspaceRoot)
+        for component in historyRootComponents {
+            url = url.appendingPathComponent(component, isDirectory: true)
+        }
+        return url
+    }
+
+    public static func documentBucketKey(for relativePath: String) -> String {
+        let normalized = relativePath.precomposedStringWithCanonicalMapping
+        let digest = SHA256.hash(data: Data(normalized.utf8))
+        return digest.prefix(12).map { String(format: "%02x", $0) }.joined()
+    }
+
+    public static func bucketURL(for relativePath: String, workspaceRoot: URL) -> URL {
+        historyRootURL(for: workspaceRoot)
+            .appendingPathComponent(documentBucketKey(for: relativePath), isDirectory: true)
+    }
+
+    /// Captures a deduplicated local snapshot of `documentURL` if it has changed since the latest snapshot.
+    /// Returns the created entry, or `nil` if the content matches the most recent snapshot.
+    @discardableResult
+    public static func recordSnapshot(
+        for documentURL: URL,
+        workspaceRoot: URL,
+        label: String? = nil,
+        force: Bool = false,
+        now: Date = Date(),
+        maxSnapshotsPerDocument: Int = defaultMaxSnapshotsPerDocument,
+        fileManager: FileManager = .default
+    ) throws -> LeafspanDocumentVersionEntry? {
+        let canonicalRoot = LeafspanWorkspaceIdentity.canonicalRoot(workspaceRoot)
+        let target = documentURL.standardizedFileURL
+
+        guard !LeafspanPathSecurity.isSymbolicLink(at: target, fileManager: fileManager) else {
+            throw LeafspanDocumentVersionHistoryError.symbolicLinkNotAllowed
+        }
+        guard case .success(let validatedURL) = LeafspanPathSecurity.validateContainedURL(
+            target,
+            in: canonicalRoot,
+            allowSymlinks: false,
+            fileManager: fileManager
+        ),
+              let relativePath = LeafspanWorkspaceIdentity.relativePath(of: validatedURL, under: canonicalRoot),
+              !relativePath.isEmpty else {
+            throw LeafspanDocumentVersionHistoryError.outsideWorkspace
+        }
+        guard fileManager.fileExists(atPath: validatedURL.path) else {
+            throw LeafspanDocumentVersionHistoryError.missingSourceFile
+        }
+        guard !LeafspanCloudConflictDetector.isEvictedCloudPlaceholder(at: validatedURL, fileManager: fileManager) else {
+            throw LeafspanDocumentVersionHistoryError.cloudPlaceholderNotDownloaded
+        }
+
+        let isDir = (try? validatedURL.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) ?? false
+        guard !isDir else {
+            return nil
+        }
+
+        let data = try LeafspanCoordinatedFileIO.coordinatedRead(from: validatedURL, fileManager: fileManager)
+        let byteSize = Int64(data.count)
+        guard byteSize <= maxSnapshotByteSize else {
+            return nil
+        }
+
+        let contentHash = LeafspanSafeFileWriter.sha256Hex(data)
+        let bucket = bucketURL(for: relativePath, workspaceRoot: canonicalRoot)
+        var manifest = loadManifest(at: bucket, relativePath: relativePath, fileManager: fileManager)
+
+        if !force, let latest = manifest.snapshots.max(by: { $0.createdAt < $1.createdAt }),
+           latest.contentSHA256 == contentHash,
+           fileManager.fileExists(atPath: bucket.appendingPathComponent(latest.filename).path) {
+            return nil
+        }
+
+        try fileManager.createDirectory(at: bucket, withIntermediateDirectories: true)
+
+        let id = UUID().uuidString.lowercased()
+        let ext = validatedURL.pathExtension
+        let snapshotFilename = ext.isEmpty
+            ? "snap-\(timestampToken(now))-\(id.prefix(8))"
+            : "snap-\(timestampToken(now))-\(id.prefix(8)).\(ext)"
+        let snapshotURL = bucket.appendingPathComponent(snapshotFilename, isDirectory: false)
+
+        try LeafspanCoordinatedFileIO.coordinatedWrite(data, to: snapshotURL, fileManager: fileManager)
+
+        let trimmedLabel = label?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let record = LeafspanVersionSnapshotRecord(
+            id: id,
+            filename: snapshotFilename,
+            createdAt: now,
+            byteSize: byteSize,
+            contentSHA256: contentHash,
+            label: (trimmedLabel?.isEmpty == false) ? trimmedLabel : nil
+        )
+        manifest.snapshots.append(record)
+        manifest.snapshots.sort { $0.createdAt > $1.createdAt }
+
+        let cap = max(1, maxSnapshotsPerDocument)
+        if manifest.snapshots.count > cap {
+            let evicted = manifest.snapshots.suffix(from: cap)
+            for old in evicted {
+                let oldURL = bucket.appendingPathComponent(old.filename, isDirectory: false)
+                try? fileManager.removeItem(at: oldURL)
+            }
+            manifest.snapshots = Array(manifest.snapshots.prefix(cap))
+        }
+
+        try saveManifest(manifest, at: bucket, fileManager: fileManager)
+
+        return LeafspanDocumentVersionEntry(
+            id: "local:\(record.id)",
+            source: .localSnapshot,
+            displayDate: record.createdAt,
+            fileSize: record.byteSize,
+            contentSHA256: record.contentSHA256,
+            label: record.label,
+            versionURL: snapshotURL,
+            isDeletable: true
+        )
+    }
+
+    /// Returns a merged, newest-first timeline of all discoverable versions for `documentURL`.
+    public static func listVersions(
+        for documentURL: URL,
+        workspaceRoot: URL,
+        fileManager: FileManager = .default
+    ) -> [LeafspanDocumentVersionEntry] {
+        let canonicalRoot = LeafspanWorkspaceIdentity.canonicalRoot(workspaceRoot)
+        let target = documentURL.standardizedFileURL
+
+        guard case .success(let validatedURL) = LeafspanPathSecurity.validateContainedURL(
+            target,
+            in: canonicalRoot,
+            allowSymlinks: false,
+            fileManager: fileManager
+        ),
+              let relativePath = LeafspanWorkspaceIdentity.relativePath(of: validatedURL, under: canonicalRoot),
+              !relativePath.isEmpty else {
+            return []
+        }
+
+        var entries: [LeafspanDocumentVersionEntry] = []
+
+        // 1. Local deduplicated snapshots in .leafspan/history/<hash>/
+        let bucket = bucketURL(for: relativePath, workspaceRoot: canonicalRoot)
+        let manifest = loadManifest(at: bucket, relativePath: relativePath, fileManager: fileManager)
+        for record in manifest.snapshots {
+            let url = bucket.appendingPathComponent(record.filename, isDirectory: false)
+            guard fileManager.fileExists(atPath: url.path),
+                  !LeafspanPathSecurity.isSymbolicLink(at: url, fileManager: fileManager) else {
+                continue
+            }
+            entries.append(
+                LeafspanDocumentVersionEntry(
+                    id: "local:\(record.id)",
+                    source: .localSnapshot,
+                    displayDate: record.createdAt,
+                    fileSize: record.byteSize,
+                    contentSHA256: record.contentSHA256,
+                    label: record.label,
+                    versionURL: url,
+                    isDeletable: true
+                )
+            )
+        }
+
+        // 2. Native NSFileVersion (iCloud Drive / APFS / Time Machine)
+        if let otherVersions = NSFileVersion.otherVersionsOfItem(at: validatedURL) {
+            for version in otherVersions {
+                let versionDate = version.modificationDate ?? .distantPast
+                let size = (try? version.url.resourceValues(forKeys: [.fileSizeKey]).fileSize).map { Int64($0) }
+                let originName = version.localizedNameOfSavingComputer
+                let versionID = "cloud:\(version.url.lastPathComponent):\(Int64(versionDate.timeIntervalSince1970))"
+                entries.append(
+                    LeafspanDocumentVersionEntry(
+                        id: versionID,
+                        source: .cloudVersion,
+                        displayDate: versionDate,
+                        fileSize: size,
+                        contentSHA256: nil,
+                        label: originName,
+                        versionURL: version.url,
+                        isDeletable: false
+                    )
+                )
+            }
+        }
+
+        // 3. Sibling conflict copies matching this document
+        let parentDir = validatedURL.deletingLastPathComponent()
+        entries.append(
+            contentsOf: scanConflictCopies(
+                in: parentDir,
+                matchingOriginal: validatedURL,
+                source: .conflictCopy,
+                fileManager: fileManager
+            )
+        )
+
+        // 4. Resolved conflict archives in .leafspan-resolved-conflicts/
+        let archiveDir = parentDir.appendingPathComponent(
+            LeafspanCloudConflictDetector.resolvedArchiveDirectoryName,
+            isDirectory: true
+        )
+        entries.append(
+            contentsOf: scanConflictCopies(
+                in: archiveDir,
+                matchingOriginal: validatedURL,
+                source: .resolvedConflictArchive,
+                fileManager: fileManager
+            )
+        )
+
+        return entries.sorted { lhs, rhs in
+            if lhs.displayDate != rhs.displayDate {
+                return lhs.displayDate > rhs.displayDate
+            }
+            return lhs.id < rhs.id
+        }
+    }
+
+    /// Computes a bounded line-level diff between the current document and the chosen version entry.
+    public static func loadDiff(
+        currentURL: URL,
+        versionEntry: LeafspanDocumentVersionEntry,
+        maxLines: Int = 400,
+        fileManager: FileManager = .default
+    ) -> LeafspanVersionDiffResult {
+        guard !LeafspanCloudConflictDetector.isEvictedCloudPlaceholder(at: currentURL, fileManager: fileManager),
+              !LeafspanCloudConflictDetector.isEvictedCloudPlaceholder(at: versionEntry.versionURL, fileManager: fileManager),
+              !LeafspanPathSecurity.isSymbolicLink(at: versionEntry.versionURL, fileManager: fileManager) else {
+            return .binaryOrUnavailable
+        }
+        guard let currentData = try? LeafspanCoordinatedFileIO.coordinatedRead(from: currentURL, fileManager: fileManager),
+              let versionData = try? LeafspanCoordinatedFileIO.coordinatedRead(from: versionEntry.versionURL, fileManager: fileManager),
+              let currentText = String(data: currentData, encoding: .utf8),
+              let versionText = String(data: versionData, encoding: .utf8) else {
+            return .binaryOrUnavailable
+        }
+        let lines = LeafspanCloudConflictDetector.computeLineDiff(
+            current: currentText,
+            conflict: versionText,
+            maxLines: maxLines
+        )
+        return .text(lines)
+    }
+
+    /// Restores `entry` to `documentURL` non-destructively:
+    /// captures a safety snapshot of the current document first, then writes the version atomically.
+    @discardableResult
+    public static func restoreVersion(
+        _ entry: LeafspanDocumentVersionEntry,
+        to documentURL: URL,
+        workspaceRoot: URL,
+        now: Date = Date(),
+        fileManager: FileManager = .default
+    ) throws -> LeafspanVersionRestoreResult {
+        let canonicalRoot = LeafspanWorkspaceIdentity.canonicalRoot(workspaceRoot)
+        let target = documentURL.standardizedFileURL
+
+        guard !LeafspanPathSecurity.isSymbolicLink(at: target, fileManager: fileManager),
+              !LeafspanPathSecurity.isSymbolicLink(at: entry.versionURL, fileManager: fileManager) else {
+            throw LeafspanDocumentVersionHistoryError.symbolicLinkNotAllowed
+        }
+        guard case .success(let validatedTarget) = LeafspanPathSecurity.validateContainedURL(
+            target,
+            in: canonicalRoot,
+            allowSymlinks: false,
+            fileManager: fileManager
+        ) else {
+            throw LeafspanDocumentVersionHistoryError.outsideWorkspace
+        }
+        guard !LeafspanCloudConflictDetector.isEvictedCloudPlaceholder(at: entry.versionURL, fileManager: fileManager) else {
+            throw LeafspanDocumentVersionHistoryError.cloudPlaceholderNotDownloaded
+        }
+        guard fileManager.fileExists(atPath: entry.versionURL.path) else {
+            throw LeafspanDocumentVersionHistoryError.snapshotNotFound
+        }
+
+        let replacementData = try LeafspanCoordinatedFileIO.coordinatedRead(
+            from: entry.versionURL,
+            fileManager: fileManager
+        )
+
+        var safetySnapshot: LeafspanDocumentVersionEntry?
+        if fileManager.fileExists(atPath: validatedTarget.path),
+           !LeafspanCloudConflictDetector.isEvictedCloudPlaceholder(at: validatedTarget, fileManager: fileManager) {
+            safetySnapshot = try recordSnapshot(
+                for: validatedTarget,
+                workspaceRoot: canonicalRoot,
+                label: "Before Restore",
+                force: false,
+                now: now,
+                fileManager: fileManager
+            )
+        }
+
+        try LeafspanCoordinatedFileIO.coordinatedWrite(
+            replacementData,
+            to: validatedTarget,
+            fileManager: fileManager
+        )
+
+        return LeafspanVersionRestoreResult(
+            restoredFrom: entry,
+            safetySnapshot: safetySnapshot,
+            restoredAt: now
+        )
+    }
+
+    /// Deletes a local snapshot from `.leafspan/history/`. Refuses non-local sources.
+    public static func deleteSnapshot(
+        _ entry: LeafspanDocumentVersionEntry,
+        for documentURL: URL,
+        workspaceRoot: URL,
+        fileManager: FileManager = .default
+    ) throws {
+        guard entry.source == .localSnapshot, entry.isDeletable else {
+            throw LeafspanDocumentVersionHistoryError.deleteNotAllowedForSource
+        }
+        let canonicalRoot = LeafspanWorkspaceIdentity.canonicalRoot(workspaceRoot)
+        let target = documentURL.standardizedFileURL
+
+        guard case .success(let validatedURL) = LeafspanPathSecurity.validateContainedURL(
+            target,
+            in: canonicalRoot,
+            allowSymlinks: false,
+            fileManager: fileManager
+        ),
+              let relativePath = LeafspanWorkspaceIdentity.relativePath(of: validatedURL, under: canonicalRoot),
+              !relativePath.isEmpty else {
+            throw LeafspanDocumentVersionHistoryError.outsideWorkspace
+        }
+
+        let bucket = bucketURL(for: relativePath, workspaceRoot: canonicalRoot)
+        var manifest = loadManifest(at: bucket, relativePath: relativePath, fileManager: fileManager)
+        let rawID = entry.id.hasPrefix("local:") ? String(entry.id.dropFirst("local:".count)) : entry.id
+        guard let index = manifest.snapshots.firstIndex(where: { $0.id == rawID }) else {
+            throw LeafspanDocumentVersionHistoryError.snapshotNotFound
+        }
+        let removed = manifest.snapshots.remove(at: index)
+        let fileURL = bucket.appendingPathComponent(removed.filename, isDirectory: false)
+        if fileManager.fileExists(atPath: fileURL.path) {
+            try fileManager.removeItem(at: fileURL)
+        }
+        try saveManifest(manifest, at: bucket, fileManager: fileManager)
+    }
+
+    // MARK: - Helpers
+
+    private static func scanConflictCopies(
+        in directory: URL,
+        matchingOriginal originalURL: URL,
+        source: LeafspanDocumentVersionSource,
+        fileManager: FileManager
+    ) -> [LeafspanDocumentVersionEntry] {
+        guard fileManager.fileExists(atPath: directory.path),
+              let items = try? fileManager.contentsOfDirectory(
+                at: directory,
+                includingPropertiesForKeys: [.contentModificationDateKey, .fileSizeKey, .isSymbolicLinkKey, .isRegularFileKey],
+                options: [.skipsHiddenFiles]
+              ) else {
+            return []
+        }
+
+        let expectedFilename = originalURL.lastPathComponent
+        var results: [LeafspanDocumentVersionEntry] = []
+
+        for item in items {
+            let values = try? item.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey, .isSymbolicLinkKey, .isRegularFileKey])
+            guard values?.isSymbolicLink != true, values?.isRegularFile == true else {
+                continue
+            }
+            guard LeafspanCloudConflictDetector.isConflictCopyFilename(item.lastPathComponent),
+                  let derivedOriginal = LeafspanCloudConflictDetector.originalDocumentURL(forConflictCopy: item),
+                  derivedOriginal.lastPathComponent == expectedFilename else {
+                continue
+            }
+            let modifiedAt = values?.contentModificationDate ?? .distantPast
+            let fileSize = values?.fileSize.map { Int64($0) }
+            results.append(
+                LeafspanDocumentVersionEntry(
+                    id: "\(source.rawValue):\(item.lastPathComponent)",
+                    source: source,
+                    displayDate: modifiedAt,
+                    fileSize: fileSize,
+                    contentSHA256: nil,
+                    label: item.lastPathComponent,
+                    versionURL: item,
+                    isDeletable: false
+                )
+            )
+        }
+        return results
+    }
+
+    private static func loadManifest(
+        at bucket: URL,
+        relativePath: String,
+        fileManager: FileManager
+    ) -> LeafspanVersionManifest {
+        let url = bucket.appendingPathComponent(manifestFilename, isDirectory: false)
+        guard fileManager.fileExists(atPath: url.path),
+              let data = try? Data(contentsOf: url) else {
+            return LeafspanVersionManifest(relativePath: relativePath, snapshots: [])
+        }
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        if let decoded = try? decoder.decode(LeafspanVersionManifest.self, from: data) {
+            return decoded
+        }
+        return LeafspanVersionManifest(relativePath: relativePath, snapshots: [])
+    }
+
+    private static func saveManifest(
+        _ manifest: LeafspanVersionManifest,
+        at bucket: URL,
+        fileManager: FileManager
+    ) throws {
+        try fileManager.createDirectory(at: bucket, withIntermediateDirectories: true)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        encoder.dateEncodingStrategy = .iso8601
+        let data = try encoder.encode(manifest)
+        let url = bucket.appendingPathComponent(manifestFilename, isDirectory: false)
+        try LeafspanCoordinatedFileIO.coordinatedWrite(data, to: url, fileManager: fileManager)
+    }
+
+    private static func timestampToken(_ date: Date) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = TimeZone(secondsFromGMT: 0)
+        formatter.dateFormat = "yyyyMMdd-HHmmss"
+        return formatter.string(from: date)
+    }
+}

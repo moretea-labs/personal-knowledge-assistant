@@ -18,6 +18,8 @@ struct IPadDocumentInfoView: View {
     @State private var isLoadingOutlinks = true
     @Environment(\.openURL) private var openURL
     @State private var copiedPath = false
+    @State private var showVersionHistory = false
+    @State private var versionHistoryBanner: String?
     @State private var sizeText = "—"
     @State private var modifiedText = "—"
     @State private var extraMetrics: [(label: String, value: String)] = []
@@ -82,6 +84,27 @@ struct IPadDocumentInfoView: View {
                 }
                 .buttonStyle(.bordered)
                 .accessibilityIdentifier("leafspan.docInfo.copyPath")
+
+                if workspaceRoot != nil {
+                    Button {
+                        showVersionHistory = true
+                    } label: {
+                        Label(
+                            String(localized: "Version History"),
+                            systemImage: "clock.arrow.circlepath"
+                        )
+                        .font(.subheadline.weight(.medium))
+                        .frame(maxWidth: .infinity, minHeight: 40)
+                    }
+                    .buttonStyle(.bordered)
+                    .accessibilityIdentifier("leafspan.docInfo.versionHistory")
+                }
+
+                if let versionHistoryBanner {
+                    Text(versionHistoryBanner)
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(appearance.theme.accent)
+                }
 
                 if document.kind == .markdown {
                     VStack(alignment: .leading, spacing: 10) {
@@ -276,6 +299,18 @@ struct IPadDocumentInfoView: View {
             .padding(20)
         }
         .background(appearance.theme.canvas)
+        .sheet(isPresented: $showVersionHistory) {
+            if let root = workspaceRoot {
+                IPadVersionHistorySheet(
+                    document: document,
+                    workspaceRoot: root,
+                    onRestored: { message in
+                        versionHistoryBanner = message
+                    }
+                )
+                .environmentObject(appearance)
+            }
+        }
         .task(id: document.id) {
             isLoadingBacklinks = true
             let targetURL = document.url
