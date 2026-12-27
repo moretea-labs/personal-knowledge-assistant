@@ -307,6 +307,7 @@ final class IPadCloudDownloadTracker: ObservableObject {
     static let shared = IPadCloudDownloadTracker()
 
     @Published private(set) var states: [URL: ItemState] = [:]
+    private var activeTasks: [URL: Task<Void, Never>] = [:]
 
     private init() {}
 
@@ -316,7 +317,16 @@ final class IPadCloudDownloadTracker: ObservableObject {
 
     func clear(for url: URL) {
         let target = url.standardizedFileURL
+        activeTasks.removeValue(forKey: target)?.cancel()
         if states[target] != nil {
+            states.removeValue(forKey: target)
+        }
+    }
+
+    func cancel(for url: URL) {
+        let target = url.standardizedFileURL
+        activeTasks.removeValue(forKey: target)?.cancel()
+        if case .downloading = states[target] {
             states.removeValue(forKey: target)
         }
     }
@@ -326,8 +336,9 @@ final class IPadCloudDownloadTracker: ObservableObject {
         onComplete: (@MainActor (LeafspanCloudDownloadResult) -> Void)? = nil
     ) {
         let target = url.standardizedFileURL
+        activeTasks.removeValue(forKey: target)?.cancel()
         states[target] = .downloading
-        Task.detached(priority: .utility) {
+        let task = Task.detached(priority: .utility) {
             let scoped = target.startAccessingSecurityScopedResource()
             defer {
                 if scoped {
@@ -335,7 +346,10 @@ final class IPadCloudDownloadTracker: ObservableObject {
                 }
             }
             let result = LeafspanCloudFileInspector.startDownloadingEvictedItemsDetailed(under: target)
+            guard !Task.isCancelled else { return }
             await MainActor.run {
+                IPadCloudDownloadTracker.shared.activeTasks.removeValue(forKey: target)
+                guard !Task.isCancelled else { return }
                 if let errorMessage = result.firstErrorMessage {
                     IPadCloudDownloadTracker.shared.states[target] = .failed(message: errorMessage)
                 } else if result.requestedCount == 0 {
@@ -344,6 +358,7 @@ final class IPadCloudDownloadTracker: ObservableObject {
                 onComplete?(result)
             }
         }
+        activeTasks[target] = task
     }
 }
 

@@ -862,3 +862,8 @@
 "Keep Current & Save Versions" = "Keep Current & Save Versions";
 "Saved cloud versions as conflict copies" = "Saved cloud versions as conflict copies";
 "Kept both versions as separate notes" = "Kept both versions as separate notes";
+
+"Downloading from iCloud…" = "Downloading from iCloud…";
+"Waiting for cloud download (%ds)…" = "Waiting for cloud download (%ds)…";
+"Check your connection if download does not start." = "Check your connection if download does not start.";
+"Cloud download cancelled. Tap Retry to try again." = "Cloud download cancelled. Tap Retry to try again.";

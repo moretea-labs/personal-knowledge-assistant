@@ -862,3 +862,8 @@
 "Keep Current & Save Versions" = "保留当前并导出云端版本";
 "Saved cloud versions as conflict copies" = "已将云端版本保存为冲突副本";
 "Kept both versions as separate notes" = "已将两个版本分别保留为独立笔记";
+
+"Downloading from iCloud…" = "正在从 iCloud 下载…";
+"Waiting for cloud download (%ds)…" = "正在等待云端下载（%d 秒）…";
+"Check your connection if download does not start." = "若下载长时间未开始，请检查网络连接。";
+"Cloud download cancelled. Tap Retry to try again." = "已取消云端下载，点击“重试”可重新开始。";

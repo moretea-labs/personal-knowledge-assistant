@@ -402,12 +402,22 @@ final class LeafspanIPadEditorialReaderTests: XCTestCase {
         try fm.createSymbolicLink(at: symlinkURL, withDestinationURL: opmlURL)
         XCTAssertThrowsError(try IPadExternalMindMapImportLoader.loadMarkdown(from: symlinkURL))
 
-        // 3. Evicted .icloud placeholder rejects with cloudPlaceholderNotDownloaded
+        // 3. Evicted .icloud placeholder rejects without silently swallowing startDownloadingUbiquitousItem errors
         let evictedURL = tempRoot.appendingPathComponent("CloudMap.xmind")
         let hiddenStub = tempRoot.appendingPathComponent(".CloudMap.xmind.icloud")
         try Data("stub".utf8).write(to: hiddenStub)
         XCTAssertThrowsError(try IPadExternalMindMapImportLoader.loadMarkdown(from: evictedURL)) { error in
-            XCTAssertEqual(error as? IPadExternalMindMapImportLoader.LoadError, .cloudPlaceholderNotDownloaded)
+            guard let loadError = error as? IPadExternalMindMapImportLoader.LoadError else {
+                return XCTFail("Expected IPadExternalMindMapImportLoader.LoadError, got \(error)")
+            }
+            switch loadError {
+            case .cloudPlaceholderNotDownloaded:
+                break
+            case .cloudDownloadFailed(let detail):
+                XCTAssertFalse(detail.isEmpty)
+            case .unsupported:
+                XCTFail("Unexpected unsupported error for evicted .xmind placeholder")
+            }
         }
 
         // 4. Destination chooser skips existing files and broken symlinks

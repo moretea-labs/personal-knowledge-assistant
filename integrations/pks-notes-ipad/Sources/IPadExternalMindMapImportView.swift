@@ -7,6 +7,7 @@ enum IPadExternalMindMapImportLoader {
     enum LoadError: LocalizedError, Equatable {
         case unsupported
         case cloudPlaceholderNotDownloaded
+        case cloudDownloadFailed(String)
 
         var errorDescription: String? {
             switch self {
@@ -14,6 +15,8 @@ enum IPadExternalMindMapImportLoader {
                 return String(localized: "This mind map format is not yet available for direct import on iPad. Open it in Leafspan on Mac to convert it to editable Markdown.")
             case .cloudPlaceholderNotDownloaded:
                 return String(localized: "This file is stored in iCloud and has not finished downloading.")
+            case .cloudDownloadFailed(let detail):
+                return detail
             }
         }
     }
@@ -63,6 +66,7 @@ enum IPadExternalMindMapImportLoader {
             } catch {
                 Logger(subsystem: "com.moretea.pks.notes", category: "cloud-import")
                     .error("startDownloadingUbiquitousItem failed for \(downloadTarget.lastPathComponent, privacy: .public): \(error.localizedDescription, privacy: .public)")
+                throw LoadError.cloudDownloadFailed(error.localizedDescription)
             }
             throw LoadError.cloudPlaceholderNotDownloaded
         }
@@ -106,9 +110,11 @@ enum IPadExternalMindMapImportLoader {
             return try reader(url)
         }
         let downloadTarget = LeafspanCloudFileInspector.downloadTargetURL(for: url)
+        var triggerError: Error?
         do {
             try FileManager.default.startDownloadingUbiquitousItem(at: downloadTarget)
         } catch {
+            triggerError = error
             Logger(subsystem: "com.moretea.pks.notes", category: "cloud-import")
                 .error("startDownloadingUbiquitousItem failed for \(downloadTarget.lastPathComponent, privacy: .public): \(error.localizedDescription, privacy: .public)")
         }
@@ -119,6 +125,9 @@ enum IPadExternalMindMapImportLoader {
             readResult = Result {
                 guard !isSymbolicLink(at: coordinatedURL),
                       !LeafspanCloudFileInspector.isDataless(coordinatedURL) else {
+                    if let triggerError {
+                        throw LoadError.cloudDownloadFailed(triggerError.localizedDescription)
+                    }
                     throw LoadError.cloudPlaceholderNotDownloaded
                 }
                 return try reader(coordinatedURL)
@@ -129,6 +138,9 @@ enum IPadExternalMindMapImportLoader {
         }
         if let coordinationError {
             throw coordinationError
+        }
+        if let triggerError {
+            throw LoadError.cloudDownloadFailed(triggerError.localizedDescription)
         }
         throw LoadError.cloudPlaceholderNotDownloaded
     }
@@ -151,6 +163,9 @@ struct ExternalMindMapImportView: View {
     @State private var isImporting = false
     @State private var loadError: String?
     @State private var importError: String?
+    @State private var isDownloadingCloud = false
+    @State private var downloadElapsedSeconds = 0
+    @State private var downloadCancelledByUser = false
     @State private var reloadToken = 0
 
     private var sourceFormat: SourceFormat {
@@ -183,12 +198,37 @@ struct ExternalMindMapImportView: View {
                         Text(loadError)
                     } actions: {
                         Button(String(localized: "Retry")) {
+                            downloadCancelledByUser = false
                             reloadToken += 1
                         }
                         .buttonStyle(.borderedProminent)
                         .accessibilityIdentifier("leafspan.mindmapImport.retry")
                     }
                     .accessibilityIdentifier("leafspan.mindmapImport.error")
+                } else if isDownloadingCloud {
+                    VStack(spacing: 14) {
+                        ProgressView()
+                            .controlSize(.large)
+                        Text(String(localized: "Downloading from iCloud…"))
+                            .font(.headline)
+                        Text(
+                            downloadElapsedSeconds > 0
+                                ? String(format: String(localized: "Waiting for cloud download (%ds)…"), downloadElapsedSeconds)
+                                : String(localized: "Check your connection if download does not start.")
+                        )
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        Button(String(localized: "Cancel"), role: .cancel) {
+                            downloadCancelledByUser = true
+                            isDownloadingCloud = false
+                            IPadCloudDownloadTracker.shared.cancel(for: url)
+                            loadError = String(localized: "Cloud download cancelled. Tap Retry to try again.")
+                        }
+                        .buttonStyle(.bordered)
+                        .accessibilityIdentifier("leafspan.mindmapImport.cancelDownload")
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .accessibilityIdentifier("leafspan.mindmapImport.downloading")
                 } else if isLoaded {
                     IPadMindMapPreview(
                         markdown: $markdown,
@@ -216,6 +256,8 @@ struct ExternalMindMapImportView: View {
             guard isImportable else { return }
             isLoaded = false
             loadError = nil
+            isDownloadingCloud = false
+            downloadElapsedSeconds = 0
             selectionRequest = nil
 
             do {
@@ -226,6 +268,9 @@ struct ExternalMindMapImportView: View {
                 guard !Task.isCancelled else { return }
                 markdown = parsedMarkdown
                 isLoaded = true
+            } catch IPadExternalMindMapImportLoader.LoadError.cloudPlaceholderNotDownloaded {
+                guard !Task.isCancelled, !downloadCancelledByUser else { return }
+                await waitForCloudPlaceholderAndReload()
             } catch {
                 guard !Task.isCancelled else { return }
                 markdown = ""
@@ -261,6 +306,43 @@ struct ExternalMindMapImportView: View {
         } message: {
             Text(importError ?? "")
         }
+    }
+
+    private func waitForCloudPlaceholderAndReload() async {
+        isDownloadingCloud = true
+        let targetURL = url.standardizedFileURL
+        let maxWaitSeconds = 30
+        for tick in 0..<(maxWaitSeconds * 2) {
+            try? await Task.sleep(for: .milliseconds(500))
+            guard !Task.isCancelled, !downloadCancelledByUser else {
+                isDownloadingCloud = false
+                return
+            }
+            downloadElapsedSeconds = (tick + 1) / 2
+            let stillEvicted = await Task.detached(priority: .utility) {
+                LeafspanCloudFileInspector.hasEvictedPlaceholder(at: targetURL)
+                    || LeafspanCloudFileInspector.isDataless(targetURL)
+            }.value
+            if !stillEvicted {
+                isDownloadingCloud = false
+                do {
+                    let parsedMarkdown = try await Task.detached(priority: .userInitiated) {
+                        try IPadExternalMindMapImportLoader.loadMarkdown(from: targetURL)
+                    }.value
+                    guard !Task.isCancelled else { return }
+                    markdown = parsedMarkdown
+                    isLoaded = true
+                    return
+                } catch {
+                    guard !Task.isCancelled else { return }
+                    markdown = ""
+                    loadError = error.localizedDescription
+                    return
+                }
+            }
+        }
+        isDownloadingCloud = false
+        loadError = IPadExternalMindMapImportLoader.LoadError.cloudPlaceholderNotDownloaded.errorDescription
     }
 
     private func importAsMarkdown() {
