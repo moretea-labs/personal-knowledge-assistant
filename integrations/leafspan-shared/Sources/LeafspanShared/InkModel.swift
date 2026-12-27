@@ -468,6 +468,8 @@ public struct LeafspanInkDocumentDescriptor: Codable, Equatable, Sendable {
     public var orientation: LeafspanInkPageOrientation
     public var paperTemplate: LeafspanInkPaperTemplate
     public var paperColorStyle: LeafspanInkPaperColorStyle
+    /// Optional display name for a custom PDF background template bundled at `templates/background.pdf`.
+    public var customPaperTemplateName: String?
     /// Optional notebook cover style for library shelf presentation. `nil` or `.none` shows the live page thumbnail.
     public var coverStyle: LeafspanNotebookCoverStyle?
     public var pages: [LeafspanInkPageDescriptor]
@@ -484,6 +486,7 @@ public struct LeafspanInkDocumentDescriptor: Codable, Equatable, Sendable {
         orientation: LeafspanInkPageOrientation = .portrait,
         paperTemplate: LeafspanInkPaperTemplate = .dotGrid,
         paperColorStyle: LeafspanInkPaperColorStyle = .theme,
+        customPaperTemplateName: String? = nil,
         coverStyle: LeafspanNotebookCoverStyle? = nil,
         pages: [LeafspanInkPageDescriptor],
         layers: [LeafspanInkLayerDescriptor],
@@ -498,6 +501,7 @@ public struct LeafspanInkDocumentDescriptor: Codable, Equatable, Sendable {
         self.orientation = orientation
         self.paperTemplate = paperTemplate
         self.paperColorStyle = paperColorStyle
+        self.customPaperTemplateName = customPaperTemplateName
         self.coverStyle = coverStyle
         self.pages = pages
         self.layers = layers
@@ -514,6 +518,7 @@ public struct LeafspanInkDocumentDescriptor: Codable, Equatable, Sendable {
         case orientation
         case paperTemplate
         case paperColorStyle
+        case customPaperTemplateName
         case coverStyle
         case pages
         case layers
@@ -531,6 +536,7 @@ public struct LeafspanInkDocumentDescriptor: Codable, Equatable, Sendable {
         orientation = try container.decodeIfPresent(LeafspanInkPageOrientation.self, forKey: .orientation) ?? .portrait
         paperTemplate = try container.decodeIfPresent(LeafspanInkPaperTemplate.self, forKey: .paperTemplate) ?? .dotGrid
         paperColorStyle = try container.decodeIfPresent(LeafspanInkPaperColorStyle.self, forKey: .paperColorStyle) ?? .theme
+        customPaperTemplateName = try container.decodeIfPresent(String.self, forKey: .customPaperTemplateName)
         coverStyle = try container.decodeIfPresent(LeafspanNotebookCoverStyle.self, forKey: .coverStyle)
         pages = try container.decode([LeafspanInkPageDescriptor].self, forKey: .pages)
         layers = try container.decode([LeafspanInkLayerDescriptor].self, forKey: .layers)

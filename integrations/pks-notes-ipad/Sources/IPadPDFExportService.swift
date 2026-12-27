@@ -332,6 +332,59 @@ enum IPadPDFExportService {
         let drawingPayload: Data
         let nodes: [LeafspanCanvasNode]
         let connectors: [LeafspanCanvasConnector]
+        let customBackgroundPDFData: Data?
+
+        init(
+            size: CGSize,
+            template: LeafspanInkPaperTemplate,
+            backgroundColor: HandwrittenPageColor,
+            patternColor: HandwrittenPageColor,
+            drawingPayload: Data,
+            nodes: [LeafspanCanvasNode],
+            connectors: [LeafspanCanvasConnector],
+            customBackgroundPDFData: Data? = nil
+        ) {
+            self.size = size
+            self.template = template
+            self.backgroundColor = backgroundColor
+            self.patternColor = patternColor
+            self.drawingPayload = drawingPayload
+            self.nodes = nodes
+            self.connectors = connectors
+            self.customBackgroundPDFData = customBackgroundPDFData
+        }
+    }
+
+    @discardableResult
+    static func drawPDFBackground(
+        in context: CGContext,
+        rect: CGRect,
+        pdfData: Data
+    ) -> Bool {
+        guard let provider = CGDataProvider(data: pdfData as CFData),
+              let doc = CGPDFDocument(provider),
+              let page = doc.page(at: 1) else {
+            return false
+        }
+        let mediaBox = page.getBoxRect(.mediaBox)
+        guard mediaBox.width > 0, mediaBox.height > 0, rect.width > 0, rect.height > 0 else {
+            return false
+        }
+        let scale = min(rect.width / mediaBox.width, rect.height / mediaBox.height)
+        let drawWidth = mediaBox.width * scale
+        let drawHeight = mediaBox.height * scale
+        let drawX = rect.minX + (rect.width - drawWidth) * 0.5
+        let drawY = rect.minY + (rect.height - drawHeight) * 0.5
+
+        context.saveGState()
+        context.clip(to: rect)
+        // Undo the top-left flip so CGPDFPage renders upright.
+        context.translateBy(x: drawX, y: drawY + drawHeight)
+        context.scaleBy(x: scale, y: -scale)
+        context.translateBy(x: -mediaBox.minX, y: -mediaBox.minY)
+        context.drawPDFPage(page)
+        context.restoreGState()
+        return true
     }
 
     static func drawPaperPattern(
@@ -475,12 +528,17 @@ enum IPadPDFExportService {
                 if includePaperTemplate {
                     pdfContext.setFillColor(page.backgroundColor.cgColor)
                     pdfContext.fill(pageRect)
-                    drawPaperPattern(
-                        in: pdfContext,
-                        rect: pageRect,
-                        template: page.template,
-                        color: page.patternColor
-                    )
+                    let drewCustomPDF = page.customBackgroundPDFData.map {
+                        drawPDFBackground(in: pdfContext, rect: pageRect, pdfData: $0)
+                    } ?? false
+                    if !drewCustomPDF {
+                        drawPaperPattern(
+                            in: pdfContext,
+                            rect: pageRect,
+                            template: page.template,
+                            color: page.patternColor
+                        )
+                    }
                 } else {
                     UIColor.white.setFill()
                     pdfContext.fill(pageRect)

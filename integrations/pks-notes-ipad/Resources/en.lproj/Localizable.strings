@@ -953,3 +953,10 @@
 "Stop Recording" = "Stop Recording";
 "Timeline Markers" = "Timeline Markers";
 "p.%d" = "p.%d";
+
+/* Custom PDF Background Template */
+"Could not import PDF template." = "Could not import PDF template.";
+"Custom PDF Template" = "Custom PDF Template";
+"Import PDF Template…" = "Import PDF Template…";
+"PDF template exceeds the 25 MB limit." = "PDF template exceeds the 25 MB limit.";
+"Remove PDF Template" = "Remove PDF Template";

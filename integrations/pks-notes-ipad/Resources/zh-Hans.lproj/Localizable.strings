@@ -953,3 +953,10 @@
 "Stop Recording" = "停止录音";
 "Timeline Markers" = "时间轴标记";
 "p.%d" = "第 %d 页";
+
+/* Custom PDF Background Template */
+"Could not import PDF template." = "无法导入 PDF 模板。";
+"Custom PDF Template" = "自定义 PDF 模板";
+"Import PDF Template…" = "导入 PDF 模板…";
+"PDF template exceeds the 25 MB limit." = "PDF 模板大小不能超过 25 MB。";
+"Remove PDF Template" = "移除 PDF 模板";

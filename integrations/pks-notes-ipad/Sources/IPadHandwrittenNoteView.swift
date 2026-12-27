@@ -1,5 +1,7 @@
 import LeafspanShared
+import PDFKit
 import PencilKit
+import UniformTypeIdentifiers
 import Vision
 import SwiftUI
 import UIKit
@@ -259,6 +261,8 @@ struct IPadHandwrittenNoteView: View {
     @State private var showsPagesPopover = false
     @State private var showsInsertPageSheet = false
     @State private var showsCoverPickerSheet = false
+    @State private var showsTemplatePDFImporter = false
+    @State private var customTemplatePDFPage: PDFPage?
     @State private var activePageConfirmation: IPadHandwrittenPageConfirmation?
     @StateObject private var pagesFollowUp = IPadHandwrittenPagesFollowUpController()
     @StateObject private var ocrFollowUp = IPadHandwrittenOCRFollowUpController()
@@ -416,7 +420,8 @@ struct IPadHandwrittenNoteView: View {
                 canvasSize: activeCanvasSize,
                 isInfiniteCanvas: isInfiniteCanvas,
                 paperTemplate: activePagePaperTemplate,
-                paperColorStyle: paperColorStyle
+                paperColorStyle: paperColorStyle,
+                customTemplatePDFPage: customTemplatePDFPage
             )
             .ignoresSafeArea(edges: .bottom)
             .allowsHitTesting(false)
@@ -1384,6 +1389,20 @@ struct IPadHandwrittenNoteView: View {
                             }
                         )
                     }
+                    .fileImporter(
+                        isPresented: $showsTemplatePDFImporter,
+                        allowedContentTypes: [.pdf],
+                        allowsMultipleSelection: false
+                    ) { result in
+                        switch result {
+                        case .success(let urls):
+                            if let first = urls.first {
+                                importCustomTemplatePDF(from: first)
+                            }
+                        case .failure:
+                            showTransientStatus(String(localized: "Could not import PDF template."))
+                        }
+                    }
                     .sheet(
                         isPresented: Binding(
                             get: {
@@ -1447,7 +1466,7 @@ struct IPadHandwrittenNoteView: View {
                         String(localized: "Paper"),
                         selection: Binding(
                             get: { activePagePaperTemplate },
-                            set: { updatePaperStyle(template: $0, colorStyle: paperColorStyle) }
+                            set: { updatePaperStyle(template: $0, colorStyle: paperColorStyle, clearCustomTemplate: true) }
                         )
                     ) {
                         ForEach(LeafspanInkPaperTemplate.allCases) { template in
@@ -1459,7 +1478,7 @@ struct IPadHandwrittenNoteView: View {
                     Menu(String(localized: "Paper Color")) {
                         ForEach(LeafspanInkPaperColorStyle.allCases) { style in
                             Button {
-                                updatePaperStyle(template: paperTemplate, colorStyle: style)
+                                updatePaperStyle(template: paperTemplate, colorStyle: style, clearCustomTemplate: false)
                             } label: {
                                 if paperColorStyle == style {
                                     Label(style.localizedTitle, systemImage: "checkmark")
@@ -1468,6 +1487,25 @@ struct IPadHandwrittenNoteView: View {
                                 }
                             }
                         }
+                    }
+
+                    if !isInfiniteCanvas {
+                        Divider()
+                        if let templateName = descriptor?.customPaperTemplateName {
+                            Label(templateName, systemImage: "doc.richtext")
+                            Button(role: .destructive) {
+                                removeCustomTemplatePDF()
+                            } label: {
+                                Label(String(localized: "Remove PDF Template"), systemImage: "trash")
+                            }
+                            .accessibilityIdentifier("leafspan.handwritten.removePDFTemplate")
+                        }
+                        Button {
+                            showsTemplatePDFImporter = true
+                        } label: {
+                            Label(String(localized: "Import PDF Template…"), systemImage: "doc.badge.plus")
+                        }
+                        .accessibilityIdentifier("leafspan.handwritten.importPDFTemplate")
                     }
 
                     Divider()
@@ -1713,20 +1751,80 @@ struct IPadHandwrittenNoteView: View {
 
     private func updatePaperStyle(
         template: LeafspanInkPaperTemplate,
-        colorStyle: LeafspanInkPaperColorStyle
+        colorStyle: LeafspanInkPaperColorStyle,
+        clearCustomTemplate: Bool = false
     ) {
         paperTemplate = template
         paperColorStyle = colorStyle
         guard var current = descriptor else { return }
         let hasPageOverride = current.pages.indices.contains(currentPageIndex) && current.pages[currentPageIndex].paperTemplate != nil
-        guard current.paperTemplate != template || current.paperColorStyle != colorStyle || hasPageOverride else { return }
+        let shouldClearCustom = clearCustomTemplate && current.customPaperTemplateName != nil
+        guard current.paperTemplate != template || current.paperColorStyle != colorStyle || hasPageOverride || shouldClearCustom else { return }
         current.paperTemplate = template
         current.paperColorStyle = colorStyle
         if current.pages.indices.contains(currentPageIndex) {
             current.pages[currentPageIndex].paperTemplate = nil
         }
+        if shouldClearCustom {
+            current.customPaperTemplateName = nil
+            customTemplatePDFPage = nil
+            let packageStore = store
+            Task { try? await packageStore.deleteBackgroundTemplatePDF() }
+        }
         descriptor = current
         UserDefaults.standard.removeObject(forKey: paperPreferenceKey)
+        persistDescriptor(current)
+    }
+
+    private func importCustomTemplatePDF(from sourceURL: URL) {
+        let packageStore = store
+        Task {
+            let importResult: Result<(name: String, page: PDFPage), Error> = await Task.detached(priority: .userInitiated) {
+                let accessed = sourceURL.startAccessingSecurityScopedResource()
+                defer {
+                    if accessed { sourceURL.stopAccessingSecurityScopedResource() }
+                }
+                do {
+                    let data = try Data(contentsOf: sourceURL, options: .mappedIfSafe)
+                    guard data.count <= LeafspanInkPackageStore.maxBackgroundTemplateBytes else {
+                        return .failure(LeafspanInkPackageStore.Failure.templateTooLarge)
+                    }
+                    guard let doc = PDFDocument(data: data), let page = doc.page(at: 0) else {
+                        return .failure(LeafspanInkPackageStore.Failure.invalidTemplatePDF)
+                    }
+                    try await packageStore.saveBackgroundTemplatePDF(data)
+                    return .success((name: sourceURL.lastPathComponent, page: page))
+                } catch {
+                    return .failure(error)
+                }
+            }.value
+
+            switch importResult {
+            case .success(let imported):
+                guard var current = descriptor else { return }
+                current.customPaperTemplateName = imported.name
+                descriptor = current
+                customTemplatePDFPage = imported.page
+                persistDescriptor(current)
+                showTransientStatus(String(localized: "Custom PDF Template"))
+            case .failure(let error):
+                if let failure = error as? LeafspanInkPackageStore.Failure, case .templateTooLarge = failure {
+                    showTransientStatus(String(localized: "PDF template exceeds the 25 MB limit."))
+                } else {
+                    showTransientStatus(String(localized: "Could not import PDF template."))
+                }
+            }
+        }
+    }
+
+    private func removeCustomTemplatePDF() {
+        customTemplatePDFPage = nil
+        let packageStore = store
+        Task { try? await packageStore.deleteBackgroundTemplatePDF() }
+        guard var current = descriptor else { return }
+        guard current.customPaperTemplateName != nil else { return }
+        current.customPaperTemplateName = nil
+        descriptor = current
         persistDescriptor(current)
     }
 
@@ -2618,6 +2716,13 @@ struct IPadHandwrittenNoteView: View {
                 paperTemplate = existing.paperTemplate
                 paperColorStyle = existing.paperColorStyle
                 descriptor = existing
+                if existing.customPaperTemplateName != nil,
+                   let templateData = try? await packageStore.loadBackgroundTemplatePDF(),
+                   let templateDoc = PDFDocument(data: templateData) {
+                    customTemplatePDFPage = templateDoc.page(at: 0)
+                } else {
+                    customTemplatePDFPage = nil
+                }
                 if let report = try? await packageStore.verifyPackageIntegrity(),
                    !report.isComplete,
                    (!report.evictedLayerIDs.isEmpty || report.hasUnresolvedConflicts || LeafspanCloudFileInspector.isCloudBackedURL(url)) {
@@ -3660,6 +3765,7 @@ private struct IPadHandwrittenPaperLayer: View {
     let isInfiniteCanvas: Bool
     let paperTemplate: LeafspanInkPaperTemplate
     let paperColorStyle: LeafspanInkPaperColorStyle
+    let customTemplatePDFPage: PDFPage?
 
     @EnvironmentObject private var appearance: IPadAppearanceStore
 
@@ -3694,15 +3800,34 @@ private struct IPadHandwrittenPaperLayer: View {
                 }
                 context.stroke(sheetPath, with: .color(appearance.theme.hairline.opacity(1.2)), lineWidth: 1)
                 context.clip(to: sheetPath)
-                drawPaperPattern(
-                    in: &context,
-                    rect: pageRect,
-                    zoom: zoom,
-                    phaseOffset: .zero,
-                    isInfinite: false,
-                    template: paperTemplate,
-                    color: patternColor
-                )
+                if let pdfPage = customTemplatePDFPage, let cgPage = pdfPage.pageRef {
+                    let mediaBox = cgPage.getBoxRect(.mediaBox)
+                    if mediaBox.width > 0, mediaBox.height > 0, pageRect.width > 0, pageRect.height > 0 {
+                        let fitScale = min(pageRect.width / mediaBox.width, pageRect.height / mediaBox.height)
+                        let drawWidth = mediaBox.width * fitScale
+                        let drawHeight = mediaBox.height * fitScale
+                        let drawX = pageRect.minX + (pageRect.width - drawWidth) * 0.5
+                        let drawY = pageRect.minY + (pageRect.height - drawHeight) * 0.5
+                        context.withCGContext { cg in
+                            cg.saveGState()
+                            cg.translateBy(x: drawX, y: drawY + drawHeight)
+                            cg.scaleBy(x: fitScale, y: -fitScale)
+                            cg.translateBy(x: -mediaBox.minX, y: -mediaBox.minY)
+                            cg.drawPDFPage(cgPage)
+                            cg.restoreGState()
+                        }
+                    }
+                } else {
+                    drawPaperPattern(
+                        in: &context,
+                        rect: pageRect,
+                        zoom: zoom,
+                        phaseOffset: .zero,
+                        isInfinite: false,
+                        template: paperTemplate,
+                        color: patternColor
+                    )
+                }
             }
         }
     }

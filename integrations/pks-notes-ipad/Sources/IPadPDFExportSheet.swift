@@ -340,6 +340,13 @@ struct IPadHandwrittenPDFExportSheet: View {
             uiColor: UIColor(snapshot.paperColorStyle.patternColor(for: theme))
         )
 
+        let customBackgroundPDFData: Data?
+        if includePaper && snapshot.customPaperTemplateName != nil {
+            customBackgroundPDFData = try? await packageStore.loadBackgroundTemplatePDF()
+        } else {
+            customBackgroundPDFData = nil
+        }
+
         var inputs: [IPadPDFExportService.HandwrittenPageInput] = []
         inputs.reserveCapacity(selectedIndices.count)
         for idx in selectedIndices {
@@ -364,7 +371,8 @@ struct IPadHandwrittenPDFExportSheet: View {
                     patternColor: patColor,
                     drawingPayload: payload,
                     nodes: snapshot.nodes.filter { $0.pageID == page.id },
-                    connectors: snapshot.connectors.filter { $0.pageID == page.id }
+                    connectors: snapshot.connectors.filter { $0.pageID == page.id },
+                    customBackgroundPDFData: customBackgroundPDFData
                 )
             )
         }

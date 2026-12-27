@@ -953,3 +953,10 @@
 "Stop Recording" = "録音を停止";
 "Timeline Markers" = "タイムラインマーカー";
 "p.%d" = "p.%d";
+
+/* Custom PDF Background Template */
+"Could not import PDF template." = "PDF テンプレートを読み込めませんでした。";
+"Custom PDF Template" = "カスタム PDF テンプレート";
+"Import PDF Template…" = "PDF テンプレートを読み込む…";
+"PDF template exceeds the 25 MB limit." = "PDF テンプレートは 25 MB を超えています。";
+"Remove PDF Template" = "PDF テンプレートを削除";

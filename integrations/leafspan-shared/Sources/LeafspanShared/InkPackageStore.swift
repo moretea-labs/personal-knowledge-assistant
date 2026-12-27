@@ -35,11 +35,15 @@ public struct LeafspanInkPackageIntegrityReport: Equatable, Sendable {
 /// previews. It is intentionally not a database and does not prescribe a public
 /// document extension; platform hosts decide where the package lives.
 public actor LeafspanInkPackageStore: LeafspanInkLayerStore {
+    public static let maxBackgroundTemplateBytes = 25 * 1024 * 1024
+
     public enum Failure: LocalizedError, Sendable {
         case invalidPackage
         case unsupportedSchema
         case invalidIdentifier
         case cloudPlaceholderEvicted
+        case invalidTemplatePDF
+        case templateTooLarge
 
         public var errorDescription: String? {
             switch self {
@@ -51,6 +55,10 @@ public actor LeafspanInkPackageStore: LeafspanInkLayerStore {
                 "The Ink package contains an invalid page or layer identifier."
             case .cloudPlaceholderEvicted:
                 "The Ink package is stored in the cloud and has not finished downloading yet."
+            case .invalidTemplatePDF:
+                "The selected file is not a valid PDF template."
+            case .templateTooLarge:
+                "PDF template exceeds the 25 MB limit."
             }
         }
     }
@@ -158,6 +166,38 @@ public actor LeafspanInkPackageStore: LeafspanInkLayerStore {
         try saveContainedData(data, to: try previewURL(pageID: pageID, format: format))
     }
 
+    public func loadBackgroundTemplatePDF() throws -> Data? {
+        try loadContainedData(at: backgroundTemplateURL)
+    }
+
+    public func saveBackgroundTemplatePDF(_ data: Data) throws {
+        guard !data.isEmpty, data.starts(with: Array("%PDF-".utf8)) else {
+            throw Failure.invalidTemplatePDF
+        }
+        guard data.count <= Self.maxBackgroundTemplateBytes else {
+            throw Failure.templateTooLarge
+        }
+        let safeTemplates = try validatedContainedURL(templatesURL)
+        let needsCoordination = LeafspanCloudFileInspector.isCloudBackedURL(try validatedPackageRoot(), fileManager: fileManager)
+        try LeafspanCoordinatedFileIO.coordinatedCreateDirectory(
+            at: safeTemplates,
+            withIntermediateDirectories: true,
+            forceCoordination: needsCoordination,
+            fileManager: fileManager
+        )
+        try saveContainedData(data, to: backgroundTemplateURL)
+    }
+
+    public func deleteBackgroundTemplatePDF() throws {
+        let url = try validatedContainedURL(backgroundTemplateURL)
+        guard fileManager.fileExists(atPath: url.path) else { return }
+        if LeafspanCloudFileInspector.isCloudBackedURL(url, fileManager: fileManager) {
+            try coordinatedDelete(at: url)
+        } else {
+            try fileManager.removeItem(at: url)
+        }
+    }
+
     public func verifyPackageIntegrity() throws -> LeafspanInkPackageIntegrityReport {
         let manifest = try validatedContainedURL(manifestURL)
         var hasConflicts = LeafspanCloudConflictDetector.hasUnresolvedCloudConflicts(at: manifest)
@@ -213,6 +253,14 @@ public actor LeafspanInkPackageStore: LeafspanInkLayerStore {
 
     private var previewsURL: URL {
         rootURL.appendingPathComponent("previews", isDirectory: true)
+    }
+
+    private var templatesURL: URL {
+        rootURL.appendingPathComponent("templates", isDirectory: true)
+    }
+
+    private var backgroundTemplateURL: URL {
+        templatesURL.appendingPathComponent("background.pdf", isDirectory: false)
     }
 
     private func validatedPackageRoot() throws -> URL {

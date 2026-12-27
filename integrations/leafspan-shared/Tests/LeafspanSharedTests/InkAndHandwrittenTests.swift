@@ -1095,4 +1095,64 @@ final class InkAndHandwrittenTests: XCTestCase {
         XCTAssertTrue(decoded.ocrSourceHashesByPage.isEmpty)
         XCTAssertTrue(decoded.needsOCRUpdate(forPageID: "p1", payload: Data("nonempty".utf8)))
     }
+
+    func testCustomPaperTemplateNameRoundTripAndLegacyFallback() throws {
+        let pageID = LeafspanInkPageID(rawValue: "p1")
+        let page = LeafspanInkPageDescriptor(
+            id: pageID,
+            coordinateSpace: LeafspanInkCoordinateSpace(canvasSize: LeafspanInkPaperPreset.a4.canvasSize())
+        )
+        let layer = LeafspanInkLayerDescriptor(id: LeafspanInkLayerID(rawValue: "l1"), pageID: pageID)
+        let descriptor = LeafspanInkDocumentDescriptor(
+            paperTemplate: .lined,
+            paperColorStyle: .ivory,
+            customPaperTemplateName: "Cornell_Exam.pdf",
+            pages: [page],
+            layers: [layer]
+        )
+
+        let data = try JSONEncoder().encode(descriptor)
+        let decoded = try JSONDecoder().decode(LeafspanInkDocumentDescriptor.self, from: data)
+        XCTAssertEqual(decoded.customPaperTemplateName, "Cornell_Exam.pdf")
+        XCTAssertEqual(decoded.paperTemplate, .lined)
+        XCTAssertEqual(decoded.paperColorStyle, .ivory)
+    }
+
+    func testBackgroundTemplatePDFPersistenceAndValidation() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("leafnote-pdf-tpl-\(UUID().uuidString).leafnote", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let store = LeafspanInkPackageStore(rootURL: root)
+        let initial = try await store.loadBackgroundTemplatePDF()
+        XCTAssertNil(initial)
+
+        do {
+            try await store.saveBackgroundTemplatePDF(Data("not a pdf".utf8))
+            XCTFail("Expected invalidTemplatePDF error")
+        } catch let error as LeafspanInkPackageStore.Failure {
+            if case .invalidTemplatePDF = error { } else {
+                XCTFail("Unexpected failure: \(error)")
+            }
+        }
+
+        let pdfData = Data("%PDF-1.4\n1 0 obj<<>>endobj\n%%EOF\n".utf8)
+        try await store.saveBackgroundTemplatePDF(pdfData)
+        let loaded = try await store.loadBackgroundTemplatePDF()
+        XCTAssertEqual(loaded, pdfData)
+
+        let oversized = Data("%PDF-1.4".utf8) + Data(count: LeafspanInkPackageStore.maxBackgroundTemplateBytes)
+        do {
+            try await store.saveBackgroundTemplatePDF(oversized)
+            XCTFail("Expected templateTooLarge error")
+        } catch let error as LeafspanInkPackageStore.Failure {
+            if case .templateTooLarge = error { } else {
+                XCTFail("Unexpected failure: \(error)")
+            }
+        }
+
+        try await store.deleteBackgroundTemplatePDF()
+        let afterDelete = try await store.loadBackgroundTemplatePDF()
+        XCTAssertNil(afterDelete)
+    }
 }
