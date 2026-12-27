@@ -136,19 +136,13 @@ enum IPadHandwrittenPageTurnPolicy {
     }
 }
 
-private enum IPadPaperTemplate: String, CaseIterable, Identifiable {
-    case dotGrid
-    case lined
-    case grid
-    case blank
-
-    var id: String { rawValue }
-
-    var title: String {
+private extension LeafspanInkPaperTemplate {
+    var localizedTitle: String {
         switch self {
         case .dotGrid: String(localized: "Dot Grid")
         case .lined: String(localized: "Lined")
         case .grid: String(localized: "Grid")
+        case .cornell: String(localized: "Cornell")
         case .blank: String(localized: "Blank")
         }
     }
@@ -158,8 +152,45 @@ private enum IPadPaperTemplate: String, CaseIterable, Identifiable {
         case .dotGrid: "circle.grid.3x3"
         case .lined: "line.3.horizontal"
         case .grid: "squareshape.split.3x3"
+        case .cornell: "rectangle.split.2x1"
         case .blank: "rectangle"
         }
+    }
+}
+
+private extension LeafspanInkPaperColorStyle {
+    var localizedTitle: String {
+        switch self {
+        case .theme: String(localized: "Theme")
+        case .ivory: String(localized: "Ivory")
+        case .white: String(localized: "White")
+        case .coolGray: String(localized: "Cool Gray")
+        case .dark: String(localized: "Dark")
+        }
+    }
+
+    func canvasColor(for theme: IPadActiveTheme) -> Color {
+        switch self {
+        case .theme: theme.canvas
+        case .ivory: Color(red: 0.985, green: 0.968, blue: 0.925)
+        case .white: Color.white
+        case .coolGray: Color(red: 0.945, green: 0.953, blue: 0.965)
+        case .dark: Color(red: 0.118, green: 0.125, blue: 0.141)
+        }
+    }
+
+    func patternColor(for theme: IPadActiveTheme) -> Color {
+        switch self {
+        case .theme: theme.hairline.opacity(0.9)
+        case .ivory: Color(red: 0.56, green: 0.50, blue: 0.40).opacity(0.28)
+        case .white: Color.black.opacity(0.14)
+        case .coolGray: Color(red: 0.35, green: 0.40, blue: 0.48).opacity(0.22)
+        case .dark: Color.white.opacity(0.16)
+        }
+    }
+
+    var swatchSymbolName: String {
+        self == .theme ? "circle.lefthalf.filled" : "circle.fill"
     }
 }
 
@@ -200,7 +231,8 @@ struct IPadHandwrittenNoteView: View {
     )
     @State private var descriptor: LeafspanInkDocumentDescriptor?
     @State private var currentPageIndex = 0
-    @State private var paperTemplate: IPadPaperTemplate = .dotGrid
+    @State private var paperTemplate: LeafspanInkPaperTemplate = .dotGrid
+    @State private var paperColorStyle: LeafspanInkPaperColorStyle = .theme
     @State private var selectedSwatchIndex = 0
     @State private var strokeWidthTier = 1
     @State private var saveTask: Task<Void, Never>?
@@ -368,14 +400,15 @@ struct IPadHandwrittenNoteView: View {
 
     var body: some View {
         ZStack {
-            (isInfiniteCanvas ? appearance.theme.canvas : appearance.theme.sidebarCanvas)
+            (isInfiniteCanvas ? paperColorStyle.canvasColor(for: appearance.theme) : appearance.theme.sidebarCanvas)
                 .ignoresSafeArea()
 
             IPadHandwrittenPaperLayer(
                 viewport: inkState.viewport,
                 canvasSize: activeCanvasSize,
                 isInfiniteCanvas: isInfiniteCanvas,
-                paperTemplate: paperTemplate
+                paperTemplate: paperTemplate,
+                paperColorStyle: paperColorStyle
             )
             .ignoresSafeArea(edges: .bottom)
             .allowsHitTesting(false)
@@ -634,9 +667,7 @@ struct IPadHandwrittenNoteView: View {
                 flushCurrentPageSync()
             }
         }
-        .onChange(of: paperTemplate) { _, newValue in
-            UserDefaults.standard.set(newValue.rawValue, forKey: paperPreferenceKey)
-        }
+
         .modifier(
             IPadHandwrittenPageConfirmationModifier(
                 activeConfirmation: $activePageConfirmation,
@@ -1248,10 +1279,30 @@ struct IPadHandwrittenNoteView: View {
                 dividerBar
                 if !isReadOnly {
                 Menu {
-                    Picker(String(localized: "Paper"), selection: $paperTemplate) {
-                        ForEach(IPadPaperTemplate.allCases) { template in
-                            Label(template.title, systemImage: template.symbolName)
+                    Picker(
+                        String(localized: "Paper"),
+                        selection: Binding(
+                            get: { paperTemplate },
+                            set: { updatePaperStyle(template: $0, colorStyle: paperColorStyle) }
+                        )
+                    ) {
+                        ForEach(LeafspanInkPaperTemplate.allCases) { template in
+                            Label(template.localizedTitle, systemImage: template.symbolName)
                                 .tag(template)
+                        }
+                    }
+
+                    Menu(String(localized: "Paper Color")) {
+                        ForEach(LeafspanInkPaperColorStyle.allCases) { style in
+                            Button {
+                                updatePaperStyle(template: paperTemplate, colorStyle: style)
+                            } label: {
+                                if paperColorStyle == style {
+                                    Label(style.localizedTitle, systemImage: "checkmark")
+                                } else {
+                                    Text(style.localizedTitle)
+                                }
+                            }
                         }
                     }
 
@@ -1483,6 +1534,21 @@ struct IPadHandwrittenNoteView: View {
         descriptor = current
         persistDescriptor(current)
         inkState.resetViewport()
+    }
+
+    private func updatePaperStyle(
+        template: LeafspanInkPaperTemplate,
+        colorStyle: LeafspanInkPaperColorStyle
+    ) {
+        paperTemplate = template
+        paperColorStyle = colorStyle
+        guard var current = descriptor else { return }
+        guard current.paperTemplate != template || current.paperColorStyle != colorStyle else { return }
+        current.paperTemplate = template
+        current.paperColorStyle = colorStyle
+        descriptor = current
+        UserDefaults.standard.removeObject(forKey: paperPreferenceKey)
+        persistDescriptor(current)
     }
 
     private func updatePaperFormat(
@@ -2162,73 +2228,6 @@ struct IPadHandwrittenNoteView: View {
         )
     }
 
-    private var pagedPaperSurface: some View {
-        Canvas { context, _ in
-            let zoom = inkState.zoomScale
-            let offset = inkState.contentOffset
-            let pageRect = CGRect(
-                x: -offset.x,
-                y: -offset.y,
-                width: activeCanvasSize.width * zoom,
-                height: activeCanvasSize.height * zoom
-            )
-            let sheetPath = Path(roundedRect: pageRect, cornerRadius: 8 * zoom)
-            context.drawLayer { layer in
-                layer.addFilter(.shadow(color: Color.black.opacity(0.08), radius: 14, y: 4))
-                layer.fill(sheetPath, with: .color(appearance.theme.canvas))
-            }
-            context.stroke(sheetPath, with: .color(appearance.theme.hairline.opacity(1.2)), lineWidth: 1)
-
-            // Draw paper template clipped strictly inside the physical sheet
-            context.clip(to: sheetPath)
-            let patternColor = appearance.theme.hairline.opacity(0.9)
-            switch paperTemplate {
-            case .blank:
-                break
-            case .dotGrid:
-                let step = max(16, 28 * zoom)
-                let dotR = max(0.85, min(1.8, 1.0 * zoom))
-                var dots = Path()
-                var y = pageRect.minY + step
-                while y < pageRect.maxY {
-                    var x = pageRect.minX + step
-                    while x < pageRect.maxX {
-                        dots.addEllipse(in: CGRect(x: x - dotR, y: y - dotR, width: dotR * 2, height: dotR * 2))
-                        x += step
-                    }
-                    y += step
-                }
-                context.fill(dots, with: .color(patternColor))
-            case .lined:
-                let step = max(16, 34 * zoom)
-                var lines = Path()
-                var y = pageRect.minY + step * 1.6
-                while y < pageRect.maxY - step * 0.5 {
-                    lines.move(to: CGPoint(x: pageRect.minX + 20 * zoom, y: y))
-                    lines.addLine(to: CGPoint(x: pageRect.maxX - 20 * zoom, y: y))
-                    y += step
-                }
-                context.stroke(lines, with: .color(patternColor), lineWidth: 0.75)
-            case .grid:
-                let step = max(16, 28 * zoom)
-                var grid = Path()
-                var x = pageRect.minX + step
-                while x < pageRect.maxX {
-                    grid.move(to: CGPoint(x: x, y: pageRect.minY))
-                    grid.addLine(to: CGPoint(x: x, y: pageRect.maxY))
-                    x += step
-                }
-                var y = pageRect.minY + step
-                while y < pageRect.maxY {
-                    grid.move(to: CGPoint(x: pageRect.minX, y: y))
-                    grid.addLine(to: CGPoint(x: pageRect.maxX, y: y))
-                    y += step
-                }
-                context.stroke(grid, with: .color(patternColor.opacity(0.75)), lineWidth: 0.6)
-            }
-        }
-    }
-
     private func eraserModeChip(title: String, active: Bool, identifier: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(title)
@@ -2339,65 +2338,6 @@ struct IPadHandwrittenNoteView: View {
         .accessibilityIdentifier(IPadHandwrittenDockLayoutPolicy.toolAccessibilityIdentifier(for: kind))
     }
 
-    private var paperBackdrop: some View {
-        Canvas { context, size in
-            let color = appearance.theme.hairline.opacity(0.9)
-            let zoom = max(0.35, min(3.5, inkState.zoomScale))
-            let offset = inkState.contentOffset
-
-            func phase(_ value: CGFloat, step: CGFloat) -> CGFloat {
-                let rem = (-value).truncatingRemainder(dividingBy: step)
-                return rem < 0 ? rem + step : rem
-            }
-
-            switch paperTemplate {
-            case .blank:
-                break
-            case .dotGrid:
-                let step = max(16, 28 * zoom)
-                let dotR = max(0.85, min(1.8, 1.0 * zoom))
-                let startX = phase(offset.x, step: step)
-                var dots = Path()
-                var y = phase(offset.y, step: step)
-                while y < size.height {
-                    var x = startX
-                    while x < size.width {
-                        dots.addEllipse(in: CGRect(x: x - dotR, y: y - dotR, width: dotR * 2, height: dotR * 2))
-                        x += step
-                    }
-                    y += step
-                }
-                context.fill(dots, with: .color(color))
-            case .lined:
-                let step = max(16, 34 * zoom)
-                var lines = Path()
-                var y = phase(offset.y, step: step)
-                while y < size.height {
-                    lines.move(to: CGPoint(x: 0, y: y))
-                    lines.addLine(to: CGPoint(x: size.width, y: y))
-                    y += step
-                }
-                context.stroke(lines, with: .color(color), lineWidth: 0.75)
-            case .grid:
-                let step = max(16, 28 * zoom)
-                var grid = Path()
-                var x = phase(offset.x, step: step)
-                while x < size.width {
-                    grid.move(to: CGPoint(x: x, y: 0))
-                    grid.addLine(to: CGPoint(x: x, y: size.height))
-                    x += step
-                }
-                var y = phase(offset.y, step: step)
-                while y < size.height {
-                    grid.move(to: CGPoint(x: 0, y: y))
-                    grid.addLine(to: CGPoint(x: size.width, y: y))
-                    y += step
-                }
-                context.stroke(grid, with: .color(color.opacity(0.75)), lineWidth: 0.6)
-            }
-        }
-    }
-
     private func applyToolSettings() {
         let swatch = inkSwatches[min(selectedSwatchIndex, inkSwatches.count - 1)].color
         let isHighlighter = inkState.tool.kind == .highlighter
@@ -2421,10 +2361,7 @@ struct IPadHandwrittenNoteView: View {
         pagePayloadCache.removeAll()
         loadedLayer = nil
         packageGeneration &+= 1
-        if let savedRaw = UserDefaults.standard.string(forKey: paperPreferenceKey),
-           let savedTemplate = IPadPaperTemplate(rawValue: savedRaw) {
-            paperTemplate = savedTemplate
-        }
+
         resetEditHistory(clearAllPages: true)
         inkState.onDrawingChange = nil
         inkState.onDrawingRevisionChange = {
@@ -2477,7 +2414,18 @@ struct IPadHandwrittenNoteView: View {
         do {
             await IPadInkPackageSaveCoordinator.shared.waitForPendingWrites(at: url)
             guard !Task.isCancelled else { return }
-            if let existing = try await packageStore.loadDocument(), !existing.pages.isEmpty {
+            if var existing = try await packageStore.loadDocument(), !existing.pages.isEmpty {
+                if existing.paperTemplate == .dotGrid,
+                   let savedRaw = UserDefaults.standard.string(forKey: paperPreferenceKey),
+                   let legacyTemplate = LeafspanInkPaperTemplate(rawValue: savedRaw) {
+                    if legacyTemplate != .dotGrid {
+                        existing.paperTemplate = legacyTemplate
+                        try? await packageStore.saveDocument(existing)
+                    }
+                    UserDefaults.standard.removeObject(forKey: paperPreferenceKey)
+                }
+                paperTemplate = existing.paperTemplate
+                paperColorStyle = existing.paperColorStyle
                 descriptor = existing
                 if let report = try? await packageStore.verifyPackageIntegrity(),
                    !report.isComplete,
@@ -2493,6 +2441,8 @@ struct IPadHandwrittenNoteView: View {
                 let seed = IPadHandwrittenPageNavigationPolicy.makeDefaultDocumentDescriptor()
                 try await packageStore.saveDocument(seed.descriptor)
                 try await packageStore.savePayload(Data(), for: seed.initialLayer)
+                paperTemplate = seed.descriptor.paperTemplate
+                paperColorStyle = seed.descriptor.paperColorStyle
                 descriptor = seed.descriptor
                 packageIntegrityReport = nil
             }
@@ -3543,7 +3493,8 @@ private struct IPadHandwrittenPaperLayer: View {
     @ObservedObject var viewport: IPadCanvasViewportState
     let canvasSize: CGSize
     let isInfiniteCanvas: Bool
-    let paperTemplate: IPadPaperTemplate
+    let paperTemplate: LeafspanInkPaperTemplate
+    let paperColorStyle: LeafspanInkPaperColorStyle
 
     @EnvironmentObject private var appearance: IPadAppearanceStore
 
@@ -3551,59 +3502,19 @@ private struct IPadHandwrittenPaperLayer: View {
         Canvas { context, size in
             let zoom = viewport.zoomScale
             let offset = viewport.contentOffset
-            let patternColor = appearance.theme.hairline.opacity(0.9)
+            let patternColor = paperColorStyle.patternColor(for: appearance.theme)
 
             if isInfiniteCanvas {
                 let clampedZoom = max(0.35, min(3.5, zoom))
-                func phase(_ value: CGFloat, step: CGFloat) -> CGFloat {
-                    let rem = (-value).truncatingRemainder(dividingBy: step)
-                    return rem < 0 ? rem + step : rem
-                }
-                switch paperTemplate {
-                case .blank:
-                    break
-                case .dotGrid:
-                    let step = max(16, 28 * clampedZoom)
-                    let dotR = max(0.85, min(1.8, 1.0 * clampedZoom))
-                    let startX = phase(offset.x, step: step)
-                    var dots = Path()
-                    var y = phase(offset.y, step: step)
-                    while y < size.height {
-                        var x = startX
-                        while x < size.width {
-                            dots.addEllipse(in: CGRect(x: x - dotR, y: y - dotR, width: dotR * 2, height: dotR * 2))
-                            x += step
-                        }
-                        y += step
-                    }
-                    context.fill(dots, with: .color(patternColor))
-                case .lined:
-                    let step = max(16, 34 * clampedZoom)
-                    var lines = Path()
-                    var y = phase(offset.y, step: step)
-                    while y < size.height {
-                        lines.move(to: CGPoint(x: 0, y: y))
-                        lines.addLine(to: CGPoint(x: size.width, y: y))
-                        y += step
-                    }
-                    context.stroke(lines, with: .color(patternColor), lineWidth: 0.75)
-                case .grid:
-                    let step = max(16, 28 * clampedZoom)
-                    var grid = Path()
-                    var x = phase(offset.x, step: step)
-                    while x < size.width {
-                        grid.move(to: CGPoint(x: x, y: 0))
-                        grid.addLine(to: CGPoint(x: x, y: size.height))
-                        x += step
-                    }
-                    var y = phase(offset.y, step: step)
-                    while y < size.height {
-                        grid.move(to: CGPoint(x: 0, y: y))
-                        grid.addLine(to: CGPoint(x: size.width, y: y))
-                        y += step
-                    }
-                    context.stroke(grid, with: .color(patternColor.opacity(0.75)), lineWidth: 0.6)
-                }
+                drawPaperPattern(
+                    in: &context,
+                    rect: CGRect(origin: .zero, size: size),
+                    zoom: clampedZoom,
+                    phaseOffset: offset,
+                    isInfinite: true,
+                    template: paperTemplate,
+                    color: patternColor
+                )
             } else {
                 let pageRect = CGRect(
                     x: -offset.x,
@@ -3614,56 +3525,111 @@ private struct IPadHandwrittenPaperLayer: View {
                 let sheetPath = Path(roundedRect: pageRect, cornerRadius: 8 * zoom)
                 context.drawLayer { layer in
                     layer.addFilter(.shadow(color: Color.black.opacity(0.08), radius: 14, y: 4))
-                    layer.fill(sheetPath, with: .color(appearance.theme.canvas))
+                    layer.fill(sheetPath, with: .color(paperColorStyle.canvasColor(for: appearance.theme)))
                 }
                 context.stroke(sheetPath, with: .color(appearance.theme.hairline.opacity(1.2)), lineWidth: 1)
                 context.clip(to: sheetPath)
-
-                switch paperTemplate {
-                case .blank:
-                    break
-                case .dotGrid:
-                    let step = max(16, 28 * zoom)
-                    let dotR = max(0.85, min(1.8, 1.0 * zoom))
-                    var dots = Path()
-                    var y = pageRect.minY + step
-                    while y < pageRect.maxY {
-                        var x = pageRect.minX + step
-                        while x < pageRect.maxX {
-                            dots.addEllipse(in: CGRect(x: x - dotR, y: y - dotR, width: dotR * 2, height: dotR * 2))
-                            x += step
-                        }
-                        y += step
-                    }
-                    context.fill(dots, with: .color(patternColor))
-                case .lined:
-                    let step = max(16, 34 * zoom)
-                    var lines = Path()
-                    var y = pageRect.minY + step * 1.6
-                    while y < pageRect.maxY - step * 0.5 {
-                        lines.move(to: CGPoint(x: pageRect.minX + 20 * zoom, y: y))
-                        lines.addLine(to: CGPoint(x: pageRect.maxX - 20 * zoom, y: y))
-                        y += step
-                    }
-                    context.stroke(lines, with: .color(patternColor), lineWidth: 0.75)
-                case .grid:
-                    let step = max(16, 28 * zoom)
-                    var grid = Path()
-                    var x = pageRect.minX + step
-                    while x < pageRect.maxX {
-                        grid.move(to: CGPoint(x: x, y: pageRect.minY))
-                        grid.addLine(to: CGPoint(x: x, y: pageRect.maxY))
-                        x += step
-                    }
-                    var y = pageRect.minY + step
-                    while y < pageRect.maxY {
-                        grid.move(to: CGPoint(x: pageRect.minX, y: y))
-                        grid.addLine(to: CGPoint(x: pageRect.maxX, y: y))
-                        y += step
-                    }
-                    context.stroke(grid, with: .color(patternColor.opacity(0.75)), lineWidth: 0.6)
-                }
+                drawPaperPattern(
+                    in: &context,
+                    rect: pageRect,
+                    zoom: zoom,
+                    phaseOffset: .zero,
+                    isInfinite: false,
+                    template: paperTemplate,
+                    color: patternColor
+                )
             }
+        }
+    }
+
+    private func drawPaperPattern(
+        in context: inout GraphicsContext,
+        rect: CGRect,
+        zoom: CGFloat,
+        phaseOffset: CGPoint,
+        isInfinite: Bool,
+        template: LeafspanInkPaperTemplate,
+        color: Color
+    ) {
+        func phase(_ value: CGFloat, step: CGFloat) -> CGFloat {
+            let rem = (-value).truncatingRemainder(dividingBy: step)
+            return rem < 0 ? rem + step : rem
+        }
+
+        switch template {
+        case .blank:
+            break
+        case .dotGrid:
+            let step = max(16, 28 * zoom)
+            let dotR = max(0.85, min(1.8, 1.0 * zoom))
+            let startX = isInfinite ? phase(phaseOffset.x, step: step) : rect.minX + step
+            let startY = isInfinite ? phase(phaseOffset.y, step: step) : rect.minY + step
+            var dots = Path()
+            var y = startY
+            while y < rect.maxY {
+                var x = startX
+                while x < rect.maxX {
+                    dots.addEllipse(in: CGRect(x: x - dotR, y: y - dotR, width: dotR * 2, height: dotR * 2))
+                    x += step
+                }
+                y += step
+            }
+            context.fill(dots, with: .color(color))
+        case .lined:
+            let step = max(16, 34 * zoom)
+            let insetX: CGFloat = isInfinite ? 0 : 20 * zoom
+            let startY = isInfinite ? phase(phaseOffset.y, step: step) : rect.minY + step * 1.6
+            let endY = isInfinite ? rect.maxY : rect.maxY - step * 0.5
+            var lines = Path()
+            var y = startY
+            while y < endY {
+                lines.move(to: CGPoint(x: rect.minX + insetX, y: y))
+                lines.addLine(to: CGPoint(x: rect.maxX - insetX, y: y))
+                y += step
+            }
+            context.stroke(lines, with: .color(color), lineWidth: 0.75)
+        case .grid:
+            let step = max(16, 28 * zoom)
+            let startX = isInfinite ? phase(phaseOffset.x, step: step) : rect.minX + step
+            let startY = isInfinite ? phase(phaseOffset.y, step: step) : rect.minY + step
+            var grid = Path()
+            var x = startX
+            while x < rect.maxX {
+                grid.move(to: CGPoint(x: x, y: rect.minY))
+                grid.addLine(to: CGPoint(x: x, y: rect.maxY))
+                x += step
+            }
+            var y = startY
+            while y < rect.maxY {
+                grid.move(to: CGPoint(x: rect.minX, y: y))
+                grid.addLine(to: CGPoint(x: rect.maxX, y: y))
+                y += step
+            }
+            context.stroke(grid, with: .color(color.opacity(0.75)), lineWidth: 0.6)
+        case .cornell:
+            let step = max(16, 32 * zoom)
+            let headerY = isInfinite ? rect.minY + max(48, 72 * zoom) : rect.minY + rect.height * 0.10
+            let summaryY = isInfinite ? rect.maxY - max(64, 110 * zoom) : rect.maxY - rect.height * 0.16
+            let cueX = isInfinite ? rect.minX + max(120, 200 * zoom) : rect.minX + rect.width * 0.28
+            let insetX: CGFloat = isInfinite ? 0 : 20 * zoom
+
+            var ruled = Path()
+            var y = headerY + step
+            while y < summaryY - step * 0.3 {
+                ruled.move(to: CGPoint(x: rect.minX + insetX, y: y))
+                ruled.addLine(to: CGPoint(x: rect.maxX - insetX, y: y))
+                y += step
+            }
+            context.stroke(ruled, with: .color(color.opacity(0.8)), lineWidth: 0.7)
+
+            var structure = Path()
+            structure.move(to: CGPoint(x: rect.minX + insetX, y: headerY))
+            structure.addLine(to: CGPoint(x: rect.maxX - insetX, y: headerY))
+            structure.move(to: CGPoint(x: rect.minX + insetX, y: summaryY))
+            structure.addLine(to: CGPoint(x: rect.maxX - insetX, y: summaryY))
+            structure.move(to: CGPoint(x: cueX, y: headerY))
+            structure.addLine(to: CGPoint(x: cueX, y: summaryY))
+            context.stroke(structure, with: .color(color.opacity(1.25)), lineWidth: 1.15)
         }
     }
 }

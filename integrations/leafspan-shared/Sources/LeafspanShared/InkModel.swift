@@ -226,6 +226,26 @@ public enum LeafspanInkPaperPreset: String, Codable, CaseIterable, Hashable, Sen
     }
 }
 
+public enum LeafspanInkPaperTemplate: String, Codable, CaseIterable, Hashable, Sendable, Identifiable {
+    case dotGrid
+    case lined
+    case grid
+    case cornell
+    case blank
+
+    public var id: String { rawValue }
+}
+
+public enum LeafspanInkPaperColorStyle: String, Codable, CaseIterable, Hashable, Sendable, Identifiable {
+    case theme
+    case ivory
+    case white
+    case coolGray
+    case dark
+
+    public var id: String { rawValue }
+}
+
 public enum LeafspanCanvasNodeShape: String, Codable, CaseIterable, Hashable, Sendable {
     case rectangle
     case rounded
@@ -411,6 +431,8 @@ public struct LeafspanInkDocumentDescriptor: Codable, Equatable, Sendable {
     public var canvasMode: LeafspanInkCanvasMode
     public var paperPreset: LeafspanInkPaperPreset
     public var orientation: LeafspanInkPageOrientation
+    public var paperTemplate: LeafspanInkPaperTemplate
+    public var paperColorStyle: LeafspanInkPaperColorStyle
     public var pages: [LeafspanInkPageDescriptor]
     public var layers: [LeafspanInkLayerDescriptor]
     public var nodes: [LeafspanCanvasNode]
@@ -423,6 +445,8 @@ public struct LeafspanInkDocumentDescriptor: Codable, Equatable, Sendable {
         canvasMode: LeafspanInkCanvasMode = .paged,
         paperPreset: LeafspanInkPaperPreset = .a4,
         orientation: LeafspanInkPageOrientation = .portrait,
+        paperTemplate: LeafspanInkPaperTemplate = .dotGrid,
+        paperColorStyle: LeafspanInkPaperColorStyle = .theme,
         pages: [LeafspanInkPageDescriptor],
         layers: [LeafspanInkLayerDescriptor],
         nodes: [LeafspanCanvasNode] = [],
@@ -434,6 +458,8 @@ public struct LeafspanInkDocumentDescriptor: Codable, Equatable, Sendable {
         self.canvasMode = canvasMode
         self.paperPreset = paperPreset
         self.orientation = orientation
+        self.paperTemplate = paperTemplate
+        self.paperColorStyle = paperColorStyle
         self.pages = pages
         self.layers = layers
         self.nodes = nodes
@@ -447,6 +473,8 @@ public struct LeafspanInkDocumentDescriptor: Codable, Equatable, Sendable {
         case canvasMode
         case paperPreset
         case orientation
+        case paperTemplate
+        case paperColorStyle
         case pages
         case layers
         case nodes
@@ -461,6 +489,8 @@ public struct LeafspanInkDocumentDescriptor: Codable, Equatable, Sendable {
         canvasMode = try container.decodeIfPresent(LeafspanInkCanvasMode.self, forKey: .canvasMode) ?? .paged
         paperPreset = try container.decodeIfPresent(LeafspanInkPaperPreset.self, forKey: .paperPreset) ?? .a4
         orientation = try container.decodeIfPresent(LeafspanInkPageOrientation.self, forKey: .orientation) ?? .portrait
+        paperTemplate = try container.decodeIfPresent(LeafspanInkPaperTemplate.self, forKey: .paperTemplate) ?? .dotGrid
+        paperColorStyle = try container.decodeIfPresent(LeafspanInkPaperColorStyle.self, forKey: .paperColorStyle) ?? .theme
         pages = try container.decode([LeafspanInkPageDescriptor].self, forKey: .pages)
         layers = try container.decode([LeafspanInkLayerDescriptor].self, forKey: .layers)
         nodes = try container.decodeIfPresent([LeafspanCanvasNode].self, forKey: .nodes) ?? []

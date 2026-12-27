@@ -133,6 +133,39 @@ final class InkAndHandwrittenTests: XCTestCase {
         XCTAssertEqual(legacy.canvasMode, .paged)
         XCTAssertEqual(legacy.paperPreset, .a4)
         XCTAssertEqual(legacy.orientation, .portrait)
+        XCTAssertEqual(legacy.paperTemplate, .dotGrid)
+        XCTAssertEqual(legacy.paperColorStyle, .theme)
+    }
+
+    func testPaperTemplateAndColorStyleRoundTripAndLegacyDecoding() throws {
+        let pageID = LeafspanInkPageID(rawValue: "page-1")
+        for template in LeafspanInkPaperTemplate.allCases {
+            for colorStyle in LeafspanInkPaperColorStyle.allCases {
+                let descriptor = LeafspanInkDocumentDescriptor(
+                    paperTemplate: template,
+                    paperColorStyle: colorStyle,
+                    pages: [
+                        LeafspanInkPageDescriptor(
+                            id: pageID,
+                            coordinateSpace: LeafspanInkCoordinateSpace(canvasSize: LeafspanInkPaperPreset.a4.canvasSize())
+                        )
+                    ],
+                    layers: []
+                )
+                let encoded = try JSONEncoder().encode(descriptor)
+                let decoded = try JSONDecoder().decode(LeafspanInkDocumentDescriptor.self, from: encoded)
+                XCTAssertEqual(decoded.paperTemplate, template)
+                XCTAssertEqual(decoded.paperColorStyle, colorStyle)
+            }
+        }
+
+        // Legacy manifest omitting paperTemplate/paperColorStyle defaults safely without crash.
+        let legacyJSON = """
+        {"schemaVersion":1,"canvasMode":"paged","paperPreset":"a4","orientation":"portrait","pages":[{"id":"page-1","coordinateSpace":{"canvasSize":{"width":840,"height":1188}}}],"layers":[]}
+        """.data(using: .utf8)!
+        let legacy = try JSONDecoder().decode(LeafspanInkDocumentDescriptor.self, from: legacyJSON)
+        XCTAssertEqual(legacy.paperTemplate, .dotGrid)
+        XCTAssertEqual(legacy.paperColorStyle, .theme)
     }
 
     func testFlowchartNodesAndConnectorsRoundTrip() throws {

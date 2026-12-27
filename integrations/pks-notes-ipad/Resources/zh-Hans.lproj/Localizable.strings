@@ -208,6 +208,12 @@
 "Infinite Canvas" = "无限画布";
 "Infinite" = "无限";
 "Paper Size" = "纸张规格";
+"Cornell" = "康奈尔";
+"Paper Color" = "纸张底色";
+"Theme" = "跟随主题";
+"Ivory" = "象牙白";
+"White" = "纯白";
+"Cool Gray" = "冷灰";
 "Orientation" = "纸张方向";
 "Portrait" = "竖版";
 "Landscape" = "横版";
