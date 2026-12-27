@@ -960,3 +960,9 @@
 "Import PDF Template…" = "Import PDF Template…";
 "PDF template exceeds the 25 MB limit." = "PDF template exceeds the 25 MB limit.";
 "Remove PDF Template" = "Remove PDF Template";
+"Ballpoint" = "Ballpoint";
+"Fountain Pen" = "Fountain Pen";
+"Pencil" = "Pencil";
+"Watercolor" = "Watercolor";
+"Monoline" = "Monoline";
+"Quick Tools" = "Quick Tools";

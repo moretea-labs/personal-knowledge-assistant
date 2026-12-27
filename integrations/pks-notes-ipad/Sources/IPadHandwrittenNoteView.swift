@@ -446,6 +446,10 @@ struct IPadHandwrittenNoteView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .ignoresSafeArea(edges: .bottom)
 
+            if inkState.isPencilSqueezeRadialPresented && !isReadOnly {
+                pencilSqueezeRadialOverlay
+            }
+
             if isReadOnly {
                 VStack {
                     if horizontalSizeClass == .compact {
@@ -1109,6 +1113,39 @@ struct IPadHandwrittenNoteView: View {
                                     ? String(localized: "Auto-return enabled · Switches back after erasing")
                                     : String(localized: "Auto-return disabled · Stays on eraser")
                             )
+                        }
+                    }
+                    .padding(.horizontal, 2)
+                }
+
+                if !isShapeSelectMode && !isLaserPointerMode && inkState.tool.kind == .pen {
+                    dividerBar
+
+                    HStack(spacing: 0) {
+                        ForEach(LeafspanInkBrushStyle.allCases, id: \.self) { style in
+                            let isSelected = inkState.tool.brushStyle == style
+                            Button {
+                                if inkState.tool.brushStyle != style {
+                                    IPadHandwrittenHaptics.selectionChanged()
+                                }
+                                inkState.tool.brushStyle = style
+                                applyToolSettings()
+                                showTransientStatus(Self.inkBrushLabel(for: style))
+                            } label: {
+                                Image(systemName: style.systemImage)
+                                    .font(.system(size: 13.5, weight: .semibold))
+                                    .foregroundStyle(isSelected ? appearance.theme.accent : appearance.theme.secondaryInk)
+                                    .frame(width: 32, height: 34)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                            .fill(isSelected ? appearance.theme.selectionFill : Color.clear)
+                                    )
+                                    .handwrittenDockTarget(minWidth: 32)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(Self.inkBrushLabel(for: style))
+                            .accessibilityAddTraits(isSelected ? .isSelected : []).accessibilityRemoveTraits(isSelected ? [] : .isSelected)
+                            .accessibilityIdentifier("leafspan.handwritten.ink.brush.\(style.rawValue)")
                         }
                     }
                     .padding(.horizontal, 2)
@@ -2614,6 +2651,120 @@ struct IPadHandwrittenNoteView: View {
         .accessibilityLabel(label)
         .accessibilityAddTraits(selected ? .isSelected : []).accessibilityRemoveTraits(selected ? [] : .isSelected)
         .accessibilityIdentifier(IPadHandwrittenDockLayoutPolicy.toolAccessibilityIdentifier(for: kind))
+    }
+
+    private static func inkBrushLabel(for style: LeafspanInkBrushStyle) -> String {
+        switch style {
+        case .ballpoint:
+            return String(localized: "Ballpoint")
+        case .fountainPen:
+            return String(localized: "Fountain Pen")
+        case .pencil:
+            return String(localized: "Pencil")
+        case .watercolor:
+            return String(localized: "Watercolor")
+        case .monoline:
+            return String(localized: "Monoline")
+        }
+    }
+
+    private var pencilSqueezeRadialOverlay: some View {
+        GeometryReader { geo in
+            let radius: CGFloat = 66
+            let diameter: CGFloat = 44
+            let padding: CGFloat = radius + diameter / 2 + 12
+            let raw = inkState.pencilSqueezeLocation ?? CGPoint(x: geo.size.width / 2, y: geo.size.height / 2)
+            let centerX = min(max(raw.x, padding), max(padding, geo.size.width - padding))
+            let centerY = min(max(raw.y, padding), max(padding, geo.size.height - padding))
+            let items: [(id: String, symbol: String, label: String, selected: Bool, action: () -> Void)] = [
+                ("pen", "pencil.tip", String(localized: "Pen"), inkState.tool.kind == .pen, {
+                    inkState.tool.kind = .pen
+                    applyToolSettings()
+                }),
+                ("highlighter", "highlighter", String(localized: "Highlighter"), inkState.tool.kind == .highlighter, {
+                    inkState.tool.kind = .highlighter
+                    applyToolSettings()
+                }),
+                ("eraser", "eraser", String(localized: "Eraser"), inkState.tool.kind == .eraser, {
+                    inkState.tool.kind = .eraser
+                    applyToolSettings()
+                }),
+                ("lasso", "lasso", String(localized: "Lasso"), inkState.tool.kind == .lasso, {
+                    inkState.tool.kind = .lasso
+                    applyToolSettings()
+                }),
+                ("undo", "arrow.uturn.backward", String(localized: "Undo"), false, {
+                    if canUndoAny {
+                        performUnifiedUndo()
+                    }
+                })
+            ]
+
+            ZStack {
+                Color.clear
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        inkState.dismissPencilSqueezeRadial()
+                    }
+
+                ZStack {
+                    Circle()
+                        .fill(appearance.theme.canvas.opacity(0.92))
+                        .frame(width: (radius + diameter / 2 + 8) * 2, height: (radius + diameter / 2 + 8) * 2)
+                        .overlay(
+                            Circle()
+                                .strokeBorder(appearance.theme.hairline, lineWidth: 1)
+                        )
+                        .shadow(color: .black.opacity(0.14), radius: 16, y: 6)
+
+                    Button {
+                        inkState.dismissPencilSqueezeRadial()
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(appearance.theme.secondaryInk)
+                            .frame(width: 34, height: 34)
+                            .background(Circle().fill(appearance.theme.surface))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(String(localized: "Close"))
+
+                    ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
+                        let angle = (-CGFloat.pi / 2) + (CGFloat(index) * (2 * .pi / CGFloat(items.count)))
+                        Button {
+                            IPadHandwrittenHaptics.selectionChanged()
+                            isShapeSelectMode = false
+                            isLaserPointerMode = false
+                            item.action()
+                            inkState.dismissPencilSqueezeRadial()
+                        } label: {
+                            Image(systemName: item.symbol)
+                                .font(.system(size: 16, weight: .semibold))
+                                .foregroundStyle(item.selected ? appearance.theme.accent : appearance.theme.ink)
+                                .frame(width: diameter, height: diameter)
+                                .background(
+                                    Circle()
+                                        .fill(item.selected ? appearance.theme.selectionFill : appearance.theme.surface)
+                                )
+                                .overlay(
+                                    Circle()
+                                        .strokeBorder(item.selected ? appearance.theme.accent : appearance.theme.hairline, lineWidth: item.selected ? 1.5 : 0.75)
+                                )
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(item.label)
+                        .accessibilityIdentifier("leafspan.handwritten.radial.\(item.id)")
+                        .offset(x: cos(angle) * radius, y: sin(angle) * radius)
+                    }
+                }
+                .position(x: centerX, y: centerY)
+                .accessibilityElement(children: .contain)
+                .accessibilityLabel(String(localized: "Quick Tools"))
+                .accessibilityIdentifier("leafspan.handwritten.radialPalette")
+            }
+        }
+        .ignoresSafeArea(edges: .bottom)
+        .transition(.scale(scale: 0.9).combined(with: .opacity))
     }
 
     private func applyToolSettings() {

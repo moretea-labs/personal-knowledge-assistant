@@ -315,6 +315,13 @@ final class IPadInkHostState: ObservableObject {
     }
 
     @Published var pencilSqueezePaletteTrigger = 0
+    @Published var pencilSqueezeLocation: CGPoint?
+    @Published var isPencilSqueezeRadialPresented = false
+
+    func dismissPencilSqueezeRadial() {
+        guard isPencilSqueezeRadialPresented else { return }
+        isPencilSqueezeRadialPresented = false
+    }
 
     func handlePencilDoubleTap() {
         switch UIPencilInteraction.preferredTapAction {
@@ -333,23 +340,30 @@ final class IPadInkHostState: ObservableObject {
     }
 
     @available(iOS 17.5, *)
-    func handlePencilSqueeze() {
+    func handlePencilSqueeze(at hoverLocation: CGPoint? = nil) {
+        if let hoverLocation {
+            pencilSqueezeLocation = hoverLocation
+        }
         switch UIPencilInteraction.preferredSqueezeAction {
         case .ignore:
             return
         case .switchPrevious:
+            isPencilSqueezeRadialPresented = false
             tool = previousTool
         case .switchEraser:
+            isPencilSqueezeRadialPresented = false
             if tool.kind == .eraser {
                 tool = previousNonEraserTool
             } else {
                 previousNonEraserTool = tool
-                tool = LeafspanInkToolState(kind: .eraser, color: tool.color, width: tool.width)
+                tool = LeafspanInkToolState(kind: .eraser, brushStyle: tool.brushStyle, color: tool.color, width: tool.width)
             }
         case .showColorPalette, .showContextualPalette:
             pencilSqueezePaletteTrigger &+= 1
+            isPencilSqueezeRadialPresented.toggle()
         default:
             pencilSqueezePaletteTrigger &+= 1
+            isPencilSqueezeRadialPresented.toggle()
         }
     }
 
@@ -967,7 +981,7 @@ struct IPadPencilKitInkCanvas: UIViewRepresentable {
         switch host.tool.kind {
         case .pen:
             return PKInkingTool(
-                .pen,
+                inkType(for: host.tool.brushStyle),
                 color: uiColor,
                 width: host.tool.width
             )
@@ -981,6 +995,30 @@ struct IPadPencilKitInkCanvas: UIViewRepresentable {
             return PKEraserTool(host.usesPixelEraser ? .bitmap : .vector)
         case .lasso:
             return PKLassoTool()
+        }
+    }
+
+    private func inkType(for style: LeafspanInkBrushStyle) -> PKInkingTool.InkType {
+        switch style {
+        case .ballpoint:
+            return .pen
+        case .pencil:
+            return .pencil
+        case .fountainPen:
+            if #available(iOS 17.0, *) {
+                return .fountainPen
+            }
+            return .pen
+        case .watercolor:
+            if #available(iOS 17.0, *) {
+                return .watercolor
+            }
+            return .marker
+        case .monoline:
+            if #available(iOS 17.0, *) {
+                return .monoline
+            }
+            return .pen
         }
     }
 
@@ -1274,8 +1312,19 @@ struct IPadPencilKitInkCanvas: UIViewRepresentable {
             _ interaction: UIPencilInteraction,
             didReceiveSqueeze squeeze: UIPencilInteraction.Squeeze
         ) {
-            guard squeeze.phase == .ended else { return }
-            host.handlePencilSqueeze()
+            let hoverLocation = squeeze.hoverPose?.location
+            switch squeeze.phase {
+            case .began:
+                if let hoverLocation {
+                    host.pencilSqueezeLocation = hoverLocation
+                }
+                UIImpactFeedbackGenerator(style: .soft).impactOccurred(intensity: 0.7)
+            case .ended:
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                host.handlePencilSqueeze(at: hoverLocation)
+            default:
+                break
+            }
         }
 
         func normalizedPoint(

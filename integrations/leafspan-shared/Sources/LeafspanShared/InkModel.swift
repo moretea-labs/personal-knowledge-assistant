@@ -92,6 +92,29 @@ public enum LeafspanInkToolKind: String, Codable, CaseIterable, Hashable, Sendab
     case lasso
 }
 
+public enum LeafspanInkBrushStyle: String, Codable, CaseIterable, Hashable, Sendable {
+    case ballpoint
+    case fountainPen
+    case pencil
+    case watercolor
+    case monoline
+
+    public var systemImage: String {
+        switch self {
+        case .ballpoint:
+            return "pencil.tip"
+        case .fountainPen:
+            return "paintbrush.pointed"
+        case .pencil:
+            return "pencil"
+        case .watercolor:
+            return "drop"
+        case .monoline:
+            return "line.diagonal"
+        }
+    }
+}
+
 public struct LeafspanInkColor: Codable, Equatable, Sendable {
     public var red: Double
     public var green: Double
@@ -119,25 +142,47 @@ public struct LeafspanInkColor: Codable, Equatable, Sendable {
 
 public struct LeafspanInkToolState: Codable, Equatable, Sendable {
     public var kind: LeafspanInkToolKind
+    public var brushStyle: LeafspanInkBrushStyle
     public var color: LeafspanInkColor
     public var width: Double
     public var opacity: Double
 
+    enum CodingKeys: String, CodingKey {
+        case kind
+        case brushStyle
+        case color
+        case width
+        case opacity
+    }
+
     public init(
         kind: LeafspanInkToolKind = .pen,
+        brushStyle: LeafspanInkBrushStyle = .ballpoint,
         color: LeafspanInkColor = .black,
         width: Double = 3,
         opacity: Double = 1
     ) {
         self.kind = kind
+        self.brushStyle = brushStyle
         self.color = color
         self.width = max(0.5, width.isFinite ? width : 3)
         self.opacity = clampUnitInterval(opacity)
     }
 
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let kind = try container.decode(LeafspanInkToolKind.self, forKey: .kind)
+        let brushStyle = try container.decodeIfPresent(LeafspanInkBrushStyle.self, forKey: .brushStyle) ?? .ballpoint
+        let color = try container.decode(LeafspanInkColor.self, forKey: .color)
+        let width = try container.decode(Double.self, forKey: .width)
+        let opacity = try container.decode(Double.self, forKey: .opacity)
+        self.init(kind: kind, brushStyle: brushStyle, color: color, width: width, opacity: opacity)
+    }
+
     public static let defaultPen = LeafspanInkToolState()
     public static let defaultHighlighter = LeafspanInkToolState(
         kind: .highlighter,
+        brushStyle: .ballpoint,
         color: .init(red: 1, green: 0.85, blue: 0.2, alpha: 0.45),
         width: 14,
         opacity: 0.45

@@ -1155,4 +1155,28 @@ final class InkAndHandwrittenTests: XCTestCase {
         let afterDelete = try await store.loadBackgroundTemplatePDF()
         XCTAssertNil(afterDelete)
     }
+
+    func testInkBrushStyleCodableAndLegacyToolStateFallback() throws {
+        XCTAssertEqual(
+            LeafspanInkBrushStyle.allCases,
+            [.ballpoint, .fountainPen, .pencil, .watercolor, .monoline]
+        )
+
+        let legacyJSON = Data(#"{"kind":"pen","color":{"red":0,"green":0,"blue":0,"alpha":1},"width":3,"opacity":1}"#.utf8)
+        let legacyDecoded = try JSONDecoder().decode(LeafspanInkToolState.self, from: legacyJSON)
+        XCTAssertEqual(legacyDecoded.kind, .pen)
+        XCTAssertEqual(legacyDecoded.brushStyle, .ballpoint)
+
+        let styled = LeafspanInkToolState(
+            kind: .pen,
+            brushStyle: .fountainPen,
+            color: .init(red: 0.1, green: 0.2, blue: 0.3, alpha: 1),
+            width: 3.5,
+            opacity: 1
+        )
+        let encoded = try JSONEncoder().encode(styled)
+        let decoded = try JSONDecoder().decode(LeafspanInkToolState.self, from: encoded)
+        XCTAssertEqual(decoded, styled)
+        XCTAssertEqual(decoded.brushStyle, .fountainPen)
+    }
 }

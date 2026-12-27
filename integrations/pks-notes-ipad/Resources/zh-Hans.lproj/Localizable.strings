@@ -960,3 +960,9 @@
 "Import PDF Template…" = "导入 PDF 模板…";
 "PDF template exceeds the 25 MB limit." = "PDF 模板大小不能超过 25 MB。";
 "Remove PDF Template" = "移除 PDF 模板";
+"Ballpoint" = "圆珠笔";
+"Fountain Pen" = "钢笔";
+"Pencil" = "铅笔";
+"Watercolor" = "水彩笔";
+"Monoline" = "单线笔";
+"Quick Tools" = "快捷工具";

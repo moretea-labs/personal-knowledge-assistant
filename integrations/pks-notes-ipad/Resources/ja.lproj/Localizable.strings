@@ -960,3 +960,9 @@
 "Import PDF Template…" = "PDF テンプレートを読み込む…";
 "PDF template exceeds the 25 MB limit." = "PDF テンプレートは 25 MB を超えています。";
 "Remove PDF Template" = "PDF テンプレートを削除";
+"Ballpoint" = "ボールペン";
+"Fountain Pen" = "万年筆";
+"Pencil" = "鉛筆";
+"Watercolor" = "水彩";
+"Monoline" = "モノライン";
+"Quick Tools" = "クイックツール";
