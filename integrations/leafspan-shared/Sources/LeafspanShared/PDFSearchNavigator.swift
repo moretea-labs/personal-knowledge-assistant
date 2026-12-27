@@ -60,14 +60,23 @@ public enum LeafspanPDFSearchNavigator {
         return nil
     }
 
-    /// Extracts a 1-based matched PDF page number for a search hit when the resolved document is a PDF.
-    public static func matchedPDFPage(for hit: LeafspanSearchHit, isPDF: Bool) -> Int? {
-        guard isPDF,
+    /// Extracts a 1-based matched page number for a PDF or handwritten `.leafnote` search hit.
+    public static func matchedPage(
+        for hit: LeafspanSearchHit,
+        isPDF: Bool,
+        isHandwritten: Bool
+    ) -> Int? {
+        guard isPDF || isHandwritten,
               let snippet = hit.snippet,
               let page = extractPageNumber(fromSnippet: snippet) else {
             return nil
         }
         return max(1, page)
+    }
+
+    /// Extracts a 1-based matched PDF page number for a search hit when the resolved document is a PDF.
+    public static func matchedPDFPage(for hit: LeafspanSearchHit, isPDF: Bool) -> Int? {
+        matchedPage(for: hit, isPDF: isPDF, isHandwritten: false)
     }
 
     /// Searches Markdown/handwritten entries and appends bounded PDF content matches for PDFs not

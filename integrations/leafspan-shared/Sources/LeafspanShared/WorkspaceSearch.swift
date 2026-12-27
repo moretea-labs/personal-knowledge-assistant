@@ -953,7 +953,22 @@ public enum LeafspanWorkspaceSearch {
         let match = terms.compactMap {
             text.range(of: $0, options: [.caseInsensitive, .diacriticInsensitive])?.lowerBound
         }.min() ?? text.startIndex
-        let start = text.index(match, offsetBy: -60, limitedBy: text.startIndex) ?? text.startIndex
+        var start = text.index(match, offsetBy: -60, limitedBy: text.startIndex) ?? text.startIndex
+        // Keep `[Page N]` snippets anchored to the page containing `match` so a
+        // preceding page's `[Page N-1]` marker never hijacks page-number extraction.
+        if let pageMarker = text.range(of: "[Page ", options: .backwards, range: text.startIndex..<match),
+           pageMarker.lowerBound >= start || text[start..<match].contains("[Page ") {
+            start = pageMarker.lowerBound
+        } else if let lineStart = text.range(of: "\n", options: .backwards, range: start..<match),
+                  let pageMarker = text.range(of: "[Page ", options: .backwards, range: text.startIndex..<match),
+                  pageMarker.lowerBound >= lineStart.upperBound {
+            start = pageMarker.lowerBound
+        } else if let prevPage = text.range(of: "[Page ", options: .backwards, range: text.startIndex..<match),
+                  prevPage.lowerBound < start,
+                  let matchPrefixRange = text.range(of: "\n", options: .backwards, range: text.startIndex..<match),
+                  prevPage.lowerBound >= matchPrefixRange.upperBound {
+            start = prevPage.lowerBound
+        }
         let end = text.index(start, offsetBy: 240, limitedBy: text.endIndex) ?? text.endIndex
         return (start > text.startIndex ? "…" : "") + String(text[start..<end])
             + (end < text.endIndex ? "…" : "")
@@ -967,7 +982,7 @@ public enum LeafspanWorkspaceSearch {
         guard let result = LeafspanSearchFileAccess.readLeafnoteDescriptor(descriptorURL, maxBytes: maxBytes) else {
             return nil
         }
-        return (result.descriptor.searchableText, result.bytes)
+        return (result.descriptor.pageAwareSearchableText, result.bytes)
     }
 
     private static func readLocalMarkdown(_ url: URL, maxBytes: Int) -> (text: String, bytes: Int)? {

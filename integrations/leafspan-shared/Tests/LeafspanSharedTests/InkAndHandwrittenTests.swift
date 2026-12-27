@@ -885,4 +885,181 @@ final class InkAndHandwrittenTests: XCTestCase {
         XCTAssertEqual(history.popUndo(from: ["1"], emptyFallback: []), [])
         XCTAssertNil(history.popUndo(from: [], emptyFallback: []))
     }
+
+    func testOCRSourceHashSkipsUnchangedPagesAndDetectsEdits() {
+        let space = LeafspanInkCoordinateSpace(
+            canvasSize: LeafspanInkCanvasSize(width: 1024, height: 1366)
+        )
+        let p1 = LeafspanInkPageID(rawValue: "p1")
+        let p2 = LeafspanInkPageID(rawValue: "p2")
+        let layer1 = LeafspanInkLayerDescriptor(id: LeafspanInkLayerID(rawValue: "l1"), pageID: p1)
+        let layer2 = LeafspanInkLayerDescriptor(id: LeafspanInkLayerID(rawValue: "l2"), pageID: p2)
+        var desc = LeafspanInkDocumentDescriptor(
+            pages: [
+                LeafspanInkPageDescriptor(id: p1, coordinateSpace: space),
+                LeafspanInkPageDescriptor(id: p2, coordinateSpace: space)
+            ],
+            layers: [layer1, layer2]
+        )
+
+        XCTAssertFalse(desc.needsOCRUpdate(forPageID: p1.rawValue, payload: Data()))
+
+        let payloadV1 = Data("stroke-v1".utf8)
+        XCTAssertTrue(desc.needsOCRUpdate(forPageID: p1.rawValue, payload: payloadV1))
+
+        let hashV1 = LeafspanInkDocumentDescriptor.ocrPayloadFingerprint(for: payloadV1)
+        desc.ocrSourceHashesByPage[p1.rawValue] = hashV1
+        desc.recognizedTextByPage[p1.rawValue] = "Quantum Notes"
+        XCTAssertFalse(desc.needsOCRUpdate(forPageID: p1.rawValue, payload: payloadV1))
+
+        let payloadV2 = Data("stroke-v2".utf8)
+        XCTAssertTrue(desc.needsOCRUpdate(forPageID: p1.rawValue, payload: payloadV2))
+        XCTAssertFalse(desc.needsOCRUpdate(forPageID: p2.rawValue, payload: Data()))
+
+        XCTAssertTrue(desc.needsOCRUpdate(forPageID: p1.rawValue, payload: Data()))
+    }
+
+    func testPageAwareSearchableTextAndHandwrittenPageExtraction() {
+        let space = LeafspanInkCoordinateSpace(
+            canvasSize: LeafspanInkCanvasSize(width: 1024, height: 1366)
+        )
+        let p1 = LeafspanInkPageID(rawValue: "p1")
+        let p2 = LeafspanInkPageID(rawValue: "p2")
+        let desc = LeafspanInkDocumentDescriptor(
+            pages: [
+                LeafspanInkPageDescriptor(id: p1, coordinateSpace: space),
+                LeafspanInkPageDescriptor(id: p2, coordinateSpace: space)
+            ],
+            layers: [
+                LeafspanInkLayerDescriptor(id: LeafspanInkLayerID(rawValue: "l1"), pageID: p1),
+                LeafspanInkLayerDescriptor(id: LeafspanInkLayerID(rawValue: "l2"), pageID: p2)
+            ],
+            recognizedTextByPage: [
+                p1.rawValue: "Intro notes",
+                p2.rawValue: "手写关键词 日本語メモ Architecture"
+            ]
+        )
+
+        let text = desc.pageAwareSearchableText
+        XCTAssertTrue(text.contains("[Page 1] Intro notes"))
+        XCTAssertTrue(text.contains("[Page 2] 手写关键词 日本語メモ Architecture"))
+
+        let hit = LeafspanSearchHit(
+            documentId: "workspace:/Vault/Notebook.leafnote",
+            chunkId: nil,
+            title: "Notebook.leafnote",
+            uri: "/Vault/Notebook.leafnote",
+            sourceType: "local",
+            snippet: "…[Page 2] 手写关键词 日本語メモ Architecture…",
+            score: nil,
+            headingPath: nil
+        )
+        XCTAssertEqual(
+            LeafspanPDFSearchNavigator.matchedPage(for: hit, isPDF: false, isHandwritten: true),
+            2
+        )
+        XCTAssertEqual(
+            LeafspanPDFSearchNavigator.matchedPage(for: hit, isPDF: true, isHandwritten: false),
+            2
+        )
+        XCTAssertNil(
+            LeafspanPDFSearchNavigator.matchedPage(for: hit, isPDF: false, isHandwritten: false)
+        )
+    }
+
+    func testWorkspaceSearchFindsHandwrittenOCRTextWithPageMarker() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("LeafspanOCRSearch-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let noteURL = root.appendingPathComponent("FieldNotes.leafnote", isDirectory: true)
+        let store = LeafspanInkPackageStore(rootURL: noteURL)
+        let space = LeafspanInkCoordinateSpace(
+            canvasSize: LeafspanInkCanvasSize(width: 1024, height: 1366)
+        )
+        let p1 = LeafspanInkPageID(rawValue: "page-1")
+        let p2 = LeafspanInkPageID(rawValue: "page-2")
+        let desc = LeafspanInkDocumentDescriptor(
+            pages: [
+                LeafspanInkPageDescriptor(id: p1, coordinateSpace: space),
+                LeafspanInkPageDescriptor(id: p2, coordinateSpace: space)
+            ],
+            layers: [
+                LeafspanInkLayerDescriptor(id: LeafspanInkLayerID(rawValue: "layer-1"), pageID: p1),
+                LeafspanInkLayerDescriptor(id: LeafspanInkLayerID(rawValue: "layer-2"), pageID: p2)
+            ],
+            recognizedTextByPage: [
+                p1.rawValue: "Cover sketch",
+                p2.rawValue: "光学文字認識 HandOCRToken2026 手写检索"
+            ],
+            ocrSourceHashesByPage: [
+                p2.rawValue: LeafspanInkDocumentDescriptor.ocrPayloadFingerprint(for: Data("ink".utf8))
+            ]
+        )
+        try await store.saveDocument(desc)
+
+        let entry = LeafspanSearchEntry(
+            item: LeafspanSearchDocument(url: noteURL, name: noteURL.lastPathComponent, isMarkdown: false),
+            insertionOrder: 0
+        )
+        let cache = LeafspanWorkspaceSearchCache()
+        let result = LeafspanWorkspaceSearch.search(
+            entries: [entry],
+            root: root,
+            query: "HandOCRToken2026",
+            cache: cache
+        )
+        XCTAssertEqual(result.hits.count, 1)
+        XCTAssertEqual(
+            LeafspanPDFSearchNavigator.matchedPage(
+                for: result.hits[0],
+                isPDF: false,
+                isHandwritten: true
+            ),
+            2
+        )
+
+        let jaResult = LeafspanWorkspaceSearch.search(
+            entries: [entry],
+            root: root,
+            query: "光学文字認識",
+            cache: cache
+        )
+        XCTAssertEqual(jaResult.hits.count, 1)
+        XCTAssertEqual(
+            LeafspanPDFSearchNavigator.matchedPage(
+                for: jaResult.hits[0],
+                isPDF: false,
+                isHandwritten: true
+            ),
+            2
+        )
+    }
+
+    func testLegacyLeafnoteManifestDecodesWithoutOCRSourceHashes() throws {
+        let json = """
+        {
+          "schemaVersion": 1,
+          "canvasMode": "paged",
+          "paperPreset": "a4",
+          "orientation": "portrait",
+          "pages": [{
+            "id": "p1",
+            "coordinateSpace": {
+              "origin": { "x": 0, "y": 0 },
+              "canvasSize": { "width": 1024, "height": 1366 },
+              "zoomScale": 1
+            }
+          }],
+          "layers": [{ "id": "l1", "pageID": "p1", "payloadFormat": "pencilKitDrawingV1", "revision": 0 }],
+          "recognizedTextByPage": { "p1": "Legacy OCR" }
+        }
+        """.data(using: .utf8)!
+
+        let decoded = try JSONDecoder().decode(LeafspanInkDocumentDescriptor.self, from: json)
+        XCTAssertEqual(decoded.recognizedTextByPage["p1"], "Legacy OCR")
+        XCTAssertTrue(decoded.ocrSourceHashesByPage.isEmpty)
+        XCTAssertTrue(decoded.needsOCRUpdate(forPageID: "p1", payload: Data("nonempty".utf8)))
+    }
 }

@@ -739,8 +739,10 @@ final class IPadInkPackageSaveCoordinator {
                 try await write(relocatedAfter)
                 guard generationByPath[pathKey, default: 0] == enqueuedGeneration else { return }
                 IPadShelfThumbnailCache.shared.invalidate(url: relocatedAfter)
+                LeafspanWorkspaceSearchCache.shared.invalidate(path: relocatedAfter.path)
             } else {
                 IPadShelfThumbnailCache.shared.invalidate(url: resolvedAtStart)
+                LeafspanWorkspaceSearchCache.shared.invalidate(path: resolvedAtStart.path)
             }
         } catch {
             guard generationByPath[pathKey, default: 0] == enqueuedGeneration else { return }
@@ -750,6 +752,7 @@ final class IPadInkPackageSaveCoordinator {
                     try await write(relocatedAfter)
                     guard generationByPath[pathKey, default: 0] == enqueuedGeneration else { return }
                     IPadShelfThumbnailCache.shared.invalidate(url: relocatedAfter)
+                    LeafspanWorkspaceSearchCache.shared.invalidate(path: relocatedAfter.path)
                 } catch {
                     onError?(error)
                 }

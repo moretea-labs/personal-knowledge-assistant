@@ -50,7 +50,11 @@ enum IPadQuickOpenSplitPolicy {
     }
 
     static func matchedPDFPage(for hit: LeafspanSearchHit, resolvedKind: LeafspanDocumentKind) -> Int? {
-        LeafspanPDFSearchNavigator.matchedPDFPage(for: hit, isPDF: resolvedKind == .pdf)
+        LeafspanPDFSearchNavigator.matchedPage(
+            for: hit,
+            isPDF: resolvedKind == .pdf,
+            isHandwritten: resolvedKind == .handwritten
+        )
     }
 }
 

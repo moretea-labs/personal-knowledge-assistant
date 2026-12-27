@@ -348,9 +348,10 @@ struct IPadLibrarySearchResultsShelf: View {
                         Button {
                             if let doc = workspace.document(withID: hit.uri)
                                 ?? hit.localFileURL.flatMap({ workspace.document(at: $0) }) {
-                                if let matchedPage = LeafspanPDFSearchNavigator.matchedPDFPage(
+                                if let matchedPage = LeafspanPDFSearchNavigator.matchedPage(
                                     for: hit,
-                                    isPDF: doc.kind == .pdf
+                                    isPDF: doc.kind == .pdf,
+                                    isHandwritten: doc.kind == .handwritten
                                 ) {
                                     foundation.updateSession(document: doc) { session in
                                         session.viewport.page = matchedPage

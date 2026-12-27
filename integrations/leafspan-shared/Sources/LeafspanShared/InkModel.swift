@@ -416,6 +416,7 @@ public struct LeafspanInkDocumentDescriptor: Codable, Equatable, Sendable {
     public var nodes: [LeafspanCanvasNode]
     public var connectors: [LeafspanCanvasConnector]
     public var recognizedTextByPage: [String: String]
+    public var ocrSourceHashesByPage: [String: String]
 
     public init(
         schemaVersion: Int = currentSchemaVersion,
@@ -426,7 +427,8 @@ public struct LeafspanInkDocumentDescriptor: Codable, Equatable, Sendable {
         layers: [LeafspanInkLayerDescriptor],
         nodes: [LeafspanCanvasNode] = [],
         connectors: [LeafspanCanvasConnector] = [],
-        recognizedTextByPage: [String: String] = [:]
+        recognizedTextByPage: [String: String] = [:],
+        ocrSourceHashesByPage: [String: String] = [:]
     ) {
         self.schemaVersion = schemaVersion
         self.canvasMode = canvasMode
@@ -437,6 +439,7 @@ public struct LeafspanInkDocumentDescriptor: Codable, Equatable, Sendable {
         self.nodes = nodes
         self.connectors = connectors
         self.recognizedTextByPage = recognizedTextByPage
+        self.ocrSourceHashesByPage = ocrSourceHashesByPage
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -449,6 +452,7 @@ public struct LeafspanInkDocumentDescriptor: Codable, Equatable, Sendable {
         case nodes
         case connectors
         case recognizedTextByPage
+        case ocrSourceHashesByPage
     }
 
     public init(from decoder: Decoder) throws {
@@ -462,6 +466,55 @@ public struct LeafspanInkDocumentDescriptor: Codable, Equatable, Sendable {
         nodes = try container.decodeIfPresent([LeafspanCanvasNode].self, forKey: .nodes) ?? []
         connectors = try container.decodeIfPresent([LeafspanCanvasConnector].self, forKey: .connectors) ?? []
         recognizedTextByPage = try container.decodeIfPresent([String: String].self, forKey: .recognizedTextByPage) ?? [:]
+        ocrSourceHashesByPage = try container.decodeIfPresent([String: String].self, forKey: .ocrSourceHashesByPage) ?? [:]
+    }
+
+    /// Fast deterministic FNV-1a 64-bit fingerprint for incremental per-page OCR indexing.
+    public static func ocrPayloadFingerprint(for data: Data) -> String {
+        var hash: UInt64 = 14_695_981_039_346_656_037
+        for byte in data {
+            hash ^= UInt64(byte)
+            hash &*= 1_099_511_628_211
+        }
+        return String(format: "%016llx", hash)
+    }
+
+    /// Returns true when a page's ink payload changed since the last recorded OCR fingerprint.
+    public func needsOCRUpdate(forPageID pageID: String, payload: Data) -> Bool {
+        if payload.isEmpty {
+            let hadText = !(recognizedTextByPage[pageID]?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+            let hadHash = ocrSourceHashesByPage[pageID] != nil
+            return hadText || hadHash
+        }
+        return ocrSourceHashesByPage[pageID] != Self.ocrPayloadFingerprint(for: payload)
+    }
+
+    /// Searchable text enriched with `[Page N]` markers so global search and Quick Open
+    /// can extract the matched 1-based page number directly from hit snippets.
+    public var pageAwareSearchableText: String {
+        var parts: [String] = []
+        for node in nodes {
+            let trimmed = node.title.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty { parts.append(trimmed) }
+        }
+        for connector in connectors {
+            if let label = connector.label?.trimmingCharacters(in: .whitespacesAndNewlines), !label.isEmpty {
+                parts.append(label)
+            }
+        }
+        var seenPages: Set<String> = []
+        for (index, page) in pages.enumerated() {
+            let key = page.id.rawValue
+            seenPages.insert(key)
+            if let text = recognizedTextByPage[key]?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty {
+                parts.append("[Page \(index + 1)] \(text)")
+            }
+        }
+        for (key, value) in recognizedTextByPage where !seenPages.contains(key) {
+            let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty { parts.append(trimmed) }
+        }
+        return parts.joined(separator: "\n")
     }
 
     public var searchableText: String {

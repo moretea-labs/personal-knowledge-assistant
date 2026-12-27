@@ -204,6 +204,7 @@ struct IPadHandwrittenNoteView: View {
     @State private var saveTask: Task<Void, Never>?
     @State private var pageLoadTask: Task<Void, Never>?
     @State private var ocrTask: Task<Void, Never>?
+    @State private var backgroundOCRTask: Task<Void, Never>?
     /// The ink layer whose payload is currently in `inkState`. Set only after
     /// `replaceDrawingPayload` succeeded for that page and cleared while a page is
     /// loading, so ink is never saved to a layer looked up by a (possibly stale) index.
@@ -602,6 +603,8 @@ struct IPadHandwrittenNoteView: View {
             pageLoadTask?.cancel()
             ocrTask?.cancel()
             ocrTask = nil
+            backgroundOCRTask?.cancel()
+            backgroundOCRTask = nil
             programmaticInkResetTask?.cancel()
             programmaticInkResetTask = nil
             flushCurrentPageSync()
@@ -2616,6 +2619,11 @@ struct IPadHandwrittenNoteView: View {
             if packageIntegrityReport != nil {
                 packageIntegrityReport = nil
             }
+            scheduleBackgroundOCRIndex(
+                for: layer,
+                payload: payload,
+                generation: generation
+            )
         }
     }
 
@@ -2634,6 +2642,8 @@ struct IPadHandwrittenNoteView: View {
         pageLoadTask?.cancel()
         ocrTask?.cancel()
         ocrTask = nil
+        backgroundOCRTask?.cancel()
+        backgroundOCRTask = nil
         // Save the ink only to the layer it was loaded from, never to
         // `layerForPage(at: oldIndex)` of a descriptor that may already have changed.
         flushCurrentPageSync()
@@ -2656,6 +2666,89 @@ struct IPadHandwrittenNoteView: View {
         enqueueStoreWrite(invalidating: url) { packageStore in
             try await packageStore.savePayload(payload, for: layer)
             try await packageStore.saveDocument(doc)
+        }
+    }
+
+    private func scheduleBackgroundOCRIndex(
+        for layer: LeafspanInkLayerDescriptor,
+        payload: Data,
+        generation: Int
+    ) {
+        let pageKey = layer.pageID.rawValue
+        guard let currentDesc = descriptor,
+              currentDesc.needsOCRUpdate(forPageID: pageKey, payload: payload) else {
+            return
+        }
+        backgroundOCRTask?.cancel()
+        if payload.isEmpty {
+            var updated = currentDesc
+            updated.recognizedTextByPage.removeValue(forKey: pageKey)
+            updated.ocrSourceHashesByPage.removeValue(forKey: pageKey)
+            descriptor = updated
+            persistDescriptor(updated)
+            return
+        }
+        let fingerprint = LeafspanInkDocumentDescriptor.ocrPayloadFingerprint(for: payload)
+        backgroundOCRTask = Task(priority: .utility) { @MainActor in
+            try? await Task.sleep(for: .milliseconds(900))
+            guard !Task.isCancelled, packageGeneration == generation else { return }
+            let worker = Task.detached(priority: .utility) { () -> String? in
+                guard !Task.isCancelled,
+                      let drawing = try? PKDrawing(data: payload),
+                      !drawing.strokes.isEmpty,
+                      let renderSpec = IPadHandwrittenOCRGeometry.renderSpec(
+                        for: drawing.bounds,
+                        maxPixelDimension: 1800
+                      ) else {
+                    return nil
+                }
+                let cgImage: CGImage? = autoreleasepool {
+                    let format = UIGraphicsImageRendererFormat()
+                    format.scale = renderSpec.scale
+                    let renderer = UIGraphicsImageRenderer(size: renderSpec.bounds.size, format: format)
+                    let snapshot = renderer.image { ctx in
+                        UIColor.white.setFill()
+                        ctx.fill(CGRect(origin: .zero, size: renderSpec.bounds.size))
+                        let inkImg = drawing.image(from: renderSpec.bounds, scale: renderSpec.scale)
+                        inkImg.draw(in: CGRect(origin: .zero, size: renderSpec.bounds.size))
+                    }
+                    return snapshot.cgImage
+                }
+                guard !Task.isCancelled, let cgImage else { return nil }
+                let request = VNRecognizeTextRequest()
+                request.recognitionLevel = .accurate
+                request.recognitionLanguages = ["zh-Hans", "zh-Hant", "ja-JP", "en-US"]
+                request.usesLanguageCorrection = true
+                let handler = VNImageRequestHandler(cgImage: cgImage, options: [:])
+                do {
+                    try handler.perform([request])
+                    guard !Task.isCancelled else { return nil }
+                    let lines = (request.results ?? [])
+                        .compactMap { $0.topCandidates(1).first?.string }
+                        .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                        .filter { !$0.isEmpty }
+                    return lines.joined(separator: "\n")
+                } catch {
+                    return nil
+                }
+            }
+            let recognized = await withTaskCancellationHandler {
+                await worker.value
+            } onCancel: {
+                worker.cancel()
+            }
+            guard !Task.isCancelled,
+                  packageGeneration == generation,
+                  var latest = descriptor,
+                  let recognized else { return }
+            if recognized.isEmpty {
+                latest.recognizedTextByPage.removeValue(forKey: pageKey)
+            } else {
+                latest.recognizedTextByPage[pageKey] = recognized
+            }
+            latest.ocrSourceHashesByPage[pageKey] = fingerprint
+            descriptor = latest
+            persistDescriptor(latest)
         }
     }
 
@@ -2703,7 +2796,7 @@ struct IPadHandwrittenNoteView: View {
                 guard let cgImage else { return .success("") }
                 let request = VNRecognizeTextRequest()
                 request.recognitionLevel = .accurate
-                request.recognitionLanguages = ["zh-Hans", "zh-Hant", "en-US"]
+                request.recognitionLanguages = ["zh-Hans", "zh-Hant", "ja-JP", "en-US"]
                 request.usesLanguageCorrection = true
 
                 let handler = VNImageRequestHandler(cgImage: cgImage, options: [:])
@@ -2733,6 +2826,9 @@ struct IPadHandwrittenNoteView: View {
                 }
                 if var updated = descriptor {
                     updated.recognizedTextByPage[page.id.rawValue] = recognized
+                    updated.ocrSourceHashesByPage[page.id.rawValue] = LeafspanInkDocumentDescriptor.ocrPayloadFingerprint(
+                        for: inkState.drawingPayload
+                    )
                     descriptor = updated
                     persistDescriptor(updated)
                 }
