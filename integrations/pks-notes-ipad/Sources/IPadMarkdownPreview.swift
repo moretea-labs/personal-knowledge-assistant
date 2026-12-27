@@ -62,6 +62,7 @@ struct MarkdownFilePreview: View {
     @State private var showsFindReplaceRow = false
     @State private var findMatchIndex = 0
     @State private var findFocusSequence: UInt64 = 0
+    @State private var isFocusMode = false
     @AppStorage(LeafspanMarkdownEditorEngineMode.userDefaultsKey)
     private var editorEngineModeRaw = LeafspanMarkdownEditorEngineMode.livePreview.rawValue
 
@@ -245,7 +246,7 @@ struct MarkdownFilePreview: View {
                     onSave: save,
                     onClose: onCloseStudyNote
                 )
-            } else if presentation == .document && horizontalSizeClass == .compact {
+            } else if presentation == .document && horizontalSizeClass == .compact && !isFocusMode {
                 HStack(spacing: 8) {
                     modeSegmentedPill(compact: true)
                     Spacer(minLength: 4)
@@ -267,6 +268,10 @@ struct MarkdownFilePreview: View {
                         onToggleOutline: { foundation.toggleInspector(.outline, forDocumentURL: url) },
                         onManageTags: { openTagEditor() },
                         onFind: mode != .mindMap ? { openFindBar() } : nil,
+                        isFocusMode: isFocusMode,
+                        onToggleFocusMode: mode != .mindMap ? {
+                            withAnimation(.easeInOut(duration: 0.2)) { isFocusMode.toggle() }
+                        } : nil,
                         onOutlineDismiss: {
                             if let followUp = modalCoordinator.consumeOutlineDismissal() {
                                 performMarkdownModalFollowUp(followUp)
@@ -291,8 +296,9 @@ struct MarkdownFilePreview: View {
                 }
             }
         }
+        .toolbar(isFocusMode && presentation == .document ? .hidden : .visible, for: .navigationBar)
         .toolbar {
-            if presentation == .document && horizontalSizeClass != .compact && isActive {
+            if presentation == .document && horizontalSizeClass != .compact && isActive && !isFocusMode {
                 ToolbarItem(placement: .principal) {
                     modeSegmentedPill(compact: horizontalSizeClass == .compact)
                 }
@@ -310,6 +316,17 @@ struct MarkdownFilePreview: View {
                         }
                         .accessibilityLabel(String(localized: "Find in Document"))
                         .accessibilityIdentifier("leafspan.markdown.find")
+                    }
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button {
+                            withAnimation(.easeInOut(duration: 0.2)) {
+                                isFocusMode.toggle()
+                            }
+                        } label: {
+                            Image(systemName: isFocusMode ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
+                        }
+                        .accessibilityLabel(String(localized: "Focus Mode"))
+                        .accessibilityIdentifier("leafspan.markdown.focus")
                     }
                 }
 
@@ -555,6 +572,7 @@ struct MarkdownFilePreview: View {
             onCommitProgrammaticEdit: { before, after in
                 commitProgrammaticDraftEdit(before: before, after: after)
             },
+            isFocusMode: isFocusMode,
             onOpenLeafnote: { IPadMarkdownLinkResolver.openLeafnote($0, pageIndex: $1, workspace: workspace, foundation: foundation) },
             onSplitLeafnote: { IPadMarkdownLinkResolver.splitLeafnote($0, pageIndex: $1, foundation: foundation) }
         )
@@ -680,10 +698,43 @@ struct MarkdownFilePreview: View {
                     if liveVoiceEngine.isListeningOrPaused {
                         liveVoiceStreamingBar
                     }
-                    editorQuickInsertBar
+                    if !isFocusMode {
+                        editorQuickInsertBar
+                    }
                 }
                 .padding(.bottom, 16)
                 .padding(.horizontal, 16)
+
+                if isFocusMode {
+                    VStack {
+                        HStack {
+                            Spacer()
+                            Button {
+                                withAnimation(.easeInOut(duration: 0.2)) {
+                                    isFocusMode = false
+                                }
+                            } label: {
+                                HStack(spacing: 5) {
+                                    Image(systemName: "arrow.down.right.and.arrow.up.left")
+                                        .font(.system(size: 11, weight: .semibold))
+                                    Text(String(localized: "Exit Focus Mode"))
+                                        .font(.system(size: 12, weight: .medium))
+                                }
+                                .foregroundStyle(appearance.theme.ink.opacity(0.85))
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 6)
+                                .background(Capsule().fill(appearance.theme.surface.opacity(0.92)))
+                                .overlay(Capsule().strokeBorder(appearance.theme.hairline, lineWidth: 0.75))
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityIdentifier("leafspan.markdown.focus.exit")
+                        }
+                        .padding(.top, 12)
+                        .padding(.trailing, 16)
+                        Spacer()
+                    }
+                    .transition(.opacity)
+                }
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in

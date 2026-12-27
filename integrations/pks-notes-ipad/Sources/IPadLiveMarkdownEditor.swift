@@ -19,6 +19,7 @@ struct IPadLiveMarkdownEditor: View {
     var scrollToRange: Binding<NSRange?>? = nil
     var undoBridge: IPadMarkdownEditorUndoBridge? = nil
     var onCommitProgrammaticEdit: ((_ before: String, _ after: String) -> Void)? = nil
+    var isFocusMode: Bool = false
     var onOpenLeafnote: ((LeafspanDocument, Int) -> Void)? = nil
     var onSplitLeafnote: ((LeafspanDocument, Int) -> Void)? = nil
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
@@ -351,6 +352,15 @@ struct IPadLiveMarkdownEditor: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
+            IPadMarkdownSlashCommandBar(
+                text: $text,
+                selection: selectionRange,
+                theme: theme,
+                maxColumnWidth: IPadMarkdownReadingColumnLayout.maxWidth,
+                horizontalPadding: horizontalPadding,
+                bottomPadding: isFocusMode ? 20 : 76,
+                onInsertedRange: { requestedFocusRange = $0 }
+            )
             IPadWikiLinkSuggestionBar(
                 text: $text,
                 selection: selectionRange,
@@ -360,7 +370,7 @@ struct IPadLiveMarkdownEditor: View {
                 theme: theme,
                 maxColumnWidth: IPadMarkdownReadingColumnLayout.maxWidth,
                 horizontalPadding: horizontalPadding,
-                bottomPadding: 76,
+                bottomPadding: isFocusMode ? 20 : 76,
                 onInsertedRange: { requestedFocusRange = $0 }
             )
         }

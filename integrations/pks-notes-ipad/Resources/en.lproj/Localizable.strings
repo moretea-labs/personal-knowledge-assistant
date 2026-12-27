@@ -795,3 +795,14 @@
 "Could not read this PDF document." = "Could not read this PDF document.";
 "No pages were selected for export." = "No pages were selected for export.";
 "Enter a valid page range such as 1-3 or 2." = "Enter a valid page range such as 1-3 or 2.";
+"Heading 1" = "Heading 1";
+"Heading 2" = "Heading 2";
+"Heading 3" = "Heading 3";
+"Task" = "Task";
+"Table" = "Table";
+"Code Block" = "Code Block";
+"Math Block" = "Math Block";
+"Callout" = "Callout";
+"Today's Date" = "Today's Date";
+"Focus Mode" = "Focus Mode";
+"Exit Focus Mode" = "Exit Focus Mode";

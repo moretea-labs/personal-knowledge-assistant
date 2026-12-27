@@ -120,6 +120,7 @@ struct IPadAdaptiveMarkdownTextEditor: View {
     var scrollToRange: Binding<NSRange?>? = nil
     var undoBridge: IPadMarkdownEditorUndoBridge? = nil
     var onCommitProgrammaticEdit: ((_ before: String, _ after: String) -> Void)? = nil
+    var isFocusMode: Bool = false
     var onOpenLeafnote: ((LeafspanDocument, Int) -> Void)? = nil
     var onSplitLeafnote: ((LeafspanDocument, Int) -> Void)? = nil
 
@@ -136,6 +137,7 @@ struct IPadAdaptiveMarkdownTextEditor: View {
                 workspaceRoot: workspaceRoot, currentNoteURL: currentNoteURL, wikiLinkCandidates: wikiLinkCandidates,
                 headings: headings, scrollToHeadingID: scrollToHeadingID, scrollToRange: scrollToRange, undoBridge: undoBridge,
                 onCommitProgrammaticEdit: onCommitProgrammaticEdit,
+                isFocusMode: isFocusMode,
                 onOpenLeafnote: onOpenLeafnote, onSplitLeafnote: onSplitLeafnote
             )
         } else {

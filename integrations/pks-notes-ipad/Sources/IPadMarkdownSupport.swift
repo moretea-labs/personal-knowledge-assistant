@@ -636,6 +636,8 @@ struct IPadMarkdownCompactMoreMenu<OutlinePopover: View, GraphPopover: View>: Vi
     let onToggleOutline: () -> Void
     let onManageTags: () -> Void
     var onFind: (() -> Void)? = nil
+    var isFocusMode: Bool = false
+    var onToggleFocusMode: (() -> Void)? = nil
     var onOutlineDismiss: (() -> Void)? = nil
     var onLocalGraphDismiss: (() -> Void)? = nil
     @ViewBuilder let outlinePopover: () -> OutlinePopover
@@ -650,6 +652,14 @@ struct IPadMarkdownCompactMoreMenu<OutlinePopover: View, GraphPopover: View>: Vi
             if let onFind {
                 Button(action: onFind) {
                     Label(String(localized: "Find in Document"), systemImage: "magnifyingglass")
+                }
+            }
+            if let onToggleFocusMode {
+                Button(action: onToggleFocusMode) {
+                    Label(
+                        isFocusMode ? String(localized: "Exit Focus Mode") : String(localized: "Focus Mode"),
+                        systemImage: isFocusMode ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right"
+                    )
                 }
             }
             if canShowOutline {

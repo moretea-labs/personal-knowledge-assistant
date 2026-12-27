@@ -795,3 +795,14 @@
 "Could not read this PDF document." = "无法读取此 PDF 文档。";
 "No pages were selected for export." = "未选择任何导出页面。";
 "Enter a valid page range such as 1-3 or 2." = "请输入有效的页码范围，例如 1-3 或 2。";
+"Heading 1" = "一级标题";
+"Heading 2" = "二级标题";
+"Heading 3" = "三级标题";
+"Task" = "待办事项";
+"Table" = "表格";
+"Code Block" = "代码块";
+"Math Block" = "公式块";
+"Callout" = "提示框";
+"Today's Date" = "今日日期";
+"Focus Mode" = "专注模式";
+"Exit Focus Mode" = "退出专注";
