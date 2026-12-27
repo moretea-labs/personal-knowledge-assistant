@@ -324,4 +324,47 @@ final class LeafspanIPadPDFCitedRegionsTests: XCTestCase {
             )
         )
     }
+
+    func testRegionExcerptHandleHitTestingAndResizeClamping() {
+        let rect = CGRect(x: 100, y: 120, width: 200, height: 140)
+        let bounds = CGRect(x: 0, y: 0, width: 500, height: 600)
+
+        XCTAssertEqual(IPadPDFRegionExcerptGeometry.hitTest(point: CGPoint(x: 102, y: 122), in: rect), .topLeft)
+        XCTAssertEqual(IPadPDFRegionExcerptGeometry.hitTest(point: CGPoint(x: 200, y: 120), in: rect), .top)
+        XCTAssertEqual(IPadPDFRegionExcerptGeometry.hitTest(point: CGPoint(x: 300, y: 260), in: rect), .bottomRight)
+        XCTAssertEqual(IPadPDFRegionExcerptGeometry.hitTest(point: CGPoint(x: 200, y: 190), in: rect), .interior)
+        XCTAssertNil(IPadPDFRegionExcerptGeometry.hitTest(point: CGPoint(x: 420, y: 420), in: rect))
+
+        // Shrinking beyond minSelectionDimension clamps cleanly.
+        let shrunk = IPadPDFRegionExcerptGeometry.resizedRect(
+            from: rect,
+            handle: .topLeft,
+            delta: CGPoint(x: 300, y: 300),
+            bounds: bounds
+        )
+        XCTAssertEqual(shrunk.width, IPadPDFRegionExcerptGeometry.minSelectionDimension)
+        XCTAssertEqual(shrunk.height, IPadPDFRegionExcerptGeometry.minSelectionDimension)
+        XCTAssertEqual(shrunk.maxX, rect.maxX)
+        XCTAssertEqual(shrunk.maxY, rect.maxY)
+
+        // Moving interior clamps to outer bounds.
+        let moved = IPadPDFRegionExcerptGeometry.resizedRect(
+            from: rect,
+            handle: .interior,
+            delta: CGPoint(x: 400, y: -300),
+            bounds: bounds
+        )
+        XCTAssertEqual(moved.maxX, bounds.maxX)
+        XCTAssertEqual(moved.minY, bounds.minY)
+        XCTAssertEqual(moved.size, rect.size)
+
+        // Action bar places below by default and flips above when near bottom edge.
+        let barSize = CGSize(width: 240, height: 40)
+        let centerBelow = IPadPDFRegionExcerptGeometry.actionBarCenter(for: rect, barSize: barSize, in: bounds)
+        XCTAssertGreaterThan(centerBelow.y, rect.maxY)
+
+        let bottomRect = CGRect(x: 100, y: 500, width: 200, height: 80)
+        let centerAbove = IPadPDFRegionExcerptGeometry.actionBarCenter(for: bottomRect, barSize: barSize, in: bounds)
+        XCTAssertLessThan(centerAbove.y, bottomRect.minY)
+    }
 }
