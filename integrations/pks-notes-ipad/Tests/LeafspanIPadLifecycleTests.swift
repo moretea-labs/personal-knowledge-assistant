@@ -633,6 +633,119 @@ final class LeafspanIPadLifecycleTests: XCTestCase {
         )
     }
 
+    func testPalmRejectionAutoEnableAndImageAnnotationPolicy() {
+        XCTAssertTrue(
+            IPadPencilKitInkCanvas.shouldAutoEnablePalmRejection(
+                isPad: true,
+                isReadOnly: false,
+                fingerDraws: true,
+                alreadySuggested: false
+            )
+        )
+        XCTAssertFalse(
+            IPadPencilKitInkCanvas.shouldAutoEnablePalmRejection(
+                isPad: true,
+                isReadOnly: false,
+                fingerDraws: true,
+                alreadySuggested: true
+            )
+        )
+        XCTAssertFalse(
+            IPadPencilKitInkCanvas.shouldAutoEnablePalmRejection(
+                isPad: false,
+                isReadOnly: false,
+                fingerDraws: true,
+                alreadySuggested: false
+            )
+        )
+        XCTAssertFalse(
+            IPadPencilKitInkCanvas.shouldAutoEnablePalmRejection(
+                isPad: true,
+                isReadOnly: false,
+                fingerDraws: false,
+                alreadySuggested: false
+            )
+        )
+        XCTAssertFalse(
+            IPadPencilKitInkCanvas.shouldAutoEnablePalmRejection(
+                isPad: true,
+                isReadOnly: true,
+                fingerDraws: true,
+                alreadySuggested: false
+            )
+        )
+        XCTAssertEqual(
+            IPadPencilKitInkCanvas.effectiveImageAnnotationDrawingPolicy(isPhone: true, fingerDraws: false),
+            .anyInput
+        )
+        XCTAssertEqual(
+            IPadPencilKitInkCanvas.effectiveImageAnnotationDrawingPolicy(isPhone: false, fingerDraws: false),
+            .pencilOnly
+        )
+        XCTAssertEqual(
+            IPadPencilKitInkCanvas.effectiveImageAnnotationDrawingPolicy(isPhone: false, fingerDraws: true),
+            .anyInput
+        )
+    }
+
+    func testEraserAutoReturnPolicyAndHostStateRestoresPreviousTool() {
+        XCTAssertTrue(
+            IPadPencilKitInkCanvas.shouldAutoReturnFromEraser(
+                autoReturnEnabled: true,
+                currentToolKind: .eraser,
+                isReadOnly: false,
+                isApplyingExternalDrawing: false,
+                isUndoOrRedo: false
+            )
+        )
+        XCTAssertFalse(
+            IPadPencilKitInkCanvas.shouldAutoReturnFromEraser(
+                autoReturnEnabled: false,
+                currentToolKind: .eraser,
+                isReadOnly: false,
+                isApplyingExternalDrawing: false,
+                isUndoOrRedo: false
+            )
+        )
+        XCTAssertFalse(
+            IPadPencilKitInkCanvas.shouldAutoReturnFromEraser(
+                autoReturnEnabled: true,
+                currentToolKind: .pen,
+                isReadOnly: false,
+                isApplyingExternalDrawing: false,
+                isUndoOrRedo: false
+            )
+        )
+        XCTAssertFalse(
+            IPadPencilKitInkCanvas.shouldAutoReturnFromEraser(
+                autoReturnEnabled: true,
+                currentToolKind: .eraser,
+                isReadOnly: false,
+                isApplyingExternalDrawing: false,
+                isUndoOrRedo: true
+            )
+        )
+
+        let host = IPadInkHostState()
+        let baseColor = LeafspanInkToolState.defaultPen.color
+        let highlighter = LeafspanInkToolState(kind: .highlighter, color: baseColor, width: 12)
+        host.tool = highlighter
+        host.tool = LeafspanInkToolState(kind: .eraser, color: baseColor, width: 12)
+        host.autoReturnFromEraser = true
+
+        let restoredExpectation = expectation(description: "Auto-returned to highlighter")
+        var restoredTool: LeafspanInkToolState?
+        host.onEraserAutoReturned = { tool in
+            restoredTool = tool
+            restoredExpectation.fulfill()
+        }
+
+        host.acceptCanvasDrawing(PKDrawing(), undoManager: UndoManager())
+        wait(for: [restoredExpectation], timeout: 1.0)
+        XCTAssertEqual(restoredTool, highlighter)
+        XCTAssertEqual(host.tool, highlighter)
+    }
+
     func testHandwrittenCanvasIsolatesUndoManagerAndClearsOnPageSwitch() {
         let canvasA = LeafspanPKCanvasView()
         let canvasB = LeafspanPKCanvasView()

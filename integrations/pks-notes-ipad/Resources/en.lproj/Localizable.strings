@@ -689,3 +689,12 @@
 "Folder \"%@\" contains %d items and will be moved to Recently Deleted." = "Folder \"%@\" contains %d items and will be moved to Recently Deleted.";
 "Cloud download failed" = "Cloud download failed";
 "Tap to download or retry" = "Tap to download or retry";
+
+"Undid" = "Undid";
+"Redid" = "Redid";
+"Apple Pencil detected · Palm rejection on" = "Apple Pencil detected · Palm rejection on";
+"Auto-Return" = "Auto-Return";
+"Auto-Return After Erasing" = "Auto-Return After Erasing";
+"Auto-return enabled · Switches back after erasing" = "Auto-return enabled · Switches back after erasing";
+"Auto-return disabled · Stays on eraser" = "Auto-return disabled · Stays on eraser";
+"Switched back to previous tool" = "Switched back to previous tool";

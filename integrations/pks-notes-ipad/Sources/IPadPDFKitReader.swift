@@ -316,7 +316,9 @@ struct PDFKitReader: UIViewRepresentable {
             canvas.backgroundColor = .clear
             canvas.isOpaque = false
             canvas.isScrollEnabled = false
-            canvas.drawingPolicy = .anyInput
+            let defaultPencilOnly = UIDevice.current.userInterfaceIdiom == .pad
+            canvas.pencilOnlyMode = defaultPencilOnly
+            canvas.drawingPolicy = defaultPencilOnly ? .pencilOnly : .anyInput
             canvas.delegate = self
             canvas.isHidden = true
             canvas.isUserInteractionEnabled = false

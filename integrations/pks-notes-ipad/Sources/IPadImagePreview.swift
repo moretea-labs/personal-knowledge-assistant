@@ -41,6 +41,7 @@ struct LocalImagePreview: View {
 
     @EnvironmentObject private var appearance: IPadAppearanceStore
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @AppStorage("leafspan.ipad.fingerDraws") private var fingerDrawsPreference = true
     @State private var loadedImage: UIImage?
     @State private var didFail = false
     @State private var imageReloadToken = 0
@@ -99,6 +100,10 @@ struct LocalImagePreview: View {
                                 IPadImageInkCanvas(
                                     drawing: $drawing,
                                     tool: activeTool,
+                                    drawingPolicy: IPadPencilKitInkCanvas.effectiveImageAnnotationDrawingPolicy(
+                                        isPhone: UIDevice.current.userInterfaceIdiom == .phone,
+                                        fingerDraws: fingerDrawsPreference
+                                    ),
                                     onStrokeCommitted: { previous, updated in
                                         drawingHistory.recordPrevious(previous, current: updated)
                                     }
@@ -672,6 +677,7 @@ final class IPadImageAnnotationSessionState: ObservableObject {
 struct IPadImageInkCanvas: UIViewRepresentable {
     @Binding var drawing: PKDrawing
     let tool: PKTool
+    var drawingPolicy: PKCanvasViewDrawingPolicy = .anyInput
     let onStrokeCommitted: (PKDrawing, PKDrawing) -> Void
 
     func makeCoordinator() -> Coordinator {
@@ -683,7 +689,7 @@ struct IPadImageInkCanvas: UIViewRepresentable {
         canvas.backgroundColor = .clear
         canvas.isOpaque = false
         canvas.isScrollEnabled = false
-        canvas.drawingPolicy = .anyInput
+        canvas.drawingPolicy = drawingPolicy
         canvas.tool = tool
         Self.syncCanvas(canvas, drawing: drawing, coordinator: context.coordinator)
         canvas.delegate = context.coordinator
@@ -693,6 +699,9 @@ struct IPadImageInkCanvas: UIViewRepresentable {
     func updateUIView(_ canvas: PKCanvasView, context: Context) {
         context.coordinator.drawing = $drawing
         context.coordinator.onStrokeCommitted = onStrokeCommitted
+        if canvas.drawingPolicy != drawingPolicy {
+            canvas.drawingPolicy = drawingPolicy
+        }
         canvas.tool = tool
         Self.syncCanvas(canvas, drawing: drawing, coordinator: context.coordinator)
     }

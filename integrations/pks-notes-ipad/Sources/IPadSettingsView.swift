@@ -44,6 +44,7 @@ struct IPadSettingsView: View {
     @AppStorage("leafspan.ipad.pdfDarkFollowsAppearance") private var pdfDarkFollowsAppearance = false
     @AppStorage("leafspan.ipad.fingerDraws") private var fingerDrawsPreference = true
     @AppStorage("leafspan.ipad.pixelEraser") private var pixelEraserPreference = false
+    @AppStorage("leafspan.ipad.eraserAutoReturn") private var eraserAutoReturnPreference = false
     @AppStorage("leafspan.ipad.pdfInkPencilOnly") private var pdfInkPencilOnly = true
     @AppStorage(LeafspanMarkdownEditorEngineMode.userDefaultsKey) private var editorEngineModeRaw = LeafspanMarkdownEditorEngineMode.livePreview.rawValue
 
@@ -392,6 +393,8 @@ struct IPadSettingsView: View {
             }
             Toggle(String(localized: "Pixel Eraser by Default"), isOn: $pixelEraserPreference)
                 .accessibilityIdentifier("leafspan.settings.pixelEraser")
+            Toggle(String(localized: "Auto-Return After Erasing"), isOn: $eraserAutoReturnPreference)
+                .accessibilityIdentifier("leafspan.settings.eraserAutoReturn")
             if !isPhone {
                 Toggle(String(localized: "PDF Markup: Apple Pencil Only"), isOn: $pdfInkPencilOnly)
                     .accessibilityIdentifier("leafspan.settings.pdfInkPencilOnly")

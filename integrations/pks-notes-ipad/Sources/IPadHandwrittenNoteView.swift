@@ -183,6 +183,8 @@ struct IPadHandwrittenNoteView: View {
 
     @AppStorage("leafspan.ipad.fingerDraws") private var fingerDrawsPreference = true
     @AppStorage("leafspan.ipad.pixelEraser") private var pixelEraserPreference = false
+    @AppStorage("leafspan.ipad.eraserAutoReturn") private var eraserAutoReturnPreference = false
+    @AppStorage("leafspan.ipad.palmRejectionAutoSuggested") private var palmRejectionAutoSuggested = false
     @State private var hidesToolDocks = false
     @State private var isReadOnly = false
     @State private var isShapeSelectMode = false
@@ -582,10 +584,14 @@ struct IPadHandwrittenNoteView: View {
         .task(id: "\(url.standardizedFileURL.path)#\(packageReloadToken)") {
             inkState.inputPolicy.fingerDraws = UIDevice.current.userInterfaceIdiom == .phone ? true : fingerDrawsPreference
             inkState.usesPixelEraser = pixelEraserPreference
+            inkState.autoReturnFromEraser = eraserAutoReturnPreference
             await loadPackage()
         }
         .onChange(of: inkState.usesPixelEraser) { _, newValue in
             pixelEraserPreference = newValue
+        }
+        .onChange(of: inkState.autoReturnFromEraser) { _, newValue in
+            eraserAutoReturnPreference = newValue
         }
         .onChange(of: colorScheme) { _, _ in
             applyToolSettings()
@@ -945,6 +951,18 @@ struct IPadHandwrittenNoteView: View {
                         ) {
                             inkState.usesPixelEraser = true
                             showTransientStatus(String(localized: "Precision eraser · Erases by pixel"))
+                        }
+                        eraserModeChip(
+                            title: String(localized: "Auto-Return"),
+                            active: inkState.autoReturnFromEraser,
+                            identifier: "leafspan.handwritten.eraser.autoReturn"
+                        ) {
+                            inkState.autoReturnFromEraser.toggle()
+                            showTransientStatus(
+                                inkState.autoReturnFromEraser
+                                    ? String(localized: "Auto-return enabled · Switches back after erasing")
+                                    : String(localized: "Auto-return disabled · Stays on eraser")
+                            )
                         }
                     }
                     .padding(.horizontal, 2)
@@ -2424,6 +2442,31 @@ struct IPadHandwrittenNoteView: View {
                 pageClearRedoStack.removeAll()
             }
             scheduleSave()
+        }
+        inkState.onGestureFeedback = { feedback in
+            switch feedback {
+            case .undid:
+                showTransientStatus(String(localized: "Undid"))
+            case .redid:
+                showTransientStatus(String(localized: "Redid"))
+            case .palmRejectionEnabled:
+                showTransientStatus(String(localized: "Apple Pencil detected · Palm rejection on"))
+            }
+        }
+        inkState.onFirstPencilDetected = {
+            guard IPadPencilKitInkCanvas.shouldAutoEnablePalmRejection(
+                isPad: UIDevice.current.userInterfaceIdiom == .pad,
+                isReadOnly: isReadOnly,
+                fingerDraws: inkState.inputPolicy.fingerDraws,
+                alreadySuggested: palmRejectionAutoSuggested
+            ) else { return }
+            palmRejectionAutoSuggested = true
+            inkState.inputPolicy.fingerDraws = false
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            showTransientStatus(String(localized: "Apple Pencil detected · Palm rejection on"))
+        }
+        inkState.onEraserAutoReturned = { _ in
+            showTransientStatus(String(localized: "Switched back to previous tool"))
         }
         applyToolSettings()
 

@@ -30,10 +30,24 @@ final class IPadCanvasViewportState: ObservableObject {
     }
 }
 
+enum IPadInkGestureFeedback: Equatable {
+    case undid
+    case redid
+    case palmRejectionEnabled
+}
+
 final class LeafspanPKCanvasView: PKCanvasView {
     private let dedicatedUndoManager = UndoManager()
     private var pageUndoManagers: [String: UndoManager] = [:]
     private var activePageUndoKey: String?
+    var onPencilTouchDetected: (() -> Void)?
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+        if let onPencilTouchDetected, touches.contains(where: { $0.type == .pencil }) {
+            onPencilTouchDetected()
+        }
+        super.touchesBegan(touches, with: event)
+    }
 
     override var undoManager: UndoManager? {
         if let key = activePageUndoKey {
@@ -83,6 +97,7 @@ final class IPadInkHostState: ObservableObject {
     private var previousTool: LeafspanInkToolState = .defaultPen
     private var previousNonEraserTool: LeafspanInkToolState = .defaultPen
     @Published var usesPixelEraser = false
+    @Published var autoReturnFromEraser = false
     private var storedDrawingPayload: Data
     private var isPayloadDirty = false
     private(set) var liveDrawing: PKDrawing?
@@ -127,6 +142,9 @@ final class IPadInkHostState: ObservableObject {
     var onDrawingChange: ((Data) -> Void)?
     /// Fired on every stroke edit without eagerly serializing `PKDrawing` to `Data` on MainActor.
     var onDrawingRevisionChange: (() -> Void)?
+    var onGestureFeedback: ((IPadInkGestureFeedback) -> Void)?
+    var onFirstPencilDetected: (() -> Void)?
+    var onEraserAutoReturned: ((LeafspanInkToolState) -> Void)?
 
     private weak var undoManager: UndoManager?
     private var pendingViewportUpdate: (offset: CGPoint, zoom: CGFloat, viewport: CGSize?)?
@@ -269,6 +287,21 @@ final class IPadInkHostState: ObservableObject {
         } else if let onDrawingChange {
             onDrawingChange(drawingPayload)
         }
+        let isUndoOrRedo = (undoManager?.isUndoing ?? false) || (undoManager?.isRedoing ?? false)
+        if IPadPencilKitInkCanvas.shouldAutoReturnFromEraser(
+            autoReturnEnabled: autoReturnFromEraser,
+            currentToolKind: tool.kind,
+            isReadOnly: false,
+            isApplyingExternalDrawing: false,
+            isUndoOrRedo: isUndoOrRedo
+        ) {
+            let restoreTool = previousNonEraserTool
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.tool.kind == .eraser else { return }
+                self.tool = restoreTool
+                self.onEraserAutoReturned?(restoreTool)
+            }
+        }
     }
 
     func acceptCanvasChange(
@@ -345,6 +378,32 @@ struct IPadPencilKitInkCanvas: UIViewRepresentable {
         let pencilInteraction = UIPencilInteraction()
         pencilInteraction.delegate = context.coordinator
         canvas.addInteraction(pencilInteraction)
+        canvas.onPencilTouchDetected = { [weak coordinator = context.coordinator] in
+            coordinator?.handlePencilTouchDetected()
+        }
+        let threeFingerRedoTap = UITapGestureRecognizer(
+            target: context.coordinator,
+            action: #selector(Coordinator.handleThreeFingerTapRedo(_:))
+        )
+        threeFingerRedoTap.numberOfTouchesRequired = 3
+        threeFingerRedoTap.numberOfTapsRequired = 1
+        threeFingerRedoTap.cancelsTouchesInView = false
+        threeFingerRedoTap.delaysTouchesBegan = false
+        threeFingerRedoTap.delegate = context.coordinator
+        let twoFingerUndoTap = UITapGestureRecognizer(
+            target: context.coordinator,
+            action: #selector(Coordinator.handleTwoFingerTapUndo(_:))
+        )
+        twoFingerUndoTap.numberOfTouchesRequired = 2
+        twoFingerUndoTap.numberOfTapsRequired = 1
+        twoFingerUndoTap.cancelsTouchesInView = false
+        twoFingerUndoTap.delaysTouchesBegan = false
+        twoFingerUndoTap.delegate = context.coordinator
+        twoFingerUndoTap.require(toFail: threeFingerRedoTap)
+        canvas.addGestureRecognizer(threeFingerRedoTap)
+        canvas.addGestureRecognizer(twoFingerUndoTap)
+        context.coordinator.twoFingerUndoTap = twoFingerUndoTap
+        context.coordinator.threeFingerRedoTap = threeFingerRedoTap
         context.coordinator.canvas = canvas
         configure(canvas, coordinator: context.coordinator)
         host.bindUndoManager(canvas.undoManager)
@@ -600,6 +659,39 @@ struct IPadPencilKitInkCanvas: UIViewRepresentable {
         return fingerDraws ? .anyInput : .pencilOnly
     }
 
+    static func effectiveImageAnnotationDrawingPolicy(
+        isPhone: Bool,
+        fingerDraws: Bool
+    ) -> PKCanvasViewDrawingPolicy {
+        if isPhone {
+            return .anyInput
+        }
+        return fingerDraws ? .anyInput : .pencilOnly
+    }
+
+    static func shouldAutoEnablePalmRejection(
+        isPad: Bool,
+        isReadOnly: Bool,
+        fingerDraws: Bool,
+        alreadySuggested: Bool
+    ) -> Bool {
+        isPad && !isReadOnly && fingerDraws && !alreadySuggested
+    }
+
+    static func shouldAutoReturnFromEraser(
+        autoReturnEnabled: Bool,
+        currentToolKind: LeafspanInkToolKind,
+        isReadOnly: Bool,
+        isApplyingExternalDrawing: Bool,
+        isUndoOrRedo: Bool
+    ) -> Bool {
+        autoReturnEnabled
+            && currentToolKind == .eraser
+            && !isReadOnly
+            && !isApplyingExternalDrawing
+            && !isUndoOrRedo
+    }
+
     private func configure(
         _ canvas: PKCanvasView,
         coordinator: Coordinator
@@ -706,9 +798,11 @@ struct IPadPencilKitInkCanvas: UIViewRepresentable {
     }
 
     @MainActor
-    final class Coordinator: NSObject, PKCanvasViewDelegate, UIPencilInteractionDelegate {
+    final class Coordinator: NSObject, PKCanvasViewDelegate, UIPencilInteractionDelegate, UIGestureRecognizerDelegate {
         var host: IPadInkHostState
         weak var canvas: PKCanvasView?
+        weak var twoFingerUndoTap: UITapGestureRecognizer?
+        weak var threeFingerRedoTap: UITapGestureRecognizer?
         var appliedExternalRevision = -1
         var appliedUndoScopeKey: String? = nil
         var appliedRemovedUndoScopeRevision = 0
@@ -803,6 +897,37 @@ struct IPadPencilKitInkCanvas: UIViewRepresentable {
 
         func pencilInteractionDidTap(_ interaction: UIPencilInteraction) {
             host.handlePencilDoubleTap()
+        }
+
+        func handlePencilTouchDetected() {
+            guard !isReadOnly else { return }
+            host.onFirstPencilDetected?()
+        }
+
+        @objc func handleTwoFingerTapUndo(_ gesture: UITapGestureRecognizer) {
+            guard gesture.state == .ended, !isReadOnly,
+                  canvas?.undoManager?.canUndo == true else { return }
+            host.undo()
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            host.onGestureFeedback?(.undid)
+        }
+
+        @objc func handleThreeFingerTapRedo(_ gesture: UITapGestureRecognizer) {
+            guard gesture.state == .ended, !isReadOnly,
+                  canvas?.undoManager?.canRedo == true else { return }
+            host.redo()
+            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            host.onGestureFeedback?(.redid)
+        }
+
+        func gestureRecognizer(
+            _ gestureRecognizer: UIGestureRecognizer,
+            shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
+        ) -> Bool {
+            if gestureRecognizer === twoFingerUndoTap || gestureRecognizer === threeFingerRedoTap {
+                return true
+            }
+            return false
         }
 
         @available(iOS 17.5, *)

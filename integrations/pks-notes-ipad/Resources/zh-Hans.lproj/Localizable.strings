@@ -689,3 +689,12 @@
 "Folder \"%@\" contains %d items and will be moved to Recently Deleted." = "文件夹“%@”包含 %d 个项目，将被移到最近删除。";
 "Cloud download failed" = "云端下载失败";
 "Tap to download or retry" = "点击下载或重试";
+
+"Undid" = "已撤销";
+"Redid" = "已重做";
+"Apple Pencil detected · Palm rejection on" = "已检测到 Apple Pencil · 防误触已开启";
+"Auto-Return" = "擦后切回";
+"Auto-Return After Erasing" = "橡皮擦用完自动切回上一支笔";
+"Auto-return enabled · Switches back after erasing" = "已开启擦后切回 · 单笔擦除后自动切回上一支笔";
+"Auto-return disabled · Stays on eraser" = "已关闭擦后切回 · 保持使用橡皮擦";
+"Switched back to previous tool" = "已切回上一支笔";
