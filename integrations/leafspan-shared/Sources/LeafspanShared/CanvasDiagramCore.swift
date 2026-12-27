@@ -905,6 +905,47 @@ public enum LeafspanDiagramMutator {
         descriptor.connectors[idx].toNodeID = origFrom
     }
 
+    public enum PageInsertionPosition: String, CaseIterable, Sendable, Identifiable {
+        case afterCurrent
+        case beforeCurrent
+        case end
+
+        public var id: String { rawValue }
+    }
+
+    public static func insertPage(
+        position: PageInsertionPosition,
+        currentIndex: Int,
+        paperTemplate: LeafspanInkPaperTemplate? = nil,
+        in descriptor: inout LeafspanInkDocumentDescriptor
+    ) -> (page: LeafspanInkPageDescriptor, layer: LeafspanInkLayerDescriptor, insertIndex: Int) {
+        let nextNumber = descriptor.pages.count + 1
+        let pageID = LeafspanInkPageID(rawValue: "page-\(nextNumber)-\(UUID().uuidString.prefix(6))")
+        let layerID = LeafspanInkLayerID(rawValue: "layer-\(pageID.rawValue)")
+        let pageCanvasSize = descriptor.paperPreset.canvasSize(orientation: descriptor.orientation)
+        let resolvedOverride: LeafspanInkPaperTemplate? = (paperTemplate == descriptor.paperTemplate) ? nil : paperTemplate
+        let newPage = LeafspanInkPageDescriptor(
+            id: pageID,
+            coordinateSpace: LeafspanInkCoordinateSpace(canvasSize: pageCanvasSize),
+            paperTemplate: resolvedOverride
+        )
+        let newLayer = LeafspanInkLayerDescriptor(id: layerID, pageID: pageID)
+
+        let rawIndex: Int
+        switch position {
+        case .beforeCurrent:
+            rawIndex = currentIndex
+        case .afterCurrent:
+            rawIndex = currentIndex + 1
+        case .end:
+            rawIndex = descriptor.pages.count
+        }
+        let insertIndex = min(max(0, rawIndex), descriptor.pages.count)
+        descriptor.pages.insert(newPage, at: insertIndex)
+        descriptor.layers.append(newLayer)
+        return (newPage, newLayer, insertIndex)
+    }
+
     public static func duplicatePage(
         at index: Int,
         in descriptor: inout LeafspanInkDocumentDescriptor
@@ -913,7 +954,11 @@ public enum LeafspanDiagramMutator {
         let sourcePage = descriptor.pages[index]
         let newPageID = LeafspanInkPageID(rawValue: "page-\(descriptor.pages.count + 1)-\(UUID().uuidString.prefix(6))")
         let newLayerID = LeafspanInkLayerID(rawValue: "layer-\(newPageID.rawValue)")
-        let newPage = LeafspanInkPageDescriptor(id: newPageID, coordinateSpace: sourcePage.coordinateSpace)
+        let newPage = LeafspanInkPageDescriptor(
+            id: newPageID,
+            coordinateSpace: sourcePage.coordinateSpace,
+            paperTemplate: sourcePage.paperTemplate
+        )
         let newLayer = LeafspanInkLayerDescriptor(id: newLayerID, pageID: newPageID)
         let sourceLayer = descriptor.layers.first { $0.pageID == sourcePage.id }
 

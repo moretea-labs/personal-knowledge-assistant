@@ -879,3 +879,26 @@
 "Snapped to Line" = "已规整为直线";
 "Snapped to Rectangle" = "已规整为矩形";
 "Snapped to Triangle" = "已规整为三角形";
+
+/* Notebook Covers & Insert Page Sheet */
+"Page Preview" = "页面预览";
+"Forest Linen" = "森绿亚麻";
+"Navy Linen" = "藏蓝亚麻";
+"Burgundy Linen" = "酒红亚麻";
+"Minimal Slate" = "简约岩灰";
+"Minimal Cream" = "简约米白";
+"Terracotta Block" = "拼色陶土";
+"Sage Block" = "拼色鼠尾草";
+"Kraft Paper" = "牛皮纸";
+"Untitled Notebook" = "未命名笔记本";
+"Insert Position" = "插入位置";
+"Before Current" = "当前页前";
+"After Current" = "当前页后";
+"At End" = "末尾";
+"Paper Template" = "纸张模板";
+"Duplicate Current Page" = "复制当前页";
+"Copies ink, diagrams, and template after this page." = "在当前页后复制墨迹、图形与纸张模板。";
+"New page will be inserted at page %lld." = "新页面将插入到第 %lld 页。";
+"New page will be appended at page %lld." = "新页面将添加到末尾第 %lld 页。";
+"Live Page" = "实时页面";
+"Notebook Cover" = "笔记本封面";

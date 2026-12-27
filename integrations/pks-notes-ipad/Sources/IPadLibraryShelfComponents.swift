@@ -96,6 +96,7 @@ struct IPadShelfCardCover: View {
     @EnvironmentObject private var appearance: IPadAppearanceStore
     @State private var thumbnail: UIImage?
     @State private var excerpt: String?
+    @State private var coverStyle: LeafspanNotebookCoverStyle = .none
     @State private var refreshRevision = 0
 
     init(item: LeafspanDocument, isFavorite: Bool, badgeLabel: String) {
@@ -106,6 +107,10 @@ struct IPadShelfCardCover: View {
         case .pdf, .image, .handwritten:
             _thumbnail = State(initialValue: IPadShelfThumbnailCache.shared.cachedImage(forPath: item.id))
             _excerpt = State(initialValue: nil)
+            if item.kind == .handwritten,
+               let cachedCover = IPadNotebookCoverCache.shared.cachedCoverStyle(forPath: item.url.standardizedFileURL.path) {
+                _coverStyle = State(initialValue: cachedCover)
+            }
         case .markdown:
             _thumbnail = State(initialValue: nil)
             _excerpt = State(initialValue: IPadShelfThumbnailCache.shared.cachedExcerpt(forPath: item.id, modifiedAt: item.modifiedAt))
@@ -120,6 +125,12 @@ struct IPadShelfCardCover: View {
         ZStack(alignment: .topTrailing) {
             if item.kind == .folder {
                 folderCover(tint: tint)
+            } else if item.kind == .handwritten, coverStyle.isHardcover {
+                IPadNotebookCoverView(
+                    title: item.name,
+                    style: coverStyle,
+                    badgeLabel: badgeLabel
+                )
             } else {
                 documentCover(tint: tint)
             }
@@ -135,13 +146,23 @@ struct IPadShelfCardCover: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: .leafspanThumbnailDidInvalidate)) { note in
             if let path = note.object as? String,
-               path == item.id {
+               path == item.id || path == item.url.standardizedFileURL.path {
+                if item.kind == .handwritten {
+                    IPadNotebookCoverCache.shared.invalidate(forPath: item.url.standardizedFileURL.path)
+                }
                 refreshRevision &+= 1
             }
         }
         .task(id: "\(item.id)#\(refreshRevision)") {
             switch item.kind {
             case .pdf, .image, .handwritten:
+                if item.kind == .handwritten {
+                    let loadedCover = await IPadNotebookCoverCache.shared.loadCoverStyle(for: item.url)
+                    if !Task.isCancelled && coverStyle != loadedCover {
+                        coverStyle = loadedCover
+                    }
+                    if loadedCover.isHardcover { return }
+                }
                 if let cached = IPadShelfThumbnailCache.shared.cachedImage(forPath: item.id) {
                     if thumbnail !== cached { thumbnail = cached }
                 } else {

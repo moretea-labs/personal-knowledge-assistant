@@ -254,6 +254,8 @@ struct IPadHandwrittenNoteView: View {
     @State private var statusMessage: String?
     @State private var isExporting = false
     @State private var showsPagesPopover = false
+    @State private var showsInsertPageSheet = false
+    @State private var showsCoverPickerSheet = false
     @State private var activePageConfirmation: IPadHandwrittenPageConfirmation?
     @StateObject private var pagesFollowUp = IPadHandwrittenPagesFollowUpController()
     @StateObject private var ocrFollowUp = IPadHandwrittenOCRFollowUpController()
@@ -410,7 +412,7 @@ struct IPadHandwrittenNoteView: View {
                 viewport: inkState.viewport,
                 canvasSize: activeCanvasSize,
                 isInfiniteCanvas: isInfiniteCanvas,
-                paperTemplate: paperTemplate,
+                paperTemplate: activePagePaperTemplate,
                 paperColorStyle: paperColorStyle
             )
             .ignoresSafeArea(edges: .bottom)
@@ -1283,6 +1285,37 @@ struct IPadHandwrittenNoteView: View {
                     ) {
                         pagesPopover
                     }
+                    .sheet(isPresented: $showsInsertPageSheet) {
+                        IPadInsertPageSheet(
+                            currentPageNumber: currentPageIndex + 1,
+                            totalPages: activePageCount,
+                            defaultTemplate: activePagePaperTemplate,
+                            onInsert: { position, template in
+                                showsInsertPageSheet = false
+                                insertNewPage(position: position, template: template)
+                            },
+                            onDuplicateCurrent: {
+                                showsInsertPageSheet = false
+                                duplicatePage(at: currentPageIndex)
+                            },
+                            onCancel: {
+                                showsInsertPageSheet = false
+                            }
+                        )
+                    }
+                    .sheet(isPresented: $showsCoverPickerSheet) {
+                        IPadNotebookCoverPickerSheet(
+                            notebookTitle: url.deletingPathExtension().lastPathComponent,
+                            currentStyle: descriptor?.coverStyle ?? .none,
+                            onSelect: { style in
+                                updateCoverStyle(style)
+                                showsCoverPickerSheet = false
+                            },
+                            onCancel: {
+                                showsCoverPickerSheet = false
+                            }
+                        )
+                    }
                     .sheet(
                         isPresented: Binding(
                             get: {
@@ -1315,7 +1348,7 @@ struct IPadHandwrittenNoteView: View {
                     if !isReadOnly {
                         dividerBar
                         Button {
-                            addNewPage()
+                            showsInsertPageSheet = true
                         } label: {
                             HStack(spacing: 4) {
                                 Image(systemName: "plus")
@@ -1345,7 +1378,7 @@ struct IPadHandwrittenNoteView: View {
                     Picker(
                         String(localized: "Paper"),
                         selection: Binding(
-                            get: { paperTemplate },
+                            get: { activePagePaperTemplate },
                             set: { updatePaperStyle(template: $0, colorStyle: paperColorStyle) }
                         )
                     ) {
@@ -1370,6 +1403,13 @@ struct IPadHandwrittenNoteView: View {
                     }
 
                     Divider()
+                    Button {
+                        showsCoverPickerSheet = true
+                    } label: {
+                        Label(String(localized: "Notebook Cover"), systemImage: "book.closed")
+                    }
+                    .accessibilityIdentifier("leafspan.handwritten.notebookCover")
+
                     Button {
                         toggleCanvasMode()
                     } label: {
@@ -1591,7 +1631,11 @@ struct IPadHandwrittenNoteView: View {
             newSize = LeafspanInkPaperPreset.infinite.canvasSize()
         }
         current.pages = current.pages.map {
-            LeafspanInkPageDescriptor(id: $0.id, coordinateSpace: LeafspanInkCoordinateSpace(canvasSize: newSize))
+            LeafspanInkPageDescriptor(
+                id: $0.id,
+                coordinateSpace: LeafspanInkCoordinateSpace(canvasSize: newSize),
+                paperTemplate: $0.paperTemplate
+            )
         }
         LeafspanDiagramLayoutEngine.recenterNodes(in: &current, from: oldSize, to: newSize, clampInsidePaper: current.canvasMode == .paged)
         descriptor = current
@@ -1606,9 +1650,13 @@ struct IPadHandwrittenNoteView: View {
         paperTemplate = template
         paperColorStyle = colorStyle
         guard var current = descriptor else { return }
-        guard current.paperTemplate != template || current.paperColorStyle != colorStyle else { return }
+        let hasPageOverride = current.pages.indices.contains(currentPageIndex) && current.pages[currentPageIndex].paperTemplate != nil
+        guard current.paperTemplate != template || current.paperColorStyle != colorStyle || hasPageOverride else { return }
         current.paperTemplate = template
         current.paperColorStyle = colorStyle
+        if current.pages.indices.contains(currentPageIndex) {
+            current.pages[currentPageIndex].paperTemplate = nil
+        }
         descriptor = current
         UserDefaults.standard.removeObject(forKey: paperPreferenceKey)
         persistDescriptor(current)
@@ -2623,6 +2671,51 @@ struct IPadHandwrittenNoteView: View {
         currentPageIndex = index
     }
 
+    private var activePagePaperTemplate: LeafspanInkPaperTemplate {
+        guard let desc = descriptor, desc.pages.indices.contains(currentPageIndex) else {
+            return paperTemplate
+        }
+        return desc.effectivePaperTemplate(for: desc.pages[currentPageIndex])
+    }
+
+    private func updateCoverStyle(_ style: LeafspanNotebookCoverStyle) {
+        guard var current = descriptor else { return }
+        let normalized: LeafspanNotebookCoverStyle? = (style == .none) ? nil : style
+        guard current.coverStyle != normalized else { return }
+        current.coverStyle = normalized
+        descriptor = current
+        let key = url.standardizedFileURL.path
+        IPadNotebookCoverCache.shared.setCoverStyle(style, forPath: key)
+        NotificationCenter.default.post(name: .leafspanThumbnailDidInvalidate, object: key)
+        persistDescriptor(current)
+    }
+
+    private func insertNewPage(
+        position: LeafspanDiagramMutator.PageInsertionPosition,
+        template: LeafspanInkPaperTemplate
+    ) {
+        saveTask?.cancel()
+        guard var current = descriptor else { return }
+        let inserted = LeafspanDiagramMutator.insertPage(
+            position: position,
+            currentIndex: currentPageIndex,
+            paperTemplate: template,
+            in: &current
+        )
+        descriptor = current
+        if loadedLayer != nil {
+            flushCurrentPageSync()
+        } else {
+            persistDescriptor(current)
+        }
+        if let previousPageID = loadedLayer?.pageID {
+            saveCurrentPageEditHistory(for: previousPageID)
+        }
+        loadedLayer = nil
+        IPadHandwrittenHaptics.pageTurn()
+        showPage(at: inserted.insertIndex)
+    }
+
     private func addNewPage() {
         saveTask?.cancel()
         guard var current = descriptor else { return }
@@ -3026,8 +3119,8 @@ struct IPadHandwrittenNoteView: View {
             },
             onAddPage: {
                 pagesFollowUp.cancelPending()
-                addNewPage()
                 showsPagesPopover = false
+                showsInsertPageSheet = true
             },
             onDone: {
                 pagesFollowUp.cancelPending()

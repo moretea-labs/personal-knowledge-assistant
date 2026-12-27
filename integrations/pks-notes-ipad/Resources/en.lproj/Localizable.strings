@@ -879,3 +879,26 @@
 "Snapped to Line" = "Snapped to Line";
 "Snapped to Rectangle" = "Snapped to Rectangle";
 "Snapped to Triangle" = "Snapped to Triangle";
+
+/* Notebook Covers & Insert Page Sheet */
+"Page Preview" = "Page Preview";
+"Forest Linen" = "Forest Linen";
+"Navy Linen" = "Navy Linen";
+"Burgundy Linen" = "Burgundy Linen";
+"Minimal Slate" = "Minimal Slate";
+"Minimal Cream" = "Minimal Cream";
+"Terracotta Block" = "Terracotta Block";
+"Sage Block" = "Sage Block";
+"Kraft Paper" = "Kraft Paper";
+"Untitled Notebook" = "Untitled Notebook";
+"Insert Position" = "Insert Position";
+"Before Current" = "Before Current";
+"After Current" = "After Current";
+"At End" = "At End";
+"Paper Template" = "Paper Template";
+"Duplicate Current Page" = "Duplicate Current Page";
+"Copies ink, diagrams, and template after this page." = "Copies ink, diagrams, and template after this page.";
+"New page will be inserted at page %lld." = "New page will be inserted at page %lld.";
+"New page will be appended at page %lld." = "New page will be appended at page %lld.";
+"Live Page" = "Live Page";
+"Notebook Cover" = "Notebook Cover";

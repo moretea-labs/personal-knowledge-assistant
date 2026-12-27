@@ -151,13 +151,30 @@ public enum LeafspanInkPayloadFormat: String, Codable, Hashable, Sendable {
 public struct LeafspanInkPageDescriptor: Codable, Equatable, Sendable {
     public let id: LeafspanInkPageID
     public var coordinateSpace: LeafspanInkCoordinateSpace
+    /// Optional per-page paper template override. When `nil`, the document's `paperTemplate` applies.
+    public var paperTemplate: LeafspanInkPaperTemplate?
 
     public init(
         id: LeafspanInkPageID,
-        coordinateSpace: LeafspanInkCoordinateSpace
+        coordinateSpace: LeafspanInkCoordinateSpace,
+        paperTemplate: LeafspanInkPaperTemplate? = nil
     ) {
         self.id = id
         self.coordinateSpace = coordinateSpace
+        self.paperTemplate = paperTemplate
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id
+        case coordinateSpace
+        case paperTemplate
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(LeafspanInkPageID.self, forKey: .id)
+        coordinateSpace = try container.decode(LeafspanInkCoordinateSpace.self, forKey: .coordinateSpace)
+        paperTemplate = try container.decodeIfPresent(LeafspanInkPaperTemplate.self, forKey: .paperTemplate)
     }
 }
 
@@ -244,6 +261,24 @@ public enum LeafspanInkPaperColorStyle: String, Codable, CaseIterable, Hashable,
     case dark
 
     public var id: String { rawValue }
+}
+
+public enum LeafspanNotebookCoverStyle: String, Codable, CaseIterable, Hashable, Sendable, Identifiable {
+    case none
+    case linenForest
+    case linenNavy
+    case linenBurgundy
+    case minimalSlate
+    case minimalCream
+    case colorblockTerracotta
+    case colorblockSage
+    case kraft
+
+    public var id: String { rawValue }
+
+    public var isHardcover: Bool {
+        self != .none
+    }
 }
 
 public enum LeafspanCanvasNodeShape: String, Codable, CaseIterable, Hashable, Sendable {
@@ -433,6 +468,8 @@ public struct LeafspanInkDocumentDescriptor: Codable, Equatable, Sendable {
     public var orientation: LeafspanInkPageOrientation
     public var paperTemplate: LeafspanInkPaperTemplate
     public var paperColorStyle: LeafspanInkPaperColorStyle
+    /// Optional notebook cover style for library shelf presentation. `nil` or `.none` shows the live page thumbnail.
+    public var coverStyle: LeafspanNotebookCoverStyle?
     public var pages: [LeafspanInkPageDescriptor]
     public var layers: [LeafspanInkLayerDescriptor]
     public var nodes: [LeafspanCanvasNode]
@@ -447,6 +484,7 @@ public struct LeafspanInkDocumentDescriptor: Codable, Equatable, Sendable {
         orientation: LeafspanInkPageOrientation = .portrait,
         paperTemplate: LeafspanInkPaperTemplate = .dotGrid,
         paperColorStyle: LeafspanInkPaperColorStyle = .theme,
+        coverStyle: LeafspanNotebookCoverStyle? = nil,
         pages: [LeafspanInkPageDescriptor],
         layers: [LeafspanInkLayerDescriptor],
         nodes: [LeafspanCanvasNode] = [],
@@ -460,6 +498,7 @@ public struct LeafspanInkDocumentDescriptor: Codable, Equatable, Sendable {
         self.orientation = orientation
         self.paperTemplate = paperTemplate
         self.paperColorStyle = paperColorStyle
+        self.coverStyle = coverStyle
         self.pages = pages
         self.layers = layers
         self.nodes = nodes
@@ -475,6 +514,7 @@ public struct LeafspanInkDocumentDescriptor: Codable, Equatable, Sendable {
         case orientation
         case paperTemplate
         case paperColorStyle
+        case coverStyle
         case pages
         case layers
         case nodes
@@ -491,12 +531,18 @@ public struct LeafspanInkDocumentDescriptor: Codable, Equatable, Sendable {
         orientation = try container.decodeIfPresent(LeafspanInkPageOrientation.self, forKey: .orientation) ?? .portrait
         paperTemplate = try container.decodeIfPresent(LeafspanInkPaperTemplate.self, forKey: .paperTemplate) ?? .dotGrid
         paperColorStyle = try container.decodeIfPresent(LeafspanInkPaperColorStyle.self, forKey: .paperColorStyle) ?? .theme
+        coverStyle = try container.decodeIfPresent(LeafspanNotebookCoverStyle.self, forKey: .coverStyle)
         pages = try container.decode([LeafspanInkPageDescriptor].self, forKey: .pages)
         layers = try container.decode([LeafspanInkLayerDescriptor].self, forKey: .layers)
         nodes = try container.decodeIfPresent([LeafspanCanvasNode].self, forKey: .nodes) ?? []
         connectors = try container.decodeIfPresent([LeafspanCanvasConnector].self, forKey: .connectors) ?? []
         recognizedTextByPage = try container.decodeIfPresent([String: String].self, forKey: .recognizedTextByPage) ?? [:]
         ocrSourceHashesByPage = try container.decodeIfPresent([String: String].self, forKey: .ocrSourceHashesByPage) ?? [:]
+    }
+
+    /// Resolves the effective paper template for a specific page, falling back to the document default.
+    public func effectivePaperTemplate(for page: LeafspanInkPageDescriptor) -> LeafspanInkPaperTemplate {
+        page.paperTemplate ?? paperTemplate
     }
 
     /// Fast deterministic FNV-1a 64-bit fingerprint for incremental per-page OCR indexing.
