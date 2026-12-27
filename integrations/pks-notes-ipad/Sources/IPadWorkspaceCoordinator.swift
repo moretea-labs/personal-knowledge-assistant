@@ -1224,7 +1224,7 @@ final class IPadWorkspaceCoordinator: ObservableObject {
     }
 
     @discardableResult
-    func importDocument(from sourceURL: URL, inDirectory customDir: URL? = nil) -> LeafspanDocument? {
+    func importDocument(from sourceURL: URL, inDirectory customDir: URL? = nil, selectImmediately: Bool = true) -> LeafspanDocument? {
         guard let dir = customDir ?? creationDirectory() else { return nil }
         let didAccess = sourceURL.startAccessingSecurityScopedResource()
         defer { if didAccess { sourceURL.stopAccessingSecurityScopedResource() } }
@@ -1245,7 +1245,9 @@ final class IPadWorkspaceCoordinator: ObservableObject {
             try LeafspanSafeFileCopier.copyItemSafely(from: sourceURL, to: destination, workspaceRoot: root)
             let imported = LeafspanDocument(url: destination, kind: kind, modifiedAt: Date())
             applyLocalInsert(imported)
-            selectedDocument = imported
+            if selectImmediately {
+                selectedDocument = imported
+            }
             return imported
         } catch LeafspanSafeCopyError.cloudPlaceholderNotDownloaded {
             errorMessage = String(localized: "This file is stored in iCloud and has not finished downloading.")

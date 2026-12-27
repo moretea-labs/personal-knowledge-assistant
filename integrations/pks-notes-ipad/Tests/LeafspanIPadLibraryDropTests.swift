@@ -101,4 +101,45 @@ final class LeafspanIPadLibraryDropTests: XCTestCase {
             "Moved 1 and imported 2 items to Study"
         )
     }
+
+    func testFallbackDocumentDetectsDirectoryKind() throws {
+        let root = try makeTempWorkspace()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let folderURL = root.appendingPathComponent("Projects", isDirectory: true)
+        try FileManager.default.createDirectory(at: folderURL, withIntermediateDirectories: true)
+        let noteURL = root.appendingPathComponent("Draft.md")
+        try "# Draft".write(to: noteURL, atomically: true, encoding: .utf8)
+
+        XCTAssertEqual(IPadLibraryDropPolicy.fallbackDocument(for: folderURL).kind, .folder)
+        XCTAssertEqual(IPadLibraryDropPolicy.fallbackDocument(for: noteURL).kind, .markdown)
+    }
+
+    @MainActor
+    func testImportDocumentWithSelectImmediatelyFalseKeepsLibrarySelection() throws {
+        let root = try makeTempWorkspace()
+        let externalDir = try makeTempWorkspace()
+        defer {
+            try? FileManager.default.removeItem(at: root)
+            try? FileManager.default.removeItem(at: externalDir)
+        }
+
+        let targetFolder = root.appendingPathComponent("Inbox", isDirectory: true)
+        try FileManager.default.createDirectory(at: targetFolder, withIntermediateDirectories: true)
+        let externalNote = externalDir.appendingPathComponent("Dropped.md")
+        try "# Dropped".write(to: externalNote, atomically: true, encoding: .utf8)
+
+        let coordinator = IPadWorkspaceCoordinator()
+        coordinator.openWorkspaceForUITest(root)
+        coordinator.selectedDocument = nil
+
+        let imported = coordinator.importDocument(
+            from: externalNote,
+            inDirectory: targetFolder,
+            selectImmediately: false
+        )
+        XCTAssertNotNil(imported)
+        XCTAssertNil(coordinator.selectedDocument)
+        XCTAssertEqual(imported?.url.deletingLastPathComponent().standardizedFileURL, targetFolder.standardizedFileURL)
+    }
 }

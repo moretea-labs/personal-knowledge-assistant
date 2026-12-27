@@ -50,6 +50,15 @@ enum IPadLibraryDropPolicy {
         return .importExternal(sourceURL: droppedURL)
     }
 
+    static func fallbackDocument(for sourceURL: URL) -> LeafspanDocument {
+        var isDir: ObjCBool = false
+        _ = FileManager.default.fileExists(atPath: sourceURL.path, isDirectory: &isDir)
+        return LeafspanDocument(
+            url: sourceURL,
+            kind: LeafspanDocumentKind(url: sourceURL, isDirectory: isDir.boolValue)
+        )
+    }
+
     static func summaryToast(
         movedCount: Int,
         importedCount: Int,

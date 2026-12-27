@@ -805,12 +805,12 @@ struct IPadLibraryHubView: View {
             ) {
             case .move(let sourceURL):
                 let doc = workspace.document(at: sourceURL)
-                    ?? LeafspanDocument(url: sourceURL, kind: LeafspanDocumentKind(url: sourceURL))
+                    ?? IPadLibraryDropPolicy.fallbackDocument(for: sourceURL)
                 if workspace.moveDocument(doc, toFolder: destination) {
                     movedCount += 1
                 }
             case .importExternal(let sourceURL):
-                if workspace.importDocument(from: sourceURL, inDirectory: destination) != nil {
+                if workspace.importDocument(from: sourceURL, inDirectory: destination, selectImmediately: false) != nil {
                     importedCount += 1
                 }
             case .ignored:
