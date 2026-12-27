@@ -108,6 +108,14 @@ public enum LeafspanCloudFileInspector: Sendable {
            !fileManager.isReadableFile(atPath: target.path) {
             return .permissionRevoked
         }
+        if target.pathExtension.lowercased() == "leafnote" {
+            var isDirectory: ObjCBool = false
+            if fileManager.fileExists(atPath: target.path, isDirectory: &isDirectory),
+               isDirectory.boolValue,
+               !evictedItemURLs(under: target, maxEntries: 128, fileManager: fileManager).isEmpty {
+                return .metadataOnly
+            }
+        }
         guard isCloudBackedURL(target, fileManager: fileManager) else {
             return .local
         }
@@ -115,6 +123,83 @@ public enum LeafspanCloudFileInspector: Sendable {
             return .providerSyncUnknown
         }
         return .downloaded
+    }
+
+    public static func downloadTargetURL(
+        for url: URL,
+        fileManager: FileManager = .default
+    ) -> URL {
+        let target = url.standardizedFileURL
+        if !fileManager.fileExists(atPath: target.path) {
+            let placeholder = hiddenICloudPlaceholderURL(for: target)
+            if fileManager.fileExists(atPath: placeholder.path) {
+                return placeholder
+            }
+        }
+        return target
+    }
+
+    /// Collects evicted/dataless files or `.icloud` placeholders for a single file,
+    /// `.leafnote` package bundle, or folder (bounded by `maxEntries`).
+    public static func evictedItemURLs(
+        under url: URL,
+        maxEntries: Int = 512,
+        fileManager: FileManager = .default
+    ) -> [URL] {
+        guard maxEntries > 0 else { return [] }
+        let target = url.standardizedFileURL
+        var isDirectory: ObjCBool = false
+        let exists = fileManager.fileExists(atPath: target.path, isDirectory: &isDirectory)
+        if !exists {
+            if hasEvictedPlaceholder(at: target, fileManager: fileManager) {
+                return [downloadTargetURL(for: target, fileManager: fileManager)]
+            }
+            return []
+        }
+        guard isDirectory.boolValue else {
+            return hasEvictedPlaceholder(at: target, fileManager: fileManager) ? [target] : []
+        }
+        guard let enumerator = fileManager.enumerator(
+            at: target,
+            includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey, .ubiquitousItemDownloadingStatusKey],
+            options: []
+        ) else {
+            return []
+        }
+        var evicted: [URL] = []
+        var visited = 0
+        for case let entryURL as URL in enumerator {
+            visited += 1
+            if visited > maxEntries {
+                break
+            }
+            let values = try? entryURL.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+            if values?.isSymbolicLink == true {
+                continue
+            }
+            if values?.isDirectory == true {
+                continue
+            }
+            if hasEvictedPlaceholder(at: entryURL, fileManager: fileManager) {
+                evicted.append(downloadTargetURL(for: entryURL, fileManager: fileManager))
+            }
+        }
+        return evicted
+    }
+
+    /// Triggers ubiquitous cloud downloads for any evicted file or stub under `url`.
+    /// Returns the number of items requested to download.
+    @discardableResult
+    public static func startDownloadingEvictedItems(
+        under url: URL,
+        maxEntries: Int = 512,
+        fileManager: FileManager = .default
+    ) -> Int {
+        let evicted = evictedItemURLs(under: url, maxEntries: maxEntries, fileManager: fileManager)
+        for itemURL in evicted {
+            try? fileManager.startDownloadingUbiquitousItem(at: itemURL)
+        }
+        return evicted.count
     }
 }
 

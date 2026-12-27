@@ -67,10 +67,26 @@ struct IPadLibraryDocumentContextMenu: View {
                     }
                 }
             }
+            if LeafspanCloudFileInspector.isCloudBackedURL(item.url)
+                || LeafspanCloudFileInspector.hasEvictedPlaceholder(at: item.url) {
+                Button {
+                    IPadCloudDownloadActions.triggerDownload(for: item.url)
+                } label: {
+                    Label(String(localized: "Download Locally"), systemImage: "icloud.and.arrow.down")
+                }
+            }
             Button { platform.share(url: item.url) } label: { Label(String(localized: "Share"), systemImage: "square.and.arrow.up") }
             Divider()
             Button(role: .destructive) { onDeleteDocument(item) } label: { Label(String(localized: "Delete"), systemImage: "trash") }
         } else if item.kind == .folder {
+            if LeafspanCloudFileInspector.isCloudBackedURL(item.url) {
+                Button {
+                    IPadCloudDownloadActions.triggerDownload(for: item.url)
+                } label: {
+                    Label(String(localized: "Download Folder Locally"), systemImage: "icloud.and.arrow.down")
+                }
+                Divider()
+            }
             Button { onRenameDocument(item) } label: { Label(String(localized: "Rename"), systemImage: "pencil") }
             if let rootURL = workspace.root {
                 let rootPath = rootURL.standardized.path
@@ -128,6 +144,10 @@ struct IPadLibraryShelfCard<MenuContent: View>: View {
                     isFavorite: item.kind.opensInsideLeafspan && workspace.isFavorite(item),
                     badgeLabel: IPadLibraryFormatters.kindBadgeLabel(for: item.kind)
                 )
+                .overlay(alignment: .topLeading) {
+                    IPadCloudStatusBadge(url: item.url, showsPillBackground: true)
+                        .padding(8)
+                }
                 .overlay(alignment: .topTrailing) {
                     if isSelecting {
                         Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
@@ -262,6 +282,10 @@ struct IPadLibraryShelfListRow<MenuContent: View>: View {
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier("leafspan.library.row.\(item.url.lastPathComponent)")
+
+            if item.kind.opensInsideLeafspan {
+                IPadCloudStatusBadge(url: item.url)
+            }
 
             if item.kind.opensInsideLeafspan {
                 Button {

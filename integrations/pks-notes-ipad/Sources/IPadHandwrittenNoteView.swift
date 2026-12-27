@@ -2163,6 +2163,9 @@ struct IPadHandwrittenNoteView: View {
                    !report.isComplete,
                    (!report.evictedLayerIDs.isEmpty || report.hasUnresolvedConflicts || LeafspanCloudFileInspector.isCloudBackedURL(url)) {
                     packageIntegrityReport = report
+                    if !report.evictedLayerIDs.isEmpty {
+                        IPadCloudDownloadActions.triggerDownload(for: url)
+                    }
                 } else {
                     packageIntegrityReport = nil
                 }

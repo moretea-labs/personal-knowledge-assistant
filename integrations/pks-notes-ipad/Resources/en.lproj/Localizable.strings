@@ -519,6 +519,8 @@
 "Cloud synced" = "Cloud synced";
 "Cloud placeholder" = "Cloud placeholder";
 "Downloading from cloud" = "Downloading from cloud";
+"Download Locally" = "Download Locally";
+"Download Folder Locally" = "Download Folder Locally";
 "Cloud conflict detected" = "Cloud conflict detected";
 "Cloud permission needed" = "Cloud permission needed";
 "Saved locally" = "Saved locally";

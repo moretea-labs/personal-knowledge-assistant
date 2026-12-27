@@ -135,4 +135,39 @@ final class CloudWorkspaceCoordinatorTests: XCTestCase {
         XCTAssertTrue(completeReport.missingLayerIDs.isEmpty)
         XCTAssertTrue(completeReport.evictedLayerIDs.isEmpty)
     }
+
+    func testPackageAwareEvictedDetectionAndDownloadTarget() throws {
+        let dir = try makeTempDir()
+        let packageURL = dir.appendingPathComponent("Lecture.leafnote", isDirectory: true)
+        let layersDir = packageURL.appendingPathComponent("layers", isDirectory: true)
+        try FileManager.default.createDirectory(at: layersDir, withIntermediateDirectories: true)
+        try Data("{}".utf8).write(to: packageURL.appendingPathComponent("manifest.json"))
+
+        // Clean local package
+        XCTAssertEqual(LeafspanCloudFileInspector.status(for: packageURL), .local)
+        XCTAssertTrue(LeafspanCloudFileInspector.evictedItemURLs(under: packageURL).isEmpty)
+
+        // Add hidden .icloud stub inside the .leafnote package
+        let evictedLayerStub = layersDir.appendingPathComponent(".layer-1.bin.icloud")
+        try Data().write(to: evictedLayerStub)
+
+        XCTAssertEqual(LeafspanCloudFileInspector.status(for: packageURL), .metadataOnly)
+        let found = LeafspanCloudFileInspector.evictedItemURLs(under: packageURL)
+        XCTAssertEqual(found.map(\.lastPathComponent), [".layer-1.bin.icloud"])
+
+        let logicalURL = layersDir.appendingPathComponent("layer-1.bin")
+        XCTAssertEqual(
+            LeafspanCloudFileInspector.downloadTargetURL(for: logicalURL).standardizedFileURL,
+            evictedLayerStub.standardizedFileURL
+        )
+
+        // Folder-level scan skips symlinks and reports nested stubs
+        let symlink = dir.appendingPathComponent("link-to-package")
+        try FileManager.default.createSymbolicLink(at: symlink, withDestinationURL: packageURL)
+        let folderEvicted = LeafspanCloudFileInspector.evictedItemURLs(under: dir)
+        XCTAssertEqual(folderEvicted.map(\.lastPathComponent), [".layer-1.bin.icloud"])
+
+        // Request download returns count without throwing on local test stubs
+        XCTAssertEqual(LeafspanCloudFileInspector.startDownloadingEvictedItems(under: packageURL), 1)
+    }
 }

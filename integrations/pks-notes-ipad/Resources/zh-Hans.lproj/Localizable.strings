@@ -519,6 +519,8 @@
 "Cloud synced" = "云盘已同步";
 "Cloud placeholder" = "云端占位文件";
 "Downloading from cloud" = "正在从云端下载";
+"Download Locally" = "下载到本地";
+"Download Folder Locally" = "下载此文件夹到本地";
 "Cloud conflict detected" = "检测到云端冲突";
 "Cloud permission needed" = "需要云盘访问权限";
 "Saved locally" = "已本地保存";

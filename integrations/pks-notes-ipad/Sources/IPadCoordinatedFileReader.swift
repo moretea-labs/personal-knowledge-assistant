@@ -279,8 +279,25 @@ final class IPadCloudStatusRefreshCoalescer {
     }
 }
 
+@MainActor
+enum IPadCloudDownloadActions {
+    static func triggerDownload(for url: URL) {
+        let target = url.standardizedFileURL
+        Task.detached(priority: .utility) {
+            let scoped = target.startAccessingSecurityScopedResource()
+            defer {
+                if scoped {
+                    target.stopAccessingSecurityScopedResource()
+                }
+            }
+            _ = LeafspanCloudFileInspector.startDownloadingEvictedItems(under: target)
+        }
+    }
+}
+
 struct IPadCloudStatusBadge: View {
     let url: URL
+    var showsPillBackground: Bool = false
     @State private var status: LeafspanCloudFileStatus = .local
     @State private var presenter: LeafspanDocumentFilePresenter?
     @State private var refreshCoalescer = IPadCloudStatusRefreshCoalescer()
@@ -288,10 +305,17 @@ struct IPadCloudStatusBadge: View {
     var body: some View {
         Group {
             if let badge = descriptor(for: status) {
-                Image(systemName: badge.symbol)
+                let icon = Image(systemName: badge.symbol)
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(badge.color)
                     .accessibilityLabel(badge.label)
+                if showsPillBackground {
+                    icon
+                        .padding(5)
+                        .background(.ultraThinMaterial, in: Circle())
+                } else {
+                    icon
+                }
             }
         }
         .task(id: url) {
