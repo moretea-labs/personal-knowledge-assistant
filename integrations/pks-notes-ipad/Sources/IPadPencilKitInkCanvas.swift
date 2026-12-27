@@ -9,8 +9,9 @@ final class IPadCanvasViewportState: ObservableObject {
     @Published var contentOffset: CGPoint = .zero
     @Published var zoomScale: CGFloat = 1.0
     @Published var viewportSize: CGSize = CGSize(width: 900, height: 700)
+    @Published var contentSize: CGSize = .zero
 
-    func update(offset: CGPoint, zoom: CGFloat, viewport: CGSize? = nil) {
+    func update(offset: CGPoint, zoom: CGFloat, viewport: CGSize? = nil, contentSize nextContentSize: CGSize? = nil) {
         let clampedZoom = max(0.2, zoom)
         var changed = false
         if abs(contentOffset.x - offset.x) > 0.5 || abs(contentOffset.y - offset.y) > 0.5 {
@@ -24,6 +25,11 @@ final class IPadCanvasViewportState: ObservableObject {
         if let viewport, viewport.width > 50, viewport.height > 50,
            (abs(viewportSize.width - viewport.width) > 2 || abs(viewportSize.height - viewport.height) > 2) {
             viewportSize = viewport
+            changed = true
+        }
+        if let nextContentSize, nextContentSize.width > 0, nextContentSize.height > 0,
+           (abs(contentSize.width - nextContentSize.width) > 1 || abs(contentSize.height - nextContentSize.height) > 1) {
+            contentSize = nextContentSize
             changed = true
         }
         _ = changed
@@ -147,7 +153,7 @@ final class IPadInkHostState: ObservableObject {
     var onEraserAutoReturned: ((LeafspanInkToolState) -> Void)?
 
     private weak var undoManager: UndoManager?
-    private var pendingViewportUpdate: (offset: CGPoint, zoom: CGFloat, viewport: CGSize?)?
+    private var pendingViewportUpdate: (offset: CGPoint, zoom: CGFloat, viewport: CGSize?, contentSize: CGSize?)?
     private var viewportUpdateScheduled = false
 
     init(
@@ -327,8 +333,13 @@ final class IPadInkHostState: ObservableObject {
         }
     }
 
-    func updateViewport(offset: CGPoint, zoom: CGFloat, viewport size: CGSize? = nil) {
-        pendingViewportUpdate = (offset: offset, zoom: zoom, viewport: size ?? pendingViewportUpdate?.viewport)
+    func updateViewport(offset: CGPoint, zoom: CGFloat, viewport size: CGSize? = nil, contentSize: CGSize? = nil) {
+        pendingViewportUpdate = (
+            offset: offset,
+            zoom: zoom,
+            viewport: size ?? pendingViewportUpdate?.viewport,
+            contentSize: contentSize ?? pendingViewportUpdate?.contentSize
+        )
         guard !viewportUpdateScheduled else { return }
         viewportUpdateScheduled = true
         DispatchQueue.main.async { [weak self] in
@@ -336,7 +347,12 @@ final class IPadInkHostState: ObservableObject {
             self.viewportUpdateScheduled = false
             guard let pending = self.pendingViewportUpdate else { return }
             self.pendingViewportUpdate = nil
-            self.viewport.update(offset: pending.offset, zoom: pending.zoom, viewport: pending.viewport)
+            self.viewport.update(
+                offset: pending.offset,
+                zoom: pending.zoom,
+                viewport: pending.viewport,
+                contentSize: pending.contentSize
+            )
         }
     }
 
@@ -437,7 +453,11 @@ struct IPadPencilKitInkCanvas: UIViewRepresentable {
                 let infinite = isInfiniteCanvas
                 let readOnly = isReadOnly
                 let hiddenBars = hidesToolbars
-                let targetSize = Self.resolvedDocumentSize(canvasSize: canvasSize, isInfiniteCanvas: infinite)
+                let targetSize = Self.resolvedDocumentSize(
+                    canvasSize: canvasSize,
+                    isInfiniteCanvas: infinite,
+                    drawingBounds: resolvedDrawing.bounds
+                )
                 DispatchQueue.main.async {
                     if infinite {
                         Self.centerCanvas(canvas, animated: false)
@@ -471,7 +491,12 @@ struct IPadPencilKitInkCanvas: UIViewRepresentable {
         if context.coordinator.appliedResetRevision != host.resetViewportRevision {
             context.coordinator.appliedResetRevision = host.resetViewportRevision
             let infinite = isInfiniteCanvas
-            let targetSize = Self.resolvedDocumentSize(canvasSize: canvasSize, isInfiniteCanvas: infinite)
+            let targetSize = Self.resolvedDocumentSize(
+                canvasSize: canvasSize,
+                isInfiniteCanvas: infinite,
+                drawingBounds: canvas.drawing.bounds,
+                currentDocumentSize: context.coordinator.documentSize
+            )
             let targetScale = infinite ? 1.0 : Self.fitZoomScale(for: canvas, documentSize: targetSize)
             canvas.setZoomScale(targetScale, animated: true)
             Self.applyCenteredInsets(
@@ -531,10 +556,54 @@ struct IPadPencilKitInkCanvas: UIViewRepresentable {
         }
     }
 
-    private static func resolvedDocumentSize(canvasSize: CGSize, isInfiniteCanvas: Bool) -> CGSize {
-        let width = isInfiniteCanvas ? max(2400, canvasSize.width) : max(320, canvasSize.width)
-        let height = isInfiniteCanvas ? max(2400, canvasSize.height) : max(320, canvasSize.height)
+    static func resolvedDocumentSize(
+        canvasSize: CGSize,
+        isInfiniteCanvas: Bool,
+        drawingBounds: CGRect = .null,
+        currentDocumentSize: CGSize = .zero,
+        expandMargin: CGFloat = 480,
+        expandStep: CGFloat = 600
+    ) -> CGSize {
+        guard isInfiniteCanvas else {
+            return CGSize(width: max(320, canvasSize.width), height: max(320, canvasSize.height))
+        }
+        let safeCurrentW = currentDocumentSize.width.isFinite ? currentDocumentSize.width : 0
+        let safeCurrentH = currentDocumentSize.height.isFinite ? currentDocumentSize.height : 0
+        var width = max(2400, canvasSize.width, safeCurrentW)
+        var height = max(2400, canvasSize.height, safeCurrentH)
+        let step = max(120, expandStep)
+        let margin = max(0, expandMargin)
+        if !drawingBounds.isNull, !drawingBounds.isEmpty,
+           drawingBounds.maxX.isFinite, drawingBounds.maxY.isFinite {
+            if drawingBounds.maxX + margin > width {
+                width = ceil((drawingBounds.maxX + margin) / step) * step
+            }
+            if drawingBounds.maxY + margin > height {
+                height = ceil((drawingBounds.maxY + margin) / step) * step
+            }
+        }
         return CGSize(width: width, height: height)
+    }
+
+    static func preservedFocalOffset(
+        previousOffset: CGPoint,
+        previousViewport: CGSize,
+        newViewport: CGSize,
+        zoomScale: CGFloat,
+        contentSize: CGSize
+    ) -> CGPoint {
+        let scale = max(0.2, zoomScale.isFinite ? zoomScale : 1.0)
+        guard previousViewport.width > 50, previousViewport.height > 50,
+              newViewport.width > 50, newViewport.height > 50 else {
+            return previousOffset
+        }
+        let centerDocX = (previousOffset.x + previousViewport.width / 2) / scale
+        let centerDocY = (previousOffset.y + previousViewport.height / 2) / scale
+        let maxOffsetX = max(0, contentSize.width * scale - newViewport.width)
+        let maxOffsetY = max(0, contentSize.height * scale - newViewport.height)
+        let nextX = max(0, min(maxOffsetX, centerDocX * scale - newViewport.width / 2))
+        let nextY = max(0, min(maxOffsetY, centerDocY * scale - newViewport.height / 2))
+        return CGPoint(x: nextX, y: nextY)
     }
 
     private static func fallbackScreenWidth(for canvas: PKCanvasView?) -> CGFloat {
@@ -699,14 +768,60 @@ struct IPadPencilKitInkCanvas: UIViewRepresentable {
         coordinator.isInfiniteCanvas = isInfiniteCanvas
         coordinator.isReadOnly = isReadOnly
         coordinator.hidesToolbars = hidesToolbars
+        coordinator.baseCanvasSize = canvasSize
 
-        let targetDocumentSize = Self.resolvedDocumentSize(canvasSize: canvasSize, isInfiniteCanvas: isInfiniteCanvas)
+        let targetDocumentSize = Self.resolvedDocumentSize(
+            canvasSize: canvasSize,
+            isInfiniteCanvas: isInfiniteCanvas,
+            drawingBounds: canvas.drawing.bounds,
+            currentDocumentSize: isInfiniteCanvas ? coordinator.documentSize : .zero
+        )
         if coordinator.documentSize != targetDocumentSize {
-            if abs(canvas.zoomScale - 1.0) > 0.001 {
+            let shouldResetZoom = !isInfiniteCanvas || !coordinator.didInitiallyPosition
+            if shouldResetZoom, abs(canvas.zoomScale - 1.0) > 0.001 {
                 canvas.zoomScale = 1.0
             }
             canvas.contentSize = targetDocumentSize
             coordinator.documentSize = targetDocumentSize
+            host.updateViewport(
+                offset: canvas.contentOffset,
+                zoom: canvas.zoomScale,
+                viewport: canvas.bounds.size,
+                contentSize: targetDocumentSize
+            )
+        }
+
+        if isInfiniteCanvas,
+           coordinator.didInitiallyPosition,
+           !canvas.isZooming,
+           !canvas.isDragging,
+           !canvas.isDecelerating {
+            let currentViewport = canvas.bounds.size
+            let previousViewport = coordinator.lastViewportSize
+            if previousViewport.width > 50,
+               previousViewport.height > 50,
+               currentViewport.width > 50,
+               currentViewport.height > 50,
+               (abs(previousViewport.width - currentViewport.width) > 1
+                   || abs(previousViewport.height - currentViewport.height) > 1) {
+                let nextOffset = Self.preservedFocalOffset(
+                    previousOffset: canvas.contentOffset,
+                    previousViewport: previousViewport,
+                    newViewport: currentViewport,
+                    zoomScale: canvas.zoomScale,
+                    contentSize: targetDocumentSize
+                )
+                canvas.setContentOffset(nextOffset, animated: false)
+                host.updateViewport(
+                    offset: nextOffset,
+                    zoom: canvas.zoomScale,
+                    viewport: currentViewport,
+                    contentSize: targetDocumentSize
+                )
+            }
+            if currentViewport.width > 50, currentViewport.height > 50 {
+                coordinator.lastViewportSize = currentViewport
+            }
         }
 
         Self.applyCenteredInsets(
@@ -813,6 +928,8 @@ struct IPadPencilKitInkCanvas: UIViewRepresentable {
         var didInitiallyPosition = false
         var isApplyingExternalDrawing = false
         var documentSize = CGSize(width: 1, height: 1)
+        var baseCanvasSize = CGSize(width: 1, height: 1)
+        var lastViewportSize = CGSize.zero
         var isInfiniteCanvas = false
         var isReadOnly = false
         var hidesToolbars = false
@@ -846,18 +963,46 @@ struct IPadPencilKitInkCanvas: UIViewRepresentable {
                 canvasView.drawing,
                 undoManager: canvasView.undoManager
             )
+            if isInfiniteCanvas, !canvasView.isZooming, !canvasView.isDragging {
+                expandInfiniteCanvasIfNeeded(canvasView)
+            }
+        }
+
+        private func expandInfiniteCanvasIfNeeded(_ canvasView: PKCanvasView) {
+            guard isInfiniteCanvas else { return }
+            let nextSize = IPadPencilKitInkCanvas.resolvedDocumentSize(
+                canvasSize: baseCanvasSize,
+                isInfiniteCanvas: true,
+                drawingBounds: canvasView.drawing.bounds,
+                currentDocumentSize: documentSize
+            )
+            guard nextSize.width > documentSize.width + 0.5 || nextSize.height > documentSize.height + 0.5 else {
+                return
+            }
+            documentSize = nextSize
+            canvasView.contentSize = nextSize
+            host.updateViewport(
+                offset: canvasView.contentOffset,
+                zoom: canvasView.zoomScale,
+                viewport: canvasView.bounds.size,
+                contentSize: nextSize
+            )
         }
 
         func scrollViewDidScroll(_ scrollView: UIScrollView) {
-            host.updateViewport(offset: scrollView.contentOffset, zoom: scrollView.zoomScale, viewport: scrollView.bounds.size)
+            if scrollView.bounds.width > 50, scrollView.bounds.height > 50 {
+                lastViewportSize = scrollView.bounds.size
+            }
+            host.updateViewport(offset: scrollView.contentOffset, zoom: scrollView.zoomScale, viewport: scrollView.bounds.size, contentSize: documentSize)
         }
 
         func scrollViewDidZoom(_ scrollView: UIScrollView) {
-            host.updateViewport(offset: scrollView.contentOffset, zoom: scrollView.zoomScale, viewport: scrollView.bounds.size)
+            host.updateViewport(offset: scrollView.contentOffset, zoom: scrollView.zoomScale, viewport: scrollView.bounds.size, contentSize: documentSize)
         }
 
         func scrollViewDidEndZooming(_ scrollView: UIScrollView, with view: UIView?, atScale scale: CGFloat) {
             if let canvas = scrollView as? PKCanvasView {
+                expandInfiniteCanvasIfNeeded(canvas)
                 IPadPencilKitInkCanvas.applyCenteredInsets(
                     to: canvas,
                     documentSize: documentSize,
@@ -867,11 +1012,12 @@ struct IPadPencilKitInkCanvas: UIViewRepresentable {
                     ignoreGestureState: true
                 )
             }
-            host.updateViewport(offset: scrollView.contentOffset, zoom: scrollView.zoomScale, viewport: scrollView.bounds.size)
+            host.updateViewport(offset: scrollView.contentOffset, zoom: scrollView.zoomScale, viewport: scrollView.bounds.size, contentSize: documentSize)
         }
 
         func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
             guard !decelerate, let canvas = scrollView as? PKCanvasView else { return }
+            expandInfiniteCanvasIfNeeded(canvas)
             IPadPencilKitInkCanvas.applyCenteredInsets(
                 to: canvas,
                 documentSize: documentSize,
@@ -879,11 +1025,12 @@ struct IPadPencilKitInkCanvas: UIViewRepresentable {
                 isReadOnly: isReadOnly,
                 hidesToolbars: hidesToolbars
             )
-            host.updateViewport(offset: scrollView.contentOffset, zoom: scrollView.zoomScale, viewport: scrollView.bounds.size)
+            host.updateViewport(offset: scrollView.contentOffset, zoom: scrollView.zoomScale, viewport: scrollView.bounds.size, contentSize: documentSize)
         }
 
         func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
             if let canvas = scrollView as? PKCanvasView {
+                expandInfiniteCanvasIfNeeded(canvas)
                 IPadPencilKitInkCanvas.applyCenteredInsets(
                     to: canvas,
                     documentSize: documentSize,
@@ -892,7 +1039,7 @@ struct IPadPencilKitInkCanvas: UIViewRepresentable {
                     hidesToolbars: hidesToolbars
                 )
             }
-            host.updateViewport(offset: scrollView.contentOffset, zoom: scrollView.zoomScale, viewport: scrollView.bounds.size)
+            host.updateViewport(offset: scrollView.contentOffset, zoom: scrollView.zoomScale, viewport: scrollView.bounds.size, contentSize: documentSize)
         }
 
         func pencilInteractionDidTap(_ interaction: UIPencilInteraction) {

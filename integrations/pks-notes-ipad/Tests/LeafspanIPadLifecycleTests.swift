@@ -4230,4 +4230,66 @@ final class LeafspanIPadLifecycleTests: XCTestCase {
             accuracy: 0.001
         )
     }
+
+    func testInfiniteCanvasResolvedDocumentSizeDynamicallyExpandsBeyond2400() {
+        let paged = IPadPencilKitInkCanvas.resolvedDocumentSize(
+            canvasSize: CGSize(width: 768, height: 1024),
+            isInfiniteCanvas: false,
+            drawingBounds: CGRect(x: 0, y: 0, width: 4000, height: 5000)
+        )
+        XCTAssertEqual(paged.width, 768, accuracy: 0.5)
+        XCTAssertEqual(paged.height, 1024, accuracy: 0.5)
+
+        let baseInfinite = IPadPencilKitInkCanvas.resolvedDocumentSize(
+            canvasSize: CGSize(width: 1024, height: 768),
+            isInfiniteCanvas: true,
+            drawingBounds: CGRect(x: 100, y: 100, width: 300, height: 300)
+        )
+        XCTAssertEqual(baseInfinite.width, 2400, accuracy: 0.5)
+        XCTAssertEqual(baseInfinite.height, 2400, accuracy: 0.5)
+
+        let expanded = IPadPencilKitInkCanvas.resolvedDocumentSize(
+            canvasSize: CGSize(width: 1024, height: 768),
+            isInfiniteCanvas: true,
+            drawingBounds: CGRect(x: 2100, y: 2200, width: 400, height: 500),
+            currentDocumentSize: baseInfinite
+        )
+        XCTAssertGreaterThan(expanded.width, 2400)
+        XCTAssertGreaterThan(expanded.height, 2400)
+        XCTAssertEqual(expanded.width, 3000, accuracy: 0.5)
+        XCTAssertEqual(expanded.height, 3600, accuracy: 0.5)
+
+        // Never shrinks below previously expanded canvas size
+        let retained = IPadPencilKitInkCanvas.resolvedDocumentSize(
+            canvasSize: CGSize(width: 1024, height: 768),
+            isInfiniteCanvas: true,
+            drawingBounds: CGRect(x: 100, y: 100, width: 100, height: 100),
+            currentDocumentSize: expanded
+        )
+        XCTAssertEqual(retained.width, expanded.width, accuracy: 0.5)
+        XCTAssertEqual(retained.height, expanded.height, accuracy: 0.5)
+    }
+
+    func testInfiniteCanvasPreservedFocalOffsetKeepsDocumentCenterOnResize() {
+        let contentSize = CGSize(width: 3600, height: 3600)
+        let zoom: CGFloat = 1.5
+        let previousViewport = CGSize(width: 1000, height: 700)
+        let previousOffset = CGPoint(x: 1200, y: 900)
+        let previousCenterDocX = (previousOffset.x + previousViewport.width / 2) / zoom
+        let previousCenterDocY = (previousOffset.y + previousViewport.height / 2) / zoom
+
+        let newViewport = CGSize(width: 600, height: 900)
+        let nextOffset = IPadPencilKitInkCanvas.preservedFocalOffset(
+            previousOffset: previousOffset,
+            previousViewport: previousViewport,
+            newViewport: newViewport,
+            zoomScale: zoom,
+            contentSize: contentSize
+        )
+        let nextCenterDocX = (nextOffset.x + newViewport.width / 2) / zoom
+        let nextCenterDocY = (nextOffset.y + newViewport.height / 2) / zoom
+
+        XCTAssertEqual(nextCenterDocX, previousCenterDocX, accuracy: 0.5)
+        XCTAssertEqual(nextCenterDocY, previousCenterDocY, accuracy: 0.5)
+    }
 }

@@ -530,7 +530,10 @@ struct IPadHandwrittenNoteView: View {
                             Spacer()
                             IPadInfiniteCanvasMinimap(
                                 viewport: inkState.viewport,
-                                canvasSize: activeCanvasSize,
+                                canvasSize: CGSize(
+                                    width: max(activeCanvasSize.width, inkState.viewport.contentSize.width),
+                                    height: max(activeCanvasSize.height, inkState.viewport.contentSize.height)
+                                ),
                                 nodes: activePageNodes,
                                 onJumpTo: { pt in inkState.panToCanvasPoint(pt) }
                             )
