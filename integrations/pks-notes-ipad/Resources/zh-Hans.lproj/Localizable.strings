@@ -846,3 +846,11 @@
 "Require Unlock" = "自动锁定";
 "Hide Content in App Switcher" = "后台模糊遮罩";
 "Protects access to the app. Notes remain standard unlocked files." = "仅保护应用访问入口，笔记本身仍保持标准开放文件格式。";
+"Index Notes in Spotlight" = "在系统聚焦搜索中索引笔记";
+"Protects access to the app. Notes remain standard unlocked files. Spotlight indexing pauses automatically while App Lock is enabled." = "仅保护应用访问入口，笔记本身仍保持标准开放文件格式。开启应用锁时将自动暂停系统聚焦搜索索引。";
+"Markdown Note" = "Markdown 笔记";
+"Notebook" = "手写本";
+"Mind Map" = "思维导图";
+"Image" = "图片";
+"Folder" = "文件夹";
+"Document" = "文档";

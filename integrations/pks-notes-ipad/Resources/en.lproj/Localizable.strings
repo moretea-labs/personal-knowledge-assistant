@@ -846,3 +846,11 @@
 "Require Unlock" = "Require Unlock";
 "Hide Content in App Switcher" = "Hide Content in App Switcher";
 "Protects access to the app. Notes remain standard unlocked files." = "Protects access to the app. Notes remain standard unlocked files.";
+"Index Notes in Spotlight" = "Index Notes in Spotlight";
+"Protects access to the app. Notes remain standard unlocked files. Spotlight indexing pauses automatically while App Lock is enabled." = "Protects access to the app. Notes remain standard unlocked files. Spotlight indexing pauses automatically while App Lock is enabled.";
+"Markdown Note" = "Markdown Note";
+"Notebook" = "Notebook";
+"Mind Map" = "Mind Map";
+"Image" = "Image";
+"Folder" = "Folder";
+"Document" = "Document";

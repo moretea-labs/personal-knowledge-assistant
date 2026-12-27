@@ -35,6 +35,7 @@ enum IPadSettingsFeatureGuideFollowUpPlanner {
 struct IPadSettingsView: View {
     @EnvironmentObject private var appearance: IPadAppearanceStore
     @EnvironmentObject private var appLock: IPadAppLockController
+    @EnvironmentObject private var spotlight: IPadCoreSpotlightIndexer
     @EnvironmentObject private var workspace: IPadWorkspaceCoordinator
     @EnvironmentObject private var platform: IPadPlatformServices
     @EnvironmentObject private var purchases: LeafspanProPurchases
@@ -512,10 +513,21 @@ struct IPadSettingsView: View {
             }
             .disabled(appLock.isEnabled)
             .accessibilityIdentifier("leafspan.settings.privacyBlur")
+
+            Toggle(isOn: Binding(
+                get: { spotlight.isIndexingEnabled && !appLock.isEnabled },
+                set: { newValue in
+                    spotlight.setIndexingEnabled(newValue)
+                }
+            )) {
+                Label(String(localized: "Index Notes in Spotlight"), systemImage: "magnifyingglass")
+            }
+            .disabled(appLock.isEnabled)
+            .accessibilityIdentifier("leafspan.settings.spotlightIndexing")
         } header: {
             Text(String(localized: "Privacy & Lock"))
         } footer: {
-            Text(String(localized: "Protects access to the app. Notes remain standard unlocked files."))
+            Text(String(localized: "Protects access to the app. Notes remain standard unlocked files. Spotlight indexing pauses automatically while App Lock is enabled."))
         }
     }
 

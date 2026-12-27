@@ -1,3 +1,4 @@
+import CoreSpotlight
 import LeafspanShared
 import SwiftUI
 import UIKit
@@ -10,6 +11,7 @@ struct LeafspanIPadApp: App {
     @StateObject private var foundation = IPadWorkspaceFoundationState()
     @StateObject private var appearance = IPadAppearanceStore()
     @StateObject private var appLock = IPadAppLockController()
+    @StateObject private var spotlight = IPadCoreSpotlightIndexer()
     @StateObject private var purchases = LeafspanProPurchases(
         isLocalQA: ProcessInfo.processInfo.arguments.contains("-LEAFSPAN_UITEST_WORKSPACE")
             && !ProcessInfo.processInfo.arguments.contains("-LEAFSPAN_UITEST_FREE_TIER")
@@ -31,6 +33,7 @@ struct LeafspanIPadApp: App {
                 .environmentObject(foundation)
                 .environmentObject(appearance)
                 .environmentObject(appLock)
+                .environmentObject(spotlight)
                 .environmentObject(purchases)
                 .tint(appearance.theme.accent)
                 .overlay {
@@ -41,6 +44,37 @@ struct LeafspanIPadApp: App {
                 .task {
                     LeafspanResourceGovernor.shared.start()
                     await purchases.start()
+                }
+                .onChange(of: workspace.libraryRevision) { _, _ in
+                    Task {
+                        await spotlight.syncDocuments(
+                            workspace.flattenedOpenableDocuments,
+                            workspaceRoot: workspace.root,
+                            appLockEnabled: appLock.isEnabled
+                        )
+                    }
+                }
+                .onChange(of: appLock.isEnabled) { _, _ in
+                    Task {
+                        await spotlight.syncDocuments(
+                            workspace.flattenedOpenableDocuments,
+                            workspaceRoot: workspace.root,
+                            appLockEnabled: appLock.isEnabled
+                        )
+                    }
+                }
+                .onChange(of: spotlight.isIndexingEnabled) { _, _ in
+                    Task {
+                        await spotlight.syncDocuments(
+                            workspace.flattenedOpenableDocuments,
+                            workspaceRoot: workspace.root,
+                            appLockEnabled: appLock.isEnabled
+                        )
+                    }
+                }
+                .onContinueUserActivity(CSSearchableItemActionType) { activity in
+                    guard let url = IPadSpotlightIdentifierCodec.documentURL(from: activity) else { return }
+                    workspace.selectDocument(at: url)
                 }
                 .onChange(of: scenePhase) { _, newPhase in
                     LeafspanResourceGovernor.shared.setBackgrounded(newPhase == .background)
@@ -67,6 +101,7 @@ struct LeafspanIPadApp: App {
                 .environmentObject(foundation)
                 .environmentObject(appearance)
                 .environmentObject(appLock)
+                .environmentObject(spotlight)
                 .environmentObject(purchases)
                 .tint(appearance.theme.accent)
                 .overlay {
