@@ -754,7 +754,10 @@ final class IPadWorkspaceCoordinator: ObservableObject {
         )
         do {
             IPadWorkspaceSaveLifecycle.clearDeletionFences(at: candidate)
-            try FileManager.default.createDirectory(at: candidate, withIntermediateDirectories: true)
+            try LeafspanCoordinatedFileIO.coordinatedCreateDirectory(
+                at: candidate,
+                withIntermediateDirectories: true
+            )
             let created = LeafspanDocument(url: candidate, kind: .folder, modifiedAt: Date())
             applyLocalInsert(created)
             return created
@@ -1199,8 +1202,7 @@ final class IPadWorkspaceCoordinator: ObservableObject {
         do {
             IPadWorkspaceSaveLifecycle.clearDeletionFences(at: candidate)
             let packageStore = LeafspanInkPackageStore(rootURL: candidate)
-            try await packageStore.saveDocument(descriptor)
-            try await packageStore.savePayload(Data(), for: initialLayer)
+            try await packageStore.createDocument(descriptor)
             let created = LeafspanDocument(url: candidate, kind: .handwritten, modifiedAt: Date())
             applyLocalInsert(created, selectOnDeepRefresh: selectImmediately)
             if selectImmediately {

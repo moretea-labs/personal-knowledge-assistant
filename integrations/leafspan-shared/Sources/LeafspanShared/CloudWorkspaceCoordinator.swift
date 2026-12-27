@@ -121,6 +121,54 @@ public enum LeafspanCloudFileInspector: Sendable {
 /// Fast local-first file I/O that automatically upgrades to `NSFileCoordinator`
 /// on iCloud Drive and third-party Apple File Provider volumes.
 public enum LeafspanCoordinatedFileIO: Sendable {
+    public static func coordinatedCreateDirectory(
+        at url: URL,
+        withIntermediateDirectories: Bool = true,
+        filePresenter: NSFilePresenter? = nil,
+        forceCoordination: Bool = false,
+        fileManager: FileManager = .default
+    ) throws {
+        let target = url.standardizedFileURL
+        guard !fileManager.fileExists(atPath: target.path) else { return }
+
+        let needsCoordination = forceCoordination
+            || LeafspanCloudFileInspector.isCloudBackedURL(target, fileManager: fileManager)
+        guard needsCoordination else {
+            try fileManager.createDirectory(
+                at: target,
+                withIntermediateDirectories: withIntermediateDirectories
+            )
+            return
+        }
+
+        var coordinationError: NSError?
+        var createError: Error?
+        let coordinator = NSFileCoordinator(filePresenter: filePresenter)
+        coordinator.coordinate(
+            writingItemAt: target,
+            options: [.forMerging],
+            error: &coordinationError
+        ) { coordinatedURL in
+            do {
+                if !fileManager.fileExists(atPath: coordinatedURL.path) {
+                    try fileManager.createDirectory(
+                        at: coordinatedURL,
+                        withIntermediateDirectories: withIntermediateDirectories
+                    )
+                }
+            } catch {
+                createError = error
+            }
+        }
+
+        if let createError {
+            throw createError
+        }
+        if let coordinationError {
+            throw coordinationError
+        }
+    }
+
     public static func coordinatedWrite(
         _ data: Data,
         to url: URL,
@@ -131,7 +179,13 @@ public enum LeafspanCoordinatedFileIO: Sendable {
         let target = url.standardizedFileURL
         let parent = target.deletingLastPathComponent()
         if !fileManager.fileExists(atPath: parent.path) {
-            try fileManager.createDirectory(at: parent, withIntermediateDirectories: true)
+            try coordinatedCreateDirectory(
+                at: parent,
+                withIntermediateDirectories: true,
+                filePresenter: filePresenter,
+                forceCoordination: forceCoordination,
+                fileManager: fileManager
+            )
         }
 
         let needsCoordination = forceCoordination

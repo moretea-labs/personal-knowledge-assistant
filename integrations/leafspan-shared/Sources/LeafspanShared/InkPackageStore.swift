@@ -287,17 +287,24 @@ public actor LeafspanInkPackageStore: LeafspanInkLayerStore {
         let safeRoot = try validatedPackageRoot()
         let safeLayers = try validatedContainedURL(layersURL)
         let safePreviews = try validatedContainedURL(previewsURL)
-        try fileManager.createDirectory(
+        let needsCoordination = LeafspanCloudFileInspector.isCloudBackedURL(safeRoot, fileManager: fileManager)
+        try LeafspanCoordinatedFileIO.coordinatedCreateDirectory(
             at: safeRoot,
-            withIntermediateDirectories: true
+            withIntermediateDirectories: true,
+            forceCoordination: needsCoordination,
+            fileManager: fileManager
         )
-        try fileManager.createDirectory(
+        try LeafspanCoordinatedFileIO.coordinatedCreateDirectory(
             at: safeLayers,
-            withIntermediateDirectories: true
+            withIntermediateDirectories: true,
+            forceCoordination: needsCoordination,
+            fileManager: fileManager
         )
-        try fileManager.createDirectory(
+        try LeafspanCoordinatedFileIO.coordinatedCreateDirectory(
             at: safePreviews,
-            withIntermediateDirectories: true
+            withIntermediateDirectories: true,
+            forceCoordination: needsCoordination,
+            fileManager: fileManager
         )
     }
 

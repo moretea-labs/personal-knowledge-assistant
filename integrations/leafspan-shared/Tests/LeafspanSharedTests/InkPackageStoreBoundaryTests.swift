@@ -391,4 +391,31 @@ final class InkPackageStoreBoundaryTests: XCTestCase {
         let payload = try await store.loadPayload(for: layer)
         XCTAssertEqual(payload, Data())
     }
+
+    func testCoordinatedCreateDirectorySupportsForcedCoordinationAndNestedParents() throws {
+        let tempRoot = try makeTempRoot()
+        defer { try? FileManager.default.removeItem(at: tempRoot) }
+
+        let nested = tempRoot
+            .appendingPathComponent("cloud-drive", isDirectory: true)
+            .appendingPathComponent("notes.leafnote", isDirectory: true)
+            .appendingPathComponent("layers", isDirectory: true)
+        try LeafspanCoordinatedFileIO.coordinatedCreateDirectory(
+            at: nested,
+            withIntermediateDirectories: true,
+            forceCoordination: true
+        )
+        var isDir: ObjCBool = false
+        XCTAssertTrue(FileManager.default.fileExists(atPath: nested.path, isDirectory: &isDir))
+        XCTAssertTrue(isDir.boolValue)
+
+        // Idempotent when directory already exists
+        try LeafspanCoordinatedFileIO.coordinatedCreateDirectory(
+            at: nested,
+            withIntermediateDirectories: true,
+            forceCoordination: true
+        )
+        XCTAssertTrue(FileManager.default.fileExists(atPath: nested.path, isDirectory: &isDir))
+        XCTAssertTrue(isDir.boolValue)
+    }
 }
