@@ -47,12 +47,93 @@ final class LeafspanPKCanvasView: PKCanvasView {
     private var pageUndoManagers: [String: UndoManager] = [:]
     private var activePageUndoKey: String?
     var onPencilTouchDetected: (() -> Void)?
+    var isHoldToSnapEnabled = true {
+        didSet {
+            if !isHoldToSnapEnabled {
+                cancelHoldToSnapTimer()
+            }
+        }
+    }
+    var onHoldToSnapTriggered: (() -> Void)?
+
+    private var holdTimer: Timer?
+    private var trackedTouchID: ObjectIdentifier?
+    private var holdAnchorPoint: CGPoint?
+    private var strokeBeganAt: TimeInterval?
+    private var didFireHoldForCurrentStroke = false
 
     override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
         if let onPencilTouchDetected, touches.contains(where: { $0.type == .pencil }) {
             onPencilTouchDetected()
         }
+        if isHoldToSnapEnabled, let touch = touches.first(where: { $0.type == .pencil }) ?? touches.first {
+            cancelHoldToSnapTimer()
+            trackedTouchID = ObjectIdentifier(touch)
+            holdAnchorPoint = touch.location(in: self)
+            strokeBeganAt = ProcessInfo.processInfo.systemUptime
+            didFireHoldForCurrentStroke = false
+            scheduleHoldToSnapTimer()
+        }
         super.touchesBegan(touches, with: event)
+    }
+
+    override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent?) {
+        if isHoldToSnapEnabled,
+           !didFireHoldForCurrentStroke,
+           let trackedTouchID,
+           let touch = touches.first(where: { ObjectIdentifier($0) == trackedTouchID }) {
+            let location = touch.location(in: self)
+            if let anchor = holdAnchorPoint {
+                let drift = hypot(location.x - anchor.x, location.y - anchor.y)
+                if drift > LeafspanInkShapeSnapper.defaultStillnessTolerance {
+                    holdAnchorPoint = location
+                    scheduleHoldToSnapTimer()
+                }
+            } else {
+                holdAnchorPoint = location
+                scheduleHoldToSnapTimer()
+            }
+        }
+        super.touchesMoved(touches, with: event)
+    }
+
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+        if let trackedTouchID, touches.contains(where: { ObjectIdentifier($0) == trackedTouchID }) {
+            cancelHoldToSnapTimer()
+        }
+        super.touchesEnded(touches, with: event)
+    }
+
+    override func touchesCancelled(_ touches: Set<UITouch>, with event: UIEvent?) {
+        if let trackedTouchID, touches.contains(where: { ObjectIdentifier($0) == trackedTouchID }) {
+            cancelHoldToSnapTimer()
+        }
+        super.touchesCancelled(touches, with: event)
+    }
+
+    private func scheduleHoldToSnapTimer() {
+        holdTimer?.invalidate()
+        holdTimer = Timer.scheduledTimer(
+            withTimeInterval: LeafspanInkShapeSnapper.defaultHoldDurationSeconds,
+            repeats: false
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self, self.isHoldToSnapEnabled, !self.didFireHoldForCurrentStroke else { return }
+                let elapsed = self.strokeBeganAt.map { ProcessInfo.processInfo.systemUptime - $0 } ?? 0
+                guard elapsed >= LeafspanInkShapeSnapper.defaultHoldDurationSeconds else { return }
+                self.didFireHoldForCurrentStroke = true
+                self.onHoldToSnapTriggered?()
+            }
+        }
+    }
+
+    private func cancelHoldToSnapTimer() {
+        holdTimer?.invalidate()
+        holdTimer = nil
+        trackedTouchID = nil
+        holdAnchorPoint = nil
+        strokeBeganAt = nil
+        didFireHoldForCurrentStroke = false
     }
 
     override var undoManager: UndoManager? {
@@ -104,6 +185,7 @@ final class IPadInkHostState: ObservableObject {
     private var previousNonEraserTool: LeafspanInkToolState = .defaultPen
     @Published var usesPixelEraser = false
     @Published var autoReturnFromEraser = false
+    @Published var holdToSnapEnabled = true
     private var storedDrawingPayload: Data
     private var isPayloadDirty = false
     private(set) var liveDrawing: PKDrawing?
@@ -151,6 +233,7 @@ final class IPadInkHostState: ObservableObject {
     var onGestureFeedback: ((IPadInkGestureFeedback) -> Void)?
     var onFirstPencilDetected: (() -> Void)?
     var onEraserAutoReturned: ((LeafspanInkToolState) -> Void)?
+    var onShapeSnapped: ((LeafspanRecognizedInkShapeKind) -> Void)?
 
     private weak var undoManager: UndoManager?
     private var pendingViewportUpdate: (offset: CGPoint, zoom: CGFloat, viewport: CGSize?, contentSize: CGSize?)?
@@ -396,6 +479,9 @@ struct IPadPencilKitInkCanvas: UIViewRepresentable {
         canvas.addInteraction(pencilInteraction)
         canvas.onPencilTouchDetected = { [weak coordinator = context.coordinator] in
             coordinator?.handlePencilTouchDetected()
+        }
+        canvas.onHoldToSnapTriggered = { [weak coordinator = context.coordinator] in
+            coordinator?.handleHoldToSnapTriggered()
         }
         let threeFingerRedoTap = UITapGestureRecognizer(
             target: context.coordinator,
@@ -857,6 +943,12 @@ struct IPadPencilKitInkCanvas: UIViewRepresentable {
             canvas.drawingGestureRecognizer.isEnabled = targetDrawingEnabled
             coordinator.appliedDrawingEnabled = targetDrawingEnabled
         }
+        if let leafspanCanvas = canvas as? LeafspanPKCanvasView {
+            let canSnap = !isReadOnly && host.holdToSnapEnabled && (host.tool.kind == .pen || host.tool.kind == .highlighter)
+            if leafspanCanvas.isHoldToSnapEnabled != canSnap {
+                leafspanCanvas.isHoldToSnapEnabled = canSnap
+            }
+        }
         let targetMinTouches = (isReadOnly || !host.inputPolicy.fingerDraws) ? 1 : 2
         if coordinator.appliedPanMinTouches != targetMinTouches {
             canvas.panGestureRecognizer.minimumNumberOfTouches = targetMinTouches
@@ -1049,6 +1141,75 @@ struct IPadPencilKitInkCanvas: UIViewRepresentable {
         func handlePencilTouchDetected() {
             guard !isReadOnly else { return }
             host.onFirstPencilDetected?()
+        }
+
+        func handleHoldToSnapTriggered() {
+            guard !isReadOnly,
+                  host.holdToSnapEnabled,
+                  host.tool.kind == .pen || host.tool.kind == .highlighter,
+                  let canvas,
+                  !canvas.drawing.strokes.isEmpty else {
+                return
+            }
+            var strokes = canvas.drawing.strokes
+            guard let originalStroke = strokes.last else { return }
+            let rawPoints = originalStroke.path.map {
+                LeafspanInkDocumentPoint(x: Double($0.location.x), y: Double($0.location.y))
+            }
+            guard let snapped = LeafspanInkShapeSnapper.recognize(points: rawPoints),
+                  snapped.points.count >= 2 else {
+                return
+            }
+
+            let referencePoint = originalStroke.path.first
+            let strokeSize = referencePoint?.size ?? CGSize(width: host.tool.width, height: host.tool.width)
+            let strokeOpacity = referencePoint?.opacity ?? 1.0
+            let strokeForce = referencePoint?.force ?? 0.5
+            let strokeAzimuth = referencePoint?.azimuth ?? 0
+            let strokeAltitude = referencePoint?.altitude ?? (.pi / 2)
+            let baseDate = originalStroke.path.creationDate
+
+            let controlPoints: [PKStrokePoint] = snapped.points.enumerated().map { idx, pt in
+                PKStrokePoint(
+                    location: CGPoint(x: pt.x, y: pt.y),
+                    timeOffset: TimeInterval(idx) * 0.01,
+                    size: strokeSize,
+                    opacity: strokeOpacity,
+                    force: strokeForce,
+                    azimuth: strokeAzimuth,
+                    altitude: strokeAltitude
+                )
+            }
+            let snappedPath = PKStrokePath(controlPoints: controlPoints, creationDate: baseDate)
+            let snappedStroke = PKStroke(
+                ink: originalStroke.ink,
+                path: snappedPath,
+                transform: originalStroke.transform,
+                mask: originalStroke.mask
+            )
+
+            let previousDrawing = canvas.drawing
+            strokes[strokes.count - 1] = snappedStroke
+            let nextDrawing = PKDrawing(strokes: strokes)
+
+            isApplyingExternalDrawing = true
+            canvas.drawing = nextDrawing
+            isApplyingExternalDrawing = false
+
+            if let undoManager = canvas.undoManager {
+                undoManager.registerUndo(withTarget: self) { [weak canvas] coordinator in
+                    guard let canvas else { return }
+                    coordinator.isApplyingExternalDrawing = true
+                    canvas.drawing = previousDrawing
+                    coordinator.isApplyingExternalDrawing = false
+                    coordinator.host.acceptCanvasDrawing(previousDrawing, undoManager: canvas.undoManager)
+                }
+                undoManager.setActionName("Snap Shape")
+            }
+
+            host.acceptCanvasDrawing(nextDrawing, undoManager: canvas.undoManager)
+            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+            host.onShapeSnapped?(snapped.kind)
         }
 
         @objc func handleTwoFingerTapUndo(_ gesture: UITapGestureRecognizer) {

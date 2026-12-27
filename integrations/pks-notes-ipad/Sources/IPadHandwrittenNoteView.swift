@@ -215,10 +215,13 @@ struct IPadHandwrittenNoteView: View {
     @AppStorage("leafspan.ipad.fingerDraws") private var fingerDrawsPreference = true
     @AppStorage("leafspan.ipad.pixelEraser") private var pixelEraserPreference = false
     @AppStorage("leafspan.ipad.eraserAutoReturn") private var eraserAutoReturnPreference = false
+    @AppStorage("leafspan.ipad.holdToSnapEnabled") private var holdToSnapEnabled = true
     @AppStorage("leafspan.ipad.palmRejectionAutoSuggested") private var palmRejectionAutoSuggested = false
     @State private var hidesToolDocks = false
     @State private var isReadOnly = false
     @State private var isShapeSelectMode = false
+    @State private var isLaserPointerMode = false
+    @StateObject private var laserController = IPadLaserPointerController()
     @StateObject private var inkState = IPadInkHostState(
         tool: .defaultPen,
         inputPolicy: LeafspanInputPolicy(
@@ -417,7 +420,7 @@ struct IPadHandwrittenNoteView: View {
                 host: inkState,
                 canvasSize: activeCanvasSize,
                 isInfiniteCanvas: isInfiniteCanvas,
-                isReadOnly: isReadOnly || isShapeSelectMode,
+                isReadOnly: isReadOnly || isShapeSelectMode || isLaserPointerMode,
                 hidesToolbars: hidesToolDocks
             )
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -425,6 +428,13 @@ struct IPadHandwrittenNoteView: View {
 
             diagramOverlay
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+            IPadLaserPointerOverlay(
+                controller: laserController,
+                isActive: isLaserPointerMode && !isReadOnly
+            )
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .ignoresSafeArea(edges: .bottom)
 
             if isReadOnly {
                 VStack {
@@ -621,6 +631,7 @@ struct IPadHandwrittenNoteView: View {
             inkState.inputPolicy.fingerDraws = UIDevice.current.userInterfaceIdiom == .phone ? true : fingerDrawsPreference
             inkState.usesPixelEraser = pixelEraserPreference
             inkState.autoReturnFromEraser = eraserAutoReturnPreference
+            inkState.holdToSnapEnabled = holdToSnapEnabled
             await loadPackage()
         }
         .onChange(of: inkState.usesPixelEraser) { _, newValue in
@@ -909,6 +920,7 @@ struct IPadHandwrittenNoteView: View {
                 toolButton(.lasso, symbol: "lasso", label: String(localized: "Lasso"))
 
                 Button {
+                    isLaserPointerMode = false
                     isShapeSelectMode.toggle()
                     if !isShapeSelectMode {
                         selectedNodeID = nil
@@ -929,6 +941,31 @@ struct IPadHandwrittenNoteView: View {
                 .accessibilityLabel(String(localized: "Select Shapes"))
                 .accessibilityAddTraits(isShapeSelectMode ? .isSelected : []).accessibilityRemoveTraits(isShapeSelectMode ? [] : .isSelected)
                 .accessibilityIdentifier("leafspan.handwritten.selectShapes")
+
+                Button {
+                    isLaserPointerMode.toggle()
+                    if isLaserPointerMode {
+                        isShapeSelectMode = false
+                        selectedNodeID = nil
+                        connectingFromNodeID = nil
+                        showTransientStatus(String(localized: "Laser pointer · Traces fade automatically"))
+                    }
+                    IPadHandwrittenHaptics.selectionChanged()
+                } label: {
+                    Image(systemName: "laser.burst")
+                        .font(.system(size: 14.5, weight: .semibold))
+                        .foregroundStyle(isLaserPointerMode ? Color(red: 1.0, green: 0.24, blue: 0.22) : appearance.theme.ink)
+                        .frame(width: 36, height: 36)
+                        .background(
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .fill(isLaserPointerMode ? Color(red: 1.0, green: 0.24, blue: 0.22).opacity(0.14) : Color.clear)
+                        )
+                        .handwrittenDockTarget()
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(String(localized: "Laser Pointer"))
+                .accessibilityAddTraits(isLaserPointerMode ? .isSelected : []).accessibilityRemoveTraits(isLaserPointerMode ? [] : .isSelected)
+                .accessibilityIdentifier("leafspan.handwritten.laserPointer")
 
                 Menu {
                     Button { addFlowchartNode(shape: .rectangle, defaultTitle: String(localized: "Process")) } label: {
@@ -967,7 +1004,7 @@ struct IPadHandwrittenNoteView: View {
                 .accessibilityLabel(String(localized: "Shapes"))
                 .accessibilityIdentifier("leafspan.handwritten.shapes")
 
-                if !isShapeSelectMode && inkState.tool.kind == .eraser {
+                if !isShapeSelectMode && !isLaserPointerMode && inkState.tool.kind == .eraser {
                     dividerBar
                     HStack(spacing: 3) {
                         eraserModeChip(
@@ -1002,7 +1039,7 @@ struct IPadHandwrittenNoteView: View {
                     .padding(.horizontal, 2)
                 }
 
-                if !isShapeSelectMode && (inkState.tool.kind == .pen || inkState.tool.kind == .highlighter) {
+                if !isShapeSelectMode && !isLaserPointerMode && (inkState.tool.kind == .pen || inkState.tool.kind == .highlighter) {
                     dividerBar
 
                     HStack(spacing: 0) {
@@ -1063,6 +1100,32 @@ struct IPadHandwrittenNoteView: View {
                             .accessibilityIdentifier("leafspan.handwritten.ink.width.\(tier)")
                         }
                     }
+
+                    dividerBar
+
+                    Button {
+                        holdToSnapEnabled.toggle()
+                        inkState.holdToSnapEnabled = holdToSnapEnabled
+                        showTransientStatus(
+                            holdToSnapEnabled
+                                ? String(localized: "Hold-to-snap enabled · Pause to straighten shapes")
+                                : String(localized: "Hold-to-snap disabled")
+                        )
+                    } label: {
+                        Image(systemName: holdToSnapEnabled ? "scribble.variable" : "scribble")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(holdToSnapEnabled ? appearance.theme.accent : appearance.theme.secondaryInk)
+                            .frame(width: 34, height: 34)
+                            .background(
+                                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                    .fill(holdToSnapEnabled ? appearance.theme.selectionFill : Color.clear)
+                            )
+                            .handwrittenDockTarget()
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(String(localized: "Hold to Snap Shapes"))
+                    .accessibilityAddTraits(holdToSnapEnabled ? .isSelected : []).accessibilityRemoveTraits(holdToSnapEnabled ? [] : .isSelected)
+                    .accessibilityIdentifier("leafspan.handwritten.holdToSnap")
                 }
 
                 if UIDevice.current.userInterfaceIdiom != .phone {
@@ -2309,11 +2372,12 @@ struct IPadHandwrittenNoteView: View {
     }
 
     private func toolButton(_ kind: LeafspanInkToolKind, symbol: String, label: String) -> some View {
-        let selected = !isShapeSelectMode && inkState.tool.kind == kind
+        let selected = !isShapeSelectMode && !isLaserPointerMode && inkState.tool.kind == kind
         return Button {
             onActivate?()
-            let didChangeTool = inkState.tool.kind != kind || isShapeSelectMode
+            let didChangeTool = inkState.tool.kind != kind || isShapeSelectMode || isLaserPointerMode
             isShapeSelectMode = false
+            isLaserPointerMode = false
             selectedNodeID = nil
             connectingFromNodeID = nil
             if didChangeTool {
@@ -2407,6 +2471,17 @@ struct IPadHandwrittenNoteView: View {
         }
         inkState.onEraserAutoReturned = { _ in
             showTransientStatus(String(localized: "Switched back to previous tool"))
+        }
+        inkState.onShapeSnapped = { kind in
+            let title: String
+            switch kind {
+            case .line: title = String(localized: "Snapped to Line")
+            case .circle: title = String(localized: "Snapped to Circle")
+            case .ellipse: title = String(localized: "Snapped to Ellipse")
+            case .rectangle: title = String(localized: "Snapped to Rectangle")
+            case .triangle: title = String(localized: "Snapped to Triangle")
+            }
+            showTransientStatus(title)
         }
         applyToolSettings()
 

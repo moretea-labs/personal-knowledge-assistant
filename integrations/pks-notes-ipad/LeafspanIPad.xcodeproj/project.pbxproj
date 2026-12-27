@@ -9,6 +9,7 @@
 /* Begin PBXBuildFile section */
 		02D147CFC02054894640449B /* LeafspanWidgetBundle.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2608C4191CC339886A9E53C7 /* LeafspanWidgetBundle.swift */; };
 		0499488C545A9DD3A7DB5CBC /* IPadPDFFeedbackOverlays.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1DF22035EE6FCE05AABBB3E /* IPadPDFFeedbackOverlays.swift */; };
+		05222031F9DD8CE3F83929A3 /* IPadLaserPointerOverlay.swift in Sources */ = {isa = PBXBuildFile; fileRef = 617E375673A28804E43BDB31 /* IPadLaserPointerOverlay.swift */; };
 		06F114640548A4E6ABB3FDEE /* IPadPDFPageManagerSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4905B7BC397A9D0D27C4A0B2 /* IPadPDFPageManagerSheet.swift */; };
 		08484AAF7B843AFEA9B183C8 /* LeafspanIPadLibraryDropTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 40AA59F663A8B54F44276074 /* LeafspanIPadLibraryDropTests.swift */; };
 		0B5FD56A69B5636D3BCB9960 /* LeafspanIPadPDFJumpBackUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5CBAB509299706073FF4C93D /* LeafspanIPadPDFJumpBackUITests.swift */; };
@@ -227,6 +228,7 @@
 		5D5DF39B1B52874537B45988 /* IPadPDFExportSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IPadPDFExportSheet.swift; sourceTree = "<group>"; };
 		5F3CF644153BDF093EEDB941 /* IPadPlatformServices.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IPadPlatformServices.swift; sourceTree = "<group>"; };
 		6050F53B60DA4E4F3AC24B8C /* IPadCanvasDiagramOverlay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IPadCanvasDiagramOverlay.swift; sourceTree = "<group>"; };
+		617E375673A28804E43BDB31 /* IPadLaserPointerOverlay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IPadLaserPointerOverlay.swift; sourceTree = "<group>"; };
 		64521C2A6BE18896AA29CAB2 /* IPadHandwrittenNoteView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IPadHandwrittenNoteView.swift; sourceTree = "<group>"; };
 		6474C6CF66FD15A37626DCAE /* LeafspanIPadRootView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LeafspanIPadRootView.swift; sourceTree = "<group>"; };
 		66E0C111EFF552C29D6949B5 /* IPadSaveCoordinators.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IPadSaveCoordinators.swift; sourceTree = "<group>"; };
@@ -389,6 +391,7 @@
 				64521C2A6BE18896AA29CAB2 /* IPadHandwrittenNoteView.swift */,
 				7A57A1440391578C69CE933B /* IPadHandwrittenSupport.swift */,
 				3AEB003EA8E1D1F9024E9592 /* IPadImagePreview.swift */,
+				617E375673A28804E43BDB31 /* IPadLaserPointerOverlay.swift */,
 				E1C646EA259470DFFEDFFE86 /* IPadLibraryBatchActionBar.swift */,
 				99F43F72E9EF2D7BC1090E7F /* IPadLibraryCategoryRail.swift */,
 				DF095E0B007FEF7339F55224 /* IPadLibraryDropPolicy.swift */,
@@ -794,6 +797,7 @@
 				6CD373803EBADF07F69C0902 /* IPadHandwrittenNoteView.swift in Sources */,
 				A8AF7F7E132C666FB3C53C65 /* IPadHandwrittenSupport.swift in Sources */,
 				D75995C397BCDC4BD57E5851 /* IPadImagePreview.swift in Sources */,
+				05222031F9DD8CE3F83929A3 /* IPadLaserPointerOverlay.swift in Sources */,
 				88CA5EDBC653C3911F7AE366 /* IPadLibraryBatchActionBar.swift in Sources */,
 				0E27F895CF56771C2B895AAB /* IPadLibraryCategoryRail.swift in Sources */,
 				2C23B67390970314D6FE2B82 /* IPadLibraryDropPolicy.swift in Sources */,
