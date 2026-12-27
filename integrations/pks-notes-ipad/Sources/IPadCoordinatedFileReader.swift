@@ -1,5 +1,6 @@
 import Foundation
 import ImageIO
+import OSLog
 import LeafspanShared
 import PDFKit
 import SwiftUI
@@ -62,13 +63,25 @@ enum IPadCoordinatedFileReader {
         }
 
         // 3. If evicted in iCloud Drive (dataless, .icloud placeholder, or notDownloaded), trigger download before coordinated read.
+        var downloadTriggerError: Error?
+        let needsDownload: Bool
         if evicted {
-            let downloadTarget = LeafspanCloudFileInspector.downloadTargetURL(for: url)
-            try? FileManager.default.startDownloadingUbiquitousItem(at: downloadTarget)
+            needsDownload = true
         } else if let values = try? url.resourceValues(forKeys: [.ubiquitousItemDownloadingStatusKey]),
                   values.ubiquitousItemDownloadingStatus == .notDownloaded {
+            needsDownload = true
+        } else {
+            needsDownload = false
+        }
+        if needsDownload {
             let downloadTarget = LeafspanCloudFileInspector.downloadTargetURL(for: url)
-            try? FileManager.default.startDownloadingUbiquitousItem(at: downloadTarget)
+            do {
+                try FileManager.default.startDownloadingUbiquitousItem(at: downloadTarget)
+            } catch {
+                downloadTriggerError = error
+                Logger(subsystem: "com.moretea.pks.notes", category: "cloud-read")
+                    .error("startDownloadingUbiquitousItem failed for \(downloadTarget.lastPathComponent, privacy: .public): \(error.localizedDescription, privacy: .public)")
+            }
         }
 
         // 4. Coordinated read fallback for File Providers / iCloud placeholders.
@@ -97,6 +110,9 @@ enum IPadCoordinatedFileReader {
 
         if let coordinationError {
             throw coordinationError
+        }
+        if let downloadTriggerError {
+            throw downloadTriggerError
         }
         throw ReadError.unreadableFile(url.lastPathComponent)
     }

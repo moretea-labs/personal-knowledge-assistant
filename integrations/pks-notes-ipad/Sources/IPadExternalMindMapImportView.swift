@@ -1,4 +1,5 @@
 import LeafspanShared
+import OSLog
 import SwiftUI
 import UIKit
 
@@ -57,7 +58,12 @@ enum IPadExternalMindMapImportLoader {
         if LeafspanCloudFileInspector.hasEvictedPlaceholder(at: targetURL, fileManager: fileManager),
            !fileManager.fileExists(atPath: targetURL.path) {
             let downloadTarget = LeafspanCloudFileInspector.downloadTargetURL(for: targetURL, fileManager: fileManager)
-            try? fileManager.startDownloadingUbiquitousItem(at: downloadTarget)
+            do {
+                try fileManager.startDownloadingUbiquitousItem(at: downloadTarget)
+            } catch {
+                Logger(subsystem: "com.moretea.pks.notes", category: "cloud-import")
+                    .error("startDownloadingUbiquitousItem failed for \(downloadTarget.lastPathComponent, privacy: .public): \(error.localizedDescription, privacy: .public)")
+            }
             throw LoadError.cloudPlaceholderNotDownloaded
         }
 
@@ -99,7 +105,13 @@ enum IPadExternalMindMapImportLoader {
         guard LeafspanCloudFileInspector.isDataless(url) else {
             return try reader(url)
         }
-        try? FileManager.default.startDownloadingUbiquitousItem(at: url)
+        let downloadTarget = LeafspanCloudFileInspector.downloadTargetURL(for: url)
+        do {
+            try FileManager.default.startDownloadingUbiquitousItem(at: downloadTarget)
+        } catch {
+            Logger(subsystem: "com.moretea.pks.notes", category: "cloud-import")
+                .error("startDownloadingUbiquitousItem failed for \(downloadTarget.lastPathComponent, privacy: .public): \(error.localizedDescription, privacy: .public)")
+        }
         var coordinationError: NSError?
         var readResult: Result<String, Error>?
         let coordinator = NSFileCoordinator(filePresenter: nil)
@@ -139,6 +151,7 @@ struct ExternalMindMapImportView: View {
     @State private var isImporting = false
     @State private var loadError: String?
     @State private var importError: String?
+    @State private var reloadToken = 0
 
     private var sourceFormat: SourceFormat {
         switch url.pathExtension.lowercased() {
@@ -161,11 +174,20 @@ struct ExternalMindMapImportView: View {
         Group {
             if isImportable {
                 if let loadError {
-                    ContentUnavailableView(
-                        String(localized: "Unable to Import Mind Map"),
-                        systemImage: "exclamationmark.triangle",
-                        description: Text(loadError)
-                    )
+                    ContentUnavailableView {
+                        Label(
+                            String(localized: "Unable to Import Mind Map"),
+                            systemImage: "exclamationmark.triangle"
+                        )
+                    } description: {
+                        Text(loadError)
+                    } actions: {
+                        Button(String(localized: "Retry")) {
+                            reloadToken += 1
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .accessibilityIdentifier("leafspan.mindmapImport.retry")
+                    }
                     .accessibilityIdentifier("leafspan.mindmapImport.error")
                 } else if isLoaded {
                     IPadMindMapPreview(
@@ -190,7 +212,7 @@ struct ExternalMindMapImportView: View {
                 )
             }
         }
-        .task(id: url) {
+        .task(id: "\(url.standardizedFileURL.path)#\(reloadToken)") {
             guard isImportable else { return }
             isLoaded = false
             loadError = nil
