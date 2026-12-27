@@ -342,7 +342,6 @@
           "must_contain": [
             "case .pageClear:",
             "pendingProgrammaticInkCallbacks",
-            "CGContext(tempURL as CFURL",
             "autoreleasepool",
             "maxPixelDimension: CGFloat = 2400",
             "ocrTask?.cancel()"
@@ -351,6 +350,13 @@
             "isPerformingUndoRedo",
             "var renderedImages:"
           ]
+        },
+        {
+          "file": "integrations/pks-notes-ipad/Sources/IPadPDFExportService.swift",
+          "must_contain": [
+            "CGContext(outputURL as CFURL"
+          ],
+          "must_not_contain": []
         }
       ]
     },
