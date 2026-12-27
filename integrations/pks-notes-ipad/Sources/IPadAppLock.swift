@@ -1,0 +1,393 @@
+import LocalAuthentication
+import SwiftUI
+
+enum IPadBiometryKind: String, Equatable, Sendable {
+    case faceID
+    case touchID
+    case opticID
+    case passcode
+
+    var systemImage: String {
+        switch self {
+        case .faceID:
+            return "faceid"
+        case .touchID:
+            return "touchid"
+        case .opticID:
+            return "opticid"
+        case .passcode:
+            return "lock.shield"
+        }
+    }
+
+    var displayName: String {
+        switch self {
+        case .faceID:
+            return String(localized: "Face ID")
+        case .touchID:
+            return String(localized: "Touch ID")
+        case .opticID:
+            return String(localized: "Optic ID")
+        case .passcode:
+            return String(localized: "Passcode")
+        }
+    }
+}
+
+enum IPadAppLockAutoLockDelay: String, CaseIterable, Identifiable, Sendable {
+    case immediately
+    case oneMinute
+    case fiveMinutes
+    case fifteenMinutes
+
+    var id: String { rawValue }
+
+    var seconds: TimeInterval {
+        switch self {
+        case .immediately: return 0
+        case .oneMinute: return 60
+        case .fiveMinutes: return 300
+        case .fifteenMinutes: return 900
+        }
+    }
+
+    var localizedTitle: String {
+        switch self {
+        case .immediately:
+            return String(localized: "Immediately")
+        case .oneMinute:
+            return String(localized: "After 1 minute")
+        case .fiveMinutes:
+            return String(localized: "After 5 minutes")
+        case .fifteenMinutes:
+            return String(localized: "After 15 minutes")
+        }
+    }
+}
+
+enum IPadAppLockAuthResult: Equatable, Sendable {
+    case authenticated
+    case cancelled
+    case failed(String)
+}
+
+protocol IPadAppLockAuthEvaluating: AnyObject {
+    var biometryKind: IPadBiometryKind { get }
+    func canAuthenticate() -> (available: Bool, errorMessage: String?)
+    func evaluate(reason: String) async -> IPadAppLockAuthResult
+}
+
+final class LAContextAppLockEvaluator: IPadAppLockAuthEvaluating {
+    var biometryKind: IPadBiometryKind {
+        let context = LAContext()
+        var error: NSError?
+        guard context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: &error) else {
+            return .passcode
+        }
+        switch context.biometryType {
+        case .faceID:
+            return .faceID
+        case .touchID:
+            return .touchID
+        case .opticID:
+            return .opticID
+        default:
+            return .passcode
+        }
+    }
+
+    func canAuthenticate() -> (available: Bool, errorMessage: String?) {
+        let context = LAContext()
+        var error: NSError?
+        if context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &error) {
+            return (true, nil)
+        }
+        return (false, error?.localizedDescription)
+    }
+
+    func evaluate(reason: String) async -> IPadAppLockAuthResult {
+        let context = LAContext()
+        context.localizedCancelTitle = String(localized: "Cancel")
+        var error: NSError?
+        guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &error) else {
+            return .failed(error?.localizedDescription ?? String(localized: "Device authentication is unavailable."))
+        }
+        do {
+            let success = try await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason)
+            return success ? .authenticated : .failed(String(localized: "Authentication failed."))
+        } catch let laError as LAError {
+            switch laError.code {
+            case .userCancel, .systemCancel, .appCancel:
+                return .cancelled
+            default:
+                return .failed(laError.localizedDescription)
+            }
+        } catch {
+            return .failed(error.localizedDescription)
+        }
+    }
+}
+
+@MainActor
+final class IPadAppLockController: ObservableObject {
+    static let enabledKey = "leafspan.ipad.appLockEnabled"
+    static let privacyBlurKey = "leafspan.ipad.privacyBlurEnabled"
+    static let autoLockDelayKey = "leafspan.ipad.appLockDelay"
+
+    @Published private(set) var isEnabled: Bool
+    @Published private(set) var privacyBlurEnabled: Bool
+    @Published private(set) var autoLockDelay: IPadAppLockAutoLockDelay
+    @Published private(set) var isLocked: Bool
+    @Published private(set) var isPrivacyShieldVisible: Bool
+    @Published private(set) var isAuthenticating = false
+    @Published private(set) var lastErrorMessage: String?
+
+    var biometryKind: IPadBiometryKind {
+        evaluator.biometryKind
+    }
+
+    private let defaults: UserDefaults
+    private let evaluator: IPadAppLockAuthEvaluating
+    private let nowProvider: () -> Date
+    private var lastBackgroundedAt: Date?
+    private var didAutoPromptForCurrentLock = false
+
+    init(
+        defaults: UserDefaults = .standard,
+        evaluator: IPadAppLockAuthEvaluating = LAContextAppLockEvaluator(),
+        nowProvider: @escaping () -> Date = Date.init
+    ) {
+        self.defaults = defaults
+        self.evaluator = evaluator
+        self.nowProvider = nowProvider
+
+        let storedEnabled = defaults.bool(forKey: Self.enabledKey)
+        let storedBlur = defaults.bool(forKey: Self.privacyBlurKey)
+        let storedDelay = defaults.string(forKey: Self.autoLockDelayKey)
+            .flatMap(IPadAppLockAutoLockDelay.init(rawValue:)) ?? .immediately
+
+        self.isEnabled = storedEnabled
+        self.privacyBlurEnabled = storedBlur
+        self.autoLockDelay = storedDelay
+
+        let skipColdStartLock = ProcessInfo.processInfo.arguments.contains("-LEAFSPAN_UITEST_WORKSPACE")
+            && !ProcessInfo.processInfo.arguments.contains("-LEAFSPAN_UITEST_APP_LOCK")
+        let startLocked = storedEnabled && !skipColdStartLock
+        self.isLocked = startLocked
+        self.isPrivacyShieldVisible = startLocked
+    }
+
+    var shouldShieldInAppSwitcher: Bool {
+        isEnabled || privacyBlurEnabled
+    }
+
+    func setPrivacyBlurEnabled(_ enabled: Bool) {
+        privacyBlurEnabled = enabled
+        defaults.set(enabled, forKey: Self.privacyBlurKey)
+        if !enabled && !isLocked {
+            isPrivacyShieldVisible = false
+        }
+    }
+
+    func setAutoLockDelay(_ delay: IPadAppLockAutoLockDelay) {
+        autoLockDelay = delay
+        defaults.set(delay.rawValue, forKey: Self.autoLockDelayKey)
+    }
+
+    func setAppLockEnabled(_ enabled: Bool) async -> Bool {
+        lastErrorMessage = nil
+        if enabled {
+            let capability = evaluator.canAuthenticate()
+            guard capability.available else {
+                lastErrorMessage = capability.errorMessage
+                    ?? String(localized: "Set up Face ID, Touch ID, or a passcode in Settings to enable App Lock.")
+                return false
+            }
+            let result = await authenticateInternal(
+                reason: String(localized: "Verify your identity to enable App Lock.")
+            )
+            guard result == .authenticated else { return false }
+            isEnabled = true
+            defaults.set(true, forKey: Self.enabledKey)
+            isLocked = false
+            isPrivacyShieldVisible = false
+            lastBackgroundedAt = nil
+            didAutoPromptForCurrentLock = false
+            return true
+        } else {
+            if isEnabled {
+                let result = await authenticateInternal(
+                    reason: String(localized: "Verify your identity to disable App Lock.")
+                )
+                guard result == .authenticated else { return false }
+            }
+            isEnabled = false
+            defaults.set(false, forKey: Self.enabledKey)
+            isLocked = false
+            isPrivacyShieldVisible = false
+            lastBackgroundedAt = nil
+            didAutoPromptForCurrentLock = false
+            return true
+        }
+    }
+
+    func lockNow() {
+        guard isEnabled else { return }
+        isLocked = true
+        isPrivacyShieldVisible = true
+        lastErrorMessage = nil
+        didAutoPromptForCurrentLock = false
+    }
+
+    func handleScenePhase(_ phase: ScenePhase) {
+        switch phase {
+        case .inactive:
+            if shouldShieldInAppSwitcher {
+                isPrivacyShieldVisible = true
+            }
+        case .background:
+            if shouldShieldInAppSwitcher {
+                isPrivacyShieldVisible = true
+            }
+            if isEnabled && lastBackgroundedAt == nil {
+                lastBackgroundedAt = nowProvider()
+            }
+        case .active:
+            if isEnabled {
+                if shouldLockOnForeground(now: nowProvider()) {
+                    isLocked = true
+                    isPrivacyShieldVisible = true
+                }
+                lastBackgroundedAt = nil
+                if isLocked {
+                    if !didAutoPromptForCurrentLock {
+                        didAutoPromptForCurrentLock = true
+                        Task { @MainActor in
+                            await self.unlock()
+                        }
+                    }
+                } else {
+                    isPrivacyShieldVisible = false
+                }
+            } else {
+                lastBackgroundedAt = nil
+                isLocked = false
+                isPrivacyShieldVisible = false
+            }
+        @unknown default:
+            break
+        }
+    }
+
+    func shouldLockOnForeground(now: Date) -> Bool {
+        guard isEnabled else { return false }
+        if isLocked { return true }
+        guard let backgroundedAt = lastBackgroundedAt else { return false }
+        let elapsed = now.timeIntervalSince(backgroundedAt)
+        return elapsed >= autoLockDelay.seconds
+    }
+
+    @discardableResult
+    func unlock() async -> Bool {
+        guard isLocked else { return true }
+        guard !isAuthenticating else { return false }
+        let result = await authenticateInternal(
+            reason: String(localized: "Unlock Leafspan to view your notes.")
+        )
+        switch result {
+        case .authenticated:
+            isLocked = false
+            isPrivacyShieldVisible = false
+            lastErrorMessage = nil
+            lastBackgroundedAt = nil
+            didAutoPromptForCurrentLock = false
+            return true
+        case .cancelled:
+            lastErrorMessage = nil
+            return false
+        case .failed(let message):
+            lastErrorMessage = message
+            return false
+        }
+    }
+
+    private func authenticateInternal(reason: String) async -> IPadAppLockAuthResult {
+        isAuthenticating = true
+        defer { isAuthenticating = false }
+        let result = await evaluator.evaluate(reason: reason)
+        if case .failed(let message) = result {
+            lastErrorMessage = message
+        } else if result == .authenticated {
+            lastErrorMessage = nil
+        }
+        return result
+    }
+}
+
+struct IPadAppLockOverlayView: View {
+    @EnvironmentObject private var appLock: IPadAppLockController
+    @EnvironmentObject private var appearance: IPadAppearanceStore
+
+    var body: some View {
+        if appLock.isPrivacyShieldVisible || appLock.isLocked {
+            ZStack {
+                Rectangle()
+                    .fill(.ultraThinMaterial)
+                    .ignoresSafeArea()
+
+                appearance.theme.surface.opacity(appLock.isLocked ? 0.55 : 0.3)
+                    .ignoresSafeArea()
+
+                if appLock.isLocked {
+                    VStack(spacing: 20) {
+                        Image(systemName: appLock.biometryKind.systemImage)
+                            .font(.system(size: 46, weight: .light))
+                            .foregroundStyle(appearance.theme.accent)
+                            .padding(.bottom, 4)
+
+                        Text(String(localized: "Leafspan is Locked"))
+                            .font(.title2.weight(.semibold))
+                            .foregroundStyle(appearance.theme.ink)
+
+                        if let errorMessage = appLock.lastErrorMessage, !errorMessage.isEmpty {
+                            Text(errorMessage)
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                                .multilineTextAlignment(.center)
+                                .frame(maxWidth: 300)
+                        }
+
+                        Button {
+                            Task {
+                                await appLock.unlock()
+                            }
+                        } label: {
+                            Label(
+                                String(format: String(localized: "Unlock with %@"), appLock.biometryKind.displayName),
+                                systemImage: appLock.biometryKind.systemImage
+                            )
+                            .font(.headline)
+                            .padding(.horizontal, 22)
+                            .padding(.vertical, 12)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(appearance.theme.accent)
+                        .disabled(appLock.isAuthenticating)
+                        .accessibilityIdentifier("leafspan.appLock.unlockButton")
+                    }
+                    .padding(32)
+                } else {
+                    Image(systemName: "leaf.fill")
+                        .font(.system(size: 44, weight: .light))
+                        .foregroundStyle(appearance.theme.accent.opacity(0.65))
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .contentShape(Rectangle())
+            .accessibilityIdentifier(appLock.isLocked ? "leafspan.appLock.lockedOverlay" : "leafspan.appLock.privacyShield")
+            .transition(.opacity)
+            .animation(.easeInOut(duration: 0.16), value: appLock.isPrivacyShieldVisible)
+            .animation(.easeInOut(duration: 0.16), value: appLock.isLocked)
+        }
+    }
+}

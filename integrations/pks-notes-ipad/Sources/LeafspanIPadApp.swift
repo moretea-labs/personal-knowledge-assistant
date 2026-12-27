@@ -9,6 +9,7 @@ struct LeafspanIPadApp: App {
     @StateObject private var platform = IPadPlatformServices()
     @StateObject private var foundation = IPadWorkspaceFoundationState()
     @StateObject private var appearance = IPadAppearanceStore()
+    @StateObject private var appLock = IPadAppLockController()
     @StateObject private var purchases = LeafspanProPurchases(
         isLocalQA: ProcessInfo.processInfo.arguments.contains("-LEAFSPAN_UITEST_WORKSPACE")
             && !ProcessInfo.processInfo.arguments.contains("-LEAFSPAN_UITEST_FREE_TIER")
@@ -29,14 +30,21 @@ struct LeafspanIPadApp: App {
                 .environmentObject(platform)
                 .environmentObject(foundation)
                 .environmentObject(appearance)
+                .environmentObject(appLock)
                 .environmentObject(purchases)
                 .tint(appearance.theme.accent)
+                .overlay {
+                    IPadAppLockOverlayView()
+                        .environmentObject(appLock)
+                        .environmentObject(appearance)
+                }
                 .task {
                     LeafspanResourceGovernor.shared.start()
                     await purchases.start()
                 }
                 .onChange(of: scenePhase) { _, newPhase in
                     LeafspanResourceGovernor.shared.setBackgrounded(newPhase == .background)
+                    appLock.handleScenePhase(newPhase)
                     if newPhase == .active {
                         workspace.drainWidgetOutboxIfNeeded()
                         workspace.drainShareInboxIfNeeded()
@@ -58,8 +66,14 @@ struct LeafspanIPadApp: App {
                 .environmentObject(platform)
                 .environmentObject(foundation)
                 .environmentObject(appearance)
+                .environmentObject(appLock)
                 .environmentObject(purchases)
                 .tint(appearance.theme.accent)
+                .overlay {
+                    IPadAppLockOverlayView()
+                        .environmentObject(appLock)
+                        .environmentObject(appearance)
+                }
                 .task {
                     LeafspanResourceGovernor.shared.start()
                     await purchases.start()

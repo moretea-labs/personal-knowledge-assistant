@@ -36,6 +36,7 @@ targets:
         ITSAppUsesNonExemptEncryption: false
         LSApplicationCategoryType: public.app-category.productivity
         LSSupportsOpeningDocumentsInPlace: true
+        NSFaceIDUsageDescription: "Leafspan uses Face ID to unlock the app and protect your private notes."
         NSMicrophoneUsageDescription: "Leafspan uses the microphone to record voice notes and transcribe them locally."
         NSSpeechRecognitionUsageDescription: "Leafspan uses speech recognition to transcribe your voice notes into Markdown."
         UIApplicationSupportsIndirectInputEvents: true

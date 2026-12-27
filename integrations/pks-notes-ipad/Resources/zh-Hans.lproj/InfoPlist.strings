@@ -1,4 +1,5 @@
 /* Localized Info.plist strings (Simplified Chinese) */
 "CFBundleDisplayName" = "Leafspan";
+"NSFaceIDUsageDescription" = "Leafspan 使用面容 ID 解锁应用并保护你的私密笔记。";
 "NSMicrophoneUsageDescription" = "Leafspan 使用麦克风录制语音笔记并在本地转写。";
 "NSSpeechRecognitionUsageDescription" = "Leafspan 使用语音识别将你的语音笔记转写为 Markdown。";

@@ -34,6 +34,7 @@ enum IPadSettingsFeatureGuideFollowUpPlanner {
 
 struct IPadSettingsView: View {
     @EnvironmentObject private var appearance: IPadAppearanceStore
+    @EnvironmentObject private var appLock: IPadAppLockController
     @EnvironmentObject private var workspace: IPadWorkspaceCoordinator
     @EnvironmentObject private var platform: IPadPlatformServices
     @EnvironmentObject private var purchases: LeafspanProPurchases
@@ -84,6 +85,7 @@ struct IPadSettingsView: View {
                 pdfReadingSection
                 handwritingSection
                 workspaceSection
+                privacySection
                 helpSection
                 proSection
             }
@@ -463,6 +465,57 @@ struct IPadSettingsView: View {
                 }
             }
             .accessibilityIdentifier("leafspan.settings.recentlyDeleted")
+        }
+    }
+
+    @ViewBuilder
+    private var privacySection: some View {
+        Section {
+            Toggle(isOn: Binding(
+                get: { appLock.isEnabled },
+                set: { newValue in
+                    Task {
+                        let ok = await appLock.setAppLockEnabled(newValue)
+                        if !ok, let err = appLock.lastErrorMessage, !err.isEmpty {
+                            errorMessage = err
+                        }
+                    }
+                }
+            )) {
+                Label(
+                    String(format: String(localized: "App Lock (%@)"), appLock.biometryKind.displayName),
+                    systemImage: appLock.biometryKind.systemImage
+                )
+            }
+            .disabled(appLock.isAuthenticating)
+            .accessibilityIdentifier("leafspan.settings.appLock")
+
+            if appLock.isEnabled {
+                Picker(String(localized: "Require Unlock"), selection: Binding(
+                    get: { appLock.autoLockDelay },
+                    set: { appLock.setAutoLockDelay($0) }
+                )) {
+                    ForEach(IPadAppLockAutoLockDelay.allCases) { delay in
+                        Text(delay.localizedTitle).tag(delay)
+                    }
+                }
+                .accessibilityIdentifier("leafspan.settings.appLockDelay")
+            }
+
+            Toggle(isOn: Binding(
+                get: { appLock.privacyBlurEnabled || appLock.isEnabled },
+                set: { newValue in
+                    appLock.setPrivacyBlurEnabled(newValue)
+                }
+            )) {
+                Label(String(localized: "Hide Content in App Switcher"), systemImage: "eye.slash")
+            }
+            .disabled(appLock.isEnabled)
+            .accessibilityIdentifier("leafspan.settings.privacyBlur")
+        } header: {
+            Text(String(localized: "Privacy & Lock"))
+        } footer: {
+            Text(String(localized: "Protects access to the app. Notes remain standard unlocked files."))
         }
     }
 
