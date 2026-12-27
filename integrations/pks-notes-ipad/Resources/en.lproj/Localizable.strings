@@ -793,14 +793,14 @@
 "Current Page" = "Current Page";
 "Page Range" = "Page Range";
 "Selected Page" = "Selected Page";
-"e.g. 1-3 or 2" = "e.g. 1-3 or 2";
+"e.g. 1-3, 5 or 2" = "e.g. 1-3, 5 or 2";
 "Export & Share PDF" = "Export & Share PDF";
 "Print with AirPrint" = "Print with AirPrint";
 "Print job sent." = "Print job sent.";
 "Printing is unavailable on this device." = "Printing is unavailable on this device.";
 "Could not read this PDF document." = "Could not read this PDF document.";
 "No pages were selected for export." = "No pages were selected for export.";
-"Enter a valid page range such as 1-3 or 2." = "Enter a valid page range such as 1-3 or 2.";
+"Enter a valid page range such as 1-3, 5 or 2." = "Enter a valid page range such as 1-3, 5 or 2.";
 "Heading 1" = "Heading 1";
 "Heading 2" = "Heading 2";
 "Heading 3" = "Heading 3";

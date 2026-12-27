@@ -60,7 +60,7 @@ enum IPadPDFExportError: LocalizedError, Equatable {
         case .emptyPageSelection:
             return String(localized: "No pages were selected for export.")
         case .invalidPageRange:
-            return String(localized: "Enter a valid page range such as 1-3 or 2.")
+            return String(localized: "Enter a valid page range such as 1-3, 5 or 2.")
         case .writeFailed:
             return String(localized: "Could not create PDF export file.")
         }
@@ -70,10 +70,13 @@ enum IPadPDFExportError: LocalizedError, Equatable {
 enum IPadPDFExportService {
     static func parsePageRange(_ raw: String, pageCount: Int) -> ClosedRange<Int>? {
         guard pageCount > 0 else { return nil }
-        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return nil }
+        let normalized = raw
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: "–", with: "-")
+            .replacingOccurrences(of: "—", with: "-")
+        guard !normalized.isEmpty else { return nil }
 
-        let parts = trimmed
+        let parts = normalized
             .split(separator: "-", omittingEmptySubsequences: false)
             .map { $0.trimmingCharacters(in: .whitespaces) }
 
@@ -92,6 +95,30 @@ enum IPadPDFExportService {
         return nil
     }
 
+    static func parsePageIndices(_ raw: String, pageCount: Int) -> [Int]? {
+        guard pageCount > 0 else { return nil }
+        let normalized = raw
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: "，", with: ",")
+        guard !normalized.isEmpty else { return nil }
+
+        let segments = normalized.split(separator: ",", omittingEmptySubsequences: false)
+        var selected = Set<Int>()
+        for segment in segments {
+            let trimmedSegment = segment.trimmingCharacters(in: .whitespaces)
+            guard !trimmedSegment.isEmpty,
+                  let range = parsePageRange(trimmedSegment, pageCount: pageCount)
+            else {
+                return nil
+            }
+            for page in range {
+                selected.insert(page - 1)
+            }
+        }
+        guard !selected.isEmpty else { return nil }
+        return selected.sorted()
+    }
+
     static func resolvePageIndices(
         scope: IPadPDFExportPageScope,
         currentPage: Int,
@@ -106,11 +133,25 @@ enum IPadPDFExportService {
             let clamped = min(max(1, currentPage), pageCount)
             return [clamped - 1]
         case .customRange:
-            guard let range = parsePageRange(customRangeText, pageCount: pageCount) else {
+            guard let indices = parsePageIndices(customRangeText, pageCount: pageCount) else {
                 throw IPadPDFExportError.invalidPageRange
             }
-            return Array((range.lowerBound - 1)...(range.upperBound - 1))
+            return indices
         }
+    }
+
+    static func flattenedPageBox(mediaBox: CGRect, rotation: Int) -> CGRect {
+        let validMediaBox = (mediaBox.width > 0 && mediaBox.height > 0)
+            ? mediaBox
+            : CGRect(x: 0, y: 0, width: 612, height: 792)
+        let normalizedRotation = ((rotation % 360) + 360) % 360
+        let swapsDimensions = normalizedRotation == 90 || normalizedRotation == 270
+        return CGRect(
+            origin: .zero,
+            size: swapsDimensions
+                ? CGSize(width: validMediaBox.height, height: validMediaBox.width)
+                : validMediaBox.size
+        )
     }
 
     static func sanitizedFileName(baseName: String, mode: IPadPDFExportMode) -> String {
@@ -182,24 +223,25 @@ enum IPadPDFExportService {
                 let pageToDraw: PDFPage
                 if includeAnnotations {
                     pageToDraw = sourcePage
-                } else if let copy = sourcePage.copy() as? PDFPage {
+                } else {
+                    guard let copy = sourcePage.copy() as? PDFPage else {
+                        throw IPadPDFExportError.writeFailed
+                    }
                     stripAnnotations(from: copy)
                     pageToDraw = copy
-                } else {
-                    pageToDraw = sourcePage
                 }
 
-                var mediaBox = pageToDraw.bounds(for: .mediaBox)
-                if mediaBox.width <= 0 || mediaBox.height <= 0 {
-                    mediaBox = CGRect(x: 0, y: 0, width: 612, height: 792)
-                }
+                var outputMediaBox = flattenedPageBox(
+                    mediaBox: pageToDraw.bounds(for: .mediaBox),
+                    rotation: pageToDraw.rotation
+                )
                 let pageInfo: [CFString: Any] = [
-                    kCGPDFContextMediaBox: Data(bytes: &mediaBox, count: MemoryLayout<CGRect>.size)
+                    kCGPDFContextMediaBox: Data(bytes: &outputMediaBox, count: MemoryLayout<CGRect>.size)
                 ]
                 context.beginPDFPage(pageInfo as CFDictionary)
                 context.saveGState()
                 context.setFillColor(UIColor.white.cgColor)
-                context.fill(mediaBox)
+                context.fill(outputMediaBox)
                 pageToDraw.draw(with: .mediaBox, to: context)
                 context.restoreGState()
                 context.endPDFPage()

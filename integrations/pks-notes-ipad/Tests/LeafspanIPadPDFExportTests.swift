@@ -97,6 +97,84 @@ final class LeafspanIPadPDFExportTests: XCTestCase {
         )
     }
 
+    func testParseMultiSegmentPageIndices() throws {
+        XCTAssertEqual(IPadPDFExportService.parsePageIndices("1-3, 5", pageCount: 6), [0, 1, 2, 4])
+        XCTAssertEqual(IPadPDFExportService.parsePageIndices("5, 1–2, 2，4", pageCount: 6), [0, 1, 3, 4])
+        XCTAssertNil(IPadPDFExportService.parsePageIndices("1,,3", pageCount: 6))
+        XCTAssertNil(IPadPDFExportService.parsePageIndices("1-2,", pageCount: 6))
+        XCTAssertNil(IPadPDFExportService.parsePageIndices("1, 9", pageCount: 6))
+        XCTAssertNil(IPadPDFExportService.parsePageIndices("4-2, 1", pageCount: 6))
+
+        XCTAssertEqual(
+            try IPadPDFExportService.resolvePageIndices(
+                scope: .customRange, currentPage: 1, customRangeText: "1, 3", pageCount: 3
+            ),
+            [0, 2]
+        )
+    }
+
+    func testFlattenedExportNormalizesRotationAndMediaBoxOrigin() throws {
+        let dir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let data = NSMutableData()
+        var offsetBox = CGRect(x: 50, y: 100, width: 300, height: 400)
+        guard let consumer = CGDataConsumer(data: data as CFMutableData),
+              let ctx = CGContext(consumer: consumer, mediaBox: &offsetBox, nil)
+        else {
+            XCTFail("Failed to create offset PDF context")
+            return
+        }
+        ctx.beginPDFPage(nil)
+        ctx.setFillColor(UIColor.blue.cgColor)
+        ctx.fill(offsetBox)
+        ctx.endPDFPage()
+        ctx.closePDF()
+
+        let doc = try XCTUnwrap(PDFDocument(data: data as Data))
+        let page = try XCTUnwrap(doc.page(at: 0))
+        page.rotation = 90
+
+        let url = try IPadPDFExportService.exportPDF(
+            document: doc,
+            baseName: "Rotated",
+            mode: .flattened,
+            scope: .allPages,
+            currentPage: 1,
+            includeAnnotations: true,
+            outputDirectory: dir
+        )
+
+        let reopened = try XCTUnwrap(PDFDocument(url: url))
+        let outPage = try XCTUnwrap(reopened.page(at: 0))
+        let outBox = outPage.bounds(for: .mediaBox)
+        XCTAssertEqual(outBox.origin.x, 0, accuracy: 0.5)
+        XCTAssertEqual(outBox.origin.y, 0, accuracy: 0.5)
+        XCTAssertEqual(outBox.width, 400, accuracy: 0.5)
+        XCTAssertEqual(outBox.height, 300, accuracy: 0.5)
+        XCTAssertEqual(outPage.rotation, 0)
+
+        // Verify the rendered pixel near the center is blue, not blank white from origin offset
+        let image = outPage.thumbnail(of: CGSize(width: 40, height: 30), for: .mediaBox)
+        let cgImage = try XCTUnwrap(image.cgImage)
+        var pixel = [UInt8](repeating: 0, count: 4)
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        guard let bitmap = CGContext(
+            data: &pixel,
+            width: 1,
+            height: 1,
+            bitsPerComponent: 8,
+            bytesPerRow: 4,
+            space: colorSpace,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else {
+            XCTFail("Failed to create pixel context")
+            return
+        }
+        bitmap.draw(cgImage, in: CGRect(x: -20, y: -15, width: 40, height: 30))
+        XCTAssertGreaterThan(pixel[2], 150, "Expected blue center pixel, got RGBA=\(pixel)")
+    }
+
     func testFlattenedExportRemovesEditableAnnotationsAndRespectsScope() throws {
         let dir = try makeTempDir()
         defer { try? FileManager.default.removeItem(at: dir) }

@@ -793,14 +793,14 @@
 "Current Page" = "当前页";
 "Page Range" = "页码范围";
 "Selected Page" = "已选页面";
-"e.g. 1-3 or 2" = "例如 1-3 或 2";
+"e.g. 1-3, 5 or 2" = "例如 1-3, 5 或 2";
 "Export & Share PDF" = "导出并分享 PDF";
 "Print with AirPrint" = "使用 AirPrint 打印";
 "Print job sent." = "已发送打印任务。";
 "Printing is unavailable on this device." = "当前设备不支持打印。";
 "Could not read this PDF document." = "无法读取此 PDF 文档。";
 "No pages were selected for export." = "未选择任何导出页面。";
-"Enter a valid page range such as 1-3 or 2." = "请输入有效的页码范围，例如 1-3 或 2。";
+"Enter a valid page range such as 1-3, 5 or 2." = "请输入有效的页码范围，例如 1-3, 5 或 2。";
 "Heading 1" = "一级标题";
 "Heading 2" = "二级标题";
 "Heading 3" = "三级标题";

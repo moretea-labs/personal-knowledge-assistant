@@ -59,12 +59,15 @@ struct IPadPDFExportSheet: View {
                         }
                     } else if scope == .customRange {
                         TextField(
-                            String(localized: "e.g. 1-3 or 2"),
+                            String(localized: "e.g. 1-3, 5 or 2"),
                             text: $customRangeText
                         )
                         .keyboardType(.numbersAndPunctuation)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
+                        .onChange(of: customRangeText) { _, _ in
+                            errorMessage = nil
+                        }
                         .accessibilityIdentifier("leafspan.pdf.export.range")
                     }
                 } header: {
@@ -126,7 +129,11 @@ struct IPadPDFExportSheet: View {
     }
 
     private func buildExportURL() async throws -> URL {
-        let doc = document
+        // Snapshot the document bytes on the main actor so the detached export worker
+        // never reads a live PDFDocument concurrently mutated by the viewer.
+        guard let snapshotData = document.dataRepresentation() else {
+            throw IPadPDFExportError.invalidDocument
+        }
         let name = baseName
         let selectedMode = mode
         let selectedScope = scope
@@ -134,8 +141,11 @@ struct IPadPDFExportSheet: View {
         let range = customRangeText
         let annotationsIncluded = includeAnnotations
         return try await Task.detached(priority: .userInitiated) {
-            try IPadPDFExportService.exportPDF(
-                document: doc,
+            guard let snapshotDocument = PDFDocument(data: snapshotData) else {
+                throw IPadPDFExportError.invalidDocument
+            }
+            return try IPadPDFExportService.exportPDF(
+                document: snapshotDocument,
                 baseName: name,
                 mode: selectedMode,
                 scope: selectedScope,
