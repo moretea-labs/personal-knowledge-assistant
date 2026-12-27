@@ -47,12 +47,14 @@ struct NotesAppearanceSettings: View {
                     switch option {
                     case .system: language.text("System")
                     case .simplifiedChinese: language.text("Simplified Chinese")
+                    case .japanese: language.text("Japanese")
                     case .english: language.text("English")
                     }
                 } symbol: { option in
                     switch option {
                     case .system: "globe"
                     case .simplifiedChinese: "character.book.closed"
+                    case .japanese: "character.textbox"
                     case .english: "a.circle"
                     }
                 }

@@ -83,6 +83,10 @@ cp "$release_bin/PKSNotes" "$app/Contents/MacOS/PKSNotes"
 cp "$root/Resources/AppIcon.icns" "$app/Contents/Resources/AppIcon.icns"
 cp "$info" "$app/Contents/Info.plist"
 cp "$root/Resources/PrivacyInfo.xcprivacy" "$app/Contents/Resources/PrivacyInfo.xcprivacy"
+for lproj in "$root/Resources/"*.lproj; do
+  [[ -d "$lproj" ]] || continue
+  cp -R "$lproj" "$app/Contents/Resources/"
+done
 cp "$profile" "$app/Contents/embedded.provisionprofile"
 for bundle in "$release_bin/"*.bundle; do
   [[ -d "$bundle" ]] || continue

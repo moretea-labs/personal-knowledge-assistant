@@ -1,0 +1,5 @@
+/* Localized Info.plist strings (English) */
+"CFBundleDisplayName" = "Leafspan";
+"CFBundleName" = "Leafspan";
+"NSMicrophoneUsageDescription" = "Leafspan uses the microphone to record voice notes and transcribe them locally.";
+"NSSpeechRecognitionUsageDescription" = "Leafspan uses speech recognition to transcribe your voice notes into Markdown.";

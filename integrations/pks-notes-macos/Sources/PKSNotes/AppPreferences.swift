@@ -42,6 +42,7 @@ enum AppAppearance: String, CaseIterable, Identifiable {
 enum AppLanguage: String, CaseIterable, Identifiable {
     case system
     case simplifiedChinese = "zh-Hans"
+    case japanese = "ja"
     case english = "en"
 
     static let defaultsKey = "PKSNotesLanguage"
@@ -53,16 +54,35 @@ enum AppLanguage: String, CaseIterable, Identifiable {
         AppLanguage(rawValue: value) ?? .system
     }
 
+    static func resolveSystemLanguage(preferredLanguages: [String]) -> AppLanguage {
+        let primary = preferredLanguages.first?.lowercased() ?? ""
+        if primary.hasPrefix("ja") { return .japanese }
+        if primary.hasPrefix("zh") { return .simplifiedChinese }
+        return .english
+    }
+
     private static let resolvedSystemLanguage: AppLanguage =
-        (Locale.preferredLanguages.first?.lowercased().hasPrefix("zh") == true) ? .simplifiedChinese : .english
+        resolveSystemLanguage(preferredLanguages: Locale.preferredLanguages)
 
     var resolved: AppLanguage { self == .system ? Self.resolvedSystemLanguage : self }
-    var locale: Locale { Locale(identifier: resolved == .simplifiedChinese ? "zh-Hans" : "en") }
+    var locale: Locale {
+        switch resolved {
+        case .simplifiedChinese: Locale(identifier: "zh-Hans")
+        case .japanese: Locale(identifier: "ja")
+        case .english, .system: Locale(identifier: "en")
+        }
+    }
     static var current: AppLanguage { restored(UserDefaults.standard.string(forKey: defaultsKey) ?? AppLanguage.system.rawValue) }
 
     func text(_ english: String) -> String {
-        guard resolved == .simplifiedChinese else { return english }
-        return Self.zhHans[english] ?? english
+        switch resolved {
+        case .simplifiedChinese:
+            return Self.zhHans[english] ?? english
+        case .japanese:
+            return Self.ja[english] ?? english
+        case .english, .system:
+            return english
+        }
     }
 
     private static let zhHans: [String: String] = [
@@ -79,6 +99,7 @@ enum AppLanguage: String, CaseIterable, Identifiable {
         "View Options": "视图选项",
         "Language": "语言",
         "Simplified Chinese": "简体中文",
+        "Japanese": "日本語",
         "English": "English",
         "Appearance & Language": "外观与语言",
         "Reading Theme": "阅读主题",

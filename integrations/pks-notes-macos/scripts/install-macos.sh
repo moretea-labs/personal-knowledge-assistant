@@ -67,6 +67,10 @@ cp "$binary" "$staging/Contents/MacOS/PKSNotes"
 chmod 755 "$staging/Contents/MacOS/PKSNotes"
 cp "$source_root/Resources/Info.plist" "$staging/Contents/Info.plist"
 cp "$source_root/Resources/PrivacyInfo.xcprivacy" "$staging/Contents/Resources/PrivacyInfo.xcprivacy"
+for lproj in "$source_root/Resources/"*.lproj; do
+  [[ -d "$lproj" ]] || continue
+  cp -R "$lproj" "$staging/Contents/Resources/"
+done
 codesign --force --sign - --timestamp=none "$staging" >/dev/null
 codesign --verify --deep --strict "$staging"
 previous="$HOME/Applications/.PKS-Notes-previous.app"
