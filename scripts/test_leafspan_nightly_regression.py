@@ -19,6 +19,8 @@ class LeafspanNightlyRegressionTests(unittest.TestCase):
             nightly.parse_stages("static-governance, macos-tests, macos-ui-smoke, static-governance"),
             ["static-governance", "macos-tests", "macos-ui-smoke"],
         )
+        self.assertEqual(nightly.parse_stages("ipad-ui-overlap"), ["ipad-ui-overlap"])
+        self.assertNotIn("ipad-ui-overlap", nightly.ALL_STAGES)
         with self.assertRaises(ValueError):
             nightly.parse_stages("shared-kernel,nonexistent-stage")
 

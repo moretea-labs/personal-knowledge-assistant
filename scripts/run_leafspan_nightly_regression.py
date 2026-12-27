@@ -43,6 +43,13 @@ ALL_STAGES = (
     "perf-benchmarks",
 )
 
+# Standalone targeted stages callable explicitly via --stages without duplicating work in `all`.
+OPTIONAL_STAGES = (
+    "ipad-ui-overlap",
+)
+
+VALID_STAGES = ALL_STAGES + OPTIONAL_STAGES
+
 MACOS_UI_SMOKE_FILTER = (
     "WorkspaceChromeTests|DocumentJourneyTests|PDFCitationDropFlowTests|"
     "PDFSourceAnchorControllerTests|PDFOutlineAccessibilityTests|"
@@ -109,9 +116,9 @@ def parse_stages(raw: str) -> list[str]:
     chosen = [item.strip() for item in raw.split(",") if item.strip()]
     if not chosen:
         raise ValueError("stages must not be empty")
-    unknown = [s for s in chosen if s not in ALL_STAGES]
+    unknown = [s for s in chosen if s not in VALID_STAGES]
     if unknown:
-        raise ValueError(f"unknown stage(s): {', '.join(unknown)}; valid: {', '.join(ALL_STAGES)}")
+        raise ValueError(f"unknown stage(s): {', '.join(unknown)}; valid: {', '.join(VALID_STAGES)}")
     seen: set[str] = set()
     ordered: list[str] = []
     for s in chosen:
@@ -915,6 +922,23 @@ def main(argv: list[str] | None = None) -> int:
                 rec = run_ipad_test_stage(
                     name="ipad-ui-tests",
                     only_testing="LeafspanIPadUITests",
+                    work_dir=work_dir,
+                    run_dir=run_dir,
+                    derived_data=ipad_derived,
+                    ephemeral_sim_udid=sim_udid,
+                    coordinator=coordinator,
+                    env=base_env,
+                    timeout=args.timeout_ipad,
+                    already_built=ipad_tests_built,
+                )
+                if rec.status == "passed":
+                    ipad_tests_built = True
+                stage_records.append(rec)
+            elif stage == "ipad-ui-overlap":
+                sim_udid = ensure_ephemeral_sim()
+                rec = run_ipad_test_stage(
+                    name="ipad-ui-overlap",
+                    only_testing="LeafspanIPadUITests/LeafspanIPadUIOverlapAuditUITests",
                     work_dir=work_dir,
                     run_dir=run_dir,
                     derived_data=ipad_derived,

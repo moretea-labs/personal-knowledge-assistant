@@ -294,11 +294,13 @@ final class LeafspanIPadUIOverlapAuditUITests: XCTestCase {
         libraryItem(app, filename: longMarkdownFilename).tap()
         waitForStability(1.2)
         try auditOverlaps(in: app, screenName: "markdown-portrait")
+        try auditMarkdownFindReplaceIfPresent(in: app, screenName: "markdown-find-portrait")
 
         // 3. Long-filename Markdown document - Landscape
         XCUIDevice.shared.orientation = .landscapeLeft
         waitForStability(1.2)
         try auditOverlaps(in: app, screenName: "markdown-landscape")
+        try auditMarkdownFindReplaceIfPresent(in: app, screenName: "markdown-find-landscape")
         XCUIDevice.shared.orientation = .portrait
         waitForStability(1.0)
         navigateBackToLibrary(app)
@@ -309,6 +311,7 @@ final class LeafspanIPadUIOverlapAuditUITests: XCTestCase {
         pdfItem.tap()
         waitForStability(1.2)
         try auditOverlaps(in: app, screenName: "pdf-portrait")
+        try auditPDFPageManagerIfPresent(in: app)
 
         XCUIDevice.shared.orientation = .landscapeLeft
         waitForStability(1.2)
@@ -327,6 +330,61 @@ final class LeafspanIPadUIOverlapAuditUITests: XCTestCase {
         XCUIDevice.shared.orientation = .landscapeLeft
         waitForStability(1.2)
         try auditOverlaps(in: app, screenName: "leafnote-landscape")
+    }
+
+    private func auditMarkdownFindReplaceIfPresent(in app: XCUIApplication, screenName: String) throws {
+        let findButton = app.buttons["leafspan.markdown.find"]
+        guard findButton.waitForExistence(timeout: 2), findButton.isHittable else { return }
+        findButton.tap()
+        waitForStability(0.6)
+
+        let toggleReplace = app.buttons["leafspan.editor.find.toggleReplace"]
+        if toggleReplace.waitForExistence(timeout: 2), toggleReplace.isHittable {
+            toggleReplace.tap()
+            waitForStability(0.4)
+        }
+        try auditOverlaps(in: app, screenName: screenName)
+
+        let doneButton = app.buttons["leafspan.editor.find.done"]
+        if doneButton.waitForExistence(timeout: 2), doneButton.isHittable {
+            doneButton.tap()
+            waitForStability(0.5)
+        }
+    }
+
+    private func auditPDFPageManagerIfPresent(in app: XCUIApplication) throws {
+        let moreButton = app.buttons["leafspan.pdf.more"]
+        guard moreButton.waitForExistence(timeout: 3), moreButton.isHittable else { return }
+        moreButton.tap()
+        waitForStability(0.4)
+
+        let menuItem = app.buttons["leafspan.pdf.pageManager.menuItem"]
+        guard menuItem.waitForExistence(timeout: 3), menuItem.isHittable else {
+            // Dismiss menu if page manager item is unavailable in this configuration
+            if app.windows.firstMatch.exists {
+                app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+            }
+            return
+        }
+        menuItem.tap()
+        waitForStability(0.8)
+        guard app.otherElements["leafspan.pdf.pageManager"].waitForExistence(timeout: 3)
+            || app.buttons["leafspan.pdf.pageManager.done"].exists else { return }
+
+        try auditOverlaps(in: app, screenName: "pdf-page-manager-pages")
+
+        let segmented = app.segmentedControls["leafspan.pdf.pageManager.tab"]
+        if segmented.exists, segmented.buttons.count >= 2 {
+            segmented.buttons.element(boundBy: 1).tap()
+            waitForStability(0.5)
+            try auditOverlaps(in: app, screenName: "pdf-page-manager-bookmarks")
+        }
+
+        let doneButton = app.buttons["leafspan.pdf.pageManager.done"]
+        if doneButton.waitForExistence(timeout: 2), doneButton.isHittable {
+            doneButton.tap()
+            waitForStability(0.6)
+        }
     }
 
     private static func elementTypeName(_ type: XCUIElement.ElementType) -> String {
