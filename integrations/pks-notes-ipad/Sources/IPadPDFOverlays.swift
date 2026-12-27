@@ -561,6 +561,7 @@ struct IPadPDFStudyNoteSplitView<PDFSurface: View>: View {
                 if isHandwrittenNote {
                     IPadHandwrittenNoteView(
                         url: studyNoteURL,
+                        insertionRequest: $pendingPageReference,
                         isActive: companionActive,
                         onActivate: activateCompanion
                     )

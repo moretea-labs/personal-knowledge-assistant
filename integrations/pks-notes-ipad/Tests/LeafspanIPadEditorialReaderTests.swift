@@ -808,4 +808,38 @@ final class LeafspanIPadEditorialReaderTests: XCTestCase {
         XCTAssertNil(IPadHandwrittenOCRGeometry.renderSpec(for: CGRect(x: 0, y: 0, width: 100, height: 100), maxPixelDimension: 0))
         XCTAssertNil(IPadHandwrittenOCRGeometry.renderSpec(for: CGRect(x: 0, y: 0, width: 100, height: 100), maxPointDimension: -1))
     }
+
+    func testMakeStudyReferenceCardBoundsAndTruncation() {
+        let pageID = LeafspanInkPageID(rawValue: "page-1")
+        let card = IPadHandwrittenOCRGeometry.makeStudyReferenceCard(
+            text: "See [Paper.pdf](leafspan://pdf?path=Paper.pdf#page=3)",
+            pageID: pageID,
+            existingCount: 0,
+            zoomScale: 1.0,
+            contentOffset: .zero,
+            canvasSize: CGSize(width: 794, height: 1123),
+            isInfiniteCanvas: false
+        )
+        XCTAssertEqual(card.pageID, pageID)
+        XCTAssertEqual(card.shape, .sticky)
+        XCTAssertEqual(card.width, 240)
+        XCTAssertGreaterThanOrEqual(card.height, 108)
+        XCTAssertLessThanOrEqual(card.height, 220)
+        XCTAssertGreaterThanOrEqual(card.x, 120)
+        XCTAssertLessThanOrEqual(card.x, 654)
+
+        let longText = String(repeating: "A", count: 400)
+        let clamped = IPadHandwrittenOCRGeometry.makeStudyReferenceCard(
+            text: longText,
+            pageID: pageID,
+            existingCount: 99,
+            zoomScale: 0.0,
+            contentOffset: CGPoint(x: 50000, y: 50000),
+            canvasSize: CGSize(width: 794, height: 1123),
+            isInfiniteCanvas: false
+        )
+        XCTAssertEqual(clamped.title.count, 240)
+        XCTAssertLessThanOrEqual(clamped.x, 654)
+        XCTAssertLessThanOrEqual(clamped.y, 1023)
+    }
 }

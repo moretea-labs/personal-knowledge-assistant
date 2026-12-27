@@ -34,6 +34,7 @@ private enum IPadPaperTemplate: String, CaseIterable, Identifiable {
 struct IPadHandwrittenNoteView: View {
     let url: URL
     var initialPage: Int? = nil
+    var insertionRequest: Binding<String?>? = nil
     var isActive: Bool = true
     var onActivate: (() -> Void)? = nil
 
@@ -426,6 +427,7 @@ struct IPadHandwrittenNoteView: View {
         }
         .onChange(of: currentPageIndex) { _, newIndex in handleCurrentPageIndexChange(newIndex) }
         .onChange(of: initialPage) { _, newPage in syncExternalInitialPage(newPage) }
+        .onChange(of: insertionRequest?.wrappedValue) { _, _ in consumePendingInsertionIfReady() }
         .onDisappear {
             pagesFollowUp.cancelPending()
             ocrFollowUp.cancelPending()
@@ -1528,6 +1530,36 @@ struct IPadHandwrittenNoteView: View {
         persistDescriptor(draft)
     }
 
+    private func consumePendingInsertionIfReady() {
+        guard let binding = insertionRequest,
+              let raw = binding.wrappedValue?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !raw.isEmpty,
+              descriptor != nil else { return }
+        binding.wrappedValue = nil
+        addStudyReferenceCard(text: raw)
+    }
+
+    private func addStudyReferenceCard(text: String) {
+        onActivate?()
+        guard var current = descriptor else { return }
+        pushDiagramUndoSnapshot(from: current)
+        let node = IPadHandwrittenOCRGeometry.makeStudyReferenceCard(
+            text: text,
+            pageID: currentPageID,
+            existingCount: activePageNodes.count,
+            zoomScale: inkState.zoomScale,
+            contentOffset: inkState.contentOffset,
+            canvasSize: activeCanvasSize,
+            isInfiniteCanvas: isInfiniteCanvas
+        )
+        current.nodes.append(node)
+        descriptor = current
+        isShapeSelectMode = true
+        selectedNodeID = node.id
+        persistDescriptor(current)
+        showTransientStatus(String(localized: "Added PDF reference card"))
+    }
+
     private func addFlowchartNode(
         shape: LeafspanCanvasNodeShape,
         defaultTitle: String,
@@ -2141,6 +2173,7 @@ struct IPadHandwrittenNoteView: View {
             }
             currentPageIndex = IPadHandwrittenPageNavigationPolicy.initialPageIndex(explicitPage: initialPage, sessionPage: workspace.document(at: url).flatMap { foundation.session(for: $0).viewport.page }, pageCount: descriptor?.pages.count ?? 1)
             await loadPagePayload(at: currentPageIndex)
+            consumePendingInsertionIfReady()
         } catch {
             loadErrorMessage = error.localizedDescription
             statusMessage = error.localizedDescription

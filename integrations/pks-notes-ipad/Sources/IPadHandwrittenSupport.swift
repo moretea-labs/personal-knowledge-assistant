@@ -481,4 +481,38 @@ enum IPadHandwrittenOCRGeometry {
         }
         return (bounds: expanded, scale: cappedScale)
     }
+
+    static func makeStudyReferenceCard(
+        text: String,
+        pageID: LeafspanInkPageID,
+        existingCount: Int,
+        zoomScale: CGFloat,
+        contentOffset: CGPoint,
+        canvasSize: CGSize,
+        isInfiniteCanvas: Bool
+    ) -> LeafspanCanvasNode {
+        let safeZoom = max(0.25, Double(zoomScale))
+        let viewOriginX = max(0, Double(contentOffset.x)) / safeZoom
+        let viewOriginY = max(0, Double(contentOffset.y)) / safeZoom
+        let rawX = viewOriginX + 180.0 + Double((existingCount % 3) * 195)
+        let rawY = viewOriginY + 180.0 + Double(((existingCount / 3) % 4) * 135)
+        let maxX = isInfiniteCanvas ? 4500.0 : max(140.0, Double(canvasSize.width) - 140.0)
+        let maxY = isInfiniteCanvas ? 3300.0 : max(140.0, Double(canvasSize.height) - 100.0)
+        let baseX = min(maxX, max(120.0, rawX))
+        let baseY = min(maxY, max(120.0, rawY))
+        let cardTitle = String(text.prefix(240))
+        let lineCount = max(2, min(7, cardTitle.split(separator: "\n", omittingEmptySubsequences: false).count + (cardTitle.count / 36)))
+        return LeafspanCanvasNode(
+            pageID: pageID,
+            shape: .sticky,
+            title: cardTitle,
+            x: baseX,
+            y: baseY,
+            width: 240,
+            height: Double(max(108, min(220, 48 + lineCount * 22))),
+            fillStyle: .solid,
+            fontFamily: .handwritten,
+            roughness: 0.8
+        )
+    }
 }

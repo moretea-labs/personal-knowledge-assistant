@@ -598,13 +598,10 @@ struct PDFFilePreview: View {
     }
 
     private func insertCurrentPageReference() {
-        guard isMarkdownStudyNote, let pageReference else {
-            copyPageReference()
-            return
-        }
-        setStudyNoteVisible(true)
-        studyPane = .companion
+        guard studyNoteURL != nil, let pageReference else { copyPageReference(); return }
+        setStudyNoteVisible(true); studyPane = .companion
         enqueueStudyNoteInsertion(pageReference)
+        if !isMarkdownStudyNote { platform.copyText(pageReference) }
     }
 
     private func insertDictationSummary(_ formattedSummary: String) {
@@ -623,8 +620,9 @@ struct PDFFilePreview: View {
             do {
                 if let md = try await IPadPDFDocumentHelpers.saveRegionExcerptAsync(image: image, pdfURL: pdfURL, page: pageNumber, targetDirectory: noteURL.deletingLastPathComponent(), root: workspaceRoot) {
                     if noteURL.pathExtension.lowercased() == "leafnote" {
-                        platform.copyText(md)
-                        annotations.showStatus(String(localized: "Box excerpt saved & link copied"))
+                        setStudyNoteVisible(true); studyPane = .companion
+                        enqueueStudyNoteInsertion(md); platform.copyText(md)
+                        annotations.showStatus(String(localized: "Box excerpt added with page backlink"))
                     } else {
                         setStudyNoteVisible(true)
                         studyPane = .companion
@@ -655,8 +653,10 @@ struct PDFFilePreview: View {
     ) {
         switch IPadPDFStudyNoteTarget.resolve(currentURL: studyNoteURL) {
         case .handwritten:
+            if !showsStudyNote { withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) { setStudyNoteVisible(true) } }
+            studyPane = .companion; enqueueStudyNoteInsertion(content)
             platform.copyText(content)
-            annotations.showStatus(copiedStatus)
+            annotations.showStatus(existingStatus ?? copiedStatus)
         case .markdown:
             if !showsStudyNote {
                 withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) { setStudyNoteVisible(true) }

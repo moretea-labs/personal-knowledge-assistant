@@ -573,15 +573,24 @@ struct LocalImagePreview: View {
         pathExtension: String
     ) -> (UIImage, Data)? {
         let targetSize = baseImage.size
+        let baseScale = baseImage.scale
+        guard targetSize.width.isFinite, targetSize.height.isFinite,
+              targetSize.width > 0, targetSize.height > 0,
+              baseScale.isFinite, baseScale > 0,
+              overlaySize.width.isFinite, overlaySize.height.isFinite,
+              overlaySize.width > 0, overlaySize.height > 0 else {
+            return nil
+        }
         let format = UIGraphicsImageRendererFormat()
-        format.scale = baseImage.scale
+        format.scale = baseScale
         let renderer = UIGraphicsImageRenderer(size: targetSize, format: format)
         let rendered = renderer.image { _ in
             baseImage.draw(in: CGRect(origin: .zero, size: targetSize))
-            let scaleFactor = max(targetSize.width / overlaySize.width, targetSize.height / overlaySize.height)
+            let rawScaleFactor = max(targetSize.width / overlaySize.width, targetSize.height / overlaySize.height)
+            let scaleFactor = rawScaleFactor.isFinite && rawScaleFactor > 0 ? min(rawScaleFactor, 8.0) : 1.0
             let inkImage = drawing.image(
                 from: CGRect(origin: .zero, size: overlaySize),
-                scale: max(1.0, scaleFactor * baseImage.scale)
+                scale: max(1.0, scaleFactor * baseScale)
             )
             inkImage.draw(in: CGRect(origin: .zero, size: targetSize))
         }
