@@ -50,6 +50,12 @@ OPTIONAL_STAGES = (
 
 VALID_STAGES = ALL_STAGES + OPTIONAL_STAGES
 
+IPAD_STAGES = (
+    "ipad-unit-tests",
+    "ipad-ui-tests",
+    "ipad-ui-overlap",
+)
+
 MACOS_UI_SMOKE_FILTER = (
     "WorkspaceChromeTests|DocumentJourneyTests|PDFCitationDropFlowTests|"
     "PDFSourceAnchorControllerTests|PDFOutlineAccessibilityTests|"
@@ -799,7 +805,7 @@ def main(argv: list[str] | None = None) -> int:
 
     free_gb = check_disk_space_gb(ROOT_DIR, 0.0 if args.dry_run else args.min_free_gb)
     ginfo = git_info(ROOT_DIR)
-    needs_ipad = any(s in ("ipad-unit-tests", "ipad-ui-tests") for s in stages)
+    needs_ipad = any(s in IPAD_STAGES for s in stages)
     primary_sim: dict[str, str] | None = None
     if needs_ipad:
         primary_sim = resolve_ipad_simulator(discover_simulators(), args.ipad_sim_udid, DEFAULT_IPAD_SIM_NAME)
