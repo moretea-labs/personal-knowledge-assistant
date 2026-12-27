@@ -3982,4 +3982,139 @@ final class LeafspanIPadLifecycleTests: XCTestCase {
         XCTAssertEqual(IPadInkPagePayloadCache.neighborIndices(around: 2, pageCount: 3), [1])
         XCTAssertEqual(IPadInkPagePayloadCache.neighborIndices(around: 0, pageCount: 1), [])
     }
+
+    func testHandwrittenPageTurnPolicySwipeAndPullToAdd() {
+        XCTAssertEqual(
+            IPadHandwrittenPageTurnPolicy.resolveHorizontalSwipe(
+                translationX: -120,
+                translationY: 10,
+                predictedTranslationX: -160,
+                currentIndex: 0,
+                pageCount: 3,
+                canAppendPage: true,
+                isInfiniteCanvas: true
+            ),
+            .none
+        )
+        XCTAssertEqual(
+            IPadHandwrittenPageTurnPolicy.resolveHorizontalSwipe(
+                translationX: -90,
+                translationY: 100,
+                predictedTranslationX: -150,
+                currentIndex: 0,
+                pageCount: 3,
+                canAppendPage: true,
+                isInfiniteCanvas: false
+            ),
+            .none
+        )
+        XCTAssertEqual(
+            IPadHandwrittenPageTurnPolicy.resolveHorizontalSwipe(
+                translationX: 80,
+                translationY: 10,
+                predictedTranslationX: 90,
+                currentIndex: 2,
+                pageCount: 3,
+                canAppendPage: true,
+                isInfiniteCanvas: false
+            ),
+            .previousPage(targetIndex: 1)
+        )
+        XCTAssertEqual(
+            IPadHandwrittenPageTurnPolicy.resolveHorizontalSwipe(
+                translationX: 80,
+                translationY: 10,
+                predictedTranslationX: 90,
+                currentIndex: 0,
+                pageCount: 3,
+                canAppendPage: true,
+                isInfiniteCanvas: false
+            ),
+            .none
+        )
+        XCTAssertEqual(
+            IPadHandwrittenPageTurnPolicy.resolveHorizontalSwipe(
+                translationX: -80,
+                translationY: 5,
+                predictedTranslationX: -100,
+                currentIndex: 0,
+                pageCount: 3,
+                canAppendPage: true,
+                isInfiniteCanvas: false
+            ),
+            .nextPage(targetIndex: 1)
+        )
+        XCTAssertEqual(
+            IPadHandwrittenPageTurnPolicy.resolveHorizontalSwipe(
+                translationX: -110,
+                translationY: 5,
+                predictedTranslationX: -160,
+                currentIndex: 2,
+                pageCount: 3,
+                canAppendPage: false,
+                isInfiniteCanvas: false
+            ),
+            .none
+        )
+        XCTAssertEqual(
+            IPadHandwrittenPageTurnPolicy.resolveHorizontalSwipe(
+                translationX: -80,
+                translationY: 5,
+                predictedTranslationX: -90,
+                currentIndex: 2,
+                pageCount: 3,
+                canAppendPage: true,
+                isInfiniteCanvas: false
+            ),
+            .none
+        )
+        XCTAssertEqual(
+            IPadHandwrittenPageTurnPolicy.resolveHorizontalSwipe(
+                translationX: -100,
+                translationY: 10,
+                predictedTranslationX: -120,
+                currentIndex: 2,
+                pageCount: 3,
+                canAppendPage: true,
+                isInfiniteCanvas: false
+            ),
+            .appendNewPage
+        )
+        XCTAssertEqual(
+            IPadHandwrittenPageTurnPolicy.edgePullProgress(
+                translationX: -48,
+                translationY: 4,
+                currentIndex: 2,
+                pageCount: 3,
+                canAppendPage: true,
+                isInfiniteCanvas: false
+            ),
+            0.5,
+            accuracy: 0.001
+        )
+        XCTAssertEqual(
+            IPadHandwrittenPageTurnPolicy.edgePullProgress(
+                translationX: -140,
+                translationY: 4,
+                currentIndex: 2,
+                pageCount: 3,
+                canAppendPage: true,
+                isInfiniteCanvas: false
+            ),
+            1.0,
+            accuracy: 0.001
+        )
+        XCTAssertEqual(
+            IPadHandwrittenPageTurnPolicy.edgePullProgress(
+                translationX: -48,
+                translationY: 4,
+                currentIndex: 1,
+                pageCount: 3,
+                canAppendPage: true,
+                isInfiniteCanvas: false
+            ),
+            0.0,
+            accuracy: 0.001
+        )
+    }
 }

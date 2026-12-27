@@ -75,6 +75,67 @@ struct IPadInkPagePayloadCache {
     }
 }
 
+enum IPadHandwrittenPageTurnAction: Equatable {
+    case none
+    case previousPage(targetIndex: Int)
+    case nextPage(targetIndex: Int)
+    case appendNewPage
+}
+
+enum IPadHandwrittenPageTurnPolicy {
+    static let swipeDistanceThreshold: CGFloat = 72
+    static let predictedSwipeThreshold: CGFloat = 140
+    static let pullToAddDistanceThreshold: CGFloat = 96
+
+    static func resolveHorizontalSwipe(
+        translationX: CGFloat,
+        translationY: CGFloat,
+        predictedTranslationX: CGFloat,
+        currentIndex: Int,
+        pageCount: Int,
+        canAppendPage: Bool,
+        isInfiniteCanvas: Bool
+    ) -> IPadHandwrittenPageTurnAction {
+        guard !isInfiniteCanvas, pageCount > 0 else { return .none }
+        let absX = abs(translationX)
+        let absY = abs(translationY)
+        guard absX > absY * 1.35 else { return .none }
+        let qualifiesLeft = translationX <= -swipeDistanceThreshold || predictedTranslationX <= -predictedSwipeThreshold
+        let qualifiesRight = translationX >= swipeDistanceThreshold || predictedTranslationX >= predictedSwipeThreshold
+        if qualifiesRight {
+            return currentIndex > 0 ? .previousPage(targetIndex: currentIndex - 1) : .none
+        }
+        if qualifiesLeft {
+            if currentIndex + 1 < pageCount {
+                return .nextPage(targetIndex: currentIndex + 1)
+            }
+            if canAppendPage && (translationX <= -pullToAddDistanceThreshold || predictedTranslationX <= -predictedSwipeThreshold) {
+                return .appendNewPage
+            }
+        }
+        return .none
+    }
+
+    static func edgePullProgress(
+        translationX: CGFloat,
+        translationY: CGFloat,
+        currentIndex: Int,
+        pageCount: Int,
+        canAppendPage: Bool,
+        isInfiniteCanvas: Bool
+    ) -> Double {
+        guard !isInfiniteCanvas,
+              canAppendPage,
+              pageCount > 0,
+              currentIndex == pageCount - 1,
+              translationX < 0,
+              abs(translationX) > abs(translationY) * 1.25 else {
+            return 0
+        }
+        return min(1, max(0, Double(-translationX / pullToAddDistanceThreshold)))
+    }
+}
+
 private enum IPadPaperTemplate: String, CaseIterable, Identifiable {
     case dotGrid
     case lined
@@ -200,6 +261,7 @@ struct IPadHandwrittenNoteView: View {
     @State private var pageEditHistoryByID: [LeafspanInkPageID: PageEditHistory] = [:]
     @State private var pagePayloadCache = IPadInkPagePayloadCache()
     @State private var preloadTask: Task<Void, Never>?
+    @State private var lastPagePullProgress: Double = 0
     @State private var pendingProgrammaticInkCallbacks = 0
     @State private var programmaticInkResetTask: Task<Void, Never>?
 
@@ -336,6 +398,7 @@ struct IPadHandwrittenNoteView: View {
                     }
                     Spacer()
                     bottomPageDock
+                        .simultaneousGesture(pageDockSwipeGesture)
                         .padding(.bottom, 12)
                         .padding(.horizontal, 14)
                 }
@@ -473,7 +536,28 @@ struct IPadHandwrittenNoteView: View {
                         }
                     }
 
+                    if lastPagePullProgress > 0.08 && !isInfiniteCanvas && !isReadOnly {
+                        IPadFloatingGlassPill(cornerRadius: 14) {
+                            HStack(spacing: 6) {
+                                Image(systemName: lastPagePullProgress >= 1 ? "plus.circle.fill" : "plus.circle")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(lastPagePullProgress >= 1 ? appearance.theme.accent : appearance.theme.mutedInk)
+                                Text(
+                                    lastPagePullProgress >= 1
+                                        ? String(localized: "Release to add page")
+                                        : String(localized: "Keep swiping to add page")
+                                )
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(appearance.theme.ink)
+                            }
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 6)
+                        }
+                        .transition(.opacity)
+                    }
+
                     bottomPageDock
+                        .simultaneousGesture(pageDockSwipeGesture)
                         .padding(.bottom, 12)
                         .padding(.horizontal, 14)
                 }
@@ -1282,6 +1366,42 @@ struct IPadHandwrittenNoteView: View {
             .scrollDisabled(horizontalSizeClass != .compact)
             .fixedSize(horizontal: horizontalSizeClass != .compact, vertical: true)
         }
+    }
+
+    private var pageDockSwipeGesture: some Gesture {
+        DragGesture(minimumDistance: 16, coordinateSpace: .local)
+            .onChanged { value in
+                lastPagePullProgress = IPadHandwrittenPageTurnPolicy.edgePullProgress(
+                    translationX: value.translation.width,
+                    translationY: value.translation.height,
+                    currentIndex: currentPageIndex,
+                    pageCount: activePageCount,
+                    canAppendPage: !isReadOnly,
+                    isInfiniteCanvas: isInfiniteCanvas
+                )
+            }
+            .onEnded { value in
+                let action = IPadHandwrittenPageTurnPolicy.resolveHorizontalSwipe(
+                    translationX: value.translation.width,
+                    translationY: value.translation.height,
+                    predictedTranslationX: value.predictedEndTranslation.width,
+                    currentIndex: currentPageIndex,
+                    pageCount: activePageCount,
+                    canAppendPage: !isReadOnly,
+                    isInfiniteCanvas: isInfiniteCanvas
+                )
+                withAnimation(.easeOut(duration: 0.16)) {
+                    lastPagePullProgress = 0
+                }
+                switch action {
+                case .none:
+                    break
+                case .previousPage(let targetIndex), .nextPage(let targetIndex):
+                    currentPageIndex = targetIndex
+                case .appendNewPage:
+                    addNewPage()
+                }
+            }
     }
 
     private func presetDisplayName(_ preset: LeafspanInkPaperPreset) -> String {
@@ -2148,10 +2268,11 @@ struct IPadHandwrittenNoteView: View {
         let selected = !isShapeSelectMode && inkState.tool.kind == kind
         return Button {
             onActivate?()
+            let didChangeTool = inkState.tool.kind != kind || isShapeSelectMode
             isShapeSelectMode = false
             selectedNodeID = nil
             connectingFromNodeID = nil
-            if inkState.tool.kind != kind || isShapeSelectMode {
+            if didChangeTool {
                 IPadHandwrittenHaptics.selectionChanged()
             }
             inkState.tool.kind = kind
@@ -2437,8 +2558,11 @@ struct IPadHandwrittenNoteView: View {
             saveCurrentPageEditHistory(for: previousPageID)
         }
         loadedLayer = nil
-        IPadHandwrittenHaptics.pageTurn()
-        currentPageIndex = current.pages.count - 1
+        let targetIndex = current.pages.count - 1
+        if currentPageIndex == targetIndex {
+            IPadHandwrittenHaptics.pageTurn()
+        }
+        currentPageIndex = targetIndex
     }
 
     private func scheduleSave(payload explicitPayload: Data? = nil) {
@@ -2458,7 +2582,7 @@ struct IPadHandwrittenNoteView: View {
             } else {
                 resolvedPayload = await inkState.serializedDrawingPayload()
             }
-            guard let payload = resolvedPayload else { return }
+            guard let payload = resolvedPayload, generation == packageGeneration else { return }
             pagePayloadCache.set(payload, for: layer.id)
             // Write the descriptor as it is now, not the copy taken when the stroke ended,
             // so shape/paper edits made in the meantime are not rolled back on disk.
