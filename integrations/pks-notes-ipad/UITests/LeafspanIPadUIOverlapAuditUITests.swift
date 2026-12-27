@@ -354,7 +354,11 @@ final class LeafspanIPadUIOverlapAuditUITests: XCTestCase {
 
     private func auditPDFPageManagerIfPresent(in app: XCUIApplication) throws {
         let moreButton = app.buttons["leafspan.pdf.more"]
-        guard moreButton.waitForExistence(timeout: 3), moreButton.isHittable else { return }
+        if !moreButton.waitForExistence(timeout: 2) {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45)).tap()
+            waitForStability(0.5)
+        }
+        guard moreButton.waitForExistence(timeout: 6), moreButton.isHittable else { return }
         moreButton.tap()
         waitForStability(0.4)
 

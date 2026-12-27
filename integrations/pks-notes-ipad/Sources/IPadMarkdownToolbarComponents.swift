@@ -108,6 +108,7 @@ struct IPadMarkdownQuickInsertBar: View {
                 .padding(.horizontal, 8)
                 .padding(.vertical, 4)
             }
+            .clipped()
             if let onDismissKeyboard {
                 Rectangle()
                     .fill(theme.hairline)
@@ -125,7 +126,7 @@ struct IPadMarkdownQuickInsertBar: View {
                 .padding(.trailing, 4)
             }
             }
-            .frame(maxWidth: isCompact ? .infinity : 660)
+            .frame(maxWidth: isCompact ? .infinity : 700)
         }
     }
 
