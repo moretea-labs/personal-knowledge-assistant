@@ -1,0 +1,526 @@
+import AVFoundation
+import Foundation
+import LeafspanShared
+import SwiftUI
+
+@MainActor
+final class IPadAudioTimelineController: NSObject, ObservableObject, AVAudioRecorderDelegate, AVAudioPlayerDelegate {
+    @Published private(set) var manifest = LeafspanAudioTimelineManifest()
+    @Published var selectedRecordingID: String?
+    @Published private(set) var isRecording = false
+    @Published private(set) var isPlaying = false
+    @Published private(set) var currentTimeSeconds: Double = 0
+    @Published private(set) var durationSeconds: Double = 0
+    @Published var playbackRate: Float = 1.0
+    @Published var errorMessage: String?
+
+    private var store: LeafspanAudioTimelineStore?
+    private var recorder: AVAudioRecorder?
+    private var activeRecordingEntry: LeafspanAudioRecordingEntry?
+    private var player: AVAudioPlayer?
+    private var meterTimer: Timer?
+
+    var selectedRecording: LeafspanAudioRecordingEntry? {
+        if let selectedRecordingID,
+           let match = manifest.recordings.first(where: { $0.id == selectedRecordingID }) {
+            return match
+        }
+        return manifest.recordings.last
+    }
+
+    var selectedMarkers: [LeafspanAudioTimelineMarker] {
+        guard let id = selectedRecording?.id else { return [] }
+        return manifest.markers(forRecording: id)
+    }
+
+    func configure(packageURL: URL) {
+        let nextStore = LeafspanAudioTimelineStore(packageRootURL: packageURL)
+        self.store = nextStore
+        let loaded = nextStore.loadManifest()
+        manifest = loaded
+        if selectedRecordingID == nil || !loaded.recordings.contains(where: { $0.id == selectedRecordingID }) {
+            selectedRecordingID = loaded.recordings.last?.id
+        }
+        if let rec = selectedRecording {
+            durationSeconds = rec.durationSeconds
+        }
+    }
+
+    func toggleRecording(currentPageIndex: Int) {
+        if isRecording {
+            stopRecording()
+        } else {
+            Task { [weak self] in
+                await self?.startRecording(currentPageIndex: currentPageIndex)
+            }
+        }
+    }
+
+    func startRecording(currentPageIndex: Int) async {
+        guard !isRecording, let store else { return }
+        stopPlayback()
+        errorMessage = nil
+
+        let granted: Bool
+        if #available(iOS 17.0, *) {
+            granted = await AVAudioApplication.requestRecordPermission()
+        } else {
+            granted = await withCheckedContinuation { continuation in
+                AVAudioSession.sharedInstance().requestRecordPermission { allowed in
+                    continuation.resume(returning: allowed)
+                }
+            }
+        }
+        guard granted else {
+            errorMessage = String(localized: "Microphone permission is required to record audio notes.")
+            return
+        }
+
+        do {
+            try store.ensureAudioDirectory()
+            let index = manifest.recordings.count + 1
+            let title = String.localizedStringWithFormat(String(localized: "Recording %d"), index)
+            let entry = store.makeNewRecordingEntry(title: title)
+            let targetURL = try store.audioFileURL(for: entry)
+
+            let session = AVAudioSession.sharedInstance()
+            try session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .allowBluetoothHFP])
+            try session.setActive(true)
+
+            let settings: [String: Any] = [
+                AVFormatIDKey: Int(kAudioFormatMPEG4AAC),
+                AVSampleRateKey: 44100.0,
+                AVNumberOfChannelsKey: 1,
+                AVEncoderBitRateKey: 64000,
+                AVEncoderAudioQualityKey: AVAudioQuality.high.rawValue
+            ]
+            let newRecorder = try AVAudioRecorder(url: targetURL, settings: settings)
+            newRecorder.delegate = self
+            newRecorder.prepareToRecord()
+            guard newRecorder.record() else {
+                errorMessage = String(localized: "Could not start audio recording.")
+                try? session.setActive(false, options: .notifyOthersOnDeactivation)
+                return
+            }
+
+            recorder = newRecorder
+            activeRecordingEntry = entry
+            selectedRecordingID = entry.id
+            manifest.recordings.append(entry)
+            let startMarker = LeafspanAudioTimelineMarker(
+                recordingID: entry.id,
+                pageIndex: currentPageIndex,
+                timestampSeconds: 0,
+                label: String.localizedStringWithFormat(String(localized: "Page %d"), currentPageIndex + 1)
+            )
+            manifest.markers.append(startMarker)
+            try? store.saveManifest(manifest)
+
+            isRecording = true
+            currentTimeSeconds = 0
+            durationSeconds = 0
+            startTimer()
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    func stopRecording() {
+        guard isRecording else { return }
+        let recordedDuration = recorder?.currentTime ?? currentTimeSeconds
+        recorder?.stop()
+        recorder = nil
+        isRecording = false
+        stopTimer()
+
+        if let active = activeRecordingEntry,
+           let idx = manifest.recordings.firstIndex(where: { $0.id == active.id }) {
+            manifest.recordings[idx].durationSeconds = max(0, recordedDuration)
+            durationSeconds = manifest.recordings[idx].durationSeconds
+            try? store?.saveManifest(manifest)
+        }
+        activeRecordingEntry = nil
+        currentTimeSeconds = 0
+        deactivateAudioSession()
+    }
+
+    func togglePlayback() {
+        if isPlaying {
+            pausePlayback()
+        } else {
+            startOrResumePlayback()
+        }
+    }
+
+    func startOrResumePlayback(at timeSeconds: Double? = nil) {
+        guard !isRecording, let store, let entry = selectedRecording else { return }
+        errorMessage = nil
+
+        do {
+            let fileURL = try store.audioFileURL(for: entry)
+            guard FileManager.default.fileExists(atPath: fileURL.path) else {
+                errorMessage = String(localized: "Audio file is missing from this note package.")
+                return
+            }
+
+            if player?.url?.standardizedFileURL != fileURL.standardizedFileURL {
+                let session = AVAudioSession.sharedInstance()
+                try session.setCategory(.playback, mode: .default)
+                try session.setActive(true)
+                let newPlayer = try AVAudioPlayer(contentsOf: fileURL)
+                newPlayer.delegate = self
+                newPlayer.enableRate = true
+                newPlayer.rate = playbackRate
+                newPlayer.prepareToPlay()
+                player = newPlayer
+                durationSeconds = newPlayer.duration
+            }
+
+            guard let player else { return }
+            if let timeSeconds {
+                let clamped = max(0, min(player.duration, timeSeconds))
+                player.currentTime = clamped
+                currentTimeSeconds = clamped
+            }
+            player.rate = playbackRate
+            player.play()
+            isPlaying = true
+            startTimer()
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    func pausePlayback() {
+        player?.pause()
+        isPlaying = false
+        stopTimer()
+    }
+
+    func stopPlayback() {
+        player?.stop()
+        player = nil
+        isPlaying = false
+        stopTimer()
+        currentTimeSeconds = 0
+        if !isRecording {
+            deactivateAudioSession()
+        }
+    }
+
+    func seek(to seconds: Double) {
+        let clamped = max(0, min(durationSeconds, seconds))
+        currentTimeSeconds = clamped
+        if let player {
+            player.currentTime = clamped
+        }
+    }
+
+    func cyclePlaybackRate() {
+        let rates: [Float] = [1.0, 1.25, 1.5, 2.0]
+        if let idx = rates.firstIndex(of: playbackRate) {
+            playbackRate = rates[(idx + 1) % rates.count]
+        } else {
+            playbackRate = 1.0
+        }
+        player?.rate = playbackRate
+    }
+
+    func addMarker(pageIndex: Int) {
+        guard let store, let entry = selectedRecording else { return }
+        let stamp = isRecording ? (recorder?.currentTime ?? currentTimeSeconds) : currentTimeSeconds
+        let marker = LeafspanAudioTimelineMarker(
+            recordingID: entry.id,
+            pageIndex: pageIndex,
+            timestampSeconds: max(0, stamp),
+            label: String.localizedStringWithFormat(String(localized: "Page %d"), pageIndex + 1)
+        )
+        manifest.markers.append(marker)
+        try? store.saveManifest(manifest)
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+    }
+
+    func selectRecording(_ entry: LeafspanAudioRecordingEntry) {
+        guard !isRecording else { return }
+        if selectedRecordingID != entry.id {
+            stopPlayback()
+            selectedRecordingID = entry.id
+            durationSeconds = entry.durationSeconds
+            currentTimeSeconds = 0
+        }
+    }
+
+    func deleteRecording(_ entry: LeafspanAudioRecordingEntry) {
+        guard let store else { return }
+        if selectedRecordingID == entry.id {
+            if isRecording { stopRecording() }
+            stopPlayback()
+        }
+        var updated = manifest
+        do {
+            try store.deleteRecording(id: entry.id, from: &updated)
+            manifest = updated
+            if selectedRecordingID == entry.id {
+                selectedRecordingID = updated.recordings.last?.id
+                durationSeconds = selectedRecording?.durationSeconds ?? 0
+                currentTimeSeconds = 0
+            }
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    func stopAll() {
+        if isRecording {
+            stopRecording()
+        }
+        stopPlayback()
+    }
+
+    private func startTimer() {
+        stopTimer()
+        meterTimer = Timer.scheduledTimer(withTimeInterval: 0.12, repeats: true) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                if self.isRecording, let recorder = self.recorder {
+                    self.currentTimeSeconds = recorder.currentTime
+                    self.durationSeconds = recorder.currentTime
+                } else if self.isPlaying, let player = self.player {
+                    self.currentTimeSeconds = player.currentTime
+                    self.durationSeconds = player.duration
+                }
+            }
+        }
+    }
+
+    private func stopTimer() {
+        meterTimer?.invalidate()
+        meterTimer = nil
+    }
+
+    private func deactivateAudioSession() {
+        DispatchQueue.global(qos: .utility).async {
+            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        }
+    }
+
+    nonisolated func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            self.isPlaying = false
+            self.stopTimer()
+            self.currentTimeSeconds = self.durationSeconds
+        }
+    }
+
+    nonisolated func audioRecorderEncodeErrorDidOccur(_ recorder: AVAudioRecorder, error: Error?) {
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            self.errorMessage = error?.localizedDescription ?? String(localized: "Audio recording failed.")
+            self.stopRecording()
+        }
+    }
+}
+
+struct IPadAudioTimelineBar: View {
+    @ObservedObject var controller: IPadAudioTimelineController
+    let currentPageIndex: Int
+    let theme: IPadActiveTheme
+    let onJumpToPage: (Int) -> Void
+    let onDismiss: () -> Void
+
+    @State private var isExpanded = false
+
+    var body: some View {
+        IPadFloatingGlassPill(cornerRadius: 18) {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 10) {
+                    Button {
+                        controller.toggleRecording(currentPageIndex: currentPageIndex)
+                    } label: {
+                        Image(systemName: controller.isRecording ? "stop.circle.fill" : "record.circle")
+                            .font(.system(size: 20, weight: .semibold))
+                            .foregroundStyle(controller.isRecording ? Color.red : theme.ink)
+                            .frame(width: 34, height: 34)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(controller.isRecording ? String(localized: "Stop Recording") : String(localized: "Start Recording"))
+                    .accessibilityIdentifier("leafspan.handwritten.audio.record")
+
+                    if !controller.isRecording, controller.selectedRecording != nil {
+                        Button {
+                            controller.togglePlayback()
+                        } label: {
+                            Image(systemName: controller.isPlaying ? "pause.fill" : "play.fill")
+                                .font(.system(size: 14, weight: .semibold))
+                                .foregroundStyle(theme.accent)
+                                .frame(width: 30, height: 30)
+                                .background(Circle().fill(theme.selectionFill))
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(controller.isPlaying ? String(localized: "Pause") : String(localized: "Play"))
+                        .accessibilityIdentifier("leafspan.handwritten.audio.play")
+                    }
+
+                    Text(LeafspanAudioTimelineFormatting.formatTimestamp(controller.currentTimeSeconds))
+                        .font(.caption.monospacedDigit().weight(.semibold))
+                        .foregroundStyle(controller.isRecording ? Color.red : theme.ink)
+
+                    if !controller.isRecording, controller.durationSeconds > 0.2 {
+                        Slider(
+                            value: Binding(
+                                get: { controller.currentTimeSeconds },
+                                set: { controller.seek(to: $0) }
+                            ),
+                            in: 0...max(0.2, controller.durationSeconds)
+                        )
+                        .tint(theme.accent)
+                        .frame(minWidth: 80, maxWidth: 180)
+                    } else if controller.isRecording {
+                        Text(String(localized: "Recording..."))
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(Color.red)
+                            .lineLimit(1)
+                    } else {
+                        Text(String(localized: "No recordings yet"))
+                            .font(.caption)
+                            .foregroundStyle(theme.secondaryInk)
+                            .lineLimit(1)
+                    }
+
+                    if controller.selectedRecording != nil {
+                        Button {
+                            controller.addMarker(pageIndex: currentPageIndex)
+                        } label: {
+                            Label(String(localized: "Mark"), systemImage: "bookmark.fill")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(theme.accent)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 5)
+                                .background(Capsule().fill(theme.selectionFill))
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("leafspan.handwritten.audio.mark")
+
+                        if !controller.isRecording {
+                            Button {
+                                controller.cyclePlaybackRate()
+                            } label: {
+                                Text(String(format: "%.2gx", controller.playbackRate))
+                                    .font(.caption2.monospacedDigit().weight(.semibold))
+                                    .foregroundStyle(theme.secondaryInk)
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 4)
+                                    .background(Capsule().fill(theme.surface))
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(String(localized: "Playback Speed"))
+                        }
+
+                        Button {
+                            withAnimation(.spring(response: 0.22, dampingFraction: 0.85)) {
+                                isExpanded.toggle()
+                            }
+                        } label: {
+                            Image(systemName: isExpanded ? "chevron.down" : "list.bullet")
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(theme.secondaryInk)
+                                .frame(width: 28, height: 28)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(String(localized: "Timeline Markers"))
+                        .accessibilityIdentifier("leafspan.handwritten.audio.list")
+                    }
+
+                    Button {
+                        onDismiss()
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(theme.secondaryInk)
+                            .frame(width: 26, height: 26)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(String(localized: "Close"))
+                }
+
+                if let errorMessage = controller.errorMessage, !errorMessage.isEmpty {
+                    Text(errorMessage)
+                        .font(.caption2)
+                        .foregroundStyle(Color.red)
+                        .lineLimit(2)
+                }
+
+                if isExpanded && !controller.manifest.recordings.isEmpty {
+                    Divider()
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 6) {
+                            ForEach(controller.manifest.recordings.reversed()) { rec in
+                                HStack(spacing: 8) {
+                                    Button {
+                                        controller.selectRecording(rec)
+                                    } label: {
+                                        HStack(spacing: 6) {
+                                            Image(systemName: rec.id == controller.selectedRecording?.id ? "waveform.circle.fill" : "waveform")
+                                                .foregroundStyle(rec.id == controller.selectedRecording?.id ? theme.accent : theme.secondaryInk)
+                                            Text(rec.title)
+                                                .font(.caption.weight(.medium))
+                                                .foregroundStyle(theme.ink)
+                                            Text(LeafspanAudioTimelineFormatting.formatTimestamp(rec.durationSeconds))
+                                                .font(.caption2.monospacedDigit())
+                                                .foregroundStyle(theme.secondaryInk)
+                                        }
+                                    }
+                                    .buttonStyle(.plain)
+                                    Spacer()
+                                    Button(role: .destructive) {
+                                        controller.deleteRecording(rec)
+                                    } label: {
+                                        Image(systemName: "trash")
+                                            .font(.caption)
+                                            .foregroundStyle(Color.red.opacity(0.85))
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+
+                            if !controller.selectedMarkers.isEmpty {
+                                Text(String(localized: "Timeline Markers"))
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(theme.secondaryInk)
+                                    .padding(.top, 4)
+
+                                ForEach(controller.selectedMarkers) { marker in
+                                    Button {
+                                        onJumpToPage(marker.pageIndex)
+                                        controller.startOrResumePlayback(at: marker.timestampSeconds)
+                                    } label: {
+                                        HStack(spacing: 8) {
+                                            Text(LeafspanAudioTimelineFormatting.formatTimestamp(marker.timestampSeconds))
+                                                .font(.caption2.monospacedDigit().weight(.semibold))
+                                                .foregroundStyle(theme.accent)
+                                            Text(marker.label.isEmpty ? String.localizedStringWithFormat(String(localized: "Page %d"), marker.pageIndex + 1) : marker.label)
+                                                .font(.caption)
+                                                .foregroundStyle(theme.ink)
+                                            Spacer()
+                                            Text(String.localizedStringWithFormat(String(localized: "p.%d"), marker.pageIndex + 1))
+                                                .font(.caption2)
+                                                .foregroundStyle(theme.secondaryInk)
+                                        }
+                                        .padding(.horizontal, 8)
+                                        .padding(.vertical, 5)
+                                        .background(RoundedRectangle(cornerRadius: 8).fill(theme.surface))
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                        }
+                    }
+                    .frame(maxHeight: 160)
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+        }
+    }
+}

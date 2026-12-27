@@ -939,3 +939,17 @@
 "Export & Share Long Image" = "导出并分享长图";
 "PNG" = "PNG";
 "Renders the entire Markdown note as a single continuous long-image PNG." = "将整篇 Markdown 笔记渲染为一张连续的 PNG 长图。";
+"Audio Timeline" = "音频时间轴";
+"Audio file is missing from this note package." = "此笔记包中缺少音频文件。";
+"Audio recording failed." = "录音失败。";
+"Could not start audio recording." = "无法开始录音。";
+"Mark" = "标记";
+"Microphone permission is required to record audio notes." = "需要麦克风权限才能录制音频笔记。";
+"No recordings yet" = "暂无录音";
+"Playback Speed" = "播放速度";
+"Recording %d" = "录音 %d";
+"Recording..." = "正在录音...";
+"Start Recording" = "开始录音";
+"Stop Recording" = "停止录音";
+"Timeline Markers" = "时间轴标记";
+"p.%d" = "第 %d 页";

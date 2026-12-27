@@ -223,6 +223,8 @@ struct IPadHandwrittenNoteView: View {
     @State private var isShapeSelectMode = false
     @State private var isLaserPointerMode = false
     @StateObject private var laserController = IPadLaserPointerController()
+    @State private var showAudioTimelineBar = false
+    @StateObject private var audioTimelineController = IPadAudioTimelineController()
     @StateObject private var inkState = IPadInkHostState(
         tool: .defaultPen,
         inputPolicy: LeafspanInputPolicy(
@@ -608,6 +610,25 @@ struct IPadHandwrittenNoteView: View {
                         .transition(.opacity)
                     }
 
+                    if showAudioTimelineBar {
+                        IPadAudioTimelineBar(
+                            controller: audioTimelineController,
+                            currentPageIndex: currentPageIndex,
+                            theme: appearance.theme,
+                            onJumpToPage: { targetPage in
+                                let maxIndex = max(0, (descriptor?.pages.count ?? 1) - 1)
+                                currentPageIndex = max(0, min(maxIndex, targetPage))
+                            },
+                            onDismiss: {
+                                withAnimation(.spring(response: 0.22, dampingFraction: 0.85)) {
+                                    showAudioTimelineBar = false
+                                }
+                            }
+                        )
+                        .padding(.horizontal, 14)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                    }
+
                     bottomPageDock
                         .simultaneousGesture(pageDockSwipeGesture)
                         .padding(.bottom, 12)
@@ -635,6 +656,7 @@ struct IPadHandwrittenNoteView: View {
             inkState.usesPixelEraser = pixelEraserPreference
             inkState.autoReturnFromEraser = eraserAutoReturnPreference
             inkState.holdToSnapEnabled = holdToSnapEnabled
+            audioTimelineController.configure(packageURL: url)
             await loadPackage()
         }
         .onChange(of: inkState.usesPixelEraser) { _, newValue in
@@ -663,6 +685,7 @@ struct IPadHandwrittenNoteView: View {
             backgroundOCRTask = nil
             programmaticInkResetTask?.cancel()
             programmaticInkResetTask = nil
+            audioTimelineController.stopAll()
             flushCurrentPageSync()
         }
         .onChange(of: showsPagesPopover) { _, isPresented in
@@ -984,6 +1007,35 @@ struct IPadHandwrittenNoteView: View {
                 .accessibilityLabel(String(localized: "Laser Pointer"))
                 .accessibilityAddTraits(isLaserPointerMode ? .isSelected : []).accessibilityRemoveTraits(isLaserPointerMode ? [] : .isSelected)
                 .accessibilityIdentifier("leafspan.handwritten.laserPointer")
+
+                Button {
+                    withAnimation(.spring(response: 0.22, dampingFraction: 0.85)) {
+                        showAudioTimelineBar.toggle()
+                    }
+                    IPadHandwrittenHaptics.selectionChanged()
+                } label: {
+                    Image(systemName: audioTimelineController.isRecording ? "waveform.badge.mic" : "waveform")
+                        .font(.system(size: 14.5, weight: .semibold))
+                        .foregroundStyle(
+                            audioTimelineController.isRecording
+                                ? Color.red
+                                : (showAudioTimelineBar ? appearance.theme.accent : appearance.theme.ink)
+                        )
+                        .frame(width: 36, height: 36)
+                        .background(
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .fill(
+                                    audioTimelineController.isRecording
+                                        ? Color.red.opacity(0.14)
+                                        : (showAudioTimelineBar ? appearance.theme.selectionFill : Color.clear)
+                                )
+                        )
+                        .handwrittenDockTarget()
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(String(localized: "Audio Timeline"))
+                .accessibilityAddTraits(showAudioTimelineBar ? .isSelected : []).accessibilityRemoveTraits(showAudioTimelineBar ? [] : .isSelected)
+                .accessibilityIdentifier("leafspan.handwritten.audioToggle")
 
                 Menu {
                     Button { addFlowchartNode(shape: .rectangle, defaultTitle: String(localized: "Process")) } label: {

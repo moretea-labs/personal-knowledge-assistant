@@ -939,3 +939,17 @@
 "Export & Share Long Image" = "Export & Share Long Image";
 "PNG" = "PNG";
 "Renders the entire Markdown note as a single continuous long-image PNG." = "Renders the entire Markdown note as a single continuous long-image PNG.";
+"Audio Timeline" = "Audio Timeline";
+"Audio file is missing from this note package." = "Audio file is missing from this note package.";
+"Audio recording failed." = "Audio recording failed.";
+"Could not start audio recording." = "Could not start audio recording.";
+"Mark" = "Mark";
+"Microphone permission is required to record audio notes." = "Microphone permission is required to record audio notes.";
+"No recordings yet" = "No recordings yet";
+"Playback Speed" = "Playback Speed";
+"Recording %d" = "Recording %d";
+"Recording..." = "Recording...";
+"Start Recording" = "Start Recording";
+"Stop Recording" = "Stop Recording";
+"Timeline Markers" = "Timeline Markers";
+"p.%d" = "p.%d";
