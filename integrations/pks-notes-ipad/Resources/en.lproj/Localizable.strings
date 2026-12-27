@@ -943,6 +943,7 @@
 "Audio Timeline" = "Audio Timeline";
 "Audio file is missing from this note package." = "Audio file is missing from this note package.";
 "Audio recording failed." = "Audio recording failed.";
+"Audio playback failed." = "Audio playback failed.";
 "Could not start audio recording." = "Could not start audio recording.";
 "Mark" = "Mark";
 "Microphone permission is required to record audio notes." = "Microphone permission is required to record audio notes.";

@@ -943,6 +943,7 @@
 "Audio Timeline" = "オーディオタイムライン";
 "Audio file is missing from this note package." = "このノートパッケージにオーディオファイルが見つかりません。";
 "Audio recording failed." = "録音に失敗しました。";
+"Audio playback failed." = "再生に失敗しました。";
 "Could not start audio recording." = "録音を開始できませんでした。";
 "Mark" = "マーク";
 "Microphone permission is required to record audio notes." = "音声ノートを録音するにはマイクの許可が必要です。";

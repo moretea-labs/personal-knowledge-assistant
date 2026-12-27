@@ -1,6 +1,7 @@
 import AVFoundation
 import Foundation
 import LeafspanShared
+import os
 import SwiftUI
 
 @MainActor
@@ -19,6 +20,25 @@ final class IPadAudioTimelineController: NSObject, ObservableObject, AVAudioReco
     private var activeRecordingEntry: LeafspanAudioRecordingEntry?
     private var player: AVAudioPlayer?
     private var meterTimer: Timer?
+    private var isStartingRecording = false
+    private let audioSessionQueue = DispatchQueue(label: "com.leafspan.ipad.audio-session", qos: .utility)
+    private let audioSessionGeneration = OSAllocatedUnfairLock<UInt64>(initialState: 0)
+    private nonisolated(unsafe) var interruptionObserver: NSObjectProtocol?
+    private nonisolated(unsafe) var routeChangeObserver: NSObjectProtocol?
+
+    override init() {
+        super.init()
+        registerAudioSessionObservers()
+    }
+
+    deinit {
+        if let interruptionObserver {
+            NotificationCenter.default.removeObserver(interruptionObserver)
+        }
+        if let routeChangeObserver {
+            NotificationCenter.default.removeObserver(routeChangeObserver)
+        }
+    }
 
     var selectedRecording: LeafspanAudioRecordingEntry? {
         if let selectedRecordingID,
@@ -57,7 +77,9 @@ final class IPadAudioTimelineController: NSObject, ObservableObject, AVAudioReco
     }
 
     func startRecording(currentPageIndex: Int) async {
-        guard !isRecording, let store else { return }
+        guard !isRecording, !isStartingRecording, store != nil else { return }
+        isStartingRecording = true
+        defer { isStartingRecording = false }
         stopPlayback()
         errorMessage = nil
 
@@ -75,6 +97,7 @@ final class IPadAudioTimelineController: NSObject, ObservableObject, AVAudioReco
             errorMessage = String(localized: "Microphone permission is required to record audio notes.")
             return
         }
+        guard !isRecording, let store = self.store else { return }
 
         var didActivateSession = false
         do {
@@ -86,6 +109,7 @@ final class IPadAudioTimelineController: NSObject, ObservableObject, AVAudioReco
 
             let session = AVAudioSession.sharedInstance()
             try session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .allowBluetoothHFP])
+            _ = bumpAudioSessionGeneration()
             try session.setActive(true)
             didActivateSession = true
 
@@ -101,7 +125,7 @@ final class IPadAudioTimelineController: NSObject, ObservableObject, AVAudioReco
             newRecorder.prepareToRecord()
             guard newRecorder.record() else {
                 errorMessage = String(localized: "Could not start audio recording.")
-                try? session.setActive(false, options: .notifyOthersOnDeactivation)
+                deactivateAudioSession()
                 return
             }
 
@@ -174,8 +198,14 @@ final class IPadAudioTimelineController: NSObject, ObservableObject, AVAudioReco
             }
 
             if player?.url?.standardizedFileURL != fileURL.standardizedFileURL {
+                let previousPlayer = player
+                previousPlayer?.delegate = nil
+                previousPlayer?.stop()
+                player = nil
+
                 let session = AVAudioSession.sharedInstance()
                 try session.setCategory(.playback, mode: .default)
+                _ = bumpAudioSessionGeneration()
                 try session.setActive(true)
                 didActivateSession = true
                 let newPlayer = try AVAudioPlayer(contentsOf: fileURL)
@@ -212,7 +242,9 @@ final class IPadAudioTimelineController: NSObject, ObservableObject, AVAudioReco
     }
 
     func stopPlayback() {
-        player?.stop()
+        let activePlayer = player
+        activePlayer?.delegate = nil
+        activePlayer?.stop()
         player = nil
         isPlaying = false
         stopTimer()
@@ -320,18 +352,76 @@ final class IPadAudioTimelineController: NSObject, ObservableObject, AVAudioReco
         }
     }
 
+    private func registerAudioSessionObservers() {
+        let center = NotificationCenter.default
+        let session = AVAudioSession.sharedInstance()
+        interruptionObserver = center.addObserver(
+            forName: AVAudioSession.interruptionNotification,
+            object: session,
+            queue: nil
+        ) { [weak self] notification in
+            let typeRawValue = notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
+            guard let typeRawValue else { return }
+            Task { @MainActor [weak self] in
+                self?.handleAudioSessionInterruption(typeRawValue: typeRawValue)
+            }
+        }
+        routeChangeObserver = center.addObserver(
+            forName: AVAudioSession.routeChangeNotification,
+            object: session,
+            queue: nil
+        ) { [weak self] notification in
+            let reasonRawValue = notification.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt
+            guard let reasonRawValue else { return }
+            Task { @MainActor [weak self] in
+                self?.handleAudioRouteChange(reasonRawValue: reasonRawValue)
+            }
+        }
+    }
+
+    func handleAudioSessionInterruption(typeRawValue: UInt) {
+        guard let type = AVAudioSession.InterruptionType(rawValue: typeRawValue), type == .began else { return }
+        if isRecording {
+            stopRecording()
+        } else if isPlaying {
+            pausePlayback()
+        }
+    }
+
+    func handleAudioRouteChange(reasonRawValue: UInt) {
+        guard let reason = AVAudioSession.RouteChangeReason(rawValue: reasonRawValue),
+              reason == .oldDeviceUnavailable else { return }
+        if isPlaying {
+            pausePlayback()
+        }
+    }
+
+    private func bumpAudioSessionGeneration() -> UInt64 {
+        audioSessionGeneration.withLock { state in
+            state &+= 1
+            return state
+        }
+    }
+
     private func deactivateAudioSession() {
-        DispatchQueue.global(qos: .utility).async {
+        let expectedGeneration = bumpAudioSessionGeneration()
+        let generationLock = audioSessionGeneration
+        audioSessionQueue.async {
+            guard generationLock.withLock({ $0 == expectedGeneration }) else { return }
             try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
         }
     }
 
     nonisolated func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
         Task { @MainActor [weak self] in
-            guard let self else { return }
+            guard let self, self.player === player else { return }
             self.isPlaying = false
             self.stopTimer()
-            self.currentTimeSeconds = self.durationSeconds
+            if flag {
+                self.currentTimeSeconds = self.durationSeconds
+            } else {
+                self.errorMessage = String(localized: "Audio playback failed.")
+            }
             if !self.isRecording {
                 self.deactivateAudioSession()
             }
@@ -350,7 +440,7 @@ final class IPadAudioTimelineController: NSObject, ObservableObject, AVAudioReco
 
     nonisolated func audioRecorderEncodeErrorDidOccur(_ recorder: AVAudioRecorder, error: Error?) {
         Task { @MainActor [weak self] in
-            guard let self else { return }
+            guard let self, self.recorder === recorder, self.isRecording else { return }
             self.errorMessage = error?.localizedDescription ?? String(localized: "Audio recording failed.")
             self.stopRecording()
         }
