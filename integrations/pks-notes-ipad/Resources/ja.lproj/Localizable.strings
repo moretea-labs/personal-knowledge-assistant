@@ -934,3 +934,8 @@
 "HTML" = "HTML";
 "Renders formatted Markdown, tables, math, and diagrams into a print-ready PDF." = "整形された Markdown、表、数式、図を印刷用 PDF として書き出します。";
 "Saves a standalone HTML file with embedded styles and offline rich assets." = "スタイルとオフラインのリッチアセットを埋め込んだ独立した HTML ファイルを保存します。";
+
+"Could not render long-image PNG output for this document." = "このドキュメントの長い PNG 画像をレンダリングできませんでした。";
+"Export & Share Long Image" = "長い画像を書き出して共有";
+"PNG" = "PNG";
+"Renders the entire Markdown note as a single continuous long-image PNG." = "Markdown ノート全体を 1 枚の連続した長い PNG 画像として書き出します。";

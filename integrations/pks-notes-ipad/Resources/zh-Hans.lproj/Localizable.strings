@@ -934,3 +934,8 @@
 "HTML" = "HTML";
 "Renders formatted Markdown, tables, math, and diagrams into a print-ready PDF." = "将排版后的 Markdown、表格、公式与图表渲染为适合打印的 PDF。";
 "Saves a standalone HTML file with embedded styles and offline rich assets." = "保存包含内嵌样式与离线富媒体资源的独立 HTML 文件。";
+
+"Could not render long-image PNG output for this document." = "无法为此文档渲染长图 PNG 输出。";
+"Export & Share Long Image" = "导出并分享长图";
+"PNG" = "PNG";
+"Renders the entire Markdown note as a single continuous long-image PNG." = "将整篇 Markdown 笔记渲染为一张连续的 PNG 长图。";

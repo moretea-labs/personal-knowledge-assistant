@@ -1,5 +1,6 @@
 import Foundation
 import LeafspanShared
+import UIKit
 import XCTest
 @testable import Leafspan
 
@@ -63,5 +64,73 @@ final class LeafspanIPadMarkdownExportTests: XCTestCase {
         XCTAssertTrue(content.contains("Summary"))
         XCTAssertTrue(content.contains("<strong>Markdown</strong>"))
         XCTAssertTrue(content.contains("#111318"))
+    }
+
+    func testExportFormatsIncludePDFHTMLAndPNG() {
+        XCTAssertEqual(IPadMarkdownExportFormat.allCases, [.pdf, .html, .png])
+        XCTAssertEqual(IPadMarkdownExportFormat.png.title, "PNG")
+        XCTAssertFalse(IPadMarkdownExportFormat.png.subtitle.isEmpty)
+        XCTAssertFalse(IPadMarkdownExportFormat.png.shareActionTitle.isEmpty)
+    }
+
+    func testRasterizePDFToLongPNGStitchesMultiPagePDF() throws {
+        let pageBounds = CGRect(x: 0, y: 0, width: 200, height: 300)
+        let pdfRenderer = UIGraphicsPDFRenderer(bounds: pageBounds)
+        let pdfData = pdfRenderer.pdfData { ctx in
+            ctx.beginPage()
+            UIColor.systemBlue.setFill()
+            ctx.fill(CGRect(x: 20, y: 20, width: 160, height: 100))
+            ctx.beginPage()
+            UIColor.systemGreen.setFill()
+            ctx.fill(CGRect(x: 20, y: 20, width: 160, height: 100))
+        }
+
+        let pngData = try IPadMarkdownExportService.rasterizePDFToLongPNG(
+            pdfData: pdfData,
+            scale: 2.0,
+            maxPixelHeight: 4_000,
+            backgroundColor: .white
+        )
+
+        XCTAssertEqual(Array(pngData.prefix(4)), [0x89, 0x50, 0x4E, 0x47])
+        let image = try XCTUnwrap(UIImage(data: pngData))
+        let cgImage = try XCTUnwrap(image.cgImage)
+        XCTAssertEqual(cgImage.width, 400)
+        XCTAssertEqual(cgImage.height, 1200)
+    }
+
+    func testRasterizePDFToLongPNGClampsScaleToMaxPixelHeight() throws {
+        let pageBounds = CGRect(x: 0, y: 0, width: 200, height: 1000)
+        let pdfRenderer = UIGraphicsPDFRenderer(bounds: pageBounds)
+        let pdfData = pdfRenderer.pdfData { ctx in
+            ctx.beginPage()
+            UIColor.black.setFill()
+            ctx.fill(CGRect(x: 10, y: 10, width: 180, height: 980))
+        }
+
+        let pngData = try IPadMarkdownExportService.rasterizePDFToLongPNG(
+            pdfData: pdfData,
+            scale: 2.0,
+            maxPixelHeight: 500,
+            backgroundColor: .white
+        )
+
+        let image = try XCTUnwrap(UIImage(data: pngData))
+        let cgImage = try XCTUnwrap(image.cgImage)
+        XCTAssertLessThanOrEqual(cgImage.height, 500)
+        XCTAssertGreaterThan(cgImage.height, 0)
+    }
+
+    func testRasterizePDFToLongPNGRejectsEmptyOrInvalidData() {
+        XCTAssertThrowsError(
+            try IPadMarkdownExportService.rasterizePDFToLongPNG(pdfData: Data())
+        ) { error in
+            XCTAssertEqual(error as? IPadMarkdownExportError, .emptyPNGOutput)
+        }
+        XCTAssertThrowsError(
+            try IPadMarkdownExportService.rasterizePDFToLongPNG(pdfData: Data("not-a-pdf".utf8))
+        ) { error in
+            XCTAssertEqual(error as? IPadMarkdownExportError, .emptyPNGOutput)
+        }
     }
 }

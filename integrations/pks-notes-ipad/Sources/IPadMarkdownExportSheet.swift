@@ -61,9 +61,7 @@ struct IPadMarkdownExportSheet: View {
                     } label: {
                         HStack {
                             Label(
-                                format == .pdf
-                                    ? String(localized: "Export & Share PDF")
-                                    : String(localized: "Export & Share HTML"),
+                                format.shareActionTitle,
                                 systemImage: "square.and.arrow.up"
                             )
                             if isWorking {
@@ -130,6 +128,14 @@ struct IPadMarkdownExportSheet: View {
                     )
                 case .pdf:
                     outputURL = try await IPadMarkdownExportService.shared.exportPDF(
+                        markdown: markdown,
+                        title: title,
+                        sourceURL: sourceURL,
+                        theme: activeCommunityTheme,
+                        isDark: isDark
+                    )
+                case .png:
+                    outputURL = try await IPadMarkdownExportService.shared.exportLongImagePNG(
                         markdown: markdown,
                         title: title,
                         sourceURL: sourceURL,

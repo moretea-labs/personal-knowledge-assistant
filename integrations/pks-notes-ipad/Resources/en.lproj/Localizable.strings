@@ -934,3 +934,8 @@
 "HTML" = "HTML";
 "Renders formatted Markdown, tables, math, and diagrams into a print-ready PDF." = "Renders formatted Markdown, tables, math, and diagrams into a print-ready PDF.";
 "Saves a standalone HTML file with embedded styles and offline rich assets." = "Saves a standalone HTML file with embedded styles and offline rich assets.";
+
+"Could not render long-image PNG output for this document." = "Could not render long-image PNG output for this document.";
+"Export & Share Long Image" = "Export & Share Long Image";
+"PNG" = "PNG";
+"Renders the entire Markdown note as a single continuous long-image PNG." = "Renders the entire Markdown note as a single continuous long-image PNG.";
