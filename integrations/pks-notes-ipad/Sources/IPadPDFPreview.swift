@@ -456,8 +456,14 @@ struct PDFFilePreview: View {
                             onToggleOutline: { foundation.toggleInspector(.outline, forDocumentURL: url) },
                             onPrimaryHighlight: { let p = preferredMarkupPreset; highlightRequest = .add(color: p.color, subtype: p.subtype) },
                             onAddStickyNote: { activatePDFPane(); beginNewStickyNoteAnnotation(in: document) },
-                            onUndo: { annotations.undo(in: document, onSave: savePDFAnnotations) },
-                            onRedo: { annotations.redo(in: document, onSave: savePDFAnnotations) },
+                            onUndo: {
+                                NotificationCenter.default.post(name: .leafspanPDFInkFlushRequested, object: nil)
+                                annotations.undo(in: document, onSave: savePDFAnnotations)
+                            },
+                            onRedo: {
+                                NotificationCenter.default.post(name: .leafspanPDFInkFlushRequested, object: nil)
+                                annotations.redo(in: document, onSave: savePDFAnnotations)
+                            },
                             onClearSelection: { highlightRequest = .clearSelection; annotations.selectedAnnotation = nil },
                             onShowHighlights: { activatePDFPane(); annotations.highlights = IPadPDFHighlightItem.extract(from: document); showsPDFHighlights = true },
                             onToggleInkMode: toggleInkMode,

@@ -84,6 +84,7 @@ struct PDFKitReader: UIViewRepresentable {
         defer { context.coordinator.endProgrammaticUpdate() }
 
         if view.document !== document {
+            context.coordinator.flushPendingInkIfNeeded()
             view.document = document
             view.autoScales = true
             context.coordinator.lastPublishedPage = nil
@@ -231,6 +232,10 @@ struct PDFKitReader: UIViewRepresentable {
         var onCaptureRegionExcerpt: ((UIImage, Int) -> Void)?
         private weak var view: PDFView?
         private var token: NSObjectProtocol?
+        private var scaleChangeToken: NSObjectProtocol?
+        private var flushRequestToken: NSObjectProtocol?
+        private var scrollOffsetObservation: NSKeyValueObservation?
+        private var lastObservedScrollOffset: CGPoint = .zero
         private var tapRecognizer: UITapGestureRecognizer?
         private var regionPanRecognizer: UIPanGestureRecognizer?
         private var regionStartPoint: CGPoint?
@@ -267,6 +272,38 @@ struct PDFKitReader: UIViewRepresentable {
             ) { [weak self, weak view] _ in
                 guard let self, let view else { return }
                 self.publishPage(from: view)
+            }
+            scaleChangeToken = NotificationCenter.default.addObserver(
+                forName: .PDFViewScaleChanged,
+                object: view,
+                queue: .main
+            ) { [weak self] _ in
+                self?.flushPendingInkIfNeeded()
+            }
+            flushRequestToken = NotificationCenter.default.addObserver(
+                forName: .leafspanPDFInkFlushRequested,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                self?.flushPendingInkIfNeeded()
+            }
+            if let scrollView = view.subviews.first(where: { $0 is UIScrollView }) as? UIScrollView {
+                lastObservedScrollOffset = scrollView.contentOffset
+                scrollOffsetObservation = scrollView.observe(\.contentOffset, options: [.new]) { [weak self] _, change in
+                    guard let self, let newOffset = change.newValue else { return }
+                    let dx = abs(newOffset.x - self.lastObservedScrollOffset.x)
+                    let dy = abs(newOffset.y - self.lastObservedScrollOffset.y)
+                    if dx > 0.5 || dy > 0.5 {
+                        self.lastObservedScrollOffset = newOffset
+                        if Thread.isMainThread {
+                            self.flushPendingInkIfNeeded()
+                        } else {
+                            DispatchQueue.main.async { [weak self] in
+                                self?.flushPendingInkIfNeeded()
+                            }
+                        }
+                    }
+                }
             }
             let tap = UITapGestureRecognizer(target: self, action: #selector(handlePDFTap(_:)))
             tap.cancelsTouchesInView = false
@@ -406,6 +443,11 @@ struct PDFKitReader: UIViewRepresentable {
             lineWidth: CGFloat,
             pencilOnly: Bool
         ) {
+            let wasEnabled = isInkModeEnabled
+            let previousTool = inkTool
+            if (wasEnabled && !enabled) || (enabled && tool == .eraser && previousTool != .eraser) {
+                flushPendingInkIfNeeded()
+            }
             isInkModeEnabled = enabled
             inkTool = tool
             inkColor = color
@@ -429,8 +471,17 @@ struct PDFKitReader: UIViewRepresentable {
         }
 
         func detach() {
+            flushPendingInkIfNeeded()
+            scrollOffsetObservation?.invalidate()
+            scrollOffsetObservation = nil
             if let token {
                 NotificationCenter.default.removeObserver(token)
+            }
+            if let scaleChangeToken {
+                NotificationCenter.default.removeObserver(scaleChangeToken)
+            }
+            if let flushRequestToken {
+                NotificationCenter.default.removeObserver(flushRequestToken)
             }
             if let tapRecognizer, let view {
                 view.removeGestureRecognizer(tapRecognizer)
@@ -448,6 +499,8 @@ struct PDFKitReader: UIViewRepresentable {
             inkOverlay = nil
             tapRecognizer = nil
             token = nil
+            scaleChangeToken = nil
+            flushRequestToken = nil
             view = nil
         }
 
@@ -456,10 +509,10 @@ struct PDFKitReader: UIViewRepresentable {
                   isInkModeEnabled,
                   let pdfView = view,
                   !canvasView.drawing.strokes.isEmpty else { return }
-            isCommittingInk = true
-            defer { isCommittingInk = false }
 
             if inkTool == .eraser {
+                isCommittingInk = true
+                defer { isCommittingInk = false }
                 var removed: [(PDFPage, PDFAnnotation)] = []
                 var seen = Set<ObjectIdentifier>()
                 for stroke in canvasView.drawing.strokes {
@@ -489,51 +542,114 @@ struct PDFKitReader: UIViewRepresentable {
                 return
             }
 
+            // Keep live PencilKit strokes on the overlay while drawing on the current viewport:
+            // zero commit flash, zero thickness jump, full Apple Pencil pressure/tilt/taper.
+            // Strokes flush into pressure-aware per-page PDF annotations on scroll/zoom,
+            // tool switch to eraser, undo/redo, ink exit, or document change.
+        }
+
+        func flushPendingInkIfNeeded() {
+            guard !isCommittingInk,
+                  let canvasView = inkOverlay,
+                  let pdfView = view,
+                  let document = pdfView.document,
+                  !canvasView.drawing.strokes.isEmpty else { return }
+            isCommittingInk = true
+            defer { isCommittingInk = false }
+
             let scale = max(pdfView.scaleFactor, 0.25)
-            let pageLineWidth = max(1.0, inkLineWidth / scale)
             var created: [(PDFPage, PDFAnnotation)] = []
 
             for stroke in canvasView.drawing.strokes {
-                var canvasPoints = stroke.path.interpolatedPoints(by: .distance(2.5)).map(\.location)
-                if canvasPoints.isEmpty { continue }
-                if canvasPoints.count == 1, let only = canvasPoints.first {
-                    canvasPoints.append(CGPoint(x: only.x + 0.5, y: only.y + 0.5))
-                }
-                let mid = canvasPoints[canvasPoints.count / 2]
-                let midInPDF = canvasView.convert(mid, to: pdfView)
-                guard let page = pdfView.page(for: midInPDF, nearest: true) else { continue }
+                let isMarker = stroke.ink.inkType == .marker
+                let strokeColor = isMarker ? stroke.ink.color.withAlphaComponent(0.35) : stroke.ink.color
+                let interpolated = Array(stroke.path.interpolatedPoints(by: .distance(2.0)))
+                if interpolated.isEmpty { continue }
 
-                let pagePoints = canvasPoints.map { pt in
-                    pdfView.convert(canvasView.convert(pt, to: pdfView), to: page)
-                }
-                guard let first = pagePoints.first else { continue }
-                var minX = first.x, maxX = first.x
-                var minY = first.y, maxY = first.y
-                for pt in pagePoints {
-                    if pt.x < minX { minX = pt.x }
-                    if pt.x > maxX { maxX = pt.x }
-                    if pt.y < minY { minY = pt.y }
-                    if pt.y > maxY { maxY = pt.y }
-                }
-                let pad = max(6.0, pageLineWidth * 2.0)
-                let bounds = CGRect(
-                    x: minX - pad,
-                    y: minY - pad,
-                    width: max(1.0, maxX - minX) + pad * 2.0,
-                    height: max(1.0, maxY - minY) + pad * 2.0
-                )
+                var samples: [IPadPDFInkStrokeProcessor.PageSample] = []
+                samples.reserveCapacity(interpolated.count)
+                var lastValidPage: PDFPage?
+                var lastValidPageIndex: Int = -1
 
-                let localPoints = pagePoints.map { CGPoint(x: $0.x - bounds.minX, y: $0.y - bounds.minY) }
-                let bezier = Self.makeSmoothBezierPath(from: localPoints)
+                for strokePt in interpolated {
+                    let inPDF = canvasView.convert(strokePt.location, to: pdfView)
+                    let resolvedPage: PDFPage?
+                    if let exact = pdfView.page(for: inPDF, nearest: false) {
+                        resolvedPage = exact
+                    } else if let carried = lastValidPage {
+                        resolvedPage = carried
+                    } else {
+                        resolvedPage = pdfView.page(for: inPDF, nearest: true)
+                    }
+                    guard let page = resolvedPage else { continue }
+                    let pageIndex = document.index(for: page)
+                    guard pageIndex != NSNotFound else { continue }
+                    lastValidPage = page
+                    lastValidPageIndex = pageIndex
 
-                let annotation = PDFAnnotation(bounds: bounds, forType: .ink, withProperties: nil)
-                let border = PDFBorder()
-                border.lineWidth = pageLineWidth
-                annotation.border = border
-                annotation.color = (inkTool == .marker) ? inkColor.withAlphaComponent(0.35) : inkColor
-                annotation.add(bezier)
-                page.addAnnotation(annotation)
-                created.append((page, annotation))
+                    let pagePt = pdfView.convert(inPDF, to: page)
+                    let width = IPadPDFInkStrokeProcessor.effectiveWidth(
+                        size: strokePt.size,
+                        force: strokePt.force,
+                        fallbackLineWidth: inkLineWidth,
+                        scaleFactor: scale,
+                        isMarker: isMarker
+                    )
+                    samples.append(IPadPDFInkStrokeProcessor.PageSample(
+                        pageIndex: pageIndex,
+                        point: pagePt,
+                        width: width
+                    ))
+                }
+                _ = lastValidPageIndex
+
+                let pageGroups = IPadPDFInkStrokeProcessor.splitSamplesByPage(samples)
+                for group in pageGroups {
+                    guard let page = document.page(at: group.pageIndex),
+                          !group.samples.isEmpty else { continue }
+
+                    var minX = group.samples[0].point.x
+                    var maxX = minX
+                    var minY = group.samples[0].point.y
+                    var maxY = minY
+                    var maxW: CGFloat = group.samples[0].width
+                    var totalW: CGFloat = 0
+
+                    for s in group.samples {
+                        if s.point.x < minX { minX = s.point.x }
+                        if s.point.x > maxX { maxX = s.point.x }
+                        if s.point.y < minY { minY = s.point.y }
+                        if s.point.y > maxY { maxY = s.point.y }
+                        if s.width > maxW { maxW = s.width }
+                        totalW += s.width
+                    }
+
+                    let avgWidth = max(0.5, totalW / CGFloat(group.samples.count))
+                    let pad = max(6.0, maxW * 1.5)
+                    let bounds = CGRect(
+                        x: minX - pad,
+                        y: minY - pad,
+                        width: max(1.0, maxX - minX) + pad * 2.0,
+                        height: max(1.0, maxY - minY) + pad * 2.0
+                    )
+
+                    let localSamples = group.samples.map {
+                        (point: CGPoint(x: $0.point.x - bounds.minX, y: $0.point.y - bounds.minY), width: $0.width)
+                    }
+                    let localPoints = localSamples.map(\.point)
+                    let centerline = IPadPDFInkStrokeProcessor.makeCenterlineBezierPath(from: localPoints)
+                    let ribbon = IPadPDFInkStrokeProcessor.makeVariableWidthRibbonPath(from: localSamples)
+
+                    let annotation = IPadPressureInkAnnotation(bounds: bounds, forType: .ink, withProperties: nil)
+                    let border = PDFBorder()
+                    border.lineWidth = avgWidth
+                    annotation.border = border
+                    annotation.color = strokeColor
+                    annotation.add(centerline)
+                    annotation.localRibbonPath = ribbon
+                    page.addAnnotation(annotation)
+                    created.append((page, annotation))
+                }
             }
 
             canvasView.drawing = PKDrawing()

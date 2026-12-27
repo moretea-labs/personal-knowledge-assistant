@@ -3799,4 +3799,87 @@ final class LeafspanIPadLifecycleTests: XCTestCase {
         let persisted = await IPadPDFDocumentHelpers.persistPDFDocument(lockedDoc, to: lockedURL)
         XCTAssertFalse(persisted)
     }
+
+    func testPDFInkEffectiveWidthPreservesPressureVariationForPenAndUniformForMarker() {
+        let light = IPadPDFInkStrokeProcessor.effectiveWidth(
+            size: CGSize(width: 4, height: 4),
+            force: 0.2,
+            fallbackLineWidth: 2.5,
+            scaleFactor: 1.0,
+            isMarker: false
+        )
+        let heavy = IPadPDFInkStrokeProcessor.effectiveWidth(
+            size: CGSize(width: 4, height: 4),
+            force: 1.5,
+            fallbackLineWidth: 2.5,
+            scaleFactor: 1.0,
+            isMarker: false
+        )
+        XCTAssertLessThan(light, heavy)
+
+        let markerLight = IPadPDFInkStrokeProcessor.effectiveWidth(
+            size: CGSize(width: 12, height: 12),
+            force: 0.2,
+            fallbackLineWidth: 12,
+            scaleFactor: 1.0,
+            isMarker: true
+        )
+        let markerHeavy = IPadPDFInkStrokeProcessor.effectiveWidth(
+            size: CGSize(width: 12, height: 12),
+            force: 1.8,
+            fallbackLineWidth: 12,
+            scaleFactor: 1.0,
+            isMarker: true
+        )
+        XCTAssertEqual(markerLight, markerHeavy, accuracy: 0.001)
+
+        let scaledDown = IPadPDFInkStrokeProcessor.effectiveWidth(
+            size: CGSize(width: 4, height: 4),
+            force: 1.0,
+            fallbackLineWidth: 4,
+            scaleFactor: 2.0,
+            isMarker: false
+        )
+        XCTAssertEqual(scaledDown, 2.0, accuracy: 0.001)
+    }
+
+    func testPDFInkSplitSamplesByPageSplitsCrossPageStrokesContiguously() {
+        let samples: [IPadPDFInkStrokeProcessor.PageSample] = [
+            .init(pageIndex: 0, point: CGPoint(x: 10, y: 10), width: 2),
+            .init(pageIndex: 0, point: CGPoint(x: 12, y: 5), width: 2.5),
+            .init(pageIndex: 1, point: CGPoint(x: 14, y: 780), width: 3),
+            .init(pageIndex: 1, point: CGPoint(x: 18, y: 760), width: 2.2),
+            .init(pageIndex: 1, point: CGPoint(x: 20, y: 740), width: 1.8)
+        ]
+        let groups = IPadPDFInkStrokeProcessor.splitSamplesByPage(samples)
+        XCTAssertEqual(groups.count, 2)
+        XCTAssertEqual(groups[0].pageIndex, 0)
+        XCTAssertEqual(groups[0].samples.count, 2)
+        XCTAssertEqual(groups[1].pageIndex, 1)
+        XCTAssertEqual(groups[1].samples.count, 3)
+    }
+
+    func testPDFPressureInkAnnotationRibbonPathAndDraw() {
+        let ribbon = IPadPDFInkStrokeProcessor.makeVariableWidthRibbonPath(from: [
+            (point: CGPoint(x: 4, y: 4), width: 1.5),
+            (point: CGPoint(x: 24, y: 12), width: 6.0),
+            (point: CGPoint(x: 48, y: 18), width: 2.0)
+        ])
+        XCTAssertNotNil(ribbon)
+        let dotRibbon = IPadPDFInkStrokeProcessor.makeVariableWidthRibbonPath(from: [
+            (point: CGPoint(x: 10, y: 10), width: 4.0)
+        ])
+        XCTAssertNotNil(dotRibbon)
+
+        let bounds = CGRect(x: 0, y: 0, width: 64, height: 32)
+        let annotation = IPadPressureInkAnnotation(bounds: bounds, forType: .ink, withProperties: nil)
+        annotation.color = .systemBlue
+        annotation.localRibbonPath = ribbon
+        let renderer = UIGraphicsImageRenderer(size: bounds.size)
+        let img = renderer.image { ctx in
+            annotation.draw(with: .cropBox, in: ctx.cgContext)
+        }
+        XCTAssertEqual(img.size.width, 64, accuracy: 0.5)
+        XCTAssertEqual(img.size.height, 32, accuracy: 0.5)
+    }
 }
