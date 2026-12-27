@@ -296,6 +296,17 @@ struct WorkspaceCloudStatusBadgeView: View {
                 tooltip: zh ? "正在从云端下载…（点击查看详情）" : "Downloading from cloud… (click for details)",
                 canDownload: false
             )
+        case .downloadFailed(let message):
+            return BadgeDescriptor(
+                symbol: "exclamationmark.icloud.fill",
+                color: .red,
+                title: zh ? "云端下载失败" : "Cloud download failed",
+                detail: message.isEmpty
+                    ? (zh ? "未能从云端下载该文件，请检查网络后重试。" : "Could not download this file from the cloud. Check your connection and retry.")
+                    : message,
+                tooltip: zh ? "云端下载失败（点击重试）" : "Cloud download failed (click to retry)",
+                canDownload: true
+            )
         case .conflict(let count):
             return BadgeDescriptor(
                 symbol: "exclamationmark.icloud",

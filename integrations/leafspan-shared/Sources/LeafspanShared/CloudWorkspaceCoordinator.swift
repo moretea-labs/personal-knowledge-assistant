@@ -8,9 +8,39 @@ public enum LeafspanCloudFileStatus: Equatable, Sendable {
     case downloaded
     case metadataOnly
     case downloading
+    case downloadFailed(message: String)
     case conflict(unresolvedVersions: Int)
     case permissionRevoked
     case providerSyncUnknown
+}
+
+/// Structured outcome of requesting ubiquitous cloud downloads for evicted items.
+public struct LeafspanCloudDownloadFailure: Equatable, Sendable {
+    public let url: URL
+    public let message: String
+
+    public init(url: URL, message: String) {
+        self.url = url
+        self.message = message
+    }
+}
+
+public struct LeafspanCloudDownloadResult: Equatable, Sendable {
+    public let requestedCount: Int
+    public let failedItems: [LeafspanCloudDownloadFailure]
+
+    public var isSuccess: Bool {
+        failedItems.isEmpty
+    }
+
+    public var firstErrorMessage: String? {
+        failedItems.first?.message
+    }
+
+    public init(requestedCount: Int, failedItems: [LeafspanCloudDownloadFailure] = []) {
+        self.requestedCount = requestedCount
+        self.failedItems = failedItems
+    }
 }
 
 /// Read-only classifier for cloud-backed volumes (iCloud Drive and third-party
@@ -88,7 +118,8 @@ public enum LeafspanCloudFileInspector: Sendable {
         let values = try? target.resourceValues(forKeys: [
             .ubiquitousItemHasUnresolvedConflictsKey,
             .ubiquitousItemIsDownloadingKey,
-            .ubiquitousItemDownloadingStatusKey
+            .ubiquitousItemDownloadingStatusKey,
+            .ubiquitousItemDownloadingErrorKey
         ])
         let hasUnresolvedFlag = values?.ubiquitousItemHasUnresolvedConflicts == true
         if !versions.isEmpty || hasUnresolvedFlag {
@@ -99,6 +130,9 @@ public enum LeafspanCloudFileInspector: Sendable {
         }
         if values?.ubiquitousItemIsDownloading == true {
             return .downloading
+        }
+        if let downloadingError = values?.ubiquitousItemDownloadingError {
+            return .downloadFailed(message: downloadingError.localizedDescription)
         }
         if values?.ubiquitousItemDownloadingStatus == .notDownloaded
             || hasEvictedPlaceholder(at: target, fileManager: fileManager) {
@@ -187,19 +221,45 @@ public enum LeafspanCloudFileInspector: Sendable {
         return evicted
     }
 
+    /// Triggers ubiquitous cloud downloads for any evicted file or stub under `url`
+    /// and reports per-item failures instead of silently swallowing errors.
+    public static func startDownloadingEvictedItemsDetailed(
+        under url: URL,
+        maxEntries: Int = 512,
+        fileManager: FileManager = .default
+    ) -> LeafspanCloudDownloadResult {
+        let evicted = evictedItemURLs(under: url, maxEntries: maxEntries, fileManager: fileManager)
+        var requested = 0
+        var failed: [LeafspanCloudDownloadFailure] = []
+        for itemURL in evicted {
+            do {
+                try fileManager.startDownloadingUbiquitousItem(at: itemURL)
+                requested += 1
+            } catch {
+                failed.append(
+                    LeafspanCloudDownloadFailure(
+                        url: itemURL,
+                        message: error.localizedDescription
+                    )
+                )
+            }
+        }
+        return LeafspanCloudDownloadResult(requestedCount: requested, failedItems: failed)
+    }
+
     /// Triggers ubiquitous cloud downloads for any evicted file or stub under `url`.
-    /// Returns the number of items requested to download.
+    /// Returns the number of items successfully requested to download.
     @discardableResult
     public static func startDownloadingEvictedItems(
         under url: URL,
         maxEntries: Int = 512,
         fileManager: FileManager = .default
     ) -> Int {
-        let evicted = evictedItemURLs(under: url, maxEntries: maxEntries, fileManager: fileManager)
-        for itemURL in evicted {
-            try? fileManager.startDownloadingUbiquitousItem(at: itemURL)
-        }
-        return evicted.count
+        startDownloadingEvictedItemsDetailed(
+            under: url,
+            maxEntries: maxEntries,
+            fileManager: fileManager
+        ).requestedCount
     }
 }
 

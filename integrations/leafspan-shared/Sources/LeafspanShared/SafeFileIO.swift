@@ -320,7 +320,8 @@ public enum LeafspanSafeFileCopier: Sendable {
         let placeholder = LeafspanCloudFileInspector.hiddenICloudPlaceholderURL(for: source)
         let sourceExists = fileManager.fileExists(atPath: source.path)
         if !sourceExists && (fileManager.fileExists(atPath: placeholder.path) || LeafspanCloudFileInspector.isDataless(source)) {
-            try? fileManager.startDownloadingUbiquitousItem(at: source)
+            let downloadTarget = LeafspanCloudFileInspector.downloadTargetURL(for: source, fileManager: fileManager)
+            try? fileManager.startDownloadingUbiquitousItem(at: downloadTarget)
             throw LeafspanSafeCopyError.cloudPlaceholderNotDownloaded(source.lastPathComponent)
         }
 
@@ -329,7 +330,8 @@ public enum LeafspanSafeFileCopier: Sendable {
         }
 
         if LeafspanCloudFileInspector.isDataless(source) {
-            try? fileManager.startDownloadingUbiquitousItem(at: source)
+            let downloadTarget = LeafspanCloudFileInspector.downloadTargetURL(for: source, fileManager: fileManager)
+            try? fileManager.startDownloadingUbiquitousItem(at: downloadTarget)
             throw LeafspanSafeCopyError.cloudPlaceholderNotDownloaded(source.lastPathComponent)
         }
 
@@ -352,7 +354,8 @@ public enum LeafspanSafeFileCopier: Sendable {
                 throw LeafspanSafeCopyError.symlinkNotAllowed(entryURL.lastPathComponent)
             }
             if LeafspanCloudFileInspector.isDataless(entryURL) {
-                try? fileManager.startDownloadingUbiquitousItem(at: entryURL)
+                let downloadTarget = LeafspanCloudFileInspector.downloadTargetURL(for: entryURL, fileManager: fileManager)
+                try? fileManager.startDownloadingUbiquitousItem(at: downloadTarget)
                 throw LeafspanSafeCopyError.cloudPlaceholderNotDownloaded(source.lastPathComponent)
             }
         }

@@ -56,7 +56,8 @@ enum IPadExternalMindMapImportLoader {
 
         if LeafspanCloudFileInspector.hasEvictedPlaceholder(at: targetURL, fileManager: fileManager),
            !fileManager.fileExists(atPath: targetURL.path) {
-            try? fileManager.startDownloadingUbiquitousItem(at: targetURL)
+            let downloadTarget = LeafspanCloudFileInspector.downloadTargetURL(for: targetURL, fileManager: fileManager)
+            try? fileManager.startDownloadingUbiquitousItem(at: downloadTarget)
             throw LoadError.cloudPlaceholderNotDownloaded
         }
 

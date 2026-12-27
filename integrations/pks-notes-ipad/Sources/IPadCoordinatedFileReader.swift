@@ -63,10 +63,12 @@ enum IPadCoordinatedFileReader {
 
         // 3. If evicted in iCloud Drive (dataless, .icloud placeholder, or notDownloaded), trigger download before coordinated read.
         if evicted {
-            try? FileManager.default.startDownloadingUbiquitousItem(at: url)
+            let downloadTarget = LeafspanCloudFileInspector.downloadTargetURL(for: url)
+            try? FileManager.default.startDownloadingUbiquitousItem(at: downloadTarget)
         } else if let values = try? url.resourceValues(forKeys: [.ubiquitousItemDownloadingStatusKey]),
                   values.ubiquitousItemDownloadingStatus == .notDownloaded {
-            try? FileManager.default.startDownloadingUbiquitousItem(at: url)
+            let downloadTarget = LeafspanCloudFileInspector.downloadTargetURL(for: url)
+            try? FileManager.default.startDownloadingUbiquitousItem(at: downloadTarget)
         }
 
         // 4. Coordinated read fallback for File Providers / iCloud placeholders.
@@ -280,9 +282,35 @@ final class IPadCloudStatusRefreshCoalescer {
 }
 
 @MainActor
-enum IPadCloudDownloadActions {
-    static func triggerDownload(for url: URL) {
+final class IPadCloudDownloadTracker: ObservableObject {
+    enum ItemState: Equatable {
+        case downloading
+        case failed(message: String)
+    }
+
+    static let shared = IPadCloudDownloadTracker()
+
+    @Published private(set) var states: [URL: ItemState] = [:]
+
+    private init() {}
+
+    func state(for url: URL) -> ItemState? {
+        states[url.standardizedFileURL]
+    }
+
+    func clear(for url: URL) {
         let target = url.standardizedFileURL
+        if states[target] != nil {
+            states.removeValue(forKey: target)
+        }
+    }
+
+    func triggerDownload(
+        for url: URL,
+        onComplete: (@MainActor (LeafspanCloudDownloadResult) -> Void)? = nil
+    ) {
+        let target = url.standardizedFileURL
+        states[target] = .downloading
         Task.detached(priority: .utility) {
             let scoped = target.startAccessingSecurityScopedResource()
             defer {
@@ -290,31 +318,87 @@ enum IPadCloudDownloadActions {
                     target.stopAccessingSecurityScopedResource()
                 }
             }
-            _ = LeafspanCloudFileInspector.startDownloadingEvictedItems(under: target)
+            let result = LeafspanCloudFileInspector.startDownloadingEvictedItemsDetailed(under: target)
+            await MainActor.run {
+                if let errorMessage = result.firstErrorMessage {
+                    IPadCloudDownloadTracker.shared.states[target] = .failed(message: errorMessage)
+                } else if result.requestedCount == 0 {
+                    IPadCloudDownloadTracker.shared.clear(for: target)
+                }
+                onComplete?(result)
+            }
         }
+    }
+}
+
+@MainActor
+enum IPadCloudDownloadActions {
+    static func triggerDownload(
+        for url: URL,
+        onComplete: (@MainActor (LeafspanCloudDownloadResult) -> Void)? = nil
+    ) {
+        IPadCloudDownloadTracker.shared.triggerDownload(for: url, onComplete: onComplete)
     }
 }
 
 struct IPadCloudStatusBadge: View {
     let url: URL
     var showsPillBackground: Bool = false
+    @ObservedObject private var downloadTracker = IPadCloudDownloadTracker.shared
     @State private var status: LeafspanCloudFileStatus = .local
     @State private var presenter: LeafspanDocumentFilePresenter?
     @State private var refreshCoalescer = IPadCloudStatusRefreshCoalescer()
 
+    private var effectiveStatus: LeafspanCloudFileStatus {
+        switch downloadTracker.state(for: url) {
+        case .downloading:
+            return .downloading
+        case .failed(let message):
+            return .downloadFailed(message: message)
+        case nil:
+            return status
+        }
+    }
+
     var body: some View {
         Group {
-            if let badge = descriptor(for: status) {
+            let current = effectiveStatus
+            if current == .downloading {
+                let spinner = ProgressView()
+                    .controlSize(.mini)
+                    .accessibilityLabel(String(localized: "Downloading from cloud"))
+                if showsPillBackground {
+                    spinner
+                        .padding(5)
+                        .background(.ultraThinMaterial, in: Circle())
+                } else {
+                    spinner
+                }
+            } else if let badge = descriptor(for: current) {
                 let icon = Image(systemName: badge.symbol)
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(badge.color)
                     .accessibilityLabel(badge.label)
-                if showsPillBackground {
-                    icon
-                        .padding(5)
-                        .background(.ultraThinMaterial, in: Circle())
+                let content = Group {
+                    if showsPillBackground {
+                        icon
+                            .padding(5)
+                            .background(.ultraThinMaterial, in: Circle())
+                    } else {
+                        icon
+                    }
+                }
+                if badge.canRetry {
+                    Button {
+                        downloadTracker.triggerDownload(for: url)
+                    } label: {
+                        content
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityHint(String(localized: "Tap to download or retry"))
+                    .accessibilityIdentifier("leafspan.cloud.badge.retry")
                 } else {
-                    icon
+                    content
                 }
             }
         }
@@ -341,6 +425,7 @@ struct IPadCloudStatusBadge: View {
         if status != detected {
             status = detected
         }
+        reconcileTracker(for: target, with: detected)
         if detected != .local {
             let coalescer = refreshCoalescer
             let filePresenter = LeafspanDocumentFilePresenter(url: target) { _ in
@@ -355,6 +440,7 @@ struct IPadCloudStatusBadge: View {
                         if status != refreshed {
                             status = refreshed
                         }
+                        reconcileTracker(for: target, with: refreshed)
                     }
                 }
             }
@@ -363,10 +449,21 @@ struct IPadCloudStatusBadge: View {
         }
     }
 
+    @MainActor
+    private func reconcileTracker(for target: URL, with detected: LeafspanCloudFileStatus) {
+        switch detected {
+        case .local, .downloaded, .providerSyncUnknown, .downloadFailed:
+            downloadTracker.clear(for: target)
+        case .downloading, .metadataOnly, .conflict, .permissionRevoked:
+            break
+        }
+    }
+
     private struct BadgeDescriptor {
         let symbol: String
         let color: Color
         let label: String
+        var canRetry: Bool = false
     }
 
     private func descriptor(for status: LeafspanCloudFileStatus) -> BadgeDescriptor? {
@@ -376,9 +473,13 @@ struct IPadCloudStatusBadge: View {
         case .downloaded:
             return BadgeDescriptor(symbol: "icloud", color: .secondary, label: String(localized: "Cloud synced"))
         case .metadataOnly:
-            return BadgeDescriptor(symbol: "icloud.and.arrow.down", color: .orange, label: String(localized: "Cloud placeholder"))
+            return BadgeDescriptor(symbol: "icloud.and.arrow.down", color: .orange, label: String(localized: "Cloud placeholder"), canRetry: true)
         case .downloading:
             return BadgeDescriptor(symbol: "arrow.triangle.2.circlepath.icloud", color: .accentColor, label: String(localized: "Downloading from cloud"))
+        case .downloadFailed(let message):
+            let base = String(localized: "Cloud download failed")
+            let label = message.isEmpty ? base : "\(base): \(message)"
+            return BadgeDescriptor(symbol: "exclamationmark.icloud.fill", color: .red, label: label, canRetry: true)
         case .conflict:
             return BadgeDescriptor(symbol: "exclamationmark.icloud", color: .red, label: String(localized: "Cloud conflict detected"))
         case .permissionRevoked:

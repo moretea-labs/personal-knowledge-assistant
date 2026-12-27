@@ -687,3 +687,5 @@
 "Moved %d items to Recently Deleted" = "Moved %d items to Recently Deleted";
 "Move %d selected items to Recently Deleted? You can restore them from Settings." = "Move %d selected items to Recently Deleted? You can restore them from Settings.";
 "Folder \"%@\" contains %d items and will be moved to Recently Deleted." = "Folder \"%@\" contains %d items and will be moved to Recently Deleted.";
+"Cloud download failed" = "Cloud download failed";
+"Tap to download or retry" = "Tap to download or retry";

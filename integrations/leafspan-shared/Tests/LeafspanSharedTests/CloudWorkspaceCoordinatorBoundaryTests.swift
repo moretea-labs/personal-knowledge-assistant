@@ -110,6 +110,37 @@ final class CloudWorkspaceCoordinatorBoundaryTests: XCTestCase {
         }
     }
 
+    func testStartDownloadingEvictedItemsDetailedReportsOutcomeCleanly() throws {
+        let dir = try makeTempDir()
+        let localFile = dir.appendingPathComponent("local.md")
+        try Data("hello".utf8).write(to: localFile)
+
+        let localResult = LeafspanCloudFileInspector.startDownloadingEvictedItemsDetailed(under: localFile)
+        XCTAssertEqual(localResult.requestedCount, 0)
+        XCTAssertTrue(localResult.isSuccess)
+        XCTAssertNil(localResult.firstErrorMessage)
+
+        let missingFile = dir.appendingPathComponent("missing.md")
+        let missingResult = LeafspanCloudFileInspector.startDownloadingEvictedItemsDetailed(under: missingFile)
+        XCTAssertEqual(missingResult.requestedCount, 0)
+        XCTAssertTrue(missingResult.isSuccess)
+
+        let placeholder = LeafspanCloudFileInspector.hiddenICloudPlaceholderURL(for: missingFile)
+        try Data().write(to: placeholder)
+        XCTAssertEqual(LeafspanCloudFileInspector.downloadTargetURL(for: missingFile), placeholder.standardizedFileURL)
+        let placeholderResult = LeafspanCloudFileInspector.startDownloadingEvictedItemsDetailed(under: missingFile)
+        XCTAssertEqual(placeholderResult.requestedCount + placeholderResult.failedItems.count, 1)
+
+        XCTAssertEqual(
+            LeafspanCloudFileStatus.downloadFailed(message: "Offline"),
+            LeafspanCloudFileStatus.downloadFailed(message: "Offline")
+        )
+        XCTAssertNotEqual(
+            LeafspanCloudFileStatus.downloadFailed(message: "Offline"),
+            LeafspanCloudFileStatus.downloading
+        )
+    }
+
     // MARK: - LeafspanCoordinatedFileIO
 
     func testCoordinatedWriteCreatesNestedDirectoriesAndOverwritesAtomically() throws {

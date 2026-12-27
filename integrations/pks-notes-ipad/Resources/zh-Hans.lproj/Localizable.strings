@@ -687,3 +687,5 @@
 "Moved %d items to Recently Deleted" = "已将 %d 个项目移到最近删除";
 "Move %d selected items to Recently Deleted? You can restore them from Settings." = "将所选的 %d 个项目移到最近删除？你可以在设置中恢复。";
 "Folder \"%@\" contains %d items and will be moved to Recently Deleted." = "文件夹“%@”包含 %d 个项目，将被移到最近删除。";
+"Cloud download failed" = "云端下载失败";
+"Tap to download or retry" = "点击下载或重试";
