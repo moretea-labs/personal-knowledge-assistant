@@ -487,6 +487,7 @@ struct NotesWindow: View {
     @State private var secondaryFindRequestSequence: UInt64 = 0
     @StateObject private var secondaryPDFReaderController = PDFReaderController()
     @State private var secondaryPDFNavigation: (url: URL, page: Int?, anchor: PDFSourceAnchor?, sequence: Int)?
+    @State private var secondaryPDFNavigationSequence = 0
     @State private var secondaryLeafnoteInsertion: (url: URL, text: String, sequence: Int)?
     @State private var secondaryLeafnoteInsertionSequence = 0
     @State private var multiSelectedSidebarURLs: [URL] = []
@@ -6686,8 +6687,8 @@ struct NotesWindow: View {
         if pane == .primary && secondaryPane?.fileURL?.standardizedFileURL == std {
             activePane = .secondary
             if ext == "pdf", pdfTarget.anchor != nil || pdfTarget.page != nil {
-                let nextSeq = (secondaryPDFNavigation?.sequence ?? 0) &+ 1
-                secondaryPDFNavigation = (url: std, page: pdfTarget.page, anchor: pdfTarget.anchor, sequence: nextSeq)
+                secondaryPDFNavigationSequence &+= 1
+                secondaryPDFNavigation = (url: std, page: pdfTarget.page, anchor: pdfTarget.anchor, sequence: secondaryPDFNavigationSequence)
             } else if let lineIndex {
                 secondaryJumpRequest = SecondaryNoteJumpRequest(lineIndex: lineIndex)
             } else if let fragment,
@@ -7444,8 +7445,8 @@ struct NotesWindow: View {
             if ext == "pdf" {
                 let pdfTarget = WorkspaceRelationshipCoordinator.pdfTarget(fromFragment: fragment)
                 if pdfTarget.anchor != nil || pdfTarget.page != nil {
-                    let nextSeq = (secondaryPDFNavigation?.sequence ?? 0) &+ 1
-                    secondaryPDFNavigation = (url: targetURL, page: pdfTarget.page, anchor: pdfTarget.anchor, sequence: nextSeq)
+                    secondaryPDFNavigationSequence &+= 1
+                    secondaryPDFNavigation = (url: targetURL, page: pdfTarget.page, anchor: pdfTarget.anchor, sequence: secondaryPDFNavigationSequence)
                 } else if secondaryPDFNavigation?.url != targetURL {
                     secondaryPDFNavigation = nil
                 }
