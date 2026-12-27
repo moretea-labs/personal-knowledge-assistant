@@ -681,4 +681,42 @@ final class LeafspanIPadPDFStudyNoteTests: XCTestCase {
         XCTAssertGreaterThan(session.selectionRevision, afterWidthRevision)
         XCTAssertEqual(annotation.border?.lineWidth ?? 0, 2.0, accuracy: 0.01)
     }
+
+    func testPDFHighlightReviewCardContentAvoidsContradictoryNotePrompts() {
+        let excerptAndNote = LeafspanPDFHighlightDigestEntry(
+            id: "card-both",
+            pageNumber: 3,
+            excerpt: "Attention is all you need.",
+            note: "Self-attention replaces recurrence."
+        )
+        let bothContent = IPadPDFHighlightReviewCardContent(entry: excerptAndNote)
+        XCTAssertTrue(bothContent.canRevealNote)
+        XCTAssertFalse(bothContent.isNoteOnly)
+        XCTAssertEqual(bothContent.primaryText, "Attention is all you need.")
+        XCTAssertEqual(bothContent.revealedNoteText, "Self-attention replaces recurrence.")
+
+        let excerptOnly = LeafspanPDFHighlightDigestEntry(
+            id: "card-excerpt",
+            pageNumber: 5,
+            excerpt: "Layer normalization stabilizes training.",
+            note: "   "
+        )
+        let excerptContent = IPadPDFHighlightReviewCardContent(entry: excerptOnly)
+        XCTAssertFalse(excerptContent.canRevealNote)
+        XCTAssertFalse(excerptContent.isNoteOnly)
+        XCTAssertEqual(excerptContent.primaryText, "Layer normalization stabilizes training.")
+        XCTAssertNil(excerptContent.revealedNoteText)
+
+        let noteOnly = LeafspanPDFHighlightDigestEntry(
+            id: "card-note",
+            pageNumber: 8,
+            excerpt: "  ",
+            note: "Ask instructor about Theorem 4."
+        )
+        let noteContent = IPadPDFHighlightReviewCardContent(entry: noteOnly)
+        XCTAssertFalse(noteContent.canRevealNote)
+        XCTAssertTrue(noteContent.isNoteOnly)
+        XCTAssertEqual(noteContent.primaryText, "Ask instructor about Theorem 4.")
+        XCTAssertNil(noteContent.revealedNoteText)
+    }
 }

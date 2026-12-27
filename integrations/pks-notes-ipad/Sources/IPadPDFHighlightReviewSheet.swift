@@ -1,6 +1,48 @@
 import SwiftUI
 import LeafspanShared
 
+enum IPadPDFHighlightReviewCardContent: Equatable, Sendable {
+    case excerptWithNote(excerpt: String, note: String)
+    case excerptOnly(excerpt: String)
+    case noteOnly(note: String)
+
+    init(entry: LeafspanPDFHighlightDigestEntry) {
+        let excerpt = entry.excerpt.trimmingCharacters(in: .whitespacesAndNewlines)
+        let note = entry.note?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !excerpt.isEmpty, let note, !note.isEmpty {
+            self = .excerptWithNote(excerpt: excerpt, note: note)
+        } else if !excerpt.isEmpty {
+            self = .excerptOnly(excerpt: excerpt)
+        } else {
+            self = .noteOnly(note: note ?? "")
+        }
+    }
+
+    var canRevealNote: Bool {
+        if case .excerptWithNote = self { return true }
+        return false
+    }
+
+    var isNoteOnly: Bool {
+        if case .noteOnly = self { return true }
+        return false
+    }
+
+    var primaryText: String {
+        switch self {
+        case .excerptWithNote(let excerpt, _), .excerptOnly(let excerpt):
+            return excerpt
+        case .noteOnly(let note):
+            return note
+        }
+    }
+
+    var revealedNoteText: String? {
+        if case .excerptWithNote(_, let note) = self { return note }
+        return nil
+    }
+}
+
 struct IPadPDFHighlightReviewSheet: View {
     @Environment(\.dismiss) private var dismiss
 
@@ -29,7 +71,8 @@ struct IPadPDFHighlightReviewSheet: View {
                 if session.isComplete {
                     completionView
                 } else if let card = session.currentCard {
-                    flashcardView(for: card)
+                    let cardContent = IPadPDFHighlightReviewCardContent(entry: card)
+                    flashcardView(for: card, content: cardContent)
                     actionBar(for: card)
                 }
             }
@@ -64,8 +107,12 @@ struct IPadPDFHighlightReviewSheet: View {
         }
     }
 
-    private func flashcardView(for card: LeafspanPDFHighlightDigestEntry) -> some View {
+    private func flashcardView(
+        for card: LeafspanPDFHighlightDigestEntry,
+        content: IPadPDFHighlightReviewCardContent
+    ) -> some View {
         Button {
+            guard content.canRevealNote else { return }
             withAnimation(.easeInOut(duration: 0.18)) {
                 session.toggleReveal()
             }
@@ -78,36 +125,37 @@ struct IPadPDFHighlightReviewSheet: View {
                         .padding(.vertical, 4)
                         .background(theme.selectionFill, in: Capsule())
                         .foregroundStyle(theme.accent)
+                    if content.isNoteOnly {
+                        Text(String(localized: "Note"))
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(theme.secondaryInk)
+                    }
                     Spacer()
-                    Text(session.isRevealed ? String(localized: "Tap to hide note") : String(localized: "Tap to reveal note"))
-                        .font(.caption2)
-                        .foregroundStyle(theme.mutedInk)
+                    if content.canRevealNote {
+                        Text(session.isRevealed ? String(localized: "Tap to hide note") : String(localized: "Tap to reveal note"))
+                            .font(.caption2)
+                            .foregroundStyle(theme.mutedInk)
+                    }
                 }
 
                 ScrollView {
                     VStack(alignment: .leading, spacing: 14) {
-                        Text(card.excerpt.isEmpty ? (card.note ?? "") : card.excerpt)
+                        Text(content.primaryText)
                             .font(.body)
                             .foregroundStyle(theme.ink)
                             .multilineTextAlignment(.leading)
                             .frame(maxWidth: .infinity, alignment: .leading)
 
-                        if session.isRevealed {
+                        if session.isRevealed, let note = content.revealedNoteText {
                             Divider()
-                            if let note = card.note, !card.excerpt.isEmpty {
-                                VStack(alignment: .leading, spacing: 4) {
-                                    Text(String(localized: "Note"))
-                                        .font(.caption.weight(.semibold))
-                                        .foregroundStyle(theme.accent)
-                                    Text(note)
-                                        .font(.subheadline)
-                                        .foregroundStyle(theme.secondaryInk)
-                                        .frame(maxWidth: .infinity, alignment: .leading)
-                                }
-                            } else {
-                                Text(String(localized: "No note added for this highlight."))
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(String(localized: "Note"))
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(theme.accent)
+                                Text(note)
                                     .font(.subheadline)
-                                    .foregroundStyle(theme.mutedInk)
+                                    .foregroundStyle(theme.secondaryInk)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
                             }
                         }
                     }
@@ -123,6 +171,7 @@ struct IPadPDFHighlightReviewSheet: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .keyboardShortcut(.space, modifiers: [])
         .accessibilityIdentifier("leafspan.pdf.review.card")
     }
 
@@ -137,6 +186,7 @@ struct IPadPDFHighlightReviewSheet: View {
                     .font(.subheadline.weight(.medium))
             }
             .buttonStyle(.bordered)
+            .keyboardShortcut("j", modifiers: [])
             .accessibilityIdentifier("leafspan.pdf.review.jump")
 
             Spacer()
@@ -151,6 +201,7 @@ struct IPadPDFHighlightReviewSheet: View {
                     .frame(minWidth: 72)
             }
             .buttonStyle(.bordered)
+            .keyboardShortcut("1", modifiers: [])
             .accessibilityIdentifier("leafspan.pdf.review.again")
 
             Button {
@@ -164,6 +215,7 @@ struct IPadPDFHighlightReviewSheet: View {
             }
             .buttonStyle(.borderedProminent)
             .tint(theme.accent)
+            .keyboardShortcut("2", modifiers: [])
             .accessibilityIdentifier("leafspan.pdf.review.gotIt")
         }
     }
