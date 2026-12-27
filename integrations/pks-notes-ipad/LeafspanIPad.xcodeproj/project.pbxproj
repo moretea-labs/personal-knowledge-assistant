@@ -229,9 +229,11 @@
 		5A00F5B9884FEF91E0AFB7F0 /* IPadCloudConflictResolverView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IPadCloudConflictResolverView.swift; sourceTree = "<group>"; };
 		5CBAB509299706073FF4C93D /* LeafspanIPadPDFJumpBackUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LeafspanIPadPDFJumpBackUITests.swift; sourceTree = "<group>"; };
 		5D5DF39B1B52874537B45988 /* IPadPDFExportSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IPadPDFExportSheet.swift; sourceTree = "<group>"; };
+		5E5F14E5E824145E9793B107 /* ja */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = ja; path = ja.lproj/InfoPlist.strings; sourceTree = "<group>"; };
 		5F3CF644153BDF093EEDB941 /* IPadPlatformServices.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IPadPlatformServices.swift; sourceTree = "<group>"; };
 		6050F53B60DA4E4F3AC24B8C /* IPadCanvasDiagramOverlay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IPadCanvasDiagramOverlay.swift; sourceTree = "<group>"; };
 		617E375673A28804E43BDB31 /* IPadLaserPointerOverlay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IPadLaserPointerOverlay.swift; sourceTree = "<group>"; };
+		6403A58BD67E44F902E7697F /* ja */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = ja; path = ja.lproj/InfoPlist.strings; sourceTree = "<group>"; };
 		64521C2A6BE18896AA29CAB2 /* IPadHandwrittenNoteView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IPadHandwrittenNoteView.swift; sourceTree = "<group>"; };
 		6474C6CF66FD15A37626DCAE /* LeafspanIPadRootView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LeafspanIPadRootView.swift; sourceTree = "<group>"; };
 		66E0C111EFF552C29D6949B5 /* IPadSaveCoordinators.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IPadSaveCoordinators.swift; sourceTree = "<group>"; };
@@ -241,6 +243,7 @@
 		71730DE6190E9C829F20F86B /* IPadMarkdownToolbarComponents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IPadMarkdownToolbarComponents.swift; sourceTree = "<group>"; };
 		740E891C9FEF54A4DAB922F6 /* IPadCompanionHost.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IPadCompanionHost.swift; sourceTree = "<group>"; };
 		7530004B353A5DC22B725172 /* LeafspanShare.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = LeafspanShare.entitlements; sourceTree = "<group>"; };
+		75F55338BB29F090442B87B8 /* ja */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = ja; path = ja.lproj/InfoPlist.strings; sourceTree = "<group>"; };
 		791A71462C5593289EDEB5F4 /* LeafspanIPadPDFJumpBackTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LeafspanIPadPDFJumpBackTests.swift; sourceTree = "<group>"; };
 		7A57A1440391578C69CE933B /* IPadHandwrittenSupport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IPadHandwrittenSupport.swift; sourceTree = "<group>"; };
 		7FE0AA166375F8292882A525 /* IPadMarkdownCompactModalCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IPadMarkdownCompactModalCoordinator.swift; sourceTree = "<group>"; };
@@ -271,6 +274,7 @@
 		A25E537A763EFC882E7FA601 /* IPadShortNoteService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IPadShortNoteService.swift; sourceTree = "<group>"; };
 		A2AACE3102278F84ABF459A5 /* en */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = en; path = en.lproj/Localizable.strings; sourceTree = "<group>"; };
 		A377334553BD712B532AAE10 /* IPadMarkdownSlashCommandBar.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IPadMarkdownSlashCommandBar.swift; sourceTree = "<group>"; };
+		A396F2C218CEFC12D4F9B5C7 /* ja */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = ja; path = ja.lproj/Localizable.strings; sourceTree = "<group>"; };
 		A4BDD4AD1A9360FD16EF0D97 /* LeafspanIPadLiveEditorLinkAndAnchorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LeafspanIPadLiveEditorLinkAndAnchorTests.swift; sourceTree = "<group>"; };
 		A530683732B85174B4251C0B /* zh-Hans */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = "zh-Hans"; path = "zh-Hans.lproj/InfoPlist.strings"; sourceTree = "<group>"; };
 		A5372AF3D04A74B9562E14A8 /* IPadTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IPadTheme.swift; sourceTree = "<group>"; };
@@ -294,6 +298,7 @@
 		BDFE1FEED8497ABAB0071C63 /* IPadShelfThumbnailCache.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IPadShelfThumbnailCache.swift; sourceTree = "<group>"; };
 		BF4A7B4BE5FBB930BB35DBB2 /* IPadEditorialMarkdownReader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IPadEditorialMarkdownReader.swift; sourceTree = "<group>"; };
 		C0227D047069FCE2A631FC72 /* IPadLiveMarkdownLayoutManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IPadLiveMarkdownLayoutManager.swift; sourceTree = "<group>"; };
+		C08D52F3CFD5A9C9CC90C4B9 /* ja */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = ja; path = ja.lproj/Localizable.strings; sourceTree = "<group>"; };
 		C1BDD896F0874CD8E91E27B5 /* IPadPDFPopovers.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IPadPDFPopovers.swift; sourceTree = "<group>"; };
 		C1DE7B4579BF328AB7DD2492 /* IPadQuickOpenSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IPadQuickOpenSheet.swift; sourceTree = "<group>"; };
 		C40C486237E8AA5C8F039BEC /* en */ = {isa = PBXFileReference; lastKnownFileType = text.plist.strings; name = en; path = en.lproj/InfoPlist.strings; sourceTree = "<group>"; };
@@ -723,6 +728,7 @@
 			knownRegions = (
 				Base,
 				en,
+				ja,
 				"zh-Hans",
 			);
 			mainGroup = 6CDB27683B7714E4C25CC999;
@@ -955,6 +961,7 @@
 			isa = PBXVariantGroup;
 			children = (
 				124A67A92F0757BCE53B0141 /* en */,
+				5E5F14E5E824145E9793B107 /* ja */,
 				8BB0B2D6143907E48187A3BD /* zh-Hans */,
 			);
 			name = InfoPlist.strings;
@@ -964,6 +971,7 @@
 			isa = PBXVariantGroup;
 			children = (
 				A9B14408E3CDA5E0C6932A14 /* en */,
+				75F55338BB29F090442B87B8 /* ja */,
 				1F7F2E96639060ACAD394EBF /* zh-Hans */,
 			);
 			name = InfoPlist.strings;
@@ -973,6 +981,7 @@
 			isa = PBXVariantGroup;
 			children = (
 				C40C486237E8AA5C8F039BEC /* en */,
+				6403A58BD67E44F902E7697F /* ja */,
 				A530683732B85174B4251C0B /* zh-Hans */,
 			);
 			name = InfoPlist.strings;
@@ -991,6 +1000,7 @@
 			isa = PBXVariantGroup;
 			children = (
 				A2AACE3102278F84ABF459A5 /* en */,
+				A396F2C218CEFC12D4F9B5C7 /* ja */,
 				66E27D4674BE1A4305D4FFE7 /* zh-Hans */,
 			);
 			name = Localizable.strings;
@@ -1000,6 +1010,7 @@
 			isa = PBXVariantGroup;
 			children = (
 				3927024BE02BF7CCCF5CE12E /* en */,
+				C08D52F3CFD5A9C9CC90C4B9 /* ja */,
 				8910BF9A7D696628AACCB8DE /* zh-Hans */,
 			);
 			name = Localizable.strings;

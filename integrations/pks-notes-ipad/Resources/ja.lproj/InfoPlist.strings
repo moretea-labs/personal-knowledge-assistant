@@ -1,0 +1,5 @@
+/* Localized Info.plist strings (Japanese) */
+"CFBundleDisplayName" = "Leafspan";
+"NSFaceIDUsageDescription" = "Leafspan は Face ID を使用してアプリをロック解除し、プライベートなノートを保護します。";
+"NSMicrophoneUsageDescription" = "Leafspan はマイクを使用して音声ノートを録音し、ローカルで文字起こしします。";
+"NSSpeechRecognitionUsageDescription" = "Leafspan は音声認識を使用して音声ノートを Markdown に変換します。";

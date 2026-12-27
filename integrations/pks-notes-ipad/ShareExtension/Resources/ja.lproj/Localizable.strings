@@ -1,0 +1,21 @@
+/* LeafspanShareExtension Localization (Japanese) */
+"Save to Leafspan" = "Leafspan に保存";
+"Cancel" = "キャンセル";
+"Save" = "保存";
+"Name" = "名前";
+"Folder" = "フォルダ";
+"Workspace Root" = "ワークスペースルート";
+"Preparing shared content..." = "共有コンテンツを準備しています...";
+"Saving to Leafspan..." = "Leafspan に保存しています...";
+"No supported content found." = "対応するコンテンツが見つかりませんでした。";
+"Saved to Leafspan." = "Leafspan に保存しました。";
+"Web Clip" = "Web クリップ";
+"Shared Image" = "共有された画像";
+"Shared PDF" = "共有された PDF";
+"Shared Note" = "共有されたノート";
+"Shared File" = "共有されたファイル";
+"PDF" = "PDF";
+"Image" = "画像";
+"Web Clip Type" = "Web クリップ";
+"Markdown" = "Markdown";
+"File" = "ファイル";

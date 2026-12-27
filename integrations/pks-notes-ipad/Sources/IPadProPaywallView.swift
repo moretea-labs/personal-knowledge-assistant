@@ -40,7 +40,7 @@ struct IPadProPaywallView: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button(String(localized: "Close")) { dismiss() }
-                        .accessibilityIdentifier("leafspan.featureGuide.close")
+                        .accessibilityIdentifier("leafspan.ipad.pro.close")
                 }
             }
             .task { await purchases.start() }

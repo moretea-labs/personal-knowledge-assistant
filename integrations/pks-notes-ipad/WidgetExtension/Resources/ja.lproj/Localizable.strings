@@ -1,0 +1,11 @@
+/* LeafspanWidget AppIntents Localization (Japanese) */
+"Display Mode" = "表示モード";
+"Single Note" = "単一ノート";
+"Note List" = "ノート一覧";
+"Source" = "ソース";
+"Latest" = "最新";
+"Pinned" = "ピン留め";
+"By Tag" = "タグ別";
+"Short Notes" = "ショートノート";
+"Show pinned or recent short notes from Leafspan." = "Leafspan のピン留めまたは最近のショートノートを表示します。";
+"Tag (when Source is By Tag)" = "タグ（ソースが「タグ別」の場合）";

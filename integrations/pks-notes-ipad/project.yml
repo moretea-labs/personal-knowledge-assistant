@@ -29,6 +29,7 @@ targets:
         CFBundleLocalizations:
           - en
           - zh-Hans
+          - ja
         CFBundleURLTypes:
           - CFBundleURLName: com.moretea.pks.notes
             CFBundleURLSchemes:
@@ -89,6 +90,7 @@ targets:
         CFBundleLocalizations:
           - en
           - zh-Hans
+          - ja
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         NSExtension:
@@ -123,6 +125,7 @@ targets:
         CFBundleLocalizations:
           - en
           - zh-Hans
+          - ja
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         NSExtension:

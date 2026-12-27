@@ -419,11 +419,11 @@ struct IPadInsertPageSheet: View {
     private var positionSummary: String {
         switch position {
         case .beforeCurrent:
-            return String(localized: "New page will be inserted at page \(currentPageNumber).")
+            return String(format: String(localized: "New page will be inserted at page %lld."), Int64(currentPageNumber))
         case .afterCurrent:
-            return String(localized: "New page will be inserted at page \(currentPageNumber + 1).")
+            return String(format: String(localized: "New page will be inserted at page %lld."), Int64(currentPageNumber + 1))
         case .end:
-            return String(localized: "New page will be appended at page \(totalPages + 1).")
+            return String(format: String(localized: "New page will be appended at page %lld."), Int64(totalPages + 1))
         }
     }
 
