@@ -1296,7 +1296,14 @@ struct IPadHandwrittenNoteView: View {
                             showingProPaywall = true
                         }
                     } label: {
-                        Label(String(localized: "Export PNG"), systemImage: "photo")
+                        Label(
+                            LeafspanProAccess.menuTitle(
+                                String(localized: "Export PNG"),
+                                for: .whiteboardStudio,
+                                unlocked: purchases.allows(.whiteboardStudio)
+                            ),
+                            systemImage: "photo"
+                        )
                     }
 
                     Button {
@@ -1306,7 +1313,14 @@ struct IPadHandwrittenNoteView: View {
                             showingProPaywall = true
                         }
                     } label: {
-                        Label(String(localized: "Export PDF"), systemImage: "doc.richtext")
+                        Label(
+                            LeafspanProAccess.menuTitle(
+                                String(localized: "Export PDF"),
+                                for: .whiteboardStudio,
+                                unlocked: purchases.allows(.whiteboardStudio)
+                            ),
+                            systemImage: "doc.richtext"
+                        )
                     }
 
                     Button {
@@ -1330,7 +1344,14 @@ struct IPadHandwrittenNoteView: View {
                             showingProPaywall = true
                         }
                     } label: {
-                        Label(String(localized: "Recognize Handwriting"), systemImage: "text.viewfinder")
+                        Label(
+                            LeafspanProAccess.menuTitle(
+                                String(localized: "Recognize Handwriting"),
+                                for: .whiteboardStudio,
+                                unlocked: purchases.allows(.whiteboardStudio)
+                            ),
+                            systemImage: "text.viewfinder"
+                        )
                     }
 
                     Button {

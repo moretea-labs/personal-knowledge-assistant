@@ -1740,14 +1740,26 @@ struct LeafnoteCanvasView: View {
                 .help(language.text("Copy Markdown embed link (![[...leafnote]])"))
 
                 Menu {
-                    Button(language.text("Export PNG…")) {
+                    Button(
+                        LeafspanProAccess.menuTitle(
+                            language.text("Export PNG…"),
+                            for: .whiteboardStudio,
+                            unlocked: proUnlocked
+                        )
+                    ) {
                         if proUnlocked {
                             Task { await exportPNG() }
                         } else {
                             onRequestPro?()
                         }
                     }
-                    Button(language.text("Export PDF…")) {
+                    Button(
+                        LeafspanProAccess.menuTitle(
+                            language.text("Export PDF…"),
+                            for: .whiteboardStudio,
+                            unlocked: proUnlocked
+                        )
+                    ) {
                         if proUnlocked {
                             Task { await exportPDF() }
                         } else {

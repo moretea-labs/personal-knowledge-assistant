@@ -37,6 +37,23 @@ final class ProPurchasesCoreTests: XCTestCase {
         XCTAssertEqual(LeafspanProAccess.productID, "com.moretea.pks.notes.pro")
     }
 
+    func testMenuTitleDisclosesProOnlyWhenLocked() {
+        for feature in LeafspanProFeature.allCases {
+            XCTAssertEqual(
+                LeafspanProAccess.menuTitle("Export PDF", for: feature, unlocked: false, isLocalQA: false),
+                "Export PDF · Pro"
+            )
+            XCTAssertEqual(
+                LeafspanProAccess.menuTitle("Export PDF", for: feature, unlocked: true, isLocalQA: false),
+                "Export PDF"
+            )
+            XCTAssertEqual(
+                LeafspanProAccess.menuTitle("Export PDF", for: feature, unlocked: false, isLocalQA: true),
+                "Export PDF"
+            )
+        }
+    }
+
     func testStaticCatalogHasLocalizedNonEmptyUniqueEntries() {
         XCTAssertEqual(
             Set(LeafspanProAccess.trustHighlights.map(\.id)).count,

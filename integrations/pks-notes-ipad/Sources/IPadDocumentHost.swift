@@ -523,7 +523,14 @@ struct IPadDocumentHost: View {
                                 showingProPaywall = true
                             }
                         } label: {
-                            Label(String(localized: "Links & Backlinks"), systemImage: "link")
+                            Label(
+                                LeafspanProAccess.menuTitle(
+                                    String(localized: "Links & Backlinks"),
+                                    for: .relationships,
+                                    unlocked: purchases.allows(.relationships)
+                                ),
+                                systemImage: "link"
+                            )
                         }
 
                         Button {

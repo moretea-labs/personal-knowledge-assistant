@@ -135,6 +135,18 @@ public enum LeafspanProAccess {
         !allows(feature, unlocked: unlocked, isLocalQA: isLocalQA)
     }
 
+    public static func menuTitle(
+        _ baseTitle: String,
+        for feature: LeafspanProFeature,
+        unlocked: Bool,
+        isLocalQA: Bool = false
+    ) -> String {
+        guard shouldShowProBadge(for: feature, unlocked: unlocked, isLocalQA: isLocalQA) else {
+            return baseTitle
+        }
+        return "\(baseTitle) · Pro"
+    }
+
     public static func ctaState(
         isLocalQA: Bool,
         unlocked: Bool,
