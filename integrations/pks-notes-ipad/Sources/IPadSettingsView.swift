@@ -428,6 +428,22 @@ struct IPadSettingsView: View {
                 Label(String(localized: "Clear Thumbnail Cache"), systemImage: "trash.slash")
             }
             .accessibilityIdentifier("leafspan.settings.clearThumbnailCache")
+
+            NavigationLink {
+                IPadRecentlyDeletedView()
+            } label: {
+                HStack {
+                    Label(String(localized: "Recently Deleted"), systemImage: "trash")
+                    Spacer()
+                    let count = workspace.trashedDocuments().count
+                    if count > 0 {
+                        Text("\(count)")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+            .accessibilityIdentifier("leafspan.settings.recentlyDeleted")
         }
     }
 

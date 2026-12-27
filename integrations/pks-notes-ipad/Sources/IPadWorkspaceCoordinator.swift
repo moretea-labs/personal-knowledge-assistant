@@ -914,7 +914,15 @@ final class IPadWorkspaceCoordinator: ObservableObject {
         do {
             let wasSelected = selectedDocument?.id == document.id
             let selectedDescendant = LeafspanWorkspacePathUtilities.isDescendant(selectedDocument?.url, ofFolder: document.url)
-            try IPadWorkspaceSaveLifecycle.performDeletion(at: document.url)
+            if let currentRoot = root {
+                try IPadWorkspaceSaveLifecycle.performMoveToTrash(
+                    at: document.url,
+                    kind: document.kind,
+                    workspaceRoot: currentRoot
+                )
+            } else {
+                try IPadWorkspaceSaveLifecycle.performDeletion(at: document.url)
+            }
             reconcileDocumentLocationChange(from: document.url, to: nil)
             if wasSelected || selectedDescendant {
                 selectedDocument = nil
@@ -924,6 +932,49 @@ final class IPadWorkspaceCoordinator: ObservableObject {
         } catch {
             errorMessage = error.localizedDescription
             return false
+        }
+    }
+
+    func trashedDocuments() -> [LeafspanTrashedDocument] {
+        guard let currentRoot = root else { return [] }
+        return LeafspanDocumentTrashManager.listTrashed(workspaceRoot: currentRoot)
+    }
+
+    @discardableResult
+    func restoreTrashedDocument(_ entry: LeafspanTrashedDocument) -> LeafspanDocumentRestoreResult? {
+        guard let currentRoot = root else { return nil }
+        do {
+            let result = try LeafspanDocumentTrashManager.restore(entry.id, workspaceRoot: currentRoot)
+            IPadWorkspaceSaveLifecycle.clearDeletionFences(at: result.restoredURL)
+            IPadWorkspaceSaveLifecycle.invalidateAllCachesSubtree(at: result.restoredURL)
+            refresh(selecting: selectedDocument?.url)
+            return result
+        } catch {
+            errorMessage = error.localizedDescription
+            return nil
+        }
+    }
+
+    @discardableResult
+    func permanentlyDeleteTrashedDocument(_ entry: LeafspanTrashedDocument) -> Bool {
+        guard let currentRoot = root else { return false }
+        do {
+            try LeafspanDocumentTrashManager.permanentlyDelete(entry.id, workspaceRoot: currentRoot)
+            return true
+        } catch {
+            errorMessage = error.localizedDescription
+            return false
+        }
+    }
+
+    @discardableResult
+    func emptyRecentlyDeleted() -> Int {
+        guard let currentRoot = root else { return 0 }
+        do {
+            return try LeafspanDocumentTrashManager.emptyTrash(workspaceRoot: currentRoot)
+        } catch {
+            errorMessage = error.localizedDescription
+            return 0
         }
     }
 

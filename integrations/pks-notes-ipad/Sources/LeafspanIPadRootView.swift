@@ -509,7 +509,7 @@ struct LeafspanIPadRootView: View {
 
     @ViewBuilder
     private func deleteDialogActions() -> some View {
-        Button(String(localized: "Delete"), role: .destructive) {
+        Button(String(localized: "Move to Trash"), role: .destructive) {
             if let doc = deletingDocument {
                 workspace.deleteDocument(doc)
             }
@@ -521,7 +521,7 @@ struct LeafspanIPadRootView: View {
     @ViewBuilder
     private func deleteDialogMessage() -> some View {
         if let doc = deletingDocument, doc.kind == .folder, !doc.children.isEmpty {
-            Text(String(format: String(localized: "Folder \"%@\" contains %d items and will be permanently deleted."), doc.name, doc.children.count))
+            Text(String(format: String(localized: "Folder \"%@\" contains %d items and will be moved to Recently Deleted."), doc.name, doc.children.count))
         } else {
             Text(deletingDocument?.name ?? "")
         }

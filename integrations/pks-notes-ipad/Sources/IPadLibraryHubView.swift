@@ -395,11 +395,11 @@ struct IPadLibraryHubView: View {
                 }
                 exitSelectionMode()
                 if deletedCount > 0 {
-                    showShelfToast(String(format: String(localized: "Deleted %d items"), deletedCount))
+                    showShelfToast(String(format: String(localized: "Moved %d items to Recently Deleted"), deletedCount))
                 }
             }
         } message: {
-            Text(String(format: String(localized: "This will permanently delete %d selected items from your workspace."), selectedDocumentIDs.count))
+            Text(String(format: String(localized: "Move %d selected items to Recently Deleted? You can restore them from Settings."), selectedDocumentIDs.count))
         }
     }
 

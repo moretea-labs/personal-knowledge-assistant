@@ -798,6 +798,24 @@ enum IPadWorkspaceSaveLifecycle {
         IPadInkPackageSaveCoordinator.shared.commitDeletion(inkDeletion)
     }
 
+    @discardableResult
+    static func performMoveToTrash(
+        at url: URL,
+        kind: LeafspanDocumentKind,
+        workspaceRoot: URL
+    ) throws -> LeafspanTrashedDocument {
+        let mdDeletion = IPadMarkdownSaveCoordinator.shared.prepareDeletion(at: url)
+        let inkDeletion = IPadInkPackageSaveCoordinator.shared.prepareDeletion(at: url)
+        let trashed = try LeafspanDocumentTrashManager.moveToTrash(
+            itemURL: url,
+            kind: kind,
+            workspaceRoot: workspaceRoot
+        )
+        IPadMarkdownSaveCoordinator.shared.commitDeletion(mdDeletion)
+        IPadInkPackageSaveCoordinator.shared.commitDeletion(inkDeletion)
+        return trashed
+    }
+
     static func waitForPendingSaves(at url: URL) async {
         await IPadMarkdownSaveCoordinator.shared.waitForPendingSaves(at: url)
     }

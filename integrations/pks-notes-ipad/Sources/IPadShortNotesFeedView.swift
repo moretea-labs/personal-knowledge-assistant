@@ -667,7 +667,7 @@ struct IPadShortNotesFeedView: View {
             defer { mutationGate.endItemMutation(url) }
             if workspace.deleteDocument(doc) {
                 mergeSelection.remove(url.standardizedFileURL)
-                onShowToast(String(localized: "Deleted Short Note"))
+                onShowToast(String(localized: "Moved to Recently Deleted"))
             }
         } label: {
             Label(String(localized: "Delete"), systemImage: "trash")
