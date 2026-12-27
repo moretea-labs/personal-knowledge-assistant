@@ -205,6 +205,8 @@ struct SecondaryWorkspacePaneView: View {
     let onSwapWithPrimary: @MainActor () async -> Void
     let onPromoteToPrimary: () -> Void
     let onClose: () -> Void
+    var leafnoteInsertionRequest: (text: String, sequence: Int)? = nil
+    var onLeafnoteInsertionConsumed: ((Int) -> Void)? = nil
 
     @State private var pickerQuery: String = ""
     @State private var isDropTargeted = false
@@ -367,7 +369,9 @@ struct SecondaryWorkspacePaneView: View {
                 isActive: isActive,
                 proUnlocked: proUnlocked,
                 onRequestPro: onRequestPro,
-                onOpenLink: { link in onOpenInternalLink(link, url) }
+                onOpenLink: { link in onOpenInternalLink(link, url) },
+                insertionRequest: leafnoteInsertionRequest,
+                onInsertionConsumed: onLeafnoteInsertionConsumed
             )
             .id(url.standardizedFileURL)
         case .markdown:

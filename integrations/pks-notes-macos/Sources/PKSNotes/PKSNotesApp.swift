@@ -487,6 +487,7 @@ struct NotesWindow: View {
     @State private var secondaryFindRequestSequence: UInt64 = 0
     @StateObject private var secondaryPDFReaderController = PDFReaderController()
     @State private var secondaryPDFNavigation: (url: URL, page: Int?, anchor: PDFSourceAnchor?, sequence: Int)?
+    @State private var secondaryLeafnoteInsertion: (url: URL, text: String, sequence: Int)?
     @State private var multiSelectedSidebarURLs: [URL] = []
     @State private var isPrimaryDropTargeted = false
 
@@ -7162,7 +7163,15 @@ struct NotesWindow: View {
                         onSwitchFile: { openQuickPickerForSecondaryPane() },
                         onSwapWithPrimary: { await swapPrimaryAndSecondaryNote() },
                         onPromoteToPrimary: { promoteSecondaryNote() },
-                        onClose: { closeSecondaryNote() }
+                        onClose: { closeSecondaryNote() },
+                        leafnoteInsertionRequest: secondaryLeafnoteInsertion?.url == trailingContent.fileURL?.standardizedFileURL
+                            ? secondaryLeafnoteInsertion.map { (text: $0.text, sequence: $0.sequence) }
+                            : nil,
+                        onLeafnoteInsertionConsumed: { seq in
+                            if secondaryLeafnoteInsertion?.sequence == seq {
+                                secondaryLeafnoteInsertion = nil
+                            }
+                        }
                     )
                 }
                 .accessibilityIdentifier("pks-dual-markdown-workspace")
@@ -7517,6 +7526,7 @@ struct NotesWindow: View {
         secondaryOutlineHeadings = []
         secondaryOutgoingLinkPresentations = []
         secondaryJumpRequest = nil
+        secondaryLeafnoteInsertion = nil
         workbenchState.closeSecondary()
         syncSplitScrollEnabled()
     }
@@ -7699,7 +7709,22 @@ struct NotesWindow: View {
     }
 
     private func makeQuoteToCurrentNoteAction(for url: URL) -> ((Int, String?, PDFSourceAnchor?) -> Void)? {
-        PDFStudyNoteTarget.resolve(note: model.selected, pdf: url, root: model.root, externalBody: model.externalBody).map { note in
+        if case .leafnote(let leafnoteURL) = secondaryPane,
+           let root = model.root {
+            return { page, selectedText, anchor in
+                guard let destination = PDFCitationReferenceComposer.destination(
+                    for: url, page: page, root: root, anchor: anchor
+                ) else { return }
+                let reference = PDFCitationReferenceComposer.appendingReferenceCitation(
+                    quote: selectedText, destination: destination, page: page, to: ""
+                ).trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !reference.isEmpty else { return }
+                let nextSeq = (secondaryLeafnoteInsertion?.sequence ?? 0) &+ 1
+                secondaryLeafnoteInsertion = (url: leafnoteURL.standardizedFileURL, text: reference, sequence: nextSeq)
+                activePane = .secondary
+            }
+        }
+        return PDFStudyNoteTarget.resolve(note: model.selected, pdf: url, root: model.root, externalBody: model.externalBody).map { note in
             { page, selectedText, anchor in
                 quotePDFSelectionToCurrentNote(pdf: url, note: note, page: page, selectedText: selectedText, anchor: anchor)
             }

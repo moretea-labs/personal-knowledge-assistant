@@ -532,8 +532,11 @@ struct LeafnoteCanvasView: View {
     var proUnlocked: Bool = true
     var onRequestPro: (() -> Void)? = nil
     var onOpenLink: ((URL) -> Bool)? = nil
+    var insertionRequest: (text: String, sequence: Int)? = nil
+    var onInsertionConsumed: ((Int) -> Void)? = nil
 
     @State private var descriptor: LeafspanInkDocumentDescriptor?
+    @State private var lastConsumedInsertionSequence = 0
     @State private var currentPageIndex = 0
     @State private var inkImage: NSImage?
     @State private var zoomScale: CGFloat = 1.0
@@ -721,6 +724,9 @@ struct LeafnoteCanvasView: View {
         }
         .onChange(of: navigationSequence) { _, _ in
             applyRequestedTargetPage()
+        }
+        .onChange(of: insertionRequest?.sequence) { _, _ in
+            consumePendingInsertionIfReady()
         }
         .onChange(of: currentPageIndex) { _, newIdx in
             Task { await loadInkForPage(at: newIdx) }
@@ -3271,6 +3277,7 @@ struct LeafnoteCanvasView: View {
         do {
             let loaded = try await store.loadDocument()
             descriptor = loaded
+            consumePendingInsertionIfReady()
             let requestedIndex = resolvedTargetPageIndex(for: loaded)
             currentPageIndex = requestedIndex
             await loadInkForPage(at: requestedIndex)
@@ -3324,6 +3331,18 @@ struct LeafnoteCanvasView: View {
     }
 
     // MARK: - Diagram Mutations
+
+    private func consumePendingInsertionIfReady() {
+        guard let req = insertionRequest,
+              req.sequence > lastConsumedInsertionSequence,
+              descriptor != nil else { return }
+        let trimmed = req.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        lastConsumedInsertionSequence = req.sequence
+        onInsertionConsumed?(req.sequence)
+        guard !trimmed.isEmpty else { return }
+        let cardTitle = LeafspanPDFStudyHelper.truncatePreservingPDFLink(trimmed, maxLength: 240)
+        _ = addNodeAtViewportCenter(shape: .sticky, title: cardTitle)
+    }
 
     @discardableResult
     private func addNodeAtViewportCenter(shape: LeafspanCanvasNodeShape, title: String) -> LeafspanCanvasNode? {
