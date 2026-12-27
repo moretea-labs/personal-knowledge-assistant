@@ -18,6 +18,8 @@ targets:
         product: LeafspanShared
       - target: LeafspanWidget
         embed: true
+      - target: LeafspanShareExtension
+        embed: true
     info:
       path: Resources/Info.plist
       properties:
@@ -100,6 +102,48 @@ targets:
         SWIFT_VERSION: "5.0"
         CODE_SIGN_STYLE: Automatic
         CODE_SIGN_ENTITLEMENTS: WidgetExtension/LeafspanWidget.entitlements
+        DEVELOPMENT_TEAM: K848A29AJ5
+        SKIP_INSTALL: YES
+  LeafspanShareExtension:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: ShareExtension
+        excludes:
+          - Resources
+      - path: ShareExtension/Resources
+    dependencies:
+      - package: LeafspanShared
+        product: LeafspanShared
+    info:
+      path: ShareExtension/Info.plist
+      properties:
+        CFBundleDisplayName: Leafspan
+        CFBundleLocalizations:
+          - en
+          - zh-Hans
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSExtension:
+          NSExtensionAttributes:
+            NSExtensionActivationRule:
+              NSExtensionActivationSupportsFileWithMaxCount: 10
+              NSExtensionActivationSupportsImageWithMaxCount: 10
+              NSExtensionActivationSupportsText: true
+              NSExtensionActivationSupportsWebPageWithMaxCount: 1
+              NSExtensionActivationSupportsWebURLWithMaxCount: 1
+          NSExtensionPointIdentifier: com.apple.share-services
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).ShareViewController
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.moretea.pks.notes.share
+        MARKETING_VERSION: "1.5"
+        CURRENT_PROJECT_VERSION: "8"
+        TARGETED_DEVICE_FAMILY: "1,2"
+        SUPPORTS_MACCATALYST: NO
+        SWIFT_VERSION: "5.0"
+        CODE_SIGN_STYLE: Automatic
+        CODE_SIGN_ENTITLEMENTS: ShareExtension/LeafspanShare.entitlements
         DEVELOPMENT_TEAM: K848A29AJ5
         SKIP_INSTALL: YES
   LeafspanIPadTests:

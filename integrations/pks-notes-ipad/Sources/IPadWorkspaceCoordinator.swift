@@ -339,6 +339,7 @@ final class IPadWorkspaceCoordinator: ObservableObject {
         }
 
         applySummary(summary)
+        drainShareInboxIfNeeded()
         if let target = refreshRequest.resolvedTarget(currentSelection: selectedDocument, currentRevision: selectionRevision, availableByPath: summary.byPath) {
             selectedDocument = target
         }
@@ -396,6 +397,9 @@ final class IPadWorkspaceCoordinator: ObservableObject {
         self.modificationDates = summary.mtimes
         self.rebuildDerivedCollections()
         self.refreshShortNotes()
+        if let currentRoot = self.root {
+            IPadShareInboxService.syncFoldersSnapshot(folders: summary.folders, workspaceRoot: currentRoot)
+        }
     }
 
     @discardableResult func refreshShortNotes() -> Task<Void, Never>? {
@@ -427,6 +431,18 @@ final class IPadWorkspaceCoordinator: ObservableObject {
             let drained = await IPadShortNoteService.drainWidgetOutboxInBackground(workspaceRoot: currentRoot)
             guard let self, !Task.isCancelled, self.root == currentRoot, drained > 0 else { return }
             self.refresh()
+        }
+    }
+
+    func drainShareInboxIfNeeded() {
+        guard let currentRoot = root else { return }
+        Task { [weak self] in
+            let result = await IPadShareInboxService.drainInboxInBackground(workspaceRoot: currentRoot)
+            guard let self, !Task.isCancelled, self.root == currentRoot, result.importedCount > 0 else { return }
+            for url in result.importedURLs {
+                IPadWorkspaceSaveLifecycle.clearDeletionFences(at: url)
+            }
+            self.refresh(selecting: result.lastImportedURL)
         }
     }
 

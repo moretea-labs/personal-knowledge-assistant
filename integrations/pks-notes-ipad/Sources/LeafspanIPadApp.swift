@@ -39,6 +39,7 @@ struct LeafspanIPadApp: App {
                     LeafspanResourceGovernor.shared.setBackgrounded(newPhase == .background)
                     if newPhase == .active {
                         workspace.drainWidgetOutboxIfNeeded()
+                        workspace.drainShareInboxIfNeeded()
                     }
                 }
                 .onOpenURL { url in
