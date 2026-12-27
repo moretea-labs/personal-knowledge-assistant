@@ -782,4 +782,30 @@ final class LeafspanIPadEditorialReaderTests: XCTestCase {
         XCTAssertTrue(IPadRichWebBlockController.contentRectScript.contains(".katex-display"))
         XCTAssertTrue(IPadRichWebBlockController.svgPayloadScript.contains("bodyStyle.color"))
     }
+
+    func testHandwrittenOCRGeometryCapsScaleAndRejectsInvalidBounds() throws {
+        let normal = try XCTUnwrap(IPadHandwrittenOCRGeometry.renderSpec(for: CGRect(x: 50, y: 60, width: 400, height: 300)))
+        XCTAssertEqual(normal.bounds, CGRect(x: 26, y: 36, width: 448, height: 348))
+        XCTAssertEqual(normal.scale, 2.0, accuracy: 0.0001)
+
+        let large = try XCTUnwrap(IPadHandwrittenOCRGeometry.renderSpec(for: CGRect(x: 0, y: 0, width: 1952, height: 952)))
+        XCTAssertEqual(large.bounds.size, CGSize(width: 2000, height: 1000))
+        XCTAssertEqual(large.scale, 1.2, accuracy: 0.0001)
+
+        let veryLarge = try XCTUnwrap(IPadHandwrittenOCRGeometry.renderSpec(for: CGRect(x: 0, y: 0, width: 11_952, height: 5_952)))
+        XCTAssertEqual(veryLarge.bounds.size, CGSize(width: 12_000, height: 6_000))
+        XCTAssertEqual(veryLarge.scale, 0.2, accuracy: 0.0001)
+        XCTAssertLessThanOrEqual(veryLarge.bounds.width * veryLarge.scale, 2400.0001)
+
+        XCTAssertNil(IPadHandwrittenOCRGeometry.renderSpec(for: .null))
+        XCTAssertNil(IPadHandwrittenOCRGeometry.renderSpec(for: .infinite))
+        XCTAssertNil(IPadHandwrittenOCRGeometry.renderSpec(for: CGRect(x: CGFloat.nan, y: 0, width: 100, height: 100)))
+        XCTAssertNil(IPadHandwrittenOCRGeometry.renderSpec(for: CGRect(x: 0, y: 0, width: CGFloat.infinity, height: 100)))
+        XCTAssertNil(IPadHandwrittenOCRGeometry.renderSpec(for: CGRect(x: 0, y: 0, width: CGFloat.greatestFiniteMagnitude, height: 100)))
+        XCTAssertNil(IPadHandwrittenOCRGeometry.renderSpec(for: CGRect(x: 0, y: 0, width: 19_960, height: 100)))
+        XCTAssertNil(IPadHandwrittenOCRGeometry.renderSpec(for: CGRect(x: 0, y: 0, width: 100, height: 100), padding: -1))
+        XCTAssertNil(IPadHandwrittenOCRGeometry.renderSpec(for: CGRect(x: 0, y: 0, width: 100, height: 100), preferredScale: .nan))
+        XCTAssertNil(IPadHandwrittenOCRGeometry.renderSpec(for: CGRect(x: 0, y: 0, width: 100, height: 100), maxPixelDimension: 0))
+        XCTAssertNil(IPadHandwrittenOCRGeometry.renderSpec(for: CGRect(x: 0, y: 0, width: 100, height: 100), maxPointDimension: -1))
+    }
 }

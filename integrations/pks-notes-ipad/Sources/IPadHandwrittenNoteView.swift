@@ -2313,16 +2313,18 @@ struct IPadHandwrittenNoteView: View {
             showTransientStatus(String(localized: "No handwriting strokes on this page"))
             return
         }
-        let bounds = drawing.bounds.insetBy(dx: -24, dy: -24)
-        guard bounds.width > 2, bounds.height > 2 else { return }
+        let maxPixelDimension: CGFloat = 2400
+        guard let renderSpec = IPadHandwrittenOCRGeometry.renderSpec(
+            for: drawing.bounds,
+            maxPixelDimension: maxPixelDimension
+        ) else { return }
+        let bounds = renderSpec.bounds
+        let renderScale = renderSpec.scale
         showTransientStatus(String(localized: "Recognizing handwriting…"))
 
         ocrTask?.cancel()
         ocrTask = Task { @MainActor in
             let worker = Task.detached(priority: .userInitiated) { () -> Result<String, Error> in
-                let maxPixelDimension: CGFloat = 2400
-                let longestEdge = max(bounds.width, bounds.height)
-                let renderScale = max(0.25, min(2.0, maxPixelDimension / max(longestEdge, 1)))
                 let cgImage: CGImage? = autoreleasepool {
                     let format = UIGraphicsImageRendererFormat()
                     format.scale = renderScale

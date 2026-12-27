@@ -436,3 +436,49 @@ struct IPadHandwrittenRecognizedTextSheet: View {
         .presentationDetents([.medium, .large])
     }
 }
+
+enum IPadHandwrittenOCRGeometry {
+    static let padding: CGFloat = 24
+    static let preferredScale: CGFloat = 2.0
+    static let maxPixelDimension: CGFloat = 2400
+    static let minPointDimension: CGFloat = 2
+    static let maxPointDimension: CGFloat = 20_000
+
+    static func renderSpec(
+        for drawingBounds: CGRect,
+        padding: CGFloat = padding,
+        preferredScale: CGFloat = preferredScale,
+        maxPixelDimension: CGFloat = maxPixelDimension,
+        maxPointDimension: CGFloat = maxPointDimension
+    ) -> (bounds: CGRect, scale: CGFloat)? {
+        guard !drawingBounds.isNull,
+              !drawingBounds.isInfinite,
+              drawingBounds.origin.x.isFinite,
+              drawingBounds.origin.y.isFinite,
+              drawingBounds.width.isFinite,
+              drawingBounds.height.isFinite,
+              padding.isFinite, padding >= 0,
+              preferredScale.isFinite, preferredScale > 0,
+              maxPixelDimension.isFinite, maxPixelDimension > 0,
+              maxPointDimension.isFinite, maxPointDimension > 0 else {
+            return nil
+        }
+        let expanded = drawingBounds.standardized.insetBy(dx: -padding, dy: -padding)
+        guard expanded.origin.x.isFinite,
+              expanded.origin.y.isFinite,
+              expanded.width.isFinite,
+              expanded.height.isFinite,
+              expanded.width > minPointDimension,
+              expanded.height > minPointDimension,
+              expanded.width <= maxPointDimension,
+              expanded.height <= maxPointDimension else {
+            return nil
+        }
+        let longestEdge = max(expanded.width, expanded.height)
+        let cappedScale = min(preferredScale, maxPixelDimension / longestEdge)
+        guard cappedScale.isFinite, cappedScale > 0 else {
+            return nil
+        }
+        return (bounds: expanded, scale: cappedScale)
+    }
+}
