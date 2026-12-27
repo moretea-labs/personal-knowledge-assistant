@@ -69,7 +69,7 @@ enum IPadSpotlightItemBuilder {
     static func buildItem(
         for document: LeafspanDocument,
         workspaceRoot: URL?,
-        snippetProvider: ((URL) -> String?)? = defaultMarkdownSnippet
+        snippetProvider: (@Sendable (URL) -> String?)? = defaultMarkdownSnippet
     ) -> CSSearchableItem? {
         guard document.kind.opensInsideLeafspan else { return nil }
 
@@ -125,9 +125,16 @@ enum IPadSpotlightItemBuilder {
 
     static func sanitizedSnippet(from markdown: String) -> String? {
         var text = markdown
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\r", with: "\n")
         // Strip YAML frontmatter when present
-        if text.hasPrefix("---\n"), let endRange = text.range(of: "\n---\n", range: text.index(text.startIndex, offsetBy: 4)..<text.endIndex) {
-            text = String(text[endRange.upperBound...])
+        if text.hasPrefix("---\n") {
+            let searchStart = text.index(text.startIndex, offsetBy: 4)
+            if let endRange = text.range(of: "\n---\n", range: searchStart..<text.endIndex) {
+                text = String(text[endRange.upperBound...])
+            } else if text.hasSuffix("\n---") {
+                text = ""
+            }
         }
         let lines = text
             .split(whereSeparator: \.isNewline)
@@ -206,12 +213,13 @@ final class IPadCoreSpotlightIndexer: ObservableObject {
     private let client: IPadSpotlightIndexClient
     private let defaults: UserDefaults
     private var indexedSignatures: [String: IPadSpotlightItemSignature] = [:]
-    private let snippetProvider: ((URL) -> String?)?
+    private let snippetProvider: (@Sendable (URL) -> String?)?
+    private var syncGeneration: UInt64 = 0
 
     init(
         client: IPadSpotlightIndexClient = SystemSpotlightIndexClient(),
         defaults: UserDefaults = .standard,
-        snippetProvider: ((URL) -> String?)? = IPadSpotlightItemBuilder.defaultMarkdownSnippet
+        snippetProvider: (@Sendable (URL) -> String?)? = IPadSpotlightItemBuilder.defaultMarkdownSnippet
     ) {
         self.client = client
         self.defaults = defaults
@@ -233,17 +241,20 @@ final class IPadCoreSpotlightIndexer: ObservableObject {
         workspaceRoot: URL?,
         appLockEnabled: Bool
     ) async {
+        syncGeneration &+= 1
+        let generation = syncGeneration
+
         // Privacy linkage: when App Lock is active or user turns off Spotlight indexing,
         // wipe the domain index so note titles and snippets never leak in system search.
         if appLockEnabled || !isIndexingEnabled {
             isPausedForPrivacy = appLockEnabled
-            await clearIndex()
+            await performClearIndex(generation: generation)
             return
         }
         isPausedForPrivacy = false
 
         var nextSignatures: [String: IPadSpotlightItemSignature] = [:]
-        var toIndex: [CSSearchableItem] = []
+        var pendingDocs: [LeafspanDocument] = []
 
         for doc in documents where doc.kind.opensInsideLeafspan {
             let identifier = IPadSpotlightIdentifierCodec.identifier(for: doc.url)
@@ -254,17 +265,30 @@ final class IPadCoreSpotlightIndexer: ObservableObject {
             )
             nextSignatures[identifier] = signature
             if indexedSignatures[identifier] != signature {
-                if let item = IPadSpotlightItemBuilder.buildItem(
-                    for: doc,
-                    workspaceRoot: workspaceRoot,
-                    snippetProvider: snippetProvider
-                ) {
-                    toIndex.append(item)
-                }
+                pendingDocs.append(doc)
             }
         }
 
         let removedIdentifiers = Array(Set(indexedSignatures.keys).subtracting(nextSignatures.keys))
+
+        // Build searchable items (including Markdown FileHandle reads) off the main actor.
+        let toIndex: [CSSearchableItem]
+        if pendingDocs.isEmpty {
+            toIndex = []
+        } else {
+            let provider = snippetProvider
+            toIndex = await Task.detached(priority: .utility) {
+                pendingDocs.compactMap { doc in
+                    IPadSpotlightItemBuilder.buildItem(
+                        for: doc,
+                        workspaceRoot: workspaceRoot,
+                        snippetProvider: provider
+                    )
+                }
+            }.value
+        }
+
+        guard generation == syncGeneration else { return }
 
         do {
             if !removedIdentifiers.isEmpty {
@@ -273,6 +297,7 @@ final class IPadCoreSpotlightIndexer: ObservableObject {
             if !toIndex.isEmpty {
                 try await client.indexSearchableItems(toIndex)
             }
+            guard generation == syncGeneration else { return }
             indexedSignatures = nextSignatures
             indexedCount = nextSignatures.count
         } catch {
@@ -281,11 +306,18 @@ final class IPadCoreSpotlightIndexer: ObservableObject {
     }
 
     func clearIndex() async {
+        syncGeneration &+= 1
+        let generation = syncGeneration
+        await performClearIndex(generation: generation)
+    }
+
+    private func performClearIndex(generation: UInt64) async {
         do {
             try await client.deleteSearchableItems(withDomainIdentifiers: [IPadSpotlightIdentifierCodec.domainIdentifier])
         } catch {
             // Best-effort cleanup when system index daemon is unavailable (e.g. simulator edge cases).
         }
+        guard generation == syncGeneration else { return }
         indexedSignatures.removeAll()
         indexedCount = 0
     }

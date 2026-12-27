@@ -43,6 +43,11 @@ struct LeafspanIPadApp: App {
                 }
                 .task {
                     LeafspanResourceGovernor.shared.start()
+                    await spotlight.syncDocuments(
+                        workspace.flattenedOpenableDocuments,
+                        workspaceRoot: workspace.root,
+                        appLockEnabled: appLock.isEnabled
+                    )
                     await purchases.start()
                 }
                 .onChange(of: workspace.libraryRevision) { _, _ in
@@ -108,6 +113,10 @@ struct LeafspanIPadApp: App {
                     IPadAppLockOverlayView()
                         .environmentObject(appLock)
                         .environmentObject(appearance)
+                }
+                .onContinueUserActivity(CSSearchableItemActionType) { activity in
+                    guard let url = IPadSpotlightIdentifierCodec.documentURL(from: activity) else { return }
+                    workspace.selectDocument(at: url)
                 }
                 .task {
                     LeafspanResourceGovernor.shared.start()

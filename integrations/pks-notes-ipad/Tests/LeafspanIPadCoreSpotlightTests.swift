@@ -61,6 +61,37 @@ final class LeafspanIPadCoreSpotlightTests: XCTestCase {
         XCTAssertEqual(snippet, "Heading One First bullet point Quoted thought Body text continues here.")
     }
 
+    func testSanitizedSnippetStripsCRLFFrontmatterAndHandlesEOF() {
+        let crlf = "---\r\ntitle: Private\r\ntags: [secret]\r\n---\r\n# Title\r\nBody line."
+        XCTAssertEqual(IPadSpotlightItemBuilder.sanitizedSnippet(from: crlf), "Title Body line.")
+
+        let onlyFrontmatter = "---\r\ntitle: Empty\r\n---"
+        XCTAssertNil(IPadSpotlightItemBuilder.sanitizedSnippet(from: onlyFrontmatter))
+    }
+
+    func testSnippetProviderRunsOffMainThread() async {
+        let client = MockSpotlightIndexClient()
+        let defaults = makeDefaults()
+        final class Flag: @unchecked Sendable {
+            var ranOffMain = false
+        }
+        let flag = Flag()
+        let indexer = IPadCoreSpotlightIndexer(
+            client: client,
+            defaults: defaults,
+            snippetProvider: { _ in
+                flag.ranOffMain = !Thread.isMainThread
+                return "Background snippet"
+            }
+        )
+
+        let root = URL(fileURLWithPath: "/tmp/vault")
+        let doc = LeafspanDocument(url: root.appendingPathComponent("Bg.md"), kind: .markdown, modifiedAt: Date())
+        await indexer.syncDocuments([doc], workspaceRoot: root, appLockEnabled: false)
+        XCTAssertTrue(flag.ranOffMain)
+        XCTAssertEqual(indexer.indexedCount, 1)
+    }
+
     func testIncrementalSyncIndexesOnlyChangesAndDeletesRemoved() async {
         let client = MockSpotlightIndexClient()
         let defaults = makeDefaults()
