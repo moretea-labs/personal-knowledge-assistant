@@ -342,7 +342,8 @@ struct IPadPencilKitInkCanvas: UIViewRepresentable {
                             documentSize: targetSize,
                             isInfiniteCanvas: infinite,
                             isReadOnly: readOnly,
-                            hidesToolbars: hiddenBars
+                            hidesToolbars: hiddenBars,
+                            ignoreGestureState: true
                         )
                         let initialOffset = Self.initialPageOffset(for: canvas, documentSize: targetSize, zoomScale: canvas.zoomScale)
                         canvas.setContentOffset(initialOffset, animated: false)
@@ -368,7 +369,8 @@ struct IPadPencilKitInkCanvas: UIViewRepresentable {
                 documentSize: targetSize,
                 isInfiniteCanvas: infinite,
                 isReadOnly: isReadOnly,
-                hidesToolbars: hidesToolbars
+                hidesToolbars: hidesToolbars,
+                ignoreGestureState: true
             )
             if infinite {
                 Self.centerCanvas(canvas, animated: true)
@@ -478,13 +480,31 @@ struct IPadPencilKitInkCanvas: UIViewRepresentable {
             || abs(current.right - target.right) > tolerance
     }
 
+    static func canMutateCenteredInsets(
+        isZooming: Bool,
+        isZoomBouncing: Bool,
+        isDragging: Bool = false,
+        isDecelerating: Bool = false
+    ) -> Bool {
+        !isZooming && !isZoomBouncing && !isDragging && !isDecelerating
+    }
+
     static func applyCenteredInsets(
         to canvas: PKCanvasView,
         documentSize: CGSize,
         isInfiniteCanvas: Bool,
         isReadOnly: Bool,
-        hidesToolbars: Bool
+        hidesToolbars: Bool,
+        ignoreGestureState: Bool = false
     ) {
+        guard ignoreGestureState || canMutateCenteredInsets(
+            isZooming: canvas.isZooming,
+            isZoomBouncing: canvas.isZoomBouncing,
+            isDragging: canvas.isDragging,
+            isDecelerating: canvas.isDecelerating
+        ) else {
+            return
+        }
         let targetInset = centeredContentInsets(
             viewportSize: canvas.bounds.size,
             documentSize: documentSize,
@@ -662,6 +682,36 @@ struct IPadPencilKitInkCanvas: UIViewRepresentable {
         }
 
         func scrollViewDidZoom(_ scrollView: UIScrollView) {
+            host.updateViewport(offset: scrollView.contentOffset, zoom: scrollView.zoomScale, viewport: scrollView.bounds.size)
+        }
+
+        func scrollViewDidEndZooming(_ scrollView: UIScrollView, with view: UIView?, atScale scale: CGFloat) {
+            if let canvas = scrollView as? PKCanvasView {
+                IPadPencilKitInkCanvas.applyCenteredInsets(
+                    to: canvas,
+                    documentSize: documentSize,
+                    isInfiniteCanvas: isInfiniteCanvas,
+                    isReadOnly: isReadOnly,
+                    hidesToolbars: hidesToolbars,
+                    ignoreGestureState: true
+                )
+            }
+            host.updateViewport(offset: scrollView.contentOffset, zoom: scrollView.zoomScale, viewport: scrollView.bounds.size)
+        }
+
+        func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
+            guard !decelerate, let canvas = scrollView as? PKCanvasView else { return }
+            IPadPencilKitInkCanvas.applyCenteredInsets(
+                to: canvas,
+                documentSize: documentSize,
+                isInfiniteCanvas: isInfiniteCanvas,
+                isReadOnly: isReadOnly,
+                hidesToolbars: hidesToolbars
+            )
+            host.updateViewport(offset: scrollView.contentOffset, zoom: scrollView.zoomScale, viewport: scrollView.bounds.size)
+        }
+
+        func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
             if let canvas = scrollView as? PKCanvasView {
                 IPadPencilKitInkCanvas.applyCenteredInsets(
                     to: canvas,

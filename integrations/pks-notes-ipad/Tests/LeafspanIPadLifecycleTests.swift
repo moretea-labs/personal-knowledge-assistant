@@ -771,6 +771,43 @@ final class LeafspanIPadLifecycleTests: XCTestCase {
         XCTAssertTrue(IPadPencilKitInkCanvas.shouldApplyInsets(current: current, target: meaningful))
     }
 
+    func testPencilKitInkCanvasDefersInsetMutationDuringActiveScrollOrZoom() {
+        XCTAssertTrue(
+            IPadPencilKitInkCanvas.canMutateCenteredInsets(
+                isZooming: false,
+                isZoomBouncing: false,
+                isDragging: false,
+                isDecelerating: false
+            )
+        )
+        XCTAssertFalse(
+            IPadPencilKitInkCanvas.canMutateCenteredInsets(
+                isZooming: true,
+                isZoomBouncing: false
+            )
+        )
+        XCTAssertFalse(
+            IPadPencilKitInkCanvas.canMutateCenteredInsets(
+                isZooming: false,
+                isZoomBouncing: true
+            )
+        )
+        XCTAssertFalse(
+            IPadPencilKitInkCanvas.canMutateCenteredInsets(
+                isZooming: false,
+                isZoomBouncing: false,
+                isDragging: true
+            )
+        )
+        XCTAssertFalse(
+            IPadPencilKitInkCanvas.canMutateCenteredInsets(
+                isZooming: false,
+                isZoomBouncing: false,
+                isDecelerating: true
+            )
+        )
+    }
+
     func testWorkspaceSwitchClearsStaleStateAndSanitizesMindMapAndStarterGuide() async throws {
         let workspaceA = tempWorkspace.appendingPathComponent("WorkspaceA", isDirectory: true)
         let workspaceB = tempWorkspace.appendingPathComponent("WorkspaceB", isDirectory: true)
