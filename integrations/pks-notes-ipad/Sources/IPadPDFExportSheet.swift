@@ -1,0 +1,190 @@
+import PDFKit
+import SwiftUI
+import UIKit
+
+struct IPadPDFExportSheet: View {
+    @Environment(\.dismiss) private var dismiss
+
+    let document: PDFDocument
+    let pdfURL: URL
+    let currentPage: Int
+    let theme: IPadActiveTheme
+    let onStatus: (String) -> Void
+
+    @State private var mode: IPadPDFExportMode = .flattened
+    @State private var scope: IPadPDFExportPageScope = .allPages
+    @State private var customRangeText: String = ""
+    @State private var includeAnnotations = true
+    @State private var isWorking = false
+    @State private var errorMessage: String?
+    @State private var shareRequest: IPadShareRequest?
+
+    private var baseName: String {
+        pdfURL.deletingPathExtension().lastPathComponent
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    Picker(String(localized: "Format"), selection: $mode) {
+                        ForEach(IPadPDFExportMode.allCases) { item in
+                            Text(item.title).tag(item)
+                        }
+                    }
+                    .accessibilityIdentifier("leafspan.pdf.export.mode")
+
+                    Text(mode.subtitle)
+                        .font(.footnote)
+                        .foregroundStyle(theme.mutedInk)
+
+                    Toggle(String(localized: "Include Annotations"), isOn: $includeAnnotations)
+                        .accessibilityIdentifier("leafspan.pdf.export.includeAnnotations")
+                } header: {
+                    Text(String(localized: "Export Format"))
+                }
+
+                Section {
+                    Picker(String(localized: "Pages"), selection: $scope) {
+                        ForEach(IPadPDFExportPageScope.allCases) { item in
+                            Text(item.title).tag(item)
+                        }
+                    }
+                    .accessibilityIdentifier("leafspan.pdf.export.scope")
+
+                    if scope == .currentPage {
+                        LabeledContent(String(localized: "Selected Page")) {
+                            Text("\(min(max(1, currentPage), max(1, document.pageCount))) / \(max(1, document.pageCount))")
+                                .foregroundStyle(theme.mutedInk)
+                        }
+                    } else if scope == .customRange {
+                        TextField(
+                            String(localized: "e.g. 1-3 or 2"),
+                            text: $customRangeText
+                        )
+                        .keyboardType(.numbersAndPunctuation)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .accessibilityIdentifier("leafspan.pdf.export.range")
+                    }
+                } header: {
+                    Text(String(localized: "Page Range"))
+                }
+
+                if let errorMessage {
+                    Section {
+                        Text(errorMessage)
+                            .font(.footnote)
+                            .foregroundStyle(.red)
+                    }
+                }
+
+                Section {
+                    Button {
+                        runExportAndShare()
+                    } label: {
+                        HStack {
+                            Label(String(localized: "Export & Share PDF"), systemImage: "square.and.arrow.up")
+                            if isWorking {
+                                Spacer()
+                                ProgressView()
+                            }
+                        }
+                    }
+                    .disabled(isWorking)
+                    .accessibilityIdentifier("leafspan.pdf.export.shareButton")
+
+                    Button {
+                        runPrint()
+                    } label: {
+                        Label(String(localized: "Print with AirPrint"), systemImage: "printer")
+                    }
+                    .disabled(isWorking)
+                    .accessibilityIdentifier("leafspan.pdf.export.printButton")
+                }
+            }
+            .navigationTitle(String(localized: "Export & Print"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button(String(localized: "Done")) {
+                        dismiss()
+                    }
+                    .accessibilityIdentifier("leafspan.pdf.export.done")
+                }
+            }
+            .sheet(item: $shareRequest) { request in
+                IPadActivityView(items: request.items)
+            }
+            .onAppear {
+                if customRangeText.isEmpty {
+                    let clamped = min(max(1, currentPage), max(1, document.pageCount))
+                    customRangeText = "\(clamped)"
+                }
+            }
+        }
+    }
+
+    private func buildExportURL() async throws -> URL {
+        let doc = document
+        let name = baseName
+        let selectedMode = mode
+        let selectedScope = scope
+        let page = currentPage
+        let range = customRangeText
+        let annotationsIncluded = includeAnnotations
+        return try await Task.detached(priority: .userInitiated) {
+            try IPadPDFExportService.exportPDF(
+                document: doc,
+                baseName: name,
+                mode: selectedMode,
+                scope: selectedScope,
+                currentPage: page,
+                customRangeText: range,
+                includeAnnotations: annotationsIncluded
+            )
+        }.value
+    }
+
+    private func runExportAndShare() {
+        errorMessage = nil
+        isWorking = true
+        Task {
+            do {
+                let outputURL = try await buildExportURL()
+                isWorking = false
+                shareRequest = IPadShareRequest(items: [outputURL])
+            } catch {
+                isWorking = false
+                errorMessage = error.localizedDescription
+            }
+        }
+    }
+
+    private func runPrint() {
+        errorMessage = nil
+        isWorking = true
+        Task {
+            do {
+                let outputURL = try await buildExportURL()
+                isWorking = false
+                let presented = IPadPDFExportService.presentPrint(
+                    url: outputURL,
+                    jobName: baseName
+                ) { completed, error in
+                    if let error {
+                        onStatus(error.localizedDescription)
+                    } else if completed {
+                        onStatus(String(localized: "Print job sent."))
+                    }
+                }
+                if !presented {
+                    errorMessage = String(localized: "Printing is unavailable on this device.")
+                }
+            } catch {
+                isWorking = false
+                errorMessage = error.localizedDescription
+            }
+        }
+    }
+}

@@ -63,6 +63,7 @@ struct IPadPDFActionPill<SearchPopover: View, OutlinePopover: View, HighlightsPo
     let highlightsCount: Int
     var citedRegionsCount: Int = 0
     var onShowPageManager: (() -> Void)? = nil
+    var onShowExport: (() -> Void)? = nil
     let isPDFInkMode: Bool
     let isRegionExcerptMode: Bool
     let pdfDarkComfort: Bool
@@ -337,6 +338,15 @@ struct IPadPDFActionPill<SearchPopover: View, OutlinePopover: View, HighlightsPo
                 onInsertTaskExcerpt()
             } label: {
                 Label(String(localized: "Add as Task"), systemImage: "checklist")
+            }
+            if let onShowExport {
+                Divider()
+                Button {
+                    onShowExport()
+                } label: {
+                    Label(String(localized: "Export & Print"), systemImage: "square.and.arrow.up")
+                }
+                .accessibilityIdentifier("leafspan.pdf.export.menuItem")
             }
             if hasStudyNote, hasPageReference {
                 Divider()
@@ -809,6 +819,15 @@ struct IPadPDFActionPill<SearchPopover: View, OutlinePopover: View, HighlightsPo
                 onInsertTaskExcerpt()
             } label: {
                 Label(String(localized: "Add as Task"), systemImage: "checklist")
+            }
+            if let onShowExport {
+                Divider()
+                Button {
+                    onShowExport()
+                } label: {
+                    Label(String(localized: "Export & Print"), systemImage: "square.and.arrow.up")
+                }
+                .accessibilityIdentifier("leafspan.pdf.export.studyMenuItem")
             }
             if hasStudyNote, hasPageReference {
                 Divider()

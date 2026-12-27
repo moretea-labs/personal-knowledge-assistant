@@ -38,6 +38,7 @@ struct PDFFilePreview: View {
     @State private var pdfOutlineItems: [IPadPDFOutlineItem] = []
     @State private var pdfBookmarks: [LeafspanPDFBookmark] = []
     @State private var showsPageManager = false
+    @State private var showsExportSheet = false
     @StateObject private var annotations = IPadPDFAnnotationSession()
     @StateObject private var searchSession = IPadPDFSearchSession()
     @StateObject private var highlightsFollowUp = IPadPDFHighlightsFollowUpController()
@@ -470,6 +471,7 @@ struct PDFFilePreview: View {
                             highlightsCount: annotations.highlights.count,
                             citedRegionsCount: annotations.citedRegions.count,
                             onShowPageManager: { activatePDFPane(); showsPageManager = true },
+                            onShowExport: { activatePDFPane(); showsExportSheet = true },
                             isPDFInkMode: isPDFInkMode,
                             isRegionExcerptMode: isRegionExcerptMode,
                             pdfDarkComfort: effectivePDFDarkComfort,
@@ -589,6 +591,17 @@ struct PDFFilePreview: View {
                             )
                         )
                     },
+                    onStatus: { message in
+                        annotations.showStatus(message)
+                    }
+                )
+            }
+            .sheet(isPresented: $showsExportSheet) {
+                IPadPDFExportSheet(
+                    document: document,
+                    pdfURL: loadedDocumentURL ?? url,
+                    currentPage: currentPage,
+                    theme: appearance.theme,
                     onStatus: { message in
                         annotations.showStatus(message)
                     }
