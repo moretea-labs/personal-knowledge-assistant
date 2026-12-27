@@ -1,4 +1,5 @@
 import CoreGraphics
+import LeafspanShared
 import PDFKit
 import UIKit
 import XCTest
@@ -237,5 +238,94 @@ final class LeafspanIPadPDFExportTests: XCTestCase {
         XCTAssertTrue(stripped.page(at: 0)?.annotations.isEmpty ?? false)
         XCTAssertEqual(doc.page(at: 0)?.annotations.count, initialCount)
         XCTAssertTrue(doc.page(at: 0)?.annotations.contains(where: { $0.contents == "Export test note" }) ?? false)
+    }
+
+    func testHandwrittenNotebookPDFExportSupportsScopeAndPaperTemplates() throws {
+        let dir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let ivory = IPadPDFExportService.HandwrittenPageColor(red: 0.985, green: 0.968, blue: 0.925)
+        let darkPattern = IPadPDFExportService.HandwrittenPageColor(red: 0.1, green: 0.1, blue: 0.1, alpha: 0.35)
+        let pages: [IPadPDFExportService.HandwrittenPageInput] = [
+            .init(
+                size: CGSize(width: 600, height: 800),
+                template: .lined,
+                backgroundColor: ivory,
+                patternColor: darkPattern,
+                drawingPayload: Data(),
+                nodes: [],
+                connectors: []
+            ),
+            .init(
+                size: CGSize(width: 800, height: 600),
+                template: .dotGrid,
+                backgroundColor: .init(red: 1, green: 1, blue: 1),
+                patternColor: darkPattern,
+                drawingPayload: Data(),
+                nodes: [],
+                connectors: []
+            ),
+            .init(
+                size: CGSize(width: 600, height: 800),
+                template: .cornell,
+                backgroundColor: ivory,
+                patternColor: darkPattern,
+                drawingPayload: Data(),
+                nodes: [],
+                connectors: []
+            )
+        ]
+
+        let rangeURL = try IPadPDFExportService.exportNotebookPDF(
+            pages: pages,
+            baseName: "Notebook/A:1",
+            scope: .customRange,
+            currentPage: 1,
+            customRangeText: "1, 3",
+            includePaperTemplate: true,
+            outputDirectory: dir
+        )
+        XCTAssertEqual(rangeURL.lastPathComponent, "Notebook-A-1-flattened.pdf")
+        let rangeDoc = try XCTUnwrap(PDFDocument(url: rangeURL))
+        XCTAssertEqual(rangeDoc.pageCount, 2)
+        XCTAssertEqual(rangeDoc.page(at: 0)?.bounds(for: .mediaBox).size, CGSize(width: 600, height: 800))
+
+        let noPaperURL = try IPadPDFExportService.exportNotebookPDF(
+            pages: pages,
+            baseName: "NoPaper",
+            scope: .currentPage,
+            currentPage: 2,
+            includePaperTemplate: false,
+            outputDirectory: dir
+        )
+        let noPaperDoc = try XCTUnwrap(PDFDocument(url: noPaperURL))
+        XCTAssertEqual(noPaperDoc.pageCount, 1)
+        XCTAssertEqual(noPaperDoc.page(at: 0)?.bounds(for: .mediaBox).size, CGSize(width: 800, height: 600))
+
+        let withPaperURL = try IPadPDFExportService.exportNotebookPDF(
+            pages: pages,
+            baseName: "WithPaper",
+            scope: .currentPage,
+            currentPage: 1,
+            includePaperTemplate: true,
+            outputDirectory: dir
+        )
+        let withPaperBytes = try Data(contentsOf: withPaperURL)
+        let plainBytes = try Data(contentsOf: noPaperURL)
+        XCTAssertNotEqual(withPaperBytes, plainBytes)
+
+        XCTAssertThrowsError(
+            try IPadPDFExportService.exportNotebookPDF(
+                pages: pages,
+                baseName: "Bad",
+                scope: .customRange,
+                currentPage: 1,
+                customRangeText: "9",
+                includePaperTemplate: true,
+                outputDirectory: dir
+            )
+        ) { error in
+            XCTAssertEqual(error as? IPadPDFExportError, .invalidPageRange)
+        }
     }
 }

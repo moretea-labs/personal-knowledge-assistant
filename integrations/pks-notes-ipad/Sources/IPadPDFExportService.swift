@@ -1,6 +1,8 @@
 import CoreGraphics
 import Foundation
+import LeafspanShared
 import PDFKit
+import PencilKit
 import UIKit
 
 enum IPadPDFExportMode: String, CaseIterable, Identifiable, Sendable {
@@ -284,5 +286,234 @@ enum IPadPDFExportService {
             completion?(completed, error)
         }
         return true
+    }
+
+    // MARK: - Handwritten Notebook PDF Export
+
+    struct HandwrittenPageColor: Sendable, Equatable {
+        let red: CGFloat
+        let green: CGFloat
+        let blue: CGFloat
+        let alpha: CGFloat
+
+        init(red: CGFloat, green: CGFloat, blue: CGFloat, alpha: CGFloat = 1.0) {
+            self.red = red
+            self.green = green
+            self.blue = blue
+            self.alpha = alpha
+        }
+
+        init(uiColor: UIColor) {
+            var r: CGFloat = 1
+            var g: CGFloat = 1
+            var b: CGFloat = 1
+            var a: CGFloat = 1
+            uiColor.getRed(&r, green: &g, blue: &b, alpha: &a)
+            self.red = r
+            self.green = g
+            self.blue = b
+            self.alpha = a
+        }
+
+        var cgColor: CGColor {
+            CGColor(red: red, green: green, blue: blue, alpha: alpha)
+        }
+
+        func withOpacity(_ factor: CGFloat) -> CGColor {
+            CGColor(red: red, green: green, blue: blue, alpha: max(0, min(1, alpha * factor)))
+        }
+    }
+
+    struct HandwrittenPageInput: Sendable {
+        let size: CGSize
+        let template: LeafspanInkPaperTemplate
+        let backgroundColor: HandwrittenPageColor
+        let patternColor: HandwrittenPageColor
+        let drawingPayload: Data
+        let nodes: [LeafspanCanvasNode]
+        let connectors: [LeafspanCanvasConnector]
+    }
+
+    static func drawPaperPattern(
+        in context: CGContext,
+        rect: CGRect,
+        template: LeafspanInkPaperTemplate,
+        color: HandwrittenPageColor
+    ) {
+        context.saveGState()
+        defer { context.restoreGState() }
+
+        switch template {
+        case .blank:
+            break
+        case .dotGrid:
+            let step: CGFloat = 28
+            let dotR: CGFloat = 1.0
+            context.setFillColor(color.cgColor)
+            var y = rect.minY + step
+            while y < rect.maxY {
+                var x = rect.minX + step
+                while x < rect.maxX {
+                    context.fillEllipse(in: CGRect(x: x - dotR, y: y - dotR, width: dotR * 2, height: dotR * 2))
+                    x += step
+                }
+                y += step
+            }
+        case .lined:
+            let step: CGFloat = 34
+            let insetX: CGFloat = 20
+            context.setStrokeColor(color.cgColor)
+            context.setLineWidth(0.75)
+            context.beginPath()
+            var y = rect.minY + step * 1.6
+            let endY = rect.maxY - step * 0.5
+            while y < endY {
+                context.move(to: CGPoint(x: rect.minX + insetX, y: y))
+                context.addLine(to: CGPoint(x: rect.maxX - insetX, y: y))
+                y += step
+            }
+            context.strokePath()
+        case .grid:
+            let step: CGFloat = 28
+            context.setStrokeColor(color.withOpacity(0.75))
+            context.setLineWidth(0.6)
+            context.beginPath()
+            var x = rect.minX + step
+            while x < rect.maxX {
+                context.move(to: CGPoint(x: x, y: rect.minY))
+                context.addLine(to: CGPoint(x: x, y: rect.maxY))
+                x += step
+            }
+            var y = rect.minY + step
+            while y < rect.maxY {
+                context.move(to: CGPoint(x: rect.minX, y: y))
+                context.addLine(to: CGPoint(x: rect.maxX, y: y))
+                y += step
+            }
+            context.strokePath()
+        case .cornell:
+            let step: CGFloat = 32
+            let headerY = rect.minY + rect.height * 0.10
+            let summaryY = rect.maxY - rect.height * 0.16
+            let cueX = rect.minX + rect.width * 0.28
+            let insetX: CGFloat = 20
+
+            context.setStrokeColor(color.withOpacity(0.8))
+            context.setLineWidth(0.7)
+            context.beginPath()
+            var y = headerY + step
+            while y < summaryY - step * 0.3 {
+                context.move(to: CGPoint(x: rect.minX + insetX, y: y))
+                context.addLine(to: CGPoint(x: rect.maxX - insetX, y: y))
+                y += step
+            }
+            context.strokePath()
+
+            context.setStrokeColor(color.withOpacity(1.25))
+            context.setLineWidth(1.15)
+            context.beginPath()
+            context.move(to: CGPoint(x: rect.minX + insetX, y: headerY))
+            context.addLine(to: CGPoint(x: rect.maxX - insetX, y: headerY))
+            context.move(to: CGPoint(x: rect.minX + insetX, y: summaryY))
+            context.addLine(to: CGPoint(x: rect.maxX - insetX, y: summaryY))
+            context.move(to: CGPoint(x: cueX, y: headerY))
+            context.addLine(to: CGPoint(x: cueX, y: summaryY))
+            context.strokePath()
+        }
+    }
+
+    static func exportNotebookPDF(
+        pages: [HandwrittenPageInput],
+        baseName: String,
+        scope: IPadPDFExportPageScope,
+        currentPage: Int,
+        customRangeText: String = "",
+        includePaperTemplate: Bool = true,
+        outputDirectory: URL? = nil
+    ) throws -> URL {
+        let pageIndices = try resolvePageIndices(
+            scope: scope,
+            currentPage: currentPage,
+            customRangeText: customRangeText,
+            pageCount: pages.count
+        )
+        guard !pageIndices.isEmpty else {
+            throw IPadPDFExportError.emptyPageSelection
+        }
+
+        let directory = outputDirectory ?? FileManager.default.temporaryDirectory
+        let outputURL = directory.appendingPathComponent(
+            sanitizedFileName(baseName: baseName, mode: .flattened)
+        )
+        try? FileManager.default.removeItem(at: outputURL)
+
+        let auxiliaryInfo: [CFString: Any] = [
+            kCGPDFContextTitle: baseName.isEmpty ? "Document" : baseName
+        ]
+        guard let pdfContext = CGContext(outputURL as CFURL, mediaBox: nil, auxiliaryInfo as CFDictionary) else {
+            throw IPadPDFExportError.writeFailed
+        }
+
+        var renderedCount = 0
+        for sourceIndex in pageIndices {
+            let page = pages[sourceIndex]
+            let validSize = CGSize(
+                width: page.size.width > 0 ? page.size.width : 612,
+                height: page.size.height > 0 ? page.size.height : 792
+            )
+            let pageRect = CGRect(origin: .zero, size: validSize)
+
+            autoreleasepool {
+                var mediaBox = pageRect
+                let boxData = Data(bytes: &mediaBox, count: MemoryLayout<CGRect>.size)
+                pdfContext.beginPDFPage([kCGPDFContextMediaBox as String: boxData] as CFDictionary)
+                pdfContext.saveGState()
+                pdfContext.translateBy(x: 0, y: validSize.height)
+                pdfContext.scaleBy(x: 1, y: -1)
+                UIGraphicsPushContext(pdfContext)
+
+                if includePaperTemplate {
+                    pdfContext.setFillColor(page.backgroundColor.cgColor)
+                    pdfContext.fill(pageRect)
+                    drawPaperPattern(
+                        in: pdfContext,
+                        rect: pageRect,
+                        template: page.template,
+                        color: page.patternColor
+                    )
+                } else {
+                    UIColor.white.setFill()
+                    pdfContext.fill(pageRect)
+                }
+
+                if !page.drawingPayload.isEmpty, let drawing = try? PKDrawing(data: page.drawingPayload) {
+                    let inkScale: CGFloat = validSize.width > 2000 ? 1.0 : 2.0
+                    let inkImage = drawing.image(from: pageRect, scale: inkScale)
+                    inkImage.draw(in: pageRect)
+                }
+
+                if !page.nodes.isEmpty || !page.connectors.isEmpty {
+                    LeafspanSketchCGContextRenderer.drawDiagram(
+                        nodes: page.nodes,
+                        connectors: page.connectors,
+                        in: pdfContext,
+                        scale: 1.0,
+                        originOffset: .zero,
+                        compactThumbnail: false
+                    )
+                }
+
+                UIGraphicsPopContext()
+                pdfContext.restoreGState()
+                pdfContext.endPDFPage()
+                renderedCount += 1
+            }
+        }
+
+        pdfContext.closePDF()
+        guard renderedCount > 0, FileManager.default.fileExists(atPath: outputURL.path) else {
+            throw IPadPDFExportError.writeFailed
+        }
+        return outputURL
     }
 }

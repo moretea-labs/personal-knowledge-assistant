@@ -158,7 +158,7 @@ private extension LeafspanInkPaperTemplate {
     }
 }
 
-private extension LeafspanInkPaperColorStyle {
+extension LeafspanInkPaperColorStyle {
     var localizedTitle: String {
         switch self {
         case .theme: String(localized: "Theme")
@@ -205,6 +205,7 @@ struct IPadHandwrittenNoteView: View {
     @EnvironmentObject private var appearance: IPadAppearanceStore
     @EnvironmentObject private var purchases: LeafspanProPurchases
     @State private var showingProPaywall = false
+    @State private var showingPDFExportSheet = false
     @EnvironmentObject private var platform: IPadPlatformServices
     @EnvironmentObject private var workspace: IPadWorkspaceCoordinator
     @EnvironmentObject private var foundation: IPadWorkspaceFoundationState
@@ -771,6 +772,21 @@ struct IPadHandwrittenNoteView: View {
             IPadProPaywallView(highlightedFeature: .whiteboardStudio)
                 .environmentObject(purchases)
                 .environmentObject(appearance)
+        }
+        .sheet(isPresented: $showingPDFExportSheet) {
+            if let descriptor {
+                IPadHandwrittenPDFExportSheet(
+                    descriptor: descriptor,
+                    baseName: url.deletingPathExtension().lastPathComponent,
+                    currentPageIndex: currentPageIndex,
+                    currentDrawingPayload: inkState.drawingPayload,
+                    store: store,
+                    theme: appearance.theme,
+                    onStatus: { message in
+                        showTransientStatus(message)
+                    }
+                )
+            }
         }
         .sheet(
             isPresented: $showsRecognizedTextSheet,
@@ -1486,7 +1502,7 @@ struct IPadHandwrittenNoteView: View {
 
                     Button {
                         if purchases.allows(.whiteboardStudio) {
-                            Task { await exportDocumentPDF() }
+                            showingPDFExportSheet = true
                         } else {
                             showingProPaywall = true
                         }
@@ -3293,77 +3309,6 @@ struct IPadHandwrittenNoteView: View {
             currentPageIndex -= 1
         }
     }
-
-    private func exportDocumentPDF() async {
-        guard let descriptor, !descriptor.pages.isEmpty else { return }
-        isExporting = true
-        defer { isExporting = false }
-
-        // Ensure current page edits are captured
-        let currentPayload = inkState.drawingPayload
-        let currentIdx = currentPageIndex
-        let packageStore = store
-        let tempURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("\(url.deletingPathExtension().lastPathComponent).pdf")
-        try? FileManager.default.removeItem(at: tempURL)
-
-        guard let pdfContext = CGContext(tempURL as CFURL, mediaBox: nil, nil) else {
-            statusMessage = String(localized: "Could not create PDF export file.")
-            return
-        }
-
-        for (idx, page) in descriptor.pages.enumerated() {
-            let payload: Data
-            if idx == currentIdx {
-                payload = currentPayload
-            } else if let layer = descriptor.layers.first(where: { $0.pageID == page.id }) {
-                payload = (try? await packageStore.loadPayload(for: layer)) ?? Data()
-            } else {
-                payload = Data()
-            }
-            let size = CGSize(
-                width: page.coordinateSpace.canvasSize.width,
-                height: page.coordinateSpace.canvasSize.height
-            )
-            let pageRect = CGRect(origin: .zero, size: size)
-            let pageNodes = descriptor.nodes.filter { $0.pageID == page.id }
-            let pageConnectors = descriptor.connectors.filter { $0.pageID == page.id }
-
-            autoreleasepool {
-                var mediaBox = pageRect
-                let boxData = Data(bytes: &mediaBox, count: MemoryLayout<CGRect>.size)
-                pdfContext.beginPDFPage([kCGPDFContextMediaBox as String: boxData] as CFDictionary)
-                pdfContext.saveGState()
-                pdfContext.translateBy(x: 0, y: size.height)
-                pdfContext.scaleBy(x: 1, y: -1)
-                UIGraphicsPushContext(pdfContext)
-                UIColor.white.setFill()
-                pdfContext.fill(pageRect)
-                if !payload.isEmpty, let drawing = try? PKDrawing(data: payload) {
-                    let inkScale: CGFloat = size.width > 2000 ? 1.0 : 2.0
-                    let inkImage = drawing.image(from: pageRect, scale: inkScale)
-                    inkImage.draw(in: pageRect)
-                }
-                if !pageNodes.isEmpty || !pageConnectors.isEmpty {
-                    LeafspanSketchCGContextRenderer.drawDiagram(
-                        nodes: pageNodes,
-                        connectors: pageConnectors,
-                        in: pdfContext,
-                        scale: 1.0,
-                        originOffset: .zero,
-                        compactThumbnail: false
-                    )
-                }
-                UIGraphicsPopContext()
-                pdfContext.restoreGState()
-                pdfContext.endPDFPage()
-            }
-        }
-
-        pdfContext.closePDF()
-        platform.share(url: tempURL)
-    }
-
 
     private func renderCompositePageImage(
         page: LeafspanInkPageDescriptor,
