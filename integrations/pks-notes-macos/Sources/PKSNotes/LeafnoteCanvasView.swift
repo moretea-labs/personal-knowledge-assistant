@@ -531,6 +531,7 @@ struct LeafnoteCanvasView: View {
     var isActive: Bool = true
     var proUnlocked: Bool = true
     var onRequestPro: (() -> Void)? = nil
+    var onOpenLink: ((URL) -> Bool)? = nil
 
     @State private var descriptor: LeafspanInkDocumentDescriptor?
     @State private var currentPageIndex = 0
@@ -2763,9 +2764,14 @@ struct LeafnoteCanvasView: View {
         .overlay(alignment: .top) {
             if isSingleSelected && !isInlineEditing && !isDragging {
                 let hasAttachedArrows = activeConnectors.contains { $0.fromNodeID == node.id || $0.toNodeID == node.id }
+                let pdfLink = onOpenLink != nil ? LeafspanPDFStudyHelper.extractFirstPDFReference(from: node.title) : nil
                 LeafnoteCanvasNodeActionBar(
                     language: language,
                     hasAttachedArrows: hasAttachedArrows,
+                    pdfLinkPage: pdfLink?.page,
+                    onOpenPDFLink: pdfLink.map { link in
+                        { _ = onOpenLink?(link.url) }
+                    },
                     isStylePopoverPresented: Binding(
                         get: { stylePopoverNodeID == node.id },
                         set: { if $0 { stylePopoverNodeID = node.id } else if stylePopoverNodeID == node.id { stylePopoverNodeID = nil } }

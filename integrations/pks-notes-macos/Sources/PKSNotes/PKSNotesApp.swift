@@ -7038,7 +7038,12 @@ struct NotesWindow: View {
                 navigationSequence: model.previewLeafnoteNavigationSequence,
                 isActive: secondaryPane == nil || activePane == .primary,
                 proUnlocked: ProAccess.allows(.whiteboardStudio, unlocked: purchases.unlocked),
-                onRequestPro: { presentProPaywall(.whiteboardStudio) }
+                onRequestPro: { presentProPaywall(.whiteboardStudio) },
+                onOpenLink: { link in
+                    model.openInternalLink(link, relativeTo: url, openResolved: { resolved, fragment in
+                        openURLInPane(resolved.standardizedFileURL, pane: .primary, fragment: fragment)
+                    })
+                }
             )
         case .transientPDF(let url), .pdfOnly(let url):
             pdfReader(url)
@@ -7356,7 +7361,12 @@ struct NotesWindow: View {
                 navigationSequence: model.previewLeafnoteNavigationSequence,
                 isActive: secondaryPane == nil || activePane == .primary,
                 proUnlocked: ProAccess.allows(.whiteboardStudio, unlocked: purchases.unlocked),
-                onRequestPro: { presentProPaywall(.whiteboardStudio) }
+                onRequestPro: { presentProPaywall(.whiteboardStudio) },
+                onOpenLink: { link in
+                    model.openInternalLink(link, relativeTo: leafnote, openResolved: { resolved, fragment in
+                        openURLInPane(resolved.standardizedFileURL, pane: .primary, fragment: fragment)
+                    })
+                }
             )
         } else if let image = model.previewImage {
             ImageReaderView(url: image, language: language)

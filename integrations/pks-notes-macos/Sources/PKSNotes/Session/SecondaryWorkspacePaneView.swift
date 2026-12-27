@@ -366,7 +366,8 @@ struct SecondaryWorkspacePaneView: View {
                 url: url,
                 isActive: isActive,
                 proUnlocked: proUnlocked,
-                onRequestPro: onRequestPro
+                onRequestPro: onRequestPro,
+                onOpenLink: { link in onOpenInternalLink(link, url) }
             )
             .id(url.standardizedFileURL)
         case .markdown:

@@ -482,49 +482,14 @@ enum IPadHandwrittenOCRGeometry {
         return (bounds: expanded, scale: cappedScale)
     }
 
-    struct PDFReferenceLink: Equatable {
-        let url: URL
-        let page: Int
-    }
+    typealias PDFReferenceLink = LeafspanPDFStudyHelper.PDFReferenceLink
 
     static func extractFirstPDFReference(from text: String) -> PDFReferenceLink? {
-        let pattern = #"\[[^\[\]]*\]\(([^)\s]+)\)"#
-        guard let regex = try? NSRegularExpression(pattern: pattern) else { return nil }
-        let nsRange = NSRange(text.startIndex..<text.endIndex, in: text)
-        let matches = regex.matches(in: text, range: nsRange)
-        for match in matches {
-            guard match.numberOfRanges > 1,
-                  let targetRange = Range(match.range(at: 1), in: text) else { continue }
-            let rawTarget = String(text[targetRange])
-            guard let url = URL(string: rawTarget) else { continue }
-            let isPDF = url.pathExtension.lowercased() == "pdf"
-                || url.path.lowercased().hasSuffix(".pdf")
-                || (url.query?.lowercased().contains(".pdf") == true)
-            guard isPDF, let target = LeafspanPDFNavigationTarget(url: url), target.page > 0 else { continue }
-            return PDFReferenceLink(url: url, page: target.page)
-        }
-        return nil
+        LeafspanPDFStudyHelper.extractFirstPDFReference(from: text)
     }
 
     private static func truncatePreservingPDFLink(_ text: String, maxLength: Int = 240) -> String {
-        guard text.count > maxLength else { return text }
-        let pattern = #"\[[^\[\]]*\]\([^)\s]+#page=\d+[^)\s]*\)"#
-        if let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) {
-            let nsRange = NSRange(text.startIndex..<text.endIndex, in: text)
-            if let lastMatch = regex.matches(in: text, range: nsRange).last,
-               let matchRange = Range(lastMatch.range, in: text) {
-                let linkText = String(text[matchRange])
-                if linkText.count < maxLength - 4 {
-                    let prefixBudget = max(0, maxLength - linkText.count - 2)
-                    let trimmedPrefix = String(text.prefix(prefixBudget))
-                        .trimmingCharacters(in: .whitespacesAndNewlines)
-                    if !trimmedPrefix.isEmpty && !trimmedPrefix.contains(linkText) {
-                        return "\(trimmedPrefix)…\n\(linkText)"
-                    }
-                }
-            }
-        }
-        return String(text.prefix(maxLength))
+        LeafspanPDFStudyHelper.truncatePreservingPDFLink(text, maxLength: maxLength)
     }
 
     static func makeStudyReferenceCard(

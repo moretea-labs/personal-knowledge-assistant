@@ -3,6 +3,8 @@ import SwiftUI
 struct LeafnoteCanvasNodeActionBar<PopoverContent: View>: View {
     let language: AppLanguage
     let hasAttachedArrows: Bool
+    var pdfLinkPage: Int? = nil
+    var onOpenPDFLink: (() -> Void)? = nil
     let isStylePopoverPresented: Binding<Bool>
     let onEditText: () -> Void
     let onAddNextStep: () -> Void
@@ -14,6 +16,21 @@ struct LeafnoteCanvasNodeActionBar<PopoverContent: View>: View {
 
     var body: some View {
         HStack(spacing: 6) {
+            if let pdfLinkPage, let onOpenPDFLink {
+                Button(action: onOpenPDFLink) {
+                    HStack(spacing: 3) {
+                        Image(systemName: "arrow.up.left.square")
+                        Text("p.\(pdfLinkPage)")
+                            .font(.caption.weight(.semibold))
+                            .monospacedDigit()
+                    }
+                    .foregroundStyle(Color.accentColor)
+                }
+                .help(language.text("Jump to PDF"))
+                .accessibilityLabel(language.text("Jump to PDF"))
+                .accessibilityIdentifier("leafspan.canvas.node.openPDFLink")
+            }
+
             actionButton("pencil", label: "Edit text (Double-click)", id: "editText", action: onEditText)
 
             actionButton("paintpalette", label: "Shape & style", id: "style") {

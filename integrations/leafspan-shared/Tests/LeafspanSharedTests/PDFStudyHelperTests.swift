@@ -342,4 +342,32 @@ struct PDFStudyHelperTests {
         #expect(!turnedOff.manualEnabled)
         #expect(turnedOff.sessionOverride == nil)
     }
+
+    @Test("Extracts first valid PDF page reference link from card text")
+    func extractsFirstPDFReference() {
+        let valid = LeafspanPDFStudyHelper.extractFirstPDFReference(
+            from: "Key theorem\n[Linear Algebra p.12](Papers/Linear%20Algebra.pdf#page=12)"
+        )
+        #expect(valid?.page == 12)
+        #expect(valid?.url.relativeString == "Papers/Linear%20Algebra.pdf#page=12")
+
+        let skipsNonPDF = LeafspanPDFStudyHelper.extractFirstPDFReference(
+            from: "[Note](notes.md#heading) and [Paper p.4](paper.pdf#page=4)"
+        )
+        #expect(skipsNonPDF?.page == 4)
+
+        #expect(LeafspanPDFStudyHelper.extractFirstPDFReference(from: "[Paper](paper.pdf)") == nil)
+        #expect(LeafspanPDFStudyHelper.extractFirstPDFReference(from: "[Note](notes.md#page=3)") == nil)
+        #expect(LeafspanPDFStudyHelper.extractFirstPDFReference(from: "Plain card text") == nil)
+    }
+
+    @Test("Preserves trailing PDF page link when truncating long study reference cards")
+    func truncatesPreservingPDFLink() {
+        let prefix = String(repeating: "A", count: 260)
+        let link = "[Paper p.7](Papers/Study.pdf#page=7)"
+        let truncated = LeafspanPDFStudyHelper.truncatePreservingPDFLink("\(prefix)\n\(link)", maxLength: 240)
+        #expect(truncated.count <= 240)
+        #expect(truncated.contains(link))
+        #expect(LeafspanPDFStudyHelper.extractFirstPDFReference(from: truncated)?.page == 7)
+    }
 }

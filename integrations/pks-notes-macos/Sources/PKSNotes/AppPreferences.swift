@@ -770,6 +770,7 @@ enum AppLanguage: String, CaseIterable, Identifiable {
         "Duplicate shape (⌘D)": "复制图形 (⌘D)",
         "Connect arrow to another shape": "连接箭头到其他图形",
         "Disconnect arrows": "断开关联连线",
+        "Jump to PDF": "跳转到 PDF",
         "Delete shape (⌫)": "删除图形 (⌫)",
         "Shape & Style": "形状与样式",
         "Fill": "填充",
