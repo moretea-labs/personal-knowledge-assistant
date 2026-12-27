@@ -258,6 +258,7 @@ struct ExternalMindMapImportView: View {
             loadError = nil
             isDownloadingCloud = false
             downloadElapsedSeconds = 0
+            downloadCancelledByUser = false
             selectionRequest = nil
 
             do {

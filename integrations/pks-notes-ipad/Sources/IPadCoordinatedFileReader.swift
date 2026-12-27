@@ -348,8 +348,8 @@ final class IPadCloudDownloadTracker: ObservableObject {
             let result = LeafspanCloudFileInspector.startDownloadingEvictedItemsDetailed(under: target)
             guard !Task.isCancelled else { return }
             await MainActor.run {
-                IPadCloudDownloadTracker.shared.activeTasks.removeValue(forKey: target)
                 guard !Task.isCancelled else { return }
+                IPadCloudDownloadTracker.shared.activeTasks.removeValue(forKey: target)
                 if let errorMessage = result.firstErrorMessage {
                     IPadCloudDownloadTracker.shared.states[target] = .failed(message: errorMessage)
                 } else if result.requestedCount == 0 {
