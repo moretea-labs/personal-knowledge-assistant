@@ -795,5 +795,16 @@ extension AppLanguage {
         "Workspace access expired or was revoked. Choose the folder again to reauthorize.": "ワークスペースへのアクセス権が期限切れまたは取り消されました。もう一度フォルダを選択して再認可してください。",
         "Workspace folder is currently unavailable offline in iCloud Drive.": "ワークスペースフォルダは現在 iCloud Drive でオフラインのため利用できません。",
         "The file has unresolved iCloud / File Provider conflicts. Resolve or save a copy before overwriting.": "このファイルには未解決の iCloud / File Provider 競合があります。上書き前に競合を解消するかコピーを保存してください。",
+        "Leafspan Quick Capture": "Leafspan クイックキャプチャ",
+        "New Text Note": "テキストメモを新規作成",
+        "Save Clipboard as Short Note": "クリップボードをショートノートに保存",
+        "Voice Flash Capture (⌃⌥Space)": "音声フラッシュキャプチャ (⌃⌥Space)",
+        "Show Leafspan": "Leafspan を表示",
+        "Quick Capture": "クイックキャプチャ",
+        "Voice": "音声",
+        "Type a quick note…": "メモを入力…",
+        "Supports #tags · ⌘↩ Save · Esc Cancel": "#タグ対応 · ⌘↩ 保存 · Esc キャンセル",
+        "Clipboard is empty.": "クリップボードが空です。",
+        "Saved clipboard to Short Notes.": "クリップボードの内容をショートノートに保存しました。",
     ]
 }

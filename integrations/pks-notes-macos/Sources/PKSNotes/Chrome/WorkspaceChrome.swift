@@ -179,6 +179,8 @@ enum NotesMenuEvent {
     static let exportMarkdownPDF = Notification.Name("PKSNotesMenuExportMarkdownPDF")
     static let printMarkdown = Notification.Name("PKSNotesMenuPrintMarkdown")
     static let voiceQuickCapture = Notification.Name("PKSNotesMenuVoiceQuickCapture")
+    static let textQuickCapture = Notification.Name("PKSNotesMenuTextQuickCapture")
+    static let clipboardQuickCapture = Notification.Name("PKSNotesMenuClipboardQuickCapture")
 }
 
 enum SidebarTab: String, CaseIterable {

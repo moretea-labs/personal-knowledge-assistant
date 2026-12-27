@@ -886,6 +886,17 @@ enum AppLanguage: String, CaseIterable, Identifiable {
         "Workspace access expired or was revoked. Choose the folder again to reauthorize.": "工作区访问权限已过期或被撤销，请重新选择文件夹授权。",
         "Workspace folder is currently unavailable offline in iCloud Drive.": "工作区文件夹当前在 iCloud 云盘中处于离线不可用状态。",
         "The file has unresolved iCloud / File Provider conflicts. Resolve or save a copy before overwriting.": "该文件存在尚未解决的 iCloud / 文件提供程序冲突。请先解决冲突或另存副本后再覆盖。",
+        "Leafspan Quick Capture": "Leafspan 速记",
+        "New Text Note": "新建文字闪念",
+        "Save Clipboard as Short Note": "剪贴板存为短笔记",
+        "Voice Flash Capture (⌃⌥Space)": "打开悬浮语音闪记 (⌃⌥Space)",
+        "Show Leafspan": "打开 Leafspan 主窗口",
+        "Quick Capture": "快速捕获",
+        "Voice": "语音",
+        "Type a quick note…": "输入一条闪念…",
+        "Supports #tags · ⌘↩ Save · Esc Cancel": "支持 #标签 · ⌘↩ 保存 · Esc 取消",
+        "Clipboard is empty.": "剪贴板为空。",
+        "Saved clipboard to Short Notes.": "已将剪贴板内容存为短笔记。",
     ]
 }
 

@@ -225,6 +225,7 @@ enum VoiceQuickCapturePanelPresenter {
         workspaceRootProvider: @escaping () -> URL?,
         language: AppLanguage,
         theme: NotesTheme,
+        initialMode: QuickCaptureMode = .voice,
         onInsertAtCursor: @escaping (String, NSTextView?) -> Bool,
         onSavedNote: @escaping (URL?) -> Void
     ) {
@@ -252,6 +253,7 @@ enum VoiceQuickCapturePanelPresenter {
             workspaceRoot: workspaceRootProvider(),
             language: language,
             theme: theme,
+            initialMode: initialMode,
             liveCursorStream: liveCursorStream,
             onRegisterKeyHandlers: { spaceHandler, escapeHandler, revertHandler in
                 onSpaceTogglePause = spaceHandler
@@ -279,7 +281,7 @@ enum VoiceQuickCapturePanelPresenter {
             backing: .buffered,
             defer: false
         )
-        newPanel.title = language.resolved == .simplifiedChinese ? "语音闪记" : "Voice Flash Capture"
+        newPanel.title = language.text("Quick Capture")
         newPanel.isFloatingPanel = true
         newPanel.level = .floating
         newPanel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
@@ -300,8 +302,10 @@ enum VoiceQuickCapturePanelPresenter {
             }
         }
         newPanel.makeKeyAndOrderFront(nil)
-        // Keep focus off the HUD TextEditor initially so Space immediately pauses/resumes voice listening.
-        newPanel.makeFirstResponder(nil)
+        // Keep focus off the HUD TextEditor in voice mode so Space immediately pauses/resumes listening.
+        if initialMode == .voice {
+            newPanel.makeFirstResponder(nil)
+        }
 
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
             guard let activePanel = panel, activePanel.isVisible, activePanel.isKeyWindow else {
@@ -338,6 +342,7 @@ struct VoiceQuickCaptureHUDView: View {
     let onSaved: (URL?) -> Void
     let onClose: () -> Void
 
+    @State private var captureMode: QuickCaptureMode
     @State private var draftText = ""
     @State private var destination: LeafspanVoiceCaptureDestination
     @State private var didStreamToCursor = false
@@ -352,6 +357,7 @@ struct VoiceQuickCaptureHUDView: View {
         workspaceRoot: URL?,
         language: AppLanguage,
         theme: NotesTheme,
+        initialMode: QuickCaptureMode = .voice,
         liveCursorStream: LiveCursorVoiceStream,
         onRegisterKeyHandlers: @escaping (_ onSpace: @escaping () -> Void, _ onEscape: @escaping () -> Void, _ onRevert: @escaping () -> Void) -> Void,
         onInsertAtCursor: @escaping (String) -> Bool,
@@ -367,7 +373,8 @@ struct VoiceQuickCaptureHUDView: View {
         self.onInsertAtCursor = onInsertAtCursor
         self.onSaved = onSaved
         self.onClose = onClose
-        _destination = State(initialValue: liveCursorStream.isAvailable ? .cursorInsert : .shortNote)
+        _captureMode = State(initialValue: initialMode)
+        _destination = State(initialValue: initialMode == .voice && liveCursorStream.isAvailable ? .cursorInsert : .shortNote)
     }
 
     private var isChinese: Bool { language.resolved == .simplifiedChinese }
@@ -407,6 +414,38 @@ struct VoiceQuickCaptureHUDView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 8) {
+                Picker("", selection: $captureMode) {
+                    Label(language.text("Text"), systemImage: "square.and.pencil").tag(QuickCaptureMode.text)
+                    Label(language.text("Voice"), systemImage: "mic.fill").tag(QuickCaptureMode.voice)
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .frame(width: 170)
+                .onChange(of: captureMode) { _, nextMode in
+                    if nextMode == .text {
+                        voiceEngine.stopRecording()
+                    } else {
+                        Task {
+                            await voiceEngine.startRecording(existingText: draftText) { updated in
+                                applyLiveTranscript(updated)
+                            }
+                        }
+                    }
+                }
+                Spacer()
+                Button {
+                    NotificationCenter.default.post(name: NotesMenuEvent.clipboardQuickCapture, object: nil)
+                } label: {
+                    Label(language.text("Save Clipboard as Short Note"), systemImage: "doc.on.clipboard")
+                        .font(.system(size: 11.5))
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .disabled(workspaceRoot == nil)
+            }
+
+            HStack(spacing: 8) {
+                if captureMode == .voice {
                 Button {
                     togglePauseOrListen()
                 } label: {
@@ -434,6 +473,11 @@ struct VoiceQuickCaptureHUDView: View {
                         .progressViewStyle(.linear)
                         .tint(.red)
                         .frame(width: 64)
+                }
+                } else {
+                    Text(language.text("Type a quick note…"))
+                        .font(.system(size: 12.5, weight: .medium))
+                        .foregroundStyle(.secondary)
                 }
 
                 Spacer()
@@ -521,6 +565,7 @@ struct VoiceQuickCaptureHUDView: View {
             )
         }
         .task {
+            guard captureMode == .voice else { return }
             await voiceEngine.startRecording(existingText: draftText) { updated in
                 applyLiveTranscript(updated)
             }
@@ -659,13 +704,14 @@ struct VoiceQuickCaptureHUDView: View {
                 bodyText: cleaned,
                 suggestedTags: suggestedTags
             )
+            let noteSource = captureMode == .voice ? "voice-mac" : "quick-note-mac"
             Task {
                 do {
                     let url = try await Task.detached(priority: .userInitiated) {
                         try LeafspanShortNoteStore.createShortNote(
                             body: cleaned,
                             tags: finalTags,
-                            source: "voice-mac",
+                            source: noteSource,
                             workspaceRoot: root
                         )
                     }.value
@@ -685,12 +731,39 @@ struct VoiceMenuBarExtraContent: View {
     @Environment(\.openWindow) private var openWindow
     let language: AppLanguage
 
+    private var clipboardPreviewText: String? {
+        QuickCaptureClipboardHelper.clipboardPreview(
+            from: NSPasteboard.general.string(forType: .string),
+            maxLength: 36
+        )
+    }
+
     var body: some View {
-        Button(language.resolved == .simplifiedChinese ? "打开悬浮语音闪记 (⌃⌥Space)" : "Voice Flash Capture (⌃⌥Space)") {
-            NotificationCenter.default.post(name: NotesMenuEvent.voiceQuickCapture, object: nil)
+        Button {
+            NotificationCenter.default.post(name: NotesMenuEvent.textQuickCapture, object: nil)
+        } label: {
+            Label(language.text("New Text Note"), systemImage: "square.and.pencil")
         }
+
+        Button {
+            NotificationCenter.default.post(name: NotesMenuEvent.clipboardQuickCapture, object: nil)
+        } label: {
+            if let preview = clipboardPreviewText {
+                Label("\(language.text("Save Clipboard as Short Note")): “\(preview)”", systemImage: "doc.on.clipboard")
+            } else {
+                Label(language.text("Save Clipboard as Short Note"), systemImage: "doc.on.clipboard")
+            }
+        }
+
+        Button {
+            NotificationCenter.default.post(name: NotesMenuEvent.voiceQuickCapture, object: nil)
+        } label: {
+            Label(language.text("Voice Flash Capture (⌃⌥Space)"), systemImage: "mic.fill")
+        }
+
         Divider()
-        Button(language.resolved == .simplifiedChinese ? "打开 Leafspan 主窗口" : "Show Leafspan") {
+
+        Button {
             if let delegate = NSApplication.shared.delegate as? PKSNotesAppDelegate {
                 delegate.showMainWindow {
                     openWindow(id: LeafspanMainWindowID.main)
@@ -699,16 +772,24 @@ struct VoiceMenuBarExtraContent: View {
                 NSApp.activate(ignoringOtherApps: true)
                 openWindow(id: LeafspanMainWindowID.main)
             }
+        } label: {
+            Label(language.text("Show Leafspan"), systemImage: "macwindow")
         }
     }
 }
 
 extension VoiceQuickCapturePanelPresenter {
-    static func toggle(model: NotesModel, language: AppLanguage, theme: NotesTheme) {
+    static func toggle(
+        model: NotesModel,
+        language: AppLanguage,
+        theme: NotesTheme,
+        initialMode: QuickCaptureMode = .voice
+    ) {
         toggle(
             workspaceRootProvider: { model.root },
             language: language,
             theme: theme,
+            initialMode: initialMode,
             onInsertAtCursor: { spoken, capturedTextView in
                 if let target = capturedTextView ?? (NSApp.mainWindow?.firstResponder as? NSTextView) {
                     return MarkdownNativeCommand.replaceSelection(spoken, in: target)
@@ -724,5 +805,46 @@ extension VoiceQuickCapturePanelPresenter {
                 }
             }
         )
+    }
+
+    static func saveClipboardShortNote(model: NotesModel, language: AppLanguage) {
+        guard let root = model.root else {
+            let alert = NSAlert()
+            alert.alertStyle = .informational
+            alert.messageText = language.text("Quick Capture")
+            alert.informativeText = language.resolved == .simplifiedChinese
+                ? "请先在 Leafspan 中打开一个工作区，才能保存到短笔记。"
+                : "Open a workspace in Leafspan first to save to Short Note."
+            alert.runModal()
+            return
+        }
+        let raw = NSPasteboard.general.string(forType: .string)
+        guard let clip = QuickCaptureClipboardHelper.formatClipboardMarkdown(raw) else {
+            NSSound.beep()
+            return
+        }
+        Task {
+            do {
+                _ = try await Task.detached(priority: .userInitiated) {
+                    try LeafspanShortNoteStore.createShortNote(
+                        body: clip.body,
+                        tags: clip.tags,
+                        source: "clipboard-mac",
+                        workspaceRoot: root
+                    )
+                }.value
+                await MainActor.run {
+                    model.refresh()
+                }
+            } catch {
+                await MainActor.run {
+                    let alert = NSAlert()
+                    alert.alertStyle = .warning
+                    alert.messageText = language.text("Quick Capture")
+                    alert.informativeText = error.localizedDescription
+                    alert.runModal()
+                }
+            }
+        }
     }
 }

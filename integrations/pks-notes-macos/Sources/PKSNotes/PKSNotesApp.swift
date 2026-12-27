@@ -121,7 +121,7 @@ struct PKSNotesApp: App {
                 .environment(\.locale, language.locale)
         }
 
-        MenuBarExtra(language.resolved == .simplifiedChinese ? "Leafspan 语音闪记" : "Leafspan Voice", systemImage: "mic.fill") {
+        MenuBarExtra(language.text("Leafspan Quick Capture"), systemImage: "square.and.pencil") {
             VoiceMenuBarExtraContent(language: language)
         }
         .commands {
@@ -762,7 +762,13 @@ struct NotesWindow: View {
             showingCommandPalette = true
         }
         .onReceive(NotificationCenter.default.publisher(for: NotesMenuEvent.voiceQuickCapture)) { _ in
-            VoiceQuickCapturePanelPresenter.toggle(model: model, language: language, theme: theme)
+            VoiceQuickCapturePanelPresenter.toggle(model: model, language: language, theme: theme, initialMode: .voice)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NotesMenuEvent.textQuickCapture)) { _ in
+            VoiceQuickCapturePanelPresenter.toggle(model: model, language: language, theme: theme, initialMode: .text)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NotesMenuEvent.clipboardQuickCapture)) { _ in
+            VoiceQuickCapturePanelPresenter.saveClipboardShortNote(model: model, language: language)
         }
         .onReceive(NotificationCenter.default.publisher(for: NotesMenuEvent.quickOpen)) { _ in
             guard controlActiveState == .key else { return }
