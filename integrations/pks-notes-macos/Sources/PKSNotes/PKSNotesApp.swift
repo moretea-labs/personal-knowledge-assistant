@@ -524,6 +524,7 @@ struct NotesWindow: View {
     @State private var quickOpenTargetPane: WorkbenchSlot? = nil
     @State private var showingCommandPalette = false
     @State private var showingHelpCenter = false
+    @State private var showingVersionHistory = false
     @State private var showingBacklinks = false
     @State private var showingOutline = false
     @State private var liveEditorJumpRequest: LiveMarkdownJumpRequest? = nil
@@ -1188,6 +1189,18 @@ struct NotesWindow: View {
         .sheet(isPresented: $showingQuickOpen) {
             quickOpenSheet
         }
+        .sheet(isPresented: $showingVersionHistory) {
+            if let selected = model.selected, let root = model.root {
+                VersionHistorySheet(
+                    documentURL: selected,
+                    workspaceRoot: root,
+                    language: language,
+                    onRestored: { url in
+                        model.reloadUnmodifiedNoteIfOpen(at: url)
+                    }
+                )
+            }
+        }
         .interactiveDismissDisabled(pdfCaptureTask != nil)
         .alert(language.text("Discard Draft?"), isPresented: Binding(
             get: { draftToDiscard != nil }, set: { if !$0 { draftToDiscard = nil } }
@@ -1231,7 +1244,7 @@ struct NotesWindow: View {
             Text(language.text("The folder and all of its contents will move to the macOS Trash, where they can be restored."))
         }
         .modifier(NotesReviewPromptModifier(editorFocused: editorFocused) { launched, active, typing in
-            let busy = showingCommandPalette || showingQuickOpen || showingHelpCenter || showingProUpsell || showingNewFolder || showingRename || showingVaultManager || confirmingFolderTrash || draftToDiscard != nil || pdfCaptureRequest != nil || linkRepairRequest != nil || NSApp.keyWindow?.attachedSheet != nil || NSApp.modalWindow != nil
+            let busy = showingCommandPalette || showingQuickOpen || showingHelpCenter || showingVersionHistory || showingProUpsell || showingNewFolder || showingRename || showingVaultManager || confirmingFolderTrash || draftToDiscard != nil || pdfCaptureRequest != nil || linkRepairRequest != nil || NSApp.keyWindow?.attachedSheet != nil || NSApp.modalWindow != nil
             return AppReviewPromptPolicy.PresentationReadiness(hasCompletedInitialLaunch: launched, isActiveScene: active, hasLoadedWorkspace: model.root != nil, isLoading: model.loadingNote || model.fileOperationInProgress != nil || loadedPDFIsDownloading, hasError: model.message != nil, isEditingOrTyping: editorFocused || documentTitleFocused || typing, hasPendingMutations: model.isDirty || model.autoSavePending || pdfCaptureTask != nil || mindMapImportTask != nil, isPresentingAnotherFlow: busy)
         })
     }
@@ -2463,6 +2476,17 @@ struct NotesWindow: View {
                 shortcut: nil,
                 keywords: ["markdown toolbar", "formatting toolbar", "工具栏", "格式"]
             ),
+        ])
+        if model.selected != nil && model.root != nil {
+            items.append(.init(
+                id: .versionHistory,
+                title: language.text("Version History…"),
+                symbol: "clock.arrow.circlepath",
+                shortcut: nil,
+                keywords: ["version history", "snapshot", "restore", "backup", "版本历史", "快照", "恢复"]
+            ))
+        }
+        items.append(contentsOf: [
             .init(
                 id: .newNote,
                 title: language.text("New Note"),
@@ -2641,6 +2665,10 @@ struct NotesWindow: View {
                 openSettings()
             case .toggleMarkdownToolbar:
                 showMarkdownToolbar.toggle()
+            case .versionHistory:
+                if model.selected != nil && model.root != nil {
+                    showingVersionHistory = true
+                }
             }
         }
     }
