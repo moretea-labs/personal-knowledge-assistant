@@ -698,3 +698,15 @@
 "Auto-return enabled · Switches back after erasing" = "已开启擦后切回 · 单笔擦除后自动切回上一支笔";
 "Auto-return disabled · Stays on eraser" = "已关闭擦后切回 · 保持使用橡皮擦";
 "Switched back to previous tool" = "已切回上一支笔";
+
+"Find in Document" = "文档内查找";
+"Find Next" = "查找下一个";
+"Find Previous" = "查找上一个";
+"Previous Match" = "上一个匹配";
+"Next Match" = "下一个匹配";
+"Match Case" = "区分大小写";
+"Show Replace" = "展开替换";
+"Hide Replace" = "收起替换";
+"Replace with" = "替换为";
+"Replace" = "替换";
+"Replace All" = "全部替换";

@@ -103,12 +103,18 @@ final class IPadDocumentCommandTarget: ObservableObject {
     var toggleEditing: () -> Void = {}
     var toggleSplit: () -> Void = {}
     var toggleMindMap: () -> Void = {}
+    var find: () -> Void = {}
+    var findNext: () -> Void = {}
+    var findPrevious: () -> Void = {}
 
     func clear() {
         save = {}
         toggleEditing = {}
         toggleSplit = {}
         toggleMindMap = {}
+        find = {}
+        findNext = {}
+        findPrevious = {}
     }
 }
 
@@ -134,6 +140,9 @@ struct IPadDocumentCommandActions: Equatable {
     func toggleEditing() { target.toggleEditing() }
     func toggleSplit() { target.toggleSplit() }
     func toggleMindMap() { target.toggleMindMap() }
+    func find() { target.find() }
+    func findNext() { target.findNext() }
+    func findPrevious() { target.findPrevious() }
 
     static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.target === rhs.target
@@ -231,6 +240,26 @@ struct LeafspanIPadCommands: Commands {
                 documentCommands?.toggleMindMap()
             }
             .keyboardShortcut("m", modifiers: [.command, .option])
+            .disabled(documentCommands == nil)
+
+            Divider()
+
+            Button(String(localized: "Find in Document")) {
+                documentCommands?.find()
+            }
+            .keyboardShortcut("f", modifiers: .command)
+            .disabled(documentCommands == nil)
+
+            Button(String(localized: "Find Next")) {
+                documentCommands?.findNext()
+            }
+            .keyboardShortcut("g", modifiers: .command)
+            .disabled(documentCommands == nil)
+
+            Button(String(localized: "Find Previous")) {
+                documentCommands?.findPrevious()
+            }
+            .keyboardShortcut("g", modifiers: [.command, .shift])
             .disabled(documentCommands == nil)
 
             Divider()

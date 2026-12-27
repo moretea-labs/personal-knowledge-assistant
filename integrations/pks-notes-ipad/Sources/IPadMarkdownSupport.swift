@@ -635,6 +635,7 @@ struct IPadMarkdownCompactMoreMenu<OutlinePopover: View, GraphPopover: View>: Vi
     @Binding var showsLocalGraph: Bool
     let onToggleOutline: () -> Void
     let onManageTags: () -> Void
+    var onFind: (() -> Void)? = nil
     var onOutlineDismiss: (() -> Void)? = nil
     var onLocalGraphDismiss: (() -> Void)? = nil
     @ViewBuilder let outlinePopover: () -> OutlinePopover
@@ -646,6 +647,11 @@ struct IPadMarkdownCompactMoreMenu<OutlinePopover: View, GraphPopover: View>: Vi
 
     var body: some View {
         Menu {
+            if let onFind {
+                Button(action: onFind) {
+                    Label(String(localized: "Find in Document"), systemImage: "magnifyingglass")
+                }
+            }
             if canShowOutline {
                 Button {
                     showsLocalGraph = false

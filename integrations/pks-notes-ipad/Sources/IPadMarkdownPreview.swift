@@ -54,6 +54,13 @@ struct MarkdownFilePreview: View {
     @State private var editorSelectionBox: Any?
     @State private var scrollToInsertionRange: NSRange?
     @State private var isCitationDropTargeted = false
+    @State private var showingFindBar = false
+    @State private var findQuery = ""
+    @State private var findReplacement = ""
+    @State private var findCaseSensitive = false
+    @State private var showsFindReplaceRow = false
+    @State private var findMatchIndex = 0
+    @State private var findFocusSequence: UInt64 = 0
     @AppStorage(LeafspanMarkdownEditorEngineMode.userDefaultsKey)
     private var editorEngineModeRaw = LeafspanMarkdownEditorEngineMode.livePreview.rawValue
 
@@ -258,6 +265,7 @@ struct MarkdownFilePreview: View {
                         showsLocalGraph: $showsLocalGraph,
                         onToggleOutline: { foundation.toggleInspector(.outline, forDocumentURL: url) },
                         onManageTags: { openTagEditor() },
+                        onFind: mode != .mindMap ? { openFindBar() } : nil,
                         onOutlineDismiss: {
                             if let followUp = modalCoordinator.consumeOutlineDismissal() {
                                 performMarkdownModalFollowUp(followUp)
@@ -290,6 +298,18 @@ struct MarkdownFilePreview: View {
 
                 ToolbarItem(placement: .topBarTrailing) {
                     liveVoiceToolbarButton(compact: false)
+                }
+
+                if mode != .mindMap {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button {
+                            openFindBar()
+                        } label: {
+                            Image(systemName: "magnifyingglass")
+                        }
+                        .accessibilityLabel(String(localized: "Find in Document"))
+                        .accessibilityIdentifier("leafspan.markdown.find")
+                    }
                 }
 
                 if mode != .mindMap, !headings.isEmpty {
@@ -420,6 +440,19 @@ struct MarkdownFilePreview: View {
         }
         .onChange(of: url) { _, _ in
             stopLiveVoiceCapture()
+            findMatchIndex = 0
+        }
+        .onChange(of: findQuery) { _, _ in
+            findMatchIndex = 0
+            if showingFindBar, let first = activeFindMatches.first {
+                scrollToInsertionRange = first
+            }
+        }
+        .onChange(of: findCaseSensitive) { _, _ in
+            findMatchIndex = 0
+            if showingFindBar, let first = activeFindMatches.first {
+                scrollToInsertionRange = first
+            }
         }
         .onChange(of: scenePhase) { _, phase in
             if (phase == .background || phase == .inactive), document.isDirty && !loadFailed {
@@ -500,34 +533,131 @@ struct MarkdownFilePreview: View {
         )
     }
 
-    private var editorSurface: some View {
-        ZStack(alignment: .bottom) {
-            markdownTextEditorView
-            .font(appearance.bodyFont())
-            .foregroundStyle(appearance.theme.ink)
-            .lineSpacing(appearance.readingScale.lineSpacing - 1)
-            .scrollContentBackground(.hidden)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(appearance.theme.canvas)
-            .accessibilityLabel(String(localized: "Markdown Editor"))
+    private var activeFindMatches: [NSRange] {
+        guard showingFindBar else { return [] }
+        return IPadEditorFindReplaceEngine.matches(
+            for: findQuery,
+            in: document.draft,
+            caseSensitive: findCaseSensitive
+        )
+    }
 
-            VStack(spacing: 8) {
-                if case .error(let voiceError) = liveVoiceEngine.state, !voiceError.isEmpty {
-                    Text(voiceError)
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(.red)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 6)
-                        .background(Capsule(style: .continuous).fill(appearance.theme.surface))
-                        .overlay(Capsule(style: .continuous).strokeBorder(Color.red.opacity(0.3), lineWidth: 0.75))
-                }
-                if liveVoiceEngine.isListeningOrPaused {
-                    liveVoiceStreamingBar
-                }
-                editorQuickInsertBar
+    private func openFindBar() {
+        guard !loadFailed else { return }
+        onActivate?()
+        if mode != .edit && mode != .split {
+            setMode(.edit)
+        }
+        showingFindBar = true
+        findFocusSequence &+= 1
+        let matches = IPadEditorFindReplaceEngine.matches(
+            for: findQuery,
+            in: document.draft,
+            caseSensitive: findCaseSensitive
+        )
+        if !matches.isEmpty {
+            findMatchIndex = IPadEditorFindReplaceEngine.clampedIndex(findMatchIndex, count: matches.count)
+            scrollToInsertionRange = matches[findMatchIndex]
+        }
+    }
+
+    private func stepFindMatch(delta: Int) {
+        guard !loadFailed else { return }
+        if !showingFindBar {
+            openFindBar()
+            return
+        }
+        let matches = activeFindMatches
+        guard !matches.isEmpty else { return }
+        let next = IPadEditorFindReplaceEngine.steppedIndex(
+            current: findMatchIndex,
+            delta: delta,
+            count: matches.count
+        )
+        findMatchIndex = next
+        scrollToInsertionRange = matches[next]
+    }
+
+    private func replaceCurrentFindMatch() {
+        guard !loadFailed else { return }
+        let before = document.draft
+        guard let result = IPadEditorFindReplaceEngine.replacingMatch(
+            at: findMatchIndex,
+            in: before,
+            query: findQuery,
+            replacement: findReplacement,
+            caseSensitive: findCaseSensitive
+        ) else { return }
+        commitProgrammaticDraftEdit(before: before, after: result.updated)
+        findMatchIndex = result.nextIndex
+        if !result.matches.isEmpty {
+            scrollToInsertionRange = result.matches[result.nextIndex]
+        }
+    }
+
+    private func replaceAllFindMatches() {
+        guard !loadFailed else { return }
+        let before = document.draft
+        guard let result = IPadEditorFindReplaceEngine.replacingAll(
+            in: before,
+            query: findQuery,
+            replacement: findReplacement,
+            caseSensitive: findCaseSensitive
+        ) else { return }
+        commitProgrammaticDraftEdit(before: before, after: result.updated)
+        findMatchIndex = 0
+    }
+
+    private var editorSurface: some View {
+        let findMatches = activeFindMatches
+        return VStack(spacing: 0) {
+            if showingFindBar {
+                IPadEditorFindBar(
+                    query: $findQuery,
+                    replacement: $findReplacement,
+                    caseSensitive: $findCaseSensitive,
+                    showsReplace: $showsFindReplaceRow,
+                    matchCount: findMatches.count,
+                    currentIndex: findMatchIndex,
+                    theme: appearance.theme,
+                    focusTrigger: findFocusSequence,
+                    onPrevious: { stepFindMatch(delta: -1) },
+                    onNext: { stepFindMatch(delta: 1) },
+                    onReplaceCurrent: { replaceCurrentFindMatch() },
+                    onReplaceAll: { replaceAllFindMatches() },
+                    onDismiss: {
+                        showingFindBar = false
+                    }
+                )
             }
-            .padding(.bottom, 16)
-            .padding(.horizontal, 16)
+            ZStack(alignment: .bottom) {
+                markdownTextEditorView
+                    .font(appearance.bodyFont())
+                    .foregroundStyle(appearance.theme.ink)
+                    .lineSpacing(appearance.readingScale.lineSpacing - 1)
+                    .scrollContentBackground(.hidden)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(appearance.theme.canvas)
+                    .accessibilityLabel(String(localized: "Markdown Editor"))
+
+                VStack(spacing: 8) {
+                    if case .error(let voiceError) = liveVoiceEngine.state, !voiceError.isEmpty {
+                        Text(voiceError)
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(.red)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 6)
+                            .background(Capsule(style: .continuous).fill(appearance.theme.surface))
+                            .overlay(Capsule(style: .continuous).strokeBorder(Color.red.opacity(0.3), lineWidth: 0.75))
+                    }
+                    if liveVoiceEngine.isListeningOrPaused {
+                        liveVoiceStreamingBar
+                    }
+                    editorQuickInsertBar
+                }
+                .padding(.bottom, 16)
+                .padding(.horizontal, 16)
+            }
         }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
             isKeyboardVisible = true
@@ -735,6 +865,9 @@ struct MarkdownFilePreview: View {
     private var documentCommandActions: IPadDocumentCommandActions {
         commandTarget.save = save; commandTarget.toggleEditing = toggleEditingMode
         commandTarget.toggleSplit = toggleSplitMode; commandTarget.toggleMindMap = toggleMindMapMode
+        commandTarget.find = openFindBar
+        commandTarget.findNext = { stepFindMatch(delta: 1) }
+        commandTarget.findPrevious = { stepFindMatch(delta: -1) }
         return IPadDocumentCommandActions(target: commandTarget, canSave: document.isDirty && !loadFailed, isSplitActive: mode == .split, isLivePreview: isLivePreviewEngine)
     }
 

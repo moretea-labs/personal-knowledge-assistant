@@ -1,0 +1,87 @@
+import Foundation
+import XCTest
+@testable import Leafspan
+
+final class LeafspanIPadEditorFindReplaceTests: XCTestCase {
+    func testMatchesCaseInsensitiveAndSensitive() {
+        let text = "Alpha alpha ALPHA beta"
+        let insensitive = IPadEditorFindReplaceEngine.matches(for: "alpha", in: text, caseSensitive: false)
+        XCTAssertEqual(insensitive.count, 3)
+
+        let sensitive = IPadEditorFindReplaceEngine.matches(for: "alpha", in: text, caseSensitive: true)
+        XCTAssertEqual(sensitive.count, 1)
+        XCTAssertEqual((text as NSString).substring(with: sensitive[0]), "alpha")
+    }
+
+    func testMatchesEmptyQueryOrTextReturnsEmpty() {
+        XCTAssertTrue(IPadEditorFindReplaceEngine.matches(for: "", in: "hello", caseSensitive: false).isEmpty)
+        XCTAssertTrue(IPadEditorFindReplaceEngine.matches(for: "a", in: "", caseSensitive: false).isEmpty)
+    }
+
+    func testMatchesUTF16RangesWithCJKAndEmoji() {
+        let text = "🍃 笔记 Leafspan 笔记"
+        let matches = IPadEditorFindReplaceEngine.matches(for: "笔记", in: text, caseSensitive: false)
+        XCTAssertEqual(matches.count, 2)
+        let ns = text as NSString
+        XCTAssertEqual(ns.substring(with: matches[0]), "笔记")
+        XCTAssertEqual(ns.substring(with: matches[1]), "笔记")
+    }
+
+    func testSteppedIndexWrapsAround() {
+        XCTAssertEqual(IPadEditorFindReplaceEngine.steppedIndex(current: 0, delta: -1, count: 3), 2)
+        XCTAssertEqual(IPadEditorFindReplaceEngine.steppedIndex(current: 2, delta: 1, count: 3), 0)
+        XCTAssertEqual(IPadEditorFindReplaceEngine.steppedIndex(current: 0, delta: 1, count: 0), 0)
+    }
+
+    func testReplacingSingleMatchAndAdvancingIndex() {
+        let text = "foo bar foo baz foo"
+        guard let result = IPadEditorFindReplaceEngine.replacingMatch(
+            at: 1,
+            in: text,
+            query: "foo",
+            replacement: "qux",
+            caseSensitive: false
+        ) else {
+            return XCTFail("Expected replacement result")
+        }
+        XCTAssertEqual(result.updated, "foo bar qux baz foo")
+        XCTAssertEqual(result.matches.count, 2)
+        XCTAssertEqual(result.nextIndex, 1)
+        XCTAssertEqual((result.updated as NSString).substring(with: result.matches[result.nextIndex]), "foo")
+    }
+
+    func testReplacingAllMatches() {
+        let text = "cat CAT dog Cat"
+        guard let result = IPadEditorFindReplaceEngine.replacingAll(
+            in: text,
+            query: "cat",
+            replacement: "fox",
+            caseSensitive: false
+        ) else {
+            return XCTFail("Expected replace all result")
+        }
+        XCTAssertEqual(result.updated, "fox fox dog fox")
+        XCTAssertEqual(result.replacedCount, 3)
+    }
+
+    func testReplacingAllWithEmptyStringDeletesMatches() {
+        let text = "a-b-c"
+        guard let result = IPadEditorFindReplaceEngine.replacingAll(
+            in: text,
+            query: "-",
+            replacement: "",
+            caseSensitive: true
+        ) else {
+            return XCTFail("Expected delete all result")
+        }
+        XCTAssertEqual(result.updated, "abc")
+        XCTAssertEqual(result.replacedCount, 2)
+    }
+
+    func testNonOverlappingMatchesAdvancePastMatchEnd() {
+        let matches = IPadEditorFindReplaceEngine.matches(for: "aa", in: "aaaa", caseSensitive: true)
+        XCTAssertEqual(matches.count, 2)
+        XCTAssertEqual(matches[0], NSRange(location: 0, length: 2))
+        XCTAssertEqual(matches[1], NSRange(location: 2, length: 2))
+    }
+}

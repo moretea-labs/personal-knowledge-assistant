@@ -698,3 +698,15 @@
 "Auto-return enabled · Switches back after erasing" = "Auto-return enabled · Switches back after erasing";
 "Auto-return disabled · Stays on eraser" = "Auto-return disabled · Stays on eraser";
 "Switched back to previous tool" = "Switched back to previous tool";
+
+"Find in Document" = "Find in Document";
+"Find Next" = "Find Next";
+"Find Previous" = "Find Previous";
+"Previous Match" = "Previous Match";
+"Next Match" = "Next Match";
+"Match Case" = "Match Case";
+"Show Replace" = "Show Replace";
+"Hide Replace" = "Hide Replace";
+"Replace with" = "Replace with";
+"Replace" = "Replace";
+"Replace All" = "Replace All";
