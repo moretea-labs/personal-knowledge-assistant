@@ -22,6 +22,7 @@ struct MarkdownFilePreview: View {
     @EnvironmentObject private var workspace: IPadWorkspaceCoordinator
     @EnvironmentObject private var foundation: IPadWorkspaceFoundationState
     @EnvironmentObject private var purchases: LeafspanProPurchases
+    @EnvironmentObject private var appLock: IPadAppLockController
     @StateObject private var mindMapUndoTarget = IPadMindMapUndoTarget()
     @StateObject private var commandTarget = IPadDocumentCommandTarget()
     @StateObject private var liveVoiceEngine = LeafspanVoiceCaptureEngine()
@@ -566,6 +567,7 @@ struct MarkdownFilePreview: View {
             onSelectPath: { requestLocalGraphFollowUp(.selectGraphDocument(path: $0)) },
             onOpenSideBySide: { requestLocalGraphFollowUp(.openGraphSideBySide(path: $0)) }
         )
+        .environmentObject(appLock)
     }
 
     private func insertExistingAsset(_ asset: LeafspanDocument, openInSplit: Bool) {

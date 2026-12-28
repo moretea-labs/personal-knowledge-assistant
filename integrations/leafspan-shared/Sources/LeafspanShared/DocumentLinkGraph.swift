@@ -128,19 +128,33 @@ public enum LeafspanDocumentLinkGraphBuilder {
     public static func locateNodes(
         in index: LeafspanWorkspaceIndex,
         query: String,
-        limit: Int = 20
+        limit: Int = 20,
+        excludingRelativePaths: Set<String> = []
     ) -> [LeafspanIndexSearchHit] {
-        index.search(query: query, limit: limit)
+        guard limit > 0 else { return [] }
+        guard !excludingRelativePaths.isEmpty else {
+            return index.search(query: query, limit: limit)
+        }
+        let excluded = Set(excludingRelativePaths.map { LeafspanWorkspaceIndex.normalizeRelativePath($0) })
+        let fetchLimit = max(limit, min(index.documentCount, limit + excluded.count))
+        return Array(
+            index.search(query: query, limit: fetchLimit)
+                .filter { !excluded.contains(LeafspanWorkspaceIndex.normalizeRelativePath($0.relativePath)) }
+                .prefix(limit)
+        )
     }
 
     public static func build(
         from index: LeafspanWorkspaceIndex,
         centeredAt relativePath: String,
         expandedPaths: Set<String> = [],
-        maxNodes: Int = 36
+        maxNodes: Int = 36,
+        protectedRelativePaths: Set<String> = []
     ) -> LeafspanDocumentLinkGraph {
         let centerKey = LeafspanWorkspaceIndex.normalizeRelativePath(relativePath)
-        guard index.document(at: centerKey) != nil else {
+        let normalizedProtected = Set(protectedRelativePaths.map { LeafspanWorkspaceIndex.normalizeRelativePath($0) })
+        guard index.document(at: centerKey) != nil,
+              !normalizedProtected.contains(centerKey) else {
             return LeafspanDocumentLinkGraph(
                 workspaceRootPath: index.workspaceRootPath,
                 indexRevision: index.revision,
@@ -174,7 +188,7 @@ public enum LeafspanDocumentLinkGraphBuilder {
             func reveal(_ neighbor: String) {
                 guard hopByPath[neighbor] == nil, hopByPath.count < cap else { return }
                 hopByPath[neighbor] = sourceHop + 1
-                if normalizedExpanded.contains(neighbor) {
+                if normalizedExpanded.contains(neighbor), !normalizedProtected.contains(neighbor) {
                     frontier.append(neighbor)
                 }
             }
@@ -216,7 +230,8 @@ public enum LeafspanDocumentLinkGraphBuilder {
             centerKey: centerKey,
             hopByPath: hopByPath,
             expandedActual: expandedActual,
-            directedCounts: directedCounts
+            directedCounts: directedCounts,
+            protectedRelativePaths: normalizedProtected
         )
 
         return LeafspanDocumentLinkGraph(
@@ -275,7 +290,8 @@ public enum LeafspanDocumentLinkGraphBuilder {
         centerKey: String,
         hopByPath: [String: Int],
         expandedActual: Set<String>,
-        directedCounts: [DirectedPair: Int]
+        directedCounts: [DirectedPair: Int],
+        protectedRelativePaths: Set<String>
     ) -> [LeafspanDocumentLinkNode] {
         let groupedByHop = Dictionary(grouping: hopByPath.keys, by: { hopByPath[$0] ?? 1 })
         var nodes: [LeafspanDocumentLinkNode] = []
@@ -285,18 +301,21 @@ public enum LeafspanDocumentLinkGraphBuilder {
             let paths = (groupedByHop[hop] ?? []).sorted()
             for (idx, path) in paths.enumerated() {
                 guard let doc = index.document(at: path) else { continue }
+                let isProtected = protectedRelativePaths.contains(path)
                 let position = radialPosition(hop: hop, index: idx, totalInRing: paths.count)
-                let outgoingAll = index.outgoingLinks(from: path)
-                let resolvedOutCount = outgoingAll.filter { $0.targetRelativePath != nil && $0.targetRelativePath != path }.count
-                let brokenCount = outgoingAll.filter(\.isBroken).count
-                let backlinks = index.backlinks(to: path)
-                let incomingCount = backlinks.count
-                let hasUnrevealedNeighbor = outgoingAll.contains { resolved in
-                    if let target = resolved.targetRelativePath, hopByPath[target] == nil {
-                        return true
-                    }
-                    return false
-                } || backlinks.contains { hopByPath[$0.sourceRelativePath] == nil }
+                let outgoingAll = isProtected ? [] : index.outgoingLinks(from: path)
+                let resolvedOutCount = isProtected ? 0 : outgoingAll.filter { $0.targetRelativePath != nil && $0.targetRelativePath != path }.count
+                let brokenCount = isProtected ? 0 : outgoingAll.filter(\.isBroken).count
+                let backlinks = isProtected ? [] : index.backlinks(to: path)
+                let incomingCount = isProtected ? 0 : backlinks.count
+                let hasUnrevealedNeighbor = !isProtected && (
+                    outgoingAll.contains { resolved in
+                        if let target = resolved.targetRelativePath, hopByPath[target] == nil {
+                            return true
+                        }
+                        return false
+                    } || backlinks.contains { hopByPath[$0.sourceRelativePath] == nil }
+                )
 
                 let directionFromCenter: LeafspanDocumentLinkDirection?
                 if path == centerKey {
@@ -310,8 +329,8 @@ public enum LeafspanDocumentLinkGraphBuilder {
                     else { directionFromCenter = nil }
                 }
 
-                let isExpanded = expandedActual.contains(path)
-                let canExpand = !isExpanded && hasUnrevealedNeighbor
+                let isExpanded = !isProtected && expandedActual.contains(path)
+                let canExpand = !isProtected && !isExpanded && hasUnrevealedNeighbor
                 nodes.append(LeafspanDocumentLinkNode(
                     relativePath: path,
                     title: doc.title,

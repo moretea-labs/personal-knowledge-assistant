@@ -403,6 +403,7 @@ struct IPadDocumentHost: View {
                     .environmentObject(workspace)
                     .environmentObject(appearance)
                     .environmentObject(platform)
+                    .environmentObject(appLock)
                     .presentationDetents([.medium, .large])
                 }
             }

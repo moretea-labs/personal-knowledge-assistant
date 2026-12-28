@@ -251,17 +251,20 @@ public struct LeafspanWorkspaceIndex: Equatable, Sendable {
     }
 
     /// Rebuilds the index completely from a workspace directory on disk, enforcing
-    /// symlink containment, iCloud dataless guards, bundle exclusions, and bounded reads.
+    /// symlink containment, iCloud dataless guards, bundle exclusions, bounded reads,
+    /// and content-protected file redaction.
     public static func rebuild(
         workspaceRoot: URL,
         fileManager: FileManager = .default,
         maxBytesPerFile: Int = 2 * 1024 * 1024,
-        additionalIgnoreRules: LeafspanIgnoreRules = .default
+        additionalIgnoreRules: LeafspanIgnoreRules = .default,
+        protectedFilePaths: Set<String> = []
     ) -> LeafspanWorkspaceIndex {
         let root = workspaceRoot.standardizedFileURL
         let rootPath = root.path
         let canonicalRoot = root.resolvingSymlinksInPath().standardizedFileURL
         let canonicalRootPath = canonicalRoot.path
+        let normalizedProtectedPaths = normalizeProtectedFilePaths(protectedFilePaths)
         let skippedBundleExtensions: Set<String> = ["leafnote", "mindnode", "app", "xcworkspace", "xcodeproj"]
         let fileIgnoreRules = LeafspanIgnoreRules.load(fromWorkspaceRoot: canonicalRoot, fileManager: fileManager)
         let ignoreRules = additionalIgnoreRules.rules.isEmpty
@@ -305,6 +308,7 @@ public struct LeafspanWorkspaceIndex: Equatable, Sendable {
                     rootPath: rootPath,
                     canonicalRootPath: canonicalRootPath,
                     maxBytesPerFile: maxBytesPerFile,
+                    protectedFilePaths: normalizedProtectedPaths,
                     fileManager: fileManager,
                     into: &index
                 )
@@ -325,11 +329,32 @@ public struct LeafspanWorkspaceIndex: Equatable, Sendable {
                 rootPath: rootPath,
                 canonicalRootPath: canonicalRootPath,
                 maxBytesPerFile: maxBytesPerFile,
+                protectedFilePaths: normalizedProtectedPaths,
                 fileManager: fileManager,
                 into: &index
             )
         }
         return index
+    }
+
+    private static func normalizeProtectedFilePaths(_ paths: Set<String>) -> Set<String> {
+        guard !paths.isEmpty else { return [] }
+        var normalized: Set<String> = []
+        normalized.reserveCapacity(paths.count * 2)
+        for path in paths where !path.isEmpty {
+            let url = URL(fileURLWithPath: path).standardizedFileURL
+            normalized.insert(url.path)
+            normalized.insert(url.resolvingSymlinksInPath().standardizedFileURL.path)
+        }
+        return normalized
+    }
+
+    private static func isProtectedFile(_ url: URL, protectedFilePaths: Set<String>) -> Bool {
+        guard !protectedFilePaths.isEmpty else { return false }
+        let std = url.standardizedFileURL.path
+        if protectedFilePaths.contains(std) { return true }
+        let canonical = url.resolvingSymlinksInPath().standardizedFileURL.path
+        return protectedFilePaths.contains(canonical)
     }
 
     private static func indexLeafnotePackage(
@@ -338,6 +363,7 @@ public struct LeafspanWorkspaceIndex: Equatable, Sendable {
         rootPath: String,
         canonicalRootPath: String,
         maxBytesPerFile: Int,
+        protectedFilePaths: Set<String>,
         fileManager: FileManager,
         into index: inout LeafspanWorkspaceIndex
     ) {
@@ -346,6 +372,11 @@ public struct LeafspanWorkspaceIndex: Equatable, Sendable {
             inRootPath: rootPath,
             canonicalRootPath: canonicalRootPath
         ) != nil else {
+            return
+        }
+        if isProtectedFile(packageURL, protectedFilePaths: protectedFilePaths) {
+            let fallbackFP = fileFingerprint(at: packageURL, fileManager: fileManager)
+            index.upsertLeafnoteIfChanged(relativePath: relativePath, fingerprint: fallbackFP) { nil }
             return
         }
         guard let descriptorURL = LeafspanSearchFileAccess.resolveLeafnoteDescriptorURL(
@@ -379,6 +410,7 @@ public struct LeafspanWorkspaceIndex: Equatable, Sendable {
         rootPath: String,
         canonicalRootPath: String,
         maxBytesPerFile: Int,
+        protectedFilePaths: Set<String>,
         fileManager: FileManager,
         into index: inout LeafspanWorkspaceIndex
     ) {
@@ -394,6 +426,16 @@ public struct LeafspanWorkspaceIndex: Equatable, Sendable {
         let fp = fingerprint(from: stamp)
         switch kind {
         case .markdown:
+            if isProtectedFile(fileURL, protectedFilePaths: protectedFilePaths) {
+                let fallbackTitle = fileURL.deletingPathExtension().lastPathComponent
+                index.upsert(LeafspanIndexedDocument(
+                    relativePath: relativePath,
+                    title: fallbackTitle,
+                    kind: .markdown,
+                    fingerprint: fp
+                ))
+                return
+            }
             guard !LeafspanSearchFileAccess.isDataless(fileURL),
                   !LeafspanCloudFileInspector.hasEvictedPlaceholder(at: fileURL, fileManager: fileManager),
                   stamp.size <= Int64(maxBytesPerFile) else {

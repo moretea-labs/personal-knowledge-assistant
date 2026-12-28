@@ -956,9 +956,13 @@ final class IPadWorkspaceCoordinator: ObservableObject {
     }
 
     func backlinks(for target: LeafspanDocument) async -> [LeafspanDocument] {
-        await LeafspanBacklinkScanner.scan(
+        let candidates = IPadLockedNotePrivacyPolicy.filterDocuments(
+            flattenedOpenableDocuments,
+            protectedPaths: contentProtectedPaths
+        )
+        return await LeafspanBacklinkScanner.scan(
             target: target,
-            candidates: flattenedOpenableDocuments,
+            candidates: candidates,
             readContent: { url in
                 (try? IPadCoordinatedFileReader.loadMarkdown(from: url))?.draft
             }
@@ -966,7 +970,11 @@ final class IPadWorkspaceCoordinator: ObservableObject {
     }
 
     func outlinks(for source: LeafspanDocument) async -> LeafspanOutlinkScanResult {
-        await LeafspanOutlinkScanner.scan(
+        let protectedPaths = contentProtectedPaths
+        guard !IPadLockedNotePrivacyPolicy.isProtectedURL(source.url, protectedPaths: protectedPaths) else {
+            return LeafspanOutlinkScanResult()
+        }
+        return await LeafspanOutlinkScanner.scan(
             source: source,
             candidates: flattenedOpenableDocuments,
             workspaceRoot: root,

@@ -12,20 +12,41 @@ enum IPadLocalGraphCanvasLayout {
 }
 
 enum IPadLocalGraphIndexBuilder {
+    static func protectedRelativePaths(
+        for protectedPaths: Set<String>,
+        workspaceRoot: URL?
+    ) -> Set<String> {
+        guard let workspaceRoot, !protectedPaths.isEmpty else { return [] }
+        let rootURL = workspaceRoot.standardizedFileURL
+        var relativePaths: Set<String> = []
+        for path in protectedPaths where !path.isEmpty {
+            let fileURL = URL(fileURLWithPath: path).standardizedFileURL
+            if let rel = IPadLocalGraphPopover.relativePath(of: fileURL, in: rootURL) {
+                relativePaths.insert(LeafspanWorkspaceIndex.normalizeRelativePath(rel))
+            }
+        }
+        return relativePaths
+    }
+
     /// Rebuilds the workspace index and overlays the active center note's in-memory
     /// draft so Local Graph reflects unsaved edits immediately without waiting for disk autosave.
     static func buildIndex(
         workspaceRoot: URL,
         centerURL: URL,
-        centerMarkdown: String
+        centerMarkdown: String,
+        protectedPaths: Set<String> = []
     ) -> LeafspanWorkspaceIndex {
         let rootURL = workspaceRoot.standardizedFileURL
-        let rebuilt = LeafspanWorkspaceIndex.rebuild(workspaceRoot: rootURL)
+        let rebuilt = LeafspanWorkspaceIndex.rebuild(
+            workspaceRoot: rootURL,
+            protectedFilePaths: protectedPaths
+        )
         return overlayCenterDraft(
             into: rebuilt,
             workspaceRoot: rootURL,
             centerURL: centerURL,
-            centerMarkdown: centerMarkdown
+            centerMarkdown: centerMarkdown,
+            protectedPaths: protectedPaths
         )
     }
 
@@ -35,10 +56,12 @@ enum IPadLocalGraphIndexBuilder {
         into existingIndex: LeafspanWorkspaceIndex,
         workspaceRoot: URL,
         centerURL: URL,
-        centerMarkdown: String
+        centerMarkdown: String,
+        protectedPaths: Set<String> = []
     ) -> LeafspanWorkspaceIndex {
         let rootURL = workspaceRoot.standardizedFileURL
-        guard existingIndex.workspaceRootPath == rootURL.path else {
+        guard existingIndex.workspaceRootPath == rootURL.path,
+              !IPadLockedNotePrivacyPolicy.isProtectedURL(centerURL, protectedPaths: protectedPaths) else {
             return existingIndex
         }
         let ext = centerURL.pathExtension.lowercased()
@@ -114,6 +137,7 @@ enum IPadLocalGraphDisplayState: Equatable {
 struct IPadLocalGraphPopover: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.dismiss) private var dismiss
+    @EnvironmentObject private var appLock: IPadAppLockController
 
     let centerURL: URL
     let centerTitle: String
@@ -135,8 +159,28 @@ struct IPadLocalGraphPopover: View {
         LeafspanDocumentLinkGraphLayout.relativePath(of: url, in: root)
     }
 
+    private var protectedPaths: Set<String> {
+        appLock.contentProtectedNotePaths
+    }
+
+    private var protectedRelativePaths: Set<String> {
+        IPadLocalGraphIndexBuilder.protectedRelativePaths(
+            for: protectedPaths,
+            workspaceRoot: workspaceRoot
+        )
+    }
+
+    private var protectedSignature: String {
+        protectedPaths.sorted().joined(separator: "\n")
+    }
+
     private var activeCenterRelativePath: String? {
-        if let focusedRelativePath { return focusedRelativePath }
+        if let focusedRelativePath {
+            let normalized = LeafspanWorkspaceIndex.normalizeRelativePath(focusedRelativePath)
+            if !protectedRelativePaths.contains(normalized) {
+                return focusedRelativePath
+            }
+        }
         guard let workspaceRoot else { return nil }
         return Self.relativePath(of: centerURL, in: workspaceRoot)
     }
@@ -152,7 +196,8 @@ struct IPadLocalGraphPopover: View {
             from: workspaceIndex,
             centeredAt: centerPath,
             expandedPaths: expandedPaths,
-            maxNodes: 28
+            maxNodes: 28,
+            protectedRelativePaths: protectedRelativePaths
         )
     }
 
@@ -160,7 +205,12 @@ struct IPadLocalGraphPopover: View {
         guard let workspaceIndex else { return [] }
         let trimmed = locateQuery.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return [] }
-        return LeafspanDocumentLinkGraphBuilder.locateNodes(in: workspaceIndex, query: trimmed, limit: 8)
+        return LeafspanDocumentLinkGraphBuilder.locateNodes(
+            in: workspaceIndex,
+            query: trimmed,
+            limit: 8,
+            excludingRelativePaths: protectedRelativePaths
+        )
     }
 
     private var displayState: IPadLocalGraphDisplayState {
@@ -258,7 +308,8 @@ struct IPadLocalGraphPopover: View {
                     into: existing,
                     workspaceRoot: workspaceRoot,
                     centerURL: newURL,
-                    centerMarkdown: markdown
+                    centerMarkdown: markdown,
+                    protectedPaths: protectedPaths
                 )
             }
         }
@@ -268,8 +319,17 @@ struct IPadLocalGraphPopover: View {
                 into: existing,
                 workspaceRoot: workspaceRoot,
                 centerURL: centerURL,
-                centerMarkdown: newMarkdown
+                centerMarkdown: newMarkdown,
+                protectedPaths: protectedPaths
             )
+        }
+        .onChange(of: protectedPaths) { _, _ in
+            let blocked = protectedRelativePaths
+            if let focused = focusedRelativePath,
+               blocked.contains(LeafspanWorkspaceIndex.normalizeRelativePath(focused)) {
+                focusedRelativePath = nil
+            }
+            expandedPaths.subtract(blocked)
         }
         .alert(
             String(localized: "Action Failed"),
@@ -284,7 +344,7 @@ struct IPadLocalGraphPopover: View {
         } message: {
             Text(brokenLinkCreationError ?? "")
         }
-        .task(id: workspaceRoot?.standardizedFileURL.path ?? "") {
+        .task(id: "\(workspaceRoot?.standardizedFileURL.path ?? "")|\(protectedSignature)") {
             guard let workspaceRoot else {
                 workspaceIndex = nil
                 return
@@ -292,11 +352,13 @@ struct IPadLocalGraphPopover: View {
             let rootURL = workspaceRoot.standardizedFileURL
             let targetURL = centerURL
             let liveMarkdown = markdown
+            let currentProtected = protectedPaths
             let rebuilt = await Task.detached(priority: .utility) {
                 IPadLocalGraphIndexBuilder.buildIndex(
                     workspaceRoot: rootURL,
                     centerURL: targetURL,
-                    centerMarkdown: liveMarkdown
+                    centerMarkdown: liveMarkdown,
+                    protectedPaths: currentProtected
                 )
             }.value
             guard !Task.isCancelled else { return }
@@ -304,7 +366,8 @@ struct IPadLocalGraphPopover: View {
                 into: rebuilt,
                 workspaceRoot: rootURL,
                 centerURL: centerURL,
-                centerMarkdown: markdown
+                centerMarkdown: markdown,
+                protectedPaths: protectedPaths
             )
         }
     }
@@ -406,10 +469,18 @@ struct IPadLocalGraphPopover: View {
                                 .fill(nodeColor(for: node))
                                 .frame(width: 8, height: 8)
                             VStack(alignment: .leading, spacing: 2) {
-                                Text(node.title)
-                                    .font(.subheadline.weight(.medium))
-                                    .foregroundStyle(.primary)
-                                    .lineLimit(1)
+                                HStack(spacing: 4) {
+                                    Text(node.title)
+                                        .font(.subheadline.weight(.medium))
+                                        .foregroundStyle(.primary)
+                                        .lineLimit(1)
+                                    if protectedRelativePaths.contains(node.relativePath) {
+                                        Image(systemName: "lock.fill")
+                                            .font(.system(size: 10, weight: .semibold))
+                                            .foregroundStyle(accentColor)
+                                            .accessibilityLabel(String(localized: "Locked"))
+                                    }
+                                }
                                 Text(relationSubtitle(for: node))
                                     .font(.caption)
                                     .foregroundStyle(.secondary)

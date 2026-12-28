@@ -11,6 +11,7 @@ struct IPadDocumentInfoView: View {
     @EnvironmentObject private var workspace: IPadWorkspaceCoordinator
     @EnvironmentObject private var appearance: IPadAppearanceStore
     @EnvironmentObject private var platform: IPadPlatformServices
+    @EnvironmentObject private var appLock: IPadAppLockController
 
     @State private var backlinks: [LeafspanDocument] = []
     @State private var isLoadingBacklinks = true
@@ -331,6 +332,9 @@ struct IPadDocumentInfoView: View {
             outlinks = await loadedOutlinks
             isLoadingBacklinks = false
             isLoadingOutlinks = false
+        }
+        .onChange(of: appLock.contentProtectedNotePaths) { _, _ in
+            metadataReloadToken &+= 1
         }
     }
 

@@ -609,4 +609,121 @@ final class LeafspanIPadAppLockTests: XCTestCase {
             ).isEmpty
         )
     }
+
+    func testLocalGraphIndexBuilderAndBacklinksRespectLockedNotes() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("leafspan-lock-graph-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let publicURL = root.appendingPathComponent("Public.md")
+        let secretURL = root.appendingPathComponent("Secret.md")
+        let hiddenURL = root.appendingPathComponent("Hidden.md")
+        let publicMarkdown = "# Public\nReference to [[Secret]].\n"
+        try publicMarkdown.write(to: publicURL, atomically: true, encoding: .utf8)
+        try "# Secret\nTopSecretGraphPhrase\n[[Public]]\n[[Hidden]]\n".write(
+            to: secretURL,
+            atomically: true,
+            encoding: .utf8
+        )
+        try "# Hidden\n".write(to: hiddenURL, atomically: true, encoding: .utf8)
+
+        let controller = makeController()
+        _ = await controller.setNoteLocked(true, for: secretURL, title: "Secret")
+
+        let coordinator = IPadWorkspaceCoordinator()
+        coordinator.contentProtectedNotePathsProvider = { [weak controller] in
+            controller?.contentProtectedNotePaths ?? []
+        }
+        coordinator.openWorkspaceForUITest(root)
+        for _ in 0..<40 where coordinator.flattenedOpenableDocuments.count < 3 {
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        XCTAssertEqual(coordinator.flattenedOpenableDocuments.count, 3)
+
+        let publicDoc = try XCTUnwrap(coordinator.document(at: publicURL))
+        let secretDoc = try XCTUnwrap(coordinator.document(at: secretURL))
+
+        // While locked, Secret.md must not appear in backlinks of Public.md,
+        // and outlinks(for: Secret.md) must remain empty.
+        let lockedBacklinks = await coordinator.backlinks(for: publicDoc)
+        XCTAssertTrue(lockedBacklinks.isEmpty)
+        let lockedOutlinks = await coordinator.outlinks(for: secretDoc)
+        XCTAssertTrue(lockedOutlinks.isEmpty)
+
+        // Local graph index must redact Secret.md, block Locate search, block expansion,
+        // and avoid treating [[Secret]] from Public.md as a broken link.
+        let protectedPaths = controller.contentProtectedNotePaths
+        let protectedRel = IPadLocalGraphIndexBuilder.protectedRelativePaths(
+            for: protectedPaths,
+            workspaceRoot: root
+        )
+        XCTAssertEqual(protectedRel, ["Secret.md"])
+
+        let lockedIndex = IPadLocalGraphIndexBuilder.buildIndex(
+            workspaceRoot: root,
+            centerURL: publicURL,
+            centerMarkdown: publicMarkdown,
+            protectedPaths: protectedPaths
+        )
+        XCTAssertTrue(
+            LeafspanDocumentLinkGraphBuilder.locateNodes(
+                in: lockedIndex,
+                query: "TopSecretGraphPhrase",
+                excludingRelativePaths: protectedRel
+            ).isEmpty
+        )
+        let secretLocateHits = LeafspanDocumentLinkGraphBuilder.locateNodes(
+            in: lockedIndex,
+            query: "Secret",
+            excludingRelativePaths: protectedRel
+        )
+        XCTAssertEqual(secretLocateHits.map(\.relativePath), ["Public.md"])
+        XCTAssertFalse(secretLocateHits.contains(where: { $0.relativePath == "Secret.md" }))
+        let lockedGraph = LeafspanDocumentLinkGraphBuilder.build(
+            from: lockedIndex,
+            centeredAt: "Public.md",
+            expandedPaths: ["Secret.md"],
+            protectedRelativePaths: protectedRel
+        )
+        XCTAssertTrue(lockedGraph.brokenLinks.isEmpty)
+        XCTAssertNil(lockedGraph.nodes.first(where: { $0.relativePath == "Hidden.md" }))
+        let secretNode = try XCTUnwrap(lockedGraph.nodes.first(where: { $0.relativePath == "Secret.md" }))
+        XCTAssertEqual(secretNode.directionFromCenter, .outgoing)
+        XCTAssertFalse(secretNode.canExpand)
+
+        // After unlocking Secret.md for the session, backlinks, outlinks, and graph links restore.
+        evaluator.nextResult = .authenticated
+        let unlocked = await controller.unlockNote(at: secretURL, title: "Secret")
+        XCTAssertTrue(unlocked)
+
+        let unlockedBacklinks = await coordinator.backlinks(for: publicDoc)
+        XCTAssertEqual(unlockedBacklinks.map(\.url.standardizedFileURL), [secretURL.standardizedFileURL])
+        let unlockedOutlinks = await coordinator.outlinks(for: secretDoc)
+        XCTAssertEqual(
+            Set(unlockedOutlinks.documents.map(\.url.standardizedFileURL)),
+            [publicURL.standardizedFileURL, hiddenURL.standardizedFileURL]
+        )
+
+        let unlockedProtected = controller.contentProtectedNotePaths
+        let unlockedProtectedRel = IPadLocalGraphIndexBuilder.protectedRelativePaths(
+            for: unlockedProtected,
+            workspaceRoot: root
+        )
+        XCTAssertTrue(unlockedProtectedRel.isEmpty)
+        let unlockedIndex = IPadLocalGraphIndexBuilder.buildIndex(
+            workspaceRoot: root,
+            centerURL: publicURL,
+            centerMarkdown: publicMarkdown,
+            protectedPaths: unlockedProtected
+        )
+        let unlockedGraph = LeafspanDocumentLinkGraphBuilder.build(
+            from: unlockedIndex,
+            centeredAt: "Public.md",
+            protectedRelativePaths: unlockedProtectedRel
+        )
+        let unlockedSecretNode = try XCTUnwrap(unlockedGraph.nodes.first(where: { $0.relativePath == "Secret.md" }))
+        XCTAssertEqual(unlockedSecretNode.directionFromCenter, .bidirectional)
+        XCTAssertTrue(unlockedSecretNode.canExpand)
+    }
 }

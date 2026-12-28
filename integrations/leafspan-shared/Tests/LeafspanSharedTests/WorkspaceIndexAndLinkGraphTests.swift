@@ -902,4 +902,95 @@ final class WorkspaceIndexAndLinkGraphTests: XCTestCase {
         )
         XCTAssertEqual(hanHit.hits.map(\.title), ["中文笔记"])
     }
+
+    func testRebuildRedactsProtectedFilesWithoutExposingLinksOrSearchableTextAndBlocksLocateAndExpand() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("leafspan-index-privacy-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let publicURL = root.appendingPathComponent("Public.md")
+        let secretURL = root.appendingPathComponent("Secret.md")
+        let hiddenURL = root.appendingPathComponent("HiddenTarget.md")
+        let secretBoardDir = root.appendingPathComponent("SecretBoard.leafnote", isDirectory: true)
+        try FileManager.default.createDirectory(at: secretBoardDir, withIntermediateDirectories: true)
+
+        try Data("# Public\nLinks to [[Secret]] and [[SecretBoard]].\n".utf8).write(to: publicURL)
+        try Data("# Secret Heading\nTopSecretBodyToken\n[[Public]]\n[[HiddenTarget]]\n".utf8).write(to: secretURL)
+        try Data("# Hidden Target\n".utf8).write(to: hiddenURL)
+        let boardDescriptor = LeafspanInkDocumentDescriptor(
+            pages: [LeafspanInkPageDescriptor(id: LeafspanInkPageID(rawValue: "p1"), coordinateSpace: LeafspanInkCoordinateSpace(canvasSize: LeafspanInkCanvasSize(width: 400, height: 300)))],
+            layers: [],
+            nodes: [
+                LeafspanCanvasNode(
+                    pageID: LeafspanInkPageID(rawValue: "p1"),
+                    title: "TopSecretBoardText [[HiddenTarget]]",
+                    x: 10,
+                    y: 10
+                )
+            ]
+        )
+        let boardData = try JSONEncoder().encode(boardDescriptor)
+        try boardData.write(to: secretBoardDir.appendingPathComponent("document.json"))
+
+        let index = LeafspanWorkspaceIndex.rebuild(
+            workspaceRoot: root,
+            protectedFilePaths: [secretURL.path, secretBoardDir.path]
+        )
+
+        // Protected documents are retained only as redacted stubs so valid links from
+        // unlocked notes do not trigger false broken-link warnings.
+        let secretIndexed = try XCTUnwrap(index.document(at: "Secret.md"))
+        XCTAssertTrue(secretIndexed.headings.isEmpty)
+        XCTAssertTrue(secretIndexed.outgoingLinks.isEmpty)
+        XCTAssertTrue(secretIndexed.searchableText.isEmpty)
+
+        let boardIndexed = try XCTUnwrap(index.document(at: "SecretBoard.leafnote"))
+        XCTAssertTrue(boardIndexed.outgoingLinks.isEmpty)
+        XCTAssertTrue(boardIndexed.searchableText.isEmpty)
+
+        XCTAssertTrue(index.brokenLinks(in: "Public.md").isEmpty)
+        XCTAssertTrue(index.backlinks(to: "Public.md").isEmpty)
+        XCTAssertTrue(index.backlinks(to: "HiddenTarget.md").isEmpty)
+
+        // Body/heading search returns zero matches for protected documents, and locate
+        // exclusion hides protected documents from title locate hits too.
+        XCTAssertTrue(
+            LeafspanDocumentLinkGraphBuilder.locateNodes(in: index, query: "TopSecretBodyToken").isEmpty
+        )
+        XCTAssertTrue(
+            LeafspanDocumentLinkGraphBuilder.locateNodes(in: index, query: "TopSecretBoardText").isEmpty
+        )
+        let secretMatches = LeafspanDocumentLinkGraphBuilder.locateNodes(
+            in: index,
+            query: "Secret",
+            excludingRelativePaths: ["Secret.md", "SecretBoard.leafnote"]
+        )
+        XCTAssertEqual(secretMatches.map(\.relativePath), ["Public.md"])
+        XCTAssertFalse(secretMatches.contains(where: { $0.relativePath == "Secret.md" || $0.relativePath == "SecretBoard.leafnote" }))
+
+        // Centering graph directly on a protected note yields an empty graph.
+        let centeredOnSecret = LeafspanDocumentLinkGraphBuilder.build(
+            from: index,
+            centeredAt: "Secret.md",
+            protectedRelativePaths: ["Secret.md", "SecretBoard.leafnote"]
+        )
+        XCTAssertTrue(centeredOnSecret.nodes.isEmpty)
+        XCTAssertTrue(centeredOnSecret.edges.isEmpty)
+
+        // Expanding a protected neighbor from an unlocked note never leaks 2-hop targets
+        // and exposes no outgoing/incoming counts or expand affordance.
+        let publicGraph = LeafspanDocumentLinkGraphBuilder.build(
+            from: index,
+            centeredAt: "Public.md",
+            expandedPaths: ["Secret.md", "SecretBoard.leafnote"],
+            protectedRelativePaths: ["Secret.md", "SecretBoard.leafnote"]
+        )
+        XCTAssertNil(publicGraph.nodes.first(where: { $0.relativePath == "HiddenTarget.md" }))
+        let secretNode = try XCTUnwrap(publicGraph.nodes.first(where: { $0.relativePath == "Secret.md" }))
+        XCTAssertEqual(secretNode.directionFromCenter, .outgoing)
+        XCTAssertFalse(secretNode.canExpand)
+        XCTAssertEqual(secretNode.outgoingCount, 0)
+        XCTAssertEqual(secretNode.incomingCount, 0)
+    }
 }

@@ -686,12 +686,19 @@ struct IPadLockedNoteGateView: View {
 }
 
 enum IPadLockedNotePrivacyPolicy {
+    static func isProtectedURL(_ url: URL, protectedPaths: Set<String>) -> Bool {
+        guard !protectedPaths.isEmpty else { return false }
+        let std = url.standardizedFileURL.path
+        if protectedPaths.contains(std) { return true }
+        return protectedPaths.contains(url.resolvingSymlinksInPath().standardizedFileURL.path)
+    }
+
     static func filterSearchEntries(
         _ entries: [LeafspanSearchEntry],
         protectedPaths: Set<String>
     ) -> [LeafspanSearchEntry] {
         guard !protectedPaths.isEmpty else { return entries }
-        return entries.filter { !protectedPaths.contains($0.item.url.standardizedFileURL.path) }
+        return entries.filter { !isProtectedURL($0.item.url, protectedPaths: protectedPaths) }
     }
 
     static func filterDocuments(
@@ -699,7 +706,7 @@ enum IPadLockedNotePrivacyPolicy {
         protectedPaths: Set<String>
     ) -> [LeafspanDocument] {
         guard !protectedPaths.isEmpty else { return documents }
-        return documents.filter { !protectedPaths.contains($0.url.standardizedFileURL.path) }
+        return documents.filter { !isProtectedURL($0.url, protectedPaths: protectedPaths) }
     }
 
     static func titleOnlyMatches(
@@ -741,7 +748,7 @@ enum IPadLockedNotePrivacyPolicy {
         guard !protectedPaths.isEmpty else { return hits }
         return hits.compactMap { hit in
             guard let targetURL = resolveURL(hit) ?? hit.localFileURL,
-                  protectedPaths.contains(targetURL.standardizedFileURL.path) else {
+                  isProtectedURL(targetURL, protectedPaths: protectedPaths) else {
                 return hit
             }
             if hit.chunkId != nil || hit.headingPath != nil || (hit.snippet?.isEmpty == false) {
