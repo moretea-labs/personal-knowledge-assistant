@@ -968,3 +968,13 @@
 "Watercolor" = "Watercolor";
 "Monoline" = "Monoline";
 "Quick Tools" = "Quick Tools";
+/* Per-Note Biometric Lock */
+"Lock Note" = "Lock Note";
+"Remove Lock" = "Remove Lock";
+"Locked" = "Locked";
+"This Note is Locked" = "This Note is Locked";
+"Unlock “%@” to view its contents." = "Unlock “%@” to view its contents.";
+"Verify your identity to lock “%@”." = "Verify your identity to lock “%@”.";
+"Verify your identity to remove the lock from “%@”." = "Verify your identity to remove the lock from “%@”.";
+"Set up Face ID, Touch ID, or a passcode in Settings to lock notes." = "Set up Face ID, Touch ID, or a passcode in Settings to lock notes.";
+"Protects access to the app and individually locked notes. Notes remain standard unlocked files. Locked notes and App Lock automatically pause Spotlight indexing." = "Protects access to the app and individually locked notes. Notes remain standard unlocked files. Locked notes and App Lock automatically pause Spotlight indexing.";

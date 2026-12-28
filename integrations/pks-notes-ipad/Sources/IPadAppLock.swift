@@ -1,5 +1,10 @@
+import LeafspanShared
 import LocalAuthentication
 import SwiftUI
+
+extension Notification.Name {
+    static let leafspanDocumentLocationDidChange = Notification.Name("leafspan.documentLocationDidChange")
+}
 
 enum IPadBiometryKind: String, Equatable, Sendable {
     case faceID
@@ -133,12 +138,15 @@ final class IPadAppLockController: ObservableObject {
     static let enabledKey = "leafspan.ipad.appLockEnabled"
     static let privacyBlurKey = "leafspan.ipad.privacyBlurEnabled"
     static let autoLockDelayKey = "leafspan.ipad.appLockDelay"
+    static let lockedNotePathsKey = "leafspan.ipad.lockedNotePaths"
 
     @Published private(set) var isEnabled: Bool
     @Published private(set) var privacyBlurEnabled: Bool
     @Published private(set) var autoLockDelay: IPadAppLockAutoLockDelay
     @Published private(set) var isLocked: Bool
     @Published private(set) var isPrivacyShieldVisible: Bool
+    @Published private(set) var lockedNotePaths: Set<String>
+    @Published private(set) var unlockedNotePaths: Set<String> = []
     @Published private(set) var isAuthenticating = false
     @Published private(set) var lastErrorMessage: String?
 
@@ -166,9 +174,12 @@ final class IPadAppLockController: ObservableObject {
         let storedDelay = defaults.string(forKey: Self.autoLockDelayKey)
             .flatMap(IPadAppLockAutoLockDelay.init(rawValue:)) ?? .immediately
 
+        let storedLockedNotes = Set(defaults.stringArray(forKey: Self.lockedNotePathsKey) ?? [])
+
         self.isEnabled = storedEnabled
         self.privacyBlurEnabled = storedBlur
         self.autoLockDelay = storedDelay
+        self.lockedNotePaths = storedLockedNotes
 
         let skipColdStartLock = ProcessInfo.processInfo.arguments.contains("-LEAFSPAN_UITEST_WORKSPACE")
             && !ProcessInfo.processInfo.arguments.contains("-LEAFSPAN_UITEST_APP_LOCK")
@@ -231,7 +242,141 @@ final class IPadAppLockController: ObservableObject {
         }
     }
 
+    func isNoteLocked(_ url: URL) -> Bool {
+        lockedNotePaths.contains(url.standardizedFileURL.path)
+    }
+
+    func isNoteUnlockedForSession(_ url: URL) -> Bool {
+        let path = url.standardizedFileURL.path
+        return lockedNotePaths.contains(path) && unlockedNotePaths.contains(path)
+    }
+
+    func isNoteContentProtected(_ url: URL) -> Bool {
+        let path = url.standardizedFileURL.path
+        return lockedNotePaths.contains(path) && !unlockedNotePaths.contains(path)
+    }
+
+    @discardableResult
+    func toggleNoteLock(for url: URL, title: String) async -> Bool {
+        if isNoteLocked(url) {
+            return await setNoteLocked(false, for: url, title: title)
+        } else {
+            return await setNoteLocked(true, for: url, title: title)
+        }
+    }
+
+    @discardableResult
+    func setNoteLocked(_ locked: Bool, for url: URL, title: String) async -> Bool {
+        guard !isAuthenticating else { return false }
+        let path = url.standardizedFileURL.path
+        lastErrorMessage = nil
+
+        if locked {
+            guard !lockedNotePaths.contains(path) else { return true }
+            let capability = evaluator.canAuthenticate()
+            guard capability.available else {
+                lastErrorMessage = capability.errorMessage
+                    ?? String(localized: "Set up Face ID, Touch ID, or a passcode in Settings to lock notes.")
+                return false
+            }
+            let result = await authenticateInternal(
+                reason: String(format: String(localized: "Verify your identity to lock \u{201C}%@\u{201D}."), title)
+            )
+            guard result == .authenticated else { return false }
+            lockedNotePaths.insert(path)
+            unlockedNotePaths.remove(path)
+            persistLockedNotePaths()
+            return true
+        } else {
+            guard lockedNotePaths.contains(path) else { return true }
+            let result = await authenticateInternal(
+                reason: String(format: String(localized: "Verify your identity to remove the lock from \u{201C}%@\u{201D}."), title)
+            )
+            guard result == .authenticated else { return false }
+            lockedNotePaths.remove(path)
+            unlockedNotePaths.remove(path)
+            persistLockedNotePaths()
+            return true
+        }
+    }
+
+    @discardableResult
+    func unlockNote(at url: URL, title: String) async -> Bool {
+        let path = url.standardizedFileURL.path
+        guard lockedNotePaths.contains(path) else { return true }
+        guard !unlockedNotePaths.contains(path) else { return true }
+        guard !isAuthenticating else { return false }
+        let result = await authenticateInternal(
+            reason: String(format: String(localized: "Unlock \u{201C}%@\u{201D} to view its contents."), title)
+        )
+        switch result {
+        case .authenticated:
+            unlockedNotePaths.insert(path)
+            lastErrorMessage = nil
+            return true
+        case .cancelled:
+            lastErrorMessage = nil
+            return false
+        case .failed(let message):
+            lastErrorMessage = message
+            return false
+        }
+    }
+
+    func lockNoteNow(_ url: URL) {
+        unlockedNotePaths.remove(url.standardizedFileURL.path)
+    }
+
+    func lockAllNotesNow() {
+        unlockedNotePaths.removeAll()
+    }
+
+    func reconcileLocationChange(from oldURL: URL, to newURL: URL?) {
+        let oldPath = oldURL.standardizedFileURL.path
+        let newPath = newURL?.standardizedFileURL.path
+
+        var updatedLocked = Set<String>()
+        for path in lockedNotePaths {
+            if let resolved = LeafspanWorkspacePathUtilities.rebasedPath(
+                path,
+                oldRootPath: oldPath,
+                newRootPath: newPath
+            ) {
+                updatedLocked.insert(resolved)
+            }
+        }
+        if updatedLocked != lockedNotePaths {
+            lockedNotePaths = updatedLocked
+            persistLockedNotePaths()
+        }
+
+        var updatedUnlocked = Set<String>()
+        for path in unlockedNotePaths {
+            if let resolved = LeafspanWorkspacePathUtilities.rebasedPath(
+                path,
+                oldRootPath: oldPath,
+                newRootPath: newPath
+            ), updatedLocked.contains(resolved) {
+                updatedUnlocked.insert(resolved)
+            }
+        }
+        if updatedUnlocked != unlockedNotePaths {
+            unlockedNotePaths = updatedUnlocked
+        }
+    }
+
+    private func persistLockedNotePaths() {
+        defaults.set(Array(lockedNotePaths).sorted(), forKey: Self.lockedNotePathsKey)
+    }
+
+    private func shouldRelockNotesOnForeground(now: Date) -> Bool {
+        guard !unlockedNotePaths.isEmpty else { return false }
+        guard let backgroundedAt = lastBackgroundedAt else { return false }
+        return now.timeIntervalSince(backgroundedAt) >= autoLockDelay.seconds
+    }
+
     func lockNow() {
+        unlockedNotePaths.removeAll()
         guard isEnabled else { return }
         isLocked = true
         isPrivacyShieldVisible = true
@@ -249,12 +394,16 @@ final class IPadAppLockController: ObservableObject {
             if shouldShieldInAppSwitcher {
                 isPrivacyShieldVisible = true
             }
-            if isEnabled && lastBackgroundedAt == nil {
+            if (isEnabled || !lockedNotePaths.isEmpty) && lastBackgroundedAt == nil {
                 lastBackgroundedAt = nowProvider()
             }
         case .active:
+            let now = nowProvider()
+            if shouldRelockNotesOnForeground(now: now) {
+                unlockedNotePaths.removeAll()
+            }
             if isEnabled {
-                if shouldLockOnForeground(now: nowProvider()) {
+                if shouldLockOnForeground(now: now) {
                     isLocked = true
                     isPrivacyShieldVisible = true
                 }
@@ -389,5 +538,66 @@ struct IPadAppLockOverlayView: View {
             .animation(.easeInOut(duration: 0.16), value: appLock.isPrivacyShieldVisible)
             .animation(.easeInOut(duration: 0.16), value: appLock.isLocked)
         }
+    }
+}
+
+struct IPadLockedNoteGateView: View {
+    let document: LeafspanDocument
+    @EnvironmentObject private var appLock: IPadAppLockController
+    @EnvironmentObject private var appearance: IPadAppearanceStore
+
+    var body: some View {
+        VStack(spacing: 20) {
+            ZStack {
+                Circle()
+                    .fill(appearance.theme.accent.opacity(0.12))
+                    .frame(width: 78, height: 78)
+                Image(systemName: "lock.fill")
+                    .font(.system(size: 32, weight: .medium))
+                    .foregroundStyle(appearance.theme.accent)
+            }
+
+            VStack(spacing: 6) {
+                Text(String(localized: "This Note is Locked"))
+                    .font(.title3.weight(.semibold))
+                    .foregroundStyle(appearance.theme.ink)
+                Text(document.name)
+                    .font(.subheadline)
+                    .foregroundStyle(appearance.theme.mutedInk)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: 320)
+            }
+
+            if let errorMessage = appLock.lastErrorMessage, !errorMessage.isEmpty {
+                Text(errorMessage)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: 300)
+            }
+
+            Button {
+                Task {
+                    await appLock.unlockNote(at: document.url, title: document.name)
+                }
+            } label: {
+                Label(
+                    String(format: String(localized: "Unlock with %@"), appLock.biometryKind.displayName),
+                    systemImage: appLock.biometryKind.systemImage
+                )
+                .font(.headline)
+                .padding(.horizontal, 22)
+                .padding(.vertical, 12)
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(appearance.theme.accent)
+            .disabled(appLock.isAuthenticating)
+            .accessibilityIdentifier("leafspan.noteLock.unlockButton")
+        }
+        .padding(32)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(appearance.theme.canvas)
+        .accessibilityIdentifier("leafspan.noteLock.gateOverlay")
     }
 }

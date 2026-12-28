@@ -968,3 +968,13 @@
 "Watercolor" = "水彩";
 "Monoline" = "モノライン";
 "Quick Tools" = "クイックツール";
+/* Per-Note Biometric Lock */
+"Lock Note" = "ノートをロック";
+"Remove Lock" = "ロックを解除";
+"Locked" = "ロック中";
+"This Note is Locked" = "このノートはロックされています";
+"Unlock “%@” to view its contents." = "「%@」のロックを解除して内容を表示します。";
+"Verify your identity to lock “%@”." = "本人確認して「%@」をロックします。";
+"Verify your identity to remove the lock from “%@”." = "本人確認して「%@」のロックを削除します。";
+"Set up Face ID, Touch ID, or a passcode in Settings to lock notes." = "ノートをロックするには、設定で Face ID、Touch ID、またはパスコードを設定してください。";
+"Protects access to the app and individually locked notes. Notes remain standard unlocked files. Locked notes and App Lock automatically pause Spotlight indexing." = "アプリおよび個別にロックしたノートへのアクセスを保護します。ノート自体は標準のファイル形式のまま保持されます。ロック中のノートおよびアプリロック有効時は Spotlight インデックスを自動的に一時停止します。";

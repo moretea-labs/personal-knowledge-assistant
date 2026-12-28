@@ -1053,6 +1053,16 @@ final class IPadWorkspaceCoordinator: ObservableObject {
             IPadWorkspaceSaveLifecycle.invalidateAllCachesSubtree(at: newStd)
         }
 
+        var locationInfo: [String: Any] = ["oldURL": oldStd]
+        if let newStd {
+            locationInfo["newURL"] = newStd
+        }
+        NotificationCenter.default.post(
+            name: .leafspanDocumentLocationDidChange,
+            object: nil,
+            userInfo: locationInfo
+        )
+
         // 1. Update openTabs (including descendants of renamed/moved/deleted folders)
         openTabs = openTabs.compactMap { tab in
             guard let migrated = LeafspanWorkspacePathUtilities.rebasedURL(

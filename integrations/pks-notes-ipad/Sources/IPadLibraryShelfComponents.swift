@@ -91,6 +91,7 @@ enum IPadLibraryFormatters {
 struct IPadShelfCardCover: View {
     let item: LeafspanDocument
     let isFavorite: Bool
+    let isLocked: Bool
     let badgeLabel: String
 
     @EnvironmentObject private var appearance: IPadAppearanceStore
@@ -99,10 +100,16 @@ struct IPadShelfCardCover: View {
     @State private var coverStyle: LeafspanNotebookCoverStyle = .none
     @State private var refreshRevision = 0
 
-    init(item: LeafspanDocument, isFavorite: Bool, badgeLabel: String) {
+    init(item: LeafspanDocument, isFavorite: Bool, isLocked: Bool = false, badgeLabel: String) {
         self.item = item
         self.isFavorite = isFavorite
+        self.isLocked = isLocked
         self.badgeLabel = badgeLabel
+        if isLocked {
+            _thumbnail = State(initialValue: nil)
+            _excerpt = State(initialValue: nil)
+            return
+        }
         switch item.kind {
         case .pdf, .image, .handwritten:
             _thumbnail = State(initialValue: IPadShelfThumbnailCache.shared.cachedImage(forPath: item.id))
@@ -125,6 +132,8 @@ struct IPadShelfCardCover: View {
         ZStack(alignment: .topTrailing) {
             if item.kind == .folder {
                 folderCover(tint: tint)
+            } else if isLocked {
+                lockedDocumentCover(tint: tint)
             } else if item.kind == .handwritten, coverStyle.isHardcover {
                 IPadNotebookCoverView(
                     title: item.name,
@@ -153,7 +162,8 @@ struct IPadShelfCardCover: View {
                 refreshRevision &+= 1
             }
         }
-        .task(id: "\(item.id)#\(refreshRevision)") {
+        .task(id: "\(item.id)#\(refreshRevision)#\(isLocked)") {
+            guard !isLocked else { return }
             switch item.kind {
             case .pdf, .image, .handwritten:
                 if item.kind == .handwritten {
@@ -184,6 +194,43 @@ struct IPadShelfCardCover: View {
                 break
             }
         }
+    }
+
+    private func lockedDocumentCover(tint: Color) -> some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .fill(appearance.theme.surface)
+                .shadow(color: Color.black.opacity(0.04), radius: 7, y: 3)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .strokeBorder(appearance.theme.hairline, lineWidth: 0.75)
+                )
+
+            VStack(spacing: 8) {
+                ZStack {
+                    Circle()
+                        .fill(tint.opacity(0.12))
+                        .frame(width: 52, height: 52)
+                    Image(systemName: "lock.fill")
+                        .font(.system(size: 22, weight: .semibold))
+                        .foregroundStyle(tint)
+                }
+                Text(String(localized: "Locked"))
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(appearance.theme.mutedInk)
+            }
+        }
+        .overlay(alignment: .bottomLeading) {
+            Text(badgeLabel)
+                .font(.system(size: 10, weight: .bold, design: .rounded))
+                .tracking(0.5)
+                .foregroundStyle(tint)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 3)
+                .background(Capsule(style: .continuous).fill(tint.opacity(0.12)))
+                .padding(10)
+        }
+        .aspectRatio(0.84, contentMode: .fit)
     }
 
     private func folderCover(tint: Color) -> some View {

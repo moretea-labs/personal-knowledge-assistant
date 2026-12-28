@@ -527,7 +527,7 @@ struct IPadSettingsView: View {
         } header: {
             Text(String(localized: "Privacy & Lock"))
         } footer: {
-            Text(String(localized: "Protects access to the app. Notes remain standard unlocked files. Spotlight indexing pauses automatically while App Lock is enabled."))
+            Text(String(localized: "Protects access to the app and individually locked notes. Notes remain standard unlocked files. Locked notes and App Lock automatically pause Spotlight indexing."))
         }
     }
 

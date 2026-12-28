@@ -5,6 +5,7 @@ struct IPadLibraryDocumentContextMenu: View {
     @Environment(\.openWindow) private var openWindow
     @EnvironmentObject private var workspace: IPadWorkspaceCoordinator
     @EnvironmentObject private var platform: IPadPlatformServices
+    @EnvironmentObject private var appLock: IPadAppLockController
 
     let item: LeafspanDocument
     let isSearchActive: Bool
@@ -31,6 +32,17 @@ struct IPadLibraryDocumentContextMenu: View {
             Button { workspace.toggleFavorite(item) } label: {
                 Label(workspace.isFavorite(item) ? String(localized: "Remove Favorite") : String(localized: "Add to Favorites"),
                       systemImage: workspace.isFavorite(item) ? "star.slash" : "star")
+            }
+            Button {
+                Task {
+                    await appLock.toggleNoteLock(for: item.url, title: item.name)
+                }
+            } label: {
+                let locked = appLock.isNoteLocked(item.url)
+                Label(
+                    locked ? String(localized: "Remove Lock") : String(localized: "Lock Note"),
+                    systemImage: locked ? "lock.open" : "lock"
+                )
             }
             Divider()
             if item.kind == .markdown, let onEditTags {
@@ -129,6 +141,7 @@ struct IPadLibraryDocumentContextMenu: View {
 struct IPadLibraryShelfCard<MenuContent: View>: View {
     @EnvironmentObject private var workspace: IPadWorkspaceCoordinator
     @EnvironmentObject private var appearance: IPadAppearanceStore
+    @EnvironmentObject private var appLock: IPadAppLockController
 
     let item: LeafspanDocument
     let isSelecting: Bool
@@ -142,6 +155,7 @@ struct IPadLibraryShelfCard<MenuContent: View>: View {
                 IPadShelfCardCover(
                     item: item,
                     isFavorite: item.kind.opensInsideLeafspan && workspace.isFavorite(item),
+                    isLocked: item.kind.opensInsideLeafspan && appLock.isNoteLocked(item.url),
                     badgeLabel: IPadLibraryFormatters.kindBadgeLabel(for: item.kind)
                 )
                 .overlay(alignment: .topLeading) {
@@ -265,6 +279,7 @@ struct IPadLibraryCompactFolderCard<MenuContent: View>: View {
 struct IPadLibraryShelfListRow<MenuContent: View>: View {
     @EnvironmentObject private var workspace: IPadWorkspaceCoordinator
     @EnvironmentObject private var appearance: IPadAppearanceStore
+    @EnvironmentObject private var appLock: IPadAppLockController
 
     let item: LeafspanDocument
     let isSelecting: Bool
@@ -293,7 +308,15 @@ struct IPadLibraryShelfListRow<MenuContent: View>: View {
                         .frame(width: 34, height: 34)
                         .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(tint.opacity(0.11)))
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(item.name).font(.subheadline.weight(.semibold)).foregroundStyle(appearance.theme.ink).lineLimit(1)
+                        HStack(spacing: 5) {
+                            Text(item.name).font(.subheadline.weight(.semibold)).foregroundStyle(appearance.theme.ink).lineLimit(1)
+                            if item.kind.opensInsideLeafspan && appLock.isNoteLocked(item.url) {
+                                Image(systemName: "lock.fill")
+                                    .font(.system(size: 11, weight: .semibold))
+                                    .foregroundStyle(appearance.theme.accent)
+                                    .accessibilityLabel(String(localized: "Locked"))
+                            }
+                        }
                         Text(IPadLibraryFormatters.subtitle(for: item, modificationDates: workspace.modificationDates)).font(.caption).foregroundStyle(appearance.theme.mutedInk).lineLimit(1)
                     }
                     Spacer(minLength: 8)

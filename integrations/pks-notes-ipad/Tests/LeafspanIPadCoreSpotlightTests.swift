@@ -160,4 +160,26 @@ final class LeafspanIPadCoreSpotlightTests: XCTestCase {
         XCTAssertTrue(client.indexedBatches.isEmpty)
         XCTAssertEqual(client.deletedDomainBatches.last, [IPadSpotlightIdentifierCodec.domainIdentifier])
     }
+
+    func testLockedNotesAreExcludedAndRemovedFromSpotlightIndex() async {
+        let client = MockSpotlightIndexClient()
+        let defaults = makeDefaults()
+        let indexer = IPadCoreSpotlightIndexer(client: client, defaults: defaults, snippetProvider: { _ in "Snippet" })
+
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("leafspan-spotlight-lock")
+        let publicDoc = LeafspanDocument(url: root.appendingPathComponent("Public.md"), kind: .markdown, modifiedAt: Date())
+        let lockedDoc = LeafspanDocument(url: root.appendingPathComponent("Secret.md"), kind: .markdown, modifiedAt: Date())
+
+        await indexer.syncDocuments([publicDoc, lockedDoc], workspaceRoot: root, appLockEnabled: false)
+        XCTAssertEqual(indexer.indexedCount, 2)
+
+        await indexer.syncDocuments(
+            [publicDoc, lockedDoc],
+            workspaceRoot: root,
+            appLockEnabled: false,
+            lockedNotePaths: [lockedDoc.url.standardizedFileURL.path]
+        )
+        XCTAssertEqual(indexer.indexedCount, 1)
+        XCTAssertEqual(client.deletedIdentifierBatches.last, [IPadSpotlightIdentifierCodec.identifier(for: lockedDoc.url)])
+    }
 }

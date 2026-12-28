@@ -20,10 +20,15 @@ struct LeafspanDocumentDetail: View {
     var isActive: Bool = true
     var onActivate: (() -> Void)? = nil
 
+    @EnvironmentObject private var appLock: IPadAppLockController
+
     var body: some View {
         Group {
             if let document {
-                switch document.kind {
+                if document.kind.opensInsideLeafspan && appLock.isNoteContentProtected(document.url) {
+                    IPadLockedNoteGateView(document: document)
+                } else {
+                    switch document.kind {
                 case .markdown:
                     MarkdownFilePreview(
                         url: document.url,
@@ -59,11 +64,12 @@ struct LeafspanDocumentDetail: View {
                         isActive: isActive,
                         onActivate: onActivate
                     )
-                case .folder, .other:
-                    ContentUnavailableView(
-                        String(localized: "Select a Document"),
-                        systemImage: "doc.text"
-                    )
+                    case .folder, .other:
+                        ContentUnavailableView(
+                            String(localized: "Select a Document"),
+                            systemImage: "doc.text"
+                        )
+                    }
                 }
             } else {
                 ContentUnavailableView(

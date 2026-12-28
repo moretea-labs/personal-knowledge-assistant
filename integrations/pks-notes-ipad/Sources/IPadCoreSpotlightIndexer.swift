@@ -239,7 +239,8 @@ final class IPadCoreSpotlightIndexer: ObservableObject {
     func syncDocuments(
         _ documents: [LeafspanDocument],
         workspaceRoot: URL?,
-        appLockEnabled: Bool
+        appLockEnabled: Bool,
+        lockedNotePaths: Set<String> = []
     ) async {
         syncGeneration &+= 1
         let generation = syncGeneration
@@ -257,6 +258,9 @@ final class IPadCoreSpotlightIndexer: ObservableObject {
         var pendingDocs: [LeafspanDocument] = []
 
         for doc in documents where doc.kind.opensInsideLeafspan {
+            if lockedNotePaths.contains(doc.url.standardizedFileURL.path) {
+                continue
+            }
             let identifier = IPadSpotlightIdentifierCodec.identifier(for: doc.url)
             let signature = IPadSpotlightItemSignature(
                 modifiedAt: doc.modifiedAt,

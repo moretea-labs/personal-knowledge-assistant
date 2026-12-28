@@ -46,7 +46,8 @@ struct LeafspanIPadApp: App {
                     await spotlight.syncDocuments(
                         workspace.flattenedOpenableDocuments,
                         workspaceRoot: workspace.root,
-                        appLockEnabled: appLock.isEnabled
+                        appLockEnabled: appLock.isEnabled,
+                        lockedNotePaths: appLock.lockedNotePaths
                     )
                     await purchases.start()
                 }
@@ -55,7 +56,8 @@ struct LeafspanIPadApp: App {
                         await spotlight.syncDocuments(
                             workspace.flattenedOpenableDocuments,
                             workspaceRoot: workspace.root,
-                            appLockEnabled: appLock.isEnabled
+                            appLockEnabled: appLock.isEnabled,
+                            lockedNotePaths: appLock.lockedNotePaths
                         )
                     }
                 }
@@ -64,7 +66,18 @@ struct LeafspanIPadApp: App {
                         await spotlight.syncDocuments(
                             workspace.flattenedOpenableDocuments,
                             workspaceRoot: workspace.root,
-                            appLockEnabled: appLock.isEnabled
+                            appLockEnabled: appLock.isEnabled,
+                            lockedNotePaths: appLock.lockedNotePaths
+                        )
+                    }
+                }
+                .onChange(of: appLock.lockedNotePaths) { _, _ in
+                    Task {
+                        await spotlight.syncDocuments(
+                            workspace.flattenedOpenableDocuments,
+                            workspaceRoot: workspace.root,
+                            appLockEnabled: appLock.isEnabled,
+                            lockedNotePaths: appLock.lockedNotePaths
                         )
                     }
                 }
@@ -73,9 +86,15 @@ struct LeafspanIPadApp: App {
                         await spotlight.syncDocuments(
                             workspace.flattenedOpenableDocuments,
                             workspaceRoot: workspace.root,
-                            appLockEnabled: appLock.isEnabled
+                            appLockEnabled: appLock.isEnabled,
+                            lockedNotePaths: appLock.lockedNotePaths
                         )
                     }
+                }
+                .onReceive(NotificationCenter.default.publisher(for: .leafspanDocumentLocationDidChange)) { notification in
+                    guard let oldURL = notification.userInfo?["oldURL"] as? URL else { return }
+                    let newURL = notification.userInfo?["newURL"] as? URL
+                    appLock.reconcileLocationChange(from: oldURL, to: newURL)
                 }
                 .onContinueUserActivity(CSSearchableItemActionType) { activity in
                     guard let url = IPadSpotlightIdentifierCodec.documentURL(from: activity) else { return }

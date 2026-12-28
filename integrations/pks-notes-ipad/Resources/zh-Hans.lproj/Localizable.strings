@@ -968,3 +968,13 @@
 "Watercolor" = "水彩笔";
 "Monoline" = "单线笔";
 "Quick Tools" = "快捷工具";
+/* Per-Note Biometric Lock */
+"Lock Note" = "锁定笔记";
+"Remove Lock" = "移除锁定";
+"Locked" = "已锁定";
+"This Note is Locked" = "此笔记已锁定";
+"Unlock “%@” to view its contents." = "解锁“%@”以查看内容。";
+"Verify your identity to lock “%@”." = "验证身份以锁定“%@”。";
+"Verify your identity to remove the lock from “%@”." = "验证身份以移除“%@”的锁定。";
+"Set up Face ID, Touch ID, or a passcode in Settings to lock notes." = "请在“设置”中启用面容 ID、触控 ID 或密码以锁定笔记。";
+"Protects access to the app and individually locked notes. Notes remain standard unlocked files. Locked notes and App Lock automatically pause Spotlight indexing." = "保护应用及单独锁定笔记的访问权限。笔记文件本身仍保持标准未加密格式。已锁定笔记和应用锁会自动暂停 Spotlight 索引。";
