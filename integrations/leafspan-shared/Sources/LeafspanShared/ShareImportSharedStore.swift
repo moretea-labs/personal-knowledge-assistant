@@ -43,6 +43,7 @@ public struct LeafspanShareInboxItem: Codable, Identifiable, Hashable, Sendable 
     public let targetFolderRelativePath: String
     public let sourceURLString: String?
     public let createdAt: Date
+    public let retryCount: Int?
 
     public init(
         id: String = UUID().uuidString,
@@ -51,7 +52,8 @@ public struct LeafspanShareInboxItem: Codable, Identifiable, Hashable, Sendable 
         payloadFilename: String,
         targetFolderRelativePath: String = "",
         sourceURLString: String? = nil,
-        createdAt: Date = Date()
+        createdAt: Date = Date(),
+        retryCount: Int? = nil
     ) {
         self.id = id
         self.kind = kind
@@ -60,6 +62,20 @@ public struct LeafspanShareInboxItem: Codable, Identifiable, Hashable, Sendable 
         self.targetFolderRelativePath = targetFolderRelativePath
         self.sourceURLString = sourceURLString
         self.createdAt = createdAt
+        self.retryCount = retryCount
+    }
+
+    func incrementingRetryCount() -> LeafspanShareInboxItem {
+        LeafspanShareInboxItem(
+            id: id,
+            kind: kind,
+            displayName: displayName,
+            payloadFilename: payloadFilename,
+            targetFolderRelativePath: targetFolderRelativePath,
+            sourceURLString: sourceURLString,
+            createdAt: createdAt,
+            retryCount: (retryCount ?? 0) + 1
+        )
     }
 }
 
@@ -67,7 +83,10 @@ public enum LeafspanShareImportSharedStore {
     public static let appGroupIdentifier = LeafspanWidgetSharedStore.appGroupIdentifier
     public static let foldersSnapshotFilename = "share-folders-snapshot.json"
     public static let inboxManifestFilename = "share-inbox-manifest.json"
+    public static let failedManifestFilename = "share-inbox-failed.json"
     public static let inboxDirectoryName = "ShareInbox"
+    public static let failedDirectoryName = "ShareInboxFailed"
+    public static let maxRetryAttempts = 3
 
     public static func containerURL(fileManager: FileManager = .default) -> URL? {
         fileManager.containerURL(forSecurityApplicationGroupIdentifier: appGroupIdentifier)
@@ -149,12 +168,14 @@ public enum LeafspanShareImportSharedStore {
     }
 
     public static func loadFoldersSnapshot(from containerURL: URL? = containerURL()) -> LeafspanShareFoldersSnapshot? {
-        guard let containerURL else { return nil }
-        let url = containerURL.appendingPathComponent(foldersSnapshotFilename)
-        guard let data = coordinatedRead(from: url) else { return nil }
+        guard let containerURL,
+              let url = try? validatedFileURL(filename: foldersSnapshotFilename, in: containerURL),
+              let data = coordinatedRead(from: url, in: containerURL) else {
+            return nil
+        }
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
-        return try? decoder.decode(LeafspanShareFoldersSnapshot.self, from: data)
+        return try? decoder.decode(LeafspanShareFoldersSnapshot.self, from: strippingUTF8BOM(data))
     }
 
     public static func saveFoldersSnapshot(
@@ -162,17 +183,21 @@ public enum LeafspanShareImportSharedStore {
         to containerURL: URL? = containerURL()
     ) throws {
         guard let containerURL else { return }
-        try ensureDirectory(containerURL)
-        let url = containerURL.appendingPathComponent(foldersSnapshotFilename)
+        try ensureSafeDirectory(containerURL)
+        let url = try validatedFileURL(filename: foldersSnapshotFilename, in: containerURL)
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
         encoder.outputFormatting = [.sortedKeys]
         let data = try encoder.encode(snapshot)
-        try coordinatedWrite(data, to: url)
+        try coordinatedWrite(data, to: url, in: containerURL)
     }
 
     public static func inboxDirectoryURL(in containerURL: URL) -> URL {
-        containerURL.appendingPathComponent(inboxDirectoryName, isDirectory: true)
+        containerURL.standardizedFileURL.appendingPathComponent(inboxDirectoryName, isDirectory: true)
+    }
+
+    public static func failedDirectoryURL(in containerURL: URL) -> URL {
+        containerURL.standardizedFileURL.appendingPathComponent(failedDirectoryName, isDirectory: true)
     }
 
     public static func itemDirectoryURL(for id: String, in containerURL: URL) -> URL {
@@ -186,12 +211,21 @@ public enum LeafspanShareImportSharedStore {
     }
 
     public static func loadInbox(from containerURL: URL? = containerURL()) -> [LeafspanShareInboxItem] {
-        guard let containerURL else { return [] }
-        let url = containerURL.appendingPathComponent(inboxManifestFilename)
-        guard let data = coordinatedRead(from: url) else { return [] }
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .iso8601
-        return (try? decoder.decode([LeafspanShareInboxItem].self, from: data)) ?? []
+        loadManifest(filename: inboxManifestFilename, from: containerURL)
+    }
+
+    public static func loadFailedInbox(from containerURL: URL? = containerURL()) -> [LeafspanShareInboxItem] {
+        loadManifest(filename: failedManifestFilename, from: containerURL)
+    }
+
+    private static func loadManifest(filename: String, from containerURL: URL?) -> [LeafspanShareInboxItem] {
+        guard let containerURL,
+              let url = try? validatedFileURL(filename: filename, in: containerURL),
+              let data = coordinatedRead(from: url, in: containerURL),
+              case .decoded(let items) = parseManifest(data) else {
+            return []
+        }
+        return items
     }
 
     public static func enqueueItem(
@@ -205,11 +239,14 @@ public enum LeafspanShareImportSharedStore {
         guard sanitizedRelativeFolderPath(item.targetFolderRelativePath) != nil else {
             throw CocoaError(.fileWriteInvalidFileName)
         }
+        try ensureSafeDirectory(containerURL)
+        let inboxDir = inboxDirectoryURL(in: containerURL)
+        try ensureSafeDirectory(inboxDir)
         let itemDir = itemDirectoryURL(for: item.id, in: containerURL)
-        try ensureDirectory(itemDir)
-        let dest = payloadURL(for: item, in: containerURL)
-        try coordinatedWrite(payloadData, to: dest)
-        try appendManifestItem(item, in: containerURL)
+        try ensureSafeDirectory(itemDir)
+        let dest = try validatedPayloadURL(for: item, in: containerURL)
+        try coordinatedWrite(payloadData, to: dest, in: containerURL)
+        try appendManifestItem(item, to: inboxManifestFilename, preserveCorrupt: true, in: containerURL)
     }
 
     public static func enqueueItem(
@@ -223,18 +260,22 @@ public enum LeafspanShareImportSharedStore {
         guard sanitizedRelativeFolderPath(item.targetFolderRelativePath) != nil else {
             throw CocoaError(.fileWriteInvalidFileName)
         }
+        try ensureSafeDirectory(containerURL)
+        let inboxDir = inboxDirectoryURL(in: containerURL)
+        try ensureSafeDirectory(inboxDir)
         let itemDir = itemDirectoryURL(for: item.id, in: containerURL)
-        try ensureDirectory(itemDir)
-        let dest = payloadURL(for: item, in: containerURL)
+        try ensureSafeDirectory(itemDir)
+        let dest = try validatedPayloadURL(for: item, in: containerURL)
         let fm = FileManager.default
-        if fm.fileExists(atPath: dest.path) {
-            try fm.removeItem(at: dest)
-        }
         var copyError: Error?
         var coordError: NSError?
         let coordinator = NSFileCoordinator()
         coordinator.coordinate(readingItemAt: payloadSourceURL, options: [], writingItemAt: dest, options: [.forReplacing], error: &coordError) { src, dst in
             do {
+                try verifySafeFileTarget(dst, in: containerURL)
+                if fm.fileExists(atPath: dst.path) {
+                    try fm.removeItem(at: dst)
+                }
                 try fm.copyItem(at: src, to: dst)
             } catch {
                 copyError = error
@@ -243,29 +284,107 @@ public enum LeafspanShareImportSharedStore {
         if let error = coordError ?? copyError {
             throw error
         }
-        try appendManifestItem(item, in: containerURL)
+        try appendManifestItem(item, to: inboxManifestFilename, preserveCorrupt: true, in: containerURL)
     }
 
     public static func removeItems(ids: Set<String>, in containerURL: URL? = containerURL()) throws {
         guard let containerURL, !ids.isEmpty else { return }
         let fm = FileManager.default
+        let url = try validatedFileURL(filename: inboxManifestFilename, in: containerURL)
+        if fm.fileExists(atPath: url.path) {
+            try coordinatedUpdateManifest(at: url, in: containerURL, preserveCorruptOnDecodeFailure: false) { existing in
+                existing.filter { !ids.contains($0.id) }
+            }
+        }
         for id in ids {
             let dir = itemDirectoryURL(for: id, in: containerURL)
-            if fm.fileExists(atPath: dir.path) {
+            if fm.fileExists(atPath: dir.path),
+               (try? LeafspanPathSecurity.validateContainedURL(dir, in: containerURL.standardizedFileURL, allowSymlinks: false, fileManager: fm).get()) != nil {
                 try? fm.removeItem(at: dir)
             }
         }
-        let url = containerURL.appendingPathComponent(inboxManifestFilename)
-        guard fm.fileExists(atPath: url.path) else { return }
-        try coordinatedUpdateManifest(at: url) { existing in
-            existing.filter { !ids.contains($0.id) }
+    }
+
+    @discardableResult
+    public static func recordFailedAttempts(
+        permanentIDs: Set<String>,
+        transientIDs: Set<String>,
+        maxAttempts: Int = maxRetryAttempts,
+        in containerURL: URL? = containerURL()
+    ) throws -> (retryingIDs: Set<String>, quarantinedIDs: Set<String>) {
+        guard let containerURL, !permanentIDs.isEmpty || !transientIDs.isEmpty else {
+            return ([], [])
+        }
+        let manifestURL = try validatedFileURL(filename: inboxManifestFilename, in: containerURL)
+        guard FileManager.default.fileExists(atPath: manifestURL.path) else {
+            return ([], [])
+        }
+        let threshold = max(1, maxAttempts)
+        var retryingIDs = Set<String>()
+        var quarantinedItems: [LeafspanShareInboxItem] = []
+
+        try coordinatedUpdateManifest(at: manifestURL, in: containerURL, preserveCorruptOnDecodeFailure: false) { existing in
+            retryingIDs.removeAll()
+            quarantinedItems.removeAll()
+            var next: [LeafspanShareInboxItem] = []
+            for item in existing {
+                if permanentIDs.contains(item.id) {
+                    quarantinedItems.append(item.incrementingRetryCount())
+                } else if transientIDs.contains(item.id) {
+                    let incremented = item.incrementingRetryCount()
+                    if (incremented.retryCount ?? 1) >= threshold {
+                        quarantinedItems.append(incremented)
+                    } else {
+                        retryingIDs.insert(item.id)
+                        next.append(incremented)
+                    }
+                } else {
+                    next.append(item)
+                }
+            }
+            return next
+        }
+
+        if !quarantinedItems.isEmpty {
+            quarantinePayloadsAndManifest(quarantinedItems, in: containerURL)
+        }
+        return (retryingIDs, Set(quarantinedItems.map(\.id)))
+    }
+
+    private static func quarantinePayloadsAndManifest(
+        _ items: [LeafspanShareInboxItem],
+        in containerURL: URL
+    ) {
+        let fm = FileManager.default
+        let failedDir = failedDirectoryURL(in: containerURL)
+        try? ensureSafeDirectory(failedDir)
+        for item in items {
+            let sourceDir = itemDirectoryURL(for: item.id, in: containerURL)
+            let destDir = failedDir.appendingPathComponent(sourceDir.lastPathComponent, isDirectory: true)
+            if fm.fileExists(atPath: sourceDir.path),
+               (try? LeafspanPathSecurity.validateContainedURL(sourceDir, in: containerURL.standardizedFileURL, allowSymlinks: false, fileManager: fm).get()) != nil {
+                try? fm.removeItem(at: destDir)
+                try? fm.moveItem(at: sourceDir, to: destDir)
+            }
+            try? appendManifestItem(item, to: failedManifestFilename, preserveCorrupt: true, in: containerURL)
         }
     }
 
-    private static func appendManifestItem(_ item: LeafspanShareInboxItem, in containerURL: URL) throws {
-        try ensureDirectory(containerURL)
-        let url = containerURL.appendingPathComponent(inboxManifestFilename)
-        try coordinatedUpdateManifest(at: url) { existing in
+    private enum ManifestDecodeResult {
+        case empty
+        case decoded([LeafspanShareInboxItem])
+        case corrupt(Data)
+    }
+
+    private static func appendManifestItem(
+        _ item: LeafspanShareInboxItem,
+        to filename: String,
+        preserveCorrupt: Bool,
+        in containerURL: URL
+    ) throws {
+        try ensureSafeDirectory(containerURL)
+        let url = try validatedFileURL(filename: filename, in: containerURL)
+        try coordinatedUpdateManifest(at: url, in: containerURL, preserveCorruptOnDecodeFailure: preserveCorrupt) { existing in
             if existing.contains(where: { $0.id == item.id }) {
                 return existing
             }
@@ -273,30 +392,128 @@ public enum LeafspanShareImportSharedStore {
         }
     }
 
-    private static func ensureDirectory(_ url: URL) throws {
+    private static func parseManifest(_ data: Data) -> ManifestDecodeResult {
+        let stripped = strippingUTF8BOM(data)
+        let isWhitespaceOnly = stripped.allSatisfy { byte in
+            byte == 0x20 || byte == 0x09 || byte == 0x0A || byte == 0x0D
+        }
+        guard !isWhitespaceOnly else { return .empty }
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        if let items = try? decoder.decode([LeafspanShareInboxItem].self, from: stripped) {
+            return .decoded(items)
+        }
+        return .corrupt(data)
+    }
+
+    private static func strippingUTF8BOM(_ data: Data) -> Data {
+        let bom: [UInt8] = [0xEF, 0xBB, 0xBF]
+        guard data.starts(with: bom) else { return data }
+        return Data(data.dropFirst(3))
+    }
+
+    private static func ensureSafeDirectory(_ url: URL) throws {
         let fm = FileManager.default
-        if !fm.fileExists(atPath: url.path) {
-            try fm.createDirectory(at: url, withIntermediateDirectories: true)
+        let std = url.standardizedFileURL
+        if let attrs = try? fm.attributesOfItem(atPath: std.path),
+           let type = attrs[.type] as? FileAttributeType,
+           type == .typeSymbolicLink {
+            throw LeafspanPathSecurityError.symlinkDetected(std.path)
+        }
+        try fm.createDirectory(at: std, withIntermediateDirectories: true)
+    }
+
+    private static func validatedFileURL(filename: String, in containerURL: URL) throws -> URL {
+        let fm = FileManager.default
+        let stdContainer = containerURL.standardizedFileURL
+        if let attrs = try? fm.attributesOfItem(atPath: stdContainer.path),
+           let type = attrs[.type] as? FileAttributeType,
+           type == .typeSymbolicLink {
+            throw LeafspanPathSecurityError.symlinkDetected(stdContainer.path)
+        }
+        let candidate = stdContainer.appendingPathComponent(filename, isDirectory: false)
+        let validated = try LeafspanPathSecurity.validateContainedURL(
+            candidate,
+            in: stdContainer,
+            allowSymlinks: false,
+            fileManager: fm
+        ).get()
+        try verifyNotDirectory(at: validated, fileManager: fm)
+        return validated
+    }
+
+    private static func validatedPayloadURL(for item: LeafspanShareInboxItem, in containerURL: URL) throws -> URL {
+        let fm = FileManager.default
+        let candidate = payloadURL(for: item, in: containerURL)
+        let validated = try LeafspanPathSecurity.validateContainedURL(
+            candidate,
+            in: containerURL.standardizedFileURL,
+            allowSymlinks: false,
+            fileManager: fm
+        ).get()
+        try verifyNotDirectory(at: validated, fileManager: fm)
+        return validated
+    }
+
+    private static func verifySafeFileTarget(_ url: URL, in containerURL: URL) throws {
+        let fm = FileManager.default
+        _ = try LeafspanPathSecurity.validateContainedURL(
+            url,
+            in: containerURL.standardizedFileURL,
+            allowSymlinks: false,
+            fileManager: fm
+        ).get()
+        try verifyNotDirectory(at: url, fileManager: fm)
+    }
+
+    private static func verifyNotDirectory(at url: URL, fileManager: FileManager) throws {
+        var isDir: ObjCBool = false
+        if fileManager.fileExists(atPath: url.path, isDirectory: &isDir), isDir.boolValue {
+            throw CocoaError(.fileReadNoPermission)
         }
     }
 
-    private static func coordinatedRead(from url: URL) -> Data? {
-        guard FileManager.default.fileExists(atPath: url.path) else { return nil }
+    private static func preserveCorruptManifest(_ rawData: Data, sourceURL: URL, in containerURL: URL) throws {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyyMMdd-HHmmss"
+        let stem = sourceURL.deletingPathExtension().lastPathComponent
+        let baseName = "\(stem).corrupt-\(formatter.string(from: Date()))"
+        let backupURL = LeafspanWorkspacePathUtilities.uniqueDestinationURL(
+            directory: containerURL.standardizedFileURL,
+            baseName: baseName,
+            pathExtension: "json"
+        )
+        try verifySafeFileTarget(backupURL, in: containerURL)
+        try rawData.write(to: backupURL, options: .atomic)
+    }
+
+    private static func coordinatedRead(from url: URL, in containerURL: URL) -> Data? {
+        let fm = FileManager.default
+        var isDir: ObjCBool = false
+        guard fm.fileExists(atPath: url.path, isDirectory: &isDir), !isDir.boolValue else { return nil }
         var data: Data?
         var coordError: NSError?
         let coordinator = NSFileCoordinator()
         coordinator.coordinate(readingItemAt: url, options: [], error: &coordError) { readURL in
+            guard (try? verifySafeFileTarget(readURL, in: containerURL)) != nil,
+                  let values = try? readURL.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey]),
+                  values.isSymbolicLink != true,
+                  values.isRegularFile == true else {
+                return
+            }
             data = try? Data(contentsOf: readURL)
         }
-        return data
+        return coordError == nil ? data : nil
     }
 
-    private static func coordinatedWrite(_ data: Data, to url: URL) throws {
+    private static func coordinatedWrite(_ data: Data, to url: URL, in containerURL: URL) throws {
         var writeError: Error?
         var coordError: NSError?
         let coordinator = NSFileCoordinator()
         coordinator.coordinate(writingItemAt: url, options: [.forReplacing], error: &coordError) { writeURL in
             do {
+                try verifySafeFileTarget(writeURL, in: containerURL)
                 try data.write(to: writeURL, options: [.atomic])
             } catch {
                 writeError = error
@@ -309,10 +526,10 @@ public enum LeafspanShareImportSharedStore {
 
     private static func coordinatedUpdateManifest(
         at url: URL,
+        in containerURL: URL,
+        preserveCorruptOnDecodeFailure: Bool,
         transform: ([LeafspanShareInboxItem]) -> [LeafspanShareInboxItem]
     ) throws {
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .iso8601
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
         encoder.outputFormatting = [.sortedKeys]
@@ -320,12 +537,25 @@ public enum LeafspanShareImportSharedStore {
         var opError: Error?
         var coordError: NSError?
         let coordinator = NSFileCoordinator()
-        coordinator.coordinate(writingItemAt: url, options: [.forReplacing], error: &coordError) { targetURL in
+        coordinator.coordinate(writingItemAt: url, options: .forMerging, error: &coordError) { targetURL in
             do {
+                try verifySafeFileTarget(targetURL, in: containerURL)
                 let existing: [LeafspanShareInboxItem]
-                if let data = try? Data(contentsOf: targetURL),
-                   let decoded = try? decoder.decode([LeafspanShareInboxItem].self, from: data) {
-                    existing = decoded
+                if FileManager.default.fileExists(atPath: targetURL.path) {
+                    let raw = try Data(contentsOf: targetURL)
+                    switch parseManifest(raw) {
+                    case .empty:
+                        existing = []
+                    case .decoded(let decoded):
+                        existing = decoded
+                    case .corrupt(let corruptRaw):
+                        if preserveCorruptOnDecodeFailure {
+                            try preserveCorruptManifest(corruptRaw, sourceURL: targetURL, in: containerURL)
+                            existing = []
+                        } else {
+                            throw CocoaError(.fileReadCorruptFile)
+                        }
+                    }
                 } else {
                     existing = []
                 }

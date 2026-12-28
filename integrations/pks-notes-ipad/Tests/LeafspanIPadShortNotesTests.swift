@@ -1293,4 +1293,85 @@ final class LeafspanIPadShortNotesTests: XCTestCase {
             XCTAssertTrue(FileManager.default.fileExists(atPath: restored.restoredURL.path))
         }
     }
+
+    func testWidgetOutboxDrainPreservesTimestampSkipsEmptyAndSerializesConcurrentDrains() async throws {
+        let container = FileManager.default.temporaryDirectory
+            .appendingPathComponent("LeafspanWidgetOutboxTests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: container, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: container) }
+
+        let capturedAt = Date(timeIntervalSince1970: 1_760_000_000)
+        try LeafspanWidgetSharedStore.appendOutbox(
+            LeafspanWidgetOutboxEntry(id: "valid-1", body: "Widget thought", tags: ["widget"], createdAt: capturedAt, source: "widget"),
+            to: container
+        )
+        try LeafspanWidgetSharedStore.appendOutbox(
+            LeafspanWidgetOutboxEntry(id: "blank-1", body: "   \n\t  ", tags: [], createdAt: capturedAt, source: "widget"),
+            to: container
+        )
+
+        async let firstDrain = IPadShortNoteService.drainWidgetOutboxInBackground(workspaceRoot: tempWorkspace, containerURL: container)
+        async let secondDrain = IPadShortNoteService.drainWidgetOutboxInBackground(workspaceRoot: tempWorkspace, containerURL: container)
+        let (r1, r2) = await (firstDrain, secondDrain)
+
+        XCTAssertEqual(r1.importedCount + r2.importedCount, 1)
+        XCTAssertTrue(LeafspanWidgetSharedStore.loadOutbox(from: container).isEmpty)
+
+        let shortDir = tempWorkspace.appendingPathComponent("Short Notes", isDirectory: true)
+        let files = try FileManager.default.contentsOfDirectory(at: shortDir, includingPropertiesForKeys: nil)
+            .filter { $0.pathExtension == "md" }
+        XCTAssertEqual(files.count, 1)
+        let content = try String(contentsOf: files[0], encoding: .utf8)
+        XCTAssertTrue(content.contains("Widget thought"))
+        XCTAssertEqual(LeafspanShortNoteParser.parse(markdown: content, relativePath: "Short Notes/\(files[0].lastPathComponent)")?.createdAt.timeIntervalSince1970 ?? 0, capturedAt.timeIntervalSince1970, accuracy: 1.0)
+    }
+
+    func testShareInboxDrainSerializesAndQuarantinesPoisonItems() async throws {
+        let container = FileManager.default.temporaryDirectory
+            .appendingPathComponent("LeafspanShareInboxTests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: container, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: container) }
+
+        let validItem = LeafspanShareInboxItem(
+            id: "share-valid",
+            kind: .markdown,
+            displayName: "Article Clip",
+            payloadFilename: "Article Clip.md",
+            targetFolderRelativePath: "Clips"
+        )
+        try LeafspanShareImportSharedStore.enqueueItem(
+            validItem,
+            payloadData: Data("# Article Clip\nBody".utf8),
+            in: container
+        )
+
+        // Create a symlinked payload item directly in the inbox to simulate a poison/unsafe entry.
+        let outsideSecret = container.appendingPathComponent("outside.txt")
+        try Data("secret".utf8).write(to: outsideSecret)
+        let symlinkItem = LeafspanShareInboxItem(
+            id: "share-symlink",
+            kind: .file,
+            displayName: "Escape",
+            payloadFilename: "Escape.txt",
+            targetFolderRelativePath: ""
+        )
+        try LeafspanShareImportSharedStore.enqueueItem(symlinkItem, payloadData: Data("placeholder".utf8), in: container)
+        let symlinkPayloadURL = LeafspanShareImportSharedStore.payloadURL(for: symlinkItem, in: container)
+        try FileManager.default.removeItem(at: symlinkPayloadURL)
+        try FileManager.default.createSymbolicLink(at: symlinkPayloadURL, withDestinationURL: outsideSecret)
+
+        let workspaceRoot = tempWorkspace!
+        async let d1 = Task.detached { IPadShareInboxService.drainInbox(workspaceRoot: workspaceRoot, containerURL: container) }.value
+        async let d2 = Task.detached { IPadShareInboxService.drainInbox(workspaceRoot: workspaceRoot, containerURL: container) }.value
+        let (res1, res2) = await (d1, d2)
+
+        XCTAssertEqual(res1.importedCount + res2.importedCount, 1)
+        XCTAssertEqual(res1.quarantinedCount + res2.quarantinedCount, 1)
+        XCTAssertTrue(LeafspanShareImportSharedStore.loadInbox(from: container).isEmpty)
+        XCTAssertEqual(LeafspanShareImportSharedStore.loadFailedInbox(from: container).map(\.id), ["share-symlink"])
+
+        let importedClip = tempWorkspace.appendingPathComponent("Clips/Article Clip.md")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: importedClip.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: tempWorkspace.appendingPathComponent("Escape.txt").path))
+    }
 }

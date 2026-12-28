@@ -255,6 +255,7 @@ final class IPadWorkspaceCoordinator: ObservableObject {
         }
 
         applySummary(summary)
+        drainWidgetOutboxIfNeeded()
         drainShareInboxIfNeeded()
         if let target = refreshRequest.resolvedTarget(currentSelection: selectedDocument, currentRevision: selectionRevision, availableByPath: summary.byPath) {
             selectedDocument = target
@@ -322,9 +323,14 @@ final class IPadWorkspaceCoordinator: ObservableObject {
     func drainWidgetOutboxIfNeeded() {
         guard let currentRoot = root else { return }
         Task { [weak self] in
-            let drained = await IPadShortNoteService.drainWidgetOutboxInBackground(workspaceRoot: currentRoot)
-            guard let self, !Task.isCancelled, self.root == currentRoot, drained > 0 else { return }
-            self.refresh()
+            let result = await IPadShortNoteService.drainWidgetOutboxInBackground(workspaceRoot: currentRoot)
+            guard let self, !Task.isCancelled, self.root == currentRoot else { return }
+            if result.droppedCount > 0, self.errorMessage == nil {
+                self.errorMessage = String(localized: "Some quick notes from the widget could not be imported.")
+            }
+            if result.importedCount > 0 {
+                self.refresh()
+            }
         }
     }
 
@@ -332,7 +338,12 @@ final class IPadWorkspaceCoordinator: ObservableObject {
         guard let currentRoot = root else { return }
         Task { [weak self] in
             let result = await IPadShareInboxService.drainInboxInBackground(workspaceRoot: currentRoot)
-            guard let self, !Task.isCancelled, self.root == currentRoot, result.importedCount > 0 else { return }
+            guard let self, !Task.isCancelled, self.root == currentRoot else { return }
+            if result.quarantinedCount > 0, self.errorMessage == nil {
+                self.errorMessage = result.lastErrorMessage
+                    ?? String(localized: "Some shared items could not be imported and were moved to quarantine.")
+            }
+            guard result.importedCount > 0 else { return }
             for url in result.importedURLs {
                 IPadWorkspaceSaveLifecycle.clearDeletionFences(at: url)
             }

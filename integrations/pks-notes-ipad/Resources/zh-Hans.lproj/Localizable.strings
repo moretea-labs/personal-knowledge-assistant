@@ -1012,3 +1012,7 @@
 "%d short notes are in iCloud and not yet downloaded." = "有 %d 条短笔记仍在 iCloud 中尚未下载。";
 "Requested iCloud download for %d short notes." = "已请求从 iCloud 下载 %d 条短笔记。";
 "No downloadable iCloud placeholders found." = "未发现可下载的 iCloud 占位文件。";
+
+/* Share Inbox & Widget Outbox */
+"Some shared items could not be imported and were moved to quarantine." = "部分共享内容导入失败，已移至隔离区。";
+"Some quick notes from the widget could not be imported." = "部分小组件闪记内容无法导入。";

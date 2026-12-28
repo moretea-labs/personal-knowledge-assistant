@@ -148,19 +148,33 @@ public struct LeafspanWidgetOutboxEntry: Codable, Identifiable, Hashable, Sendab
     public let tags: [String]
     public let createdAt: Date
     public let source: String
+    public let retryCount: Int?
 
     public init(
         id: String = UUID().uuidString,
         body: String,
         tags: [String] = [],
         createdAt: Date = Date(),
-        source: String = "widget"
+        source: String = "widget",
+        retryCount: Int? = nil
     ) {
         self.id = id
         self.body = body
         self.tags = tags
         self.createdAt = createdAt
         self.source = source
+        self.retryCount = retryCount
+    }
+
+    func incrementingRetryCount() -> LeafspanWidgetOutboxEntry {
+        LeafspanWidgetOutboxEntry(
+            id: id,
+            body: body,
+            tags: tags,
+            createdAt: createdAt,
+            source: source,
+            retryCount: (retryCount ?? 0) + 1
+        )
     }
 }
 
@@ -168,6 +182,7 @@ public enum LeafspanWidgetSharedStore {
     public static let appGroupIdentifier = "group.com.moretea.pks.notes"
     public static let snapshotFilename = "short-notes-snapshot.json"
     public static let outboxFilename = "short-notes-outbox.json"
+    public static let maxOutboxRetryAttempts = 3
 
     public static func containerURL(fileManager: FileManager = .default) -> URL? {
         fileManager.containerURL(forSecurityApplicationGroupIdentifier: appGroupIdentifier)
@@ -244,6 +259,48 @@ public enum LeafspanWidgetSharedStore {
                 throw CocoaError(.fileReadCorruptFile)
             }
         }
+    }
+
+    @discardableResult
+    public static func recordOutboxRetries(
+        ids: Set<String>,
+        maxAttempts: Int = maxOutboxRetryAttempts,
+        in containerURL: URL? = containerURL()
+    ) throws -> (retryingIDs: Set<String>, droppedIDs: Set<String>) {
+        guard let containerURL, !ids.isEmpty else { return ([], []) }
+        let url = try validatedFileURL(filename: outboxFilename, in: containerURL)
+        guard FileManager.default.fileExists(atPath: url.path) else { return ([], []) }
+        let threshold = max(1, maxAttempts)
+        var retryingIDs = Set<String>()
+        var droppedIDs = Set<String>()
+        try coordinatedUpdate(at: url, in: containerURL) { existingData in
+            guard let existingData else { return nil }
+            switch parseOutbox(existingData) {
+            case .empty:
+                return nil
+            case .decoded(let entries):
+                retryingIDs.removeAll()
+                droppedIDs.removeAll()
+                var remaining: [LeafspanWidgetOutboxEntry] = []
+                for entry in entries {
+                    guard ids.contains(entry.id) else {
+                        remaining.append(entry)
+                        continue
+                    }
+                    let next = entry.incrementingRetryCount()
+                    if (next.retryCount ?? 1) >= threshold {
+                        droppedIDs.insert(entry.id)
+                    } else {
+                        retryingIDs.insert(entry.id)
+                        remaining.append(next)
+                    }
+                }
+                return remaining.isEmpty ? nil : try encodeOutbox(remaining)
+            case .corrupt:
+                throw CocoaError(.fileReadCorruptFile)
+            }
+        }
+        return (retryingIDs, droppedIDs)
     }
 
     public static func clearOutbox(in containerURL: URL? = containerURL()) throws {

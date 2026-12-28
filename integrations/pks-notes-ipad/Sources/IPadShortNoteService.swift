@@ -10,7 +10,16 @@ extension Notification.Name {
 
 enum IPadShortNoteService {
     private static let widgetSyncLock = NSLock()
+    private static let outboxDrainLock = NSLock()
     private static var lastWidgetSyncSignature: String = ""
+
+    struct OutboxDrainResult: Sendable {
+        let importedURLs: [URL]
+        let droppedCount: Int
+
+        var importedCount: Int { importedURLs.count }
+        var lastImportedURL: URL? { importedURLs.last }
+    }
     static func collectAndSyncInBackground(
         from markdownDocuments: [LeafspanDocument],
         workspaceRoot: URL
@@ -23,8 +32,13 @@ enum IPadShortNoteService {
         }.value
     }
 
-    static func drainWidgetOutboxInBackground(workspaceRoot: URL) async -> Int {
-        await Task.detached(priority: .utility) { drainWidgetOutbox(workspaceRoot: workspaceRoot) }.value
+    static func drainWidgetOutboxInBackground(
+        workspaceRoot: URL,
+        containerURL: URL? = LeafspanWidgetSharedStore.containerURL()
+    ) async -> OutboxDrainResult {
+        await Task.detached(priority: .utility) {
+            drainWidgetOutboxReport(workspaceRoot: workspaceRoot, containerURL: containerURL)
+        }.value
     }
 
     static func collectShortNotes(
@@ -95,20 +109,20 @@ enum IPadShortNoteService {
         tags: [String],
         isPinned: Bool = false,
         source: String? = nil,
+        createdAt: Date = Date(),
         workspaceRoot: URL
     ) throws -> URL {
         let folder = try ensureShortNotesDirectory(in: workspaceRoot)
 
-        let now = Date()
         let trimmedTitle = (title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let baseName: String
         if !trimmedTitle.isEmpty {
             baseName = LeafspanWorkspacePathUtilities.sanitizedPathComponent(
                 trimmedTitle,
-                fallback: LeafspanShortNoteParser.defaultFilename(for: now).replacingOccurrences(of: ".md", with: "")
+                fallback: LeafspanShortNoteParser.defaultFilename(for: createdAt).replacingOccurrences(of: ".md", with: "")
             )
         } else {
-            baseName = LeafspanShortNoteParser.defaultFilename(for: now)
+            baseName = LeafspanShortNoteParser.defaultFilename(for: createdAt)
                 .replacingOccurrences(of: ".md", with: "")
         }
         let destination = LeafspanWorkspacePathUtilities.uniqueDestinationURL(
@@ -127,7 +141,7 @@ enum IPadShortNoteService {
         let markdown = LeafspanShortNoteParser.renderMarkdown(
             body: finalBody,
             tags: tags,
-            createdAt: now,
+            createdAt: createdAt,
             isPinned: isPinned,
             source: source
         )
@@ -373,23 +387,65 @@ enum IPadShortNoteService {
     }
 
     @discardableResult
-    static func drainWidgetOutbox(workspaceRoot: URL) -> Int {
-        let entries = LeafspanWidgetSharedStore.loadOutbox()
-        guard !entries.isEmpty else { return 0 }
+    static func drainWidgetOutbox(
+        workspaceRoot: URL,
+        containerURL: URL? = LeafspanWidgetSharedStore.containerURL()
+    ) -> Int {
+        drainWidgetOutboxReport(workspaceRoot: workspaceRoot, containerURL: containerURL).importedCount
+    }
+
+    static func drainWidgetOutboxReport(
+        workspaceRoot: URL,
+        containerURL: URL? = LeafspanWidgetSharedStore.containerURL()
+    ) -> OutboxDrainResult {
+        outboxDrainLock.lock()
+        defer { outboxDrainLock.unlock() }
+        let entries = LeafspanWidgetSharedStore.loadOutbox(from: containerURL)
+        guard !entries.isEmpty else { return OutboxDrainResult(importedURLs: [], droppedCount: 0) }
         var drainedIDs = Set<String>()
+        var permanentFailedIDs = Set<String>()
+        var transientFailedIDs = Set<String>()
+        var importedURLs: [URL] = []
+
         for entry in entries {
-            if (try? createShortNote(
-                body: entry.body,
-                tags: entry.tags,
-                isPinned: false,
-                source: entry.source,
-                workspaceRoot: workspaceRoot
-            )) != nil {
+            let trimmedBody = entry.body.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmedBody.isEmpty else {
                 drainedIDs.insert(entry.id)
+                continue
+            }
+            do {
+                let url = try createShortNote(
+                    body: trimmedBody,
+                    tags: entry.tags,
+                    isPinned: false,
+                    source: entry.source,
+                    createdAt: entry.createdAt,
+                    workspaceRoot: workspaceRoot
+                )
+                drainedIDs.insert(entry.id)
+                importedURLs.append(url)
+            } catch {
+                if error is LeafspanPathSecurityError {
+                    permanentFailedIDs.insert(entry.id)
+                } else {
+                    transientFailedIDs.insert(entry.id)
+                }
             }
         }
-        try? LeafspanWidgetSharedStore.removeOutboxEntries(ids: drainedIDs)
-        return drainedIDs.count
+
+        let removalIDs = drainedIDs.union(permanentFailedIDs)
+        if !removalIDs.isEmpty {
+            try? LeafspanWidgetSharedStore.removeOutboxEntries(ids: removalIDs, in: containerURL)
+        }
+        var droppedCount = permanentFailedIDs.count
+        if !transientFailedIDs.isEmpty {
+            let outcome = try? LeafspanWidgetSharedStore.recordOutboxRetries(
+                ids: transientFailedIDs,
+                in: containerURL
+            )
+            droppedCount += outcome?.droppedIDs.count ?? 0
+        }
+        return OutboxDrainResult(importedURLs: importedURLs, droppedCount: droppedCount)
     }
 
     @MainActor

@@ -173,6 +173,10 @@ private final class ShareImportViewModel: ObservableObject {
                         if let data = payload.data {
                             try LeafspanShareImportSharedStore.enqueueItem(item, payloadData: data)
                         } else if let sourceURL = payload.sourceURL {
+                            let scoped = sourceURL.startAccessingSecurityScopedResource()
+                            defer {
+                                if scoped { sourceURL.stopAccessingSecurityScopedResource() }
+                            }
                             try LeafspanShareImportSharedStore.enqueueItem(item, payloadSourceURL: sourceURL)
                         }
 

@@ -1012,3 +1012,7 @@
 "%d short notes are in iCloud and not yet downloaded." = "%d short notes are in iCloud and not yet downloaded.";
 "Requested iCloud download for %d short notes." = "Requested iCloud download for %d short notes.";
 "No downloadable iCloud placeholders found." = "No downloadable iCloud placeholders found.";
+
+/* Share Inbox & Widget Outbox */
+"Some shared items could not be imported and were moved to quarantine." = "Some shared items could not be imported and were moved to quarantine.";
+"Some quick notes from the widget could not be imported." = "Some quick notes from the widget could not be imported.";

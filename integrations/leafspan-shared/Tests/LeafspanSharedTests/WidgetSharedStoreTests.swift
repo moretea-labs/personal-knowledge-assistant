@@ -294,4 +294,30 @@ struct WidgetSharedStoreTests {
             try LeafspanWidgetSharedStore.appendOutbox(LeafspanWidgetOutboxEntry(id: "x1", body: "Blocked"), to: targetContainer)
         }
     }
+
+    @Test("Caps transient outbox retries and drops exhausted entries")
+    func outboxRetryCapDropsExhaustedEntries() throws {
+        let container = try makeTempContainer("outbox-retries")
+        defer { try? FileManager.default.removeItem(at: container) }
+
+        let entry = LeafspanWidgetOutboxEntry(id: "retry-1", body: "Capture later", tags: ["quick"])
+        try LeafspanWidgetSharedStore.appendOutbox(entry, to: container)
+
+        let r1 = try LeafspanWidgetSharedStore.recordOutboxRetries(ids: ["retry-1"], maxAttempts: 3, in: container)
+        #expect(r1.retryingIDs == ["retry-1"])
+        #expect(r1.droppedIDs.isEmpty)
+        #expect(LeafspanWidgetSharedStore.loadOutbox(from: container).first?.retryCount == 1)
+
+        let r2 = try LeafspanWidgetSharedStore.recordOutboxRetries(ids: ["retry-1"], maxAttempts: 3, in: container)
+        #expect(r2.retryingIDs == ["retry-1"])
+        #expect(r2.droppedIDs.isEmpty)
+
+        let r3 = try LeafspanWidgetSharedStore.recordOutboxRetries(ids: ["retry-1"], maxAttempts: 3, in: container)
+        #expect(r3.retryingIDs.isEmpty)
+        #expect(r3.droppedIDs == ["retry-1"])
+        #expect(LeafspanWidgetSharedStore.loadOutbox(from: container).isEmpty)
+
+        let outboxURL = container.appendingPathComponent(LeafspanWidgetSharedStore.outboxFilename)
+        #expect(!FileManager.default.fileExists(atPath: outboxURL.path))
+    }
 }

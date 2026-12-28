@@ -80,4 +80,92 @@ final class ShareImportSharedStoreTests: XCTestCase {
         XCTAssertTrue(LeafspanShareImportSharedStore.loadInbox(from: container).isEmpty)
         XCTAssertFalse(FileManager.default.fileExists(atPath: payloadURL.path))
     }
+
+    func testCorruptManifestPreservedAndSymlinksRejected() throws {
+        let container = try makeTempContainer()
+        let manifestURL = container.appendingPathComponent(LeafspanShareImportSharedStore.inboxManifestFilename)
+
+        // UTF-8 BOM + whitespace parses as empty
+        try (Data([0xEF, 0xBB, 0xBF]) + Data(" \r\n\t ".utf8)).write(to: manifestURL)
+        XCTAssertTrue(LeafspanShareImportSharedStore.loadInbox(from: container).isEmpty)
+
+        // Corrupt manifest throws on removeItems without deleting payloads and backs up on enqueue
+        let corruptRaw = Data("{not-valid-json".utf8)
+        try corruptRaw.write(to: manifestURL)
+        XCTAssertThrowsError(try LeafspanShareImportSharedStore.removeItems(ids: ["item-1"], in: container))
+
+        let freshItem = LeafspanShareInboxItem(
+            id: "fresh-1",
+            kind: .markdown,
+            displayName: "Clip",
+            payloadFilename: "Clip.md"
+        )
+        try LeafspanShareImportSharedStore.enqueueItem(freshItem, payloadData: Data("# Clip".utf8), in: container)
+        let files = try FileManager.default.contentsOfDirectory(atPath: container.path)
+        XCTAssertTrue(files.contains { $0.hasPrefix("share-inbox-manifest.corrupt-") && $0.hasSuffix(".json") })
+        XCTAssertEqual(LeafspanShareImportSharedStore.loadInbox(from: container).map(\.id), ["fresh-1"])
+
+        // Symlinked container is rejected
+        let symlinkContainer = FileManager.default.temporaryDirectory
+            .appendingPathComponent("leafspan-share-symlink-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createSymbolicLink(at: symlinkContainer, withDestinationURL: container)
+        defer { try? FileManager.default.removeItem(at: symlinkContainer) }
+        XCTAssertThrowsError(try LeafspanShareImportSharedStore.enqueueItem(freshItem, payloadData: Data("x".utf8), in: symlinkContainer))
+    }
+
+    func testRecordFailedAttemptsRetriesThenQuarantines() throws {
+        let container = try makeTempContainer()
+        let transientItem = LeafspanShareInboxItem(
+            id: "t-1",
+            kind: .pdf,
+            displayName: "Transient",
+            payloadFilename: "Transient.pdf"
+        )
+        let permanentItem = LeafspanShareInboxItem(
+            id: "p-1",
+            kind: .markdown,
+            displayName: "Permanent",
+            payloadFilename: "Permanent.md"
+        )
+        try LeafspanShareImportSharedStore.enqueueItem(transientItem, payloadData: Data("%PDF-1.4".utf8), in: container)
+        try LeafspanShareImportSharedStore.enqueueItem(permanentItem, payloadData: Data("# Bad".utf8), in: container)
+
+        // Attempt 1: permanent quarantined immediately; transient stays with retryCount = 1
+        let first = try LeafspanShareImportSharedStore.recordFailedAttempts(
+            permanentIDs: ["p-1"],
+            transientIDs: ["t-1"],
+            maxAttempts: 3,
+            in: container
+        )
+        XCTAssertEqual(first.quarantinedIDs, ["p-1"])
+        XCTAssertEqual(first.retryingIDs, ["t-1"])
+        XCTAssertEqual(LeafspanShareImportSharedStore.loadInbox(from: container).map(\.retryCount), [1])
+        XCTAssertEqual(LeafspanShareImportSharedStore.loadFailedInbox(from: container).map(\.id), ["p-1"])
+
+        // Attempt 2: transient still retrying (retryCount = 2)
+        let second = try LeafspanShareImportSharedStore.recordFailedAttempts(
+            permanentIDs: [],
+            transientIDs: ["t-1"],
+            maxAttempts: 3,
+            in: container
+        )
+        XCTAssertEqual(second.retryingIDs, ["t-1"])
+        XCTAssertTrue(second.quarantinedIDs.isEmpty)
+
+        // Attempt 3: transient hits cap and moves to ShareInboxFailed
+        let third = try LeafspanShareImportSharedStore.recordFailedAttempts(
+            permanentIDs: [],
+            transientIDs: ["t-1"],
+            maxAttempts: 3,
+            in: container
+        )
+        XCTAssertEqual(third.quarantinedIDs, ["t-1"])
+        XCTAssertTrue(LeafspanShareImportSharedStore.loadInbox(from: container).isEmpty)
+        let failedItems = LeafspanShareImportSharedStore.loadFailedInbox(from: container)
+        XCTAssertEqual(Set(failedItems.map(\.id)), ["p-1", "t-1"])
+        let quarantinedPayload = LeafspanShareImportSharedStore.failedDirectoryURL(in: container)
+            .appendingPathComponent("t-1")
+            .appendingPathComponent("Transient.pdf")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: quarantinedPayload.path))
+    }
 }
