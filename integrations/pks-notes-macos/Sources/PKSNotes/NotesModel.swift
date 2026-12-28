@@ -193,6 +193,10 @@ final class NotesModel: ObservableObject {
     }
 
     let navigationHistory = DocumentNavigationHistory()
+    private let secondarySessionRegistry = SecondarySessionRegistry()
+    func registerSecondarySession(_ session: DocumentSession?, for ownerKey: ObjectIdentifier) {
+        secondarySessionRegistry.register(session, for: ownerKey)
+    }
     var navigationVisits: [DocumentNavigationHistory.Visit] { navigationHistory.visits }
     var navigationIndex: Int { navigationHistory.index }
     var canNavigateBack: Bool { navigationHistory.canGoBack }
@@ -3465,16 +3469,8 @@ final class NotesModel: ObservableObject {
         }
     }
 
-    private struct RelocationSurfaceSnapshot {
-        let selected, pdf, image, leafnote, requested: URL?
-        let draftRevision: UInt64
-        let affected: Bool
-    }
-
-    private struct PreparedRelocationLinks {
-        let own: WorkspaceLinkRelocation.Prepared?
-        let related: WorkspaceLinkRelocation.RelatedPlan
-    }
+    private typealias RelocationSurfaceSnapshot = DualPaneRelocationCoordinator.SurfaceSnapshot
+    private typealias PreparedRelocationLinks = DualPaneRelocationCoordinator.PreparedLinks
 
     private struct ValidatedCopyRequest {
         let target, folder, destination, root: URL
@@ -3537,6 +3533,15 @@ final class NotesModel: ObservableObject {
         if selectedInsideCopy && isDirty {
             guard await saveAsync(), !isDirty else { return nil }
         }
+        let copySessions = secondarySessionRegistry.activeSessions()
+        let secondaryCopyState = await DualPaneRelocationCoordinator.flushDirtySessionsInsideTarget(
+            target: target,
+            sessions: copySessions
+        )
+        if let errorMessage = secondaryCopyState.errorMessage {
+            message = errorMessage
+            return nil
+        }
         guard fileOperationInProgress == nil else {
             message = AppLanguage.current.text("Another file operation is still in progress.")
             return nil
@@ -3563,6 +3568,11 @@ final class NotesModel: ObservableObject {
 
         guard selected == selectedBeforeCopy,
               (!selectedInsideCopy || draftRevision == draftRevisionBeforeCopy),
+              DualPaneRelocationCoordinator.verifySessionsUnchangedForCopy(
+                  target: target,
+                  sessions: secondarySessionRegistry.activeSessions(),
+                  recordedRevisions: secondaryCopyState.revisionsBySessionID
+              ),
               repair.direct.map({ WorkspaceLinkRelocation.sourceIsCurrent($0, at: target) }) ?? true,
               repair.folder.map(WorkspaceLinkRelocation.relatedSourcesAreCurrent) ?? true else {
             message = AppLanguage.current.text("The file changed while preparing the file operation. Try again.")
@@ -3649,6 +3659,16 @@ final class NotesModel: ObservableObject {
         if !snapshot.affected && isDirty {
             guard await saveAsync(), !isDirty else { return nil }
         }
+        guard let secondaryPrep = await DualPaneRelocationCoordinator.prepareDirtySessionsForRelocation(
+            target: target,
+            root: root,
+            sessions: secondarySessionRegistry.activeSessions(),
+            decision: navigationDecision
+        ) else { return nil }
+        if let errorMessage = secondaryPrep.errorMessage {
+            message = errorMessage
+            return nil
+        }
         guard fileOperationInProgress == nil else {
             message = AppLanguage.current.text("Another file operation is still in progress.")
             return nil
@@ -3675,7 +3695,9 @@ final class NotesModel: ObservableObject {
             target: target,
             snapshot: snapshot,
             plans: plans,
-            selectedRelatedEdit: selectedRelatedEdit
+            selectedRelatedEdit: selectedRelatedEdit,
+            secondarySnapshot: secondaryPrep.snapshot,
+            navigationDecision: navigationDecision
         ) else { return nil }
 
         do {
@@ -3724,40 +3746,28 @@ final class NotesModel: ObservableObject {
             message = AppLanguage.current.text("The file index is not ready. Try again.")
             return nil
         }
-        let ownLinkRepair: WorkspaceLinkRelocation.Prepared?
-        do {
-            ownLinkRepair = isDirectory ? nil
-                : try await WorkspaceLinkRelocation.prepare(
-                    from: target,
-                    to: destination,
-                    root: root,
-                    fileIndex: fileIndex
-                )
-        } catch {
+        switch await DualPaneRelocationCoordinator.prepareRelocationLinks(
+            from: target,
+            to: destination,
+            isDirectory: isDirectory,
+            root: root,
+            fileIndex: fileIndex
+        ) {
+        case .success(let prepared):
+            return prepared
+        case .failure(let error):
             message = "\(AppLanguage.current.text("Could not prepare path change")): \(error.localizedDescription)"
             return nil
         }
-        let relatedLinkRepair: WorkspaceLinkRelocation.RelatedPlan
-        do {
-            relatedLinkRepair = try await WorkspaceLinkRelocation.prepareRelatedSources(
-                from: target,
-                to: destination,
-                movingIsDirectory: isDirectory,
-                root: root,
-                fileIndex: fileIndex
-            )
-        } catch {
-            message = "\(AppLanguage.current.text("Could not prepare path change")): \(error.localizedDescription)"
-            return nil
-        }
-        return PreparedRelocationLinks(own: ownLinkRepair, related: relatedLinkRepair)
     }
 
     private func verifyRelocationStateUnchanged(
         target: URL,
         snapshot: RelocationSurfaceSnapshot,
         plans: PreparedRelocationLinks,
-        selectedRelatedEdit: WorkspaceLinkRelocation.RelatedEdit?
+        selectedRelatedEdit: WorkspaceLinkRelocation.RelatedEdit?,
+        secondarySnapshot: DualPaneRelocationCoordinator.SecondarySnapshot,
+        navigationDecision: UnsavedNoteDecision?
     ) -> Bool {
         let surfacesUnchanged = selected == snapshot.selected
             && previewPDF == snapshot.pdf
@@ -3772,6 +3782,16 @@ final class NotesModel: ObservableObject {
             message = selectedRelatedEdit != nil && isDirty
                 ? AppLanguage.current.text("Save or resolve the current note before changing this path because one of its links must be updated.")
                 : AppLanguage.current.text("The file changed while preparing the path change. Try again.")
+            return false
+        }
+        if let secondaryError = DualPaneRelocationCoordinator.verifySessionsUnchanged(
+            target: target,
+            relatedEdits: plans.related.edits,
+            sessions: secondarySessionRegistry.activeSessions(),
+            snapshot: secondarySnapshot,
+            decision: navigationDecision
+        ) {
+            message = secondaryError
             return false
         }
         return true
@@ -3798,6 +3818,15 @@ final class NotesModel: ObservableObject {
             if autoSavePending { autoSavePending = false }
             savedFileStamp = WorkspaceFiles.fileStamp(edit.destination)
         }
+        DualPaneRelocationCoordinator.syncSessionsAfterRelocation(
+            from: target,
+            to: destination,
+            sessions: secondarySessionRegistry.activeSessions(),
+            ownPrepared: plans.own,
+            ownRepaired: repaired,
+            relatedPlan: plans.related,
+            relatedRepaired: relatedRepaired
+        )
         rebaseRelocatedSurfaces(snapshot: snapshot, from: target, to: destination)
         LeafspanWorkspaceSearchCache.shared.invalidate(path: target.standardizedFileURL.path)
         LeafspanWorkspaceSearchCache.shared.invalidate(path: destination.standardizedFileURL.path)
@@ -3812,7 +3841,7 @@ final class NotesModel: ObservableObject {
                 globalIndexHandled: indexPatched
             )
         }
-        updateRelocationStatusMessage(
+        message = DualPaneRelocationCoordinator.relocationStatusMessage(
             ownRepaired: repaired,
             relatedRepaired: relatedRepaired,
             plans: plans
@@ -3840,23 +3869,6 @@ final class NotesModel: ObservableObject {
             previewImage = newImage
         } else if let newLeafnote = rebased(snapshot.leafnote) {
             previewLeafnote = newLeafnote
-        }
-    }
-
-    private func updateRelocationStatusMessage(
-        ownRepaired: Bool?,
-        relatedRepaired: Bool,
-        plans: PreparedRelocationLinks
-    ) {
-        let skippedLinkSources = plans.related.skippedCloudFiles + plans.related.skippedUnavailableFiles
-        if ownRepaired == false || !relatedRepaired || plans.related.skippedAmbiguousLinks > 0 {
-            message = AppLanguage.current.text("Path changed, but some related links could not be preserved. Review affected notes.")
-        } else if skippedLinkSources > 0 {
-            message = "\(AppLanguage.current.text("Path changed. Some cloud-only or unavailable notes were not checked for links.")) (\(skippedLinkSources))"
-        } else if plans.own?.hasChanges == true || !plans.related.edits.isEmpty {
-            message = AppLanguage.current.text("Path changed and related links were updated.")
-        } else {
-            message = nil
         }
     }
 

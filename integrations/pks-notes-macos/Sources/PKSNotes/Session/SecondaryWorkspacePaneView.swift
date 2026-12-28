@@ -59,6 +59,22 @@ enum SecondaryPaneContent {
             return url.deletingPathExtension().lastPathComponent
         }
     }
+
+    func rebased(using mutation: WorkspacePathMutation) -> SecondaryPaneContent {
+        switch self {
+        case .emptyPicker:
+            return .emptyPicker
+        case .markdown(let session):
+            session.replacePath(mutation.oldURL, with: mutation.newURL)
+            return .markdown(session)
+        case .pdf(let url):
+            return .pdf(mutation.rebased(url) ?? url)
+        case .image(let url):
+            return .image(mutation.rebased(url) ?? url)
+        case .leafnote(let url):
+            return .leafnote(mutation.rebased(url) ?? url)
+        }
+    }
 }
 
 private final class FocusAwareSecondaryPDFView: PDFView {

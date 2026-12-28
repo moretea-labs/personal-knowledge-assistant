@@ -273,4 +273,140 @@ final class DualPaneCloseGuardAndSwapTests: XCTestCase {
         XCTAssertNotEqual(en, ja)
         XCTAssertNotEqual(zh, ja)
     }
+
+    func testRenameTargetSyncsCleanSecondarySessionDraftAndBaseline() async throws {
+        try await withIsolatedWorkspace { root, model in
+            let target = root.appendingPathComponent("Target.md")
+            let linking = root.appendingPathComponent("Linking.md")
+            try "# Target".write(to: target, atomically: true, encoding: .utf8)
+            try "See [Target](Target.md)".write(to: linking, atomically: true, encoding: .utf8)
+
+            model.openNote(target)
+            await waitForSelectedNote(model, target)
+
+            let owner = NSObject()
+            let secondarySession = DocumentSession(
+                fileURL: linking,
+                draft: "See [Target](Target.md)",
+                readingMode: .edit
+            )
+            model.registerSecondarySession(secondarySession, for: ObjectIdentifier(owner))
+            defer { model.registerSecondarySession(nil, for: ObjectIdentifier(owner)) }
+
+            let renamed = await model.renameItem(target, to: "TargetV2")
+            XCTAssertEqual(renamed?.lastPathComponent, "TargetV2.md")
+            XCTAssertEqual(try String(contentsOf: linking, encoding: .utf8), "See [Target](/TargetV2)")
+            XCTAssertEqual(secondarySession.draft, "See [Target](/TargetV2)")
+            XCTAssertEqual(secondarySession.baseline, "See [Target](/TargetV2)")
+            XCTAssertFalse(secondarySession.isDirty)
+
+            // Subsequent edit + flush must preserve the updated link instead of reverting it.
+            secondarySession.updateDraft(secondarySession.draft + "\nMore")
+            let flushResult = await DocumentSessionPersistence.flush(secondarySession)
+            XCTAssertEqual(flushResult, .saved)
+            XCTAssertEqual(try String(contentsOf: linking, encoding: .utf8), "See [Target](/TargetV2)\nMore")
+        }
+    }
+
+    func testRenameTargetFlushesDirtySecondarySessionBeforePreparingLinkRepair() async throws {
+        try await withIsolatedWorkspace { root, model in
+            let target = root.appendingPathComponent("Target.md")
+            let linking = root.appendingPathComponent("Linking.md")
+            try "# Target".write(to: target, atomically: true, encoding: .utf8)
+            try "# Linking".write(to: linking, atomically: true, encoding: .utf8)
+
+            model.openNote(target)
+            await waitForSelectedNote(model, target)
+
+            let owner = NSObject()
+            let secondarySession = DocumentSession(
+                fileURL: linking,
+                draft: "# Linking",
+                readingMode: .edit
+            )
+            secondarySession.updateDraft("# Linking\nDraft link [T](Target.md)")
+            model.registerSecondarySession(secondarySession, for: ObjectIdentifier(owner))
+            defer { model.registerSecondarySession(nil, for: ObjectIdentifier(owner)) }
+
+            let renamed = await model.renameItem(target, to: "TargetV2")
+            XCTAssertEqual(renamed?.lastPathComponent, "TargetV2.md")
+            let expected = "# Linking\nDraft link [T](/TargetV2)"
+            XCTAssertEqual(try String(contentsOf: linking, encoding: .utf8), expected)
+            XCTAssertEqual(secondarySession.draft, expected)
+            XCTAssertEqual(secondarySession.baseline, expected)
+            XCTAssertFalse(secondarySession.isDirty)
+        }
+    }
+
+    func testMoveDirtySecondarySessionFlushesUnsavedEditsAndSyncsRepairedLinks() async throws {
+        try await withIsolatedWorkspace { root, model in
+            let folderA = root.appendingPathComponent("FolderA", isDirectory: true)
+            let folderB = root.appendingPathComponent("FolderB", isDirectory: true)
+            try FileManager.default.createDirectory(at: folderA, withIntermediateDirectories: true)
+            try FileManager.default.createDirectory(at: folderB, withIntermediateDirectories: true)
+
+            let sibling = folderA.appendingPathComponent("Sibling.md")
+            let moving = folderA.appendingPathComponent("Sub.md")
+            let other = root.appendingPathComponent("Primary.md")
+            try "# Sibling".write(to: sibling, atomically: true, encoding: .utf8)
+            try "# Sub".write(to: moving, atomically: true, encoding: .utf8)
+            try "# Primary".write(to: other, atomically: true, encoding: .utf8)
+
+            model.openNote(other)
+            await waitForSelectedNote(model, other)
+
+            let owner = NSObject()
+            let secondarySession = DocumentSession(
+                fileURL: moving,
+                draft: "# Sub",
+                readingMode: .edit
+            )
+            secondarySession.updateDraft("# Sub\nSee [Sibling](Sibling.md)\nUnsaved edit")
+            model.registerSecondarySession(secondarySession, for: ObjectIdentifier(owner))
+            defer { model.registerSecondarySession(nil, for: ObjectIdentifier(owner)) }
+
+            let moved = await model.moveItem(moving, to: folderB)
+            let expectedURL = folderB.appendingPathComponent("Sub.md").standardizedFileURL
+            XCTAssertEqual(moved?.standardizedFileURL, expectedURL)
+            XCTAssertEqual(secondarySession.fileURL?.standardizedFileURL, expectedURL)
+            let expectedText = "# Sub\nSee [Sibling](/FolderA/Sibling)\nUnsaved edit"
+            XCTAssertEqual(try String(contentsOf: expectedURL, encoding: .utf8), expectedText)
+            XCTAssertEqual(secondarySession.draft, expectedText)
+            XCTAssertEqual(secondarySession.baseline, expectedText)
+            XCTAssertFalse(secondarySession.isDirty)
+        }
+    }
+
+    func testCopyFolderFlushesDirtySecondarySessionInsideCopiedSubtree() async throws {
+        try await withIsolatedWorkspace { root, model in
+            let sourceFolder = root.appendingPathComponent("Course", isDirectory: true)
+            let destRoot = root.appendingPathComponent("Archive", isDirectory: true)
+            try FileManager.default.createDirectory(at: sourceFolder, withIntermediateDirectories: true)
+            try FileManager.default.createDirectory(at: destRoot, withIntermediateDirectories: true)
+
+            let external = root.appendingPathComponent("Syllabus.md")
+            let note = sourceFolder.appendingPathComponent("Week1.md")
+            try "# Syllabus".write(to: external, atomically: true, encoding: .utf8)
+            try "# Week 1".write(to: note, atomically: true, encoding: .utf8)
+
+            let owner = NSObject()
+            let secondarySession = DocumentSession(
+                fileURL: note,
+                draft: "# Week 1",
+                readingMode: .edit
+            )
+            secondarySession.updateDraft("# Week 1\nRef [Syllabus](../Syllabus.md)\nFresh note")
+            model.registerSecondarySession(secondarySession, for: ObjectIdentifier(owner))
+            defer { model.registerSecondarySession(nil, for: ObjectIdentifier(owner)) }
+
+            let copiedFolder = await model.copyItem(sourceFolder, to: destRoot)
+            let copiedNote = destRoot.appendingPathComponent("Course/Week1.md")
+            XCTAssertEqual(copiedFolder?.standardizedFileURL, destRoot.appendingPathComponent("Course").standardizedFileURL)
+            XCTAssertFalse(secondarySession.isDirty)
+            XCTAssertEqual(
+                try String(contentsOf: copiedNote, encoding: .utf8),
+                "# Week 1\nRef [Syllabus](/Syllabus)\nFresh note"
+            )
+        }
+    }
 }

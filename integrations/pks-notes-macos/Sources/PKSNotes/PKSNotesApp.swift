@@ -4683,7 +4683,10 @@ struct NotesWindow: View {
     private func applyWindowPathMutation(_ mutation: WorkspacePathMutation) {
         mindMapPresentationStore.replacePath(mutation.oldURL, with: mutation.newURL)
         pdfAnnotationStore.replacePath(mutation.oldURL, with: mutation.newURL, in: model.root)
-        secondarySession?.replacePath(mutation.oldURL, with: mutation.newURL)
+        secondaryPane = secondaryPane?.rebased(using: mutation)
+        if let nav = secondaryPDFNavigation, let rebasedURL = mutation.rebased(nav.url) {
+            secondaryPDFNavigation = (url: rebasedURL, page: nav.page, anchor: nav.anchor, sequence: nav.sequence)
+        }
         workbenchState.replacePath(mutation.oldURL, with: mutation.newURL)
 
         if let current = loadedPDFURL, let rebased = mutation.rebased(current) {

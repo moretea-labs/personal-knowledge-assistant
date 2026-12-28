@@ -82,4 +82,49 @@ final class WorkspacePathMutationTests: XCTestCase {
         XCTAssertEqual(presentation.snapshot(for: newNote.path)?.zoom, 1.35)
         XCTAssertEqual(presentation.snapshot(for: newNote.path)?.collapsedNodeIDs, [3, 9])
     }
+
+    @MainActor
+    func testSecondaryPaneContentRebasesPDFImageLeafnoteAndMarkdownAcrossMutations() {
+        let oldFolder = URL(fileURLWithPath: "/tmp/Leafspan/Papers", isDirectory: true)
+        let newFolder = URL(fileURLWithPath: "/tmp/Leafspan/Archive/Papers", isDirectory: true)
+        let folderMutation = WorkspacePathMutation(oldURL: oldFolder, newURL: newFolder)
+
+        let oldPDF = oldFolder.appendingPathComponent("Paper.pdf")
+        let newPDF = newFolder.appendingPathComponent("Paper.pdf")
+        let oldImage = oldFolder.appendingPathComponent("Diagram.png")
+        let newImage = newFolder.appendingPathComponent("Diagram.png")
+        let oldBoard = oldFolder.appendingPathComponent("Sketch.leafnote")
+        let newBoard = newFolder.appendingPathComponent("Sketch.leafnote")
+        let oldNote = oldFolder.appendingPathComponent("Notes.md")
+        let newNote = newFolder.appendingPathComponent("Notes.md")
+        let unrelatedPDF = URL(fileURLWithPath: "/tmp/Leafspan/Other/Keep.pdf")
+
+        if case .pdf(let rebased) = SecondaryPaneContent.pdf(oldPDF).rebased(using: folderMutation) {
+            XCTAssertEqual(rebased, newPDF)
+        } else {
+            XCTFail("Expected rebased .pdf content")
+        }
+        if case .image(let rebased) = SecondaryPaneContent.image(oldImage).rebased(using: folderMutation) {
+            XCTAssertEqual(rebased, newImage)
+        } else {
+            XCTFail("Expected rebased .image content")
+        }
+        if case .leafnote(let rebased) = SecondaryPaneContent.leafnote(oldBoard).rebased(using: folderMutation) {
+            XCTAssertEqual(rebased, newBoard)
+        } else {
+            XCTFail("Expected rebased .leafnote content")
+        }
+        let session = DocumentSession(fileURL: oldNote, draft: "# Notes")
+        if case .markdown(let rebasedSession) = SecondaryPaneContent.markdown(session).rebased(using: folderMutation) {
+            XCTAssertEqual(rebasedSession.fileURL, newNote)
+        } else {
+            XCTFail("Expected rebased .markdown content")
+        }
+        if case .pdf(let untouched) = SecondaryPaneContent.pdf(unrelatedPDF).rebased(using: folderMutation) {
+            XCTAssertEqual(untouched, unrelatedPDF)
+        } else {
+            XCTFail("Expected unrelated .pdf to remain untouched")
+        }
+        XCTAssertTrue(SecondaryPaneContent.emptyPicker.rebased(using: folderMutation).isEmptyPicker)
+    }
 }

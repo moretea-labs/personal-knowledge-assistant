@@ -222,6 +222,7 @@ struct WindowCloseGuard: NSViewRepresentable {
                 secondarySession,
                 for: ObjectIdentifier(self)
             )
+            model?.registerSecondarySession(secondarySession, for: ObjectIdentifier(self))
             installMonitorsIfNeeded()
 
             if !isNewWindow, window.delegate === self { return }
@@ -243,6 +244,7 @@ struct WindowCloseGuard: NSViewRepresentable {
                 nil,
                 for: ObjectIdentifier(self)
             )
+            model?.registerSecondarySession(nil, for: ObjectIdentifier(self))
             if let mouseDownMonitor {
                 NSEvent.removeMonitor(mouseDownMonitor)
                 self.mouseDownMonitor = nil
