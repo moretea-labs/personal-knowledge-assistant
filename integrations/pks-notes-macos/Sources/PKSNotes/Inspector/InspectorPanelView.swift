@@ -39,6 +39,8 @@ struct InspectorPanelView: View {
     var onOpenCitedRegionSource: (PDFCitedRegion) -> Void = { _ in }
     let onExportPDFAnnotations: () -> Void
     let onProjectPDFToMindMap: () -> Void
+    var onStartPDFStudyReview: () -> Void = {}
+    var onExportPDFStudyDigest: () -> Void = {}
 
     var inspectedDocumentTitle: String? = nil
     var inspectedDocumentIcon: String = "doc.text"
@@ -647,105 +649,18 @@ struct InspectorPanelView: View {
     }
 
     private func pdfAnnotationsFilterBar(pdf: URL) -> some View {
-        let isChinese = language.resolved == .simplifiedChinese
         let allItems = pdfAnnotationStore.annotations(for: pdf, in: model.root)
-
-        return HStack(spacing: 6) {
-                Button {
-                    selectedAnnotationColorFilter = nil
-                } label: {
-                    Text(isChinese ? "全部" : "All")
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(selectedAnnotationColorFilter == nil ? .primary : .secondary)
-                        .padding(.horizontal, 8)
-                        .frame(height: 22)
-                        .background(
-                            selectedAnnotationColorFilter == nil
-                                ? Color.primary.opacity(colorScheme == .dark ? 0.14 : 0.08)
-                                : .clear,
-                            in: Capsule()
-                        )
-                }
-                .buttonStyle(.plain)
-                .accessibilityAddTraits(selectedAnnotationColorFilter == nil ? .isSelected : [])
-                .accessibilityRemoveTraits(selectedAnnotationColorFilter == nil ? [] : .isSelected)
-                .accessibilityIdentifier("pks-pdf-color-filter-all")
-
-                ForEach(PDFHighlightColor.allCases) { color in
-                    Button {
-                        selectedAnnotationColorFilter = (selectedAnnotationColorFilter == color) ? nil : color
-                    } label: {
-                        Circle()
-                            .fill(color.swiftUIColor)
-                            .frame(width: 12, height: 12)
-                            .overlay {
-                                if selectedAnnotationColorFilter == color {
-                                    Circle()
-                                        .strokeBorder(Color.primary, lineWidth: 1.5)
-                                        .padding(-2)
-                                }
-                            }
-                            .frame(width: 20, height: 22)
-                            .contentShape(Circle())
-                    }
-                    .buttonStyle(.plain)
-                    .help(color.label(chinese: isChinese))
-                    .accessibilityLabel(isChinese ? "按\(color.label(chinese: true))批注筛选" : "Filter by \(color.label(chinese: false)) highlights")
-                    .accessibilityAddTraits(selectedAnnotationColorFilter == color ? .isSelected : [])
-                    .accessibilityRemoveTraits(selectedAnnotationColorFilter == color ? [] : .isSelected)
-                    .accessibilityIdentifier("pks-pdf-color-filter-\(color.rawValue)")
-                }
-
-                Spacer()
-
-                if !allItems.isEmpty && model.root != nil {
-                    Button {
-                        onExportPDFAnnotations()
-                    } label: {
-                        HStack(spacing: 4) {
-                            LeafspanIcon(systemName: "doc.badge.plus", size: 12)
-                            Text(isChinese ? "汇总为笔记" : "Export Note")
-                                .font(.system(size: 11, weight: .medium))
-                        }
-                        .padding(.horizontal, 9)
-                        .frame(height: 22)
-                        .background(.ultraThinMaterial, in: Capsule())
-                        .overlay {
-                            Capsule()
-                                .strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.5)
-                                .allowsHitTesting(false)
-                        }
-                    }
-                    .buttonStyle(.plain)
-                    .help(isChinese ? "将全部高亮与批注导出为一篇结构化 Markdown 笔记" : "Export all highlights and notes to a Markdown note")
-                    .accessibilityIdentifier("pks-pdf-export-annotations")
-                }
-
-                if model.root != nil {
-                    Button {
-                        onProjectPDFToMindMap()
-                    } label: {
-                        HStack(spacing: 4) {
-                            LeafspanIcon(systemName: "point.3.connected.trianglepath.dotted", size: 12)
-                            Text(isChinese ? "思维导图" : "Mind Map")
-                                .font(.system(size: 11, weight: .medium))
-                        }
-                        .padding(.horizontal, 9)
-                        .frame(height: 22)
-                        .background(.ultraThinMaterial, in: Capsule())
-                        .overlay {
-                            Capsule()
-                                .strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.5)
-                                .allowsHitTesting(false)
-                        }
-                    }
-                    .buttonStyle(.plain)
-                    .help(isChinese ? "将 PDF 目录与高亮批注投影为可编辑思维导图并保留页码回链" : "Project PDF outline and highlights into an editable Mind Map with page backlinks")
-                    .accessibilityIdentifier("pks-pdf-project-mindmap")
-                }
-            }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
+        return MacPDFAnnotationsToolbar(
+            language: language,
+            colorScheme: colorScheme,
+            hasWorkspaceRoot: model.root != nil,
+            hasAnnotations: !allItems.isEmpty,
+            selectedColorFilter: $selectedAnnotationColorFilter,
+            onStartStudyReview: onStartPDFStudyReview,
+            onExportStudyDigest: onExportPDFStudyDigest,
+            onExportAnnotations: onExportPDFAnnotations,
+            onProjectToMindMap: onProjectPDFToMindMap
+        )
     }
 
     @ViewBuilder

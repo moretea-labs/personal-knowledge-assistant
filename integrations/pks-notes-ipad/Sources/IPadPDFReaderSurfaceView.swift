@@ -59,6 +59,7 @@ struct IPadPDFReaderSurfaceView<HighlightsPopover: View>: View {
     @Binding var showsPageManager: Bool
     @Binding var showsExportSheet: Bool
     @Binding var showsHighlightReview: Bool
+    @Binding var highlightReviewSession: LeafspanPDFHighlightReviewSession?
     @Binding var pdfBookmarks: [LeafspanPDFBookmark]
     @Binding var editingPDFNoteTarget: IPadPDFNoteDraft?
     @Binding var editingPDFNoteText: String
@@ -345,10 +346,20 @@ struct IPadPDFReaderSurfaceView<HighlightsPopover: View>: View {
                 )
             }
             .sheet(isPresented: $showsHighlightReview) {
+                let entries = highlightDigestEntries()
                 IPadPDFHighlightReviewSheet(
                     title: url.deletingPathExtension().lastPathComponent,
-                    entries: highlightDigestEntries(),
+                    entries: entries,
                     theme: theme,
+                    session: Binding(
+                        get: {
+                            IPadPDFDocumentHelpers.reconciledReviewSession(
+                                highlightReviewSession,
+                                entries: entries
+                            )
+                        },
+                        set: { highlightReviewSession = $0 }
+                    ),
                     onJumpToPage: { page in
                         currentPage = min(max(1, page), max(1, document.pageCount))
                     }

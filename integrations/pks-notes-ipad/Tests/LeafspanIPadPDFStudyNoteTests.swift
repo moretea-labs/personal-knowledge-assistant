@@ -847,4 +847,88 @@ final class LeafspanIPadPDFStudyNoteTests: XCTestCase {
         XCTAssertNil(studyNoteError)
         XCTAssertNil(highlightRequest)
     }
+
+    func testResolvedDigestLanguageSupportsJapaneseAndChineseAndEnglish() {
+        XCTAssertEqual(
+            IPadPDFDocumentHelpers.resolvedDigestLanguage(
+                bundleLocalizations: ["ja"],
+                preferredLanguages: ["en-US"]
+            ),
+            .japanese
+        )
+        XCTAssertEqual(
+            IPadPDFDocumentHelpers.resolvedDigestLanguage(
+                bundleLocalizations: ["zh-Hans"],
+                preferredLanguages: ["en-US"]
+            ),
+            .simplifiedChinese
+        )
+        XCTAssertEqual(
+            IPadPDFDocumentHelpers.resolvedDigestLanguage(
+                bundleLocalizations: ["en"],
+                preferredLanguages: ["en-US"]
+            ),
+            .english
+        )
+    }
+
+    func testPrepareDigestExportResolvesJapaneseOutputConflictsAndCloudGuard() throws {
+        let dir = try makeTempDir()
+        let pdfURL = dir.appendingPathComponent("Quantum.pdf")
+        try Data("%PDF-1.4\n".utf8).write(to: pdfURL)
+
+        let entries = [
+            LeafspanPDFHighlightDigestEntry(
+                id: "1",
+                pageNumber: 2,
+                kind: .note,
+                excerpt: "Wave function collapse",
+                note: "Review Copenhagen"
+            )
+        ]
+
+        let first = IPadPDFDocumentHelpers.prepareDigestExport(
+            pdfURL: pdfURL,
+            entries: entries,
+            bundleLocalizations: ["ja"],
+            preferredLanguages: ["ja-JP"]
+        )
+        guard case .write(let destURL, let markdown) = first else {
+            return XCTFail("Expected direct write preparation")
+        }
+        XCTAssertEqual(destURL.lastPathComponent, "Quantum - Digest.md")
+        XCTAssertTrue(markdown.contains("# Quantum — 学習ダイジェスト"))
+        XCTAssertTrue(markdown.contains("## 2 ページ"))
+        XCTAssertTrue(markdown.contains("> **[メモ]** Wave function collapse"))
+        XCTAssertTrue(markdown.contains("メモ：Review Copenhagen"))
+
+        try Data(markdown.utf8).write(to: destURL)
+        let second = IPadPDFDocumentHelpers.prepareDigestExport(
+            pdfURL: pdfURL,
+            entries: entries,
+            bundleLocalizations: ["en"],
+            preferredLanguages: ["en-US"]
+        )
+        guard case .needsResolution(let existingURL, let newCopyURL, let isCloudPlaceholder, _) = second else {
+            return XCTFail("Expected conflict resolution when Digest.md already exists")
+        }
+        XCTAssertEqual(existingURL, destURL)
+        XCTAssertEqual(newCopyURL.lastPathComponent, "Quantum - Digest 2.md")
+        XCTAssertFalse(isCloudPlaceholder)
+    }
+
+    func testReconciledReviewSessionPreservesProgressAcrossJumpAndEdits() {
+        let e1 = LeafspanPDFHighlightDigestEntry(id: "a", pageNumber: 1, excerpt: "Alpha")
+        let e2 = LeafspanPDFHighlightDigestEntry(id: "b", pageNumber: 3, excerpt: "Beta", note: "Remember")
+        var session = IPadPDFDocumentHelpers.reconciledReviewSession(nil, entries: [e1, e2])
+        session.markAgain()
+        XCTAssertEqual(session.requeuedCount, 1)
+        XCTAssertEqual(session.currentCard?.id, "b")
+
+        let e3 = LeafspanPDFHighlightDigestEntry(id: "c", pageNumber: 4, excerpt: "Gamma")
+        let resumed = IPadPDFDocumentHelpers.reconciledReviewSession(session, entries: [e1, e2, e3])
+        XCTAssertEqual(resumed.requeuedCount, 1)
+        XCTAssertEqual(resumed.currentCard?.id, "b")
+        XCTAssertEqual(resumed.queue.map { resumed.cards[$0].id }, ["b", "a", "c"])
+    }
 }

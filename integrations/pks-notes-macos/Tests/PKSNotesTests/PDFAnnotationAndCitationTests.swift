@@ -1132,6 +1132,71 @@ final class PDFAnnotationAndCitationTests: XCTestCase {
             )
         )
     }
+
+    func testMacPDFStudyDigestSupportMapsKindsCitationsAndLanguages() throws {
+        let root = try makeTempWorkspace()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let pdf = root.appendingPathComponent("Dynamics.pdf")
+        try Data("%PDF-1.4\n".utf8).write(to: pdf)
+
+        let annotations = [
+            PDFStudyAnnotation(
+                pdfKey: "Dynamics.pdf",
+                page: 3,
+                quote: "F = ma",
+                note: "Newton's second law",
+                color: .yellow,
+                kind: .underline
+            ),
+            PDFStudyAnnotation(
+                pdfKey: "Dynamics.pdf",
+                page: 7,
+                quote: "",
+                note: "Ask about boundary conditions",
+                color: .blue,
+                kind: .note
+            ),
+        ]
+
+        let jaPrep = MacPDFStudyDigestSupport.prepareDigestExport(
+            pdfURL: pdf,
+            annotations: annotations,
+            root: root,
+            language: .japanese
+        )
+        guard case .write(let destURL, let jaMarkdown) = jaPrep else {
+            return XCTFail("Expected direct write for new digest")
+        }
+        XCTAssertEqual(destURL.lastPathComponent, "Dynamics - Digest.md")
+        XCTAssertTrue(jaMarkdown.contains("# Dynamics — 学習ダイジェスト"))
+        XCTAssertTrue(jaMarkdown.contains("> **[下線]** F = ma"))
+        XCTAssertTrue(jaMarkdown.contains("メモ：Newton's second law"))
+        XCTAssertTrue(jaMarkdown.contains("> **[メモ]** Ask about boundary conditions"))
+        XCTAssertTrue(jaMarkdown.contains("[p.3](/Dynamics.pdf#page=3)"))
+
+        try Data(jaMarkdown.utf8).write(to: destURL)
+        let conflictPrep = MacPDFStudyDigestSupport.prepareDigestExport(
+            pdfURL: pdf,
+            annotations: annotations,
+            root: root,
+            language: .simplifiedChinese
+        )
+        guard case .needsResolution(let existingURL, let newCopyURL, let isCloudPlaceholder, let zhMarkdown) = conflictPrep else {
+            return XCTFail("Expected existing digest conflict resolution")
+        }
+        XCTAssertEqual(existingURL, destURL)
+        XCTAssertEqual(newCopyURL.lastPathComponent, "Dynamics - Digest 2.md")
+        XCTAssertFalse(isCloudPlaceholder)
+        XCTAssertTrue(zhMarkdown.contains("# Dynamics — 复习提纲"))
+
+        let entries = MacPDFStudyDigestSupport.digestEntries(from: annotations, pdfURL: pdf, root: root)
+        var session = MacPDFStudyDigestSupport.reconciledReviewSession(nil, entries: entries)
+        session.markAgain()
+        let resumed = MacPDFStudyDigestSupport.reconciledReviewSession(session, entries: entries)
+        XCTAssertEqual(resumed.requeuedCount, 1)
+        XCTAssertEqual(resumed.currentCard?.pageNumber, 7)
+    }
 }
 
 @MainActor

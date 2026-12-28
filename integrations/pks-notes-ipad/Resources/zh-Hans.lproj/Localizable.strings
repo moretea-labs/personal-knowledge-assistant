@@ -826,6 +826,12 @@
 "Review Again" = "重新复习";
 "Exported digest to %@" = "已导出提纲至 %@";
 "Unable to export study digest." = "无法导出复习提纲。";
+"Restart" = "重新开始";
+"Study Digest Already Exists" = "复习提纲已存在";
+"Replace Existing" = "覆盖更新";
+"Save as New Copy" = "另存为副本";
+"%@ already exists. Replace it with the latest highlights or save a new copy?" = "%@ 已存在。要用最新高亮覆盖更新，还是另存为新副本？";
+"PDF is in iCloud Drive and not downloaded yet." = "此 PDF 仍在 iCloud 云盘中，尚未下载到本地。";
 "Face ID" = "面容 ID";
 "Touch ID" = "触控 ID";
 "Optic ID" = "虹膜 ID";

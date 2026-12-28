@@ -826,6 +826,12 @@
 "Review Again" = "もう一度復習";
 "Exported digest to %@" = "ダイジェストを %@ に書き出しました";
 "Unable to export study digest." = "学習ダイジェストを書き出せませんでした。";
+"Restart" = "やり直す";
+"Study Digest Already Exists" = "学習ダイジェストは既に存在します";
+"Replace Existing" = "既存のファイルを更新";
+"Save as New Copy" = "新しいコピーとして保存";
+"%@ already exists. Replace it with the latest highlights or save a new copy?" = "%@ は既に存在します。最新のハイライトで更新しますか、それとも新しいコピーとして保存しますか？";
+"PDF is in iCloud Drive and not downloaded yet." = "この PDF は iCloud Drive 上にあり、まだローカルにダウンロードされていません。";
 "Face ID" = "Face ID";
 "Touch ID" = "Touch ID";
 "Optic ID" = "Optic ID";

@@ -181,6 +181,63 @@ extension IPadPDFDocumentHelpers {
         }
     }
 
+    static func resolvedDigestLanguage(
+        bundleLocalizations: [String] = Bundle.main.preferredLocalizations,
+        preferredLanguages: [String] = Locale.preferredLanguages
+    ) -> LeafspanStudyLanguage {
+        LeafspanStudyLanguage.resolve(preferredLanguages: bundleLocalizations + preferredLanguages)
+    }
+
+    enum DigestExportPreparation: Equatable {
+        case cloudUnavailable
+        case write(url: URL, markdown: String)
+        case needsResolution(existingURL: URL, newCopyURL: URL, isCloudPlaceholder: Bool, markdown: String)
+    }
+
+    static func prepareDigestExport(
+        pdfURL: URL,
+        entries: [LeafspanPDFHighlightDigestEntry],
+        bundleLocalizations: [String] = Bundle.main.preferredLocalizations,
+        preferredLanguages: [String] = Locale.preferredLanguages,
+        fileManager: FileManager = .default
+    ) -> DigestExportPreparation {
+        let language = resolvedDigestLanguage(
+            bundleLocalizations: bundleLocalizations,
+            preferredLanguages: preferredLanguages
+        )
+        let title = pdfURL.deletingPathExtension().lastPathComponent
+        let markdown = LeafspanPDFHighlightDigestFormatter.markdown(
+            title: title,
+            entries: entries,
+            includeNotes: true,
+            language: language
+        )
+        switch LeafspanPDFHighlightDigestFormatter.resolveDigestDestination(for: pdfURL, fileManager: fileManager) {
+        case .cloudUnavailable:
+            return .cloudUnavailable
+        case .writeDirect(let destURL):
+            return .write(url: destURL, markdown: markdown)
+        case .existingConflict(let existingURL, let newCopyURL, let isCloudPlaceholder):
+            return .needsResolution(
+                existingURL: existingURL,
+                newCopyURL: newCopyURL,
+                isCloudPlaceholder: isCloudPlaceholder,
+                markdown: markdown
+            )
+        }
+    }
+
+    static func reconciledReviewSession(
+        _ existing: LeafspanPDFHighlightReviewSession?,
+        entries: [LeafspanPDFHighlightDigestEntry]
+    ) -> LeafspanPDFHighlightReviewSession {
+        guard var session = existing else {
+            return LeafspanPDFHighlightReviewSession(entries: entries)
+        }
+        session.reconciled(with: entries)
+        return session
+    }
+
     static func createStudyNote(for pdfURL: URL) throws -> URL {
         let directory = pdfURL.deletingLastPathComponent()
         let title = pdfURL.deletingPathExtension().lastPathComponent

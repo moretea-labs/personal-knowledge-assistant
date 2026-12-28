@@ -1,65 +1,28 @@
 import SwiftUI
 import LeafspanShared
 
-enum IPadPDFHighlightReviewCardContent: Equatable, Sendable {
-    case excerptWithNote(excerpt: String, note: String)
-    case excerptOnly(excerpt: String)
-    case noteOnly(note: String)
-
-    init(entry: LeafspanPDFHighlightDigestEntry) {
-        let excerpt = entry.excerpt.trimmingCharacters(in: .whitespacesAndNewlines)
-        let note = entry.note?.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !excerpt.isEmpty, let note, !note.isEmpty {
-            self = .excerptWithNote(excerpt: excerpt, note: note)
-        } else if !excerpt.isEmpty {
-            self = .excerptOnly(excerpt: excerpt)
-        } else {
-            self = .noteOnly(note: note ?? "")
-        }
-    }
-
-    var canRevealNote: Bool {
-        if case .excerptWithNote = self { return true }
-        return false
-    }
-
-    var isNoteOnly: Bool {
-        if case .noteOnly = self { return true }
-        return false
-    }
-
-    var primaryText: String {
-        switch self {
-        case .excerptWithNote(let excerpt, _), .excerptOnly(let excerpt):
-            return excerpt
-        case .noteOnly(let note):
-            return note
-        }
-    }
-
-    var revealedNoteText: String? {
-        if case .excerptWithNote(_, let note) = self { return note }
-        return nil
-    }
-}
+typealias IPadPDFHighlightReviewCardContent = LeafspanPDFHighlightReviewCardContent
 
 struct IPadPDFHighlightReviewSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     let title: String
+    let entries: [LeafspanPDFHighlightDigestEntry]
     let theme: IPadActiveTheme
-    @State private var session: LeafspanPDFHighlightReviewSession
+    @Binding var session: LeafspanPDFHighlightReviewSession
     let onJumpToPage: (Int) -> Void
 
     init(
         title: String,
         entries: [LeafspanPDFHighlightDigestEntry],
         theme: IPadActiveTheme,
+        session: Binding<LeafspanPDFHighlightReviewSession>,
         onJumpToPage: @escaping (Int) -> Void
     ) {
         self.title = title
+        self.entries = entries
         self.theme = theme
-        self._session = State(initialValue: LeafspanPDFHighlightReviewSession(entries: entries))
+        self._session = session
         self.onJumpToPage = onJumpToPage
     }
 
@@ -82,11 +45,27 @@ struct IPadPDFHighlightReviewSheet: View {
             .navigationTitle(String(localized: "Study Review"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                if !session.isComplete && (session.reviewedCount > 0 || session.requeuedCount > 0) {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button(String(localized: "Restart")) {
+                            withAnimation(.easeInOut(duration: 0.18)) {
+                                session.restart()
+                            }
+                        }
+                        .accessibilityIdentifier("leafspan.pdf.review.toolbarRestart")
+                    }
+                }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button(String(localized: "Done")) { dismiss() }
                         .accessibilityIdentifier("leafspan.pdf.review.done")
                 }
             }
+        }
+        .onAppear {
+            session.reconciled(with: entries)
+        }
+        .onChange(of: entries) { _, nextEntries in
+            session.reconciled(with: nextEntries)
         }
     }
 

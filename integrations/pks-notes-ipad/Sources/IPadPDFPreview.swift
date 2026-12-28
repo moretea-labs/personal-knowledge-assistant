@@ -40,6 +40,8 @@ struct PDFFilePreview: View {
     @State private var showsPageManager = false
     @State private var showsExportSheet = false
     @State private var showsHighlightReview = false
+    @State private var highlightReviewSession: LeafspanPDFHighlightReviewSession?
+    @State private var pendingDigestConflict: IPadPendingDigestConflict?
     @StateObject private var annotations = IPadPDFAnnotationSession()
     @StateObject private var searchSession = IPadPDFSearchSession()
     @StateObject private var highlightsFollowUp = IPadPDFHighlightsFollowUpController()
@@ -176,6 +178,8 @@ struct PDFFilePreview: View {
                 document = nil
                 loadedDocumentURL = nil
                 resetAllModals()
+                highlightReviewSession = nil
+                pendingDigestConflict = nil
                 currentPage = max(1, initialPage ?? 1)
             }
             let hadCachedDocument = (document != nil && loadedDocumentURL?.standardizedFileURL.path == targetURL.path)
@@ -183,6 +187,8 @@ struct PDFFilePreview: View {
                 document = nil
                 loadedDocumentURL = nil
                 resetAllModals()
+                highlightReviewSession = nil
+                pendingDigestConflict = nil
                 currentPage = max(1, initialPage ?? 1)
                 focusedSelection = nil
                 jumpResolution = nil
@@ -316,7 +322,9 @@ struct PDFFilePreview: View {
                     }
                 },
                 pdfSaveErrorMessage: $annotations.saveErrorMessage,
-                studyNoteError: $studyNoteError
+                studyNoteError: $studyNoteError,
+                pendingDigestConflict: $pendingDigestConflict,
+                onWriteDigestToURL: writeDigestMarkdown
             )
         )
 
@@ -411,6 +419,7 @@ struct PDFFilePreview: View {
             showsPageManager: $showsPageManager,
             showsExportSheet: $showsExportSheet,
             showsHighlightReview: $showsHighlightReview,
+            highlightReviewSession: $highlightReviewSession,
             pdfBookmarks: $pdfBookmarks,
             editingPDFNoteTarget: $editingPDFNoteTarget,
             editingPDFNoteText: $editingPDFNoteText,
@@ -712,6 +721,10 @@ struct PDFFilePreview: View {
             onExportDigest: exportHighlightsDigestNote,
             onStartReview: {
                 showsPDFHighlights = false
+                highlightReviewSession = IPadPDFDocumentHelpers.reconciledReviewSession(
+                    highlightReviewSession,
+                    entries: highlightDigestEntries()
+                )
                 showsHighlightReview = true
             },
             onSelectCitedRegion: { region in
@@ -739,15 +752,22 @@ struct PDFFilePreview: View {
     private func exportHighlightsDigestNote() {
         let entries = highlightDigestEntries()
         guard !entries.isEmpty else { return }
-        let isChinese = Locale.preferredLanguages.first?.hasPrefix("zh") == true
-        let title = url.deletingPathExtension().lastPathComponent
-        let markdown = LeafspanPDFHighlightDigestFormatter.markdown(
-            title: title,
-            entries: entries,
-            includeNotes: true,
-            localizedChinese: isChinese
-        )
-        let digestURL = LeafspanPDFHighlightDigestFormatter.uniqueDigestURL(for: url)
+        switch IPadPDFDocumentHelpers.prepareDigestExport(pdfURL: url, entries: entries) {
+        case .cloudUnavailable:
+            annotations.showStatus(String(localized: "PDF is in iCloud Drive and not downloaded yet."))
+        case .write(let digestURL, let markdown):
+            writeDigestMarkdown(to: digestURL, markdown: markdown)
+        case .needsResolution(let existingURL, let newCopyURL, let isCloudPlaceholder, let markdown):
+            pendingDigestConflict = IPadPendingDigestConflict(
+                existingURL: existingURL,
+                newCopyURL: newCopyURL,
+                isCloudPlaceholder: isCloudPlaceholder,
+                markdown: markdown
+            )
+        }
+    }
+
+    private func writeDigestMarkdown(to digestURL: URL, markdown: String) {
         do {
             try LeafspanCoordinatedFileIO.coordinatedWrite(Data(markdown.utf8), to: digestURL)
             workspace.refresh()

@@ -563,6 +563,7 @@ struct NotesWindow: View {
     @StateObject private var pdfAnnotationStore = PDFAnnotationStore()
     @StateObject private var mindMapPresentationStore = MindMapPresentationStore()
     @State private var showingPDFAnnotations = false
+    @StateObject private var pdfStudyState = MacPDFStudyReviewState()
     @AppStorage("leafspan.pdfStudySplitRatio") private var pdfStudySplitRatio: Double = 0.55
     @AppStorage("leafspan.markdownSplitRatio") private var markdownSplitRatio: Double = 0.50
     @AppStorage("leafspan.dualMarkdownSplitRatio") private var dualMarkdownSplitRatio: Double = 0.50
@@ -1201,6 +1202,15 @@ struct NotesWindow: View {
                 )
             }
         }
+        .modifier(MacPDFStudyDigestModals(
+            state: pdfStudyState,
+            pdfAnnotationStore: pdfAnnotationStore,
+            workspaceRoot: model.root,
+            fallbackPDFURL: inspectedPDFURL ?? model.previewPDF,
+            language: language,
+            onJumpToPage: { (inspectedIsSecondary ? secondaryPDFReaderController : pdfReaderController).goToPage($0) },
+            onWriteDigest: { writePDFStudyDigest(to: $0, markdown: $1, pdf: $2) }
+        ))
         .interactiveDismissDisabled(pdfCaptureTask != nil)
         .alert(language.text("Discard Draft?"), isPresented: Binding(
             get: { draftToDiscard != nil }, set: { if !$0 { draftToDiscard = nil } }
@@ -6899,6 +6909,12 @@ struct NotesWindow: View {
             onProjectPDFToMindMap: {
                 projectCurrentPDFToMindMap()
             },
+            onStartPDFStudyReview: {
+                let pdf = inspectedPDFURL ?? model.previewPDF
+                let items = pdf.map { pdfAnnotationStore.annotations(for: $0, in: model.root) } ?? []
+                pdfStudyState.startReview(pdf: pdf, annotations: items, root: model.root)
+            },
+            onExportPDFStudyDigest: { triggerPDFStudyDigestExport() },
             inspectedDocumentTitle: inspectedDocumentTitle,
             inspectedDocumentIcon: inspectedDocumentIcon,
             inspectedDocumentURL: inspectedDocumentURL,
@@ -7924,30 +7940,46 @@ struct NotesWindow: View {
     @MainActor
     private func exportCurrentPDFAnnotationsToNote(for targetPDF: URL? = nil) {
         guard ProAccess.allows(.pdfStudyExport, unlocked: purchases.unlocked) else { presentProPaywall(.pdfStudyExport); return }
-        guard let pdf = targetPDF ?? inspectedPDFURL ?? model.previewPDF,
-              let root = model.root else { return }
-        let isChinese = language.resolved == .simplifiedChinese
-        let markdown = pdfAnnotationStore.exportMarkdown(for: pdf, in: root, chinese: isChinese)
-        guard !markdown.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        guard let pdf = targetPDF ?? inspectedPDFURL ?? model.previewPDF, let root = model.root else { return }
+        pdfStudyState.exportAnnotationsNote(
+            for: pdf, root: root, annotationStore: pdfAnnotationStore, language: language,
+            onFailure: { model.message = $0 },
+            onSuccess: { url, sourcePDF in handleExportedPDFStudyNote(url, for: sourcePDF, showMindMap: false) }
+        )
+    }
 
-        let pdfStem = pdf.deletingPathExtension().lastPathComponent
-        let baseName = isChinese ? "\(pdfStem) 批注汇总" : "\(pdfStem) Highlights"
-        let folder = pdf.deletingLastPathComponent()
-        Task {
-            let candidate = await Task.detached(priority: .userInitiated) { () -> URL? in
-                PDFStudyExportHelper.writeUniqueMarkdown(Data(markdown.utf8), directory: folder, baseName: baseName)
-            }.value
-            guard let candidate else {
-                model.message = isChinese ? "批注导出失败，无法写入文件。" : "Could not export PDF annotations to disk."
-                return
-            }
-            model.refresh()
-            if model.previewPDF?.standardizedFileURL == pdf.standardizedFileURL {
-                model.openStudyNote(candidate); showingMindMap = false; compactStudyShowsStudyPane = true
-                setReadingMode(.read, identity: candidate.path)
-                try? await Task.sleep(nanoseconds: 150_000_000); syncPDFOverlays(forceRescan: true, preserveExistingCitedRegions: true)
-            } else { activePane = .primary; model.openFile(candidate) }
-        }
+    private func triggerPDFStudyDigestExport() {
+        let pdf = inspectedPDFURL ?? model.previewPDF
+        let items = pdf.map { pdfAnnotationStore.annotations(for: $0, in: model.root) } ?? []
+        pdfStudyState.exportDigest(
+            pdf: pdf, annotations: items, root: model.root, language: language,
+            onCloudUnavailable: { model.message = language.text("PDF is in iCloud Drive and not downloaded yet.") },
+            onWrite: { writePDFStudyDigest(to: $0, markdown: $1, pdf: $2) }
+        )
+    }
+
+    private func writePDFStudyDigest(to destURL: URL, markdown: String, pdf: URL) {
+        pdfStudyState.writeDigest(
+            to: destURL, markdown: markdown, pdf: pdf, language: language,
+            onFailure: { model.message = $0 },
+            onSuccess: { url, sourcePDF, msg in handleExportedPDFStudyNote(url, for: sourcePDF, showMindMap: false, message: msg) }
+        )
+    }
+
+    @MainActor
+    private func handleExportedPDFStudyNote(_ candidate: URL, for pdf: URL, showMindMap: Bool, message: String? = nil) {
+        Task { await openExportedPDFStudyMarkdown(candidate, for: pdf, showMindMap: showMindMap, message: message) }
+    }
+
+    @MainActor
+    private func openExportedPDFStudyMarkdown(_ candidate: URL, for pdf: URL, showMindMap: Bool, message: String? = nil) async {
+        model.refresh()
+        if model.previewPDF?.standardizedFileURL == pdf.standardizedFileURL {
+            model.openStudyNote(candidate); showingMindMap = showMindMap; compactStudyShowsStudyPane = true
+            if !showMindMap { setReadingMode(.read, identity: candidate.path) }
+            try? await Task.sleep(nanoseconds: 150_000_000); syncPDFOverlays(forceRescan: true, preserveExistingCitedRegions: true)
+        } else { activePane = .primary; model.openFile(candidate); if showMindMap { showingMindMap = true } }
+        if let message { model.message = message }
     }
 
     private func projectCurrentPDFToMindMap(for targetPDF: URL? = nil) {
@@ -7966,11 +7998,7 @@ struct NotesWindow: View {
                 }
                 return
             }
-            model.refresh()
-            if model.previewPDF?.standardizedFileURL == pdf.standardizedFileURL {
-                model.openStudyNote(candidate); showingMindMap = true; compactStudyShowsStudyPane = true
-                try? await Task.sleep(nanoseconds: 150_000_000); syncPDFOverlays(forceRescan: true, preserveExistingCitedRegions: true)
-            } else { activePane = .primary; model.openFile(candidate); showingMindMap = true }
+            await openExportedPDFStudyMarkdown(candidate, for: pdf, showMindMap: true)
         }
     }
 

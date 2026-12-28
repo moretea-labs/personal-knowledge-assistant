@@ -826,6 +826,12 @@
 "Review Again" = "Review Again";
 "Exported digest to %@" = "Exported digest to %@";
 "Unable to export study digest." = "Unable to export study digest.";
+"Restart" = "Restart";
+"Study Digest Already Exists" = "Study Digest Already Exists";
+"Replace Existing" = "Replace Existing";
+"Save as New Copy" = "Save as New Copy";
+"%@ already exists. Replace it with the latest highlights or save a new copy?" = "%@ already exists. Replace it with the latest highlights or save a new copy?";
+"PDF is in iCloud Drive and not downloaded yet." = "PDF is in iCloud Drive and not downloaded yet.";
 "Face ID" = "Face ID";
 "Touch ID" = "Touch ID";
 "Optic ID" = "Optic ID";

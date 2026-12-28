@@ -528,6 +528,13 @@ final class IPadPDFDeferredSheetActionController: ObservableObject {
     }
 }
 
+struct IPadPendingDigestConflict: Equatable {
+    let existingURL: URL
+    let newCopyURL: URL
+    let isCloudPlaceholder: Bool
+    let markdown: String
+}
+
 struct IPadPDFModalsModifier: ViewModifier {
     @Binding var isChoosingStudyNote: Bool
     let availableNotes: [LeafspanDocument]
@@ -538,6 +545,8 @@ struct IPadPDFModalsModifier: ViewModifier {
     let onSaveNoteDraft: (IPadPDFNoteDraft) -> Void
     @Binding var pdfSaveErrorMessage: String?
     @Binding var studyNoteError: String?
+    @Binding var pendingDigestConflict: IPadPendingDigestConflict?
+    let onWriteDigestToURL: (URL, String) -> Void
 
     @StateObject private var studyNotePickerFollowUp = IPadPDFDeferredSheetActionController()
 
@@ -599,6 +608,43 @@ struct IPadPDFModalsModifier: ViewModifier {
                 Button(String(localized: "OK"), role: .cancel) { studyNoteError = nil }
             } message: {
                 Text(studyNoteError ?? "")
+            }
+            .confirmationDialog(
+                String(localized: "Study Digest Already Exists"),
+                isPresented: Binding(
+                    get: { pendingDigestConflict != nil },
+                    set: { if !$0 { pendingDigestConflict = nil } }
+                ),
+                titleVisibility: .visible
+            ) {
+                if let conflict = pendingDigestConflict {
+                    if !conflict.isCloudPlaceholder {
+                        Button(String(localized: "Replace Existing")) {
+                            let target = conflict.existingURL
+                            let content = conflict.markdown
+                            pendingDigestConflict = nil
+                            onWriteDigestToURL(target, content)
+                        }
+                    }
+                    Button(String(localized: "Save as New Copy")) {
+                        let target = conflict.newCopyURL
+                        let content = conflict.markdown
+                        pendingDigestConflict = nil
+                        onWriteDigestToURL(target, content)
+                    }
+                    Button(String(localized: "Cancel"), role: .cancel) {
+                        pendingDigestConflict = nil
+                    }
+                }
+            } message: {
+                if let conflict = pendingDigestConflict {
+                    Text(
+                        String(
+                            format: String(localized: "%@ already exists. Replace it with the latest highlights or save a new copy?"),
+                            conflict.existingURL.lastPathComponent
+                        )
+                    )
+                }
             }
     }
 }
