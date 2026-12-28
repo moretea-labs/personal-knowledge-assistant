@@ -344,6 +344,7 @@ struct IPadLibraryHubView: View {
             }
             .environmentObject(appearance)
             .environmentObject(workspace)
+            .environmentObject(appLock)
         }
         .sheet(item: $tagEditorTarget) { target in
             IPadFileTagEditorSheet(

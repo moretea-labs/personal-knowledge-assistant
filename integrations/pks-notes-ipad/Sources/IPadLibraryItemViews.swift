@@ -33,16 +33,18 @@ struct IPadLibraryDocumentContextMenu: View {
                 Label(workspace.isFavorite(item) ? String(localized: "Remove Favorite") : String(localized: "Add to Favorites"),
                       systemImage: workspace.isFavorite(item) ? "star.slash" : "star")
             }
-            Button {
-                Task {
-                    await appLock.toggleNoteLock(for: item.url, title: item.name)
+            if !LeafspanCloudConflictDetector.isConflictCopyFilename(item.url.lastPathComponent) {
+                Button {
+                    Task {
+                        await appLock.toggleNoteLock(for: item.url, title: item.name)
+                    }
+                } label: {
+                    let locked = appLock.isNoteLocked(item.url)
+                    Label(
+                        locked ? String(localized: "Remove Lock") : String(localized: "Lock Note"),
+                        systemImage: locked ? "lock.open" : "lock"
+                    )
                 }
-            } label: {
-                let locked = appLock.isNoteLocked(item.url)
-                Label(
-                    locked ? String(localized: "Remove Lock") : String(localized: "Lock Note"),
-                    systemImage: locked ? "lock.open" : "lock"
-                )
             }
             Divider()
             if item.kind == .markdown, let onEditTags {
@@ -54,7 +56,11 @@ struct IPadLibraryDocumentContextMenu: View {
             }
             Button { onRenameDocument(item) } label: { Label(String(localized: "Rename"), systemImage: "pencil") }
             Button {
-                appLock.performAfterUnlock(for: item) { workspace.duplicateDocument(item) }
+                appLock.performAfterUnlock(for: item) {
+                    if let duplicated = workspace.duplicateDocument(item) {
+                        appLock.inheritLockIfSourceLocked(sourceURL: item.url, destinationURL: duplicated.url)
+                    }
+                }
             } label: { Label(String(localized: "Duplicate"), systemImage: "doc.on.doc") }
             if let rootURL = workspace.root {
                 let rootPath = rootURL.standardized.path

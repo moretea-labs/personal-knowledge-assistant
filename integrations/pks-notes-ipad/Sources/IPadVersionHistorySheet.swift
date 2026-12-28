@@ -7,6 +7,7 @@ struct IPadVersionHistorySheet: View {
     var onRestored: ((String) -> Void)? = nil
 
     @EnvironmentObject private var appearance: IPadAppearanceStore
+    @EnvironmentObject private var appLock: IPadAppLockController
     @Environment(\.dismiss) private var dismiss
 
     @State private var versions: [LeafspanDocumentVersionEntry] = []
@@ -16,10 +17,16 @@ struct IPadVersionHistorySheet: View {
     @State private var statusBanner: String?
     @State private var errorMessage: String?
 
+    private var isContentProtected: Bool {
+        appLock.isNoteContentProtected(document.url)
+    }
+
     var body: some View {
         NavigationStack {
             Group {
-                if isLoading {
+                if isContentProtected {
+                    IPadLockedNoteGateView(document: document)
+                } else if isLoading {
                     ProgressView()
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else if versions.isEmpty {
@@ -61,18 +68,20 @@ struct IPadVersionHistorySheet: View {
                     }
                     .accessibilityIdentifier("leafspan.versionHistory.done")
                 }
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        saveManualSnapshot()
-                    } label: {
-                        if isSavingSnapshot {
-                            ProgressView().controlSize(.small)
-                        } else {
-                            Label(String(localized: "Save Snapshot"), systemImage: "camera.aperture")
+                if !isContentProtected {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button {
+                            saveManualSnapshot()
+                        } label: {
+                            if isSavingSnapshot {
+                                ProgressView().controlSize(.small)
+                            } else {
+                                Label(String(localized: "Save Snapshot"), systemImage: "camera.aperture")
+                            }
                         }
+                        .disabled(isSavingSnapshot)
+                        .accessibilityIdentifier("leafspan.versionHistory.saveSnapshot")
                     }
-                    .disabled(isSavingSnapshot)
-                    .accessibilityIdentifier("leafspan.versionHistory.saveSnapshot")
                 }
             }
             .overlay(alignment: .bottom) {
@@ -112,9 +121,19 @@ struct IPadVersionHistorySheet: View {
                     }
                 )
                 .environmentObject(appearance)
+                .environmentObject(appLock)
             }
-            .task(id: document.id) {
-                loadVersions()
+            .task(id: "\(document.id)#\(isContentProtected)") {
+                if isContentProtected {
+                    clearLoadedVersionsState()
+                } else {
+                    loadVersions()
+                }
+            }
+            .onChange(of: appLock.contentProtectedNotePaths) { _, _ in
+                if isContentProtected {
+                    clearLoadedVersionsState()
+                }
             }
         }
         .accessibilityIdentifier("leafspan.versionHistory.sheet")
@@ -188,7 +207,17 @@ struct IPadVersionHistorySheet: View {
         }
     }
 
+    private func clearLoadedVersionsState() {
+        versions = []
+        selectedEntry = nil
+        isLoading = false
+    }
+
     private func loadVersions() {
+        guard !isContentProtected else {
+            clearLoadedVersionsState()
+            return
+        }
         let docURL = document.url
         let rootURL = workspaceRoot
         Task.detached(priority: .userInitiated) {
@@ -197,6 +226,10 @@ struct IPadVersionHistorySheet: View {
                 workspaceRoot: rootURL
             )
             await MainActor.run {
+                guard !isContentProtected else {
+                    clearLoadedVersionsState()
+                    return
+                }
                 versions = loaded
                 isLoading = false
             }
@@ -204,6 +237,7 @@ struct IPadVersionHistorySheet: View {
     }
 
     private func saveManualSnapshot() {
+        guard !isContentProtected else { return }
         isSavingSnapshot = true
         let docURL = document.url
         let rootURL = workspaceRoot
@@ -237,6 +271,7 @@ struct IPadVersionHistorySheet: View {
     }
 
     private func deleteSnapshot(_ entry: LeafspanDocumentVersionEntry) {
+        guard !isContentProtected else { return }
         let docURL = document.url
         let rootURL = workspaceRoot
         Task.detached(priority: .userInitiated) {
@@ -280,6 +315,7 @@ private struct IPadVersionHistoryDetailSheet: View {
     var onRestored: ((String) -> Void)?
 
     @EnvironmentObject private var appearance: IPadAppearanceStore
+    @EnvironmentObject private var appLock: IPadAppLockController
     @Environment(\.dismiss) private var dismiss
 
     @State private var diffLines: [LeafspanCloudConflictDetector.DiffLine] = []
@@ -288,6 +324,10 @@ private struct IPadVersionHistoryDetailSheet: View {
     @State private var isRestoring = false
     @State private var showRestoreConfirm = false
     @State private var errorMessage: String?
+
+    private var isContentProtected: Bool {
+        appLock.isNoteContentProtected(document.url)
+    }
 
     private var addedCount: Int {
         diffLines.filter { $0.kind == .added }.count
@@ -299,33 +339,39 @@ private struct IPadVersionHistoryDetailSheet: View {
 
     var body: some View {
         NavigationStack {
-            VStack(spacing: 0) {
-                summaryHeader
-                Rectangle().fill(appearance.theme.hairline).frame(height: 0.5)
-
-                if isLoading {
-                    ProgressView()
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else if isBinaryOrUnavailable {
-                    ContentUnavailableView(
-                        String(localized: "Preview Unavailable"),
-                        systemImage: "doc.questionmark",
-                        description: Text(String(localized: "Binary or cloud-evicted files cannot be diffed inline. You can still restore this version safely."))
-                    )
-                } else if addedCount == 0 && removedCount == 0 {
-                    ContentUnavailableView(
-                        String(localized: "Matches Current Document"),
-                        systemImage: "checkmark.circle",
-                        description: Text(String(localized: "This version is identical to the current file."))
-                    )
+            Group {
+                if isContentProtected {
+                    IPadLockedNoteGateView(document: document)
                 } else {
-                    ScrollView {
-                        LazyVStack(alignment: .leading, spacing: 1) {
-                            ForEach(diffLines) { line in
-                                diffLineView(line)
+                    VStack(spacing: 0) {
+                        summaryHeader
+                        Rectangle().fill(appearance.theme.hairline).frame(height: 0.5)
+
+                        if isLoading {
+                            ProgressView()
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        } else if isBinaryOrUnavailable {
+                            ContentUnavailableView(
+                                String(localized: "Preview Unavailable"),
+                                systemImage: "doc.questionmark",
+                                description: Text(String(localized: "Binary or cloud-evicted files cannot be diffed inline. You can still restore this version safely."))
+                            )
+                        } else if addedCount == 0 && removedCount == 0 {
+                            ContentUnavailableView(
+                                String(localized: "Matches Current Document"),
+                                systemImage: "checkmark.circle",
+                                description: Text(String(localized: "This version is identical to the current file."))
+                            )
+                        } else {
+                            ScrollView {
+                                LazyVStack(alignment: .leading, spacing: 1) {
+                                    ForEach(diffLines) { line in
+                                        diffLineView(line)
+                                    }
+                                }
+                                .padding(.vertical, 10)
                             }
                         }
-                        .padding(.vertical, 10)
                     }
                 }
             }
@@ -338,19 +384,21 @@ private struct IPadVersionHistoryDetailSheet: View {
                         dismiss()
                     }
                 }
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        showRestoreConfirm = true
-                    } label: {
-                        if isRestoring {
-                            ProgressView().controlSize(.small)
-                        } else {
-                            Text(String(localized: "Restore"))
-                                .fontWeight(.semibold)
+                if !isContentProtected {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button {
+                            showRestoreConfirm = true
+                        } label: {
+                            if isRestoring {
+                                ProgressView().controlSize(.small)
+                            } else {
+                                Text(String(localized: "Restore"))
+                                    .fontWeight(.semibold)
+                            }
                         }
+                        .disabled(isRestoring)
+                        .accessibilityIdentifier("leafspan.versionHistory.restore")
                     }
-                    .disabled(isRestoring)
-                    .accessibilityIdentifier("leafspan.versionHistory.restore")
                 }
             }
             .confirmationDialog(
@@ -376,7 +424,11 @@ private struct IPadVersionHistoryDetailSheet: View {
             } message: {
                 Text(errorMessage ?? "")
             }
-            .task {
+            .task(id: "\(entry.id)#\(isContentProtected)") {
+                if isContentProtected {
+                    clearLoadedDiffState()
+                    return
+                }
                 let docURL = document.url
                 let targetEntry = entry
                 let result = await Task.detached(priority: .userInitiated) {
@@ -385,6 +437,10 @@ private struct IPadVersionHistoryDetailSheet: View {
                         versionEntry: targetEntry
                     )
                 }.value
+                guard !isContentProtected else {
+                    clearLoadedDiffState()
+                    return
+                }
                 switch result {
                 case .text(let lines):
                     diffLines = lines
@@ -393,6 +449,11 @@ private struct IPadVersionHistoryDetailSheet: View {
                     isBinaryOrUnavailable = true
                 }
                 isLoading = false
+            }
+            .onChange(of: appLock.contentProtectedNotePaths) { _, _ in
+                if isContentProtected {
+                    clearLoadedDiffState()
+                }
             }
         }
     }
@@ -461,7 +522,15 @@ private struct IPadVersionHistoryDetailSheet: View {
         }
     }
 
+    private func clearLoadedDiffState() {
+        diffLines = []
+        isBinaryOrUnavailable = false
+        showRestoreConfirm = false
+        isLoading = false
+    }
+
     private func performRestore() {
+        guard !isContentProtected else { return }
         isRestoring = true
         let targetEntry = entry
         let targetDocument = document

@@ -312,6 +312,7 @@ struct IPadDocumentInfoView: View {
                     }
                 )
                 .environmentObject(appearance)
+                .environmentObject(appLock)
             }
         }
         .task(id: "\(document.id)#\(metadataReloadToken)") {

@@ -726,4 +726,112 @@ final class LeafspanIPadAppLockTests: XCTestCase {
         XCTAssertEqual(unlockedSecretNode.directionFromCenter, .bidirectional)
         XCTAssertTrue(unlockedSecretNode.canExpand)
     }
+
+    func testCloudConflictItemsAndConflictCopiesInheritParentNoteLockProtection() async {
+        let controller = makeController()
+        let folderURL = makeTestNoteURL("Vault").standardizedFileURL
+        let secretURL = folderURL.appendingPathComponent("Secret.md").standardizedFileURL
+        let publicURL = folderURL.appendingPathComponent("Public.md").standardizedFileURL
+        let conflictCopyURL = LeafspanSafeFileWriter.uniqueConflictURL(for: secretURL, now: now)
+        let evictedOriginalURL = LeafspanCloudFileInspector.hiddenICloudPlaceholderURL(for: secretURL)
+        let evictedConflictURL = LeafspanCloudFileInspector.hiddenICloudPlaceholderURL(for: conflictCopyURL)
+        let keptCopyURL = folderURL.appendingPathComponent("Secret (Kept Copy 2026-12-29 03-00-00).md").standardizedFileURL
+
+        evaluator.nextResult = .authenticated
+        let locked = await controller.setNoteLocked(true, for: secretURL, title: "Secret")
+        XCTAssertTrue(locked)
+
+        let conflictCopyItem = LeafspanCloudConflictItem(
+            url: conflictCopyURL,
+            relativePath: "Vault/\(conflictCopyURL.lastPathComponent)",
+            kind: .conflictCopy,
+            unresolvedVersionCount: 0,
+            conflictCopyURLs: [conflictCopyURL]
+        )
+        let fileProviderItem = LeafspanCloudConflictItem(
+            url: secretURL,
+            relativePath: "Vault/Secret.md",
+            kind: .unresolvedFileProviderVersions,
+            unresolvedVersionCount: 2,
+            conflictCopyURLs: []
+        )
+        let evictedOriginalItem = LeafspanCloudConflictItem(
+            url: evictedOriginalURL,
+            relativePath: "Vault/\(evictedOriginalURL.lastPathComponent)",
+            kind: .evictedPlaceholder,
+            unresolvedVersionCount: 0,
+            conflictCopyURLs: []
+        )
+        let evictedConflictItem = LeafspanCloudConflictItem(
+            url: evictedConflictURL,
+            relativePath: "Vault/\(evictedConflictURL.lastPathComponent)",
+            kind: .conflictCopy,
+            unresolvedVersionCount: 0,
+            conflictCopyURLs: [evictedConflictURL]
+        )
+        let publicConflictItem = LeafspanCloudConflictItem(
+            url: publicURL,
+            relativePath: "Vault/Public.md",
+            kind: .unresolvedFileProviderVersions,
+            unresolvedVersionCount: 1,
+            conflictCopyURLs: []
+        )
+
+        let protected = controller.contentProtectedNotePaths
+        XCTAssertEqual(
+            IPadLockedNotePrivacyPolicy.conflictProtectedURL(conflictCopyItem, protectedPaths: protected),
+            secretURL
+        )
+        XCTAssertEqual(
+            IPadLockedNotePrivacyPolicy.conflictProtectedURL(fileProviderItem, protectedPaths: protected),
+            secretURL
+        )
+        XCTAssertEqual(
+            IPadLockedNotePrivacyPolicy.conflictProtectedURL(evictedOriginalItem, protectedPaths: protected),
+            secretURL
+        )
+        XCTAssertEqual(
+            IPadLockedNotePrivacyPolicy.conflictProtectedURL(evictedConflictItem, protectedPaths: protected),
+            secretURL
+        )
+        XCTAssertNil(IPadLockedNotePrivacyPolicy.conflictProtectedURL(publicConflictItem, protectedPaths: protected))
+
+        // Direct access to the conflict copy is protected under Secret.md's lock until unlocked.
+        XCTAssertTrue(controller.isNoteLocked(conflictCopyURL))
+        XCTAssertTrue(controller.isNoteContentProtected(conflictCopyURL))
+
+        evaluator.nextResult = .cancelled
+        let deniedUnlock = await controller.unlockNote(at: conflictCopyURL, title: "Secret")
+        XCTAssertFalse(deniedUnlock)
+        XCTAssertTrue(controller.isNoteContentProtected(conflictCopyURL))
+        XCTAssertTrue(
+            IPadLockedNotePrivacyPolicy.isConflictProtected(
+                conflictCopyItem,
+                protectedPaths: controller.contentProtectedNotePaths
+            )
+        )
+
+        evaluator.nextResult = .authenticated
+        let allowedUnlock = await controller.unlockNote(at: conflictCopyURL, title: "Secret")
+        XCTAssertTrue(allowedUnlock)
+        XCTAssertFalse(controller.isNoteContentProtected(secretURL))
+        XCTAssertFalse(controller.isNoteContentProtected(conflictCopyURL))
+        XCTAssertFalse(
+            IPadLockedNotePrivacyPolicy.isConflictProtected(
+                conflictCopyItem,
+                protectedPaths: controller.contentProtectedNotePaths
+            )
+        )
+
+        // "Keep Both" inherits the lock onto the newly created kept copy while keeping the current session unlocked.
+        controller.inheritLockIfSourceLocked(sourceURL: secretURL, destinationURL: keptCopyURL)
+        XCTAssertTrue(controller.isNoteLocked(keptCopyURL))
+        XCTAssertFalse(controller.isNoteContentProtected(keptCopyURL))
+
+        // Relocking all notes protects the original, conflict copy, and kept copy simultaneously.
+        controller.lockAllNotesNow()
+        XCTAssertTrue(controller.isNoteContentProtected(secretURL))
+        XCTAssertTrue(controller.isNoteContentProtected(conflictCopyURL))
+        XCTAssertTrue(controller.isNoteContentProtected(keptCopyURL))
+    }
 }

@@ -246,18 +246,22 @@ final class IPadAppLockController: ObservableObject {
         lockedNotePaths.subtracting(unlockedNotePaths)
     }
 
+    private func resolvedLockedPath(for url: URL) -> String? {
+        IPadLockedNotePrivacyPolicy.matchingProtectedPath(for: url, protectedPaths: lockedNotePaths)
+    }
+
     func isNoteLocked(_ url: URL) -> Bool {
-        lockedNotePaths.contains(url.standardizedFileURL.path)
+        resolvedLockedPath(for: url) != nil
     }
 
     func isNoteUnlockedForSession(_ url: URL) -> Bool {
-        let path = url.standardizedFileURL.path
-        return lockedNotePaths.contains(path) && unlockedNotePaths.contains(path)
+        guard let path = resolvedLockedPath(for: url) else { return false }
+        return unlockedNotePaths.contains(path)
     }
 
     func isNoteContentProtected(_ url: URL) -> Bool {
-        let path = url.standardizedFileURL.path
-        return lockedNotePaths.contains(path) && !unlockedNotePaths.contains(path)
+        guard let path = resolvedLockedPath(for: url) else { return false }
+        return !unlockedNotePaths.contains(path)
     }
 
     func protectedURLs(inFolder folderURL: URL) -> [URL] {
@@ -315,8 +319,7 @@ final class IPadAppLockController: ObservableObject {
 
     @discardableResult
     func unlockNote(at url: URL, title: String) async -> Bool {
-        let path = url.standardizedFileURL.path
-        guard lockedNotePaths.contains(path) else { return true }
+        guard let path = resolvedLockedPath(for: url) else { return true }
         guard !unlockedNotePaths.contains(path) else { return true }
         guard !isAuthenticating else { return false }
         let result = await authenticateInternal(
@@ -341,16 +344,22 @@ final class IPadAppLockController: ObservableObject {
         _ urls: [URL],
         reason: String
     ) async -> Bool {
-        let protected = urls
-            .map(\.standardizedFileURL)
-            .filter { isNoteContentProtected($0) }
-        guard !protected.isEmpty else { return true }
+        var seen = Set<String>()
+        var protectedPaths: [String] = []
+        for url in urls {
+            if let path = resolvedLockedPath(for: url),
+               !unlockedNotePaths.contains(path),
+               seen.insert(path).inserted {
+                protectedPaths.append(path)
+            }
+        }
+        guard !protectedPaths.isEmpty else { return true }
         guard !isAuthenticating else { return false }
         let result = await authenticateInternal(reason: reason)
         switch result {
         case .authenticated:
-            for url in protected {
-                unlockedNotePaths.insert(url.path)
+            for path in protectedPaths {
+                unlockedNotePaths.insert(path)
             }
             lastErrorMessage = nil
             return true
@@ -407,7 +416,21 @@ final class IPadAppLockController: ObservableObject {
     }
 
     func lockNoteNow(_ url: URL) {
+        if let path = resolvedLockedPath(for: url) {
+            unlockedNotePaths.remove(path)
+        }
         unlockedNotePaths.remove(url.standardizedFileURL.path)
+    }
+
+    func inheritLockIfSourceLocked(sourceURL: URL, destinationURL: URL) {
+        guard let sourceLockedPath = resolvedLockedPath(for: sourceURL) else { return }
+        let destPath = destinationURL.standardizedFileURL.path
+        guard !lockedNotePaths.contains(destPath) else { return }
+        lockedNotePaths.insert(destPath)
+        if unlockedNotePaths.contains(sourceLockedPath) {
+            unlockedNotePaths.insert(destPath)
+        }
+        persistLockedNotePaths()
     }
 
     func lockAllNotesNow() {
@@ -682,150 +705,5 @@ struct IPadLockedNoteGateView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(appearance.theme.canvas)
         .accessibilityIdentifier("leafspan.noteLock.gateOverlay")
-    }
-}
-
-enum IPadLockedNotePrivacyPolicy {
-    static func isProtectedURL(_ url: URL, protectedPaths: Set<String>) -> Bool {
-        guard !protectedPaths.isEmpty else { return false }
-        let std = url.standardizedFileURL.path
-        if protectedPaths.contains(std) { return true }
-        return protectedPaths.contains(url.resolvingSymlinksInPath().standardizedFileURL.path)
-    }
-
-    static func filterSearchEntries(
-        _ entries: [LeafspanSearchEntry],
-        protectedPaths: Set<String>
-    ) -> [LeafspanSearchEntry] {
-        guard !protectedPaths.isEmpty else { return entries }
-        return entries.filter { !isProtectedURL($0.item.url, protectedPaths: protectedPaths) }
-    }
-
-    static func filterDocuments(
-        _ documents: [LeafspanDocument],
-        protectedPaths: Set<String>
-    ) -> [LeafspanDocument] {
-        guard !protectedPaths.isEmpty else { return documents }
-        return documents.filter { !isProtectedURL($0.url, protectedPaths: protectedPaths) }
-    }
-
-    static func titleOnlyMatches(
-        for query: String,
-        in documents: [LeafspanDocument],
-        protectedPaths: Set<String>
-    ) -> [LeafspanSearchHit] {
-        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty,
-              !protectedPaths.isEmpty,
-              !LeafspanTagIndex.isMetadataQuery(trimmed) else {
-            return []
-        }
-        return documents.compactMap { doc in
-            guard doc.kind.opensInsideLeafspan,
-                  protectedPaths.contains(doc.url.standardizedFileURL.path),
-                  doc.name.localizedCaseInsensitiveContains(trimmed)
-                    || doc.url.lastPathComponent.localizedCaseInsensitiveContains(trimmed) else {
-                return nil
-            }
-            return LeafspanSearchHit(
-                documentId: doc.id,
-                chunkId: nil,
-                title: doc.name,
-                uri: doc.id,
-                sourceType: "local",
-                snippet: nil,
-                score: 0.95,
-                headingPath: nil
-            )
-        }
-    }
-
-    static func sanitizedHits(
-        _ hits: [LeafspanSearchHit],
-        protectedPaths: Set<String>,
-        resolveURL: (LeafspanSearchHit) -> URL?
-    ) -> [LeafspanSearchHit] {
-        guard !protectedPaths.isEmpty else { return hits }
-        return hits.compactMap { hit in
-            guard let targetURL = resolveURL(hit) ?? hit.localFileURL,
-                  isProtectedURL(targetURL, protectedPaths: protectedPaths) else {
-                return hit
-            }
-            if hit.chunkId != nil || hit.headingPath != nil || (hit.snippet?.isEmpty == false) {
-                return nil
-            }
-            return hit
-        }
-    }
-
-    static func mergeLibraryHits(
-        metaHits: [LeafspanSearchHit],
-        searchHits: [LeafspanSearchHit],
-        lockedTitleHits: [LeafspanSearchHit]
-    ) -> [LeafspanSearchHit] {
-        var seenURIs = Set<String>()
-        var merged: [LeafspanSearchHit] = []
-        for hit in metaHits where seenURIs.insert(hit.uri).inserted {
-            merged.append(hit)
-        }
-        for hit in searchHits where seenURIs.insert(hit.uri).inserted {
-            merged.append(hit)
-        }
-        for hit in lockedTitleHits where seenURIs.insert(hit.uri).inserted {
-            merged.append(hit)
-        }
-        return merged
-    }
-
-    static func isShortNoteProtected(
-        _ note: LeafspanShortNote,
-        workspaceRoot: URL?,
-        protectedPaths: Set<String>
-    ) -> Bool {
-        guard let workspaceRoot, !protectedPaths.isEmpty else { return false }
-        let url = workspaceRoot.standardizedFileURL
-            .appendingPathComponent(note.relativePath)
-            .standardizedFileURL
-        return protectedPaths.contains(url.path)
-            || protectedPaths.contains(url.resolvingSymlinksInPath().standardizedFileURL.path)
-    }
-
-    static func visibleShortNotesForMetadata(
-        _ notes: [LeafspanShortNote],
-        workspaceRoot: URL?,
-        protectedPaths: Set<String>
-    ) -> [LeafspanShortNote] {
-        guard !protectedPaths.isEmpty else { return notes }
-        return notes.filter {
-            !isShortNoteProtected($0, workspaceRoot: workspaceRoot, protectedPaths: protectedPaths)
-        }
-    }
-
-    static func filterShortNotes(
-        _ notes: [LeafspanShortNote],
-        by filter: LeafspanShortNotesFilter,
-        workspaceRoot: URL?,
-        protectedPaths: Set<String>
-    ) -> [LeafspanShortNote] {
-        let base = filter == .all
-            ? notes
-            : visibleShortNotesForMetadata(notes, workspaceRoot: workspaceRoot, protectedPaths: protectedPaths)
-        return LeafspanShortNotesFilter.filter(base, by: filter)
-    }
-
-    static func widgetVisibleShortNotes(
-        _ notes: [LeafspanShortNote],
-        workspaceRoot: URL,
-        lockedNotePaths: Set<String>,
-        appLockEnabled: Bool
-    ) -> [LeafspanShortNote] {
-        guard !appLockEnabled else { return [] }
-        guard !lockedNotePaths.isEmpty else { return notes }
-        let rootStd = workspaceRoot.standardizedFileURL
-        return notes.filter { note in
-            let url = rootStd.appendingPathComponent(note.relativePath).standardizedFileURL
-            return !lockedNotePaths.contains(url.path)
-                && !lockedNotePaths.contains(url.resolvingSymlinksInPath().standardizedFileURL.path)
-        }
     }
 }

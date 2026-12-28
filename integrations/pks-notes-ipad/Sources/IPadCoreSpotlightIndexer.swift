@@ -296,8 +296,8 @@ final class IPadCoreSpotlightIndexer: ObservableObject {
         var pendingDocs: [LeafspanDocument] = []
 
         for doc in documents where doc.kind.opensInsideLeafspan {
-            let stdPath = doc.url.standardizedFileURL.path
-            if lockedNotePaths.contains(stdPath) || IPadSpotlightItemBuilder.isSymbolicLink(at: doc.url) {
+            if IPadLockedNotePrivacyPolicy.isProtectedURL(doc.url, protectedPaths: lockedNotePaths)
+                || IPadSpotlightItemBuilder.isSymbolicLink(at: doc.url) {
                 continue
             }
             let identifier = IPadSpotlightIdentifierCodec.identifier(for: doc.url)

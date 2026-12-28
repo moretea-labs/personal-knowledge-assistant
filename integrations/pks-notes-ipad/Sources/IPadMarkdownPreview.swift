@@ -386,6 +386,7 @@ struct MarkdownFilePreview: View {
             )
             .environmentObject(appearance)
             .environmentObject(workspace)
+            .environmentObject(appLock)
         }
         .focusedSceneValue(
             \.leafspanDocumentCommands,

@@ -751,8 +751,9 @@ final class IPadWorkspaceCoordinator: ObservableObject {
         }
     }
 
-    func duplicateDocument(_ document: LeafspanDocument) {
-        guard document.kind != .folder else { return }
+    @discardableResult
+    func duplicateDocument(_ document: LeafspanDocument) -> LeafspanDocument? {
+        guard document.kind != .folder else { return nil }
         let destination = LeafspanWorkspacePathUtilities.uniqueDuplicateURL(
             for: document.url,
             copySuffix: "Copy"
@@ -762,8 +763,10 @@ final class IPadWorkspaceCoordinator: ObservableObject {
             try LeafspanSafeFileCopier.copyItemSafely(from: document.url, to: destination, workspaceRoot: root)
             let duplicated = LeafspanDocument(url: destination, kind: document.kind, modifiedAt: Date())
             applyLocalInsert(duplicated)
+            return duplicated
         } catch {
             setErrorMessage(error)
+            return nil
         }
     }
 

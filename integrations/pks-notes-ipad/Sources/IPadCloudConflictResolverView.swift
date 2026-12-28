@@ -10,6 +10,7 @@ extension LeafspanCloudConflictItem: Identifiable {
 struct IPadCloudConflictListView: View {
     @EnvironmentObject private var appearance: IPadAppearanceStore
     @EnvironmentObject private var workspace: IPadWorkspaceCoordinator
+    @EnvironmentObject private var appLock: IPadAppLockController
     @Environment(\.dismiss) private var dismiss
 
     var showsDoneButton: Bool = false
@@ -30,7 +31,7 @@ struct IPadCloudConflictListView: View {
                 List {
                     ForEach(workspace.unresolvedCloudConflicts) { item in
                         Button {
-                            selectedConflict = item
+                            openConflict(item)
                         } label: {
                             conflictRow(for: item)
                         }
@@ -92,6 +93,7 @@ struct IPadCloudConflictListView: View {
             )
             .environmentObject(appearance)
             .environmentObject(workspace)
+            .environmentObject(appLock)
         }
         .accessibilityIdentifier("leafspan.conflicts.list")
     }
@@ -116,11 +118,33 @@ struct IPadCloudConflictListView: View {
                     .lineLimit(1)
             }
             Spacer(minLength: 4)
+            if IPadLockedNotePrivacyPolicy.isConflictProtected(item, protectedPaths: appLock.lockedNotePaths) {
+                Image(systemName: "lock.fill")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(appearance.theme.mutedInk)
+                    .accessibilityLabel(String(localized: "Locked"))
+            }
             Image(systemName: "chevron.right")
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(appearance.theme.mutedInk)
         }
         .padding(.vertical, 2)
+    }
+
+    private func openConflict(_ item: LeafspanCloudConflictItem) {
+        if let protectedURL = IPadLockedNotePrivacyPolicy.conflictProtectedURL(
+            item,
+            protectedPaths: appLock.contentProtectedNotePaths
+        ) {
+            let title = protectedURL.deletingPathExtension().lastPathComponent
+            Task { @MainActor in
+                if await appLock.unlockNote(at: protectedURL, title: title) {
+                    selectedConflict = item
+                }
+            }
+        } else {
+            selectedConflict = item
+        }
     }
 
     private func symbolName(for kind: LeafspanCloudConflictKind) -> String {
@@ -168,6 +192,7 @@ struct IPadCloudConflictListView: View {
 struct IPadCloudConflictDetailSheet: View {
     @EnvironmentObject private var appearance: IPadAppearanceStore
     @EnvironmentObject private var workspace: IPadWorkspaceCoordinator
+    @EnvironmentObject private var appLock: IPadAppLockController
     @Environment(\.dismiss) private var dismiss
 
     let item: LeafspanCloudConflictItem
@@ -200,15 +225,37 @@ struct IPadCloudConflictDetailSheet: View {
         diffLines.filter { $0.kind == .removed }.count
     }
 
+    private var lockedTargetURL: URL? {
+        IPadLockedNotePrivacyPolicy.conflictProtectedURL(
+            item,
+            protectedPaths: appLock.contentProtectedNotePaths
+        )
+    }
+
+    private var isContentProtected: Bool {
+        lockedTargetURL != nil
+    }
+
     var body: some View {
         NavigationStack {
-            VStack(spacing: 0) {
-                headerCard
-                Divider()
-                contentBody
-                if !isLoading {
-                    Divider()
-                    actionFooter
+            Group {
+                if let gateURL = lockedTargetURL {
+                    IPadLockedNoteGateView(
+                        document: LeafspanDocument(
+                            url: gateURL,
+                            kind: LeafspanDocumentKind(url: gateURL)
+                        )
+                    )
+                } else {
+                    VStack(spacing: 0) {
+                        headerCard
+                        Divider()
+                        contentBody
+                        if !isLoading {
+                            Divider()
+                            actionFooter
+                        }
+                    }
                 }
             }
             .background(appearance.theme.canvas)
@@ -222,8 +269,17 @@ struct IPadCloudConflictDetailSheet: View {
                     .disabled(isResolving)
                 }
             }
-            .task {
-                await loadDiff()
+            .task(id: "\(item.id)#\(isContentProtected)") {
+                if isContentProtected {
+                    clearLoadedDiffState()
+                } else {
+                    await loadDiff()
+                }
+            }
+            .onChange(of: appLock.contentProtectedNotePaths) { _, _ in
+                if isContentProtected {
+                    clearLoadedDiffState()
+                }
             }
             .alert(
                 String(localized: "Resolution Failed"),
@@ -498,12 +554,29 @@ struct IPadCloudConflictDetailSheet: View {
         .accessibilityIdentifier("leafspan.conflicts.keepBoth")
     }
 
+    private func clearLoadedDiffState() {
+        diffLines = []
+        selectedConflictVersionURL = nil
+        unresolvedVersionCount = 0
+        evictedDownloadTarget = nil
+        isBinaryOrUnavailable = false
+        isLoading = false
+    }
+
     private func loadDiff() async {
+        guard !isContentProtected else {
+            clearLoadedDiffState()
+            return
+        }
         isLoading = true
         let targetItem = item
         let payload = await Task.detached(priority: .userInitiated) {
             LeafspanCloudConflictDetector.loadDiff(for: targetItem)
         }.value
+        guard !isContentProtected else {
+            clearLoadedDiffState()
+            return
+        }
         diffLines = payload.lines
         selectedConflictVersionURL = payload.selectedConflictVersionURL
         unresolvedVersionCount = payload.unresolvedVersionCount
@@ -562,10 +635,17 @@ struct IPadCloudConflictDetailSheet: View {
     }
 
     private func applyResolution(_ strategy: LeafspanCloudConflictResolutionStrategy, message: String) {
+        guard !isContentProtected else { return }
         isResolving = true
         Task {
             do {
-                _ = try await workspace.resolveCloudConflict(item, strategy: strategy)
+                let resultURL = try await workspace.resolveCloudConflict(item, strategy: strategy)
+                if strategy == .keepBoth, let keptURL = resultURL {
+                    appLock.inheritLockIfSourceLocked(
+                        sourceURL: originalURL ?? item.url,
+                        destinationURL: keptURL
+                    )
+                }
                 if case .keepConflictCopyAndArchiveCurrent = strategy {
                     onReplacedOriginal?()
                 }
