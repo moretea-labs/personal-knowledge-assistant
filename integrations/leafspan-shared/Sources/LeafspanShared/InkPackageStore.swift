@@ -142,13 +142,7 @@ public actor LeafspanInkPackageStore: LeafspanInkLayerStore {
     public func deletePayload(
         for layer: LeafspanInkLayerDescriptor
     ) async throws {
-        let url = try validatedContainedURL(try payloadURL(for: layer))
-        guard fileManager.fileExists(atPath: url.path) else { return }
-        if LeafspanCloudFileInspector.isCloudBackedURL(url, fileManager: fileManager) {
-            try coordinatedDelete(at: url)
-        } else {
-            try fileManager.removeItem(at: url)
-        }
+        try deleteContainedFileIfPresent(at: try payloadURL(for: layer))
     }
 
     public func loadPreview(
@@ -189,12 +183,27 @@ public actor LeafspanInkPackageStore: LeafspanInkLayerStore {
     }
 
     public func deleteBackgroundTemplatePDF() throws {
-        let url = try validatedContainedURL(backgroundTemplateURL)
-        guard fileManager.fileExists(atPath: url.path) else { return }
-        if LeafspanCloudFileInspector.isCloudBackedURL(url, fileManager: fileManager) {
-            try coordinatedDelete(at: url)
-        } else {
-            try fileManager.removeItem(at: url)
+        try deleteContainedFileIfPresent(at: backgroundTemplateURL)
+    }
+
+    private func deleteContainedFileIfPresent(at candidateURL: URL) throws {
+        let url = try validatedContainedURL(candidateURL)
+        if fileManager.fileExists(atPath: url.path) {
+            if LeafspanCloudFileInspector.isCloudBackedURL(url, fileManager: fileManager) {
+                try coordinatedDelete(at: url)
+            } else {
+                try fileManager.removeItem(at: url)
+            }
+        }
+        let placeholder = try validatedContainedURL(
+            LeafspanCloudFileInspector.hiddenICloudPlaceholderURL(for: url)
+        )
+        if fileManager.fileExists(atPath: placeholder.path) {
+            if LeafspanCloudFileInspector.isCloudBackedURL(placeholder, fileManager: fileManager) {
+                try coordinatedDelete(at: placeholder)
+            } else {
+                try fileManager.removeItem(at: placeholder)
+            }
         }
     }
 

@@ -360,3 +360,115 @@ enum IPadHandwrittenCompositeRenderer {
         }.value
     }
 }
+
+struct IPadImportedCustomPDFTemplate {
+    let name: String
+    let data: Data
+    let firstPage: PDFPage
+}
+
+enum IPadCustomPDFTemplateLoader {
+    /// Safely validates and loads a user-picked PDF background template, rejecting symlinks,
+    /// password-locked PDFs, and oversized files while hydrating evicted iCloud items and
+    /// stripping `.icloud` placeholder wrappers from the persisted template name.
+    static func loadTemplate(
+        from sourceURL: URL,
+        fileManager: FileManager = .default,
+        readData: (URL) throws -> Data = { try IPadCoordinatedFileReader.readData(from: $0) }
+    ) throws -> IPadImportedCustomPDFTemplate {
+        let candidate = sourceURL.standardizedFileURL
+        let accessed = candidate.startAccessingSecurityScopedResource()
+        defer {
+            if accessed { candidate.stopAccessingSecurityScopedResource() }
+        }
+
+        guard !LeafspanPathSecurity.isSymbolicLink(at: candidate, fileManager: fileManager) else {
+            throw LeafspanInkPackageStore.Failure.invalidTemplatePDF
+        }
+
+        let logicalURL: URL
+        let isEvictedStubURL: Bool
+        if let logicalFilename = LeafspanCloudFileInspector.logicalFilename(
+            forEvictedPlaceholderNamed: candidate.lastPathComponent
+        ) {
+            logicalURL = candidate.deletingLastPathComponent()
+                .appendingPathComponent(logicalFilename, isDirectory: false)
+            isEvictedStubURL = true
+        } else {
+            logicalURL = candidate
+            isEvictedStubURL = false
+        }
+
+        if logicalURL != candidate,
+           LeafspanPathSecurity.isSymbolicLink(at: logicalURL, fileManager: fileManager) {
+            throw LeafspanInkPackageStore.Failure.invalidTemplatePDF
+        }
+
+        let wasEvictedBeforeRead = isEvictedStubURL
+            || LeafspanCloudFileInspector.hasEvictedPlaceholder(at: logicalURL, fileManager: fileManager)
+            || LeafspanCloudFileInspector.isDataless(logicalURL)
+
+        if isEvictedStubURL && !fileManager.fileExists(atPath: logicalURL.path) {
+            try? fileManager.startDownloadingUbiquitousItem(at: candidate)
+            throw LeafspanInkPackageStore.Failure.cloudPlaceholderEvicted
+        }
+
+        if fileManager.fileExists(atPath: logicalURL.path),
+           !LeafspanCloudFileInspector.isDataless(logicalURL) {
+            let values = try? logicalURL.resourceValues(
+                forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]
+            )
+            guard values?.isSymbolicLink != true, values?.isRegularFile == true else {
+                throw LeafspanInkPackageStore.Failure.invalidTemplatePDF
+            }
+            if let size = values?.fileSize,
+               size > LeafspanInkPackageStore.maxBackgroundTemplateBytes {
+                throw LeafspanInkPackageStore.Failure.templateTooLarge
+            }
+        }
+
+        let data: Data
+        do {
+            data = try readData(logicalURL)
+        } catch let failure as LeafspanInkPackageStore.Failure {
+            throw failure
+        } catch {
+            if wasEvictedBeforeRead
+                || LeafspanCloudFileInspector.hasEvictedPlaceholder(at: logicalURL, fileManager: fileManager) {
+                throw LeafspanInkPackageStore.Failure.cloudPlaceholderEvicted
+            }
+            throw error
+        }
+
+        guard data.count <= LeafspanInkPackageStore.maxBackgroundTemplateBytes else {
+            throw LeafspanInkPackageStore.Failure.templateTooLarge
+        }
+        guard !data.isEmpty,
+              data.starts(with: Array("%PDF-".utf8)),
+              let doc = PDFDocument(data: data),
+              !doc.isLocked,
+              let page = doc.page(at: 0) else {
+            throw LeafspanInkPackageStore.Failure.invalidTemplatePDF
+        }
+
+        return IPadImportedCustomPDFTemplate(
+            name: logicalURL.lastPathComponent,
+            data: data,
+            firstPage: page
+        )
+    }
+
+    static func localizedErrorMessage(for error: Error) -> String {
+        guard let failure = error as? LeafspanInkPackageStore.Failure else {
+            return String(localized: "Could not import PDF template.")
+        }
+        switch failure {
+        case .templateTooLarge:
+            return String(localized: "PDF template exceeds the 25 MB limit.")
+        case .cloudPlaceholderEvicted:
+            return String(localized: "This file is stored in iCloud and has not finished downloading.")
+        default:
+            return String(localized: "Could not import PDF template.")
+        }
+    }
+}

@@ -1,5 +1,7 @@
 import Foundation
 import LeafspanShared
+import PDFKit
+import UIKit
 import XCTest
 @testable import Leafspan
 
@@ -196,5 +198,87 @@ final class LeafspanIPadHandwrittenLoadTests: XCTestCase {
             swatches: swatches
         )
         XCTAssertTrue(label.contains("·"))
+    }
+
+    func testCustomPDFTemplateLoaderGuardsSymlinksEvictedPlaceholdersLockedPDFsAndOversizedFiles() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("leafspan-custom-tpl-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+
+        func makeValidPDFData() -> Data {
+            let renderer = UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 200, height: 280))
+            return renderer.pdfData { ctx in
+                ctx.beginPage()
+            }
+        }
+
+        let pdfData = makeValidPDFData()
+        let validURL = root.appendingPathComponent("GridPaper.pdf", isDirectory: false)
+        try pdfData.write(to: validURL)
+
+        // 1. Valid local PDF loads cleanly.
+        let loaded = try IPadCustomPDFTemplateLoader.loadTemplate(from: validURL)
+        XCTAssertEqual(loaded.name, "GridPaper.pdf")
+        XCTAssertEqual(loaded.data, pdfData)
+
+        // 2. Symlink source is rejected.
+        let symlinkURL = root.appendingPathComponent("Link.pdf", isDirectory: false)
+        try FileManager.default.createSymbolicLink(at: symlinkURL, withDestinationURL: validURL)
+        XCTAssertThrowsError(try IPadCustomPDFTemplateLoader.loadTemplate(from: symlinkURL)) { error in
+            XCTAssertEqual(error as? LeafspanInkPackageStore.Failure, .invalidTemplatePDF)
+        }
+
+        // 3. Direct .icloud stub URL without materialized target surfaces cloudPlaceholderEvicted.
+        let stubURL = root.appendingPathComponent(".CloudOnly.pdf.icloud", isDirectory: false)
+        try Data("stub".utf8).write(to: stubURL)
+        XCTAssertThrowsError(try IPadCustomPDFTemplateLoader.loadTemplate(from: stubURL)) { error in
+            XCTAssertEqual(error as? LeafspanInkPackageStore.Failure, .cloudPlaceholderEvicted)
+        }
+
+        // 3b. Logical URL with only an evicted .icloud sibling surfaces cloudPlaceholderEvicted when offline.
+        let evictedLogicalURL = root.appendingPathComponent("CloudOnly.pdf", isDirectory: false)
+        XCTAssertThrowsError(
+            try IPadCustomPDFTemplateLoader.loadTemplate(
+                from: evictedLogicalURL,
+                readData: { _ in throw CocoaError(.fileReadNoSuchFile) }
+            )
+        ) { error in
+            XCTAssertEqual(error as? LeafspanInkPackageStore.Failure, .cloudPlaceholderEvicted)
+        }
+        XCTAssertEqual(
+            IPadCustomPDFTemplateLoader.localizedErrorMessage(for: LeafspanInkPackageStore.Failure.cloudPlaceholderEvicted),
+            String(localized: "This file is stored in iCloud and has not finished downloading.")
+        )
+
+        // 4. Evicted stub URL whose logical sibling materialized resolves clean filename without `.icloud`.
+        let materializedFromStub = root.appendingPathComponent("Synced.pdf", isDirectory: false)
+        let materializedStub = root.appendingPathComponent(".Synced.pdf.icloud", isDirectory: false)
+        try pdfData.write(to: materializedFromStub)
+        try Data("stub".utf8).write(to: materializedStub)
+        let loadedFromStub = try IPadCustomPDFTemplateLoader.loadTemplate(from: materializedStub)
+        XCTAssertEqual(loadedFromStub.name, "Synced.pdf")
+
+        // 5. Oversized data is rejected before PDF parsing.
+        let oversizedData = Data("%PDF-1.4".utf8) + Data(count: LeafspanInkPackageStore.maxBackgroundTemplateBytes)
+        XCTAssertThrowsError(
+            try IPadCustomPDFTemplateLoader.loadTemplate(from: validURL, readData: { _ in oversizedData })
+        ) { error in
+            XCTAssertEqual(error as? LeafspanInkPackageStore.Failure, .templateTooLarge)
+        }
+
+        // 6. Password-locked PDF is rejected cleanly.
+        guard let doc = PDFDocument(data: pdfData) else {
+            return XCTFail("Expected valid PDFDocument")
+        }
+        let lockedData = doc.dataRepresentation(options: [
+            PDFDocumentWriteOption.ownerPasswordOption: "owner",
+            PDFDocumentWriteOption.userPasswordOption: "user",
+        ])!
+        let lockedURL = root.appendingPathComponent("Locked.pdf", isDirectory: false)
+        try lockedData.write(to: lockedURL)
+        XCTAssertThrowsError(try IPadCustomPDFTemplateLoader.loadTemplate(from: lockedURL)) { error in
+            XCTAssertEqual(error as? LeafspanInkPackageStore.Failure, .invalidTemplatePDF)
+        }
     }
 }

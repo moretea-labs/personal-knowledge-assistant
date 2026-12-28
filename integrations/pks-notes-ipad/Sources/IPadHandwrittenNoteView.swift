@@ -813,64 +813,59 @@ struct IPadHandwrittenNoteView: View {
         if shouldClearCustom {
             current.customPaperTemplateName = nil
             customTemplatePDFPage = nil
-            let packageStore = store
-            Task { try? await packageStore.deleteBackgroundTemplatePDF() }
         }
         descriptor = current
         UserDefaults.standard.removeObject(forKey: paperPreferenceKey)
-        persistDescriptor(current)
+        if shouldClearCustom {
+            enqueueStoreWrite(invalidating: url) { targetStore in
+                try await targetStore.deleteBackgroundTemplatePDF()
+                try await targetStore.saveDocument(current)
+            }
+        } else {
+            persistDescriptor(current)
+        }
     }
 
     private func importCustomTemplatePDF(from sourceURL: URL) {
-        let packageStore = store
+        let targetURL = url
         Task {
-            let importResult: Result<(name: String, page: PDFPage), Error> = await Task.detached(priority: .userInitiated) {
-                let accessed = sourceURL.startAccessingSecurityScopedResource()
-                defer {
-                    if accessed { sourceURL.stopAccessingSecurityScopedResource() }
-                }
-                do {
-                    let data = try Data(contentsOf: sourceURL, options: .mappedIfSafe)
-                    guard data.count <= LeafspanInkPackageStore.maxBackgroundTemplateBytes else {
-                        return .failure(LeafspanInkPackageStore.Failure.templateTooLarge)
-                    }
-                    guard let doc = PDFDocument(data: data), let page = doc.page(at: 0) else {
-                        return .failure(LeafspanInkPackageStore.Failure.invalidTemplatePDF)
-                    }
-                    try await packageStore.saveBackgroundTemplatePDF(data)
-                    return .success((name: sourceURL.lastPathComponent, page: page))
-                } catch {
-                    return .failure(error)
+            let importResult: Result<IPadImportedCustomPDFTemplate, Error> = await Task.detached(priority: .userInitiated) {
+                Result {
+                    try IPadCustomPDFTemplateLoader.loadTemplate(from: sourceURL)
                 }
             }.value
 
             switch importResult {
             case .success(let imported):
-                guard var current = descriptor else { return }
-                current.customPaperTemplateName = imported.name
-                descriptor = current
-                customTemplatePDFPage = imported.page
-                persistDescriptor(current)
-                showTransientStatus(String(localized: "Custom PDF Template"))
-            case .failure(let error):
-                if let failure = error as? LeafspanInkPackageStore.Failure, case .templateTooLarge = failure {
-                    showTransientStatus(String(localized: "PDF template exceeds the 25 MB limit."))
-                } else {
-                    showTransientStatus(String(localized: "Could not import PDF template."))
+                guard url == targetURL, var updated = descriptor else { return }
+                updated.customPaperTemplateName = imported.name
+                enqueueStoreWrite(invalidating: targetURL) { targetStore in
+                    try await targetStore.saveBackgroundTemplatePDF(imported.data)
+                    try await targetStore.saveDocument(updated)
+                    descriptor = updated
+                    customTemplatePDFPage = imported.firstPage
+                    showTransientStatus(String(localized: "Custom PDF Template"))
                 }
+            case .failure(let error):
+                showTransientStatus(IPadCustomPDFTemplateLoader.localizedErrorMessage(for: error))
             }
         }
     }
 
     private func removeCustomTemplatePDF() {
         customTemplatePDFPage = nil
-        let packageStore = store
-        Task { try? await packageStore.deleteBackgroundTemplatePDF() }
-        guard var current = descriptor else { return }
-        guard current.customPaperTemplateName != nil else { return }
+        guard var current = descriptor, current.customPaperTemplateName != nil else {
+            enqueueStoreWrite(invalidating: url) { targetStore in
+                try await targetStore.deleteBackgroundTemplatePDF()
+            }
+            return
+        }
         current.customPaperTemplateName = nil
         descriptor = current
-        persistDescriptor(current)
+        enqueueStoreWrite(invalidating: url) { targetStore in
+            try await targetStore.deleteBackgroundTemplatePDF()
+            try await targetStore.saveDocument(current)
+        }
     }
 
     private func updatePaperFormat(

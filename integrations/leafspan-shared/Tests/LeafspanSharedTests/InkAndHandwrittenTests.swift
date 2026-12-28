@@ -1156,6 +1156,49 @@ final class InkAndHandwrittenTests: XCTestCase {
         XCTAssertNil(afterDelete)
     }
 
+    func testDeleteBackgroundTemplatePDFRemovesEvictedPlaceholderAndRejectsSymlinks() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("leafnote-pdf-evicted-\(UUID().uuidString).leafnote", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let fm = FileManager.default
+        let templatesDir = root.appendingPathComponent("templates", isDirectory: true)
+        try fm.createDirectory(at: templatesDir, withIntermediateDirectories: true)
+        let placeholder = templatesDir.appendingPathComponent(".background.pdf.icloud", isDirectory: false)
+        try Data("evicted".utf8).write(to: placeholder)
+
+        let store = LeafspanInkPackageStore(rootURL: root)
+        do {
+            _ = try await store.loadBackgroundTemplatePDF()
+            XCTFail("Expected cloudPlaceholderEvicted")
+        } catch let error as LeafspanInkPackageStore.Failure {
+            XCTAssertEqual(error, .cloudPlaceholderEvicted)
+        }
+
+        // Deleting background template must remove the evicted placeholder so a subsequent save succeeds.
+        try await store.deleteBackgroundTemplatePDF()
+        XCTAssertFalse(fm.fileExists(atPath: placeholder.path))
+
+        let pdfData = Data("%PDF-1.4\n1 0 obj<<>>endobj\n%%EOF\n".utf8)
+        try await store.saveBackgroundTemplatePDF(pdfData)
+        let loadedAfter = try await store.loadBackgroundTemplatePDF()
+        XCTAssertEqual(loadedAfter, pdfData)
+
+        // Symlinked template file must be rejected without following or removing the target.
+        let outsideFile = root.appendingPathComponent("outside.pdf", isDirectory: false)
+        try pdfData.write(to: outsideFile)
+        let bgFile = templatesDir.appendingPathComponent("background.pdf", isDirectory: false)
+        try fm.removeItem(at: bgFile)
+        try fm.createSymbolicLink(at: bgFile, withDestinationURL: outsideFile)
+
+        do {
+            try await store.deleteBackgroundTemplatePDF()
+            XCTFail("Expected symlink rejection")
+        } catch {
+            XCTAssertTrue(fm.fileExists(atPath: outsideFile.path))
+        }
+    }
+
     func testInkBrushStyleCodableAndLegacyToolStateFallback() throws {
         XCTAssertEqual(
             LeafspanInkBrushStyle.allCases,
