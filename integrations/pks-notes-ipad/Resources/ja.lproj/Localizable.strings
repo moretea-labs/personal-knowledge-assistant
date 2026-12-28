@@ -1000,3 +1000,10 @@
 "Unable to Load Page" = "ページを読み込めません";
 "Download" = "ダウンロード";
 "This page's ink is stored in iCloud and not yet downloaded." = "このページの手書きデータは iCloud に保存されており、まだダウンロードされていません。";
+
+/* Mind Map Search & Minimap */
+"Search Nodes" = "ノードを検索";
+"Search nodes…" = "ノードを検索…";
+"Close Search" = "検索を閉じる";
+"Toggle Minimap" = "ミニマップを切り替え";
+"Minimap" = "ミニマップ";

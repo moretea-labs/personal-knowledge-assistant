@@ -12,8 +12,14 @@ struct IPadMindMapCanvasOverlay: View {
     let onRedo: () -> Void
     let hasCollapsedNodes: Bool
     let hasSelection: Bool
+    let showsSearchBar: Bool
+    let showsMinimap: Bool
+    let searchBar: AnyView?
+    let minimap: AnyView?
     let selectedAvailability: LeafspanMindMapActionAvailability
     let canDeleteSelectedBranch: Bool
+    let onToggleSearch: () -> Void
+    let onToggleMinimap: () -> Void
     let onExpandAll: () -> Void
     let onZoomOut: () -> Void
     let onFit: () -> Void
@@ -30,11 +36,26 @@ struct IPadMindMapCanvasOverlay: View {
     let onClearSelection: () -> Void
 
     var body: some View {
-        VStack {
+        VStack(spacing: 8) {
             topControlsBar
+            if showsSearchBar, let searchBar {
+                HStack {
+                    Spacer()
+                    searchBar
+                }
+            }
             Spacer()
-            if hasSelection {
-                selectionActionBar
+            HStack(alignment: .bottom, spacing: 12) {
+                Spacer()
+                if hasSelection {
+                    selectionActionBar
+                }
+                if hasSelection {
+                    Spacer()
+                }
+                if showsMinimap, let minimap {
+                    minimap
+                }
             }
         }
         .padding(12)
@@ -97,6 +118,31 @@ struct IPadMindMapCanvasOverlay: View {
             Spacer()
 
             HStack(spacing: 0) {
+                Button(action: onToggleSearch) {
+                    Image(systemName: "magnifyingglass")
+                        .frame(
+                            width: LeafspanDesignMetrics.minimumInteractiveTarget,
+                            height: LeafspanDesignMetrics.minimumInteractiveTarget
+                        )
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(showsSearchBar ? theme.accent : theme.ink)
+                .conditionalKeyboardShortcut(isActive, "f", modifiers: .command)
+                .accessibilityLabel(String(localized: "Search Nodes"))
+                .accessibilityIdentifier("leafspan.mindmap.canvas.search")
+
+                Button(action: onToggleMinimap) {
+                    Image(systemName: "map")
+                        .frame(
+                            width: LeafspanDesignMetrics.minimumInteractiveTarget,
+                            height: LeafspanDesignMetrics.minimumInteractiveTarget
+                        )
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(showsMinimap ? theme.accent : theme.ink)
+                .accessibilityLabel(String(localized: "Toggle Minimap"))
+                .accessibilityIdentifier("leafspan.mindmap.canvas.minimapToggle")
+
                 Button(action: onZoomOut) {
                     Image(systemName: "minus.magnifyingglass")
                         .frame(

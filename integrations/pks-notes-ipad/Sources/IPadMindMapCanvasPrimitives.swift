@@ -109,6 +109,8 @@ struct IPadMindMapNodeCardView: View {
     let isSelected: Bool
     let isDropTarget: Bool
     let isCollapsed: Bool
+    var isSearchMatch: Bool = false
+    var isActiveSearchMatch: Bool = false
     let branchColor: Color
     let theme: IPadActiveTheme
     let onSelect: () -> Void
@@ -171,8 +173,14 @@ struct IPadMindMapNodeCardView: View {
         .overlay(
             RoundedRectangle(cornerRadius: 14, style: .continuous)
                 .strokeBorder(
-                    isSelected ? theme.accent : (isDropTarget ? theme.accent : theme.hairline),
-                    lineWidth: isSelected || isDropTarget ? 2 : 0.75
+                    isActiveSearchMatch
+                        ? Color.orange
+                        : (isSelected
+                            ? theme.accent
+                            : (isDropTarget
+                                ? theme.accent
+                                : (isSearchMatch ? Color.orange.opacity(0.65) : theme.hairline))),
+                    lineWidth: (isActiveSearchMatch || isSelected || isDropTarget) ? 2.25 : (isSearchMatch ? 1.5 : 0.75)
                 )
         )
     }

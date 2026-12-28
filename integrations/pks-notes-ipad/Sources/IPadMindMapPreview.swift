@@ -41,6 +41,10 @@ struct IPadMindMapPreview: View {
     @State private var canDeleteSelectedBranch = false
     @State private var dropTargetID: Int?
     @State private var dragSessionID = UUID().uuidString
+    @State private var showsSearchBar = false
+    @State private var searchQuery = ""
+    @State private var activeSearchMatchIndex: Int?
+    @State private var showsMinimap = false
 
     @GestureState private var dragTranslation: CGSize = .zero
     @GestureState private var liveMagnification: CGFloat = 1
@@ -192,6 +196,15 @@ struct IPadMindMapPreview: View {
         .onChange(of: selectedID) { _, _ in
             refreshSelectedActions()
         }
+        .onChange(of: searchQuery) { _, newValue in
+            let matches = LeafspanMindMapSearch.matchingNodeIDs(in: nodes, query: newValue)
+            if matches.isEmpty {
+                activeSearchMatchIndex = nil
+            } else {
+                activeSearchMatchIndex = 0
+                focusNode(id: matches[0])
+            }
+        }
         .alert(
             String(localized: "Create Mind Map"),
             isPresented: $showsCreateMapPrompt
@@ -277,7 +290,7 @@ struct IPadMindMapPreview: View {
                 effectiveOffset: effectiveOffset
             )
 
-            canvasOverlay(viewport: viewport)
+            canvasOverlay(viewport: viewport, branchColorByID: branchColorByID)
         }
         .contentShape(Rectangle())
         .onTapGesture {
@@ -320,8 +333,17 @@ struct IPadMindMapPreview: View {
     }
 
 
-    private func canvasOverlay(viewport: CGSize) -> some View {
-        IPadMindMapCanvasOverlay(
+    private func canvasOverlay(viewport: CGSize, branchColorByID: [Int: Color]) -> some View {
+        let matches = LeafspanMindMapSearch.matchingNodeIDs(in: nodes, query: searchQuery)
+        let matchSet = Set(matches)
+        let activeMatchID: Int? = {
+            guard let activeSearchMatchIndex, activeSearchMatchIndex >= 0, activeSearchMatchIndex < matches.count else {
+                return nil
+            }
+            return matches[activeSearchMatchIndex]
+        }()
+
+        return IPadMindMapCanvasOverlay(
             isActive: isActive,
             theme: appearance.theme,
             canUndo: canUndo ?? (undoManager?.canUndo == true),
@@ -330,8 +352,58 @@ struct IPadMindMapPreview: View {
             onRedo: { if let onRedo { onRedo() } else { undoManager?.redo() } },
             hasCollapsedNodes: !collapsed.isEmpty,
             hasSelection: selectedID != nil,
+            showsSearchBar: showsSearchBar,
+            showsMinimap: showsMinimap,
+            searchBar: AnyView(
+                IPadMindMapSearchBar(
+                    query: $searchQuery,
+                    matchCount: matches.count,
+                    activeMatchIndex: activeSearchMatchIndex,
+                    theme: appearance.theme,
+                    onPrevious: { stepSearchMatch(forward: false) },
+                    onNext: { stepSearchMatch(forward: true) },
+                    onClose: {
+                        withAnimation(.easeInOut(duration: 0.16)) {
+                            showsSearchBar = false
+                            searchQuery = ""
+                            activeSearchMatchIndex = nil
+                        }
+                    }
+                )
+            ),
+            minimap: AnyView(
+                IPadMindMapMinimapView(
+                    layout: layout,
+                    viewport: viewport,
+                    offset: viewportOffset,
+                    zoom: zoom,
+                    selectedID: selectedID,
+                    searchMatchIDs: matchSet,
+                    activeSearchMatchID: activeMatchID,
+                    branchColorByID: branchColorByID,
+                    theme: appearance.theme,
+                    onNavigateToMapPoint: { nextOffset in
+                        viewportOffset = nextOffset
+                        didFitCurrentLayout = true
+                    }
+                )
+            ),
             selectedAvailability: selectedAvailability,
             canDeleteSelectedBranch: canDeleteSelectedBranch,
+            onToggleSearch: {
+                withAnimation(.easeInOut(duration: 0.16)) {
+                    showsSearchBar.toggle()
+                    if !showsSearchBar {
+                        searchQuery = ""
+                        activeSearchMatchIndex = nil
+                    }
+                }
+            },
+            onToggleMinimap: {
+                withAnimation(.easeInOut(duration: 0.16)) {
+                    showsMinimap.toggle()
+                }
+            },
             onExpandAll: {
                 withAnimation(.spring(response: 0.24, dampingFraction: 0.85)) {
                     collapsed.removeAll()
@@ -362,7 +434,16 @@ struct IPadMindMapPreview: View {
         effectiveZoom: CGFloat,
         effectiveOffset: CGSize
     ) -> some View {
-        ForEach(layout.placements, id: \.id) { placement in
+        let matches = LeafspanMindMapSearch.matchingNodeIDs(in: nodes, query: searchQuery)
+        let matchSet = Set(matches)
+        let activeMatchID: Int? = {
+            guard let activeSearchMatchIndex, activeSearchMatchIndex >= 0, activeSearchMatchIndex < matches.count else {
+                return nil
+            }
+            return matches[activeSearchMatchIndex]
+        }()
+
+        return ForEach(layout.placements, id: \.id) { placement in
             if let node = nodesByID[placement.id] {
                 IPadMindMapNodeCardView(
                     node: node,
@@ -370,6 +451,8 @@ struct IPadMindMapPreview: View {
                     isSelected: selectedID == node.id,
                     isDropTarget: dropTargetID == node.id,
                     isCollapsed: collapsed.contains(node.id),
+                    isSearchMatch: matchSet.contains(node.id),
+                    isActiveSearchMatch: activeMatchID == node.id,
                     branchColor: branchColorByID[node.id] ?? appearance.theme.accent,
                     theme: appearance.theme,
                     onSelect: { selectedID = node.id },
@@ -816,6 +899,43 @@ struct IPadMindMapPreview: View {
             y: viewport.height / 2 + offset.height
                 + (point.y - layout.size.height / 2) * zoom
         )
+    }
+
+    private func stepSearchMatch(forward: Bool) {
+        let matches = LeafspanMindMapSearch.matchingNodeIDs(in: nodes, query: searchQuery)
+        guard let nextIndex = LeafspanMindMapSearch.nextMatchIndex(
+            current: activeSearchMatchIndex,
+            count: matches.count,
+            forward: forward
+        ) else {
+            activeSearchMatchIndex = nil
+            return
+        }
+        activeSearchMatchIndex = nextIndex
+        focusNode(id: matches[nextIndex])
+    }
+
+    private func focusNode(id nodeID: Int) {
+        let ancestors = LeafspanMindMapSearch.ancestorIDs(of: nodeID, in: nodes)
+        let hadCollapsedAncestor = !collapsed.isDisjoint(with: ancestors)
+        if hadCollapsedAncestor {
+            collapsed.subtract(ancestors)
+            rebuildLayout()
+        }
+        selectedID = nodeID
+        didFitCurrentLayout = true
+        if let placement = layout.placements.first(where: { $0.id == nodeID }) {
+            let targetZoom = max(zoom, 0.9)
+            let targetOffset = LeafspanMindMapViewportGeometry.centeredOffset(
+                for: placement.center,
+                mapSize: layout.size,
+                zoom: targetZoom
+            )
+            withAnimation(.spring(response: 0.28, dampingFraction: 0.88)) {
+                zoom = clampedZoom(targetZoom)
+                viewportOffset = targetOffset
+            }
+        }
     }
 
     private func clampedZoom(_ value: CGFloat) -> CGFloat {

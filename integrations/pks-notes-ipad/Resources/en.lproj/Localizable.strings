@@ -1000,3 +1000,10 @@
 "Unable to Load Page" = "Unable to Load Page";
 "Download" = "Download";
 "This page's ink is stored in iCloud and not yet downloaded." = "This page's ink is stored in iCloud and not yet downloaded.";
+
+/* Mind Map Search & Minimap */
+"Search Nodes" = "Search Nodes";
+"Search nodes…" = "Search nodes…";
+"Close Search" = "Close Search";
+"Toggle Minimap" = "Toggle Minimap";
+"Minimap" = "Minimap";
