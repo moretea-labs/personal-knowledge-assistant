@@ -56,6 +56,7 @@ struct LeafspanShortNotesEntry: TimelineEntry {
     let workspaceName: String
     let items: [LeafspanWidgetShortNoteItem]
     let displayMode: WidgetDisplayMode
+    let source: WidgetNoteSource
 }
 
 struct LeafspanShortNotesProvider: AppIntentTimelineProvider {
@@ -75,7 +76,8 @@ struct LeafspanShortNotesProvider: AppIntentTimelineProvider {
                     modifiedAt: Date()
                 )
             ],
-            displayMode: context.family == .systemSmall ? .single : .list
+            displayMode: context.family == .systemSmall ? .single : .list,
+            source: .latest
         )
     }
 
@@ -108,7 +110,8 @@ struct LeafspanShortNotesProvider: AppIntentTimelineProvider {
             date: Date(),
             workspaceName: snapshot?.workspaceName ?? "Leafspan",
             items: filtered,
-            displayMode: family == .systemSmall ? .single : configuration.displayMode
+            displayMode: family == .systemSmall ? .single : configuration.displayMode,
+            source: configuration.source
         )
     }
 }
@@ -140,13 +143,49 @@ private struct LeafspanShortNotesWidgetView: View {
             headerRow
             if entry.items.isEmpty {
                 Spacer(minLength: 0)
-                Link(destination: LeafspanDeepLink.quickCaptureURL) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(LeafspanWidgetL10n.text("No short notes yet", zh: "还没有短笔记"))
+                if entry.source == .pinned {
+                    Link(destination: LeafspanDeepLink.shortNotesURL) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(
+                                LeafspanWidgetL10n.text(
+                                    "No pinned short notes",
+                                    zh: "还没有置顶短笔记",
+                                    ja: "ピン留めされたショートノートはありません"
+                                )
+                            )
                             .font(.subheadline.weight(.semibold))
-                        Text(LeafspanWidgetL10n.text("Tap to capture a quick thought", zh: "轻点立即记下想法"))
+                            Text(
+                                LeafspanWidgetL10n.text(
+                                    "Pin a short note in Leafspan to show it here",
+                                    zh: "在 Leafspan 中置顶短笔记后将显示在这里",
+                                    ja: "Leafspan でショートノートをピン留めするとここに表示されます"
+                                )
+                            )
                             .font(.caption)
                             .foregroundStyle(.secondary)
+                        }
+                    }
+                } else {
+                    Link(destination: LeafspanDeepLink.quickCaptureURL) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(
+                                LeafspanWidgetL10n.text(
+                                    "No short notes yet",
+                                    zh: "还没有短笔记",
+                                    ja: "ショートノートはまだありません"
+                                )
+                            )
+                            .font(.subheadline.weight(.semibold))
+                            Text(
+                                LeafspanWidgetL10n.text(
+                                    "Tap to capture a quick thought",
+                                    zh: "轻点立即记下想法",
+                                    ja: "タップして思いつきをすぐ記録"
+                                )
+                            )
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        }
                     }
                 }
                 Spacer(minLength: 0)

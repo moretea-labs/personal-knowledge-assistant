@@ -1400,4 +1400,73 @@ final class LeafspanIPadShortNotesTests: XCTestCase {
         XCTAssertEqual(result.lastImportedURL?.pathExtension.lowercased(), "pdf")
         XCTAssertTrue(LeafspanShareImportSharedStore.loadInbox(from: container).isEmpty)
     }
+
+    func testSyncWidgetSnapshotRetriesAfterSaveFailureAndSuppressesSpuriousReload() throws {
+        let uniqueWorkspace = "WidgetSyncWorkspace-\(UUID().uuidString)"
+        let note = LeafspanShortNote(
+            id: "Short Notes/retry.md",
+            relativePath: "Short Notes/retry.md",
+            title: "Retry Note",
+            body: "Retry Note",
+            previewText: "Retry Note",
+            tags: ["widget"],
+            isPinned: true,
+            createdAt: Date(timeIntervalSince1970: 1_760_000_000),
+            modifiedAt: Date(timeIntervalSince1970: 1_760_000_000),
+            source: "ipad"
+        )
+
+        let badContainer = tempWorkspace.appendingPathComponent("not-a-directory")
+        try Data("blocker".utf8).write(to: badContainer)
+
+        var reloadCount = 0
+        let firstAttemptSaved = IPadShortNoteService.syncWidgetSnapshot(
+            shortNotes: [note],
+            workspaceName: uniqueWorkspace,
+            containerURL: badContainer,
+            reloadTimelines: { reloadCount += 1 }
+        )
+        XCTAssertFalse(firstAttemptSaved)
+        XCTAssertEqual(reloadCount, 0)
+
+        let goodContainer = tempWorkspace.appendingPathComponent("widget-container", isDirectory: true)
+        try FileManager.default.createDirectory(at: goodContainer, withIntermediateDirectories: true)
+
+        let retrySaved = IPadShortNoteService.syncWidgetSnapshot(
+            shortNotes: [note],
+            workspaceName: uniqueWorkspace,
+            containerURL: goodContainer,
+            reloadTimelines: { reloadCount += 1 }
+        )
+        XCTAssertTrue(retrySaved)
+        XCTAssertEqual(reloadCount, 1)
+        let loaded = try XCTUnwrap(LeafspanWidgetSharedStore.loadSnapshot(from: goodContainer))
+        XCTAssertEqual(loaded.workspaceName, uniqueWorkspace)
+        XCTAssertEqual(loaded.items.map(\.id), ["Short Notes/retry.md"])
+
+        let deduplicatedSaved = IPadShortNoteService.syncWidgetSnapshot(
+            shortNotes: [note],
+            workspaceName: uniqueWorkspace,
+            containerURL: goodContainer,
+            reloadTimelines: { reloadCount += 1 }
+        )
+        XCTAssertFalse(deduplicatedSaved)
+        XCTAssertEqual(reloadCount, 1)
+    }
+
+    func testMergedOutboxDropWarningIncludesExactCountAndPreservesExistingError() {
+        XCTAssertNil(IPadShortNoteService.mergedOutboxDropWarning(existingError: nil, droppedCount: 0))
+        XCTAssertEqual(
+            IPadShortNoteService.mergedOutboxDropWarning(existingError: "Prior error", droppedCount: 0),
+            "Prior error"
+        )
+
+        let standalone = IPadShortNoteService.mergedOutboxDropWarning(existingError: nil, droppedCount: 3)
+        XCTAssertNotNil(standalone)
+        XCTAssertTrue(standalone?.contains("3") == true)
+
+        let combined = IPadShortNoteService.mergedOutboxDropWarning(existingError: "Share inbox failed.", droppedCount: 2)
+        XCTAssertTrue(combined?.contains("Share inbox failed.") == true)
+        XCTAssertTrue(combined?.contains("2") == true)
+    }
 }

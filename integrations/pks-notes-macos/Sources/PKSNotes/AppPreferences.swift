@@ -912,6 +912,8 @@ private enum AppLanguageSimplifiedChineseFeatures {
         "Supports #tags · ⌘↩ Save · Esc Cancel": "支持 #标签 · ⌘↩ 保存 · Esc 取消",
         "Clipboard is empty.": "剪贴板为空。",
         "Saved clipboard to Short Notes.": "已将剪贴板内容存为短笔记。",
+        "Open a workspace in Leafspan first to save to Short Note.": "请先在 Leafspan 中打开一个工作区，才能保存到短笔记。",
+        "No downloadable iCloud placeholders found.": "未发现可下载的 iCloud 占位文件。",
         "Version History": "版本历史",
         "Version History…": "版本历史…",
         "Save Snapshot": "保存快照",

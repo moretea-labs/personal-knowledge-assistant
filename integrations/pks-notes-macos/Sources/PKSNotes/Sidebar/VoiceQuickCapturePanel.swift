@@ -513,7 +513,7 @@ struct VoiceQuickCaptureHUDView: View {
             } else if let errorMessage {
                 Text(errorMessage).font(.caption).foregroundStyle(.red)
             } else if workspaceRoot == nil, destination != .cursorInsert {
-                Text(isChinese ? "请先在 Leafspan 中打开一个工作区，才能保存到短笔记。" : "Open a workspace in Leafspan first to save to Short Note.")
+                Text(VoiceQuickCapturePanelPresenter.workspaceRequiredMessage(language: language))
                     .font(.caption)
                     .foregroundStyle(.orange)
             } else {
@@ -807,20 +807,36 @@ extension VoiceQuickCapturePanelPresenter {
         )
     }
 
+    static func workspaceRequiredMessage(language: AppLanguage) -> String {
+        language.text("Open a workspace in Leafspan first to save to Short Note.")
+    }
+
+    static func clipboardEmptyNotice(language: AppLanguage) -> String {
+        language.text("Clipboard is empty.")
+    }
+
     static func saveClipboardShortNote(model: NotesModel, language: AppLanguage) {
         guard let root = model.root else {
             let alert = NSAlert()
             alert.alertStyle = .informational
             alert.messageText = language.text("Quick Capture")
-            alert.informativeText = language.resolved == .simplifiedChinese
-                ? "请先在 Leafspan 中打开一个工作区，才能保存到短笔记。"
-                : "Open a workspace in Leafspan first to save to Short Note."
+            alert.informativeText = workspaceRequiredMessage(language: language)
             alert.runModal()
             return
         }
         let raw = NSPasteboard.general.string(forType: .string)
-        guard let clip = QuickCaptureClipboardHelper.formatClipboardMarkdown(raw) else {
+        saveClipboardShortNote(rawText: raw, root: root, model: model, language: language)
+    }
+
+    static func saveClipboardShortNote(
+        rawText: String?,
+        root: URL,
+        model: NotesModel,
+        language: AppLanguage
+    ) {
+        guard let clip = QuickCaptureClipboardHelper.formatClipboardMarkdown(rawText) else {
             NSSound.beep()
+            model.message = clipboardEmptyNotice(language: language)
             return
         }
         Task {
@@ -835,6 +851,7 @@ extension VoiceQuickCapturePanelPresenter {
                 }.value
                 await MainActor.run {
                     model.refresh()
+                    model.message = language.text("Saved clipboard to Short Notes.")
                 }
             } catch {
                 await MainActor.run {

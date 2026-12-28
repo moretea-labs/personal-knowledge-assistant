@@ -3,12 +3,22 @@ import SwiftUI
 import WidgetKit
 
 enum LeafspanWidgetL10n {
-    static var isChinese: Bool {
-        Locale.preferredLanguages.first?.lowercased().hasPrefix("zh") == true
+    private static var preferredLanguageCode: String {
+        Locale.preferredLanguages.first?.lowercased() ?? "en"
     }
 
-    static func text(_ en: String, zh: String) -> String {
-        isChinese ? zh : en
+    static var isChinese: Bool {
+        preferredLanguageCode.hasPrefix("zh")
+    }
+
+    static var isJapanese: Bool {
+        preferredLanguageCode.hasPrefix("ja")
+    }
+
+    static func text(_ en: String, zh: String, ja: String? = nil) -> String {
+        if isChinese { return zh }
+        if isJapanese, let ja { return ja }
+        return en
     }
 }
 

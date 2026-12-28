@@ -381,26 +381,53 @@ enum IPadShortNoteService {
         return "\(workspaceName)\u{1D}\(serializedItems)"
     }
 
-    static func syncWidgetSnapshot(shortNotes: [LeafspanShortNote], workspaceName: String) {
+    @discardableResult
+    static func syncWidgetSnapshot(
+        shortNotes: [LeafspanShortNote],
+        workspaceName: String,
+        containerURL: URL? = LeafspanWidgetSharedStore.containerURL(),
+        reloadTimelines: () -> Void = {
+            #if canImport(WidgetKit)
+            WidgetCenter.shared.reloadAllTimelines()
+            #endif
+        }
+    ) -> Bool {
         let items = Array(shortNotes.prefix(20).map { LeafspanWidgetShortNoteItem(from: $0) })
         let signature = widgetSnapshotSignature(for: items, workspaceName: workspaceName)
         widgetSyncLock.lock()
         let unchanged = (signature == lastWidgetSyncSignature)
-        if !unchanged {
-            lastWidgetSyncSignature = signature
-        }
         widgetSyncLock.unlock()
-        guard !unchanged else { return }
+        guard !unchanged else { return false }
 
         let snapshot = LeafspanWidgetSnapshot(
             updatedAt: Date(),
             workspaceName: workspaceName,
             items: items
         )
-        try? LeafspanWidgetSharedStore.saveSnapshot(snapshot)
-        #if canImport(WidgetKit)
-        WidgetCenter.shared.reloadAllTimelines()
-        #endif
+        do {
+            try LeafspanWidgetSharedStore.saveSnapshot(snapshot, to: containerURL)
+        } catch {
+            return false
+        }
+
+        widgetSyncLock.lock()
+        lastWidgetSyncSignature = signature
+        widgetSyncLock.unlock()
+        reloadTimelines()
+        return true
+    }
+
+    static func mergedOutboxDropWarning(existingError: String?, droppedCount: Int) -> String? {
+        guard droppedCount > 0 else { return existingError }
+        let warning = String(
+            format: String(localized: "%d quick notes from the widget could not be imported."),
+            droppedCount
+        )
+        if let existing = existingError?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !existing.isEmpty {
+            return existing.contains(warning) ? existing : "\(existing)\n\(warning)"
+        }
+        return warning
     }
 
     @discardableResult
@@ -524,7 +551,10 @@ enum IPadShortNoteService {
         if FileManager.default.fileExists(atPath: folder.path) || isSymbolicLink(at: folder) {
             return try LeafspanPathSecurity.validateContainedURL(folder, in: workspaceRoot, allowSymlinks: false).get()
         }
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try LeafspanCoordinatedFileIO.coordinatedCreateDirectory(
+            at: folder,
+            withIntermediateDirectories: true
+        )
         return folder
     }
 

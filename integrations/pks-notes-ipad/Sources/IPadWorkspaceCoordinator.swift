@@ -382,8 +382,11 @@ final class IPadWorkspaceCoordinator: ObservableObject {
         Task { [weak self] in
             let result = await IPadShortNoteService.drainWidgetOutboxInBackground(workspaceRoot: currentRoot)
             guard let self, !Task.isCancelled, self.root == currentRoot else { return }
-            if result.droppedCount > 0, self.errorMessage == nil {
-                self.errorMessage = String(localized: "Some quick notes from the widget could not be imported.")
+            if result.droppedCount > 0 {
+                self.errorMessage = IPadShortNoteService.mergedOutboxDropWarning(
+                    existingError: self.errorMessage,
+                    droppedCount: result.droppedCount
+                )
             }
             if result.importedCount > 0 {
                 self.refresh()

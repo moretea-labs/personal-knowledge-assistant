@@ -1028,6 +1028,7 @@
 /* Share Inbox & Widget Outbox */
 "Some shared items could not be imported and were moved to quarantine." = "一部の共有アイテムを読み込めず、隔離領域に移動しました。";
 "Some quick notes from the widget could not be imported." = "ウィジェットからの一部のクイックノートを読み込めませんでした。";
+"%d quick notes from the widget could not be imported." = "ウィジェットからの %d 件のショートノートを読み込めませんでした。";
 
 /* Cloud Conflict Resolver Diff & Download */
 "%lld unresolved cloud versions" = "未解決のクラウドバージョンが %lld 件あります";

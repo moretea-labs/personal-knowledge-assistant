@@ -777,6 +777,26 @@ struct SidebarShortNotesView: View {
         }
     }
 
+    static func cloudDownloadFeedbackMessage(
+        for result: LeafspanCloudDownloadResult,
+        language: AppLanguage
+    ) -> String {
+        if let firstError = result.failedItems.first?.message {
+            return firstError
+        }
+        if result.requestedCount > 0 {
+            switch language.resolved {
+            case .simplifiedChinese:
+                return "已请求从 iCloud 下载 \(result.requestedCount) 条短笔记。"
+            case .japanese:
+                return "\(result.requestedCount) 件のショートノートの iCloud ダウンロードをリクエストしました。"
+            case .english, .system:
+                return "Requested iCloud download for \(result.requestedCount) short notes."
+            }
+        }
+        return language.text("No downloadable iCloud placeholders found.")
+    }
+
     private func downloadEvictedShortNotes() {
         guard let root else { return }
         let folder = root.appendingPathComponent(LeafspanShortNoteParser.folderName, isDirectory: true)
@@ -785,9 +805,7 @@ struct SidebarShortNotesView: View {
                 LeafspanCloudFileInspector.startDownloadingEvictedItemsDetailed(under: folder)
             }.value
             reloadNonce &+= 1
-            if let firstError = result.failedItems.first?.message {
-                onShowMessage(firstError)
-            }
+            onShowMessage(Self.cloudDownloadFeedbackMessage(for: result, language: language))
         }
     }
 

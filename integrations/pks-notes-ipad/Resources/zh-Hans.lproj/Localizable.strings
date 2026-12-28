@@ -1028,6 +1028,7 @@
 /* Share Inbox & Widget Outbox */
 "Some shared items could not be imported and were moved to quarantine." = "部分共享内容导入失败，已移至隔离区。";
 "Some quick notes from the widget could not be imported." = "部分小组件闪记内容无法导入。";
+"%d quick notes from the widget could not be imported." = "有 %d 条来自小组件的闪记无法导入。";
 
 /* Cloud Conflict Resolver Diff & Download */
 "%lld unresolved cloud versions" = "共有 %lld 个未解决的云端版本";

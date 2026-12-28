@@ -89,4 +89,87 @@ final class SidebarShortNotesGateTests: XCTestCase {
         XCTAssertEqual(SidebarShortNotesFilter.reconciled(.voice, for: [entry2]), .all)
         XCTAssertEqual(SidebarShortNotesFilter.reconciled(.tag("WORK"), for: [entry2]), .tag("WORK"))
     }
+
+    @MainActor
+    func testCloudDownloadFeedbackMessageCoversErrorsRequestedAndEmptyInAllLanguages() {
+        let errorResult = LeafspanCloudDownloadResult(
+            requestedCount: 0,
+            failedItems: [LeafspanCloudDownloadFailure(url: URL(fileURLWithPath: "/tmp/a.md"), message: "Offline")]
+        )
+        XCTAssertEqual(
+            SidebarShortNotesView.cloudDownloadFeedbackMessage(for: errorResult, language: .english),
+            "Offline"
+        )
+
+        let requested = LeafspanCloudDownloadResult(requestedCount: 3)
+        XCTAssertEqual(
+            SidebarShortNotesView.cloudDownloadFeedbackMessage(for: requested, language: .english),
+            "Requested iCloud download for 3 short notes."
+        )
+        XCTAssertEqual(
+            SidebarShortNotesView.cloudDownloadFeedbackMessage(for: requested, language: .simplifiedChinese),
+            "已请求从 iCloud 下载 3 条短笔记。"
+        )
+        XCTAssertEqual(
+            SidebarShortNotesView.cloudDownloadFeedbackMessage(for: requested, language: .japanese),
+            "3 件のショートノートの iCloud ダウンロードをリクエストしました。"
+        )
+
+        let empty = LeafspanCloudDownloadResult(requestedCount: 0)
+        XCTAssertEqual(
+            SidebarShortNotesView.cloudDownloadFeedbackMessage(for: empty, language: .english),
+            "No downloadable iCloud placeholders found."
+        )
+        XCTAssertEqual(
+            SidebarShortNotesView.cloudDownloadFeedbackMessage(for: empty, language: .simplifiedChinese),
+            "未发现可下载的 iCloud 占位文件。"
+        )
+        XCTAssertEqual(
+            SidebarShortNotesView.cloudDownloadFeedbackMessage(for: empty, language: .japanese),
+            "ダウンロード可能な iCloud プレースホルダが見つかりません。"
+        )
+    }
+
+    @MainActor
+    func testClipboardQuickCaptureEmptyAndWorkspaceNoticesSupportAllLanguages() throws {
+        XCTAssertEqual(
+            VoiceQuickCapturePanelPresenter.workspaceRequiredMessage(language: .english),
+            "Open a workspace in Leafspan first to save to Short Note."
+        )
+        XCTAssertEqual(
+            VoiceQuickCapturePanelPresenter.workspaceRequiredMessage(language: .simplifiedChinese),
+            "请先在 Leafspan 中打开一个工作区，才能保存到短笔记。"
+        )
+        XCTAssertEqual(
+            VoiceQuickCapturePanelPresenter.workspaceRequiredMessage(language: .japanese),
+            "ショートノートに保存するには、先に Leafspan でワークスペースを開いてください。"
+        )
+
+        XCTAssertEqual(
+            VoiceQuickCapturePanelPresenter.clipboardEmptyNotice(language: .english),
+            "Clipboard is empty."
+        )
+        XCTAssertEqual(
+            VoiceQuickCapturePanelPresenter.clipboardEmptyNotice(language: .simplifiedChinese),
+            "剪贴板为空。"
+        )
+        XCTAssertEqual(
+            VoiceQuickCapturePanelPresenter.clipboardEmptyNotice(language: .japanese),
+            "クリップボードが空です。"
+        )
+
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ClipboardEmptyNotice-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let model = NotesModel()
+        VoiceQuickCapturePanelPresenter.saveClipboardShortNote(
+            rawText: "   \n\t ",
+            root: root,
+            model: model,
+            language: .japanese
+        )
+        XCTAssertEqual(model.message, "クリップボードが空です。")
+    }
 }

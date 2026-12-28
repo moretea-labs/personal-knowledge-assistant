@@ -814,6 +814,8 @@ enum AppLanguageJapaneseFeatures {
         "Supports #tags · ⌘↩ Save · Esc Cancel": "#タグ対応 · ⌘↩ 保存 · Esc キャンセル",
         "Clipboard is empty.": "クリップボードが空です。",
         "Saved clipboard to Short Notes.": "クリップボードの内容をショートノートに保存しました。",
+        "Open a workspace in Leafspan first to save to Short Note.": "ショートノートに保存するには、先に Leafspan でワークスペースを開いてください。",
+        "No downloadable iCloud placeholders found.": "ダウンロード可能な iCloud プレースホルダが見つかりません。",
         "Version History": "バージョン履歴",
         "Version History…": "バージョン履歴…",
         "Save Snapshot": "スナップショットを保存",
