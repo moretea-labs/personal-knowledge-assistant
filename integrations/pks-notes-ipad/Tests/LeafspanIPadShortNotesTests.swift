@@ -1374,4 +1374,30 @@ final class LeafspanIPadShortNotesTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: importedClip.path))
         XCTAssertFalse(FileManager.default.fileExists(atPath: tempWorkspace.appendingPathComponent("Escape.txt").path))
     }
+
+    func testDrainInboxPreservesExtensionForLongFilenames() throws {
+        let container = FileManager.default.temporaryDirectory
+            .appendingPathComponent("LeafspanShareLongNameTests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: container, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: container) }
+
+        let longTitle = String(repeating: "ResearchPaperTitle_", count: 8) // > 120 chars
+        let longItem = LeafspanShareInboxItem(
+            id: "share-long-pdf",
+            kind: .pdf,
+            displayName: longTitle,
+            payloadFilename: "\(longTitle).pdf",
+            targetFolderRelativePath: ""
+        )
+        try LeafspanShareImportSharedStore.enqueueItem(
+            longItem,
+            payloadData: Data("%PDF-1.4\n".utf8),
+            in: container
+        )
+
+        let result = IPadShareInboxService.drainInbox(workspaceRoot: tempWorkspace, containerURL: container)
+        XCTAssertEqual(result.importedCount, 1)
+        XCTAssertEqual(result.lastImportedURL?.pathExtension.lowercased(), "pdf")
+        XCTAssertTrue(LeafspanShareImportSharedStore.loadInbox(from: container).isEmpty)
+    }
 }

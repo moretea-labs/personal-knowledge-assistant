@@ -68,6 +68,12 @@ enum IPadShareInboxService {
         }.value
     }
 
+    private enum SingleDrainOutcome {
+        case imported(URL)
+        case permanentFailure(String?)
+        case transientFailure(String)
+    }
+
     static func drainInbox(
         workspaceRoot: URL,
         containerURL: URL? = LeafspanShareImportSharedStore.containerURL()
@@ -83,82 +89,102 @@ enum IPadShareInboxService {
         var permanentFailedIDs = Set<String>()
         var transientFailedIDs = Set<String>()
         var importedURLs: [URL] = []
-        var lastError: String?
+        var quarantineError: String?
+        var lastTransientError: String?
+        var cleanupError: String?
 
         for item in items {
-            let sourceURL = LeafspanShareImportSharedStore.payloadURL(for: item, in: containerURL)
-            if (try? fm.attributesOfItem(atPath: sourceURL.path)[.type] as? FileAttributeType) == .typeSymbolicLink {
-                permanentFailedIDs.insert(item.id)
-                lastError = String(localized: "Some shared items could not be imported and were moved to quarantine.")
-                continue
-            }
-            guard fm.fileExists(atPath: sourceURL.path) else {
-                permanentFailedIDs.insert(item.id)
-                continue
-            }
-            guard let safeFolder = LeafspanShareImportSharedStore.sanitizedRelativeFolderPath(item.targetFolderRelativePath) else {
-                permanentFailedIDs.insert(item.id)
-                lastError = String(localized: "Some shared items could not be imported and were moved to quarantine.")
-                continue
-            }
-            let destinationDir = safeFolder.isEmpty
-                ? workspaceRoot
-                : workspaceRoot.appendingPathComponent(safeFolder, isDirectory: true)
-            do {
-                var isDir: ObjCBool = false
-                if fm.fileExists(atPath: destinationDir.path, isDirectory: &isDir) {
-                    guard isDir.boolValue else {
-                        permanentFailedIDs.insert(item.id)
-                        lastError = String(localized: "Some shared items could not be imported and were moved to quarantine.")
-                        continue
-                    }
-                } else {
-                    try fm.createDirectory(at: destinationDir, withIntermediateDirectories: true)
-                }
-                let ext = sourceURL.pathExtension
-                let baseName = LeafspanShareImportSharedStore.sanitizedFilename(
-                    item.displayName,
-                    fallback: sourceURL.deletingPathExtension().lastPathComponent
-                )
-                let destination = LeafspanWorkspacePathUtilities.uniqueDestinationURL(
-                    directory: destinationDir,
-                    baseName: baseName,
-                    pathExtension: ext
-                )
-                try LeafspanSafeFileCopier.copyItemSafely(
-                    from: sourceURL,
-                    to: destination,
-                    workspaceRoot: workspaceRoot
-                )
+            switch drainSingleItem(item, workspaceRoot: workspaceRoot, containerURL: containerURL, fileManager: fm) {
+            case .imported(let destination):
                 drainedIDs.insert(item.id)
                 importedURLs.append(destination)
-            } catch {
-                lastError = error.localizedDescription
-                if isPermanentFailure(error) {
-                    permanentFailedIDs.insert(item.id)
-                } else {
-                    transientFailedIDs.insert(item.id)
-                }
+            case .permanentFailure(let message):
+                permanentFailedIDs.insert(item.id)
+                if let message { quarantineError = message }
+            case .transientFailure(let message):
+                transientFailedIDs.insert(item.id)
+                lastTransientError = message
             }
         }
 
         if !drainedIDs.isEmpty {
-            try? LeafspanShareImportSharedStore.removeItems(ids: drainedIDs, in: containerURL)
+            do {
+                try LeafspanShareImportSharedStore.removeItems(ids: drainedIDs, in: containerURL)
+            } catch {
+                cleanupError = error.localizedDescription
+            }
         }
         var quarantinedCount = 0
         if !permanentFailedIDs.isEmpty || !transientFailedIDs.isEmpty {
-            let outcome = try? LeafspanShareImportSharedStore.recordFailedAttempts(
-                permanentIDs: permanentFailedIDs,
-                transientIDs: transientFailedIDs,
-                in: containerURL
-            )
-            quarantinedCount = outcome?.quarantinedIDs.count ?? 0
+            do {
+                let outcome = try LeafspanShareImportSharedStore.recordFailedAttempts(
+                    permanentIDs: permanentFailedIDs,
+                    transientIDs: transientFailedIDs,
+                    in: containerURL
+                )
+                quarantinedCount = outcome.quarantinedIDs.count
+            } catch {
+                cleanupError = cleanupError ?? error.localizedDescription
+            }
         }
+        let surfacedError = cleanupError ?? (quarantinedCount > 0 ? (quarantineError ?? lastTransientError) : nil)
         return DrainResult(
             importedURLs: importedURLs,
             quarantinedCount: quarantinedCount,
-            lastErrorMessage: quarantinedCount > 0 ? lastError : nil
+            lastErrorMessage: surfacedError
         )
+    }
+
+    private static func drainSingleItem(
+        _ item: LeafspanShareInboxItem,
+        workspaceRoot: URL,
+        containerURL: URL,
+        fileManager fm: FileManager
+    ) -> SingleDrainOutcome {
+        let sourceURL = LeafspanShareImportSharedStore.payloadURL(for: item, in: containerURL)
+        let quarantineMessage = String(localized: "Some shared items could not be imported and were moved to quarantine.")
+        if (try? fm.attributesOfItem(atPath: sourceURL.path)[.type] as? FileAttributeType) == .typeSymbolicLink {
+            return .permanentFailure(quarantineMessage)
+        }
+        guard fm.fileExists(atPath: sourceURL.path) else {
+            return .permanentFailure(nil)
+        }
+        guard let safeFolder = LeafspanShareImportSharedStore.sanitizedRelativeFolderPath(item.targetFolderRelativePath) else {
+            return .permanentFailure(quarantineMessage)
+        }
+        let destinationDir = safeFolder.isEmpty
+            ? workspaceRoot
+            : workspaceRoot.appendingPathComponent(safeFolder, isDirectory: true)
+        do {
+            var isDir: ObjCBool = false
+            if fm.fileExists(atPath: destinationDir.path, isDirectory: &isDir) {
+                guard isDir.boolValue else {
+                    return .permanentFailure(quarantineMessage)
+                }
+            } else {
+                try fm.createDirectory(at: destinationDir, withIntermediateDirectories: true)
+            }
+            let ext = sourceURL.pathExtension
+            let baseName = LeafspanShareImportSharedStore.sanitizedFilename(
+                item.displayName,
+                fallback: sourceURL.deletingPathExtension().lastPathComponent
+            )
+            let destination = LeafspanWorkspacePathUtilities.uniqueDestinationURL(
+                directory: destinationDir,
+                baseName: baseName,
+                pathExtension: ext
+            )
+            try LeafspanSafeFileCopier.copyItemSafely(
+                from: sourceURL,
+                to: destination,
+                workspaceRoot: workspaceRoot
+            )
+            return .imported(destination)
+        } catch {
+            return isPermanentFailure(error)
+                ? .permanentFailure(error.localizedDescription)
+                : .transientFailure(error.localizedDescription)
+        }
     }
 
     private static func isPermanentFailure(_ error: Error) -> Bool {

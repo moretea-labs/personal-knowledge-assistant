@@ -121,11 +121,33 @@ public enum LeafspanShareImportSharedStore {
             .replacingOccurrences(of: "\n", with: " ")
             .replacingOccurrences(of: "\r", with: " ")
             .trimmingCharacters(in: .whitespacesAndNewlines)
-        let candidate = cleaned.isEmpty ? fallback : cleaned
+        let candidate = (cleaned.isEmpty || cleaned == "." || cleaned == "..") ? fallback : cleaned
         if candidate.count <= 120 {
             return candidate
         }
+        if let dotIndex = candidate.lastIndex(of: "."), dotIndex > candidate.startIndex {
+            let ext = String(candidate[candidate.index(after: dotIndex)...])
+            let stem = String(candidate[..<dotIndex]).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !ext.isEmpty, ext.count <= 15, !ext.contains(" "), !stem.isEmpty {
+                let suffix = ".\(ext)"
+                let maxStemCount = max(1, 120 - suffix.count)
+                let truncatedStem = String(stem.prefix(maxStemCount)).trimmingCharacters(in: .whitespacesAndNewlines)
+                if !truncatedStem.isEmpty {
+                    return truncatedStem + suffix
+                }
+            }
+        }
         return String(candidate.prefix(120)).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    public static func sanitizedDisplayTitle(_ rawTitle: String, fallback: String) -> String {
+        let cleaned = rawTitle
+            .replacingOccurrences(of: "\r\n", with: " ")
+            .replacingOccurrences(of: "\n", with: " ")
+            .replacingOccurrences(of: "\r", with: " ")
+            .replacingOccurrences(of: "\0", with: "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return cleaned.isEmpty ? fallback : cleaned
     }
 
     public static func buildWebClipMarkdown(
@@ -134,7 +156,7 @@ public enum LeafspanShareImportSharedStore {
         selectedText: String?,
         clippedAt: Date = Date()
     ) -> String {
-        let safeTitle = sanitizedFilename(title, fallback: "Web Clip")
+        let safeTitle = sanitizedDisplayTitle(title, fallback: "Web Clip")
         let formatter = ISO8601DateFormatter()
         let timestamp = formatter.string(from: clippedAt)
         var frontmatter: [String] = [
@@ -201,8 +223,16 @@ public enum LeafspanShareImportSharedStore {
     }
 
     public static func itemDirectoryURL(for id: String, in containerURL: URL) -> URL {
-        let safeID = sanitizedFilename(id, fallback: UUID().uuidString)
+        let safeID = sanitizedFilename(id, fallback: "invalid-item")
         return inboxDirectoryURL(in: containerURL).appendingPathComponent(safeID, isDirectory: true)
+    }
+
+    private static func validatedItemID(_ rawID: String) throws -> String {
+        let safe = sanitizedFilename(rawID, fallback: "")
+        guard !safe.isEmpty, safe != ".", safe != ".." else {
+            throw CocoaError(.fileWriteInvalidFileName)
+        }
+        return safe
     }
 
     public static func payloadURL(for item: LeafspanShareInboxItem, in containerURL: URL) -> URL {
@@ -236,6 +266,7 @@ public enum LeafspanShareImportSharedStore {
         guard let containerURL else {
             throw CocoaError(.fileNoSuchFile)
         }
+        _ = try validatedItemID(item.id)
         guard sanitizedRelativeFolderPath(item.targetFolderRelativePath) != nil else {
             throw CocoaError(.fileWriteInvalidFileName)
         }
@@ -243,10 +274,21 @@ public enum LeafspanShareImportSharedStore {
         let inboxDir = inboxDirectoryURL(in: containerURL)
         try ensureSafeDirectory(inboxDir)
         let itemDir = itemDirectoryURL(for: item.id, in: containerURL)
+        let fm = FileManager.default
+        let itemDirExisted = fm.fileExists(atPath: itemDir.path)
         try ensureSafeDirectory(itemDir)
         let dest = try validatedPayloadURL(for: item, in: containerURL)
-        try coordinatedWrite(payloadData, to: dest, in: containerURL)
-        try appendManifestItem(item, to: inboxManifestFilename, preserveCorrupt: true, in: containerURL)
+        do {
+            try coordinatedWrite(payloadData, to: dest, in: containerURL)
+            try appendManifestItem(item, to: inboxManifestFilename, preserveCorrupt: true, in: containerURL)
+        } catch {
+            if !itemDirExisted {
+                try? fm.removeItem(at: itemDir)
+            } else {
+                try? fm.removeItem(at: dest)
+            }
+            throw error
+        }
     }
 
     public static func enqueueItem(
@@ -257,6 +299,7 @@ public enum LeafspanShareImportSharedStore {
         guard let containerURL else {
             throw CocoaError(.fileNoSuchFile)
         }
+        _ = try validatedItemID(item.id)
         guard sanitizedRelativeFolderPath(item.targetFolderRelativePath) != nil else {
             throw CocoaError(.fileWriteInvalidFileName)
         }
@@ -264,27 +307,41 @@ public enum LeafspanShareImportSharedStore {
         let inboxDir = inboxDirectoryURL(in: containerURL)
         try ensureSafeDirectory(inboxDir)
         let itemDir = itemDirectoryURL(for: item.id, in: containerURL)
+        let fm = FileManager.default
+        let itemDirExisted = fm.fileExists(atPath: itemDir.path)
         try ensureSafeDirectory(itemDir)
         let dest = try validatedPayloadURL(for: item, in: containerURL)
-        let fm = FileManager.default
-        var copyError: Error?
-        var coordError: NSError?
-        let coordinator = NSFileCoordinator()
-        coordinator.coordinate(readingItemAt: payloadSourceURL, options: [], writingItemAt: dest, options: [.forReplacing], error: &coordError) { src, dst in
-            do {
-                try verifySafeFileTarget(dst, in: containerURL)
-                if fm.fileExists(atPath: dst.path) {
-                    try fm.removeItem(at: dst)
+        do {
+            var copyError: Error?
+            var coordError: NSError?
+            let coordinator = NSFileCoordinator()
+            coordinator.coordinate(readingItemAt: payloadSourceURL, options: [], writingItemAt: dest, options: [.forReplacing], error: &coordError) { src, dst in
+                do {
+                    if (try? src.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) == true {
+                        throw LeafspanPathSecurityError.symlinkDetected(src.path)
+                    }
+                    try verifySafeFileTarget(dst, in: containerURL)
+                    if fm.fileExists(atPath: dst.path) {
+                        try fm.removeItem(at: dst)
+                    }
+                    try fm.copyItem(at: src, to: dst)
+                    try verifySafeFileTarget(dst, in: containerURL)
+                } catch {
+                    copyError = error
                 }
-                try fm.copyItem(at: src, to: dst)
-            } catch {
-                copyError = error
             }
-        }
-        if let error = coordError ?? copyError {
+            if let error = coordError ?? copyError {
+                throw error
+            }
+            try appendManifestItem(item, to: inboxManifestFilename, preserveCorrupt: true, in: containerURL)
+        } catch {
+            if !itemDirExisted {
+                try? fm.removeItem(at: itemDir)
+            } else {
+                try? fm.removeItem(at: dest)
+            }
             throw error
         }
-        try appendManifestItem(item, to: inboxManifestFilename, preserveCorrupt: true, in: containerURL)
     }
 
     public static func removeItems(ids: Set<String>, in containerURL: URL? = containerURL()) throws {

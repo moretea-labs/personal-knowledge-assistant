@@ -25,16 +25,59 @@ final class ShareImportSharedStoreTests: XCTestCase {
     func testBuildWebClipMarkdown() {
         let date = ISO8601DateFormatter().date(from: "2026-12-27T06:00:00Z")!
         let md = LeafspanShareImportSharedStore.buildWebClipMarkdown(
-            title: "SwiftUI: Guide/Notes",
+            title: "SwiftUI: Guide/Notes?",
             urlString: "https://example.com/article",
             selectedText: "Key quote from the article.",
             clippedAt: date
         )
-        XCTAssertTrue(md.contains("title: \"SwiftUI  Guide Notes\""))
+        XCTAssertTrue(md.contains("title: \"SwiftUI: Guide/Notes?\""))
+        XCTAssertTrue(md.contains("# SwiftUI: Guide/Notes?"))
         XCTAssertTrue(md.contains("source_url: \"https://example.com/article\""))
         XCTAssertTrue(md.contains("- web-clip"))
         XCTAssertTrue(md.contains("[https://example.com/article](https://example.com/article)"))
         XCTAssertTrue(md.contains("Key quote from the article."))
+    }
+
+    func testSanitizedFilenamePreservesExtensionAndItemDirectoryIsDeterministic() throws {
+        let longStem = String(repeating: "a", count: 130)
+        let longPDF = LeafspanShareImportSharedStore.sanitizedFilename("\(longStem).pdf", fallback: "Shared PDF")
+        XCTAssertEqual(longPDF.count, 120)
+        XCTAssertTrue(longPDF.hasSuffix(".pdf"))
+
+        let longMD = LeafspanShareImportSharedStore.sanitizedFilename("\(longStem).md", fallback: "Note")
+        XCTAssertEqual(longMD.count, 120)
+        XCTAssertTrue(longMD.hasSuffix(".md"))
+
+        let container = try makeTempContainer()
+        let dir1 = LeafspanShareImportSharedStore.itemDirectoryURL(for: "", in: container)
+        let dir2 = LeafspanShareImportSharedStore.itemDirectoryURL(for: "///", in: container)
+        XCTAssertEqual(dir1, dir2)
+        XCTAssertEqual(dir1.lastPathComponent, "invalid-item")
+
+        let invalidIDItem = LeafspanShareInboxItem(
+            id: "///",
+            kind: .markdown,
+            displayName: "Bad",
+            payloadFilename: "Bad.md"
+        )
+        XCTAssertThrowsError(try LeafspanShareImportSharedStore.enqueueItem(invalidIDItem, payloadData: Data("x".utf8), in: container))
+    }
+
+    func testEnqueueCleansUpOrphanDirectoryWhenManifestUpdateFails() throws {
+        let container = try makeTempContainer()
+        // Make manifest URL a directory so appendManifestItem fails after payload write.
+        let manifestURL = container.appendingPathComponent(LeafspanShareImportSharedStore.inboxManifestFilename)
+        try FileManager.default.createDirectory(at: manifestURL, withIntermediateDirectories: true)
+
+        let item = LeafspanShareInboxItem(
+            id: "orphan-check-1",
+            kind: .markdown,
+            displayName: "Note",
+            payloadFilename: "Note.md"
+        )
+        XCTAssertThrowsError(try LeafspanShareImportSharedStore.enqueueItem(item, payloadData: Data("# Hello".utf8), in: container))
+        let orphanDir = LeafspanShareImportSharedStore.itemDirectoryURL(for: item.id, in: container)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: orphanDir.path))
     }
 
     func testFoldersSnapshotRoundTrip() throws {

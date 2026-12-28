@@ -40,12 +40,31 @@ final class ShareViewController: UIViewController {
 }
 
 private struct PreparedSharePayload: Sendable {
+    let id: String
     let kind: LeafspanShareItemKind
     let defaultName: String
     let fileExtension: String
     let sourceURL: URL?
     let data: Data?
     let webURLString: String?
+
+    init(
+        id: String = UUID().uuidString,
+        kind: LeafspanShareItemKind,
+        defaultName: String,
+        fileExtension: String,
+        sourceURL: URL?,
+        data: Data?,
+        webURLString: String?
+    ) {
+        self.id = id
+        self.kind = kind
+        self.defaultName = defaultName
+        self.fileExtension = fileExtension
+        self.sourceURL = sourceURL
+        self.data = data
+        self.webURLString = webURLString
+    }
 }
 
 @MainActor
@@ -64,6 +83,8 @@ private final class ShareImportViewModel: ObservableObject {
     private let onCancel: () -> Void
     private let onComplete: () -> Void
     private var activeTask: Task<Void, Never>?
+    private var enqueuedPayloadIDs: Set<String> = []
+    private nonisolated let stagingDirectoryURL: URL
 
     init(
         extensionContext: NSExtensionContext?,
@@ -73,6 +94,16 @@ private final class ShareImportViewModel: ObservableObject {
         self.extensionContext = extensionContext
         self.onCancel = onCancel
         self.onComplete = onComplete
+        self.stagingDirectoryURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("leafspan-share-staging-\(UUID().uuidString)", isDirectory: true)
+    }
+
+    deinit {
+        try? FileManager.default.removeItem(at: stagingDirectoryURL)
+    }
+
+    private func cleanupStagingDirectory() {
+        try? FileManager.default.removeItem(at: stagingDirectoryURL)
     }
 
     var primaryKind: LeafspanShareItemKind {
@@ -99,13 +130,14 @@ private final class ShareImportViewModel: ObservableObject {
         errorMessage = nil
         statusText = String(localized: "Preparing shared content...")
 
+        let stagingDir = stagingDirectoryURL
         activeTask?.cancel()
         activeTask = Task { [weak self] in
             guard let self else { return }
             let snapshotTask = Task.detached(priority: .userInitiated) {
                 LeafspanShareImportSharedStore.loadFoldersSnapshot()
             }
-            let collected = await Self.extractPayloads(from: inputItems)
+            let collected = await Self.extractPayloads(from: inputItems, stagingDirectory: stagingDir)
             let snapshot = await withTaskCancellationHandler {
                 await snapshotTask.value
             } onCancel: {
@@ -129,6 +161,7 @@ private final class ShareImportViewModel: ObservableObject {
     func cancel() {
         activeTask?.cancel()
         activeTask = nil
+        cleanupStagingDirectory()
         onCancel()
     }
 
@@ -142,6 +175,7 @@ private final class ShareImportViewModel: ObservableObject {
         let chosenFolder = LeafspanShareImportSharedStore.sanitizedRelativeFolderPath(selectedFolderPath) ?? ""
         let baseNameInput = displayName.trimmingCharacters(in: .whitespacesAndNewlines)
         let snapshotPayloads = payloads
+        let alreadyEnqueued = enqueuedPayloadIDs
 
         activeTask?.cancel()
         activeTask = Task { [weak self] in
@@ -151,6 +185,13 @@ private final class ShareImportViewModel: ObservableObject {
                     let total = Double(max(1, snapshotPayloads.count))
                     for (index, payload) in snapshotPayloads.enumerated() {
                         try Task.checkCancellation()
+                        if alreadyEnqueued.contains(payload.id) {
+                            let stepProgress = Double(index + 1) / total
+                            await MainActor.run { [weak self] in
+                                self?.progress = stepProgress
+                            }
+                            continue
+                        }
                         let itemBaseName: String
                         if snapshotPayloads.count == 1, !baseNameInput.isEmpty {
                             itemBaseName = LeafspanShareImportSharedStore.sanitizedFilename(baseNameInput, fallback: payload.defaultName)
@@ -161,8 +202,12 @@ private final class ShareImportViewModel: ObservableObject {
                         }
 
                         let ext = payload.fileExtension.isEmpty ? "md" : payload.fileExtension
-                        let payloadFilename = "\(itemBaseName).\(ext)"
+                        let payloadFilename = LeafspanShareImportSharedStore.sanitizedFilename(
+                            "\(itemBaseName).\(ext)",
+                            fallback: "item.\(ext)"
+                        )
                         let item = LeafspanShareInboxItem(
+                            id: payload.id,
                             kind: payload.kind,
                             displayName: itemBaseName,
                             payloadFilename: payloadFilename,
@@ -173,15 +218,12 @@ private final class ShareImportViewModel: ObservableObject {
                         if let data = payload.data {
                             try LeafspanShareImportSharedStore.enqueueItem(item, payloadData: data)
                         } else if let sourceURL = payload.sourceURL {
-                            let scoped = sourceURL.startAccessingSecurityScopedResource()
-                            defer {
-                                if scoped { sourceURL.stopAccessingSecurityScopedResource() }
-                            }
                             try LeafspanShareImportSharedStore.enqueueItem(item, payloadSourceURL: sourceURL)
                         }
 
                         let stepProgress = Double(index + 1) / total
                         await MainActor.run { [weak self] in
+                            self?.enqueuedPayloadIDs.insert(payload.id)
                             self?.progress = stepProgress
                         }
                     }
@@ -194,6 +236,7 @@ private final class ShareImportViewModel: ObservableObject {
 
                 self.isSaving = false
                 self.statusText = String(localized: "Saved to Leafspan.")
+                self.cleanupStagingDirectory()
                 self.onComplete()
             } catch is CancellationError {
                 self.isSaving = false
@@ -205,10 +248,14 @@ private final class ShareImportViewModel: ObservableObject {
         }
     }
 
-    private static func extractPayloads(from items: [NSExtensionItem]) async -> [PreparedSharePayload] {
+    private static func extractPayloads(
+        from items: [NSExtensionItem],
+        stagingDirectory: URL
+    ) async -> [PreparedSharePayload] {
         var results: [PreparedSharePayload] = []
         var webTitle: String?
-        var webURLString: String?
+        var webEntries: [(urlString: String, defaultTitle: String?)] = []
+        var seenWebURLs = Set<String>()
         var plainText: String?
 
         for item in items {
@@ -220,46 +267,39 @@ private final class ShareImportViewModel: ObservableObject {
             }
             for provider in item.attachments ?? [] {
                 if provider.hasItemConformingToTypeIdentifier(UTType.pdf.identifier),
-                   let payload = await loadFileOrDataPayload(provider: provider, typeIdentifier: UTType.pdf.identifier, kind: .pdf, fallbackName: String(localized: "Shared PDF"), fallbackExt: "pdf") {
+                   let payload = await loadFileOrDataPayload(
+                       provider: provider,
+                       typeIdentifier: UTType.pdf.identifier,
+                       kind: .pdf,
+                       fallbackName: String(localized: "Shared PDF"),
+                       fallbackExt: "pdf",
+                       stagingDirectory: stagingDirectory
+                   ) {
                     results.append(payload)
                     continue
                 }
                 if provider.hasItemConformingToTypeIdentifier(UTType.image.identifier),
-                   let payload = await loadFileOrDataPayload(provider: provider, typeIdentifier: UTType.image.identifier, kind: .image, fallbackName: String(localized: "Shared Image"), fallbackExt: "png") {
+                   let payload = await loadFileOrDataPayload(
+                       provider: provider,
+                       typeIdentifier: UTType.image.identifier,
+                       kind: .image,
+                       fallbackName: String(localized: "Shared Image"),
+                       fallbackExt: "png",
+                       stagingDirectory: stagingDirectory
+                   ) {
                     results.append(payload)
                     continue
                 }
                 if provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier),
-                   let url = await loadURL(provider: provider, typeIdentifier: UTType.fileURL.identifier),
-                   url.isFileURL {
-                    let ext = url.pathExtension.lowercased()
-                    let kind: LeafspanShareItemKind
-                    switch ext {
-                    case "pdf": kind = .pdf
-                    case "png", "jpg", "jpeg", "heic", "webp", "gif": kind = .image
-                    case "md", "markdown", "txt": kind = .markdown
-                    default: kind = .file
-                    }
-                    let name = LeafspanShareImportSharedStore.sanitizedFilename(
-                        url.deletingPathExtension().lastPathComponent,
-                        fallback: String(localized: "Shared File")
-                    )
-                    results.append(PreparedSharePayload(
-                        kind: kind,
-                        defaultName: name,
-                        fileExtension: ext.isEmpty ? "bin" : ext,
-                        sourceURL: url,
-                        data: nil,
-                        webURLString: nil
-                    ))
+                   let payload = await loadFileURLPayload(provider: provider, stagingDirectory: stagingDirectory) {
+                    results.append(payload)
                     continue
                 }
                 if provider.hasItemConformingToTypeIdentifier(UTType.url.identifier),
                    let url = await loadURL(provider: provider, typeIdentifier: UTType.url.identifier),
                    !url.isFileURL {
-                    webURLString = url.absoluteString
-                    if webTitle == nil {
-                        webTitle = url.host ?? String(localized: "Web Clip")
+                    if seenWebURLs.insert(url.absoluteString).inserted {
+                        webEntries.append((url.absoluteString, url.host))
                     }
                     continue
                 }
@@ -274,51 +314,126 @@ private final class ShareImportViewModel: ObservableObject {
             }
         }
 
-        if results.isEmpty {
-            if let webURLString {
-                let title = LeafspanShareImportSharedStore.sanitizedFilename(
-                    webTitle ?? String(localized: "Web Clip"),
+        if !webEntries.isEmpty {
+            for (index, entry) in webEntries.enumerated() {
+                let rawTitle = (index == 0 ? webTitle : nil) ?? entry.defaultTitle ?? String(localized: "Web Clip")
+                let displayTitle = LeafspanShareImportSharedStore.sanitizedDisplayTitle(
+                    rawTitle,
+                    fallback: String(localized: "Web Clip")
+                )
+                let fileBaseName = LeafspanShareImportSharedStore.sanitizedFilename(
+                    displayTitle,
                     fallback: String(localized: "Web Clip")
                 )
                 let md = LeafspanShareImportSharedStore.buildWebClipMarkdown(
-                    title: title,
-                    urlString: webURLString,
-                    selectedText: plainText
+                    title: displayTitle,
+                    urlString: entry.urlString,
+                    selectedText: index == 0 ? plainText : nil
                 )
                 results.append(PreparedSharePayload(
                     kind: .webClip,
-                    defaultName: title,
+                    defaultName: fileBaseName,
                     fileExtension: "md",
                     sourceURL: nil,
                     data: Data(md.utf8),
-                    webURLString: webURLString
+                    webURLString: entry.urlString
                 ))
-            } else if let plainText, !plainText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                let firstLine = plainText
-                    .split(separator: "\n", maxSplits: 1, omittingEmptySubsequences: true)
-                    .first
-                    .map(String.init) ?? String(localized: "Shared Note")
-                let title = LeafspanShareImportSharedStore.sanitizedFilename(
-                    String(firstLine.prefix(60)),
-                    fallback: String(localized: "Shared Note")
+            }
+        } else if results.isEmpty,
+                  let plainText,
+                  !plainText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            let firstLine = plainText
+                .split(separator: "\n", maxSplits: 1, omittingEmptySubsequences: true)
+                .first
+                .map(String.init) ?? String(localized: "Shared Note")
+            let displayTitle = LeafspanShareImportSharedStore.sanitizedDisplayTitle(
+                String(firstLine.prefix(60)),
+                fallback: String(localized: "Shared Note")
+            )
+            let fileBaseName = LeafspanShareImportSharedStore.sanitizedFilename(
+                displayTitle,
+                fallback: String(localized: "Shared Note")
+            )
+            let md = LeafspanShareImportSharedStore.buildWebClipMarkdown(
+                title: displayTitle,
+                urlString: nil,
+                selectedText: plainText
+            )
+            results.append(PreparedSharePayload(
+                kind: .markdown,
+                defaultName: fileBaseName,
+                fileExtension: "md",
+                sourceURL: nil,
+                data: Data(md.utf8),
+                webURLString: nil
+            ))
+        }
+
+        return results
+    }
+
+    private static func stageURL(_ sourceURL: URL, fallbackExt: String, in stagingDirectory: URL) -> URL? {
+        let scoped = sourceURL.startAccessingSecurityScopedResource()
+        defer {
+            if scoped { sourceURL.stopAccessingSecurityScopedResource() }
+        }
+        let fm = FileManager.default
+        do {
+            try fm.createDirectory(at: stagingDirectory, withIntermediateDirectories: true)
+            let ext = sourceURL.pathExtension.isEmpty ? fallbackExt : sourceURL.pathExtension.lowercased()
+            let stagedURL = stagingDirectory.appendingPathComponent("\(UUID().uuidString).\(ext)")
+            try fm.copyItem(at: sourceURL, to: stagedURL)
+            return stagedURL
+        } catch {
+            return nil
+        }
+    }
+
+    private static func loadFileURLPayload(
+        provider: NSItemProvider,
+        stagingDirectory: URL
+    ) async -> PreparedSharePayload? {
+        await withCheckedContinuation { continuation in
+            provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { item, _ in
+                let rawURL: URL?
+                if let url = item as? URL {
+                    rawURL = url
+                } else if let str = item as? String, let url = URL(string: str) {
+                    rawURL = url
+                } else {
+                    rawURL = nil
+                }
+                guard let url = rawURL, url.isFileURL else {
+                    continuation.resume(returning: nil)
+                    return
+                }
+                let ext = url.pathExtension.lowercased()
+                let resolvedExt = ext.isEmpty ? "bin" : ext
+                guard let stagedURL = stageURL(url, fallbackExt: resolvedExt, in: stagingDirectory) else {
+                    continuation.resume(returning: nil)
+                    return
+                }
+                let kind: LeafspanShareItemKind
+                switch ext {
+                case "pdf": kind = .pdf
+                case "png", "jpg", "jpeg", "heic", "webp", "gif": kind = .image
+                case "md", "markdown", "txt": kind = .markdown
+                default: kind = .file
+                }
+                let name = LeafspanShareImportSharedStore.sanitizedFilename(
+                    url.deletingPathExtension().lastPathComponent,
+                    fallback: String(localized: "Shared File")
                 )
-                let md = LeafspanShareImportSharedStore.buildWebClipMarkdown(
-                    title: title,
-                    urlString: nil,
-                    selectedText: plainText
-                )
-                results.append(PreparedSharePayload(
-                    kind: .markdown,
-                    defaultName: title,
-                    fileExtension: "md",
-                    sourceURL: nil,
-                    data: Data(md.utf8),
+                continuation.resume(returning: PreparedSharePayload(
+                    kind: kind,
+                    defaultName: name,
+                    fileExtension: resolvedExt,
+                    sourceURL: stagedURL,
+                    data: nil,
                     webURLString: nil
                 ))
             }
         }
-
-        return results
     }
 
     private static func loadFileOrDataPayload(
@@ -326,21 +441,26 @@ private final class ShareImportViewModel: ObservableObject {
         typeIdentifier: String,
         kind: LeafspanShareItemKind,
         fallbackName: String,
-        fallbackExt: String
+        fallbackExt: String,
+        stagingDirectory: URL
     ) async -> PreparedSharePayload? {
         await withCheckedContinuation { continuation in
             provider.loadItem(forTypeIdentifier: typeIdentifier, options: nil) { item, _ in
                 if let url = item as? URL {
+                    let ext = url.pathExtension.isEmpty ? fallbackExt : url.pathExtension.lowercased()
+                    guard let stagedURL = stageURL(url, fallbackExt: ext, in: stagingDirectory) else {
+                        continuation.resume(returning: nil)
+                        return
+                    }
                     let name = LeafspanShareImportSharedStore.sanitizedFilename(
                         url.deletingPathExtension().lastPathComponent,
                         fallback: fallbackName
                     )
-                    let ext = url.pathExtension.isEmpty ? fallbackExt : url.pathExtension.lowercased()
                     continuation.resume(returning: PreparedSharePayload(
                         kind: kind,
                         defaultName: name,
                         fileExtension: ext,
-                        sourceURL: url,
+                        sourceURL: stagedURL,
                         data: nil,
                         webURLString: nil
                     ))
@@ -388,8 +508,16 @@ private final class ShareImportViewModel: ObservableObject {
             provider.loadItem(forTypeIdentifier: UTType.plainText.identifier, options: nil) { item, _ in
                 if let text = item as? String {
                     continuation.resume(returning: text)
-                } else if let url = item as? URL, let data = try? Data(contentsOf: url), let text = String(data: data, encoding: .utf8) {
-                    continuation.resume(returning: text)
+                } else if let url = item as? URL {
+                    let scoped = url.startAccessingSecurityScopedResource()
+                    defer {
+                        if scoped { url.stopAccessingSecurityScopedResource() }
+                    }
+                    if let data = try? Data(contentsOf: url), let text = String(data: data, encoding: .utf8) {
+                        continuation.resume(returning: text)
+                    } else {
+                        continuation.resume(returning: nil)
+                    }
                 } else {
                     continuation.resume(returning: nil)
                 }
