@@ -399,4 +399,52 @@ final class TagIndexBoundaryTests: XCTestCase {
         XCTAssertEqual(hit.snippet, "status: *")
         XCTAssertEqual(hit.headingPath, "draft")
     }
+
+    func testShouldIncludeFilterSkipsExcludedFilesInBothBuildVariants() throws {
+        let root = try makeTempDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let publicURL = root.appendingPathComponent("public.md").standardizedFileURL
+        let secretURL = root.appendingPathComponent("secret.md").standardizedFileURL
+        try writeUTF8("---\nclassification: open\n---\n#public #shared\n", to: publicURL)
+        try writeUTF8("---\nclearance: top-secret\n---\n#private #shared\n", to: secretURL)
+
+        let docs = [
+            LeafspanDocument(url: publicURL, kind: .markdown),
+            LeafspanDocument(url: secretURL, kind: .markdown)
+        ]
+
+        let fromDocs = LeafspanTagIndex.build(from: docs, root: root) { url in
+            url.standardizedFileURL.path != secretURL.path
+        }
+        XCTAssertEqual(Set(fromDocs.documentsByPath.keys), [publicURL.path])
+        XCTAssertEqual(fromDocs.tags.map(\.id), ["public", "shared"])
+        XCTAssertEqual(fromDocs.tags.first(where: { $0.id == "shared" })?.documentCount, 1)
+        XCTAssertEqual(fromDocs.frontmatterKeys, ["classification"])
+
+        let fromRoot = LeafspanTagIndex.build(root: root) { url in
+            url.standardizedFileURL.path != secretURL.path
+        }
+        XCTAssertEqual(fromRoot, fromDocs)
+    }
+
+    func testFilteringRecomputesHierarchicalCountsAndPreservesIdentityWhenUnchanged() {
+        let index = LeafspanTagIndex.build(fromContentsByPath: [
+            "/ws/public.md": "---\ntopic: math\n---\n#study #study/algebra #public",
+            "/ws/secret.md": "---\nsecretKey: hidden\n---\n#study/calculus #secret"
+        ])
+
+        let unchanged = index.filtering { _ in true }
+        XCTAssertEqual(unchanged, index)
+
+        let filtered = index.filtering { $0 != "/ws/secret.md" }
+        XCTAssertEqual(Set(filtered.documentsByPath.keys), ["/ws/public.md"])
+        XCTAssertEqual(filtered.frontmatterKeys, ["topic"])
+        let byID = Dictionary(uniqueKeysWithValues: filtered.tags.map { ($0.id, $0) })
+        XCTAssertNil(byID["secret"])
+        XCTAssertNil(byID["study/calculus"])
+        XCTAssertEqual(byID["study"]?.directCount, 1)
+        XCTAssertEqual(byID["study"]?.documentCount, 1)
+        XCTAssertEqual(byID["study/algebra"]?.documentCount, 1)
+    }
 }

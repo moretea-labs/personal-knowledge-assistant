@@ -25,7 +25,8 @@ public struct LeafspanTagIndex: Equatable, Sendable {
         from documents: [LeafspanDocument],
         root: URL,
         maxFiles: Int = 2000,
-        maxBytesPerFile: Int = 512 * 1024
+        maxBytesPerFile: Int = 512 * 1024,
+        shouldInclude: (URL) -> Bool = { _ in true }
     ) -> LeafspanTagIndex {
         let standardizedRoot = root.standardizedFileURL
         let canonicalRoot = standardizedRoot.resolvingSymlinksInPath().standardizedFileURL
@@ -55,7 +56,7 @@ public struct LeafspanTagIndex: Equatable, Sendable {
                     walk(doc.children)
                     continue
                 }
-                guard doc.kind == .markdown else { continue }
+                guard doc.kind == .markdown, shouldInclude(standardized) else { continue }
                 if let relPath, ignoreRules.isIgnored(relativePath: relPath, isDirectory: false) {
                     continue
                 }
@@ -84,7 +85,8 @@ public struct LeafspanTagIndex: Equatable, Sendable {
     public static func build(
         root: URL,
         maxFiles: Int = 2000,
-        maxBytesPerFile: Int = 512 * 1024
+        maxBytesPerFile: Int = 512 * 1024,
+        shouldInclude: (URL) -> Bool = { _ in true }
     ) -> LeafspanTagIndex {
         let standardizedRoot = root.standardizedFileURL
         let canonicalRoot = standardizedRoot.resolvingSymlinksInPath().standardizedFileURL
@@ -134,7 +136,7 @@ public struct LeafspanTagIndex: Equatable, Sendable {
                 }
                 continue
             }
-            guard ext == "md" || ext == "markdown" else { continue }
+            guard ext == "md" || ext == "markdown", shouldInclude(standardized) else { continue }
             guard let text = readContainedMarkdownIfIndexable(
                 standardized,
                 rootPath: rootPath,
@@ -197,15 +199,29 @@ public struct LeafspanTagIndex: Equatable, Sendable {
     /// Pure in-memory builder from `[path: markdownContent]`.
     public static func build(fromContentsByPath contentsByPath: [String: String]) -> LeafspanTagIndex {
         var metadataByPath: [String: LeafspanDocumentMetadata] = [:]
+        for (path, content) in contentsByPath.sorted(by: { $0.key < $1.key }) {
+            metadataByPath[path] = LeafspanTagAndFrontmatterParser.parse(markdown: content, path: path)
+        }
+        return build(fromMetadataByPath: metadataByPath)
+    }
+
+    /// Returns an index containing only documents whose paths satisfy `shouldIncludePath`,
+    /// recomputing tag counts and frontmatter keys without disk I/O.
+    public func filtering(where shouldIncludePath: (String) -> Bool) -> LeafspanTagIndex {
+        let filteredDocs = documentsByPath.filter { shouldIncludePath($0.key) }
+        guard filteredDocs.count != documentsByPath.count else { return self }
+        return Self.build(fromMetadataByPath: filteredDocs)
+    }
+
+    private static func build(
+        fromMetadataByPath metadataByPath: [String: LeafspanDocumentMetadata]
+    ) -> LeafspanTagIndex {
         var displayNameByKey: [String: String] = [:]
         var directDocsByTag: [String: Set<String>] = [:]
         var hierarchicalDocsByTag: [String: Set<String>] = [:]
         var allKeys = Set<String>()
 
-        for (path, content) in contentsByPath.sorted(by: { $0.key < $1.key }) {
-            let meta = LeafspanTagAndFrontmatterParser.parse(markdown: content, path: path)
-            metadataByPath[path] = meta
-
+        for (path, meta) in metadataByPath.sorted(by: { $0.key < $1.key }) {
             if let fm = meta.frontmatter {
                 for key in fm.orderedKeys {
                     allKeys.insert(key)

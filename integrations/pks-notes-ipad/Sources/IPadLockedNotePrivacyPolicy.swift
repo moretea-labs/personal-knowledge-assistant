@@ -250,4 +250,14 @@ enum IPadLockedNotePrivacyPolicy {
         }
         return urls
     }
+
+    static func filterTagIndex(
+        _ tagIndex: LeafspanTagIndex,
+        protectedPaths: Set<String>
+    ) -> LeafspanTagIndex {
+        guard !protectedPaths.isEmpty, !tagIndex.documentsByPath.isEmpty else { return tagIndex }
+        return tagIndex.filtering { path in
+            !isProtectedURL(URL(fileURLWithPath: path), protectedPaths: protectedPaths)
+        }
+    }
 }

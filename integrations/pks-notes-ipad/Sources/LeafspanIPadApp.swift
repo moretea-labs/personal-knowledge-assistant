@@ -61,17 +61,13 @@ struct LeafspanIPadApp: App {
                 }
                 .onChange(of: appLock.lockedNotePaths) { _, _ in
                     syncThumbnailCacheLockState()
-                    if !workspace.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                        workspace.updateSearch(workspace.searchQuery)
-                    }
+                    workspace.reconcileContentProtectionChange()
                     workspace.syncWidgetShortNotesSnapshot()
                     Task { await syncSpotlightIndex() }
                 }
                 .onChange(of: appLock.unlockedNotePaths) { _, _ in
                     syncThumbnailCacheLockState()
-                    if !workspace.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                        workspace.updateSearch(workspace.searchQuery)
-                    }
+                    workspace.reconcileContentProtectionChange()
                 }
                 .onChange(of: spotlight.isIndexingEnabled) { _, _ in
                     Task { await syncSpotlightIndex() }

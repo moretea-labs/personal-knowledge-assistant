@@ -390,6 +390,9 @@ struct IPadLibraryHubView: View {
             }
         }
         .onChange(of: workspace.libraryRevision) { _, _ in
+            if let activeTag = selectedTag, workspace.documents(matchingTag: activeTag).isEmpty {
+                selectedTag = nil
+            }
             guard !folderStack.isEmpty else { return }
             let reconciled = folderStack.compactMap { workspace.document(withID: $0.id) }
             if reconciled != folderStack {

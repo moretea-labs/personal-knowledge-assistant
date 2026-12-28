@@ -48,6 +48,7 @@ final class IPadWorkspaceCoordinator: ObservableObject {
     @Published private(set) var wikiLinkCandidates: [LeafspanWikiLinkCandidate] = []
     @Published private(set) var libraryRevision: Int = 0
     @Published private(set) var tagIndex: LeafspanTagIndex = .empty
+    private var rawTagIndex: LeafspanTagIndex = .empty
     @Published private(set) var availableTemplates: [LeafspanNoteTemplate] = []
     private var documentsByPath: [String: LeafspanDocument] = [:]
     @Published private(set) var searchResult = LeafspanWorkspaceSearch.Result()
@@ -254,6 +255,7 @@ final class IPadWorkspaceCoordinator: ObservableObject {
         wikiLinkCandidates = []
         searchEntries = []
         tagIndex = .empty
+        rawTagIndex = .empty
         availableTemplates = []
         unresolvedCloudConflicts = []
         storageInventory = nil
@@ -456,8 +458,13 @@ final class IPadWorkspaceCoordinator: ObservableObject {
             }
             guard let self, !Task.isCancelled, self.root == currentRoot else { return }
             self.searchEntries = result.entries
-            if self.tagIndex != result.tagIndex {
-                self.tagIndex = result.tagIndex
+            self.rawTagIndex = result.tagIndex
+            let filteredTagIndex = IPadLockedNotePrivacyPolicy.filterTagIndex(
+                result.tagIndex,
+                protectedPaths: self.contentProtectedPaths
+            )
+            if self.tagIndex != filteredTagIndex {
+                self.tagIndex = filteredTagIndex
                 self.libraryRevision &+= 1
             }
             if self.availableTemplates != result.templates {
@@ -469,6 +476,20 @@ final class IPadWorkspaceCoordinator: ObservableObject {
             if !self.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 self.updateSearch(self.searchQuery)
             }
+        }
+    }
+
+    func reconcileContentProtectionChange() {
+        let filteredTagIndex = IPadLockedNotePrivacyPolicy.filterTagIndex(
+            rawTagIndex,
+            protectedPaths: contentProtectedPaths
+        )
+        if tagIndex != filteredTagIndex {
+            tagIndex = filteredTagIndex
+            libraryRevision &+= 1
+        }
+        if !searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            updateSearch(searchQuery)
         }
     }
 
@@ -509,12 +530,13 @@ final class IPadWorkspaceCoordinator: ObservableObject {
     }
 
     func documents(matchingTag tag: String) -> [LeafspanDocument] {
-        let matchedPaths = tagIndex.paths(matchingTag: tag, includeChildren: true)
+        let matchedPaths = rawTagIndex.paths(matchingTag: tag, includeChildren: true)
         guard !matchedPaths.isEmpty else { return [] }
         let protectedPaths = contentProtectedPaths
         return markdownDocuments.filter {
             let path = $0.url.standardizedFileURL.path
-            return matchedPaths.contains(path) && !protectedPaths.contains(path)
+            return matchedPaths.contains(path)
+                && !IPadLockedNotePrivacyPolicy.isProtectedURL($0.url, protectedPaths: protectedPaths)
         }
     }
 
@@ -522,8 +544,10 @@ final class IPadWorkspaceCoordinator: ObservableObject {
         let protectedPaths = contentProtectedPaths
         let visibleDocsByPath = protectedPaths.isEmpty
             ? documentsByPath
-            : documentsByPath.filter { !protectedPaths.contains($0.key) }
-        return tagIndex.searchHits(forQuery: query, documentsByPath: visibleDocsByPath)
+            : documentsByPath.filter {
+                !IPadLockedNotePrivacyPolicy.isProtectedURL($0.value.url, protectedPaths: protectedPaths)
+            }
+        return rawTagIndex.searchHits(forQuery: query, documentsByPath: visibleDocsByPath)
     }
 
     func updateSearch(_ query: String) {

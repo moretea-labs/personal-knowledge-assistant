@@ -1114,4 +1114,85 @@ final class LeafspanIPadAppLockTests: XCTestCase {
             XCTFail("Expected .remote result for HTTPS image URL")
         }
     }
+
+    func testPublishedTagIndexRedactsLockedTagsAndReconcilesOnLockAndUnlock() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("leafspan-tagindex-lock-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let secretURL = root.appendingPathComponent("Secret.md").standardizedFileURL
+        let publicURL = root.appendingPathComponent("Public.md").standardizedFileURL
+        try """
+        ---
+        classification: restricted
+        ---
+        # Secret
+        #vaultonly #sharedtopic
+        """.write(to: secretURL, atomically: true, encoding: .utf8)
+        try """
+        ---
+        visibility: open
+        ---
+        # Public
+        #sharedtopic #publiconly
+        """.write(to: publicURL, atomically: true, encoding: .utf8)
+
+        let controller = makeController()
+        evaluator.nextResult = .authenticated
+        let locked = await controller.setNoteLocked(true, for: secretURL, title: "Secret")
+        XCTAssertTrue(locked)
+
+        let coordinator = IPadWorkspaceCoordinator()
+        coordinator.contentProtectedNotePathsProvider = { [weak controller] in
+            controller?.contentProtectedNotePaths ?? []
+        }
+        coordinator.openWorkspaceForUITest(root)
+
+        for _ in 0..<50 where coordinator.tagIndex == .empty || coordinator.flattenedOpenableDocuments.count < 2 {
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        XCTAssertEqual(coordinator.flattenedOpenableDocuments.count, 2)
+
+        // Published tagIndex must never expose locked-only tags, frontmatter keys, or inflate shared tag counts.
+        let initialTagsByID = Dictionary(uniqueKeysWithValues: coordinator.tagIndex.tags.map { ($0.id, $0) })
+        XCTAssertNil(initialTagsByID["vaultonly"])
+        XCTAssertEqual(initialTagsByID["publiconly"]?.documentCount, 1)
+        XCTAssertEqual(initialTagsByID["sharedtopic"]?.documentCount, 1)
+        XCTAssertEqual(coordinator.tagIndex.frontmatterKeys, ["visibility"])
+        XCTAssertNil(coordinator.tagIndex.metadata(forPath: secretURL.path))
+
+        // Unlocking and reconciling exposes the note's tags & frontmatter immediately without disk re-scan.
+        let unlocked = await controller.unlockNote(at: secretURL, title: "Secret")
+        XCTAssertTrue(unlocked)
+        coordinator.reconcileContentProtectionChange()
+
+        let unlockedTagsByID = Dictionary(uniqueKeysWithValues: coordinator.tagIndex.tags.map { ($0.id, $0) })
+        XCTAssertEqual(unlockedTagsByID["vaultonly"]?.documentCount, 1)
+        XCTAssertEqual(unlockedTagsByID["sharedtopic"]?.documentCount, 2)
+        XCTAssertEqual(coordinator.tagIndex.frontmatterKeys, ["classification", "visibility"])
+
+        // Relocking all notes immediately purges locked tags & frontmatter from published tagIndex.
+        controller.lockAllNotesNow()
+        coordinator.reconcileContentProtectionChange()
+
+        let relockedTagsByID = Dictionary(uniqueKeysWithValues: coordinator.tagIndex.tags.map { ($0.id, $0) })
+        XCTAssertNil(relockedTagsByID["vaultonly"])
+        XCTAssertEqual(relockedTagsByID["sharedtopic"]?.documentCount, 1)
+        XCTAssertEqual(coordinator.tagIndex.frontmatterKeys, ["visibility"])
+        XCTAssertTrue(coordinator.documents(matchingTag: "vaultonly").isEmpty)
+        XCTAssertTrue(coordinator.metadataSearchHits(for: "classification:restricted").isEmpty)
+
+        // Direct policy filter handles symlinked/canonical path differences safely.
+        let canonicalSecretPath = secretURL.resolvingSymlinksInPath().standardizedFileURL.path
+        let rawIndex = LeafspanTagIndex.build(fromContentsByPath: [
+            secretURL.path: "#vaultonly",
+            publicURL.path: "#publiconly"
+        ])
+        let symlinkFiltered = IPadLockedNotePrivacyPolicy.filterTagIndex(
+            rawIndex,
+            protectedPaths: [canonicalSecretPath]
+        )
+        XCTAssertEqual(symlinkFiltered.tags.map(\.id), ["publiconly"])
+    }
 }
