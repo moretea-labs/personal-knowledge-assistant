@@ -3,6 +3,7 @@ import SwiftUI
 
 struct IPadMarkdownExportSheet: View {
     @Environment(\.dismiss) private var dismiss
+    @EnvironmentObject private var appLock: IPadAppLockController
 
     let document: LeafspanDocument
     let communityTheme: LeafspanCommunityTheme?
@@ -156,6 +157,11 @@ struct IPadMarkdownExportSheet: View {
                     )
                 }
                 guard !Task.isCancelled else { return }
+                guard !appLock.isNoteContentProtected(sourceURL) else {
+                    isWorking = false
+                    dismiss()
+                    return
+                }
                 isWorking = false
                 shareRequest = IPadShareRequest(items: [outputURL])
             } catch is CancellationError {
@@ -193,6 +199,11 @@ struct IPadMarkdownExportSheet: View {
                     isDark: isDark
                 )
                 guard !Task.isCancelled else { return }
+                guard !appLock.isNoteContentProtected(sourceURL) else {
+                    isWorking = false
+                    dismiss()
+                    return
+                }
                 isWorking = false
                 let presented = IPadPDFExportService.presentPrint(
                     url: outputURL,

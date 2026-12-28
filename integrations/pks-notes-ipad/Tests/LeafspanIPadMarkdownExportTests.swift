@@ -181,4 +181,28 @@ final class LeafspanIPadMarkdownExportTests: XCTestCase {
         XCTAssertEqual(cgImage.width, 100)
         XCTAssertEqual(cgImage.height, 120)
     }
+
+    func testExportHTMLAtomicallyReplacesExistingOutputWithoutPreDeleting() throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("leafspan-md-export-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let firstURL = try IPadMarkdownExportService.exportHTML(
+            markdown: "# First",
+            title: "AtomicNote",
+            sourceURL: nil,
+            outputDirectory: dir
+        )
+        let secondURL = try IPadMarkdownExportService.exportHTML(
+            markdown: "# Second",
+            title: "AtomicNote",
+            sourceURL: nil,
+            outputDirectory: dir
+        )
+        XCTAssertEqual(firstURL, secondURL)
+        let html = try String(contentsOf: secondURL, encoding: .utf8)
+        XCTAssertTrue(html.contains("Second"))
+        XCTAssertFalse(html.contains("First"))
+    }
 }

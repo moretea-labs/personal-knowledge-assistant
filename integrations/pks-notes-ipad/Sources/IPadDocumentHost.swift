@@ -348,6 +348,7 @@ struct IPadDocumentHost: View {
                         communityTheme: appearance.activeCommunityTheme,
                         theme: appearance.theme
                     )
+                    .environmentObject(appLock)
                 }
             }
             .sheet(

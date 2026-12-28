@@ -128,9 +128,12 @@ final class IPadMarkdownExportService: NSObject, WKNavigationDelegate {
         let outputURL = directory.appendingPathComponent(
             sanitizedBaseName(title: title, sourceURL: sourceURL) + ".html"
         )
-        try? FileManager.default.removeItem(at: outputURL)
+        return try writeExportData(Data(html.utf8), to: outputURL)
+    }
+
+    private nonisolated static func writeExportData(_ data: Data, to outputURL: URL) throws -> URL {
         do {
-            try html.write(to: outputURL, atomically: true, encoding: .utf8)
+            try LeafspanCoordinatedFileIO.coordinatedWrite(data, to: outputURL)
             return outputURL
         } catch {
             throw IPadMarkdownExportError.writeFailed
@@ -158,13 +161,7 @@ final class IPadMarkdownExportService: NSObject, WKNavigationDelegate {
         let outputURL = directory.appendingPathComponent(
             Self.sanitizedBaseName(title: title, sourceURL: sourceURL) + ".pdf"
         )
-        try? FileManager.default.removeItem(at: outputURL)
-        do {
-            try pdfData.write(to: outputURL, options: .atomic)
-            return outputURL
-        } catch {
-            throw IPadMarkdownExportError.writeFailed
-        }
+        return try Self.writeExportData(pdfData, to: outputURL)
     }
 
     func exportLongImagePNG(
@@ -202,13 +199,7 @@ final class IPadMarkdownExportService: NSObject, WKNavigationDelegate {
         let outputURL = directory.appendingPathComponent(
             Self.sanitizedBaseName(title: title, sourceURL: sourceURL) + ".png"
         )
-        try? FileManager.default.removeItem(at: outputURL)
-        do {
-            try pngData.write(to: outputURL, options: .atomic)
-            return outputURL
-        } catch {
-            throw IPadMarkdownExportError.writeFailed
-        }
+        return try Self.writeExportData(pngData, to: outputURL)
     }
 
     /// Rasterizes one or more PDF pages into a single continuous top-to-bottom PNG image,

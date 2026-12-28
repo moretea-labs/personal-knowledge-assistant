@@ -190,7 +190,8 @@ enum IPadPDFExportService {
         let outputURL = directory.appendingPathComponent(
             sanitizedFileName(baseName: baseName, mode: mode)
         )
-        try? FileManager.default.removeItem(at: outputURL)
+        let stagingURL = makeStagingURL(in: directory)
+        defer { try? FileManager.default.removeItem(at: stagingURL) }
 
         switch mode {
         case .editable:
@@ -206,16 +207,16 @@ enum IPadPDFExportService {
                 }
                 outputDocument.insert(pageCopy, at: insertIndex)
             }
-            guard outputDocument.pageCount > 0, outputDocument.write(to: outputURL) else {
+            guard outputDocument.pageCount > 0, outputDocument.write(to: stagingURL) else {
                 throw IPadPDFExportError.writeFailed
             }
-            return outputURL
+            return try commitStagedExport(from: stagingURL, to: outputURL)
 
         case .flattened:
             let auxiliaryInfo: [CFString: Any] = [
                 kCGPDFContextTitle: baseName.isEmpty ? "Document" : baseName
             ]
-            guard let context = CGContext(outputURL as CFURL, mediaBox: nil, auxiliaryInfo as CFDictionary) else {
+            guard let context = CGContext(stagingURL as CFURL, mediaBox: nil, auxiliaryInfo as CFDictionary) else {
                 throw IPadPDFExportError.writeFailed
             }
 
@@ -251,10 +252,27 @@ enum IPadPDFExportService {
             }
 
             context.closePDF()
-            guard renderedCount > 0, FileManager.default.fileExists(atPath: outputURL.path) else {
+            guard renderedCount > 0, FileManager.default.fileExists(atPath: stagingURL.path) else {
                 throw IPadPDFExportError.writeFailed
             }
+            return try commitStagedExport(from: stagingURL, to: outputURL)
+        }
+    }
+
+    private static func makeStagingURL(in directory: URL) -> URL {
+        directory.appendingPathComponent(".leafspan-export-\(UUID().uuidString).pdf")
+    }
+
+    private static func commitStagedExport(from stagingURL: URL, to outputURL: URL) throws -> URL {
+        do {
+            let data = try Data(contentsOf: stagingURL, options: .mappedIfSafe)
+            guard !data.isEmpty else {
+                throw IPadPDFExportError.writeFailed
+            }
+            try LeafspanCoordinatedFileIO.coordinatedWrite(data, to: outputURL)
             return outputURL
+        } catch {
+            throw IPadPDFExportError.writeFailed
         }
     }
 
@@ -498,12 +516,13 @@ enum IPadPDFExportService {
         let outputURL = directory.appendingPathComponent(
             sanitizedFileName(baseName: baseName, mode: .flattened)
         )
-        try? FileManager.default.removeItem(at: outputURL)
+        let stagingURL = makeStagingURL(in: directory)
+        defer { try? FileManager.default.removeItem(at: stagingURL) }
 
         let auxiliaryInfo: [CFString: Any] = [
             kCGPDFContextTitle: baseName.isEmpty ? "Document" : baseName
         ]
-        guard let pdfContext = CGContext(outputURL as CFURL, mediaBox: nil, auxiliaryInfo as CFDictionary) else {
+        guard let pdfContext = CGContext(stagingURL as CFURL, mediaBox: nil, auxiliaryInfo as CFDictionary) else {
             throw IPadPDFExportError.writeFailed
         }
 
@@ -569,9 +588,9 @@ enum IPadPDFExportService {
         }
 
         pdfContext.closePDF()
-        guard renderedCount > 0, FileManager.default.fileExists(atPath: outputURL.path) else {
+        guard renderedCount > 0, FileManager.default.fileExists(atPath: stagingURL.path) else {
             throw IPadPDFExportError.writeFailed
         }
-        return outputURL
+        return try commitStagedExport(from: stagingURL, to: outputURL)
     }
 }

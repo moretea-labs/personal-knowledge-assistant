@@ -350,4 +350,47 @@ final class LeafspanIPadPDFExportTests: XCTestCase {
         let candidate = LeafspanPDFPageOperations.uniqueExtractedURL(nextTo: sourceURL, pages: [1])
         XCTAssertEqual(candidate.lastPathComponent, "Paper-p1-2.pdf")
     }
+
+    func testExportPDFReplacesAtomicallyAndLeavesNoStagingFiles() throws {
+        let dir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let doc = makeSamplePDF(pageCount: 2)
+        let existingURL = try IPadPDFExportService.exportPDF(
+            document: doc,
+            baseName: "AtomicDoc",
+            mode: .editable,
+            scope: .currentPage,
+            currentPage: 1,
+            outputDirectory: dir
+        )
+        let sentinel = Data("%PDF-old".utf8)
+        try sentinel.write(to: existingURL)
+
+        XCTAssertThrowsError(
+            try IPadPDFExportService.exportPDF(
+                document: doc,
+                baseName: "AtomicDoc",
+                mode: .editable,
+                scope: .customRange,
+                currentPage: 1,
+                customRangeText: "99",
+                outputDirectory: dir
+            )
+        )
+        XCTAssertEqual(try Data(contentsOf: existingURL), sentinel)
+
+        let replacedURL = try IPadPDFExportService.exportPDF(
+            document: doc,
+            baseName: "AtomicDoc",
+            mode: .editable,
+            scope: .allPages,
+            currentPage: 1,
+            outputDirectory: dir
+        )
+        XCTAssertEqual(replacedURL, existingURL)
+        XCTAssertEqual(PDFDocument(url: replacedURL)?.pageCount, 2)
+        let contents = try FileManager.default.contentsOfDirectory(atPath: dir.path)
+        XCTAssertFalse(contents.contains(where: { $0.hasPrefix(".leafspan-export-") }))
+    }
 }

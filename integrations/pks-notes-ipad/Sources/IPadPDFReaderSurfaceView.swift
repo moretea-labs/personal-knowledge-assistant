@@ -30,6 +30,7 @@ struct IPadPDFReaderSurfaceView<HighlightsPopover: View>: View {
     let theme: IPadActiveTheme
     let markdownDocuments: [LeafspanDocument]
 
+    @EnvironmentObject private var appLock: IPadAppLockController
     @ObservedObject var annotations: IPadPDFAnnotationSession
     @ObservedObject var searchSession: IPadPDFSearchSession
     @ObservedObject var highlightsFollowUp: IPadPDFHighlightsFollowUpController
@@ -305,7 +306,22 @@ struct IPadPDFReaderSurfaceView<HighlightsPopover: View>: View {
                 .padding(.horizontal, isCompact ? 12 : 0)
                 .padding(.bottom, 18)
             }
+            .onChange(of: appLock.unlockedNotePaths) { _, _ in
+                if appLock.isNoteContentProtected(loadedDocumentURL ?? url) {
+                    showsPageManager = false
+                    showsExportSheet = false
+                    showsHighlightReview = false
+                }
+            }
+            .onChange(of: appLock.lockedNotePaths) { _, _ in
+                if appLock.isNoteContentProtected(loadedDocumentURL ?? url) {
+                    showsPageManager = false
+                    showsExportSheet = false
+                    showsHighlightReview = false
+                }
+            }
             .sheet(isPresented: $showsPageManager) {
+                if !appLock.isNoteContentProtected(loadedDocumentURL ?? url) {
                 IPadPDFPageManagerSheet(
                     document: document,
                     pdfURL: loadedDocumentURL ?? url,
@@ -334,19 +350,23 @@ struct IPadPDFReaderSurfaceView<HighlightsPopover: View>: View {
                         annotations.showStatus(message)
                     }
                 )
+                }
             }
             .sheet(isPresented: $showsExportSheet) {
-                IPadPDFExportSheet(
-                    document: document,
-                    pdfURL: loadedDocumentURL ?? url,
-                    currentPage: currentPage,
-                    theme: theme,
-                    onStatus: { message in
-                        annotations.showStatus(message)
-                    }
-                )
+                if !appLock.isNoteContentProtected(loadedDocumentURL ?? url) {
+                    IPadPDFExportSheet(
+                        document: document,
+                        pdfURL: loadedDocumentURL ?? url,
+                        currentPage: currentPage,
+                        theme: theme,
+                        onStatus: { message in
+                            annotations.showStatus(message)
+                        }
+                    )
+                }
             }
             .sheet(isPresented: $showsHighlightReview) {
+                if !appLock.isNoteContentProtected(loadedDocumentURL ?? url) {
                 let entries = highlightDigestEntries()
                 IPadPDFHighlightReviewSheet(
                     title: url.deletingPathExtension().lastPathComponent,
@@ -365,6 +385,7 @@ struct IPadPDFReaderSurfaceView<HighlightsPopover: View>: View {
                         currentPage = min(max(1, page), max(1, document.pageCount))
                     }
                 )
+                }
             }
             .modifier(
                 IPadPDFCitedRegionsSyncModifier(
