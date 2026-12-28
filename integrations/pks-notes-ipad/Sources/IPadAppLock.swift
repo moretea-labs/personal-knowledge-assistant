@@ -280,7 +280,7 @@ final class IPadAppLockController: ObservableObject {
                 return false
             }
             let result = await authenticateInternal(
-                reason: String(format: String(localized: "Verify your identity to lock \u{201C}%@\u{201D}."), title)
+                reason: String(format: String(localized: "Verify your identity to lock “%@”."), title)
             )
             guard result == .authenticated else { return false }
             lockedNotePaths.insert(path)
@@ -290,7 +290,7 @@ final class IPadAppLockController: ObservableObject {
         } else {
             guard lockedNotePaths.contains(path) else { return true }
             let result = await authenticateInternal(
-                reason: String(format: String(localized: "Verify your identity to remove the lock from \u{201C}%@\u{201D}."), title)
+                reason: String(format: String(localized: "Verify your identity to remove the lock from “%@”."), title)
             )
             guard result == .authenticated else { return false }
             lockedNotePaths.remove(path)
@@ -307,7 +307,7 @@ final class IPadAppLockController: ObservableObject {
         guard !unlockedNotePaths.contains(path) else { return true }
         guard !isAuthenticating else { return false }
         let result = await authenticateInternal(
-            reason: String(format: String(localized: "Unlock \u{201C}%@\u{201D} to view its contents."), title)
+            reason: String(format: String(localized: "Unlock “%@” to view its contents."), title)
         )
         switch result {
         case .authenticated:

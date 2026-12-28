@@ -978,3 +978,12 @@
 "Verify your identity to remove the lock from “%@”." = "本人確認して「%@」のロックを削除します。";
 "Set up Face ID, Touch ID, or a passcode in Settings to lock notes." = "ノートをロックするには、設定で Face ID、Touch ID、またはパスコードを設定してください。";
 "Protects access to the app and individually locked notes. Notes remain standard unlocked files. Locked notes and App Lock automatically pause Spotlight indexing." = "アプリおよび個別にロックしたノートへのアクセスを保護します。ノート自体は標準のファイル形式のまま保持されます。ロック中のノートおよびアプリロック有効時は Spotlight インデックスを自動的に一時停止します。";
+
+/* Handwritten Brush Presets */
+"Save Brush Preset" = "ブラシプリセットを保存";
+"Delete Preset" = "プリセットを削除";
+"Reset Default Presets" = "デフォルトプリセットを復元";
+"Saved Brush Preset" = "ブラシプリセットを保存しました";
+"Preset already saved" = "このプリセットは保存済みです";
+"Up to %d presets" = "プリセットは最大 %d 件まで保存できます";
+"Default presets restored" = "デフォルトプリセットを復元しました";

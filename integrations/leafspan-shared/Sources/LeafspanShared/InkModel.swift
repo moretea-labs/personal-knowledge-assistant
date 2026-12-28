@@ -767,3 +767,160 @@ public struct LeafspanSnapshotUndoHistory<Snapshot: Equatable>: Equatable {
 }
 
 extension LeafspanSnapshotUndoHistory: Sendable where Snapshot: Sendable {}
+
+/// A saved favorite brush preset combining tool kind, nib style, palette swatch index, and width tier.
+/// Storing `swatchIndex` rather than raw RGB ensures ink presets automatically adapt across Light and Dark themes.
+public struct LeafspanInkBrushPreset: Codable, Equatable, Identifiable, Hashable, Sendable {
+    public var id: String
+    public var kind: LeafspanInkToolKind
+    public var brushStyle: LeafspanInkBrushStyle
+    public var swatchIndex: Int
+    public var widthTier: Int
+
+    public static let maxPresets = 6
+    public static let validSwatchRange = 0...5
+    public static let validWidthRange = 0...2
+
+    public init(
+        id: String,
+        kind: LeafspanInkToolKind,
+        brushStyle: LeafspanInkBrushStyle = .ballpoint,
+        swatchIndex: Int,
+        widthTier: Int
+    ) {
+        self.id = id
+        self.kind = kind == .highlighter ? .highlighter : .pen
+        self.brushStyle = self.kind == .highlighter ? .monoline : brushStyle
+        self.swatchIndex = min(max(swatchIndex, Self.validSwatchRange.lowerBound), Self.validSwatchRange.upperBound)
+        self.widthTier = min(max(widthTier, Self.validWidthRange.lowerBound), Self.validWidthRange.upperBound)
+    }
+
+    public static let defaultPresets: [LeafspanInkBrushPreset] = [
+        LeafspanInkBrushPreset(
+            id: "preset-default-fountain-ink",
+            kind: .pen,
+            brushStyle: .fountainPen,
+            swatchIndex: 0,
+            widthTier: 0
+        ),
+        LeafspanInkBrushPreset(
+            id: "preset-default-ballpoint-blue",
+            kind: .pen,
+            brushStyle: .ballpoint,
+            swatchIndex: 1,
+            widthTier: 1
+        ),
+        LeafspanInkBrushPreset(
+            id: "preset-default-highlighter-amber",
+            kind: .highlighter,
+            brushStyle: .monoline,
+            swatchIndex: 3,
+            widthTier: 2
+        ),
+    ]
+
+    public func matches(
+        kind: LeafspanInkToolKind,
+        brushStyle: LeafspanInkBrushStyle,
+        swatchIndex: Int,
+        widthTier: Int
+    ) -> Bool {
+        guard kind == .pen || kind == .highlighter else { return false }
+        let normalizedBrush: LeafspanInkBrushStyle = kind == .highlighter ? .monoline : brushStyle
+        return self.kind == kind
+            && self.brushStyle == normalizedBrush
+            && self.swatchIndex == swatchIndex
+            && self.widthTier == widthTier
+    }
+}
+
+public enum LeafspanInkBrushPresetStore {
+    public struct SaveResult: Equatable, Sendable {
+        public let presets: [LeafspanInkBrushPreset]
+        public let added: LeafspanInkBrushPreset?
+        public let wasDuplicate: Bool
+        public let reachedLimit: Bool
+    }
+
+    public static func decode(from data: Data?) -> [LeafspanInkBrushPreset] {
+        guard let data, !data.isEmpty,
+              let decoded = try? JSONDecoder().decode([LeafspanInkBrushPreset].self, from: data) else {
+            return LeafspanInkBrushPreset.defaultPresets
+        }
+        return normalize(decoded)
+    }
+
+    public static func encode(_ presets: [LeafspanInkBrushPreset]) -> Data? {
+        try? JSONEncoder().encode(normalize(presets))
+    }
+
+    public static func normalize(_ presets: [LeafspanInkBrushPreset]) -> [LeafspanInkBrushPreset] {
+        var result: [LeafspanInkBrushPreset] = []
+        result.reserveCapacity(min(presets.count, LeafspanInkBrushPreset.maxPresets))
+        for raw in presets {
+            let clamped = LeafspanInkBrushPreset(
+                id: raw.id.isEmpty ? UUID().uuidString : raw.id,
+                kind: raw.kind,
+                brushStyle: raw.brushStyle,
+                swatchIndex: raw.swatchIndex,
+                widthTier: raw.widthTier
+            )
+            let isDup = result.contains {
+                $0.matches(
+                    kind: clamped.kind,
+                    brushStyle: clamped.brushStyle,
+                    swatchIndex: clamped.swatchIndex,
+                    widthTier: clamped.widthTier
+                )
+            }
+            if !isDup {
+                result.append(clamped)
+            }
+            if result.count >= LeafspanInkBrushPreset.maxPresets {
+                break
+            }
+        }
+        return result
+    }
+
+    public static func saveCurrent(
+        kind: LeafspanInkToolKind,
+        brushStyle: LeafspanInkBrushStyle,
+        swatchIndex: Int,
+        widthTier: Int,
+        into presets: [LeafspanInkBrushPreset],
+        idProvider: () -> String = { "preset-\(UUID().uuidString.lowercased())" }
+    ) -> SaveResult {
+        guard kind == .pen || kind == .highlighter else {
+            return SaveResult(presets: presets, added: nil, wasDuplicate: false, reachedLimit: false)
+        }
+        let normalizedBrush: LeafspanInkBrushStyle = kind == .highlighter ? .monoline : brushStyle
+        let clampedSwatch = min(max(swatchIndex, LeafspanInkBrushPreset.validSwatchRange.lowerBound), LeafspanInkBrushPreset.validSwatchRange.upperBound)
+        let clampedWidth = min(max(widthTier, LeafspanInkBrushPreset.validWidthRange.lowerBound), LeafspanInkBrushPreset.validWidthRange.upperBound)
+
+        if presets.contains(where: {
+            $0.matches(kind: kind, brushStyle: normalizedBrush, swatchIndex: clampedSwatch, widthTier: clampedWidth)
+        }) {
+            return SaveResult(presets: presets, added: nil, wasDuplicate: true, reachedLimit: false)
+        }
+
+        if presets.count >= LeafspanInkBrushPreset.maxPresets {
+            return SaveResult(presets: presets, added: nil, wasDuplicate: false, reachedLimit: true)
+        }
+
+        let created = LeafspanInkBrushPreset(
+            id: idProvider(),
+            kind: kind,
+            brushStyle: normalizedBrush,
+            swatchIndex: clampedSwatch,
+            widthTier: clampedWidth
+        )
+        var updated = presets
+        updated.append(created)
+        return SaveResult(presets: updated, added: created, wasDuplicate: false, reachedLimit: false)
+    }
+
+    public static func remove(id: String, from presets: [LeafspanInkBrushPreset]) -> [LeafspanInkBrushPreset] {
+        presets.filter { $0.id != id }
+    }
+}

@@ -220,6 +220,8 @@ struct IPadHandwrittenNoteView: View {
     @AppStorage("leafspan.ipad.eraserAutoReturn") private var eraserAutoReturnPreference = false
     @AppStorage("leafspan.ipad.holdToSnapEnabled") private var holdToSnapEnabled = true
     @AppStorage("leafspan.ipad.palmRejectionAutoSuggested") private var palmRejectionAutoSuggested = false
+    @AppStorage("leafspan.ipad.brushPresetsData") private var brushPresetsData = Data()
+    @State private var brushPresets: [LeafspanInkBrushPreset] = LeafspanInkBrushPreset.defaultPresets
     @State private var hidesToolDocks = false
     @State private var isReadOnly = false
     @State private var isShapeSelectMode = false
@@ -665,6 +667,7 @@ struct IPadHandwrittenNoteView: View {
             inkState.usesPixelEraser = pixelEraserPreference
             inkState.autoReturnFromEraser = eraserAutoReturnPreference
             inkState.holdToSnapEnabled = holdToSnapEnabled
+            loadBrushPresets()
             audioTimelineController.configure(packageURL: url)
             await loadPackage()
         }
@@ -1082,6 +1085,10 @@ struct IPadHandwrittenNoteView: View {
                 }
                 .accessibilityLabel(String(localized: "Shapes"))
                 .accessibilityIdentifier("leafspan.handwritten.shapes")
+
+                if !isShapeSelectMode && !isLaserPointerMode {
+                    brushPresetStrip
+                }
 
                 if !isShapeSelectMode && !isLaserPointerMode && inkState.tool.kind == .eraser {
                     dividerBar
@@ -2784,6 +2791,169 @@ struct IPadHandwrittenNoteView: View {
         inkState.tool.color = swatch
         inkState.tool.width = width
         inkState.tool.opacity = isHighlighter ? 0.42 : 1.0
+    }
+
+    private var currentToolMatchesSavedPreset: Bool {
+        brushPresets.contains {
+            $0.matches(
+                kind: inkState.tool.kind,
+                brushStyle: inkState.tool.brushStyle,
+                swatchIndex: selectedSwatchIndex,
+                widthTier: strokeWidthTier
+            )
+        }
+    }
+
+    private var canSaveCurrentBrushPreset: Bool {
+        (inkState.tool.kind == .pen || inkState.tool.kind == .highlighter)
+            && brushPresets.count < LeafspanInkBrushPreset.maxPresets
+            && !currentToolMatchesSavedPreset
+    }
+
+    private var brushPresetStrip: some View {
+        HStack(spacing: 0) {
+            if !brushPresets.isEmpty || canSaveCurrentBrushPreset {
+                dividerBar
+            }
+            ForEach(brushPresets) { preset in
+                let safeIdx = min(max(preset.swatchIndex, 0), max(0, inkSwatches.count - 1))
+                let swatch = inkSwatches[safeIdx]
+                let isSelected = preset.matches(
+                    kind: inkState.tool.kind,
+                    brushStyle: inkState.tool.brushStyle,
+                    swatchIndex: selectedSwatchIndex,
+                    widthTier: strokeWidthTier
+                )
+                Button {
+                    applyBrushPreset(preset)
+                } label: {
+                    ZStack {
+                        Circle()
+                            .fill(swatch.display.opacity(preset.kind == .highlighter ? 0.32 : 1.0))
+                            .frame(width: 22, height: 22)
+                            .overlay(
+                                Circle()
+                                    .strokeBorder(
+                                        isSelected ? appearance.theme.accent : swatch.display.opacity(0.65),
+                                        lineWidth: isSelected ? 2 : 0.75
+                                    )
+                                    .padding(-2)
+                            )
+                        Image(systemName: preset.kind == .highlighter ? "highlighter" : preset.brushStyle.systemImage)
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundStyle(preset.kind == .highlighter ? swatch.display : appearance.theme.canvas)
+                    }
+                    .frame(
+                        minWidth: 32,
+                        minHeight: LeafspanDesignMetrics.minimumInteractiveTarget
+                    )
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(brushPresetLabel(for: preset))
+                .accessibilityAddTraits(isSelected ? .isSelected : []).accessibilityRemoveTraits(isSelected ? [] : .isSelected)
+                .accessibilityIdentifier("leafspan.handwritten.preset.\(preset.id)")
+                .contextMenu {
+                    Button(role: .destructive) {
+                        deleteBrushPreset(id: preset.id)
+                    } label: {
+                        Label(String(localized: "Delete Preset"), systemImage: "trash")
+                    }
+                    if brushPresets != LeafspanInkBrushPreset.defaultPresets {
+                        Button {
+                            resetBrushPresets()
+                        } label: {
+                            Label(String(localized: "Reset Default Presets"), systemImage: "arrow.counterclockwise")
+                        }
+                    }
+                }
+            }
+
+            if canSaveCurrentBrushPreset {
+                Button {
+                    saveCurrentBrushPreset()
+                } label: {
+                    Image(systemName: "plus.circle")
+                        .font(.system(size: 14, weight: .medium))
+                        .foregroundStyle(appearance.theme.secondaryInk)
+                        .frame(
+                            minWidth: 32,
+                            minHeight: LeafspanDesignMetrics.minimumInteractiveTarget
+                        )
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(String(localized: "Save Brush Preset"))
+                .accessibilityIdentifier("leafspan.handwritten.preset.add")
+            }
+        }
+        .padding(.horizontal, 2)
+    }
+
+    private func brushPresetLabel(for preset: LeafspanInkBrushPreset) -> String {
+        let safeIdx = min(max(preset.swatchIndex, 0), max(0, inkSwatches.count - 1))
+        let colorName = Self.inkSwatchLabel(for: inkSwatches[safeIdx].name)
+        let widthName = Self.inkStrokeLabel(for: preset.widthTier)
+        let toolName = preset.kind == .highlighter
+            ? String(localized: "Highlighter")
+            : Self.inkBrushLabel(for: preset.brushStyle)
+        return "\(toolName) · \(colorName) · \(widthName)"
+    }
+
+    private func loadBrushPresets() {
+        brushPresets = LeafspanInkBrushPresetStore.decode(from: brushPresetsData.isEmpty ? nil : brushPresetsData)
+    }
+
+    private func persistBrushPresets(_ updated: [LeafspanInkBrushPreset]) {
+        brushPresets = updated
+        if let encoded = LeafspanInkBrushPresetStore.encode(updated) {
+            brushPresetsData = encoded
+        }
+    }
+
+    private func applyBrushPreset(_ preset: LeafspanInkBrushPreset) {
+        isShapeSelectMode = false
+        isLaserPointerMode = false
+        inkState.tool.kind = preset.kind
+        if preset.kind == .pen {
+            inkState.tool.brushStyle = preset.brushStyle
+        }
+        selectedSwatchIndex = min(max(preset.swatchIndex, 0), max(0, inkSwatches.count - 1))
+        strokeWidthTier = min(max(preset.widthTier, 0), 2)
+        applyToolSettings()
+        IPadHandwrittenHaptics.selectionChanged()
+        showTransientStatus(brushPresetLabel(for: preset))
+    }
+
+    private func saveCurrentBrushPreset() {
+        let result = LeafspanInkBrushPresetStore.saveCurrent(
+            kind: inkState.tool.kind,
+            brushStyle: inkState.tool.brushStyle,
+            swatchIndex: selectedSwatchIndex,
+            widthTier: strokeWidthTier,
+            into: brushPresets
+        )
+        if result.added != nil {
+            persistBrushPresets(result.presets)
+            IPadHandwrittenHaptics.selectionChanged()
+            showTransientStatus(String(localized: "Saved Brush Preset"))
+        } else if result.wasDuplicate {
+            showTransientStatus(String(localized: "Preset already saved"))
+        } else if result.reachedLimit {
+            showTransientStatus(String(format: String(localized: "Up to %d presets"), LeafspanInkBrushPreset.maxPresets))
+        }
+    }
+
+    private func deleteBrushPreset(id: String) {
+        let updated = LeafspanInkBrushPresetStore.remove(id: id, from: brushPresets)
+        persistBrushPresets(updated)
+        IPadHandwrittenHaptics.selectionChanged()
+    }
+
+    private func resetBrushPresets() {
+        persistBrushPresets(LeafspanInkBrushPreset.defaultPresets)
+        IPadHandwrittenHaptics.selectionChanged()
+        showTransientStatus(String(localized: "Default presets restored"))
     }
 
     private func loadPackage() async {

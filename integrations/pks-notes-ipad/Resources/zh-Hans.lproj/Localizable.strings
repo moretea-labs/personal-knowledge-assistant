@@ -978,3 +978,12 @@
 "Verify your identity to remove the lock from “%@”." = "验证身份以移除“%@”的锁定。";
 "Set up Face ID, Touch ID, or a passcode in Settings to lock notes." = "请在“设置”中启用面容 ID、触控 ID 或密码以锁定笔记。";
 "Protects access to the app and individually locked notes. Notes remain standard unlocked files. Locked notes and App Lock automatically pause Spotlight indexing." = "保护应用及单独锁定笔记的访问权限。笔记文件本身仍保持标准未加密格式。已锁定笔记和应用锁会自动暂停 Spotlight 索引。";
+
+/* Handwritten Brush Presets */
+"Save Brush Preset" = "保存笔刷预设";
+"Delete Preset" = "删除预设";
+"Reset Default Presets" = "恢复默认预设";
+"Saved Brush Preset" = "已保存笔刷预设";
+"Preset already saved" = "该预设已存在";
+"Up to %d presets" = "最多保存 %d 个预设";
+"Default presets restored" = "已恢复默认预设";

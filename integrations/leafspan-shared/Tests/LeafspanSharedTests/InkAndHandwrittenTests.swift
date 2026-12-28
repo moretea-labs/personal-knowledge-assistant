@@ -1179,4 +1179,81 @@ final class InkAndHandwrittenTests: XCTestCase {
         XCTAssertEqual(decoded, styled)
         XCTAssertEqual(decoded.brushStyle, .fountainPen)
     }
+
+    func testInkBrushPresetStoreDefaultsRoundTripAndLimits() {
+        let defaults = LeafspanInkBrushPreset.defaultPresets
+        XCTAssertEqual(defaults.count, 3)
+        XCTAssertEqual(LeafspanInkBrushPresetStore.decode(from: nil), defaults)
+        XCTAssertEqual(LeafspanInkBrushPresetStore.decode(from: Data()), defaults)
+        XCTAssertEqual(LeafspanInkBrushPresetStore.decode(from: Data("corrupt".utf8)), defaults)
+
+        let encoded = LeafspanInkBrushPresetStore.encode(defaults)
+        XCTAssertNotNil(encoded)
+        XCTAssertEqual(LeafspanInkBrushPresetStore.decode(from: encoded), defaults)
+
+        // Duplicate detection and non-brush rejection
+        let dup = LeafspanInkBrushPresetStore.saveCurrent(
+            kind: .pen,
+            brushStyle: .fountainPen,
+            swatchIndex: 0,
+            widthTier: 0,
+            into: defaults
+        )
+        XCTAssertTrue(dup.wasDuplicate)
+        XCTAssertNil(dup.added)
+        XCTAssertEqual(dup.presets.count, 3)
+
+        let nonBrush = LeafspanInkBrushPresetStore.saveCurrent(
+            kind: .eraser,
+            brushStyle: .ballpoint,
+            swatchIndex: 0,
+            widthTier: 0,
+            into: defaults
+        )
+        XCTAssertFalse(nonBrush.wasDuplicate)
+        XCTAssertNil(nonBrush.added)
+        XCTAssertEqual(nonBrush.presets.count, 3)
+
+        // Adding up to maxPresets (6) then rejecting 7th
+        var list = defaults
+        for idx in 3..<LeafspanInkBrushPreset.maxPresets {
+            let res = LeafspanInkBrushPresetStore.saveCurrent(
+                kind: .pen,
+                brushStyle: .pencil,
+                swatchIndex: idx,
+                widthTier: 1,
+                into: list,
+                idProvider: { "custom-\(idx)" }
+            )
+            XCTAssertNotNil(res.added)
+            XCTAssertFalse(res.reachedLimit)
+            list = res.presets
+        }
+        XCTAssertEqual(list.count, LeafspanInkBrushPreset.maxPresets)
+
+        let over = LeafspanInkBrushPresetStore.saveCurrent(
+            kind: .pen,
+            brushStyle: .watercolor,
+            swatchIndex: 2,
+            widthTier: 2,
+            into: list
+        )
+        XCTAssertTrue(over.reachedLimit)
+        XCTAssertNil(over.added)
+
+        // Remove by id and clamp normalization
+        let afterRemove = LeafspanInkBrushPresetStore.remove(id: "custom-4", from: list)
+        XCTAssertEqual(afterRemove.count, 5)
+        XCTAssertFalse(afterRemove.contains { $0.id == "custom-4" })
+
+        let unclamped = [
+            LeafspanInkBrushPreset(id: "u1", kind: .highlighter, brushStyle: .fountainPen, swatchIndex: 99, widthTier: -5),
+            LeafspanInkBrushPreset(id: "u2", kind: .highlighter, brushStyle: .ballpoint, swatchIndex: 99, widthTier: -5),
+        ]
+        let normalized = LeafspanInkBrushPresetStore.normalize(unclamped)
+        XCTAssertEqual(normalized.count, 1)
+        XCTAssertEqual(normalized[0].brushStyle, .monoline)
+        XCTAssertEqual(normalized[0].swatchIndex, 5)
+        XCTAssertEqual(normalized[0].widthTier, 0)
+    }
 }
