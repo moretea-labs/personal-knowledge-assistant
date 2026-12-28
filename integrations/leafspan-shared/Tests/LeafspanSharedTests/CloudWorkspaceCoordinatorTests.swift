@@ -274,4 +274,42 @@ final class CloudWorkspaceCoordinatorTests: XCTestCase {
         }
         XCTAssertFalse(FileManager.default.fileExists(atPath: rollbackTarget.path))
     }
+
+    func testWriteUniqueExclusiveSkipsExistingFilesEvictedPlaceholdersAndSymlinks() throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("LeafspanUniqueExclusive-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let primary = dir.appendingPathComponent("Study Digest.md")
+        let evictedSecondStub = dir.appendingPathComponent(".Study Digest 2.md.icloud")
+        let symlinkThird = dir.appendingPathComponent("Study Digest 3.md")
+        let danglingTarget = dir.appendingPathComponent("missing-target.md")
+        let symlinkFourth = dir.appendingPathComponent("Study Digest 4.md")
+        let realTarget = dir.appendingPathComponent("outside-target.md")
+
+        try Data("existing".utf8).write(to: primary)
+        try Data("evicted".utf8).write(to: evictedSecondStub)
+        try Data("outside".utf8).write(to: realTarget)
+        try FileManager.default.createSymbolicLink(at: symlinkThird, withDestinationURL: danglingTarget)
+        try FileManager.default.createSymbolicLink(at: symlinkFourth, withDestinationURL: realTarget)
+
+        XCTAssertTrue(LeafspanCoordinatedFileIO.hasExistingItemOrPlaceholder(at: primary))
+        XCTAssertTrue(LeafspanCoordinatedFileIO.hasExistingItemOrPlaceholder(at: dir.appendingPathComponent("Study Digest 2.md")))
+        XCTAssertTrue(LeafspanCoordinatedFileIO.hasExistingItemOrPlaceholder(at: symlinkThird))
+        XCTAssertTrue(LeafspanCoordinatedFileIO.hasExistingItemOrPlaceholder(at: symlinkFourth))
+        XCTAssertFalse(LeafspanCoordinatedFileIO.hasExistingItemOrPlaceholder(at: dir.appendingPathComponent("Study Digest 5.md")))
+
+        let written = try LeafspanCoordinatedFileIO.writeUniqueExclusive(
+            Data("# New Digest\n".utf8),
+            directory: dir,
+            baseName: "Study Digest",
+            forceCoordination: true
+        )
+        XCTAssertEqual(written.lastPathComponent, "Study Digest 5.md")
+        XCTAssertEqual(try String(contentsOf: written, encoding: .utf8), "# New Digest\n")
+        XCTAssertEqual(try String(contentsOf: primary, encoding: .utf8), "existing")
+        XCTAssertEqual(try String(contentsOf: evictedSecondStub, encoding: .utf8), "evicted")
+        XCTAssertEqual(try String(contentsOf: realTarget, encoding: .utf8), "outside")
+    }
 }

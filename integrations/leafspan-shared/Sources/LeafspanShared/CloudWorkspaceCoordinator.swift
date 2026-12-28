@@ -561,6 +561,77 @@ public enum LeafspanCoordinatedFileIO: Sendable {
         return outcome
     }
 
+    /// Returns true if `url` exists on disk, is a symlink (including dangling),
+    /// or has an evicted iCloud `.icloud` placeholder / dataless stub.
+    public static func hasExistingItemOrPlaceholder(
+        at url: URL,
+        fileManager: FileManager = .default
+    ) -> Bool {
+        let target = url.standardizedFileURL
+        return fileManager.fileExists(atPath: target.path)
+            || LeafspanCloudFileInspector.hasEvictedPlaceholder(at: target, fileManager: fileManager)
+            || LeafspanPathSecurity.isSymbolicLink(at: target, fileManager: fileManager)
+    }
+
+    /// Exclusively writes `data` to a unique filename in `directory` without
+    /// overwriting existing files, evicted iCloud placeholders, or symlinks.
+    public static func writeUniqueExclusive(
+        _ data: Data,
+        directory: URL,
+        baseName: String,
+        pathExtension: String = "md",
+        filePresenter: NSFilePresenter? = nil,
+        forceCoordination: Bool = false,
+        maxAttempts: Int = 10_000,
+        fileManager: FileManager = .default
+    ) throws -> URL {
+        var safeBase = LeafspanWorkspacePathUtilities.sanitizedPathComponent(baseName, fallback: "Untitled")
+        safeBase = safeBase.replacingOccurrences(of: "\\", with: "-")
+        while safeBase.hasPrefix(".") {
+            safeBase.removeFirst()
+        }
+        if safeBase.isEmpty || safeBase == "." || safeBase == ".." {
+            safeBase = "Untitled"
+        }
+        let cleanExt = pathExtension.trimmingCharacters(in: CharacterSet(charactersIn: "."))
+        let parent = directory.standardizedFileURL
+        if !fileManager.fileExists(atPath: parent.path) {
+            try coordinatedCreateDirectory(
+                at: parent,
+                withIntermediateDirectories: true,
+                filePresenter: filePresenter,
+                forceCoordination: forceCoordination,
+                fileManager: fileManager
+            )
+        }
+        let limit = max(1, maxAttempts)
+        for attempt in 1...limit {
+            let stem = attempt == 1 ? safeBase : "\(safeBase) \(attempt)"
+            let filename = cleanExt.isEmpty ? stem : "\(stem).\(cleanExt)"
+            let candidate = parent.appendingPathComponent(filename, isDirectory: false)
+            if hasExistingItemOrPlaceholder(at: candidate, fileManager: fileManager) {
+                continue
+            }
+            let outcome = try coordinatedCreateExclusive(
+                at: candidate,
+                filePresenter: filePresenter,
+                forceCoordination: forceCoordination,
+                fileManager: fileManager
+            ) { handle, _ in
+                try handle.write(contentsOf: data)
+            }
+            switch outcome {
+            case .created:
+                return candidate
+            case .collision:
+                continue
+            case .failed:
+                throw CocoaError(.fileWriteUnknown)
+            }
+        }
+        throw CocoaError(.fileWriteFileExists)
+    }
+
     private static func createExclusivePOSIX(
         at destination: URL,
         fileManager: FileManager,

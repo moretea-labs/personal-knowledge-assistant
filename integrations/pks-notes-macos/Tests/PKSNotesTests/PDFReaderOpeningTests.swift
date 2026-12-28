@@ -187,4 +187,35 @@ final class PDFReaderOpeningTests: XCTestCase {
         }
         XCTAssertEqual(secondURL.lastPathComponent, "Guide - Mind Map 2.md")
     }
+
+    func testProjectPDFToMindMapAndWriteUniqueMarkdownSkipEvictedPlaceholdersAndSymlinks() throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("Leafspan-Proj-Collision-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let doc = try makeDocument()
+        let pdfURL = dir.appendingPathComponent("Guide.pdf")
+        try XCTUnwrap(doc.dataRepresentation()).write(to: pdfURL)
+
+        let evictedStub = dir.appendingPathComponent(".Guide - Mind Map.md.icloud")
+        try Data("cloud-stub".utf8).write(to: evictedStub)
+        let symlinkTarget = dir.appendingPathComponent("LinkedTarget.md")
+        try Data("keep-target".utf8).write(to: symlinkTarget)
+        let symlinkPath = dir.appendingPathComponent("Guide - Mind Map 2.md")
+        try FileManager.default.createSymbolicLink(at: symlinkPath, withDestinationURL: symlinkTarget)
+
+        let projected = PDFStudyExportHelper.projectPDFToMindMap(
+            pdfURL: pdfURL,
+            workspaceRoot: dir,
+            baseName: "Guide - Mind Map",
+            isEvicted: { _ in false }
+        )
+        guard case .success(let projectedURL) = projected else {
+            return XCTFail("Expected projection to skip evicted placeholder and symlink, got \(projected)")
+        }
+        XCTAssertEqual(projectedURL.lastPathComponent, "Guide - Mind Map 3.md")
+        XCTAssertEqual(try String(contentsOf: evictedStub, encoding: .utf8), "cloud-stub")
+        XCTAssertEqual(try String(contentsOf: symlinkTarget, encoding: .utf8), "keep-target")
+    }
 }

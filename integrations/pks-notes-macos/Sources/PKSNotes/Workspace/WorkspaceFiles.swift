@@ -875,7 +875,7 @@ enum WorkspaceFiles {
         for index in 0..<10_000 {
             let base = index == 0 ? stem : "\(stem) \(index + 1)"
             let filename = base + ".md"
-            if !FileManager.default.fileExists(atPath: folder.appendingPathComponent(filename).path) {
+            if !LeafspanCoordinatedFileIO.hasExistingItemOrPlaceholder(at: folder.appendingPathComponent(filename)) {
                 return filename
             }
         }

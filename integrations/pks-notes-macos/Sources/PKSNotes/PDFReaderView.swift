@@ -116,13 +116,7 @@ enum PDFDocumentLoading {
 
 enum PDFStudyExportHelper {
     static func writeUniqueMarkdown(_ data: Data, directory: URL, baseName: String) -> URL? {
-        var dest = directory.appendingPathComponent("\(baseName).md")
-        var suffix = 2
-        while FileManager.default.fileExists(atPath: dest.path) {
-            dest = directory.appendingPathComponent("\(baseName) \(suffix).md")
-            suffix += 1
-        }
-        return (try? LeafspanCoordinatedFileIO.coordinatedWrite(data, to: dest)) != nil ? dest : nil
+        try? LeafspanCoordinatedFileIO.writeUniqueExclusive(data, directory: directory, baseName: baseName)
     }
 
     static func projectPDFToMindMap(

@@ -70,4 +70,80 @@ final class WorkspaceFileCollisionSafetyTests: XCTestCase {
         XCTAssertEqual(try String(contentsOf: copiedDestination, encoding: .utf8), copyContents)
         XCTAssertEqual(try String(contentsOf: copyCollision, encoding: .utf8), copySentinel)
     }
+
+    func testEvictedPlaceholdersAndSymlinksBlockCollisionsAndAdvanceUniqueNames() async throws {
+        let base = FileManager.default.temporaryDirectory
+            .appendingPathComponent("Leafspan-Placeholder-Collision-\(UUID().uuidString)", isDirectory: true)
+        let root = base.appendingPathComponent("Vault", isDirectory: true)
+        let sourceFolder = root.appendingPathComponent("Source", isDirectory: true)
+        let destinationFolder = root.appendingPathComponent("Destination", isDirectory: true)
+        for folder in [sourceFolder, destinationFolder] {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        }
+        defer { try? FileManager.default.removeItem(at: base) }
+
+        let note = sourceFolder.appendingPathComponent("Draft.md")
+        try "# Draft\n".write(to: note, atomically: true, encoding: .utf8)
+
+        let renameEvictedStub = sourceFolder.appendingPathComponent(".Taken.md.icloud")
+        try Data("evicted-rename".utf8).write(to: renameEvictedStub)
+        let moveEvictedStub = destinationFolder.appendingPathComponent(".Draft.md.icloud")
+        try Data("evicted-move".utf8).write(to: moveEvictedStub)
+        let symlinkTarget = base.appendingPathComponent("OutsideTarget.md")
+        try Data("outside".utf8).write(to: symlinkTarget)
+        let symlinkDestination = destinationFolder.appendingPathComponent("Linked.md")
+        try FileManager.default.createSymbolicLink(at: symlinkDestination, withDestinationURL: symlinkTarget)
+        let folderEvictedStub = root.appendingPathComponent(".ExistingFolder.icloud")
+        try Data("evicted-folder".utf8).write(to: folderEvictedStub)
+        let whiteboardEvictedStub = root.appendingPathComponent(".Board.leafnote.icloud")
+        try Data("evicted-board".utf8).write(to: whiteboardEvictedStub)
+        let captureEvictedStub = root.appendingPathComponent(".Book · p.4.md.icloud")
+        try Data("evicted-capture".utf8).write(to: captureEvictedStub)
+
+        let defaults = UserDefaults.standard
+        let keys = ["PKSNotesWorkspace", "PKSNotesWorkspaceBookmark", "PKSNotesLastOpenedMarkdown"]
+        let previous = keys.map { defaults.object(forKey: $0) }
+        defer {
+            for (key, value) in zip(keys, previous) {
+                if let value { defaults.set(value, forKey: key) }
+                else { defaults.removeObject(forKey: key) }
+            }
+        }
+
+        let model = NotesModel()
+        XCTAssertTrue(model.openWorkspace(root))
+
+        let rejectedRename = await model.renameItem(note, to: "Taken")
+        XCTAssertNil(rejectedRename)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: note.path))
+        XCTAssertEqual(try String(contentsOf: renameEvictedStub, encoding: .utf8), "evicted-rename")
+
+        let rejectedMove = await model.moveItem(note, to: destinationFolder)
+        XCTAssertNil(rejectedMove)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: note.path))
+        XCTAssertEqual(try String(contentsOf: moveEvictedStub, encoding: .utf8), "evicted-move")
+
+        let rejectedCopy = await model.copyItem(note, to: destinationFolder)
+        XCTAssertNil(rejectedCopy)
+        XCTAssertEqual(try String(contentsOf: moveEvictedStub, encoding: .utf8), "evicted-move")
+
+        let renamedToSymlinkName = await model.renameItem(note, to: "Linked")
+        let renamedLinked = try XCTUnwrap(renamedToSymlinkName)
+        let rejectedSymlinkMove = await model.moveItem(renamedLinked, to: destinationFolder)
+        XCTAssertNil(rejectedSymlinkMove)
+        XCTAssertEqual(try String(contentsOf: symlinkTarget, encoding: .utf8), "outside")
+
+        let rejectedFolder = model.newFolder(named: "ExistingFolder", in: root)
+        XCTAssertNil(rejectedFolder)
+        XCTAssertEqual(try String(contentsOf: folderEvictedStub, encoding: .utf8), "evicted-folder")
+
+        let createdBoard = await model.createNewWhiteboard(named: "Board", in: root)
+        XCTAssertEqual(createdBoard?.lastPathComponent, "Board 2.leafnote")
+        XCTAssertEqual(try String(contentsOf: whiteboardEvictedStub, encoding: .utf8), "evicted-board")
+
+        XCTAssertEqual(
+            WorkspaceFiles.nextAvailableNoteName(basedOn: "Book · p.4", in: root),
+            "Book · p.4 2.md"
+        )
+    }
 }

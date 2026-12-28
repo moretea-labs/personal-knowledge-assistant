@@ -1791,7 +1791,7 @@ final class NotesModel: ObservableObject {
             message = AppLanguage.current.text("Save the note inside the selected directory.")
             return false
         }
-        guard !FileManager.default.fileExists(atPath: target.path) else {
+        guard !LeafspanCoordinatedFileIO.hasExistingItemOrPlaceholder(at: target) else {
             message = AppLanguage.current.text("Cannot create note. The filename may already exist.")
             return false
         }
@@ -2869,7 +2869,7 @@ final class NotesModel: ObservableObject {
         let stem = trimmed.isEmpty ? "Whiteboard" : trimmed
         var candidate = targetDir.appendingPathComponent(stem + ".leafnote", isDirectory: true)
         var suffix = 2
-        while fm.fileExists(atPath: candidate.path) {
+        while LeafspanCoordinatedFileIO.hasExistingItemOrPlaceholder(at: candidate, fileManager: fm) {
             candidate = targetDir.appendingPathComponent("\(stem) \(suffix).leafnote", isDirectory: true)
             suffix += 1
         }
@@ -3230,13 +3230,13 @@ final class NotesModel: ObservableObject {
             message = AppLanguage.current.text("Invalid folder path.")
             return nil
         }
-        guard !FileManager.default.fileExists(atPath: destination.path) else {
+        guard !LeafspanCoordinatedFileIO.hasExistingItemOrPlaceholder(at: destination) else {
             message = AppLanguage.current.text("A file or folder with this name already exists.")
             return nil
         }
 
         do {
-            try FileManager.default.createDirectory(
+            try LeafspanCoordinatedFileIO.coordinatedCreateDirectory(
                 at: destination,
                 withIntermediateDirectories: false
             )
@@ -3509,7 +3509,7 @@ final class NotesModel: ObservableObject {
             message = AppLanguage.current.text("The new name is outside the notes folder."); return nil
         }
         if destination == target { return target }
-        guard !FileManager.default.fileExists(atPath: destination.path) else {
+        guard !LeafspanCoordinatedFileIO.hasExistingItemOrPlaceholder(at: destination) else {
             message = AppLanguage.current.text("A file or folder with this name already exists."); return nil
         }
         return await relocateItem(
@@ -3618,7 +3618,7 @@ final class NotesModel: ObservableObject {
 
         let destination = folder.appendingPathComponent(target.lastPathComponent).standardizedFileURL
         if destination == target { return target }
-        guard !FileManager.default.fileExists(atPath: destination.path) else {
+        guard !LeafspanCoordinatedFileIO.hasExistingItemOrPlaceholder(at: destination) else {
             message = AppLanguage.current.text("The destination already contains an item with this name."); return nil
         }
         return await relocateItem(
@@ -3882,7 +3882,7 @@ final class NotesModel: ObservableObject {
             return nil
         }
         let destination = folder.appendingPathComponent(target.lastPathComponent).standardizedFileURL
-        guard destination != target, !FileManager.default.fileExists(atPath: destination.path) else {
+        guard destination != target, !LeafspanCoordinatedFileIO.hasExistingItemOrPlaceholder(at: destination) else {
             message = AppLanguage.current.text("The destination already contains an item with this name.")
             return nil
         }
