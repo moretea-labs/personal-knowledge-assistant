@@ -175,11 +175,12 @@ public enum LeafspanCrossDocumentLinkBuilder {
         chinese: Bool = false,
         fileManager: FileManager = .default
     ) async throws -> URL {
+        let safeDirectory = try validateWritableDirectory(directory, fileManager: fileManager)
         let fallback = chinese ? "流程图" : "Flowchart"
         let candidate = uniqueLeafnotePackageURL(
             baseTitle: baseTitle,
             fallbackTitle: fallback,
-            in: directory,
+            in: safeDirectory,
             fileManager: fileManager
         )
 
@@ -219,6 +220,34 @@ public enum LeafspanCrossDocumentLinkBuilder {
         return candidate
     }
 
+    /// Validates that `directory` is an existing non-symlink directory (or creates
+    /// it safely when absent without traversing symlinks or evicted placeholders).
+    static func validateWritableDirectory(
+        _ directory: URL,
+        fileManager: FileManager = .default
+    ) throws -> URL {
+        let target = directory.standardizedFileURL
+        if LeafspanPathSecurity.isSymbolicLink(at: target, fileManager: fileManager) {
+            throw CocoaError(.fileWriteNoPermission)
+        }
+        var isDirectory: ObjCBool = false
+        if fileManager.fileExists(atPath: target.path, isDirectory: &isDirectory) {
+            guard isDirectory.boolValue else {
+                throw CocoaError(.fileWriteFileExists)
+            }
+            return target
+        }
+        if LeafspanCloudFileInspector.hasEvictedPlaceholder(at: target, fileManager: fileManager) {
+            throw CocoaError(.fileWriteFileExists)
+        }
+        try LeafspanCoordinatedFileIO.coordinatedCreateDirectory(
+            at: target,
+            withIntermediateDirectories: true,
+            fileManager: fileManager
+        )
+        return target
+    }
+
     static func uniqueLeafnotePackageURL(
         baseTitle: String,
         fallbackTitle: String,
@@ -241,7 +270,7 @@ public enum LeafspanCrossDocumentLinkBuilder {
         let sanitized = cleaned.isEmpty ? fallbackTitle : cleaned
         var candidate = directory.appendingPathComponent("\(sanitized).leafnote", isDirectory: true)
         var suffix = 2
-        while fileManager.fileExists(atPath: candidate.path) {
+        while LeafspanCoordinatedFileIO.hasExistingItemOrPlaceholder(at: candidate, fileManager: fileManager) {
             candidate = directory.appendingPathComponent("\(sanitized) \(suffix).leafnote", isDirectory: true)
             suffix += 1
         }

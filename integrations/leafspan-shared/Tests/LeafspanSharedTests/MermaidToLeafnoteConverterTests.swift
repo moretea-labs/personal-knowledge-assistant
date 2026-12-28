@@ -165,4 +165,56 @@ final class MermaidToLeafnoteConverterTests: XCTestCase {
         XCTAssertEqual(parsed.nodes.first(where: { $0.id == "mermaid-A" })?.title, "Step 1\nInit")
         XCTAssertEqual(parsed.connectors.first?.label, "Phase 1\nReady")
     }
+
+    func testCreateLeafnotePackageSkipsEvictedPlaceholderAndSymlinksAndCreatesMissingValidDirectory() async throws {
+        let fm = FileManager.default
+        let base = fm.temporaryDirectory.appendingPathComponent("leafspan-mermaid-safety-\(UUID().uuidString)", isDirectory: true)
+        let nestedDir = base.appendingPathComponent("Diagrams/Nested", isDirectory: true)
+        let outside = base.appendingPathComponent("Outside", isDirectory: true)
+        try fm.createDirectory(at: base, withIntermediateDirectories: true)
+        try fm.createDirectory(at: outside, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: base) }
+
+        // Missing valid parent directory is created safely.
+        let first = try await LeafspanMermaidToLeafnoteConverter.createLeafnotePackage(
+            fromMermaid: "flowchart LR\nA[Start] --> B[End]",
+            baseTitle: "Flow",
+            in: nestedDir,
+            chinese: false
+        )
+        XCTAssertEqual(first.lastPathComponent, "Flow.leafnote")
+
+        // Evicted placeholder + live symlink to outside must be skipped without overwriting or traversing.
+        try Data("bplist00".utf8).write(to: nestedDir.appendingPathComponent(".Flow 2.leafnote.icloud"))
+        try fm.createSymbolicLink(
+            at: nestedDir.appendingPathComponent("Flow 3.leafnote"),
+            withDestinationURL: outside
+        )
+
+        let fourth = try await LeafspanMermaidToLeafnoteConverter.createLeafnotePackage(
+            fromMermaid: "flowchart LR\nA[Start] --> B[End]",
+            baseTitle: "Flow",
+            in: nestedDir,
+            chinese: false
+        )
+        XCTAssertEqual(fourth.lastPathComponent, "Flow 4.leafnote")
+        let integrity = try await LeafspanInkPackageStore(rootURL: fourth).verifyPackageIntegrity()
+        XCTAssertTrue(integrity.isComplete)
+        XCTAssertTrue(try fm.contentsOfDirectory(atPath: outside.path).isEmpty)
+
+        // Regular-file destination passed as `directory` must fail closed.
+        let regularFile = base.appendingPathComponent("NotADir.md")
+        try Data("# Note".utf8).write(to: regularFile)
+        do {
+            _ = try await LeafspanMermaidToLeafnoteConverter.createLeafnotePackage(
+                fromMermaid: "flowchart LR\nA[Start] --> B[End]",
+                baseTitle: "Bad",
+                in: regularFile,
+                chinese: false
+            )
+            XCTFail("Expected non-directory destination to fail")
+        } catch {
+            XCTAssertEqual(try String(contentsOf: regularFile, encoding: .utf8), "# Note")
+        }
+    }
 }

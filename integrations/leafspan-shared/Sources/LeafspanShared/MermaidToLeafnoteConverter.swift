@@ -152,11 +152,15 @@ public enum LeafspanMermaidToLeafnoteConverter {
             )
         }
 
+        let safeDirectory = try LeafspanCrossDocumentLinkBuilder.validateWritableDirectory(
+            directory,
+            fileManager: fileManager
+        )
         let fallback = chinese ? "流程图画布" : "Flowchart Canvas"
         let candidate = LeafspanCrossDocumentLinkBuilder.uniqueLeafnotePackageURL(
             baseTitle: baseTitle,
             fallbackTitle: fallback,
-            in: directory,
+            in: safeDirectory,
             fileManager: fileManager
         )
         let descriptor = LeafspanCrossDocumentLinkBuilder.makeInfiniteLeafnoteDescriptor(

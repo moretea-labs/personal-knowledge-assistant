@@ -84,4 +84,59 @@ final class FlowchartTemplatesTests: XCTestCase {
         XCTAssertEqual(hiddenTitle.lastPathComponent, "secret-flow line.leafnote")
         XCTAssertFalse(hiddenTitle.lastPathComponent.hasPrefix("."))
     }
+
+    func testCreateEmbeddedFlowchartPackageSkipsEvictedPlaceholderAndSymlinksAndRejectsUnsafeDirectory() async throws {
+        let fm = FileManager.default
+        let base = fm.temporaryDirectory.appendingPathComponent("leafspan-flow-safety-\(UUID().uuidString)", isDirectory: true)
+        let dir = base.appendingPathComponent("Notes", isDirectory: true)
+        let outside = base.appendingPathComponent("Outside", isDirectory: true)
+        try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        try fm.createDirectory(at: outside, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: base) }
+
+        // 1. Evicted iCloud placeholder `.Roadmap.leafnote.icloud` must advance suffix to `Roadmap 2.leafnote`.
+        let evictedPlaceholder = dir.appendingPathComponent(".Roadmap.leafnote.icloud", isDirectory: false)
+        try Data("bplist00".utf8).write(to: evictedPlaceholder)
+
+        // 2. Dangling symlink at `Roadmap 2.leafnote` must also be treated as occupied -> `Roadmap 3.leafnote`.
+        let danglingSymlink = dir.appendingPathComponent("Roadmap 2.leafnote", isDirectory: false)
+        try fm.createSymbolicLink(at: danglingSymlink, withDestinationURL: outside.appendingPathComponent("Missing.leafnote"))
+
+        let created = try await LeafspanCrossDocumentLinkBuilder.createEmbeddedFlowchartPackage(
+            baseTitle: "Roadmap",
+            in: dir,
+            chinese: false
+        )
+        XCTAssertEqual(created.lastPathComponent, "Roadmap 3.leafnote")
+        let integrity = try await LeafspanInkPackageStore(rootURL: created).verifyPackageIntegrity()
+        XCTAssertTrue(integrity.isComplete)
+
+        // 3. Symlinked destination directory must be rejected without writing outside.
+        let symlinkDir = base.appendingPathComponent("LinkedNotes", isDirectory: true)
+        try fm.createSymbolicLink(at: symlinkDir, withDestinationURL: outside)
+        do {
+            _ = try await LeafspanCrossDocumentLinkBuilder.createEmbeddedFlowchartPackage(
+                baseTitle: "Escape",
+                in: symlinkDir,
+                chinese: false
+            )
+            XCTFail("Expected symlinked directory to fail")
+        } catch {
+            XCTAssertFalse(fm.fileExists(atPath: outside.appendingPathComponent("Escape.leafnote").path))
+        }
+
+        // 4. Evicted destination directory placeholder `.Archived.icloud` must be rejected.
+        let evictedDirTarget = base.appendingPathComponent("Archived", isDirectory: true)
+        try Data("bplist00".utf8).write(to: base.appendingPathComponent(".Archived.icloud", isDirectory: false))
+        do {
+            _ = try await LeafspanCrossDocumentLinkBuilder.createEmbeddedFlowchartPackage(
+                baseTitle: "Nested",
+                in: evictedDirTarget,
+                chinese: false
+            )
+            XCTFail("Expected evicted directory placeholder to fail")
+        } catch {
+            XCTAssertFalse(fm.fileExists(atPath: evictedDirTarget.path))
+        }
+    }
 }
