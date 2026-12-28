@@ -583,4 +583,45 @@ final class WorkspaceLinkRelocationTests: XCTestCase {
         XCTAssertNil(model.message)
     }
 
+    func testLinkRelocationSkipsSymlinkedRelatedSourceAndRefusesSymlinkApply() async throws {
+        let fm = FileManager.default
+        let base = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        let root = base.appendingPathComponent("Vault", isDirectory: true)
+        let outside = base.appendingPathComponent("Outside", isDirectory: true)
+        try fm.createDirectory(at: root, withIntermediateDirectories: true)
+        try fm.createDirectory(at: outside, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: base) }
+
+        let target = root.appendingPathComponent("Old.md")
+        let renamed = root.appendingPathComponent("New.md")
+        try "# Target".write(to: target, atomically: true, encoding: .utf8)
+
+        let outsideNote = outside.appendingPathComponent("External.md")
+        let outsideContent = "See [[Old]]"
+        try outsideContent.write(to: outsideNote, atomically: true, encoding: .utf8)
+        let symlinkSource = root.appendingPathComponent("LinkedSource.md")
+        try fm.createSymbolicLink(at: symlinkSource, withDestinationURL: outsideNote)
+
+        let plan = try await WorkspaceLinkRelocation.prepareRelatedSources(
+            from: target,
+            to: renamed,
+            movingIsDirectory: false,
+            root: root,
+            markdownFiles: [target, symlinkSource],
+            candidateBasenames: ["Old": [target], "LinkedSource": [symlinkSource]]
+        )
+        XCTAssertTrue(plan.edits.isEmpty)
+        XCTAssertEqual(plan.skippedUnavailableFiles, 1)
+        XCTAssertEqual(try String(contentsOf: outsideNote, encoding: .utf8), outsideContent)
+
+        let preparedResult = try await WorkspaceLinkRelocation.prepare(from: target, to: renamed, root: root)
+        let prepared = try XCTUnwrap(preparedResult)
+        try fm.moveItem(at: target, to: renamed)
+        try fm.removeItem(at: renamed)
+        try fm.createSymbolicLink(at: renamed, withDestinationURL: outsideNote)
+        XCTAssertFalse(WorkspaceLinkRelocation.sourceIsCurrent(prepared, at: renamed))
+        XCTAssertFalse(WorkspaceLinkRelocation.apply(prepared, to: renamed))
+        XCTAssertEqual(try String(contentsOf: outsideNote, encoding: .utf8), outsideContent)
+    }
+
 }

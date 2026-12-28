@@ -3021,7 +3021,8 @@ final class NotesModel: ObservableObject {
             return true
         } catch {
             for attachment in createdAttachments {
-                if !WorkspaceFiles.isDataless(attachment.url),
+                if WorkspaceFiles.isRegularFile(attachment.url),
+                   !WorkspaceFiles.isDataless(attachment.url),
                    !LeafspanCloudFileInspector.hasEvictedPlaceholder(at: attachment.url),
                    (try? Data(contentsOf: attachment.url)) == attachment.data {
                     try? LeafspanCoordinatedFileIO.coordinatedRemove(at: attachment.url)

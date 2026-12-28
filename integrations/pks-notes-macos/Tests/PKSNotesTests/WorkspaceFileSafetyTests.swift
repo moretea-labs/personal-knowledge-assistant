@@ -1,4 +1,5 @@
 import Foundation
+import LeafspanShared
 import XCTest
 @testable import PKSNotes
 
@@ -193,5 +194,53 @@ final class WorkspaceFileSafetyTests: XCTestCase {
             try Data(contentsOf: copiedCleanURL.appendingPathComponent("Sketch.leafnote/manifest.json")),
             Data("{}".utf8)
         )
+    }
+
+    func testCoordinatedWriteAndCanonicalPersistenceRejectSymlinksAndEvictedPlaceholders() throws {
+        let fm = FileManager.default
+        let base = fm.temporaryDirectory
+            .appendingPathComponent("Leafspan-Write-Safety-\(UUID().uuidString)", isDirectory: true)
+        let root = base.appendingPathComponent("Vault", isDirectory: true)
+        let outside = base.appendingPathComponent("Outside", isDirectory: true)
+        try fm.createDirectory(at: root, withIntermediateDirectories: true)
+        try fm.createDirectory(at: outside, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: base) }
+
+        let outsideTarget = outside.appendingPathComponent("Secret.md")
+        let sentinel = Data("# Keep untouched\n".utf8)
+        try sentinel.write(to: outsideTarget)
+
+        let symlinkInVault = root.appendingPathComponent("Linked.md")
+        try fm.createSymbolicLink(at: symlinkInVault, withDestinationURL: outsideTarget)
+
+        XCTAssertThrowsError(
+            try LeafspanCoordinatedFileIO.coordinatedWrite(Data("overwrite".utf8), to: symlinkInVault)
+        )
+        XCTAssertEqual(try Data(contentsOf: outsideTarget), sentinel)
+
+        let evictedNote = root.appendingPathComponent("Evicted.md")
+        let placeholder = LeafspanCloudFileInspector.hiddenICloudPlaceholderURL(for: evictedNote)
+        try Data("placeholder".utf8).write(to: placeholder)
+        XCTAssertThrowsError(
+            try LeafspanCoordinatedFileIO.coordinatedWrite(Data("clobber".utf8), to: evictedNote)
+        )
+        XCTAssertFalse(fm.fileExists(atPath: evictedNote.path))
+        XCTAssertEqual(try Data(contentsOf: placeholder), Data("placeholder".utf8))
+
+        let writeOutcome = WorkspaceDocumentPersistenceCoordinator.performCanonicalMarkdownWrite(
+            note: symlinkInVault,
+            root: root,
+            snapshot: "overwrite",
+            expectedBaseline: "# Keep untouched\n",
+            expectedStamp: WorkspaceFiles.fileStamp(symlinkInVault),
+            lineEnding: .lf,
+            cloudConflictChecker: { _ in false }
+        )
+        if case .conflict = writeOutcome {
+            // expected
+        } else {
+            XCTFail("Expected .conflict when saving through a symlink, got \(writeOutcome)")
+        }
+        XCTAssertEqual(try Data(contentsOf: outsideTarget), sentinel)
     }
 }

@@ -315,7 +315,8 @@ enum WorkspaceLinkRelocation {
         if WorkspaceFiles.isDataless(source) || LeafspanCloudFileInspector.hasEvictedPlaceholder(at: source) {
             return .skippedCloud
         }
-        guard let currentStamp = WorkspaceFiles.fileStamp(source),
+        guard WorkspaceFiles.isRegularFile(source),
+              let currentStamp = WorkspaceFiles.fileStamp(source),
               currentStamp.size <= maxRelocationFileBytes,
               let data = try? Data(contentsOf: source),
               case .success(let decoded) = LeafspanTextEncodingPolicy.decode(data),
@@ -467,7 +468,8 @@ enum WorkspaceLinkRelocation {
 
     static func relatedSourcesAreCurrent(_ plan: RelatedPlan) -> Bool {
         plan.edits.allSatisfy {
-            WorkspaceFiles.fileStamp($0.source) == $0.sourceStamp
+            WorkspaceFiles.isRegularFile($0.source)
+                && WorkspaceFiles.fileStamp($0.source) == $0.sourceStamp
         }
     }
 
@@ -477,7 +479,8 @@ enum WorkspaceLinkRelocation {
         encoding: LeafspanTextEncodingKind,
         lineEnding: LeafspanLineEnding
     ) -> Bool {
-        guard let stamp = WorkspaceFiles.fileStamp(url),
+        guard WorkspaceFiles.isRegularFile(url),
+              let stamp = WorkspaceFiles.fileStamp(url),
               !WorkspaceFiles.isDataless(url),
               !LeafspanCloudFileInspector.hasEvictedPlaceholder(at: url),
               let data = try? Data(contentsOf: url),
@@ -549,7 +552,8 @@ enum WorkspaceLinkRelocation {
     /// A hydration/read can yield while File Provider or the user changes the
     /// source. Never move a different revision than the one link repair parsed.
     static func sourceIsCurrent(_ prepared: Prepared, at source: URL) -> Bool {
-        WorkspaceFiles.fileStamp(source) == prepared.sourceStamp
+        WorkspaceFiles.isRegularFile(source)
+            && WorkspaceFiles.fileStamp(source) == prepared.sourceStamp
     }
 
     /// Verify the moved file still contains the source we planned against.

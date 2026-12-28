@@ -65,6 +65,9 @@ final class WorkspaceDocumentPersistenceCoordinator {
             if cloudConflictChecker(note) {
                 return .cloudConflict
             }
+            if !WorkspaceFiles.isRegularFile(note) {
+                return .conflict
+            }
             if WorkspaceFiles.isDataless(note) || LeafspanCloudFileInspector.hasEvictedPlaceholder(at: note) {
                 return .cloudConflict
             }

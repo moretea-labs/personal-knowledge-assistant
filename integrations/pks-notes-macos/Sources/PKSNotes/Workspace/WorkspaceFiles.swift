@@ -225,6 +225,7 @@ enum WorkspaceFiles {
 
         for attempt in 0..<4 {
             try Task.checkCancellation()
+            guard isRegularFile(url) else { throw CocoaError(.fileReadNoPermission) }
             guard let before = fileStamp(url) else { throw CocoaError(.fileReadNoSuchFile) }
             let data = try Data(contentsOf: url)
             guard let after = fileStamp(url) else { throw CocoaError(.fileReadNoSuchFile) }
@@ -931,6 +932,12 @@ enum WorkspaceFiles {
             allowedExtensions: ["png", "pdf"],
             deduplicateSameScopeContent: deduplicateSameScopeContent
         )?.relativePath
+    }
+
+    static func isRegularFile(_ url: URL) -> Bool {
+        var info = Darwin.stat()
+        guard url.path.withCString({ Darwin.lstat($0, &info) }) == 0 else { return false }
+        return (info.st_mode & mode_t(S_IFMT)) == mode_t(S_IFREG)
     }
 
     static func isDataless(_ url: URL) -> Bool {

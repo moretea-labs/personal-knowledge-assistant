@@ -331,6 +331,13 @@ public enum LeafspanCoordinatedFileIO: Sendable {
         fileManager: FileManager = .default
     ) throws {
         let target = url.standardizedFileURL
+        if LeafspanPathSecurity.isSymbolicLink(at: target, fileManager: fileManager) {
+            throw CocoaError(.fileWriteNoPermission)
+        }
+        if !fileManager.fileExists(atPath: target.path),
+           LeafspanCloudFileInspector.hasEvictedPlaceholder(at: target, fileManager: fileManager) {
+            throw CocoaError(.fileWriteFileExists)
+        }
         let parent = target.deletingLastPathComponent()
         if !fileManager.fileExists(atPath: parent.path) {
             try coordinatedCreateDirectory(
@@ -345,6 +352,13 @@ public enum LeafspanCoordinatedFileIO: Sendable {
         let needsCoordination = forceCoordination
             || LeafspanCloudFileInspector.isCloudBackedURL(target, fileManager: fileManager)
         guard needsCoordination else {
+            if LeafspanPathSecurity.isSymbolicLink(at: target, fileManager: fileManager) {
+                throw CocoaError(.fileWriteNoPermission)
+            }
+            if !fileManager.fileExists(atPath: target.path),
+               LeafspanCloudFileInspector.hasEvictedPlaceholder(at: target, fileManager: fileManager) {
+                throw CocoaError(.fileWriteFileExists)
+            }
             try data.write(to: target, options: [.atomic])
             return
         }
@@ -358,6 +372,13 @@ public enum LeafspanCoordinatedFileIO: Sendable {
             error: &coordinationError
         ) { coordinatedURL in
             do {
+                if LeafspanPathSecurity.isSymbolicLink(at: coordinatedURL, fileManager: fileManager) {
+                    throw CocoaError(.fileWriteNoPermission)
+                }
+                if !fileManager.fileExists(atPath: coordinatedURL.path),
+                   LeafspanCloudFileInspector.hasEvictedPlaceholder(at: coordinatedURL, fileManager: fileManager) {
+                    throw CocoaError(.fileWriteFileExists)
+                }
                 try data.write(to: coordinatedURL, options: [.atomic])
             } catch {
                 writeError = error
@@ -434,6 +455,10 @@ public enum LeafspanCoordinatedFileIO: Sendable {
     ) throws {
         let source = sourceURL.standardizedFileURL
         let destination = destinationURL.standardizedFileURL
+        if !fileManager.fileExists(atPath: destination.path),
+           LeafspanCloudFileInspector.hasEvictedPlaceholder(at: destination, fileManager: fileManager) {
+            throw CocoaError(.fileWriteFileExists)
+        }
         let needsCoordination = forceCoordination
             || LeafspanCloudFileInspector.isCloudBackedURL(source, fileManager: fileManager)
             || LeafspanCloudFileInspector.isCloudBackedURL(destination, fileManager: fileManager)
