@@ -313,6 +313,10 @@ final class LeafspanIPadUITests: XCTestCase {
         }
 
         addPageButton.tap()
+        let insertConfirm = app.buttons["leafspan.handwritten.insertPage.confirm"]
+        if insertConfirm.waitForExistence(timeout: 2) {
+            insertConfirm.tap()
+        }
         XCTAssertTrue(app.buttons["leafspan.host.backToLibrary"].exists)
         app.buttons["leafspan.host.backToLibrary"].tap()
         XCTAssertTrue(libraryItem(app, filename: "Architecture Sketch.leafnote").waitForExistence(timeout: 8))
@@ -395,6 +399,10 @@ final class LeafspanIPadUITests: XCTestCase {
         // Add page, persist on back-to-library, and reopen cleanly
         XCTAssertTrue(addPageButton.waitForExistence(timeout: 4))
         addPageButton.tap()
+        let insertConfirm = app.buttons["leafspan.handwritten.insertPage.confirm"]
+        if insertConfirm.waitForExistence(timeout: 2) {
+            insertConfirm.tap()
+        }
         XCTAssertTrue(backButton.waitForExistence(timeout: 5))
         backButton.tap()
 
@@ -1906,6 +1914,9 @@ final class LeafspanIPadUITests: XCTestCase {
         // 2. Add a second page, open Pages, verify compact Done button, and delete page cleanly.
         XCTAssertTrue(addPageButton.waitForExistence(timeout: 4))
         addPageButton.tap()
+        let insertConfirm = app.buttons["leafspan.handwritten.insertPage.confirm"]
+        XCTAssertTrue(insertConfirm.waitForExistence(timeout: 4), "Add Page should present the Insert Page sheet")
+        insertConfirm.tap()
 
         pagesButton.tap()
         let pagesDone = app.buttons["leafspan.handwritten.pages.done"]

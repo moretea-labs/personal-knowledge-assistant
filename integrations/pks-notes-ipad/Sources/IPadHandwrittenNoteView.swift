@@ -6,219 +6,6 @@ import Vision
 import SwiftUI
 import UIKit
 
-struct IPadInkPagePayloadCache {
-    let maxEntries: Int
-    private var payloads: [LeafspanInkLayerID: Data] = [:]
-    private var order: [LeafspanInkLayerID] = []
-
-    init(maxEntries: Int = 6) {
-        self.maxEntries = max(1, maxEntries)
-    }
-
-    func contains(layerID: LeafspanInkLayerID) -> Bool {
-        payloads[layerID] != nil
-    }
-
-    mutating func payload(for layerID: LeafspanInkLayerID) -> Data? {
-        guard let value = payloads[layerID] else { return nil }
-        touch(layerID)
-        return value
-    }
-
-    mutating func set(_ payload: Data, for layerID: LeafspanInkLayerID) {
-        payloads[layerID] = payload
-        touch(layerID)
-        while order.count > maxEntries {
-            let evicted = order.removeFirst()
-            payloads.removeValue(forKey: evicted)
-        }
-    }
-
-    mutating func remove(layerID: LeafspanInkLayerID) {
-        payloads.removeValue(forKey: layerID)
-        order.removeAll { $0 == layerID }
-    }
-
-    mutating func removeAll() {
-        payloads.removeAll()
-        order.removeAll()
-    }
-
-    private mutating func touch(_ layerID: LeafspanInkLayerID) {
-        order.removeAll { $0 == layerID }
-        order.append(layerID)
-    }
-
-    static func neighborIndices(around currentIndex: Int, pageCount: Int) -> [Int] {
-        guard pageCount > 0 else { return [] }
-        return [currentIndex - 1, currentIndex + 1].filter { $0 >= 0 && $0 < pageCount }
-    }
-}
-
-enum IPadInkPagePayloadLoadResult: Equatable {
-    case loaded(Data)
-    case failed(message: String, isCloudEvicted: Bool)
-}
-
-enum IPadInkPagePayloadLoader {
-    static func fetchPayload(
-        load: () async throws -> Data?
-    ) async -> IPadInkPagePayloadLoadResult {
-        do {
-            let payload = try await load() ?? Data()
-            return .loaded(payload)
-        } catch let failure as LeafspanInkPackageStore.Failure where failure == .cloudPlaceholderEvicted {
-            return .failed(
-                message: String(localized: "This page's ink is stored in iCloud and not yet downloaded."),
-                isCloudEvicted: true
-            )
-        } catch {
-            return .failed(
-                message: error.localizedDescription,
-                isCloudEvicted: false
-            )
-        }
-    }
-
-    static func shouldClearIntegrityReport(
-        currentReport: LeafspanInkPackageIntegrityReport?,
-        reverifiedReport: LeafspanInkPackageIntegrityReport?
-    ) -> Bool {
-        guard currentReport != nil, let reverifiedReport else { return false }
-        return reverifiedReport.isComplete
-    }
-
-    static func reconcileIntegrityReportAfterPageLoad(
-        currentReport: LeafspanInkPackageIntegrityReport?,
-        verifyIntegrity: () async throws -> LeafspanInkPackageIntegrityReport
-    ) async -> LeafspanInkPackageIntegrityReport? {
-        guard let currentReport else { return nil }
-        guard let reverified = try? await verifyIntegrity() else { return currentReport }
-        return shouldClearIntegrityReport(currentReport: currentReport, reverifiedReport: reverified)
-            ? nil
-            : reverified
-    }
-}
-
-enum IPadHandwrittenPageTurnAction: Equatable {
-    case none
-    case previousPage(targetIndex: Int)
-    case nextPage(targetIndex: Int)
-    case appendNewPage
-}
-
-enum IPadHandwrittenPageTurnPolicy {
-    static let swipeDistanceThreshold: CGFloat = 72
-    static let predictedSwipeThreshold: CGFloat = 140
-    static let pullToAddDistanceThreshold: CGFloat = 96
-
-    static func resolveHorizontalSwipe(
-        translationX: CGFloat,
-        translationY: CGFloat,
-        predictedTranslationX: CGFloat,
-        currentIndex: Int,
-        pageCount: Int,
-        canAppendPage: Bool,
-        isInfiniteCanvas: Bool
-    ) -> IPadHandwrittenPageTurnAction {
-        guard !isInfiniteCanvas, pageCount > 0 else { return .none }
-        let absX = abs(translationX)
-        let absY = abs(translationY)
-        guard absX > absY * 1.35 else { return .none }
-        let qualifiesLeft = translationX <= -swipeDistanceThreshold || predictedTranslationX <= -predictedSwipeThreshold
-        let qualifiesRight = translationX >= swipeDistanceThreshold || predictedTranslationX >= predictedSwipeThreshold
-        if qualifiesRight {
-            return currentIndex > 0 ? .previousPage(targetIndex: currentIndex - 1) : .none
-        }
-        if qualifiesLeft {
-            if currentIndex + 1 < pageCount {
-                return .nextPage(targetIndex: currentIndex + 1)
-            }
-            if canAppendPage && (translationX <= -pullToAddDistanceThreshold || predictedTranslationX <= -predictedSwipeThreshold) {
-                return .appendNewPage
-            }
-        }
-        return .none
-    }
-
-    static func edgePullProgress(
-        translationX: CGFloat,
-        translationY: CGFloat,
-        currentIndex: Int,
-        pageCount: Int,
-        canAppendPage: Bool,
-        isInfiniteCanvas: Bool
-    ) -> Double {
-        guard !isInfiniteCanvas,
-              canAppendPage,
-              pageCount > 0,
-              currentIndex == pageCount - 1,
-              translationX < 0,
-              abs(translationX) > abs(translationY) * 1.25 else {
-            return 0
-        }
-        return min(1, max(0, Double(-translationX / pullToAddDistanceThreshold)))
-    }
-}
-
-private extension LeafspanInkPaperTemplate {
-    var localizedTitle: String {
-        switch self {
-        case .dotGrid: String(localized: "Dot Grid")
-        case .lined: String(localized: "Lined")
-        case .grid: String(localized: "Grid")
-        case .cornell: String(localized: "Cornell")
-        case .blank: String(localized: "Blank")
-        }
-    }
-
-    var symbolName: String {
-        switch self {
-        case .dotGrid: "circle.grid.3x3"
-        case .lined: "line.3.horizontal"
-        case .grid: "squareshape.split.3x3"
-        case .cornell: "rectangle.split.2x1"
-        case .blank: "rectangle"
-        }
-    }
-}
-
-extension LeafspanInkPaperColorStyle {
-    var localizedTitle: String {
-        switch self {
-        case .theme: String(localized: "Theme")
-        case .ivory: String(localized: "Ivory")
-        case .white: String(localized: "White")
-        case .coolGray: String(localized: "Cool Gray")
-        case .dark: String(localized: "Dark")
-        }
-    }
-
-    func canvasColor(for theme: IPadActiveTheme) -> Color {
-        switch self {
-        case .theme: theme.canvas
-        case .ivory: Color(red: 0.985, green: 0.968, blue: 0.925)
-        case .white: Color.white
-        case .coolGray: Color(red: 0.945, green: 0.953, blue: 0.965)
-        case .dark: Color(red: 0.118, green: 0.125, blue: 0.141)
-        }
-    }
-
-    func patternColor(for theme: IPadActiveTheme) -> Color {
-        switch self {
-        case .theme: theme.hairline.opacity(0.9)
-        case .ivory: Color(red: 0.56, green: 0.50, blue: 0.40).opacity(0.28)
-        case .white: Color.black.opacity(0.14)
-        case .coolGray: Color(red: 0.35, green: 0.40, blue: 0.48).opacity(0.22)
-        case .dark: Color.white.opacity(0.16)
-        }
-    }
-
-    var swatchSymbolName: String {
-        self == .theme ? "circle.lefthalf.filled" : "circle.fill"
-    }
-}
-
 struct IPadHandwrittenNoteView: View {
     let url: URL
     var initialPage: Int? = nil
@@ -347,38 +134,8 @@ struct IPadHandwrittenNoteView: View {
         "leafspan.ipad.paperTemplate." + url.standardizedFileURL.path
     }
 
-    private static func inkSwatchLabel(for name: String) -> String {
-        switch name {
-        case "Ink": return String(localized: "Ink Black")
-        case "Blue": return String(localized: "Blue")
-        case "Emerald": return String(localized: "Green")
-        case "Amber": return String(localized: "Orange")
-        case "Crimson": return String(localized: "Red")
-        case "Violet": return String(localized: "Violet")
-        default: return name
-        }
-    }
-
-    private static func inkStrokeLabel(for tier: Int) -> String {
-        switch tier {
-        case 0: return String(localized: "Fine Stroke")
-        case 1: return String(localized: "Medium Stroke")
-        default: return String(localized: "Bold Stroke")
-        }
-    }
-
     private var inkSwatches: [(name: String, color: LeafspanInkColor, display: Color)] {
-        let primaryInk: LeafspanInkColor = colorScheme == .dark
-            ? LeafspanInkColor(red: 0.92, green: 0.93, blue: 0.95)
-            : LeafspanInkColor(red: 0.14, green: 0.16, blue: 0.20)
-        return [
-            ("Ink", primaryInk, Color(red: primaryInk.red, green: primaryInk.green, blue: primaryInk.blue)),
-            ("Blue", LeafspanInkColor(red: 0.18, green: 0.36, blue: 0.58), Color(red: 0.18, green: 0.36, blue: 0.58)),
-            ("Emerald", LeafspanInkColor(red: 0.16, green: 0.52, blue: 0.41), Color(red: 0.16, green: 0.52, blue: 0.41)),
-            ("Amber", LeafspanInkColor(red: 0.78, green: 0.44, blue: 0.16), Color(red: 0.78, green: 0.44, blue: 0.16)),
-            ("Crimson", LeafspanInkColor(red: 0.76, green: 0.25, blue: 0.25), Color(red: 0.76, green: 0.25, blue: 0.25)),
-            ("Violet", LeafspanInkColor(red: 0.44, green: 0.32, blue: 0.72), Color(red: 0.44, green: 0.32, blue: 0.72)),
-        ]
+        IPadHandwrittenToolStyleHelper.inkSwatches(for: colorScheme)
     }
 
     private var currentPageID: LeafspanInkPageID {
@@ -420,21 +177,10 @@ struct IPadHandwrittenNoteView: View {
     }
 
     private var paperSizeLabel: String {
-        guard let desc = descriptor else { return "A4" }
-        if desc.canvasMode == .infinite {
-            return String(localized: "Infinite")
-        }
-        let sizeTag: String
-        switch desc.paperPreset {
-        case .a4: sizeTag = "A4"
-        case .a3: sizeTag = "A3"
-        case .b5: sizeTag = "B5"
-        case .widescreen16x9: sizeTag = "16:9"
-        case .infinite: return String(localized: "Infinite")
-        }
-        if horizontalSizeClass == .compact { return sizeTag }
-        let orientTag = desc.orientation == .landscape ? String(localized: "Landscape") : String(localized: "Portrait")
-        return "\(sizeTag) · \(orientTag)"
+        IPadHandwrittenToolStyleHelper.paperSizeLabel(
+            for: descriptor,
+            isCompact: horizontalSizeClass == .compact
+        )
     }
 
     var body: some View {
@@ -770,83 +516,26 @@ struct IPadHandwrittenNoteView: View {
             )
         )
         .sheet(item: $editingNode) { node in
-            NavigationStack {
-                VStack(alignment: .leading, spacing: 12) {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 8) {
-                            shapeChoicePill(.rectangle, symbol: "rectangle", label: String(localized: "Process"))
-                            shapeChoicePill(.rounded, symbol: "capsule", label: String(localized: "Start / End"))
-                            shapeChoicePill(.diamond, symbol: "diamond", label: String(localized: "Decision"))
-                            shapeChoicePill(.ellipse, symbol: "oval", label: String(localized: "Ellipse"))
-                            shapeChoicePill(.text, symbol: "textformat", label: String(localized: "Text Box"))
-                            shapeChoicePill(.sticky, symbol: "note.text", label: String(localized: "Sticky Note"))
-                        }
-                    }
-
-                    HStack(spacing: 10) {
-                        if editingNodeShape != .text {
-                            Picker(String(localized: "Fill Style"), selection: $editingNodeFillStyle) {
-                                Text(String(localized: "Hachure")).tag(LeafspanCanvasFillStyle.hachure)
-                                Text(String(localized: "Cross-Hatch")).tag(LeafspanCanvasFillStyle.crossHatch)
-                                Text(String(localized: "Solid")).tag(LeafspanCanvasFillStyle.solid)
-                            }
-                            .pickerStyle(.segmented)
-                        }
-
-                        Picker(String(localized: "Font Style"), selection: $editingNodeFontFamily) {
-                            Text(String(localized: "Handwritten")).tag(LeafspanCanvasFontFamily.handwritten)
-                            Text(String(localized: "Sans")).tag(LeafspanCanvasFontFamily.sans)
-                            Text(String(localized: "Code")).tag(LeafspanCanvasFontFamily.code)
-                        }
-                        .pickerStyle(.segmented)
-                    }
-
-                    if editingNodeShape != .text {
-                        Picker(String(localized: "Sloppiness"), selection: $editingNodeRoughness) {
-                            Text(String(localized: "Architect")).tag(0.35)
-                            Text(String(localized: "Artist")).tag(1.0)
-                            Text(String(localized: "Cartoonist")).tag(1.65)
-                        }
-                        .pickerStyle(.segmented)
-                    }
-
-                    TextEditor(text: $editingNodeTitle)
-                        .font(LeafspanSketchFont.swiftUIFont(for: editingNodeFontFamily, size: 17, bold: false))
-                        .foregroundStyle(appearance.theme.ink)
-                        .scrollContentBackground(.hidden)
-                        .padding(12)
-                        .background(appearance.theme.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    Text(String(localized: "Supports multiple lines — node size expands automatically to fit."))
-                        .font(.caption)
-                        .foregroundStyle(appearance.theme.mutedInk)
+            IPadHandwrittenEditNodeSheet(
+                title: $editingNodeTitle,
+                shape: $editingNodeShape,
+                fillStyle: $editingNodeFillStyle,
+                fontFamily: $editingNodeFontFamily,
+                roughness: $editingNodeRoughness,
+                theme: appearance.theme,
+                onCancel: { editingNode = nil },
+                onSave: {
+                    updateNode(
+                        node.id,
+                        title: editingNodeTitle,
+                        shape: editingNodeShape,
+                        fillStyle: editingNodeFillStyle,
+                        fontFamily: editingNodeFontFamily,
+                        roughness: editingNodeRoughness
+                    )
+                    editingNode = nil
                 }
-                .padding(16)
-                .background(appearance.theme.canvas)
-                .navigationTitle(String(localized: "Edit Shape"))
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) {
-                        Button(String(localized: "Cancel")) {
-                            editingNode = nil
-                        }
-                    }
-                    ToolbarItem(placement: .confirmationAction) {
-                        Button(String(localized: "Save")) {
-                            updateNode(
-                                node.id,
-                                title: editingNodeTitle,
-                                shape: editingNodeShape,
-                                fillStyle: editingNodeFillStyle,
-                                fontFamily: editingNodeFontFamily,
-                                roughness: editingNodeRoughness
-                            )
-                            editingNode = nil
-                        }
-                        .fontWeight(.semibold)
-                    }
-                }
-            }
-            .presentationDetents([.medium, .large])
+            )
         }
         .sheet(isPresented: $showingProPaywall) {
             IPadProPaywallView(highlightedFeature: .whiteboardStudio)
@@ -911,855 +600,127 @@ struct IPadHandwrittenNoteView: View {
             .environmentObject(appearance)
         }
         .sheet(item: $editingConnector) { conn in
-            NavigationStack {
-                VStack(alignment: .leading, spacing: 14) {
-                    Picker(String(localized: "Arrow Style"), selection: $editingConnectorStyle) {
-                        Text(String(localized: "Curved Arrow")).tag(LeafspanCanvasConnectorStyle.curved)
-                        Text(String(localized: "Straight Arrow")).tag(LeafspanCanvasConnectorStyle.straight)
-                        Text(String(localized: "Dashed Arrow")).tag(LeafspanCanvasConnectorStyle.dashed)
-                    }
-                    .pickerStyle(.segmented)
-
-                    Picker(String(localized: "Font Style"), selection: $editingConnectorFontFamily) {
-                        Text(String(localized: "Handwritten")).tag(LeafspanCanvasFontFamily.handwritten)
-                        Text(String(localized: "Sans")).tag(LeafspanCanvasFontFamily.sans)
-                        Text(String(localized: "Code")).tag(LeafspanCanvasFontFamily.code)
-                    }
-                    .pickerStyle(.segmented)
-
-                    HStack(spacing: 8) {
-                        TextField(String(localized: "Condition or label (e.g. Yes / No)"), text: $editingConnectorLabel)
-                            .font(LeafspanSketchFont.swiftUIFont(for: editingConnectorFontFamily, size: 15, bold: false))
-                            .textFieldStyle(.plain)
-                        if !editingConnectorLabel.isEmpty {
-                            Button {
-                                editingConnectorLabel = ""
-                            } label: {
-                                Image(systemName: "xmark.circle.fill")
-                                    .font(.system(size: 15))
-                                    .foregroundStyle(appearance.theme.mutedInk)
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel(String(localized: "Clear Label"))
-                        }
-                    }
-                    .padding(12)
-                    .background(appearance.theme.surface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-
-                    HStack(spacing: 8) {
-                        ForEach([String(localized: "Yes"), String(localized: "No")], id: \.self) { preset in
-                            Button(preset) {
-                                editingConnectorLabel = preset
-                            }
-                            .font(.caption.weight(.medium))
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 6)
-                            .background(appearance.theme.surface, in: Capsule())
-                            .foregroundStyle(appearance.theme.ink)
-                            .buttonStyle(.plain)
-                        }
-                        Button {
-                            reverseConnector(conn.id)
-                            showTransientStatus(String(localized: "Arrow direction reversed"))
-                        } label: {
-                            Label(String(localized: "Reverse"), systemImage: "arrow.left.arrow.right")
-                                .font(.caption.weight(.medium))
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 6)
-                                .background(appearance.theme.surface, in: Capsule())
-                                .foregroundStyle(appearance.theme.ink)
-                        }
-                        .buttonStyle(.plain)
-                        Spacer()
-                        Button(role: .destructive) {
-                            deleteConnector(conn.id)
-                            editingConnector = nil
-                            showTransientStatus(String(localized: "Arrow deleted"))
-                        } label: {
-                            Label(String(localized: "Delete Arrow"), systemImage: "trash")
-                                .font(.caption.weight(.medium))
-                        }
-                    }
-                    Spacer()
+            IPadHandwrittenEditConnectorSheet(
+                label: $editingConnectorLabel,
+                style: $editingConnectorStyle,
+                fontFamily: $editingConnectorFontFamily,
+                theme: appearance.theme,
+                onReverse: {
+                    reverseConnector(conn.id)
+                    showTransientStatus(String(localized: "Arrow direction reversed"))
+                },
+                onDelete: {
+                    deleteConnector(conn.id)
+                    editingConnector = nil
+                    showTransientStatus(String(localized: "Arrow deleted"))
+                },
+                onCancel: { editingConnector = nil },
+                onSave: {
+                    updateConnector(
+                        conn.id,
+                        label: editingConnectorLabel,
+                        style: editingConnectorStyle,
+                        fontFamily: editingConnectorFontFamily
+                    )
+                    editingConnector = nil
                 }
-                .padding(16)
-                .background(appearance.theme.canvas)
-                .navigationTitle(String(localized: "Edit Arrow"))
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) {
-                        Button(String(localized: "Cancel")) { editingConnector = nil }
-                    }
-                    ToolbarItem(placement: .confirmationAction) {
-                        Button(String(localized: "Save")) {
-                            updateConnector(
-                                conn.id,
-                                label: editingConnectorLabel,
-                                style: editingConnectorStyle,
-                                fontFamily: editingConnectorFontFamily
-                            )
-                            editingConnector = nil
-                        }
-                        .fontWeight(.semibold)
-                    }
-                }
-            }
-            .presentationDetents([.height(310)])
+            )
         }
     }
 
     private var topToolDock: some View {
-        IPadFloatingGlassPill(cornerRadius: 20) {
-            ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: IPadHandwrittenDockLayoutPolicy.topToolSpacing(isCompact: horizontalSizeClass == .compact)) {
-                toolButton(.pen, symbol: "pencil.tip", label: String(localized: "Pen"))
-                toolButton(.highlighter, symbol: "highlighter", label: String(localized: "Highlighter"))
-                toolButton(.eraser, symbol: "eraser", label: String(localized: "Eraser"))
-                toolButton(.lasso, symbol: "lasso", label: String(localized: "Lasso"))
-
-                Button {
-                    isLaserPointerMode = false
-                    isShapeSelectMode.toggle()
-                    if !isShapeSelectMode {
-                        selectedNodeID = nil
-                        connectingFromNodeID = nil
-                    }
-                } label: {
-                    Image(systemName: isShapeSelectMode ? "cursorarrow.rays" : "cursorarrow")
-                        .font(.system(size: 14.5, weight: .semibold))
-                        .foregroundStyle(isShapeSelectMode ? appearance.theme.accent : appearance.theme.ink)
-                        .frame(width: 36, height: 36)
-                        .background(
-                            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                .fill(isShapeSelectMode ? appearance.theme.selectionFill : Color.clear)
-                        )
-                        .handwrittenDockTarget()
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(String(localized: "Select Shapes"))
-                .accessibilityAddTraits(isShapeSelectMode ? .isSelected : []).accessibilityRemoveTraits(isShapeSelectMode ? [] : .isSelected)
-                .accessibilityIdentifier("leafspan.handwritten.selectShapes")
-
-                Button {
-                    isLaserPointerMode.toggle()
-                    if isLaserPointerMode {
-                        isShapeSelectMode = false
-                        selectedNodeID = nil
-                        connectingFromNodeID = nil
-                        showTransientStatus(String(localized: "Laser pointer · Traces fade automatically"))
-                    }
-                    IPadHandwrittenHaptics.selectionChanged()
-                } label: {
-                    Image(systemName: "laser.burst")
-                        .font(.system(size: 14.5, weight: .semibold))
-                        .foregroundStyle(isLaserPointerMode ? Color(red: 1.0, green: 0.24, blue: 0.22) : appearance.theme.ink)
-                        .frame(width: 36, height: 36)
-                        .background(
-                            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                .fill(isLaserPointerMode ? Color(red: 1.0, green: 0.24, blue: 0.22).opacity(0.14) : Color.clear)
-                        )
-                        .handwrittenDockTarget()
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(String(localized: "Laser Pointer"))
-                .accessibilityAddTraits(isLaserPointerMode ? .isSelected : []).accessibilityRemoveTraits(isLaserPointerMode ? [] : .isSelected)
-                .accessibilityIdentifier("leafspan.handwritten.laserPointer")
-
-                Button {
-                    withAnimation(.spring(response: 0.22, dampingFraction: 0.85)) {
-                        showAudioTimelineBar.toggle()
-                    }
-                    IPadHandwrittenHaptics.selectionChanged()
-                } label: {
-                    Image(systemName: audioTimelineController.isRecording ? "waveform.badge.mic" : "waveform")
-                        .font(.system(size: 14.5, weight: .semibold))
-                        .foregroundStyle(
-                            audioTimelineController.isRecording
-                                ? Color.red
-                                : (showAudioTimelineBar ? appearance.theme.accent : appearance.theme.ink)
-                        )
-                        .frame(width: 36, height: 36)
-                        .background(
-                            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                .fill(
-                                    audioTimelineController.isRecording
-                                        ? Color.red.opacity(0.14)
-                                        : (showAudioTimelineBar ? appearance.theme.selectionFill : Color.clear)
-                                )
-                        )
-                        .handwrittenDockTarget()
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(String(localized: "Audio Timeline"))
-                .accessibilityAddTraits(showAudioTimelineBar ? .isSelected : []).accessibilityRemoveTraits(showAudioTimelineBar ? [] : .isSelected)
-                .accessibilityIdentifier("leafspan.handwritten.audioToggle")
-
-                Menu {
-                    Button { addFlowchartNode(shape: .rectangle, defaultTitle: String(localized: "Process")) } label: {
-                        Label(String(localized: "Process"), systemImage: "rectangle")
-                    }
-                    Button { addFlowchartNode(shape: .rounded, defaultTitle: String(localized: "Start / End")) } label: {
-                        Label(String(localized: "Start / End"), systemImage: "capsule")
-                    }
-                    Button { addFlowchartNode(shape: .diamond, defaultTitle: String(localized: "Decision")) } label: {
-                        Label(String(localized: "Decision"), systemImage: "diamond")
-                    }
-                    Button { addFlowchartNode(shape: .ellipse, defaultTitle: String(localized: "Ellipse")) } label: {
-                        Label(String(localized: "Ellipse"), systemImage: "oval")
-                    }
-                    Button { addFlowchartNode(shape: .text, defaultTitle: String(localized: "Text Box")) } label: {
-                        Label(String(localized: "Text Box"), systemImage: "textformat")
-                    }
-                    Button { addFlowchartNode(shape: .sticky, defaultTitle: String(localized: "Sticky Note")) } label: {
-                        Label(String(localized: "Sticky Note"), systemImage: "note.text")
-                    }
-                    if activePageNodes.count >= 2 {
-                        Divider()
-                        Button { autoArrangeDiagramVertically() } label: {
-                            Label(String(localized: "Auto-Arrange Flowchart"), systemImage: "rectangle.3.group")
-                        }
-                        Button { alignDiagramCenterX() } label: {
-                            Label(String(localized: "Align Center Column"), systemImage: "align.horizontal.center")
-                        }
-                    }
-                } label: {
-                    Image(systemName: "square.on.circle")
-                        .font(.system(size: 14.5, weight: .medium))
-                        .foregroundStyle(appearance.theme.ink)
-                        .handwrittenDockTarget()
-                }
-                .accessibilityLabel(String(localized: "Shapes"))
-                .accessibilityIdentifier("leafspan.handwritten.shapes")
-
-                if !isShapeSelectMode && !isLaserPointerMode {
-                    brushPresetStrip
-                }
-
-                if !isShapeSelectMode && !isLaserPointerMode && inkState.tool.kind == .eraser {
-                    dividerBar
-                    HStack(spacing: 3) {
-                        eraserModeChip(
-                            title: String(localized: "Stroke"),
-                            active: !inkState.usesPixelEraser,
-                            identifier: "leafspan.handwritten.eraser.stroke"
-                        ) {
-                            inkState.usesPixelEraser = false
-                            showTransientStatus(String(localized: "Stroke eraser · Removes whole strokes"))
-                        }
-                        eraserModeChip(
-                            title: String(localized: "Precision"),
-                            active: inkState.usesPixelEraser,
-                            identifier: "leafspan.handwritten.eraser.precision"
-                        ) {
-                            inkState.usesPixelEraser = true
-                            showTransientStatus(String(localized: "Precision eraser · Erases by pixel"))
-                        }
-                        eraserModeChip(
-                            title: String(localized: "Auto-Return"),
-                            active: inkState.autoReturnFromEraser,
-                            identifier: "leafspan.handwritten.eraser.autoReturn"
-                        ) {
-                            inkState.autoReturnFromEraser.toggle()
-                            showTransientStatus(
-                                inkState.autoReturnFromEraser
-                                    ? String(localized: "Auto-return enabled · Switches back after erasing")
-                                    : String(localized: "Auto-return disabled · Stays on eraser")
-                            )
-                        }
-                    }
-                    .padding(.horizontal, 2)
-                }
-
-                if !isShapeSelectMode && !isLaserPointerMode && inkState.tool.kind == .pen {
-                    dividerBar
-
-                    HStack(spacing: 0) {
-                        ForEach(LeafspanInkBrushStyle.allCases, id: \.self) { style in
-                            let isSelected = inkState.tool.brushStyle == style
-                            Button {
-                                if inkState.tool.brushStyle != style {
-                                    IPadHandwrittenHaptics.selectionChanged()
-                                }
-                                inkState.tool.brushStyle = style
-                                applyToolSettings()
-                                showTransientStatus(Self.inkBrushLabel(for: style))
-                            } label: {
-                                Image(systemName: style.systemImage)
-                                    .font(.system(size: 13.5, weight: .semibold))
-                                    .foregroundStyle(isSelected ? appearance.theme.accent : appearance.theme.secondaryInk)
-                                    .frame(width: 32, height: 34)
-                                    .background(
-                                        RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                            .fill(isSelected ? appearance.theme.selectionFill : Color.clear)
-                                    )
-                                    .handwrittenDockTarget(minWidth: 32)
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel(Self.inkBrushLabel(for: style))
-                            .accessibilityAddTraits(isSelected ? .isSelected : []).accessibilityRemoveTraits(isSelected ? [] : .isSelected)
-                            .accessibilityIdentifier("leafspan.handwritten.ink.brush.\(style.rawValue)")
-                        }
-                    }
-                    .padding(.horizontal, 2)
-                }
-
-                if !isShapeSelectMode && !isLaserPointerMode && (inkState.tool.kind == .pen || inkState.tool.kind == .highlighter) {
-                    dividerBar
-
-                    HStack(spacing: 0) {
-                        ForEach(Array(inkSwatches.enumerated()), id: \.offset) { idx, swatch in
-                            let isSelected = selectedSwatchIndex == idx
-                            Button {
-                                selectedSwatchIndex = idx
-                                applyToolSettings()
-                            } label: {
-                                Circle()
-                                    .fill(swatch.display)
-                                    .frame(width: 20, height: 20)
-                                    .overlay(
-                                        Circle()
-                                            .strokeBorder(appearance.theme.canvas, lineWidth: isSelected ? 2 : 0)
-                                    )
-                                    .overlay(
-                                        Circle()
-                                            .strokeBorder(appearance.theme.accent, lineWidth: isSelected ? 1.8 : 0)
-                                            .padding(-2.5)
-                                    )
-                                    .frame(
-                                        minWidth: 34,
-                                        minHeight: LeafspanDesignMetrics.minimumInteractiveTarget
-                                    )
-                                    .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel(Self.inkSwatchLabel(for: swatch.name))
-                            .accessibilityAddTraits(isSelected ? .isSelected : []).accessibilityRemoveTraits(isSelected ? [] : .isSelected)
-                            .accessibilityIdentifier("leafspan.handwritten.ink.color.\(idx)")
-                        }
-                    }
-                    .padding(.horizontal, 2)
-
-                    dividerBar
-
-                    HStack(spacing: 0) {
-                        ForEach(0..<3, id: \.self) { tier in
-                            let diameter: CGFloat = tier == 0 ? 5 : (tier == 1 ? 8 : 12)
-                            let isSelected = strokeWidthTier == tier
-                            Button {
-                                strokeWidthTier = tier
-                                applyToolSettings()
-                            } label: {
-                                Circle()
-                                    .fill(isSelected ? appearance.theme.accent : appearance.theme.secondaryInk)
-                                    .frame(width: diameter, height: diameter)
-                                    .frame(
-                                        minWidth: 34,
-                                        minHeight: LeafspanDesignMetrics.minimumInteractiveTarget
-                                    )
-                                    .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel(Self.inkStrokeLabel(for: tier))
-                            .accessibilityAddTraits(isSelected ? .isSelected : []).accessibilityRemoveTraits(isSelected ? [] : .isSelected)
-                            .accessibilityIdentifier("leafspan.handwritten.ink.width.\(tier)")
-                        }
-                    }
-
-                    dividerBar
-
-                    Button {
-                        holdToSnapEnabled.toggle()
-                        inkState.holdToSnapEnabled = holdToSnapEnabled
-                        showTransientStatus(
-                            holdToSnapEnabled
-                                ? String(localized: "Hold-to-snap enabled · Pause to straighten shapes")
-                                : String(localized: "Hold-to-snap disabled")
-                        )
-                    } label: {
-                        Image(systemName: holdToSnapEnabled ? "scribble.variable" : "scribble")
-                            .font(.system(size: 14, weight: .semibold))
-                            .foregroundStyle(holdToSnapEnabled ? appearance.theme.accent : appearance.theme.secondaryInk)
-                            .frame(width: 34, height: 34)
-                            .background(
-                                RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                    .fill(holdToSnapEnabled ? appearance.theme.selectionFill : Color.clear)
-                            )
-                            .handwrittenDockTarget()
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(String(localized: "Hold to Snap Shapes"))
-                    .accessibilityAddTraits(holdToSnapEnabled ? .isSelected : []).accessibilityRemoveTraits(holdToSnapEnabled ? [] : .isSelected)
-                    .accessibilityIdentifier("leafspan.handwritten.holdToSnap")
-                }
-
-                if UIDevice.current.userInterfaceIdiom != .phone {
-                    dividerBar
-                    Button {
-                        inkState.inputPolicy.fingerDraws.toggle()
-                        showTransientStatus(
-                            inkState.inputPolicy.fingerDraws
-                                ? String(localized: "Finger drawing enabled")
-                                : String(localized: "Apple Pencil only · Finger scrolls")
-                        )
-                    } label: {
-                        Image(systemName: inkState.inputPolicy.fingerDraws ? "hand.draw.fill" : "hand.draw")
-                            .font(.system(size: 14, weight: .semibold))
-                            .foregroundStyle(inkState.inputPolicy.fingerDraws ? appearance.theme.accent : appearance.theme.secondaryInk)
-                            .frame(width: 38, height: 38)
-                            .background(
-                                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                    .fill(inkState.inputPolicy.fingerDraws ? appearance.theme.selectionFill : Color.clear)
-                            )
-                            .handwrittenDockTarget()
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(String(localized: "Draw with Finger"))
-                    .accessibilityAddTraits(inkState.inputPolicy.fingerDraws ? .isSelected : []).accessibilityRemoveTraits(inkState.inputPolicy.fingerDraws ? [] : .isSelected)
-                }
-
-                dividerBar
-
-                Button {
-                    performUnifiedUndo()
-                } label: {
-                    Image(systemName: "arrow.uturn.backward")
-                        .font(.system(size: 14, weight: .medium))
-                        .foregroundStyle(canUndoAny ? appearance.theme.ink : appearance.theme.mutedInk)
-                        .handwrittenDockTarget()
-                }
-                .buttonStyle(.plain)
-                .disabled(!canUndoAny)
-                .modifier(HandwrittenConditionalShortcut(enabled: isActive, key: "z", modifiers: .command))
-                .accessibilityLabel(String(localized: "Undo"))
-                .accessibilityIdentifier("leafspan.handwritten.undo")
-
-                Button {
-                    performUnifiedRedo()
-                } label: {
-                    Image(systemName: "arrow.uturn.forward")
-                        .font(.system(size: 14, weight: .medium))
-                        .foregroundStyle(canRedoAny ? appearance.theme.ink : appearance.theme.mutedInk)
-                        .handwrittenDockTarget()
-                }
-                .buttonStyle(.plain)
-                .disabled(!canRedoAny)
-                .modifier(HandwrittenConditionalShortcut(enabled: isActive, key: "z", modifiers: [.command, .shift]))
-                .accessibilityLabel(String(localized: "Redo"))
-                .accessibilityIdentifier("leafspan.handwritten.redo")
-
-                dividerBar
-
-                Button {
-                    withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
-                        hidesToolDocks = true
-                    }
-                    showTransientStatus(String(localized: "Toolbars hidden · Tap top-right to restore"))
-                } label: {
-                    Image(systemName: "arrow.up.left.and.arrow.down.right")
-                        .font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(appearance.theme.secondaryInk)
-                        .handwrittenDockTarget()
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(String(localized: "Hide Toolbars"))
-            }
-            .padding(.horizontal, 6)
-            .padding(.vertical, 0)
-            }
-            .scrollDisabled(horizontalSizeClass != .compact)
-            .fixedSize(horizontal: horizontalSizeClass != .compact, vertical: true)
-        }
+        IPadHandwrittenTopToolDock(
+            inkState: inkState,
+            audioTimelineController: audioTimelineController,
+            theme: appearance.theme,
+            isCompact: horizontalSizeClass == .compact,
+            isActive: isActive,
+            isShapeSelectMode: $isShapeSelectMode,
+            isLaserPointerMode: $isLaserPointerMode,
+            showAudioTimelineBar: $showAudioTimelineBar,
+            selectedNodeID: $selectedNodeID,
+            connectingFromNodeID: $connectingFromNodeID,
+            selectedSwatchIndex: $selectedSwatchIndex,
+            strokeWidthTier: $strokeWidthTier,
+            holdToSnapEnabled: $holdToSnapEnabled,
+            hidesToolDocks: $hidesToolDocks,
+            activePageNodeCount: activePageNodes.count,
+            brushPresets: brushPresets,
+            inkSwatches: inkSwatches,
+            canSaveCurrentBrushPreset: canSaveCurrentBrushPreset,
+            canUndoAny: canUndoAny,
+            canRedoAny: canRedoAny,
+            onActivate: onActivate,
+            onApplyToolSettings: applyToolSettings,
+            onAddFlowchartNode: { shape, title in
+                addFlowchartNode(shape: shape, defaultTitle: title)
+            },
+            onAutoArrangeDiagramVertically: autoArrangeDiagramVertically,
+            onAlignDiagramCenterX: alignDiagramCenterX,
+            onApplyBrushPreset: applyBrushPreset,
+            onSaveCurrentBrushPreset: saveCurrentBrushPreset,
+            onDeleteBrushPreset: deleteBrushPreset,
+            onResetBrushPresets: resetBrushPresets,
+            onUndo: performUnifiedUndo,
+            onRedo: performUnifiedRedo,
+            onStatus: showTransientStatus
+        )
     }
 
     private var bottomPageDock: some View {
-        IPadFloatingGlassPill(cornerRadius: 18) {
-            ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 4) {
-                if isInfiniteCanvas {
-                    HStack(spacing: 6) {
-                        Image(systemName: "infinity")
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(appearance.theme.accent)
-                        Text(String(localized: "Infinite Canvas"))
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(appearance.theme.ink)
-                    }
-                    .padding(.horizontal, 10)
-
-                    dividerBar
-
-                    Button {
-                        inkState.centerViewport()
-                    } label: {
-                        HStack(spacing: 5) {
-                            Image(systemName: "scope")
-                                .font(.system(size: 13.5, weight: .medium))
-                            Text(String(localized: "Center"))
-                                .font(.caption.weight(.semibold))
-                        }
-                        .foregroundStyle(appearance.theme.ink)
-                        .padding(.horizontal, 10)
-                        .frame(minHeight: LeafspanDesignMetrics.minimumInteractiveTarget)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("leafspan.handwritten.centerViewport")
-                } else {
-                    Button {
-                        currentPageIndex = max(0, currentPageIndex - 1)
-                    } label: {
-                        Image(systemName: "chevron.left")
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(currentPageIndex > 0 ? appearance.theme.ink : appearance.theme.mutedInk)
-                        .handwrittenDockTarget()
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(currentPageIndex <= 0)
-                    .accessibilityLabel(String(localized: "Previous Page"))
-                    .accessibilityIdentifier("leafspan.handwritten.prevPage")
-
-                    Button {
-                        showsPagesPopover.toggle()
-                    } label: {
-                        HStack(spacing: 4) {
-                            Text("\(currentPageIndex + 1) / \(activePageCount)")
-                                .font(.subheadline.weight(.semibold).monospacedDigit())
-                            Image(systemName: "chevron.up.chevron.down")
-                                .font(.system(size: 9, weight: .semibold))
-                                .foregroundStyle(appearance.theme.mutedInk)
-                        }
-                        .foregroundStyle(appearance.theme.ink)
-                        .padding(.horizontal, 8)
-                        .frame(minHeight: LeafspanDesignMetrics.minimumInteractiveTarget)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("leafspan.handwritten.pages")
-                    .popover(
-                        isPresented: Binding(
-                            get: {
-                                IPadHandwrittenPagesFollowUpPolicy.presentationKind(
-                                    isCompact: horizontalSizeClass == .compact
-                                ) == .popover && showsPagesPopover
-                            },
-                            set: { showsPagesPopover = $0 }
-                        )
-                    ) {
-                        pagesPopover
-                    }
-                    .sheet(isPresented: $showsInsertPageSheet) {
-                        IPadInsertPageSheet(
-                            currentPageNumber: currentPageIndex + 1,
-                            totalPages: activePageCount,
-                            defaultTemplate: activePagePaperTemplate,
-                            onInsert: { position, template in
-                                showsInsertPageSheet = false
-                                insertNewPage(position: position, template: template)
-                            },
-                            onDuplicateCurrent: {
-                                showsInsertPageSheet = false
-                                duplicatePage(at: currentPageIndex)
-                            },
-                            onCancel: {
-                                showsInsertPageSheet = false
-                            }
-                        )
-                    }
-                    .sheet(isPresented: $showsCoverPickerSheet) {
-                        IPadNotebookCoverPickerSheet(
-                            notebookTitle: url.deletingPathExtension().lastPathComponent,
-                            currentStyle: descriptor?.coverStyle ?? .none,
-                            onSelect: { style in
-                                updateCoverStyle(style)
-                                showsCoverPickerSheet = false
-                            },
-                            onCancel: {
-                                showsCoverPickerSheet = false
-                            }
-                        )
-                    }
-                    .fileImporter(
-                        isPresented: $showsTemplatePDFImporter,
-                        allowedContentTypes: [.pdf],
-                        allowsMultipleSelection: false
-                    ) { result in
-                        switch result {
-                        case .success(let urls):
-                            if let first = urls.first {
-                                importCustomTemplatePDF(from: first)
-                            }
-                        case .failure:
-                            showTransientStatus(String(localized: "Could not import PDF template."))
-                        }
-                    }
-                    .sheet(
-                        isPresented: Binding(
-                            get: {
-                                IPadHandwrittenPagesFollowUpPolicy.presentationKind(
-                                    isCompact: horizontalSizeClass == .compact
-                                ) == .sheet && showsPagesPopover
-                            },
-                            set: { showsPagesPopover = $0 }
-                        ),
-                        onDismiss: {
-                            pagesFollowUp.handlePagesDismissed()
-                        }
-                    ) {
-                        pagesPopover
-                    }
-
-                    Button {
-                        currentPageIndex = min(activePageCount - 1, currentPageIndex + 1)
-                    } label: {
-                        Image(systemName: "chevron.right")
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(currentPageIndex + 1 < activePageCount ? appearance.theme.ink : appearance.theme.mutedInk)
-                        .handwrittenDockTarget()
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(currentPageIndex + 1 >= activePageCount)
-                    .accessibilityLabel(String(localized: "Next Page"))
-                    .accessibilityIdentifier("leafspan.handwritten.nextPage")
-
-                    if !isReadOnly {
-                        dividerBar
-                        Button {
-                            showsInsertPageSheet = true
-                        } label: {
-                            HStack(spacing: 4) {
-                                Image(systemName: "plus")
-                                    .font(.system(size: 13, weight: .semibold))
-                                Text(horizontalSizeClass == .compact ? String(localized: "Page") : String(localized: "Add Page"))
-                                    .font(.caption.weight(.semibold))
-                            }
-                            .foregroundStyle(appearance.theme.accent)
-                            .padding(.horizontal, horizontalSizeClass == .compact ? 8 : 10)
-                            .frame(minHeight: LeafspanDesignMetrics.minimumInteractiveTarget)
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityIdentifier("leafspan.handwritten.addPage")
-                    }
-                }
-
-                IPadZoomResetBadge(
-                    viewport: inkState.viewport,
-                    alwaysShow: isInfiniteCanvas,
-                    onReset: { inkState.resetViewport() }
-                )
-
-                dividerBar
-                if !isReadOnly {
-                Menu {
-                    Picker(
-                        String(localized: "Paper"),
-                        selection: Binding(
-                            get: { activePagePaperTemplate },
-                            set: { updatePaperStyle(template: $0, colorStyle: paperColorStyle, clearCustomTemplate: true) }
-                        )
-                    ) {
-                        ForEach(LeafspanInkPaperTemplate.allCases) { template in
-                            Label(template.localizedTitle, systemImage: template.symbolName)
-                                .tag(template)
-                        }
-                    }
-
-                    Menu(String(localized: "Paper Color")) {
-                        ForEach(LeafspanInkPaperColorStyle.allCases) { style in
-                            Button {
-                                updatePaperStyle(template: paperTemplate, colorStyle: style, clearCustomTemplate: false)
-                            } label: {
-                                if paperColorStyle == style {
-                                    Label(style.localizedTitle, systemImage: "checkmark")
-                                } else {
-                                    Text(style.localizedTitle)
-                                }
-                            }
-                        }
-                    }
-
-                    if !isInfiniteCanvas {
-                        Divider()
-                        if let templateName = descriptor?.customPaperTemplateName {
-                            Label(templateName, systemImage: "doc.richtext")
-                            Button(role: .destructive) {
-                                removeCustomTemplatePDF()
-                            } label: {
-                                Label(String(localized: "Remove PDF Template"), systemImage: "trash")
-                            }
-                            .accessibilityIdentifier("leafspan.handwritten.removePDFTemplate")
-                        }
-                        Button {
-                            showsTemplatePDFImporter = true
-                        } label: {
-                            Label(String(localized: "Import PDF Template…"), systemImage: "doc.badge.plus")
-                        }
-                        .accessibilityIdentifier("leafspan.handwritten.importPDFTemplate")
-                    }
-
-                    Divider()
-                    Button {
-                        showsCoverPickerSheet = true
-                    } label: {
-                        Label(String(localized: "Notebook Cover"), systemImage: "book.closed")
-                    }
-                    .accessibilityIdentifier("leafspan.handwritten.notebookCover")
-
-                    Button {
-                        toggleCanvasMode()
-                    } label: {
-                        Label(
-                            isInfiniteCanvas
-                                ? String(localized: "Switch to Paged Notebook")
-                                : String(localized: "Switch to Infinite Canvas"),
-                            systemImage: isInfiniteCanvas ? "doc.on.doc" : "infinity"
-                        )
-                    }
-
-                    if !isInfiniteCanvas {
-                        Menu(String(localized: "Paper Size")) {
-                            ForEach(LeafspanInkPaperPreset.pagedPresets, id: \.self) { preset in
-                                Button {
-                                    updatePaperFormat(preset: preset, orientation: descriptor?.orientation ?? .portrait)
-                                } label: {
-                                    if descriptor?.paperPreset == preset {
-                                        Label(presetDisplayName(preset), systemImage: "checkmark")
-                                    } else {
-                                        Text(presetDisplayName(preset))
-                                    }
-                                }
-                            }
-                        }
-
-                        Button {
-                            let next: LeafspanInkPageOrientation = (descriptor?.orientation == .landscape) ? .portrait : .landscape
-                            updatePaperFormat(preset: descriptor?.paperPreset ?? .a4, orientation: next)
-                        } label: {
-                            Label(
-                                descriptor?.orientation == .landscape
-                                    ? String(localized: "Portrait")
-                                    : String(localized: "Landscape"),
-                                systemImage: "rotate.right"
-                            )
-                        }
-                    }
-                } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: paperTemplate.symbolName)
-                            .font(.system(size: 13.5, weight: .medium))
-                        if !isInfiniteCanvas {
-                            Text(paperSizeLabel)
-                                .font(.caption2.weight(.semibold))
-                        }
-                    }
-                    .foregroundStyle(appearance.theme.ink)
-                    .padding(.horizontal, 8)
-                    .frame(minHeight: LeafspanDesignMetrics.minimumInteractiveTarget)
-                    .contentShape(Rectangle())
-                }
-                .accessibilityLabel(String(localized: "Paper"))
-                dividerBar
-                }
-
-                Menu {
-                    Button {
-                        if purchases.allows(.whiteboardStudio) {
-                            Task { await exportCurrentPagePNG() }
-                        } else {
-                            showingProPaywall = true
-                        }
-                    } label: {
-                        Label(
-                            LeafspanProAccess.menuTitle(
-                                String(localized: "Export PNG"),
-                                for: .whiteboardStudio,
-                                unlocked: purchases.allows(.whiteboardStudio)
-                            ),
-                            systemImage: "photo"
-                        )
-                    }
-
-                    Button {
-                        if purchases.allows(.whiteboardStudio) {
-                            showingPDFExportSheet = true
-                        } else {
-                            showingProPaywall = true
-                        }
-                    } label: {
-                        Label(
-                            LeafspanProAccess.menuTitle(
-                                String(localized: "Export PDF"),
-                                for: .whiteboardStudio,
-                                unlocked: purchases.allows(.whiteboardStudio)
-                            ),
-                            systemImage: "doc.richtext"
-                        )
-                    }
-
-                    Button {
-                        Task { await copyCurrentPageImage() }
-                    } label: {
-                        Label(String(localized: "Copy Image"), systemImage: "doc.on.clipboard")
-                    }
-
-                    if !activePageNodes.isEmpty {
-                        Button {
-                            copyDiagramAsMermaid()
-                        } label: {
-                            Label(String(localized: "Copy as Mermaid"), systemImage: "chevron.left.forwardslash.chevron.right")
-                        }
-                    }
-
-                    Button {
-                        if purchases.allows(.whiteboardStudio) {
-                            recognizeCurrentPageHandwriting()
-                        } else {
-                            showingProPaywall = true
-                        }
-                    } label: {
-                        Label(
-                            LeafspanProAccess.menuTitle(
-                                String(localized: "Recognize Handwriting"),
-                                for: .whiteboardStudio,
-                                unlocked: purchases.allows(.whiteboardStudio)
-                            ),
-                            systemImage: "text.viewfinder"
-                        )
-                    }
-
-                    Button {
-                        let embed = "![[\(url.lastPathComponent)]]"
-                        platform.copyText(embed)
-                        showTransientStatus(String(localized: "Copied Markdown Embed"))
-                    } label: {
-                        Label(String(localized: "Copy Markdown Embed"), systemImage: "link")
-                    }
-
-                    if !isReadOnly {
-                        Divider()
-                        Button(role: .destructive) {
-                            activePageConfirmation = .clearPage
-                        } label: {
-                            Label(String(localized: "Clear Page"), systemImage: "eraser.line.dashed")
-                        }
-                        .accessibilityIdentifier("leafspan.handwritten.clearPage")
-                    }
-                } label: {
-                    Image(systemName: "square.and.arrow.up")
-                        .font(.system(size: 14, weight: .medium))
-                        .foregroundStyle(appearance.theme.ink)
-                        .handwrittenDockTarget()
-                }
-                .disabled(isExporting)
-                .accessibilityLabel(String(localized: "Share"))
-                .accessibilityIdentifier("leafspan.handwritten.share")
-            }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 0)
-            }
-            .scrollDisabled(horizontalSizeClass != .compact)
-            .fixedSize(horizontal: horizontalSizeClass != .compact, vertical: true)
-        }
+        IPadHandwrittenBottomPageDock(
+            inkState: inkState,
+            pagesFollowUp: pagesFollowUp,
+            purchases: purchases,
+            theme: appearance.theme,
+            isCompact: horizontalSizeClass == .compact,
+            isReadOnly: isReadOnly,
+            isInfiniteCanvas: isInfiniteCanvas,
+            isExporting: isExporting,
+            descriptor: descriptor,
+            activePageCount: activePageCount,
+            activePagePaperTemplate: activePagePaperTemplate,
+            activePageNodeCount: activePageNodes.count,
+            paperTemplate: paperTemplate,
+            paperColorStyle: paperColorStyle,
+            paperSizeLabel: paperSizeLabel,
+            notebookTitle: url.deletingPathExtension().lastPathComponent,
+            noteFilename: url.lastPathComponent,
+            currentPageIndex: $currentPageIndex,
+            showsPagesPopover: $showsPagesPopover,
+            showsInsertPageSheet: $showsInsertPageSheet,
+            showsCoverPickerSheet: $showsCoverPickerSheet,
+            showsTemplatePDFImporter: $showsTemplatePDFImporter,
+            showingProPaywall: $showingProPaywall,
+            showingPDFExportSheet: $showingPDFExportSheet,
+            activePageConfirmation: $activePageConfirmation,
+            onInsertPage: { position, template in
+                insertNewPage(position: position, template: template)
+            },
+            onDuplicatePage: { index in
+                duplicatePage(at: index)
+            },
+            onUpdateCoverStyle: updateCoverStyle,
+            onImportTemplatePDF: importCustomTemplatePDF,
+            onRemoveTemplatePDF: removeCustomTemplatePDF,
+            onUpdatePaperStyle: { template, colorStyle, clearCustom in
+                updatePaperStyle(template: template, colorStyle: colorStyle, clearCustomTemplate: clearCustom)
+            },
+            onToggleCanvasMode: toggleCanvasMode,
+            onUpdatePaperFormat: { preset, orientation in
+                updatePaperFormat(preset: preset, orientation: orientation)
+            },
+            onExportPNG: { await exportCurrentPagePNG() },
+            onCopyImage: { await copyCurrentPageImage() },
+            onCopyDiagramAsMermaid: copyDiagramAsMermaid,
+            onRecognizeHandwriting: recognizeCurrentPageHandwriting,
+            onCopyMarkdownEmbed: { embed in
+                platform.copyText(embed)
+                showTransientStatus(String(localized: "Copied Markdown Embed"))
+            },
+            onStatus: showTransientStatus,
+            pagesPopover: { pagesPopover }
+        )
     }
 
     private var pageDockSwipeGesture: some Gesture {
@@ -1796,16 +757,6 @@ struct IPadHandwrittenNoteView: View {
                     addNewPage()
                 }
             }
-    }
-
-    private func presetDisplayName(_ preset: LeafspanInkPaperPreset) -> String {
-        switch preset {
-        case .a4: return "A4"
-        case .a3: return "A3"
-        case .b5: return "B5"
-        case .widescreen16x9: return "16:9"
-        case .infinite: return String(localized: "Infinite")
-        }
     }
 
     private func toggleCanvasMode() {
@@ -2423,28 +1374,6 @@ struct IPadHandwrittenNoteView: View {
         persistDescriptor(current)
     }
 
-    private func shapeChoicePill(_ shape: LeafspanCanvasNodeShape, symbol: String, label: String) -> some View {
-        let active = editingNodeShape == shape
-        return Button {
-            editingNodeShape = shape
-        } label: {
-            HStack(spacing: 5) {
-                Image(systemName: symbol)
-                    .font(.system(size: 12, weight: .semibold))
-                Text(label)
-                    .font(.caption.weight(active ? .semibold : .medium))
-            }
-            .foregroundStyle(active ? appearance.theme.accent : appearance.theme.secondaryInk)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 7)
-            .background(
-                Capsule(style: .continuous)
-                    .fill(active ? appearance.theme.selectionFill : appearance.theme.surface)
-            )
-        }
-        .buttonStyle(.plain)
-    }
-
     private func addConnectedStep(from source: LeafspanCanvasNode) {
         guard var current = descriptor else { return }
         pushDiagramUndoSnapshot(from: current)
@@ -2594,132 +1523,6 @@ struct IPadHandwrittenNoteView: View {
         )
     }
 
-    private func eraserModeChip(title: String, active: Bool, identifier: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(title)
-                .font(.caption.weight(active ? .semibold : .medium))
-                .foregroundStyle(active ? appearance.theme.accent : appearance.theme.secondaryInk)
-                .padding(.horizontal, 9)
-                .padding(.vertical, 6)
-                .background(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .fill(active ? appearance.theme.selectionFill : Color.clear)
-                )
-                .handwrittenDockTarget(minWidth: nil)
-        }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(active ? .isSelected : []).accessibilityRemoveTraits(active ? [] : .isSelected)
-        .accessibilityIdentifier(identifier)
-    }
-
-    private var infiniteCanvasMinimap: some View {
-        let mapW: CGFloat = 124
-        let mapH: CGFloat = 92
-        let canvasW = max(1, activeCanvasSize.width)
-        let canvasH = max(1, activeCanvasSize.height)
-        let safeZoom = max(0.2, inkState.zoomScale)
-        let visX = max(0, inkState.contentOffset.x / safeZoom)
-        let visY = max(0, inkState.contentOffset.y / safeZoom)
-        let visW = min(canvasW, inkState.viewportSize.width / safeZoom)
-        let visH = min(canvasH, inkState.viewportSize.height / safeZoom)
-
-        return ZStack(alignment: .topLeading) {
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(appearance.theme.canvas.opacity(0.92))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .strokeBorder(appearance.theme.hairline, lineWidth: 1)
-                )
-
-            Canvas { ctx, size in
-                let sx = size.width / canvasW
-                let sy = size.height / canvasH
-                for node in activePageNodes {
-                    let rect = CGRect(
-                        x: (CGFloat(node.x) - CGFloat(node.width) / 2) * sx,
-                        y: (CGFloat(node.y) - CGFloat(node.height) / 2) * sy,
-                        width: max(4, CGFloat(node.width) * sx),
-                        height: max(3, CGFloat(node.height) * sy)
-                    )
-                    ctx.fill(Path(roundedRect: rect, cornerRadius: 1.5), with: .color(appearance.theme.accent.opacity(0.45)))
-                }
-                let vpRect = CGRect(
-                    x: max(1, min(size.width - 8, visX * sx)),
-                    y: max(1, min(size.height - 8, visY * sy)),
-                    width: max(8, min(size.width - 2, visW * sx)),
-                    height: max(6, min(size.height - 2, visH * sy))
-                )
-                ctx.fill(Path(roundedRect: vpRect, cornerRadius: 2), with: .color(appearance.theme.accent.opacity(0.14)))
-                ctx.stroke(Path(roundedRect: vpRect, cornerRadius: 2), with: .color(appearance.theme.accent), lineWidth: 1.2)
-            }
-            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-        }
-        .frame(width: mapW, height: mapH)
-        .shadow(color: .black.opacity(0.08), radius: 8, y: 2)
-        .gesture(
-            DragGesture(minimumDistance: 0)
-                .onEnded { value in
-                    let nx = max(0, min(1, value.location.x / mapW))
-                    let ny = max(0, min(1, value.location.y / mapH))
-                    inkState.panToCanvasPoint(CGPoint(x: nx * canvasW, y: ny * canvasH))
-                }
-        )
-        .accessibilityLabel(String(localized: "Canvas Minimap"))
-    }
-
-    private var dividerBar: some View {
-        Rectangle()
-            .fill(appearance.theme.hairline)
-            .frame(width: 1, height: 20)
-            .padding(.horizontal, 2)
-    }
-
-    private func toolButton(_ kind: LeafspanInkToolKind, symbol: String, label: String) -> some View {
-        let selected = !isShapeSelectMode && !isLaserPointerMode && inkState.tool.kind == kind
-        return Button {
-            onActivate?()
-            let didChangeTool = inkState.tool.kind != kind || isShapeSelectMode || isLaserPointerMode
-            isShapeSelectMode = false
-            isLaserPointerMode = false
-            selectedNodeID = nil
-            connectingFromNodeID = nil
-            if didChangeTool {
-                IPadHandwrittenHaptics.selectionChanged()
-            }
-            inkState.tool.kind = kind
-            applyToolSettings()
-        } label: {
-            Image(systemName: symbol)
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(selected ? appearance.theme.accent : appearance.theme.ink)
-                .frame(width: 36, height: 36)
-                .background(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(selected ? appearance.theme.selectionFill : Color.clear)
-                )
-                .handwrittenDockTarget()
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(label)
-        .accessibilityAddTraits(selected ? .isSelected : []).accessibilityRemoveTraits(selected ? [] : .isSelected)
-        .accessibilityIdentifier(IPadHandwrittenDockLayoutPolicy.toolAccessibilityIdentifier(for: kind))
-    }
-
-    private static func inkBrushLabel(for style: LeafspanInkBrushStyle) -> String {
-        switch style {
-        case .ballpoint:
-            return String(localized: "Ballpoint")
-        case .fountainPen:
-            return String(localized: "Fountain Pen")
-        case .pencil:
-            return String(localized: "Pencil")
-        case .watercolor:
-            return String(localized: "Watercolor")
-        case .monoline:
-            return String(localized: "Monoline")
-        }
-    }
-
     private func applyToolSettings() {
         let swatch = inkSwatches[min(selectedSwatchIndex, inkSwatches.count - 1)].color
         let isHighlighter = inkState.tool.kind == .highlighter
@@ -2751,96 +1554,6 @@ struct IPadHandwrittenNoteView: View {
             && !currentToolMatchesSavedPreset
     }
 
-    private var brushPresetStrip: some View {
-        HStack(spacing: 0) {
-            if !brushPresets.isEmpty || canSaveCurrentBrushPreset {
-                dividerBar
-            }
-            ForEach(brushPresets) { preset in
-                let safeIdx = min(max(preset.swatchIndex, 0), max(0, inkSwatches.count - 1))
-                let swatch = inkSwatches[safeIdx]
-                let isSelected = preset.matches(
-                    kind: inkState.tool.kind,
-                    brushStyle: inkState.tool.brushStyle,
-                    swatchIndex: selectedSwatchIndex,
-                    widthTier: strokeWidthTier
-                )
-                Button {
-                    applyBrushPreset(preset)
-                } label: {
-                    ZStack {
-                        Circle()
-                            .fill(swatch.display.opacity(preset.kind == .highlighter ? 0.32 : 1.0))
-                            .frame(width: 22, height: 22)
-                            .overlay(
-                                Circle()
-                                    .strokeBorder(
-                                        isSelected ? appearance.theme.accent : swatch.display.opacity(0.65),
-                                        lineWidth: isSelected ? 2 : 0.75
-                                    )
-                                    .padding(-2)
-                            )
-                        Image(systemName: preset.kind == .highlighter ? "highlighter" : preset.brushStyle.systemImage)
-                            .font(.system(size: 10, weight: .bold))
-                            .foregroundStyle(preset.kind == .highlighter ? swatch.display : appearance.theme.canvas)
-                    }
-                    .frame(
-                        minWidth: 32,
-                        minHeight: LeafspanDesignMetrics.minimumInteractiveTarget
-                    )
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(brushPresetLabel(for: preset))
-                .accessibilityAddTraits(isSelected ? .isSelected : []).accessibilityRemoveTraits(isSelected ? [] : .isSelected)
-                .accessibilityIdentifier("leafspan.handwritten.preset.\(preset.id)")
-                .contextMenu {
-                    Button(role: .destructive) {
-                        deleteBrushPreset(id: preset.id)
-                    } label: {
-                        Label(String(localized: "Delete Preset"), systemImage: "trash")
-                    }
-                    if brushPresets != LeafspanInkBrushPreset.defaultPresets {
-                        Button {
-                            resetBrushPresets()
-                        } label: {
-                            Label(String(localized: "Reset Default Presets"), systemImage: "arrow.counterclockwise")
-                        }
-                    }
-                }
-            }
-
-            if canSaveCurrentBrushPreset {
-                Button {
-                    saveCurrentBrushPreset()
-                } label: {
-                    Image(systemName: "plus.circle")
-                        .font(.system(size: 14, weight: .medium))
-                        .foregroundStyle(appearance.theme.secondaryInk)
-                        .frame(
-                            minWidth: 32,
-                            minHeight: LeafspanDesignMetrics.minimumInteractiveTarget
-                        )
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(String(localized: "Save Brush Preset"))
-                .accessibilityIdentifier("leafspan.handwritten.preset.add")
-            }
-        }
-        .padding(.horizontal, 2)
-    }
-
-    private func brushPresetLabel(for preset: LeafspanInkBrushPreset) -> String {
-        let safeIdx = min(max(preset.swatchIndex, 0), max(0, inkSwatches.count - 1))
-        let colorName = Self.inkSwatchLabel(for: inkSwatches[safeIdx].name)
-        let widthName = Self.inkStrokeLabel(for: preset.widthTier)
-        let toolName = preset.kind == .highlighter
-            ? String(localized: "Highlighter")
-            : Self.inkBrushLabel(for: preset.brushStyle)
-        return "\(toolName) · \(colorName) · \(widthName)"
-    }
-
     private func loadBrushPresets() {
         brushPresets = LeafspanInkBrushPresetStore.decode(from: brushPresetsData.isEmpty ? nil : brushPresetsData)
     }
@@ -2863,7 +1576,7 @@ struct IPadHandwrittenNoteView: View {
         strokeWidthTier = min(max(preset.widthTier, 0), 2)
         applyToolSettings()
         IPadHandwrittenHaptics.selectionChanged()
-        showTransientStatus(brushPresetLabel(for: preset))
+        showTransientStatus(IPadHandwrittenToolStyleHelper.brushPresetLabel(for: preset, swatches: inkSwatches))
     }
 
     private func saveCurrentBrushPreset() {
@@ -3567,7 +2280,7 @@ struct IPadHandwrittenNoteView: View {
         let page = descriptor.pages[currentPageIndex]
         let pageNodes = descriptor.nodes.filter { $0.pageID == page.id }
         let pageConnectors = descriptor.connectors.filter { $0.pageID == page.id }
-        let image = await renderCompositePageImage(
+        let image = await IPadHandwrittenCompositeRenderer.renderCompositePageImage(
             page: page,
             payload: inkState.drawingPayload,
             nodes: pageNodes,
@@ -3594,7 +2307,7 @@ struct IPadHandwrittenNoteView: View {
         let pageConnectors = descriptor.connectors.filter { $0.pageID == page.id }
         let payload = inkState.drawingPayload
         do {
-            let image = await renderCompositePageImage(
+            let image = await IPadHandwrittenCompositeRenderer.renderCompositePageImage(
                 page: page,
                 payload: payload,
                 nodes: pageNodes,
@@ -3809,53 +2522,5 @@ struct IPadHandwrittenNoteView: View {
             // Same page, one slot earlier; the canvas keeps its ink.
             currentPageIndex -= 1
         }
-    }
-
-    private func renderCompositePageImage(
-        page: LeafspanInkPageDescriptor,
-        payload: Data,
-        nodes: [LeafspanCanvasNode],
-        connectors: [LeafspanCanvasConnector]
-    ) async -> UIImage {
-        let size = CGSize(
-            width: max(320, page.coordinateSpace.canvasSize.width),
-            height: max(320, page.coordinateSpace.canvasSize.height)
-        )
-        let inkRenderer = IPadPencilKitInkPreviewRenderer()
-        let inkImage: UIImage?
-        if !payload.isEmpty,
-           let pngData = try? await inkRenderer.render(
-               payload: payload,
-               format: .pencilKitDrawingV1,
-               page: page,
-               output: .png
-           ) {
-            inkImage = UIImage(data: pngData)
-        } else {
-            inkImage = nil
-        }
-
-        return await Task.detached(priority: .userInitiated) {
-            let format = UIGraphicsImageRendererFormat()
-            format.scale = size.width > 2000 ? 1.0 : 2.0
-            let renderer = UIGraphicsImageRenderer(size: size, format: format)
-            return renderer.image { ctx in
-                UIColor.white.setFill()
-                ctx.fill(CGRect(origin: .zero, size: size))
-
-                if let inkImage {
-                    inkImage.draw(in: CGRect(origin: .zero, size: size))
-                }
-
-                LeafspanSketchCGContextRenderer.drawDiagram(
-                    nodes: nodes,
-                    connectors: connectors,
-                    in: ctx.cgContext,
-                    scale: 1.0,
-                    originOffset: .zero,
-                    compactThumbnail: false
-                )
-            }
-        }.value
     }
 }

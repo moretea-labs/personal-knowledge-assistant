@@ -1,0 +1,362 @@
+import LeafspanShared
+import PDFKit
+import PencilKit
+import SwiftUI
+import UIKit
+
+struct IPadInkPagePayloadCache {
+    let maxEntries: Int
+    private var payloads: [LeafspanInkLayerID: Data] = [:]
+    private var order: [LeafspanInkLayerID] = []
+
+    init(maxEntries: Int = 6) {
+        self.maxEntries = max(1, maxEntries)
+    }
+
+    func contains(layerID: LeafspanInkLayerID) -> Bool {
+        payloads[layerID] != nil
+    }
+
+    mutating func payload(for layerID: LeafspanInkLayerID) -> Data? {
+        guard let value = payloads[layerID] else { return nil }
+        touch(layerID)
+        return value
+    }
+
+    mutating func set(_ payload: Data, for layerID: LeafspanInkLayerID) {
+        payloads[layerID] = payload
+        touch(layerID)
+        while order.count > maxEntries {
+            let evicted = order.removeFirst()
+            payloads.removeValue(forKey: evicted)
+        }
+    }
+
+    mutating func remove(layerID: LeafspanInkLayerID) {
+        payloads.removeValue(forKey: layerID)
+        order.removeAll { $0 == layerID }
+    }
+
+    mutating func removeAll() {
+        payloads.removeAll()
+        order.removeAll()
+    }
+
+    private mutating func touch(_ layerID: LeafspanInkLayerID) {
+        order.removeAll { $0 == layerID }
+        order.append(layerID)
+    }
+
+    static func neighborIndices(around currentIndex: Int, pageCount: Int) -> [Int] {
+        guard pageCount > 0 else { return [] }
+        return [currentIndex - 1, currentIndex + 1].filter { $0 >= 0 && $0 < pageCount }
+    }
+}
+
+enum IPadInkPagePayloadLoadResult: Equatable {
+    case loaded(Data)
+    case failed(message: String, isCloudEvicted: Bool)
+}
+
+enum IPadInkPagePayloadLoader {
+    static func fetchPayload(
+        load: () async throws -> Data?
+    ) async -> IPadInkPagePayloadLoadResult {
+        do {
+            let payload = try await load() ?? Data()
+            return .loaded(payload)
+        } catch let failure as LeafspanInkPackageStore.Failure where failure == .cloudPlaceholderEvicted {
+            return .failed(
+                message: String(localized: "This page's ink is stored in iCloud and not yet downloaded."),
+                isCloudEvicted: true
+            )
+        } catch {
+            return .failed(
+                message: error.localizedDescription,
+                isCloudEvicted: false
+            )
+        }
+    }
+
+    static func shouldClearIntegrityReport(
+        currentReport: LeafspanInkPackageIntegrityReport?,
+        reverifiedReport: LeafspanInkPackageIntegrityReport?
+    ) -> Bool {
+        guard currentReport != nil, let reverifiedReport else { return false }
+        return reverifiedReport.isComplete
+    }
+
+    static func reconcileIntegrityReportAfterPageLoad(
+        currentReport: LeafspanInkPackageIntegrityReport?,
+        verifyIntegrity: () async throws -> LeafspanInkPackageIntegrityReport
+    ) async -> LeafspanInkPackageIntegrityReport? {
+        guard let currentReport else { return nil }
+        guard let reverified = try? await verifyIntegrity() else { return currentReport }
+        return shouldClearIntegrityReport(currentReport: currentReport, reverifiedReport: reverified)
+            ? nil
+            : reverified
+    }
+}
+
+enum IPadHandwrittenPageTurnAction: Equatable {
+    case none
+    case previousPage(targetIndex: Int)
+    case nextPage(targetIndex: Int)
+    case appendNewPage
+}
+
+enum IPadHandwrittenPageTurnPolicy {
+    static let swipeDistanceThreshold: CGFloat = 72
+    static let predictedSwipeThreshold: CGFloat = 140
+    static let pullToAddDistanceThreshold: CGFloat = 96
+
+    static func resolveHorizontalSwipe(
+        translationX: CGFloat,
+        translationY: CGFloat,
+        predictedTranslationX: CGFloat,
+        currentIndex: Int,
+        pageCount: Int,
+        canAppendPage: Bool,
+        isInfiniteCanvas: Bool
+    ) -> IPadHandwrittenPageTurnAction {
+        guard !isInfiniteCanvas, pageCount > 0 else { return .none }
+        let absX = abs(translationX)
+        let absY = abs(translationY)
+        guard absX > absY * 1.35 else { return .none }
+        let qualifiesLeft = translationX <= -swipeDistanceThreshold || predictedTranslationX <= -predictedSwipeThreshold
+        let qualifiesRight = translationX >= swipeDistanceThreshold || predictedTranslationX >= predictedSwipeThreshold
+        if qualifiesRight {
+            return currentIndex > 0 ? .previousPage(targetIndex: currentIndex - 1) : .none
+        }
+        if qualifiesLeft {
+            if currentIndex + 1 < pageCount {
+                return .nextPage(targetIndex: currentIndex + 1)
+            }
+            if canAppendPage && (translationX <= -pullToAddDistanceThreshold || predictedTranslationX <= -predictedSwipeThreshold) {
+                return .appendNewPage
+            }
+        }
+        return .none
+    }
+
+    static func edgePullProgress(
+        translationX: CGFloat,
+        translationY: CGFloat,
+        currentIndex: Int,
+        pageCount: Int,
+        canAppendPage: Bool,
+        isInfiniteCanvas: Bool
+    ) -> Double {
+        guard !isInfiniteCanvas,
+              canAppendPage,
+              pageCount > 0,
+              currentIndex == pageCount - 1,
+              translationX < 0,
+              abs(translationX) > abs(translationY) * 1.25 else {
+            return 0
+        }
+        return min(1, max(0, Double(-translationX / pullToAddDistanceThreshold)))
+    }
+}
+
+extension LeafspanInkPaperTemplate {
+    var localizedTitle: String {
+        switch self {
+        case .dotGrid: String(localized: "Dot Grid")
+        case .lined: String(localized: "Lined")
+        case .grid: String(localized: "Grid")
+        case .cornell: String(localized: "Cornell")
+        case .blank: String(localized: "Blank")
+        }
+    }
+
+    var symbolName: String {
+        switch self {
+        case .dotGrid: "circle.grid.3x3"
+        case .lined: "line.3.horizontal"
+        case .grid: "squareshape.split.3x3"
+        case .cornell: "rectangle.split.2x1"
+        case .blank: "rectangle"
+        }
+    }
+}
+
+extension LeafspanInkPaperColorStyle {
+    var localizedTitle: String {
+        switch self {
+        case .theme: String(localized: "Theme")
+        case .ivory: String(localized: "Ivory")
+        case .white: String(localized: "White")
+        case .coolGray: String(localized: "Cool Gray")
+        case .dark: String(localized: "Dark")
+        }
+    }
+
+    func canvasColor(for theme: IPadActiveTheme) -> Color {
+        switch self {
+        case .theme: theme.canvas
+        case .ivory: Color(red: 0.985, green: 0.968, blue: 0.925)
+        case .white: Color.white
+        case .coolGray: Color(red: 0.945, green: 0.953, blue: 0.965)
+        case .dark: Color(red: 0.118, green: 0.125, blue: 0.141)
+        }
+    }
+
+    func patternColor(for theme: IPadActiveTheme) -> Color {
+        switch self {
+        case .theme: theme.hairline.opacity(0.9)
+        case .ivory: Color(red: 0.56, green: 0.50, blue: 0.40).opacity(0.28)
+        case .white: Color.black.opacity(0.14)
+        case .coolGray: Color(red: 0.35, green: 0.40, blue: 0.48).opacity(0.22)
+        case .dark: Color.white.opacity(0.16)
+        }
+    }
+
+    var swatchSymbolName: String {
+        self == .theme ? "circle.lefthalf.filled" : "circle.fill"
+    }
+}
+
+enum IPadHandwrittenToolStyleHelper {
+    static func inkSwatchLabel(for name: String) -> String {
+        switch name {
+        case "Ink": return String(localized: "Ink Black")
+        case "Blue": return String(localized: "Blue")
+        case "Emerald": return String(localized: "Green")
+        case "Amber": return String(localized: "Orange")
+        case "Crimson": return String(localized: "Red")
+        case "Violet": return String(localized: "Violet")
+        default: return name
+        }
+    }
+
+    static func inkStrokeLabel(for tier: Int) -> String {
+        switch tier {
+        case 0: return String(localized: "Fine Stroke")
+        case 1: return String(localized: "Medium Stroke")
+        default: return String(localized: "Bold Stroke")
+        }
+    }
+
+    static func inkBrushLabel(for style: LeafspanInkBrushStyle) -> String {
+        switch style {
+        case .ballpoint:
+            return String(localized: "Ballpoint")
+        case .fountainPen:
+            return String(localized: "Fountain Pen")
+        case .pencil:
+            return String(localized: "Pencil")
+        case .watercolor:
+            return String(localized: "Watercolor")
+        case .monoline:
+            return String(localized: "Monoline")
+        }
+    }
+
+    static func inkSwatches(for colorScheme: ColorScheme) -> [(name: String, color: LeafspanInkColor, display: Color)] {
+        let primaryInk: LeafspanInkColor = colorScheme == .dark
+            ? LeafspanInkColor(red: 0.92, green: 0.93, blue: 0.95)
+            : LeafspanInkColor(red: 0.14, green: 0.16, blue: 0.20)
+        return [
+            ("Ink", primaryInk, Color(red: primaryInk.red, green: primaryInk.green, blue: primaryInk.blue)),
+            ("Blue", LeafspanInkColor(red: 0.18, green: 0.36, blue: 0.58), Color(red: 0.18, green: 0.36, blue: 0.58)),
+            ("Emerald", LeafspanInkColor(red: 0.16, green: 0.52, blue: 0.41), Color(red: 0.16, green: 0.52, blue: 0.41)),
+            ("Amber", LeafspanInkColor(red: 0.78, green: 0.44, blue: 0.16), Color(red: 0.78, green: 0.44, blue: 0.16)),
+            ("Crimson", LeafspanInkColor(red: 0.76, green: 0.25, blue: 0.25), Color(red: 0.76, green: 0.25, blue: 0.25)),
+            ("Violet", LeafspanInkColor(red: 0.44, green: 0.32, blue: 0.72), Color(red: 0.44, green: 0.32, blue: 0.72)),
+        ]
+    }
+
+    static func presetDisplayName(_ preset: LeafspanInkPaperPreset) -> String {
+        switch preset {
+        case .a4: return "A4"
+        case .a3: return "A3"
+        case .b5: return "B5"
+        case .widescreen16x9: return "16:9"
+        case .infinite: return String(localized: "Infinite")
+        }
+    }
+
+    static func paperSizeLabel(for descriptor: LeafspanInkDocumentDescriptor?, isCompact: Bool) -> String {
+        guard let descriptor else { return "A4" }
+        if descriptor.canvasMode == .infinite {
+            return String(localized: "Infinite")
+        }
+        let sizeTag: String
+        switch descriptor.paperPreset {
+        case .a4: sizeTag = "A4"
+        case .a3: sizeTag = "A3"
+        case .b5: sizeTag = "B5"
+        case .widescreen16x9: sizeTag = "16:9"
+        case .infinite: return String(localized: "Infinite")
+        }
+        if isCompact { return sizeTag }
+        let orientTag = descriptor.orientation == .landscape
+            ? String(localized: "Landscape")
+            : String(localized: "Portrait")
+        return "\(sizeTag) · \(orientTag)"
+    }
+
+    static func brushPresetLabel(
+        for preset: LeafspanInkBrushPreset,
+        swatches: [(name: String, color: LeafspanInkColor, display: Color)]
+    ) -> String {
+        let safeIdx = min(max(preset.swatchIndex, 0), max(0, swatches.count - 1))
+        let colorName = swatches.isEmpty ? "" : inkSwatchLabel(for: swatches[safeIdx].name)
+        let widthName = inkStrokeLabel(for: preset.widthTier)
+        let toolName = preset.kind == .highlighter
+            ? String(localized: "Highlighter")
+            : inkBrushLabel(for: preset.brushStyle)
+        return "\(toolName) · \(colorName) · \(widthName)"
+    }
+}
+
+enum IPadHandwrittenCompositeRenderer {
+    static func renderCompositePageImage(
+        page: LeafspanInkPageDescriptor,
+        payload: Data,
+        nodes: [LeafspanCanvasNode],
+        connectors: [LeafspanCanvasConnector]
+    ) async -> UIImage {
+        let size = CGSize(
+            width: max(320, page.coordinateSpace.canvasSize.width),
+            height: max(320, page.coordinateSpace.canvasSize.height)
+        )
+        let inkRenderer = IPadPencilKitInkPreviewRenderer()
+        let inkImage: UIImage?
+        if !payload.isEmpty,
+           let pngData = try? await inkRenderer.render(
+               payload: payload,
+               format: .pencilKitDrawingV1,
+               page: page,
+               output: .png
+           ) {
+            inkImage = UIImage(data: pngData)
+        } else {
+            inkImage = nil
+        }
+
+        return await Task.detached(priority: .userInitiated) {
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = size.width > 2000 ? 1.0 : 2.0
+            let renderer = UIGraphicsImageRenderer(size: size, format: format)
+            return renderer.image { ctx in
+                UIColor.white.setFill()
+                ctx.fill(CGRect(origin: .zero, size: size))
+
+                if let inkImage {
+                    inkImage.draw(in: CGRect(origin: .zero, size: size))
+                }
+
+                LeafspanSketchCGContextRenderer.drawDiagram(
+                    nodes: nodes,
+                    connectors: connectors,
+                    in: ctx.cgContext,
+                    scale: 1.0,
+                    originOffset: .zero,
+                    compactThumbnail: false
+                )
+            }
+        }.value
+    }
+}
