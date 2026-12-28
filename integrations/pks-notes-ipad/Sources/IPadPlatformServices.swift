@@ -16,6 +16,7 @@ final class IPadPlatformServices: ObservableObject {
     @Published var shareCurrentDocumentTrigger = 0
     @Published var shareRequest: IPadShareRequest?
     @Published var pendingDeepLinkAction: LeafspanDeepLinkAction?
+    @Published var pendingSpotlightDocumentURL: URL?
 
     func requestWorkspacePicker() {
         isWorkspacePickerPresented = true
@@ -67,6 +68,10 @@ final class IPadPlatformServices: ObservableObject {
 
     func share(url: URL) {
         shareRequest = IPadShareRequest(items: [url])
+    }
+
+    func requestOpenSpotlightDocument(at url: URL) {
+        pendingSpotlightDocumentURL = url
     }
 }
 
@@ -495,6 +500,30 @@ enum IPadDeepLinkOpenResolution: Equatable {
     }
 }
 
+enum IPadSpotlightOpenResolution: Equatable {
+    case open(LeafspanDocument)
+    case openCandidate(URL)
+    case waitForWorkspace
+    case dropMissing
+
+    @MainActor
+    static func evaluate(
+        url: URL,
+        in workspace: IPadWorkspaceCoordinator
+    ) -> IPadSpotlightOpenResolution {
+        guard let root = workspace.root else { return .waitForWorkspace }
+        if let doc = workspace.document(at: url) {
+            return .open(doc)
+        }
+        if let candidate = IPadWorkspaceURLResolver.openableDocumentCandidate(at: url, in: root) {
+            return .openCandidate(candidate.url)
+        }
+        return (workspace.hasCompletedFullScan && !workspace.isLoadingWorkspace)
+            ? .dropMissing
+            : .waitForWorkspace
+    }
+}
+
 struct IPadDeepLinkBridgeModifier: ViewModifier {
     @ObservedObject var platform: IPadPlatformServices
     @ObservedObject var workspace: IPadWorkspaceCoordinator
@@ -519,22 +548,45 @@ struct IPadDeepLinkBridgeModifier: ViewModifier {
         }
     }
 
+    private func consumePendingSpotlightIfReady() {
+        guard let url = platform.pendingSpotlightDocumentURL else { return }
+        switch IPadSpotlightOpenResolution.evaluate(url: url, in: workspace) {
+        case .open(let doc):
+            workspace.selectedDocument = doc
+            platform.pendingSpotlightDocumentURL = nil
+        case .openCandidate(let candidateURL):
+            workspace.selectDocument(at: candidateURL)
+            platform.pendingSpotlightDocumentURL = nil
+        case .dropMissing:
+            platform.pendingSpotlightDocumentURL = nil
+        case .waitForWorkspace:
+            break
+        }
+    }
+
     func body(content: Content) -> some View {
         content
             .task {
                 consumePendingDeepLinkIfReady()
+                consumePendingSpotlightIfReady()
             }
             .onChange(of: platform.pendingDeepLinkAction) { _, _ in
                 consumePendingDeepLinkIfReady()
             }
+            .onChange(of: platform.pendingSpotlightDocumentURL) { _, _ in
+                consumePendingSpotlightIfReady()
+            }
             .onChange(of: workspace.root) { _, _ in
                 consumePendingDeepLinkIfReady()
+                consumePendingSpotlightIfReady()
             }
             .onChange(of: workspace.libraryRevision) { _, _ in
                 consumePendingDeepLinkIfReady()
+                consumePendingSpotlightIfReady()
             }
             .onChange(of: workspace.hasCompletedFullScan) { _, _ in
                 consumePendingDeepLinkIfReady()
+                consumePendingSpotlightIfReady()
             }
             .onReceive(NotificationCenter.default.publisher(for: .leafspanMarkdownDidSave)) { notification in
                 if let url = notification.object as? URL {

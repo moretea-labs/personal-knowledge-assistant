@@ -66,12 +66,26 @@ enum IPadSpotlightIdentifierCodec {
 enum IPadSpotlightItemBuilder {
     static let maxSnippetLength = 240
 
+    static func isSymbolicLink(at url: URL, fileManager: FileManager = .default) -> Bool {
+        if let values = try? url.resourceValues(forKeys: [.isSymbolicLinkKey]),
+           values.isSymbolicLink == true {
+            return true
+        }
+        if let attrs = try? fileManager.attributesOfItem(atPath: url.path),
+           let type = attrs[.type] as? FileAttributeType,
+           type == .typeSymbolicLink {
+            return true
+        }
+        return false
+    }
+
     static func buildItem(
         for document: LeafspanDocument,
         workspaceRoot: URL?,
         snippetProvider: (@Sendable (URL) -> String?)? = defaultMarkdownSnippet
     ) -> CSSearchableItem? {
-        guard document.kind.opensInsideLeafspan else { return nil }
+        guard document.kind.opensInsideLeafspan,
+              !isSymbolicLink(at: document.url) else { return nil }
 
         let identifier = IPadSpotlightIdentifierCodec.identifier(for: document.url)
         let contentType = utType(for: document.kind)
@@ -113,14 +127,33 @@ enum IPadSpotlightItemBuilder {
     }
 
     static func defaultMarkdownSnippet(at url: URL) -> String? {
+        guard !isSymbolicLink(at: url),
+              !LeafspanCloudFileInspector.hasEvictedPlaceholder(at: url),
+              !LeafspanCloudFileInspector.isDataless(url) else {
+            return nil
+        }
         guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
         defer { try? handle.close() }
         guard let data = try? handle.read(upToCount: 4096),
-              let raw = String(data: data, encoding: .utf8)
+              let raw = decodeSnippetPrefix(data)
         else {
             return nil
         }
         return sanitizedSnippet(from: raw)
+    }
+
+    private static func decodeSnippetPrefix(_ data: Data) -> String? {
+        if case .success(let decoded) = LeafspanTextEncodingPolicy.decode(data) {
+            return decoded.textNormalizedLF
+        }
+        // A 4KB prefix read may split a multi-byte UTF-8 character at the boundary.
+        for trim in 1...min(3, data.count) {
+            let slice = data.dropLast(trim)
+            if let text = String(data: Data(slice), encoding: .utf8) {
+                return text
+            }
+        }
+        return nil
     }
 
     static func sanitizedSnippet(from markdown: String) -> String? {
@@ -205,6 +238,7 @@ enum IPadSpotlightItemBuilder {
 @MainActor
 final class IPadCoreSpotlightIndexer: ObservableObject {
     static let indexingEnabledKey = "leafspan.ipad.spotlightIndexingEnabled"
+    static let indexedIdentifiersKey = "leafspan.ipad.spotlightIndexedIdentifiers"
 
     @Published private(set) var isIndexingEnabled: Bool
     @Published private(set) var indexedCount: Int = 0
@@ -213,6 +247,8 @@ final class IPadCoreSpotlightIndexer: ObservableObject {
     private let client: IPadSpotlightIndexClient
     private let defaults: UserDefaults
     private var indexedSignatures: [String: IPadSpotlightItemSignature] = [:]
+    private var persistedIdentifiers: Set<String>
+    private var sessionPurgedLockedIdentifiers: Set<String> = []
     private let snippetProvider: (@Sendable (URL) -> String?)?
     private var syncGeneration: UInt64 = 0
 
@@ -224,6 +260,7 @@ final class IPadCoreSpotlightIndexer: ObservableObject {
         self.client = client
         self.defaults = defaults
         self.snippetProvider = snippetProvider
+        self.persistedIdentifiers = Set(defaults.stringArray(forKey: Self.indexedIdentifiersKey) ?? [])
         if defaults.object(forKey: Self.indexingEnabledKey) == nil {
             self.isIndexingEnabled = true
         } else {
@@ -240,7 +277,8 @@ final class IPadCoreSpotlightIndexer: ObservableObject {
         _ documents: [LeafspanDocument],
         workspaceRoot: URL?,
         appLockEnabled: Bool,
-        lockedNotePaths: Set<String> = []
+        lockedNotePaths: Set<String> = [],
+        isFullScanComplete: Bool = true
     ) async {
         syncGeneration &+= 1
         let generation = syncGeneration
@@ -258,7 +296,8 @@ final class IPadCoreSpotlightIndexer: ObservableObject {
         var pendingDocs: [LeafspanDocument] = []
 
         for doc in documents where doc.kind.opensInsideLeafspan {
-            if lockedNotePaths.contains(doc.url.standardizedFileURL.path) {
+            let stdPath = doc.url.standardizedFileURL.path
+            if lockedNotePaths.contains(stdPath) || IPadSpotlightItemBuilder.isSymbolicLink(at: doc.url) {
                 continue
             }
             let identifier = IPadSpotlightIdentifierCodec.identifier(for: doc.url)
@@ -273,7 +312,20 @@ final class IPadCoreSpotlightIndexer: ObservableObject {
             }
         }
 
-        let removedIdentifiers = Array(Set(indexedSignatures.keys).subtracting(nextSignatures.keys))
+        let lockedIdentifiers = Set(
+            lockedNotePaths.map { IPadSpotlightIdentifierCodec.identifier(for: URL(fileURLWithPath: $0)) }
+        )
+        let knownIdentifiers = Set(indexedSignatures.keys).union(persistedIdentifiers)
+        var removedSet = Set<String>()
+        if isFullScanComplete {
+            removedSet.formUnion(knownIdentifiers.subtracting(nextSignatures.keys))
+        } else {
+            // Avoid pruning subfolder entries during shallow Phase 1 startup scans,
+            // while still purging explicitly locked notes immediately.
+            removedSet.formUnion(knownIdentifiers.intersection(lockedIdentifiers))
+        }
+        removedSet.formUnion(lockedIdentifiers.subtracting(sessionPurgedLockedIdentifiers))
+        let removedIdentifiers = Array(removedSet).sorted()
 
         // Build searchable items (including Markdown FileHandle reads) off the main actor.
         let toIndex: [CSSearchableItem]
@@ -302,8 +354,29 @@ final class IPadCoreSpotlightIndexer: ObservableObject {
                 try await client.indexSearchableItems(toIndex)
             }
             guard generation == syncGeneration else { return }
-            indexedSignatures = nextSignatures
-            indexedCount = nextSignatures.count
+            sessionPurgedLockedIdentifiers = sessionPurgedLockedIdentifiers
+                .union(lockedIdentifiers)
+                .intersection(lockedIdentifiers)
+            let nextPersisted: Set<String>
+            if isFullScanComplete {
+                indexedSignatures = nextSignatures
+                nextPersisted = Set(nextSignatures.keys)
+            } else {
+                for id in removedIdentifiers {
+                    indexedSignatures.removeValue(forKey: id)
+                }
+                for (id, sig) in nextSignatures {
+                    indexedSignatures[id] = sig
+                }
+                nextPersisted = persistedIdentifiers
+                    .subtracting(removedIdentifiers)
+                    .union(nextSignatures.keys)
+            }
+            if nextPersisted != persistedIdentifiers {
+                persistedIdentifiers = nextPersisted
+                defaults.set(Array(persistedIdentifiers).sorted(), forKey: Self.indexedIdentifiersKey)
+            }
+            indexedCount = persistedIdentifiers.count
         } catch {
             // Leave previous signature cache untouched so next sync retries cleanly.
         }
@@ -323,6 +396,9 @@ final class IPadCoreSpotlightIndexer: ObservableObject {
         }
         guard generation == syncGeneration else { return }
         indexedSignatures.removeAll()
+        persistedIdentifiers.removeAll()
+        sessionPurgedLockedIdentifiers.removeAll()
+        defaults.removeObject(forKey: Self.indexedIdentifiersKey)
         indexedCount = 0
     }
 }

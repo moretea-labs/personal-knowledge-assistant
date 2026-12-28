@@ -43,46 +43,25 @@ struct LeafspanIPadApp: App {
                 }
                 .task {
                     LeafspanResourceGovernor.shared.start()
-                    await spotlight.syncDocuments(
-                        workspace.flattenedOpenableDocuments,
-                        workspaceRoot: workspace.root,
-                        appLockEnabled: appLock.isEnabled,
-                        lockedNotePaths: appLock.lockedNotePaths
-                    )
+                    await syncSpotlightIndex()
                     await purchases.start()
                 }
                 .onChange(of: workspace.libraryRevision) { _, _ in
-                    Task {
-                        await spotlight.syncDocuments(
-                            workspace.flattenedOpenableDocuments,
-                            workspaceRoot: workspace.root,
-                            appLockEnabled: appLock.isEnabled,
-                            lockedNotePaths: appLock.lockedNotePaths
-                        )
+                    Task { await syncSpotlightIndex() }
+                }
+                .onChange(of: workspace.hasCompletedFullScan) { _, completed in
+                    if completed {
+                        Task { await syncSpotlightIndex() }
                     }
                 }
                 .onChange(of: appLock.isEnabled) { _, _ in
-                    Task {
-                        await spotlight.syncDocuments(
-                            workspace.flattenedOpenableDocuments,
-                            workspaceRoot: workspace.root,
-                            appLockEnabled: appLock.isEnabled,
-                            lockedNotePaths: appLock.lockedNotePaths
-                        )
-                    }
+                    Task { await syncSpotlightIndex() }
                 }
                 .onChange(of: appLock.lockedNotePaths) { _, _ in
                     if !workspace.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                         workspace.updateSearch(workspace.searchQuery)
                     }
-                    Task {
-                        await spotlight.syncDocuments(
-                            workspace.flattenedOpenableDocuments,
-                            workspaceRoot: workspace.root,
-                            appLockEnabled: appLock.isEnabled,
-                            lockedNotePaths: appLock.lockedNotePaths
-                        )
-                    }
+                    Task { await syncSpotlightIndex() }
                 }
                 .onChange(of: appLock.unlockedNotePaths) { _, _ in
                     if !workspace.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -90,14 +69,7 @@ struct LeafspanIPadApp: App {
                     }
                 }
                 .onChange(of: spotlight.isIndexingEnabled) { _, _ in
-                    Task {
-                        await spotlight.syncDocuments(
-                            workspace.flattenedOpenableDocuments,
-                            workspaceRoot: workspace.root,
-                            appLockEnabled: appLock.isEnabled,
-                            lockedNotePaths: appLock.lockedNotePaths
-                        )
-                    }
+                    Task { await syncSpotlightIndex() }
                 }
                 .onReceive(NotificationCenter.default.publisher(for: .leafspanDocumentLocationDidChange)) { notification in
                     guard let oldURL = notification.userInfo?["oldURL"] as? URL else { return }
@@ -106,7 +78,7 @@ struct LeafspanIPadApp: App {
                 }
                 .onContinueUserActivity(CSSearchableItemActionType) { activity in
                     guard let url = IPadSpotlightIdentifierCodec.documentURL(from: activity) else { return }
-                    workspace.selectDocument(at: url)
+                    platform.requestOpenSpotlightDocument(at: url)
                 }
                 .onChange(of: scenePhase) { _, newPhase in
                     LeafspanResourceGovernor.shared.setBackgrounded(newPhase == .background)
@@ -143,12 +115,23 @@ struct LeafspanIPadApp: App {
                 }
                 .onContinueUserActivity(CSSearchableItemActionType) { activity in
                     guard let url = IPadSpotlightIdentifierCodec.documentURL(from: activity) else { return }
-                    workspace.selectDocument(at: url)
+                    platform.requestOpenSpotlightDocument(at: url)
                 }
                 .task {
                     LeafspanResourceGovernor.shared.start()
                     await purchases.start()
                 }
         }
+    }
+
+    @MainActor
+    private func syncSpotlightIndex() async {
+        await spotlight.syncDocuments(
+            workspace.flattenedOpenableDocuments,
+            workspaceRoot: workspace.root,
+            appLockEnabled: appLock.isEnabled,
+            lockedNotePaths: appLock.lockedNotePaths,
+            isFullScanComplete: workspace.hasCompletedFullScan
+        )
     }
 }

@@ -182,4 +182,114 @@ final class LeafspanIPadCoreSpotlightTests: XCTestCase {
         XCTAssertEqual(indexer.indexedCount, 1)
         XCTAssertEqual(client.deletedIdentifierBatches.last, [IPadSpotlightIdentifierCodec.identifier(for: lockedDoc.url)])
     }
+
+    func testDefaultMarkdownSnippetSkipsEvictedAndSymlinksAndDecodesCJKBoundary() throws {
+        let fm = FileManager.default
+        let tempRoot = fm.temporaryDirectory.appendingPathComponent("leafspan-spotlight-snippet-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: tempRoot, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: tempRoot) }
+
+        // 1. Evicted .icloud placeholder without local file
+        let evictedNoteURL = tempRoot.appendingPathComponent("Evicted.md")
+        let placeholderURL = tempRoot.appendingPathComponent(".Evicted.md.icloud")
+        try Data("placeholder".utf8).write(to: placeholderURL)
+        XCTAssertNil(IPadSpotlightItemBuilder.defaultMarkdownSnippet(at: evictedNoteURL))
+
+        // 2. Symlink note is excluded from snippet extraction and Spotlight item creation
+        let targetURL = tempRoot.appendingPathComponent("Target.md")
+        try Data("# Target\nReal content.".utf8).write(to: targetURL)
+        let symlinkURL = tempRoot.appendingPathComponent("Alias.md")
+        try fm.createSymbolicLink(at: symlinkURL, withDestinationURL: targetURL)
+        XCTAssertNil(IPadSpotlightItemBuilder.defaultMarkdownSnippet(at: symlinkURL))
+        let symlinkDoc = LeafspanDocument(url: symlinkURL, kind: .markdown, modifiedAt: Date())
+        XCTAssertNil(IPadSpotlightItemBuilder.buildItem(for: symlinkDoc, workspaceRoot: tempRoot))
+
+        // 3. 4KB prefix read splitting a 3-byte CJK character at byte 4096 still decodes cleanly
+        let cjkNoteURL = tempRoot.appendingPathComponent("LongCJK.md")
+        let prefix = "ab" + String(repeating: "汉", count: 1500) // 2 + 4500 bytes -> splits at 4096
+        try Data(prefix.utf8).write(to: cjkNoteURL)
+        let snippet = IPadSpotlightItemBuilder.defaultMarkdownSnippet(at: cjkNoteURL)
+        XCTAssertNotNil(snippet)
+        XCTAssertTrue(snippet?.hasPrefix("ab汉") == true)
+    }
+
+    func testColdStartPurgesLockedAndExternallyDeletedNotesWithoutShallowScanThrash() async {
+        let defaults = makeDefaults()
+        let root = URL(fileURLWithPath: "/tmp/leafspan-spotlight-cold-\(UUID().uuidString)", isDirectory: true)
+        let topDoc = LeafspanDocument(url: root.appendingPathComponent("Top.md"), kind: .markdown, modifiedAt: Date())
+        let deepDoc = LeafspanDocument(url: root.appendingPathComponent("Sub/Deep.md"), kind: .markdown, modifiedAt: Date())
+        let secretDoc = LeafspanDocument(url: root.appendingPathComponent("Secret.md"), kind: .markdown, modifiedAt: Date())
+        let goneDoc = LeafspanDocument(url: root.appendingPathComponent("Gone.md"), kind: .markdown, modifiedAt: Date())
+
+        let client1 = MockSpotlightIndexClient()
+        let indexer1 = IPadCoreSpotlightIndexer(client: client1, defaults: defaults, snippetProvider: { _ in "Snippet" })
+        await indexer1.syncDocuments(
+            [topDoc, deepDoc, secretDoc, goneDoc],
+            workspaceRoot: root,
+            appLockEnabled: false
+        )
+        XCTAssertEqual(indexer1.indexedCount, 4)
+
+        // Simulate cold relaunch with Secret.md now locked and Gone.md deleted externally.
+        let client2 = MockSpotlightIndexClient()
+        let indexer2 = IPadCoreSpotlightIndexer(client: client2, defaults: defaults, snippetProvider: { _ in "Snippet" })
+        let lockedPaths: Set<String> = [secretDoc.url.standardizedFileURL.path]
+
+        // Phase 1 shallow scan (top-level only): purges locked note immediately, preserves Sub/Deep.md.
+        await indexer2.syncDocuments(
+            [topDoc, secretDoc],
+            workspaceRoot: root,
+            appLockEnabled: false,
+            lockedNotePaths: lockedPaths,
+            isFullScanComplete: false
+        )
+        XCTAssertEqual(client2.deletedIdentifierBatches.last, [IPadSpotlightIdentifierCodec.identifier(for: secretDoc.url)])
+        XCTAssertEqual(indexer2.indexedCount, 3)
+
+        // Phase 2 full scan: purges Gone.md while retaining Top.md and Sub/Deep.md.
+        await indexer2.syncDocuments(
+            [topDoc, deepDoc, secretDoc],
+            workspaceRoot: root,
+            appLockEnabled: false,
+            lockedNotePaths: lockedPaths,
+            isFullScanComplete: true
+        )
+        XCTAssertEqual(client2.deletedIdentifierBatches.last, [IPadSpotlightIdentifierCodec.identifier(for: goneDoc.url)])
+        XCTAssertEqual(indexer2.indexedCount, 2)
+    }
+
+    func testSpotlightOpenResolutionWaitsDuringColdStartAndOpensWhenWorkspaceRestores() throws {
+        let fm = FileManager.default
+        let tempRoot = fm.temporaryDirectory.appendingPathComponent("leafspan-spotlight-open-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: tempRoot, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: tempRoot) }
+
+        let noteURL = tempRoot.appendingPathComponent("Target.md")
+        try Data("# Target".utf8).write(to: noteURL)
+
+        let coordinator = IPadWorkspaceCoordinator()
+        XCTAssertEqual(
+            IPadSpotlightOpenResolution.evaluate(url: noteURL, in: coordinator),
+            .waitForWorkspace
+        )
+
+        coordinator.openWorkspaceForUITest(tempRoot)
+        switch IPadSpotlightOpenResolution.evaluate(url: noteURL, in: coordinator) {
+        case .open(let doc):
+            XCTAssertEqual(doc.url.standardizedFileURL.path, noteURL.standardizedFileURL.path)
+        case .openCandidate(let candidateURL):
+            XCTAssertEqual(candidateURL.standardizedFileURL.path, noteURL.standardizedFileURL.path)
+        default:
+            XCTFail("Expected Spotlight resolution to open restored note")
+        }
+
+        let missingURL = tempRoot.appendingPathComponent("Missing.md")
+        // Before full scan finishes, missing item waits rather than dropping early; if scan completed, it drops.
+        let resolution = IPadSpotlightOpenResolution.evaluate(url: missingURL, in: coordinator)
+        if coordinator.hasCompletedFullScan && !coordinator.isLoadingWorkspace {
+            XCTAssertEqual(resolution, .dropMissing)
+        } else {
+            XCTAssertEqual(resolution, .waitForWorkspace)
+        }
+    }
 }
