@@ -960,4 +960,158 @@ final class LeafspanIPadAppLockTests: XCTestCase {
         XCTAssertTrue(authOK)
         XCTAssertNil(controller.lastErrorMessage)
     }
+
+    func testLockingNotePurgesThumbnailDiskAndMemoryCachesAndBlocksPersistingThumbnails() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("leafspan-thumb-lock-tests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let cache = IPadShelfThumbnailCache.shared
+        cache.updateLockState(lockedPaths: [], unlockedPaths: [])
+        cache.clearMemoryCaches()
+        IPadMarkdownMemoryCache.shared.evictAll()
+        IPadLocalImageCache.removeAll()
+        defer {
+            cache.updateLockState(lockedPaths: [], unlockedPaths: [])
+            cache.clearMemoryCaches()
+            IPadMarkdownMemoryCache.shared.evictAll()
+            IPadLocalImageCache.removeAll()
+            try? FileManager.default.removeItem(at: root)
+        }
+
+        let imageURL = root.appendingPathComponent("SecretPhoto.png").standardizedFileURL
+        let noteURL = root.appendingPathComponent("SecretNote.md").standardizedFileURL
+        let renderer = UIGraphicsImageRenderer(size: CGSize(width: 60, height: 60))
+        let pngData = renderer.pngData { ctx in
+            UIColor.systemIndigo.setFill()
+            ctx.fill(CGRect(x: 0, y: 0, width: 60, height: 60))
+        }
+        try pngData.write(to: imageURL)
+        try Data("# Secret Note\nConfidential body line.".utf8).write(to: noteURL)
+
+        let imageDoc = LeafspanDocument(url: imageURL, kind: .image)
+        let noteDoc = LeafspanDocument(url: noteURL, kind: .markdown)
+
+        // Pre-populate disk+memory thumbnail, markdown excerpt, and markdown memory cache while unlocked.
+        let initialThumb = await cache.loadThumbnail(for: imageDoc)
+        let initialExcerpt = await cache.loadMarkdownExcerpt(for: noteDoc)
+        XCTAssertNotNil(initialThumb)
+        XCTAssertEqual(initialExcerpt, "Secret Note\nConfidential body line.")
+
+        var mdState = LeafspanMarkdownDocumentState()
+        mdState.updateDraft("# Secret Note\nConfidential body line.")
+        IPadMarkdownMemoryCache.shared.store(mdState, for: noteURL)
+        XCTAssertNotNil(IPadMarkdownMemoryCache.shared.cachedFast(for: noteURL))
+
+        // Wait deterministically for the background disk-write task, then verify it exists.
+        await cache.flushPendingDiskTasks()
+        let diskDir = try XCTUnwrap(cache.cacheDirectoryURL)
+        var hash: UInt64 = 14695981039346656037
+        for byte in imageDoc.id.utf8 {
+            hash ^= UInt64(byte)
+            hash &*= 1099511628211
+        }
+        let diskPrefix = String(hash, radix: 16) + "_"
+        let entriesBeforeLock = (try? FileManager.default.contentsOfDirectory(at: diskDir, includingPropertiesForKeys: nil)) ?? []
+        let budget = LeafspanResourceGovernor.shared.currentBudget()
+        XCTAssertTrue(
+            entriesBeforeLock.contains(where: { $0.lastPathComponent.hasPrefix(diskPrefix) }),
+            "Expected disk thumbnail with prefix \(diskPrefix); budget=\(budget), entries=\(entriesBeforeLock.map(\.lastPathComponent))"
+        )
+
+        // Lock both items -> caches (including disk thumbnail) must be purged immediately.
+        let controller = makeController()
+        evaluator.nextResult = .authenticated
+        let lockedImg = await controller.setNoteLocked(true, for: imageURL, title: "SecretPhoto")
+        let lockedNote = await controller.setNoteLocked(true, for: noteURL, title: "SecretNote")
+        XCTAssertTrue(lockedImg)
+        XCTAssertTrue(lockedNote)
+        cache.updateLockState(lockedPaths: controller.lockedNotePaths, unlockedPaths: controller.unlockedNotePaths)
+        await cache.flushPendingDiskTasks()
+
+        XCTAssertNil(cache.cachedImage(for: imageURL))
+        XCTAssertNil(cache.cachedExcerpt(for: noteURL))
+        XCTAssertNil(IPadMarkdownMemoryCache.shared.cachedFast(for: noteURL))
+        let entriesAfterLock = (try? FileManager.default.contentsOfDirectory(at: diskDir, includingPropertiesForKeys: nil)) ?? []
+        XCTAssertFalse(entriesAfterLock.contains(where: { $0.lastPathComponent.hasPrefix(diskPrefix) }))
+
+        // Locked items must refuse to render/load thumbnails or excerpts while protected.
+        let blockedThumb = await cache.loadThumbnail(for: imageDoc)
+        let blockedExcerpt = await cache.loadMarkdownExcerpt(for: noteDoc)
+        XCTAssertNil(blockedThumb)
+        XCTAssertNil(blockedExcerpt)
+
+        // Unlock for session -> memory preview works, but disk thumbnail must NEVER be persisted for locked notes.
+        let unlockedImg = await controller.unlockNote(at: imageURL, title: "SecretPhoto")
+        XCTAssertTrue(unlockedImg)
+        cache.updateLockState(lockedPaths: controller.lockedNotePaths, unlockedPaths: controller.unlockedNotePaths)
+        let sessionThumb = await cache.loadThumbnail(for: imageDoc)
+        XCTAssertNotNil(sessionThumb)
+        await cache.flushPendingDiskTasks()
+        let entriesDuringSession = (try? FileManager.default.contentsOfDirectory(at: diskDir, includingPropertiesForKeys: nil)) ?? []
+        XCTAssertFalse(entriesDuringSession.contains(where: { $0.lastPathComponent.hasPrefix(diskPrefix) }))
+
+        // Relocking session purges in-memory thumbnail again.
+        controller.lockNoteNow(imageURL)
+        cache.updateLockState(lockedPaths: controller.lockedNotePaths, unlockedPaths: controller.unlockedNotePaths)
+        XCTAssertNil(cache.cachedImage(for: imageURL))
+    }
+
+    func testEmbeddedImagePrivacyLoaderBlocksLockedImagesAndAllowsUnlockedOnes() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("leafspan-embed-img-lock-\(UUID().uuidString)", isDirectory: true)
+        let assetsDir = root.appendingPathComponent("assets", isDirectory: true)
+        try FileManager.default.createDirectory(at: assetsDir, withIntermediateDirectories: true)
+        IPadLocalImageCache.removeAll()
+        defer {
+            IPadLocalImageCache.removeAll()
+            try? FileManager.default.removeItem(at: root)
+        }
+
+        let noteURL = root.appendingPathComponent("Overview.md").standardizedFileURL
+        let secretImageURL = assetsDir.appendingPathComponent("SecretDiagram.png").standardizedFileURL
+        let renderer = UIGraphicsImageRenderer(size: CGSize(width: 80, height: 80))
+        let pngData = renderer.pngData { ctx in
+            UIColor.systemTeal.setFill()
+            ctx.fill(CGRect(x: 0, y: 0, width: 80, height: 80))
+        }
+        try pngData.write(to: secretImageURL)
+        try Data("# Overview\n![Diagram](assets/SecretDiagram.png)".utf8).write(to: noteURL)
+
+        let canonicalImagePath = secretImageURL.resolvingSymlinksInPath().standardizedFileURL.path
+        let lockedResult = IPadLocalImageResolver.loadImageRespectingPrivacy(
+            path: "assets/SecretDiagram.png",
+            noteURL: noteURL,
+            workspaceRoot: root,
+            protectedPaths: [canonicalImagePath]
+        )
+        if case .locked(let resolved) = lockedResult {
+            XCTAssertEqual(resolved.standardizedFileURL.path, canonicalImagePath)
+        } else {
+            XCTFail("Expected .locked result for protected embedded image, got \(lockedResult)")
+        }
+
+        let unlockedResult = IPadLocalImageResolver.loadImageRespectingPrivacy(
+            path: "assets/SecretDiagram.png",
+            noteURL: noteURL,
+            workspaceRoot: root,
+            protectedPaths: []
+        )
+        if case .image(let img) = unlockedResult {
+            XCTAssertGreaterThan(img.size.width, 0)
+        } else {
+            XCTFail("Expected .image result when unlocked, got \(unlockedResult)")
+        }
+
+        let remoteResult = IPadLocalImageResolver.loadImageRespectingPrivacy(
+            path: "https://example.com/chart.png",
+            noteURL: noteURL,
+            workspaceRoot: root,
+            protectedPaths: [canonicalImagePath]
+        )
+        if case .remote(let remoteURL) = remoteResult {
+            XCTAssertEqual(remoteURL.absoluteString, "https://example.com/chart.png")
+        } else {
+            XCTFail("Expected .remote result for HTTPS image URL")
+        }
+    }
 }

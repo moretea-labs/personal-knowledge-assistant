@@ -3,6 +3,13 @@ import LeafspanShared
 import SwiftUI
 import UIKit
 
+enum IPadLocalImageLoadResult {
+    case remote(URL)
+    case locked(URL)
+    case image(UIImage)
+    case unavailable
+}
+
 enum IPadLocalImageResolver {
     static let supportedExtensions: Set<String> = [
         "png", "jpg", "jpeg", "gif", "tif", "tiff", "webp", "heic"
@@ -160,8 +167,39 @@ enum IPadLocalImageResolver {
         workspaceRoot: URL?,
         maxPixelSize: Int = 1_600
     ) -> UIImage? {
-        guard let fileURL = resolveLocalURL(path: path, noteURL: noteURL, workspaceRoot: workspaceRoot),
-              !IPadCoordinatedFileReader.isEvictedPlaceholder(at: fileURL) else {
+        guard let fileURL = resolveLocalURL(path: path, noteURL: noteURL, workspaceRoot: workspaceRoot) else {
+            return nil
+        }
+        return loadDownsampledImage(resolvedFileURL: fileURL, maxPixelSize: maxPixelSize)
+    }
+
+    static func loadImageRespectingPrivacy(
+        path: String,
+        noteURL: URL?,
+        workspaceRoot: URL?,
+        protectedPaths: Set<String>,
+        maxPixelSize: Int = 1_600
+    ) -> IPadLocalImageLoadResult {
+        if let remote = remoteURL(from: path) {
+            return .remote(remote)
+        }
+        guard let fileURL = resolveLocalURL(path: path, noteURL: noteURL, workspaceRoot: workspaceRoot) else {
+            return .unavailable
+        }
+        if IPadLockedNotePrivacyPolicy.isProtectedURL(fileURL, protectedPaths: protectedPaths) {
+            return .locked(fileURL)
+        }
+        guard let image = loadDownsampledImage(resolvedFileURL: fileURL, maxPixelSize: maxPixelSize) else {
+            return .unavailable
+        }
+        return .image(image)
+    }
+
+    private static func loadDownsampledImage(
+        resolvedFileURL fileURL: URL,
+        maxPixelSize: Int
+    ) -> UIImage? {
+        guard !IPadCoordinatedFileReader.isEvictedPlaceholder(at: fileURL) else {
             return nil
         }
         let attrs = try? FileManager.default.attributesOfItem(atPath: fileURL.path)
@@ -229,6 +267,35 @@ enum IPadLocalImageCache {
         let cost = max(1, Int(image.size.width * image.scale * image.size.height * image.scale * 4))
         cache.setObject(image, forKey: key as NSString, cost: cost)
     }
+
+    static func removeAll() {
+        cache.removeAllObjects()
+    }
+}
+
+struct IPadLockedEmbedPlaceholder: View {
+    let iconSize: CGFloat
+    let minHeight: CGFloat
+    let accessibilityID: String
+
+    @EnvironmentObject private var appearance: IPadAppearanceStore
+
+    var body: some View {
+        VStack(spacing: 6) {
+            Image(systemName: "lock.fill")
+                .font(.system(size: iconSize, weight: .semibold))
+                .foregroundStyle(appearance.theme.accent)
+            Text(String(localized: "Locked"))
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(appearance.theme.ink)
+            Text(String(localized: "Unlock to preview"))
+                .font(.caption2)
+                .foregroundStyle(appearance.theme.mutedInk)
+        }
+        .frame(maxWidth: .infinity, minHeight: minHeight)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier(accessibilityID)
+    }
 }
 
 struct IPadEditorialImageCard: View {
@@ -238,13 +305,16 @@ struct IPadEditorialImageCard: View {
     let workspaceRoot: URL?
 
     @EnvironmentObject private var appearance: IPadAppearanceStore
+    @EnvironmentObject private var appLock: IPadAppLockController
     @State private var localImage: UIImage?
     @State private var remoteURL: URL?
+    @State private var isLockedImage = false
     @State private var isLoading = false
     @State private var isExpanded = false
+    @State private var privacyRevision = 0
 
     private var loadKey: String {
-        "\(path)|\(sourceURL?.standardizedFileURL.path ?? "")|\(workspaceRoot?.standardizedFileURL.path ?? "")"
+        "\(path)|\(sourceURL?.standardizedFileURL.path ?? "")|\(workspaceRoot?.standardizedFileURL.path ?? "")#\(privacyRevision)"
     }
 
     private var captionText: String? {
@@ -295,6 +365,8 @@ struct IPadEditorialImageCard: View {
                                 .frame(maxWidth: .infinity, minHeight: 120)
                         }
                     }
+                } else if isLockedImage {
+                    lockedPlaceholder
                 } else if isLoading {
                     ProgressView()
                         .frame(maxWidth: .infinity, minHeight: 120)
@@ -330,29 +402,49 @@ struct IPadEditorialImageCard: View {
                 }
             }
         }
+        .onChange(of: appLock.contentProtectedNotePaths) { _, _ in
+            privacyRevision &+= 1
+        }
         .task(id: loadKey) {
             localImage = nil
             remoteURL = nil
-            if let remote = IPadLocalImageResolver.remoteURL(from: path) {
-                remoteURL = remote
-                return
-            }
+            isLockedImage = false
             isLoading = true
             let targetPath = path
             let note = sourceURL
             let root = workspaceRoot
-            let decoded = await Task.detached(priority: .utility) {
-                IPadLocalImageResolver.loadDownsampledImage(
+            let protectedPaths = appLock.contentProtectedNotePaths
+            let outcome = await Task.detached(priority: .utility) {
+                IPadLocalImageResolver.loadImageRespectingPrivacy(
                     path: targetPath,
                     noteURL: note,
                     workspaceRoot: root,
+                    protectedPaths: protectedPaths,
                     maxPixelSize: 1_600
                 )
             }.value
             guard !Task.isCancelled else { return }
-            localImage = decoded
+            switch outcome {
+            case .remote(let url):
+                remoteURL = url
+            case .locked:
+                isExpanded = false
+                isLockedImage = true
+            case .image(let decoded):
+                localImage = decoded
+            case .unavailable:
+                break
+            }
             isLoading = false
         }
+    }
+
+    private var lockedPlaceholder: some View {
+        IPadLockedEmbedPlaceholder(
+            iconSize: 22,
+            minHeight: 112,
+            accessibilityID: "leafspan.editorial.imageCard.locked"
+        )
     }
 
     private var unavailablePlaceholder: some View {

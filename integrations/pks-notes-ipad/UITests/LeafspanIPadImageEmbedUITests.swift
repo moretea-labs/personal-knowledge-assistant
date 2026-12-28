@@ -86,7 +86,7 @@ final class LeafspanIPadImageEmbedUITests: XCTestCase {
         let backButton = app.buttons["leafspan.host.backToLibrary"]
         XCTAssertTrue(backButton.waitForExistence(timeout: 10), "Opening Excerpt Check should enter Document Studio")
 
-        let loadedImage = app.images["leafspan.editorial.imageCard.image"]
+        let loadedImage = app.descendants(matching: .any)["leafspan.editorial.imageCard.image"].firstMatch
         XCTAssertTrue(loadedImage.waitForExistence(timeout: 8), "Valid cross-folder image should render in Read mode")
 
         let caption = app.staticTexts["Box Excerpt from Page 4"]
@@ -95,7 +95,7 @@ final class LeafspanIPadImageEmbedUITests: XCTestCase {
         let unavailableLabels = app.staticTexts.matching(identifier: "Image unavailable")
         let missingCaption = app.staticTexts["Missing Asset Check"]
         XCTAssertTrue(missingCaption.waitForExistence(timeout: 6), "Missing asset caption should render")
-        XCTAssertEqual(app.images.matching(identifier: "leafspan.editorial.imageCard.image").count, 1)
+        XCTAssertEqual(app.descendants(matching: .any).matching(identifier: "leafspan.editorial.imageCard.image").count, 1)
         XCTAssertTrue(
             app.staticTexts["Image unavailable"].waitForExistence(timeout: 4)
                 || app.staticTexts["图片不可用"].waitForExistence(timeout: 2),
@@ -120,6 +120,86 @@ final class LeafspanIPadImageEmbedUITests: XCTestCase {
 
         // Verify back navigation cleanly returns to Library
         XCTAssertTrue(backButton.waitForExistence(timeout: 5))
+        backButton.tap()
+        XCTAssertTrue(noteCard.waitForExistence(timeout: 8), "Back navigation should return to Library")
+    }
+
+    @MainActor
+    func testEditorialReaderRedactsLockedEmbeddedImageAndLeafnote() throws {
+        let lockedImageURL = vaultURL
+            .appendingPathComponent("Papers", isDirectory: true)
+            .appendingPathComponent("assets", isDirectory: true)
+            .appendingPathComponent("Excerpt-p4.png")
+
+        let sketchPackageURL = vaultURL.appendingPathComponent("SecretSketch.leafnote", isDirectory: true)
+        try FileManager.default.createDirectory(at: sketchPackageURL, withIntermediateDirectories: true)
+        let manifestJSON = """
+        {
+          "formatVersion": 1,
+          "title": "SecretSketch",
+          "canvasMode": "paged",
+          "pages": [{ "id": "page-1", "index": 0, "paperPreset": "a4", "orientation": "portrait" }],
+          "layers": [],
+          "nodes": [],
+          "connectors": []
+        }
+        """
+        try Data(manifestJSON.utf8).write(to: sketchPackageURL.appendingPathComponent("manifest.json"))
+
+        let hostNoteMD = """
+        # Public Host Note
+
+        ![Locked Excerpt](assets/Excerpt-p4.png)
+
+        ![[SecretSketch.leafnote]]
+        """
+        try hostNoteMD.write(
+            to: vaultURL.appendingPathComponent("Public Host Note.md"),
+            atomically: true,
+            encoding: .utf8
+        )
+
+        let app = XCUIApplication()
+        app.launchArguments += [
+            "-LEAFSPAN_UITEST_WORKSPACE", vaultURL.path,
+            "-LEAFSPAN_UITEST_LOCKED_PATHS", "\(lockedImageURL.path);\(sketchPackageURL.path)",
+            "-leafspan.markdownEditorEngineMode", "classicSource",
+            "-ApplePersistenceIgnoreState", "YES"
+        ]
+        app.launch()
+
+        let noteCard = libraryItem(app, filename: "Public Host Note.md")
+        XCTAssertTrue(noteCard.waitForExistence(timeout: 10), "Public Host Note should appear in Library")
+        noteCard.tap()
+
+        let backButton = app.buttons["leafspan.host.backToLibrary"]
+        XCTAssertTrue(backButton.waitForExistence(timeout: 10), "Opening Public Host Note should enter Document Studio")
+
+        let lockedImagePlaceholder = app.staticTexts["Unlock to preview"].firstMatch
+        XCTAssertTrue(
+            app.otherElements["leafspan.editorial.imageCard.locked"].waitForExistence(timeout: 8)
+                || lockedImagePlaceholder.waitForExistence(timeout: 4),
+            "Locked embedded image must render locked placeholder instead of image content"
+        )
+        XCTAssertFalse(
+            app.descendants(matching: .any)["leafspan.editorial.imageCard.image"].exists,
+            "Locked embedded image must not render image"
+        )
+
+        let lockedSketchCard = app.otherElements["leafspan.editorial.sketchCard.locked"]
+        XCTAssertTrue(
+            lockedSketchCard.waitForExistence(timeout: 6)
+                || app.staticTexts.matching(NSPredicate(format: "label == %@", "Unlock to preview")).count >= 2,
+            "Locked embedded leafnote must render locked placeholder"
+        )
+
+        if let shotDir = ProcessInfo.processInfo.environment["LEAFSPAN_UI_SHOT_DIR"], !shotDir.isEmpty {
+            let dirURL = URL(fileURLWithPath: shotDir, isDirectory: true)
+            try FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
+            try XCUIScreen.main.screenshot().pngRepresentation
+                .write(to: dirURL.appendingPathComponent("locked_embeds_redacted.png"), options: .atomic)
+        }
+
         backButton.tap()
         XCTAssertTrue(noteCard.waitForExistence(timeout: 8), "Back navigation should return to Library")
     }

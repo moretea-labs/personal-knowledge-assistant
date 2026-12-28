@@ -983,6 +983,7 @@
 "Lock Note" = "ノートをロック";
 "Remove Lock" = "ロックを解除";
 "Locked" = "ロック中";
+"Unlock to preview" = "ロック解除してプレビュー";
 "This Note is Locked" = "このノートはロックされています";
 "Unlock “%@” to view its contents." = "「%@」のロックを解除して内容を表示します。";
 "Verify your identity to lock “%@”." = "本人確認して「%@」をロックします。";

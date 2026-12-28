@@ -43,6 +43,7 @@ struct LeafspanIPadApp: App {
                 }
                 .task {
                     LeafspanResourceGovernor.shared.start()
+                    syncThumbnailCacheLockState()
                     await syncSpotlightIndex()
                     await purchases.start()
                 }
@@ -59,6 +60,7 @@ struct LeafspanIPadApp: App {
                     Task { await syncSpotlightIndex() }
                 }
                 .onChange(of: appLock.lockedNotePaths) { _, _ in
+                    syncThumbnailCacheLockState()
                     if !workspace.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                         workspace.updateSearch(workspace.searchQuery)
                     }
@@ -66,6 +68,7 @@ struct LeafspanIPadApp: App {
                     Task { await syncSpotlightIndex() }
                 }
                 .onChange(of: appLock.unlockedNotePaths) { _, _ in
+                    syncThumbnailCacheLockState()
                     if !workspace.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                         workspace.updateSearch(workspace.searchQuery)
                     }
@@ -121,9 +124,18 @@ struct LeafspanIPadApp: App {
                 }
                 .task {
                     LeafspanResourceGovernor.shared.start()
+                    syncThumbnailCacheLockState()
                     await purchases.start()
                 }
         }
+    }
+
+    @MainActor
+    private func syncThumbnailCacheLockState() {
+        IPadShelfThumbnailCache.shared.updateLockState(
+            lockedPaths: appLock.lockedNotePaths,
+            unlockedPaths: appLock.unlockedNotePaths
+        )
     }
 
     @MainActor

@@ -102,6 +102,9 @@ final class IPadShelfThumbnailCache: @unchecked Sendable {
     private var isDiskTrimRunning = false
     private var lastDiskTrimAt: Date = .distantPast
     private var diskWritesSinceLastTrim: Int = 0
+    private var lockedNotePathsSnapshot: Set<String> = []
+    private var contentProtectedNotePathsSnapshot: Set<String> = []
+    private var pendingDiskTasks: [UUID: Task<Void, Never>] = [:]
     private var memoryWarningObserver: NSObjectProtocol?
     private let diskCacheDirectory: URL?
 
@@ -152,16 +155,67 @@ final class IPadShelfThumbnailCache: @unchecked Sendable {
         handleMemoryWarning()
     }
 
+    func updateLockState(lockedPaths: Set<String>, unlockedPaths: Set<String>) {
+        let protectedPaths = lockedPaths.subtracting(unlockedPaths)
+        let (newlyLocked, newlyProtected): (Set<String>, Set<String>) = stateLock.withLock {
+            let addedLocked = lockedPaths.subtracting(lockedNotePathsSnapshot)
+            let addedProtected = protectedPaths.subtracting(contentProtectedNotePathsSnapshot)
+            lockedNotePathsSnapshot = lockedPaths
+            contentProtectedNotePathsSnapshot = protectedPaths
+            return (addedLocked, addedProtected)
+        }
+        if !newlyLocked.isEmpty {
+            removeCachedEntries(matching: Array(newlyLocked), removeDisk: true)
+        }
+        let memoryOnlyPaths = newlyProtected.subtracting(newlyLocked)
+        if !memoryOnlyPaths.isEmpty {
+            removeCachedEntries(matching: Array(memoryOnlyPaths), removeDisk: false)
+        }
+    }
+
+    func invalidateMemoryOnly(url: URL) {
+        let stdPath = url.standardizedFileURL.path
+        removeCachedEntries(matching: [stdPath], removeDisk: false)
+    }
+
+    func flushPendingDiskTasks() async {
+        while true {
+            let tasks = stateLock.withLock { Array(pendingDiskTasks.values) }
+            if tasks.isEmpty { break }
+            for task in tasks {
+                await task.value
+            }
+        }
+    }
+
+    private func isMemoryPreviewBlocked(for url: URL) -> Bool {
+        let protected = stateLock.withLock { contentProtectedNotePathsSnapshot }
+        return IPadLockedNotePrivacyPolicy.isProtectedURL(url, protectedPaths: protected)
+    }
+
+    private func isMemoryPreviewBlocked(forPath standardizedPath: String) -> Bool {
+        let hasProtected = stateLock.withLock { !contentProtectedNotePathsSnapshot.isEmpty }
+        guard hasProtected else { return false }
+        return isMemoryPreviewBlocked(for: URL(fileURLWithPath: standardizedPath))
+    }
+
+    private func isDiskCacheBlocked(for url: URL) -> Bool {
+        let locked = stateLock.withLock { lockedNotePathsSnapshot }
+        return IPadLockedNotePrivacyPolicy.isProtectedURL(url, protectedPaths: locked)
+    }
+
     var cacheDirectoryURL: URL? {
         diskCacheDirectory
     }
 
     func cachedImage(for url: URL) -> UIImage? {
-        imageCache.object(forKey: cacheKey(for: url))
+        guard !isMemoryPreviewBlocked(for: url) else { return nil }
+        return imageCache.object(forKey: cacheKey(for: url))
     }
 
     func cachedImage(forPath standardizedPath: String) -> UIImage? {
-        imageCache.object(forKey: standardizedPath as NSString)
+        guard !isMemoryPreviewBlocked(forPath: standardizedPath) else { return nil }
+        return imageCache.object(forKey: standardizedPath as NSString)
     }
 
     func cachedExcerpt(for url: URL, modifiedAt: Date? = nil) -> String? {
@@ -169,7 +223,8 @@ final class IPadShelfThumbnailCache: @unchecked Sendable {
     }
 
     func cachedExcerpt(forPath standardizedPath: String, modifiedAt: Date? = nil) -> String? {
-        guard let entry = excerptCache.object(forKey: standardizedPath as NSString) else {
+        guard !isMemoryPreviewBlocked(forPath: standardizedPath),
+              let entry = excerptCache.object(forKey: standardizedPath as NSString) else {
             return nil
         }
         if let modifiedAt, entry.modifiedAt != modifiedAt {
@@ -180,7 +235,7 @@ final class IPadShelfThumbnailCache: @unchecked Sendable {
 
     func invalidate(url: URL) {
         let stdPath = url.standardizedFileURL.path
-        removeCachedEntries(matching: [stdPath])
+        removeCachedEntries(matching: [stdPath], removeDisk: true)
     }
 
     func invalidateSubtree(url: URL) {
@@ -203,10 +258,17 @@ final class IPadShelfThumbnailCache: @unchecked Sendable {
         removeCachedEntries(matching: Array(matching))
     }
 
-    private func removeCachedEntries(matching paths: [String]) {
+    private func removeCachedEntries(matching paths: [String], removeDisk: Bool = true) {
         guard !paths.isEmpty else { return }
+        var expandedPaths = Set<String>()
+        expandedPaths.reserveCapacity(paths.count * 2)
+        for rawPath in paths {
+            let url = URL(fileURLWithPath: rawPath).standardizedFileURL
+            expandedPaths.insert(url.path)
+            expandedPaths.insert(url.resolvingSymlinksInPath().standardizedFileURL.path)
+        }
         stateLock.lock()
-        for stdPath in paths {
+        for stdPath in expandedPaths {
             let key = stdPath as NSString
             imageCache.removeObject(forKey: key)
             excerptCache.removeObject(forKey: key)
@@ -215,9 +277,15 @@ final class IPadShelfThumbnailCache: @unchecked Sendable {
         }
         stateLock.unlock()
 
-        let prefixes = Set(paths.map { Self.fnv1aHex($0) + "_" })
-        if let dir = diskCacheDirectory {
-            Task.detached(priority: .background) {
+        let prefixes = Set(expandedPaths.map { Self.fnv1aHex($0) + "_" })
+        if removeDisk, let dir = diskCacheDirectory {
+            let taskID = UUID()
+            let task = Task.detached(priority: .background) { [weak self] in
+                defer {
+                    self?.stateLock.withLock {
+                        _ = self?.pendingDiskTasks.removeValue(forKey: taskID)
+                    }
+                }
                 let fm = FileManager.default
                 if let entries = try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil) {
                     for file in entries where prefixes.contains(where: { file.lastPathComponent.hasPrefix($0) }) {
@@ -225,9 +293,12 @@ final class IPadShelfThumbnailCache: @unchecked Sendable {
                     }
                 }
             }
+            stateLock.withLock {
+                pendingDiskTasks[taskID] = task
+            }
         }
         DispatchQueue.main.async {
-            for stdPath in paths {
+            for stdPath in expandedPaths {
                 NotificationCenter.default.post(
                     name: .leafspanThumbnailDidInvalidate,
                     object: stdPath
@@ -291,40 +362,29 @@ final class IPadShelfThumbnailCache: @unchecked Sendable {
     }
 
     func loadThumbnail(for document: LeafspanDocument) async -> UIImage? {
+        guard !isMemoryPreviewBlocked(for: document.url) else { return nil }
         let key = document.id as NSString
-        if let existing = imageCache.object(forKey: key) {
-            return existing
-        }
+        if let existing = imageCache.object(forKey: key) { return existing }
         guard !Task.isCancelled else { return nil }
 
         let url = document.url
         let docPath = document.id
         let modifiedAt = document.modifiedAt
         let kind = document.kind
-        let diskDir = diskCacheDirectory
 
-        // Fast-path: check persistent disk thumbnail cache before acquiring heavy render slot.
-        if let diskDir,
-           let diskImage = await Task.detached(priority: .userInitiated, operation: {
-               Self.loadDiskThumbnail(for: url, path: docPath, modifiedAt: modifiedAt, in: diskDir)
-           }).value {
-            let cost = Int(diskImage.size.width * diskImage.size.height * diskImage.scale * 4)
-            imageCache.setObject(diskImage, forKey: key, cost: max(1, cost))
-            recordCachedImagePath(docPath)
+        if let diskImage = await loadDiskThumbnailIfAllowed(
+            url: url, path: docPath, modifiedAt: modifiedAt, key: key
+        ) {
             return diskImage
         }
 
-        guard !Task.isCancelled else { return nil }
+        guard !Task.isCancelled, !isMemoryPreviewBlocked(for: url) else { return nil }
         guard !IPadCoordinatedFileReader.isEvictedPlaceholder(at: url) else { return nil }
         guard await renderGate.acquire() else { return nil }
-        defer {
-            Task { await renderGate.release() }
-        }
+        defer { Task { await renderGate.release() } }
 
-        // Re-check memory cache after waiting in queue (another card may have populated it).
-        if let existing = imageCache.object(forKey: key) {
-            return existing
-        }
+        guard !isMemoryPreviewBlocked(for: url) else { return nil }
+        if let existing = imageCache.object(forKey: key) { return existing }
         guard !Task.isCancelled else { return nil }
 
         let generated: UIImage? = await Task.detached(priority: .utility) {
@@ -342,23 +402,64 @@ final class IPadShelfThumbnailCache: @unchecked Sendable {
         }.value
 
         if let generated {
-            let cost = Int(generated.size.width * generated.size.height * generated.scale * 4)
-            imageCache.setObject(generated, forKey: key, cost: max(1, cost))
-            recordCachedImagePath(docPath)
-            if let diskDir,
-               LeafspanResourceGovernor.shared.currentBudget().allowsDiskCacheWrites,
-               !LeafspanResourceGovernor.shared.isLowDiskSpace(at: diskDir) {
-                scheduleDiskTrimIfNeeded(in: diskDir, didWriteFile: true)
-                let writer = Task.detached(priority: .background) {
-                    guard !Task.isCancelled else { return }
-                    Self.saveDiskThumbnail(generated, for: url, path: docPath, modifiedAt: modifiedAt, in: diskDir)
-                }
-                _ = LeafspanResourceGovernor.shared.registerTask(scope: .backgroundPrewarm) {
-                    writer.cancel()
-                }
-            }
+            guard !isMemoryPreviewBlocked(for: url) else { return nil }
+            cacheAndPersistThumbnail(generated, url: url, docPath: docPath, modifiedAt: modifiedAt, key: key)
         }
         return generated
+    }
+
+    private func loadDiskThumbnailIfAllowed(
+        url: URL,
+        path: String,
+        modifiedAt: Date?,
+        key: NSString
+    ) async -> UIImage? {
+        guard !isDiskCacheBlocked(for: url), let diskDir = diskCacheDirectory else { return nil }
+        guard let diskImage = await Task.detached(priority: .userInitiated, operation: {
+            Self.loadDiskThumbnail(for: url, path: path, modifiedAt: modifiedAt, in: diskDir)
+        }).value else {
+            return nil
+        }
+        guard !isMemoryPreviewBlocked(for: url) else { return nil }
+        let cost = Int(diskImage.size.width * diskImage.size.height * diskImage.scale * 4)
+        imageCache.setObject(diskImage, forKey: key, cost: max(1, cost))
+        recordCachedImagePath(path)
+        return diskImage
+    }
+
+    private func cacheAndPersistThumbnail(
+        _ generated: UIImage,
+        url: URL,
+        docPath: String,
+        modifiedAt: Date?,
+        key: NSString
+    ) {
+        let cost = Int(generated.size.width * generated.size.height * generated.scale * 4)
+        imageCache.setObject(generated, forKey: key, cost: max(1, cost))
+        recordCachedImagePath(docPath)
+        guard !isDiskCacheBlocked(for: url),
+              let diskDir = diskCacheDirectory,
+              LeafspanResourceGovernor.shared.currentBudget().allowsDiskCacheWrites,
+              !LeafspanResourceGovernor.shared.isLowDiskSpace(at: diskDir) else {
+            return
+        }
+        scheduleDiskTrimIfNeeded(in: diskDir, didWriteFile: true)
+        let taskID = UUID()
+        let writer = Task.detached(priority: .background) { [weak self] in
+            defer {
+                self?.stateLock.withLock {
+                    _ = self?.pendingDiskTasks.removeValue(forKey: taskID)
+                }
+            }
+            guard !Task.isCancelled else { return }
+            Self.saveDiskThumbnail(generated, for: url, path: docPath, modifiedAt: modifiedAt, in: diskDir)
+        }
+        stateLock.withLock {
+            pendingDiskTasks[taskID] = writer
+        }
+        _ = LeafspanResourceGovernor.shared.registerTask(scope: .backgroundPrewarm) {
+            writer.cancel()
+        }
     }
 
     func loadMarkdownExcerpt(for document: LeafspanDocument) async -> String? {
@@ -366,6 +467,7 @@ final class IPadShelfThumbnailCache: @unchecked Sendable {
     }
 
     func loadMarkdownExcerpt(for url: URL, modifiedAt: Date? = nil) async -> String? {
+        guard !isMemoryPreviewBlocked(for: url) else { return nil }
         let stdPath = url.standardizedFileURL.path
         let key = stdPath as NSString
         if let existing = excerptCache.object(forKey: key),
@@ -378,6 +480,7 @@ final class IPadShelfThumbnailCache: @unchecked Sendable {
         defer {
             Task { await excerptGate.release() }
         }
+        guard !isMemoryPreviewBlocked(for: url) else { return nil }
         if let existing = excerptCache.object(forKey: key),
            modifiedAt == nil || existing.modifiedAt == modifiedAt {
             return existing.text
@@ -390,6 +493,7 @@ final class IPadShelfThumbnailCache: @unchecked Sendable {
         }.value
 
         if let extracted {
+            guard !isMemoryPreviewBlocked(for: url) else { return nil }
             excerptCache.setObject(ExcerptEntry(text: extracted, modifiedAt: modifiedAt), forKey: key)
             recordCachedExcerptPath(stdPath)
         }

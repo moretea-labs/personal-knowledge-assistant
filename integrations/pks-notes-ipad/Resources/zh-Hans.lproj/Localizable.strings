@@ -983,6 +983,7 @@
 "Lock Note" = "锁定笔记";
 "Remove Lock" = "移除锁定";
 "Locked" = "已锁定";
+"Unlock to preview" = "解锁以预览内容";
 "This Note is Locked" = "此笔记已锁定";
 "Unlock “%@” to view its contents." = "解锁“%@”以查看内容。";
 "Verify your identity to lock “%@”." = "验证身份以锁定“%@”。";

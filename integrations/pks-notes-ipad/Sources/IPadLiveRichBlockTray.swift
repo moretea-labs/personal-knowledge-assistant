@@ -686,12 +686,15 @@ private struct IPadLiveImageThumbnailView: View {
     let currentNoteURL: URL?
     let theme: IPadActiveTheme
 
+    @EnvironmentObject private var appLock: IPadAppLockController
     @State private var localImage: UIImage?
     @State private var remoteURL: URL?
+    @State private var isLockedImage = false
     @State private var isLoading = false
+    @State private var privacyRevision = 0
 
     private var loadKey: String {
-        "\(path)|\(currentNoteURL?.standardizedFileURL.path ?? "")|\(workspaceRoot?.standardizedFileURL.path ?? "")"
+        "\(path)|\(currentNoteURL?.standardizedFileURL.path ?? "")|\(workspaceRoot?.standardizedFileURL.path ?? "")#\(privacyRevision)"
     }
 
     var body: some View {
@@ -715,6 +718,8 @@ private struct IPadLiveImageThumbnailView: View {
                         ProgressView()
                     }
                 }
+            } else if isLockedImage {
+                lockedPlaceholder
             } else if isLoading {
                 ProgressView()
             } else {
@@ -722,29 +727,52 @@ private struct IPadLiveImageThumbnailView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .onChange(of: appLock.contentProtectedNotePaths) { _, _ in
+            privacyRevision &+= 1
+        }
         .task(id: loadKey) {
             localImage = nil
             remoteURL = nil
-            if let remote = IPadLocalImageResolver.remoteURL(from: path) {
-                remoteURL = remote
-                return
-            }
+            isLockedImage = false
             isLoading = true
             let targetPath = path
             let note = currentNoteURL
             let root = workspaceRoot
-            let decodedImage: UIImage? = await Task.detached(priority: .utility) {
-                IPadLocalImageResolver.loadDownsampledImage(
+            let protectedPaths = appLock.contentProtectedNotePaths
+            let outcome = await Task.detached(priority: .utility) {
+                IPadLocalImageResolver.loadImageRespectingPrivacy(
                     path: targetPath,
                     noteURL: note,
                     workspaceRoot: root,
+                    protectedPaths: protectedPaths,
                     maxPixelSize: 1_600
                 )
             }.value
             guard !Task.isCancelled else { return }
-            localImage = decodedImage
+            switch outcome {
+            case .remote(let url):
+                remoteURL = url
+            case .locked:
+                isLockedImage = true
+            case .image(let decodedImage):
+                localImage = decodedImage
+            case .unavailable:
+                break
+            }
             isLoading = false
         }
+    }
+
+    private var lockedPlaceholder: some View {
+        VStack(spacing: 4) {
+            Image(systemName: "lock.fill")
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(theme.accent)
+            Text(String(localized: "Locked"))
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(theme.ink.opacity(0.7))
+        }
+        .accessibilityIdentifier("leafspan.liveRichBlock.imageLocked")
     }
 
     private var missingPlaceholder: some View {

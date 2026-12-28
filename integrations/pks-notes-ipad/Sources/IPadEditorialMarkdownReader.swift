@@ -654,11 +654,16 @@ struct IPadInlineLeafnoteCard: View {
 
     @EnvironmentObject private var appearance: IPadAppearanceStore
     @EnvironmentObject private var workspace: IPadWorkspaceCoordinator
+    @EnvironmentObject private var appLock: IPadAppLockController
     @State private var previewImage: UIImage?
     @State private var refreshRevision = 0
 
     private var resolvedDocument: LeafspanDocument? {
         workspace.resolveLeafnoteDocument(target: target, relativeTo: sourceURL)
+    }
+
+    private var isContentProtected: Bool {
+        resolvedDocument.map { appLock.isNoteContentProtected($0.url) } ?? false
     }
 
     private var displayTitle: String {
@@ -764,9 +769,18 @@ struct IPadInlineLeafnoteCard: View {
                 .fill(appearance.theme.hairline)
                 .frame(height: 0.5)
 
-            let activePreview = previewImage ?? resolvedDocument.flatMap { IPadShelfThumbnailCache.shared.cachedImage(for: $0.url) }
+            let activePreview = isContentProtected
+                ? nil
+                : (previewImage ?? resolvedDocument.flatMap { IPadShelfThumbnailCache.shared.cachedImage(for: $0.url) })
             Group {
-                if let activePreview {
+                if isContentProtected {
+                    IPadLockedEmbedPlaceholder(
+                        iconSize: 20,
+                        minHeight: 96,
+                        accessibilityID: "leafspan.editorial.sketchCard.locked"
+                    )
+                    .background(appearance.theme.canvas.opacity(0.65))
+                } else if let activePreview {
                     Image(uiImage: activePreview)
                         .resizable()
                         .scaledToFit()
@@ -831,13 +845,16 @@ struct IPadInlineLeafnoteCard: View {
                 refreshRevision &+= 1
             }
         }
-        .task(id: "\(resolvedDocument?.url.standardizedFileURL.path ?? "")#\(refreshRevision)") {
-            guard let doc = resolvedDocument else { return }
+        .task(id: "\(resolvedDocument?.url.standardizedFileURL.path ?? "")#\(refreshRevision)#\(isContentProtected)") {
+            guard let doc = resolvedDocument, !isContentProtected else {
+                previewImage = nil
+                return
+            }
             if let cached = IPadShelfThumbnailCache.shared.cachedImage(for: doc.url) {
                 previewImage = cached
             } else {
                 let loaded = await IPadShelfThumbnailCache.shared.loadThumbnail(for: doc)
-                if !Task.isCancelled {
+                if !Task.isCancelled && !appLock.isNoteContentProtected(doc.url) {
                     previewImage = loaded
                 }
             }

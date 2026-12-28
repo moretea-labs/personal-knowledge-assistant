@@ -174,7 +174,16 @@ final class IPadAppLockController: ObservableObject {
         let storedDelay = defaults.string(forKey: Self.autoLockDelayKey)
             .flatMap(IPadAppLockAutoLockDelay.init(rawValue:)) ?? .immediately
 
-        let storedLockedNotes = Set(defaults.stringArray(forKey: Self.lockedNotePathsKey) ?? [])
+        var storedLockedNotes = Set(defaults.stringArray(forKey: Self.lockedNotePathsKey) ?? [])
+        let launchArgs = ProcessInfo.processInfo.arguments
+        if launchArgs.contains("-LEAFSPAN_UITEST_WORKSPACE"),
+           let idx = launchArgs.firstIndex(of: "-LEAFSPAN_UITEST_LOCKED_PATHS"),
+           launchArgs.indices.contains(idx + 1) {
+            let extra = launchArgs[idx + 1]
+                .split(separator: ";")
+                .map { URL(fileURLWithPath: String($0)).standardizedFileURL.path }
+            storedLockedNotes.formUnion(extra)
+        }
 
         self.isEnabled = storedEnabled
         self.privacyBlurEnabled = storedBlur
@@ -303,6 +312,7 @@ final class IPadAppLockController: ObservableObject {
             lockedNotePaths.insert(path)
             unlockedNotePaths.remove(path)
             persistLockedNotePaths()
+            purgeCachesForProtectedNotes([url], includeDiskThumbnails: true)
             return true
         } else {
             guard lockedNotePaths.contains(path) else { return true }
@@ -416,10 +426,18 @@ final class IPadAppLockController: ObservableObject {
     }
 
     func lockNoteNow(_ url: URL) {
+        var urlsToPurge: [URL] = []
         if let path = resolvedLockedPath(for: url) {
-            unlockedNotePaths.remove(path)
+            if unlockedNotePaths.remove(path) != nil {
+                urlsToPurge.append(URL(fileURLWithPath: path))
+            }
         }
-        unlockedNotePaths.remove(url.standardizedFileURL.path)
+        if unlockedNotePaths.remove(url.standardizedFileURL.path) != nil {
+            urlsToPurge.append(url)
+        }
+        if !urlsToPurge.isEmpty {
+            purgeCachesForProtectedNotes(urlsToPurge, includeDiskThumbnails: false)
+        }
     }
 
     func inheritLockIfSourceLocked(sourceURL: URL, destinationURL: URL) {
@@ -446,6 +464,7 @@ final class IPadAppLockController: ObservableObject {
         if changed {
             persistLockedNotePaths()
         }
+        purgeCachesForProtectedNotes(urls, includeDiskThumbnails: true)
     }
 
     @discardableResult
@@ -473,7 +492,11 @@ final class IPadAppLockController: ObservableObject {
     }
 
     func lockAllNotesNow() {
+        let previouslyUnlocked = unlockedNotePaths.map { URL(fileURLWithPath: $0) }
         unlockedNotePaths.removeAll()
+        if !previouslyUnlocked.isEmpty {
+            purgeCachesForProtectedNotes(previouslyUnlocked, includeDiskThumbnails: false)
+        }
     }
 
     func reconcileLocationChange(from oldURL: URL, to newURL: URL?) {
@@ -521,7 +544,7 @@ final class IPadAppLockController: ObservableObject {
     }
 
     func lockNow() {
-        unlockedNotePaths.removeAll()
+        lockAllNotesNow()
         guard isEnabled else { return }
         isLocked = true
         isPrivacyShieldVisible = true
@@ -545,7 +568,7 @@ final class IPadAppLockController: ObservableObject {
         case .active:
             let now = nowProvider()
             if shouldRelockNotesOnForeground(now: now) {
-                unlockedNotePaths.removeAll()
+                lockAllNotesNow()
             }
             if isEnabled {
                 if shouldLockOnForeground(now: now) {
@@ -603,6 +626,24 @@ final class IPadAppLockController: ObservableObject {
             lastErrorMessage = message
             return false
         }
+    }
+
+    private func purgeCachesForProtectedNotes(
+        _ urls: [URL],
+        includeDiskThumbnails: Bool
+    ) {
+        guard !urls.isEmpty else { return }
+        for url in urls {
+            let stdURL = url.standardizedFileURL
+            IPadMarkdownMemoryCache.shared.invalidate(url: stdURL)
+            IPadNotebookCoverCache.shared.invalidate(forPath: stdURL.path)
+            if includeDiskThumbnails {
+                IPadShelfThumbnailCache.shared.invalidate(url: stdURL)
+            } else {
+                IPadShelfThumbnailCache.shared.invalidateMemoryOnly(url: stdURL)
+            }
+        }
+        IPadLocalImageCache.removeAll()
     }
 
     private func authenticateInternal(reason: String) async -> IPadAppLockAuthResult {

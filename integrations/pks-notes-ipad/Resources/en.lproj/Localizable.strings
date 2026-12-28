@@ -983,6 +983,7 @@
 "Lock Note" = "Lock Note";
 "Remove Lock" = "Remove Lock";
 "Locked" = "Locked";
+"Unlock to preview" = "Unlock to preview";
 "This Note is Locked" = "This Note is Locked";
 "Unlock “%@” to view its contents." = "Unlock “%@” to view its contents.";
 "Verify your identity to lock “%@”." = "Verify your identity to lock “%@”.";
