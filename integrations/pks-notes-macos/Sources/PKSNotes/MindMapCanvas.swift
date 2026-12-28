@@ -1567,7 +1567,7 @@ struct MindMapCanvas: View {
         .disabled(!projectionIsCurrent)
         .accessibilityIdentifier(accessibilityIdentifier)
         .popover(isPresented: $showingShortcuts, arrowEdge: .bottom) {
-            shortcutHelp
+            MindMapShortcutHelpPopover(language: language)
         }
     }
 
@@ -1861,48 +1861,6 @@ struct MindMapCanvas: View {
                 )
             }
         }
-    }
-
-    private var shortcutHelp: some View {
-        let rows: [(String, String)] = [
-            ("↑ / ↓", "Select previous / next node"),
-            ("← / →", "Parent / child; collapse / expand"),
-            ("⌥ ↑ / ⌥ ↓", "Move node up / down"),
-            ("⌥ ←", "Promote node"),
-            ("⌥ →", "Make child of previous sibling"),
-            ("Tab", "Add Child"),
-            ("Return", "Add Sibling"),
-            ("E", "Rename node"),
-            ("⌘ B / ⌘ I", "Bold / Italic node title"),
-            ("⌘ Return", "Toggle task completion"),
-            ("Space", "Collapse / expand branch"),
-            ("Delete", "Delete Leaf"),
-            ("⌘ Delete", "Delete Branch"),
-            ("⌘ + / ⌘ −", "Zoom in / out"),
-            ("⌘ 0 / ⇧ 1", "Fit map to window"),
-            ("⇧ 0", "Center Root Node"),
-            ("Esc", "Clear selection")
-        ]
-        return VStack(alignment: .leading, spacing: 11) {
-            Text(language.text("Mind Map Shortcuts"))
-                .font(.headline)
-            ForEach(rows, id: \.0) { shortcut, description in
-                HStack(spacing: 14) {
-                    Text(shortcut)
-                        .font(.system(.caption, design: .monospaced, weight: .medium))
-                        .frame(width: 112, alignment: .leading)
-                    Text(language.text(description))
-                        .font(.subheadline)
-                    Spacer(minLength: 0)
-                }
-            }
-            Text(language.text("Shortcuts work when the map is focused, not while editing a node title."))
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .padding(.top, 4)
-        }
-        .padding(18)
-        .frame(width: 410, alignment: .leading)
     }
 
     @MainActor
@@ -2462,458 +2420,189 @@ struct MindMapCanvas: View {
                           branch: Int, dropHeight: CGFloat,
                           exporting: Bool = false) -> some View {
         let presentation = nodePresentations[node.id] ?? MindMapOutline.presentation(for: node.title)
-        let task = MindMapTaskNode.parse(presentation.title)
-        let visibleTitle = task?.title ?? presentation.title
-        let accent = mapStyle.branchColor(branch)
-        let scheme: ColorScheme = colorScheme
-        let highlighted = !exporting && selectedID == node.id
-        let cardRadius = mapStyle.cardRadius
-        HStack(spacing: MindMapNodeCardMetrics.horizontalSpacing) {
-            if mapStyle.usesBranchColors && node.depth > 0 {
-                Capsule()
-                    .fill(accent)
-                    .frame(width: MindMapNodeCardMetrics.branchAccentWidth, height: 24)
-                    .accessibilityHidden(true)
-            }
-            if let task {
-                if exporting {
-                    Image(systemName: task.checked ? "checkmark.square.fill" : "square")
-                        .foregroundStyle(task.checked ? accent : Color.secondary)
-                        .font(.system(size: 14))
-                        .frame(width: MindMapNodeCardMetrics.taskAccessoryWidth, height: 24)
-                        .accessibilityHidden(true)
-                } else {
-                    Button {
-                        if let updated = MindMapTaskNode.toggle(in: source, nodeID: node.id) {
-                            replaceSource(
-                                with: updated,
-                                selectionAfter: .set(node.id),
-                                expecting: MindMapExpectedRebase(
-                                    source: updated, pendingNodeID: node.id, nodeID: node.id
-                                )
-                            )
-                            selectedID = node.id
-                            requestCanvasFocus()
-                        }
-                    } label: {
-                        Image(systemName: task.checked ? "checkmark.square.fill" : "square")
-                            .foregroundStyle(task.checked ? accent : Color.secondary)
-                            .font(.system(size: 14))
-                            .frame(minWidth: MindMapNodeCardMetrics.taskAccessoryWidth, minHeight: 24)
-                    }
-                    .buttonStyle(.plain)
-                    .help(language.text(task.checked ? "Mark task incomplete" : "Mark task complete"))
-                    .accessibilityLabel(language.text(task.checked ? "Mark task incomplete" : "Mark task complete"))
-                    .accessibilityValue(MindMapTaskAccessibility.accessibilityValue(isCompleted: task.checked, language: language))
-                    .accessibilityIdentifier("pks-mind-map-task-\(node.id)")
-                }
-            }
-            if hasChildren {
-                if exporting {
-                    Image(systemName: collapsed.contains(node.id) ? "chevron.right" : "chevron.down")
-                        .font(.system(size: 11, weight: .semibold))
-                        .frame(width: MindMapNodeCardMetrics.disclosureAccessoryWidth, height: 24)
-                        .accessibilityHidden(true)
-                } else {
-                    let disclosureTitle = language.text(
-                        collapsed.contains(node.id) ? "Expand Branch" : "Collapse Branch"
-                    )
-                    Button {
-                        selectedID = node.id
-                        if !collapsed.insert(node.id).inserted { collapsed.remove(node.id) }
-                        requestCanvasFocus()
-                    } label: {
-                        Image(systemName: collapsed.contains(node.id) ? "chevron.right" : "chevron.down")
-                            .font(.system(size: 11, weight: .semibold))
-                            .frame(width: MindMapNodeCardMetrics.disclosureAccessoryWidth, height: 24)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.borderless)
-                    .help(disclosureTitle)
-                    .accessibilityIdentifier("pks-mind-map-disclosure-\(node.id)")
-                    .accessibilityLabel(disclosureTitle)
-                    .accessibilityValue(
-                        MindMapDisclosureAccessibility.accessibilityValue(
-                            isExpanded: !collapsed.contains(node.id), language: language
-                        )
-                    )
-                }
-            } else {
-                Color.clear.frame(width: MindMapNodeCardMetrics.disclosureAccessoryWidth, height: 24)
-            }
-
-            if !exporting && editingNodeID == node.id {
-                TextField(language.text("Node title"), text: $renameTitle)
-                    .textFieldStyle(.plain)
-                    .font(.system(size: node.depth == 0 ? 16 : 14,
-                                  weight: .medium, design: mapStyle.fontDesign))
-                    .focused($titleEditorFocused)
-                    .onKeyPress(.tab, phases: .down) { _ in
-                        _ = performShortcut(.addChild)
-                        return .handled
-                    }
-                    .onSubmit { _ = performShortcut(.addSibling) }
-                    .onExitCommand { finishRename(save: false) }
-                    .onKeyPress(.escape) {
-                        finishRename(save: false)
-                        return .handled
-                    }
-                    .accessibilityIdentifier("pks-mind-map-inline-title")
-                    .onAppear {
-                        Task { @MainActor in
-                            await Task.yield()
-                            titleEditorFocused = true
-                        }
-                    }
-                Button {
-                    finishRename(save: true)
-                } label: {
-                    Image(systemName: "checkmark")
-                        .font(.caption.weight(.semibold))
-                }
-                .buttonStyle(.plain)
-                .help(language.text("Save"))
-                .accessibilityLabel(language.text("Save"))
-                .accessibilityIdentifier("pks-mind-map-inline-save")
-                Button {
-                    finishRename(save: false)
-                } label: {
-                    Image(systemName: "xmark")
-                        .font(.caption)
-                }
-                .buttonStyle(.plain)
-                .foregroundStyle(.secondary)
-                .help(language.text("Cancel"))
-                .accessibilityLabel(language.text("Cancel"))
-                .accessibilityIdentifier("pks-mind-map-inline-cancel")
-            } else {
-                Text(MindMapTitleEmphasis.display(visibleTitle))
-                    .font(.system(size: node.depth == 0 ? 16 : 14,
-                                  weight: node.depth == 0 ? .semibold : .medium,
-                                  design: mapStyle.fontDesign))
-                    .fixedSize(horizontal: false, vertical: true)
-                    .help(visibleTitle)
-                    .accessibilityIdentifier("pks-mind-map-node-\(node.id)")
-                    .accessibilityValue(
-                        MindMapNodeAccessibility.accessibilityValue(
-                            level: node.depth + 1,
-                            isSelected: highlighted,
-                            language: language
-                        )
-                    )
-                    .accessibilityAddTraits(.isButton)
-                    .accessibilityAddTraits(MindMapSelectionAccessibility.selectionTraits(isSelected: highlighted))
-                    .accessibilityRemoveTraits(MindMapSelectionAccessibility.removedSelectionTraits(isSelected: highlighted))
-                    .accessibilityAction {
-                        selectNode(node.id)
-                    }
-            }
-            Spacer(minLength: 0)
-
-            if presentation.links.count == 1, let link = presentation.links.first {
-                if exporting {
-                    Image(systemName: "link")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .accessibilityHidden(true)
-                } else {
-                    Button {
-                        openLink(link.target)
-                    } label: {
-                        Image(systemName: "link")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                    .buttonStyle(.plain)
-                    .help("\(language.text("Open linked source")) · \(link.label)")
-                    .accessibilityLabel("\(language.text("Open linked source")) \(link.label)")
-                    .accessibilityIdentifier("pks-mind-map-node-link-\(node.id)")
-                }
-            } else if presentation.links.count > 1 {
-                if exporting {
-                    HStack(spacing: 3) {
-                        Image(systemName: "link")
-                        Text("\(presentation.links.count)")
-                            .font(.caption2.monospacedDigit())
-                    }
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 6)
-                    .frame(height: 22)
-                    .background(Color.primary.opacity(0.055), in: Capsule())
-                    .accessibilityHidden(true)
-                } else {
-                    Menu {
-                        ForEach(Array(presentation.links.enumerated()), id: \.offset) { _, link in
-                            Button {
-                                openLink(link.target)
-                            } label: {
-                                Label(link.label, systemImage: "link")
-                            }
-                            .help(link.target)
-                        }
-                    } label: {
-                        HStack(spacing: 3) {
-                            Image(systemName: "link")
-                            Text("\(presentation.links.count)")
-                                .font(.caption2.monospacedDigit())
-                        }
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .padding(.horizontal, 6)
-                        .frame(height: 22)
-                        .background(Color.primary.opacity(0.055), in: Capsule())
-                    }
-                    .menuStyle(.borderlessButton)
-                    .menuIndicator(.hidden)
-                    .help(language.text("Open linked source"))
-                    .accessibilityLabel("\(language.text("Open linked source")) \(presentation.links.count)")
-                    .accessibilityIdentifier("pks-mind-map-node-link-\(node.id)")
-                }
-            }
-        }
-        .padding(.horizontal, MindMapNodeCardMetrics.horizontalPadding)
-        .padding(.vertical, MindMapNodeCardMetrics.verticalPadding)
-        .background(
-            RoundedRectangle(cornerRadius: cardRadius)
-                .fill(
-                    highlighted ? accent.opacity(scheme == .dark ? 0.32 : 0.22)
-                                : mapStyle.fill(depth: node.depth, branch: branch, scheme: scheme)
+        MindMapNodeCardView(
+            node: node,
+            presentation: presentation,
+            hasChildren: hasChildren,
+            branch: branch,
+            exporting: exporting,
+            mapStyle: mapStyle,
+            colorScheme: colorScheme,
+            language: language,
+            isSelected: selectedID == node.id,
+            isCollapsed: collapsed.contains(node.id),
+            isEditingThisNode: editingNodeID == node.id,
+            dropTargetDisabled: exporting || editingNodeID != nil || !projectionIsCurrent,
+            dragPayload: MindMapNodeDragPayload(
+                canvasSessionID: dragSessionID,
+                revision: projectedRevision ?? revision,
+                nodeID: node.id
+            ),
+            renameTitle: $renameTitle,
+            titleEditorFocused: $titleEditorFocused,
+            onToggleTask: { toggleTaskCheckbox(nodeID: node.id) },
+            onToggleCollapse: {
+                selectedID = node.id
+                if !collapsed.insert(node.id).inserted { collapsed.remove(node.id) }
+                requestCanvasFocus()
+            },
+            onAddChildFromEditor: { _ = performShortcut(.addChild) },
+            onAddSiblingFromEditor: { _ = performShortcut(.addSibling) },
+            onFinishRename: { finishRename(save: $0) },
+            onSelectNode: { selectNode(node.id) },
+            onDoubleTapRename: { handleNodeDoubleTap(nodeID: node.id) },
+            onOpenLink: openLink,
+            onNodeDrop: { items, location in
+                handleNodeCardDrop(items, location: location, targetNodeID: node.id, dropHeight: dropHeight)
+            },
+            onExternalDrop: { providers in
+                if handlePDFCitationDrop(providers, onto: node.id) { return true }
+                return handleWorkspaceFileDrop(providers, onto: node.id)
+            },
+            makeContextMenuState: {
+                MindMapNodeContextMenuState(
+                    node: node,
+                    hasChildren: hasChildren,
+                    isCollapsed: collapsed.contains(node.id),
+                    isEditingThisNode: editingNodeID == node.id,
+                    isEditingAnyNode: editingNodeID != nil,
+                    canAddNodeFromMenu: projectionReady && projectionBelongsToSelectedDocument,
+                    availability: MindMapOutline.actionAvailability(in: source, nodeID: node.id),
+                    canDeleteBranch: MindMapOutline.deleteNodeSubtree(in: source, nodeID: node.id) != nil,
+                    language: language
                 )
-                .shadow(
-                    color: .black.opacity(mapStyle.nodeShadowOpacity(depth: node.depth)),
-                    radius: mapStyle.nodeShadowRadius,
-                    y: mapStyle.nodeShadowYOffset
-                )
+            },
+            contextMenuHandlers: makeContextMenuHandlers(for: node)
         )
-        .overlay {
-            RoundedRectangle(cornerRadius: cardRadius)
-                .strokeBorder(
-                    highlighted
-                        ? accent.opacity(0.85)
-                        : mapStyle.outline(depth: node.depth, branch: branch),
-                    style: StrokeStyle(
-                        lineWidth: highlighted ? 1.8 : mapStyle.unselectedOutlineWidth
-                    )
-                )
-                .allowsHitTesting(false)
+    }
+
+    private func toggleTaskCheckbox(nodeID: Int) {
+        guard let updated = MindMapTaskNode.toggle(in: source, nodeID: nodeID) else { return }
+        replaceSource(
+            with: updated,
+            selectionAfter: .set(nodeID),
+            expecting: MindMapExpectedRebase(source: updated, pendingNodeID: nodeID, nodeID: nodeID)
+        )
+        selectedID = nodeID
+        requestCanvasFocus()
+    }
+
+    private func handleNodeDoubleTap(nodeID: Int) {
+        guard editingNodeID != nodeID else { return }
+        if editingNodeID != nil {
+            finishRename(save: true)
+            guard editingNodeID == nil else { return }
         }
-        .contentShape(RoundedRectangle(cornerRadius: cardRadius))
-        .modifier(
-            MindMapNodeDropTargetModifier(
-                exporting: exporting || editingNodeID != nil || !projectionIsCurrent,
-                dragPayload: MindMapNodeDragPayload(
-                    canvasSessionID: dragSessionID,
-                    revision: projectedRevision ?? revision,
-                    nodeID: node.id
-                ),
-                accent: accent,
-                cornerRadius: cardRadius,
-                onNodeDrop: { items, location in
-                    // A node move is a Markdown write: never let it race an
-                    // inline title edit or a stale projection.
-                    guard projectionIsCurrent, editingNodeID == nil else { return false }
-                    // Only the committed drop performs Markdown work. Merely
-                    // crossing candidate nodes updates local presentation state.
-                    let ids = Set(nodes.map(\.id))
-                    guard let payload = items.first,
-                          let draggedID = payload.resolve(
-                            in: ids,
-                            target: node.id,
-                            canvasSessionID: dragSessionID,
-                            revision: revision
-                          ) else {
-                        return false
-                    }
-                    guard draggedID != node.id else { return true }
+        selectedID = nodeID
+        beginRename()
+    }
 
-                    let sourceIsList = MindMapOutline.isListNode(
-                        in: source,
-                        nodeID: draggedID
-                    )
-                    let targetIsList = MindMapOutline.isListNode(
-                        in: source,
-                        nodeID: node.id
-                    )
-                    let placement = LeafspanMindMapDropPlacementResolver.placement(
-                        sourceIsList: sourceIsList,
-                        targetIsList: targetIsList,
-                        locationY: Double(location.y),
-                        targetHeight: Double(dropHeight)
-                    )
+    private func handleNodeCardDrop(
+        _ items: [MindMapNodeDragPayload],
+        location: CGPoint,
+        targetNodeID: Int,
+        dropHeight: CGFloat
+    ) -> Bool {
+        // A node move is a Markdown write: never let it race an
+        // inline title edit or a stale projection.
+        guard projectionIsCurrent, editingNodeID == nil else { return false }
+        let ids = Set(nodes.map(\.id))
+        guard let payload = items.first,
+              let draggedID = payload.resolve(
+                in: ids,
+                target: targetNodeID,
+                canvasSessionID: dragSessionID,
+                revision: revision
+              ) else {
+            return false
+        }
+        guard draggedID != targetNodeID else { return true }
 
-                    guard let outcome = MindMapOutline.moveNodeSubtreeWithOutcome(
-                        in: source,
-                        nodeID: draggedID,
-                        relativeTo: node.id,
-                        placement: placement
-                    ) else {
-                        interchangeError = language.text(
-                            "This move is not valid here. Choose a different destination or edit the Markdown directly."
-                        )
-                        return false
-                    }
-                    if placement == .child { collapsed.remove(node.id) }
-                    // The writer reports the moved node's new line index; the
-                    // projection of exactly this source selects it directly.
-                    replaceSource(
-                        with: outcome.source,
-                        action: .move,
-                        selectionAfter: .set(outcome.movedNodeID),
-                        expecting: MindMapExpectedRebase(
-                            source: outcome.source,
-                            pendingNodeID: draggedID,
-                            nodeID: outcome.movedNodeID
-                        )
-                    )
-                    // Keep the original projected ID until the revision task
-                    // rebases it to the moved node's new line index.
-                    selectedID = draggedID
-                    requestCanvasFocus()
-                    return true
-                },
-                onExternalDrop: { providers in
-                    if handlePDFCitationDrop(providers, onto: node.id) { return true }
-                    return handleWorkspaceFileDrop(providers, onto: node.id)
-                }
+        let placement = LeafspanMindMapDropPlacementResolver.placement(
+            sourceIsList: MindMapOutline.isListNode(in: source, nodeID: draggedID),
+            targetIsList: MindMapOutline.isListNode(in: source, nodeID: targetNodeID),
+            locationY: Double(location.y),
+            targetHeight: Double(dropHeight)
+        )
+
+        guard let outcome = MindMapOutline.moveNodeSubtreeWithOutcome(
+            in: source,
+            nodeID: draggedID,
+            relativeTo: targetNodeID,
+            placement: placement
+        ) else {
+            interchangeError = language.text(
+                "This move is not valid here. Choose a different destination or edit the Markdown directly."
+            )
+            return false
+        }
+        if placement == .child { collapsed.remove(targetNodeID) }
+        replaceSource(
+            with: outcome.source,
+            action: .move,
+            selectionAfter: .set(outcome.movedNodeID),
+            expecting: MindMapExpectedRebase(
+                source: outcome.source,
+                pendingNodeID: draggedID,
+                nodeID: outcome.movedNodeID
             )
         )
-        .contextMenu {
-            let availability = MindMapOutline.actionAvailability(in: source, nodeID: node.id)
-            Button(language.text("Add Child"), systemImage: "plus") {
-                // This targets the clicked node, so finish any open edit first
-                // instead of letting "save and continue" anchor on the edited node.
+        selectedID = draggedID
+        requestCanvasFocus()
+        return true
+    }
+
+    private func makeContextMenuHandlers(for node: MindMapNode) -> MindMapNodeContextMenuHandlers {
+        MindMapNodeContextMenuHandlers(
+            onAddChild: {
                 guard commitInlineEditBeforeRetargeting() else { return }
                 selectedID = node.id
                 _ = performShortcut(.addChild)
-            }
-            .disabled(!projectionReady || !projectionBelongsToSelectedDocument)
-            .accessibilityIdentifier("pks-mind-map-context-add-child")
-            Button(language.text("Add Sibling"), systemImage: "plus.square.on.square") {
+            },
+            onAddSibling: {
                 guard commitInlineEditBeforeRetargeting() else { return }
                 selectedID = node.id
                 _ = performShortcut(.addSibling)
-            }
-            .disabled(!projectionReady || !projectionBelongsToSelectedDocument)
-            .accessibilityIdentifier("pks-mind-map-context-add-sibling")
-            Divider()
-            Button(language.text("Rename node"), systemImage: "pencil") {
-                // Same guarded flow as double-click: a failed save keeps the
-                // current editor (and any pending placeholder rollback) intact.
-                guard editingNodeID != node.id else { return }
+            },
+            onBeginRename: {
                 guard commitInlineEditBeforeRetargeting() else { return }
                 selectedID = node.id
                 beginRename()
-            }
-            Button(language.text("Move Up"), systemImage: "arrow.up") {
-                selectedID = node.id
-                _ = performShortcut(.moveUp)
-                restoreCanvasFocusAfterMenu()
-            }
-            .disabled(editingNodeID != nil || !availability.canMoveUp)
-            .accessibilityIdentifier("pks-mind-map-context-move-up")
-            Button(language.text("Move Down"), systemImage: "arrow.down") {
-                selectedID = node.id
-                _ = performShortcut(.moveDown)
-                restoreCanvasFocusAfterMenu()
-            }
-            .disabled(editingNodeID != nil || !availability.canMoveDown)
-            .accessibilityIdentifier("pks-mind-map-context-move-down")
-            Divider()
-            Button(language.text("Promote node"), systemImage: "arrow.left") {
-                selectedID = node.id
-                _ = performShortcut(.promote)
-                restoreCanvasFocusAfterMenu()
-            }
-            .disabled(editingNodeID != nil || !availability.canPromote)
-            .accessibilityIdentifier("pks-mind-map-context-promote")
-            Button(language.text("Make child of previous sibling"), systemImage: "arrow.right") {
+            },
+            onMoveUp: { runNodeMenuShortcut(.moveUp, nodeID: node.id) },
+            onMoveDown: { runNodeMenuShortcut(.moveDown, nodeID: node.id) },
+            onPromote: { runNodeMenuShortcut(.promote, nodeID: node.id) },
+            onDemote: {
                 selectedID = node.id
                 shiftSelected(deeper: true)
                 restoreCanvasFocusAfterMenu()
-            }
-            .disabled(editingNodeID != nil || !availability.canDemote)
-            .accessibilityIdentifier("pks-mind-map-context-demote")
-            Button(language.text("Toggle branch"),
-                   systemImage: collapsed.contains(node.id) ? "chevron.right" : "chevron.down") {
-                selectedID = node.id
-                _ = performShortcut(.toggleBranch)
-                restoreCanvasFocusAfterMenu()
-            }
-            .disabled(editingNodeID != nil || !hasChildren)
-            .accessibilityIdentifier("pks-mind-map-context-toggle-branch")
-            Divider()
-            if let task = MindMapTaskNode.parse(node.title) {
-                Button(language.text("Toggle task completion"),
-                       systemImage: task.checked ? "checkmark.circle.fill" : "circle") {
-                    selectedID = node.id
-                    _ = performShortcut(.toggleTask)
-                    restoreCanvasFocusAfterMenu()
-                }
-                .disabled(editingNodeID != nil)
-                .accessibilityIdentifier("pks-mind-map-context-toggle-task")
-            }
-            Divider()
-            Button(language.text("Bold node title"), systemImage: "bold") {
-                toggleTitleEmphasis(nodeID: node.id, marker: "**")
-            }
-            Button(language.text("Italic node title"), systemImage: "italic") {
-                toggleTitleEmphasis(nodeID: node.id, marker: "*")
-            }
-            Divider()
-            Button(language.text("Link Note"), systemImage: "doc.text") {
-                selectedID = node.id
-                connectNote(node.id)
-            }
-            .accessibilityIdentifier("pks-mind-map-context-link-note")
-            Button(language.text("Link Section"), systemImage: "text.badge.plus") {
-                selectedID = node.id
-                connectSection(node.id)
-            }
-            .accessibilityIdentifier("pks-mind-map-context-link-section")
-            Button(language.text("Create Linked Note"), systemImage: "doc.badge.plus") {
+            },
+            onToggleBranch: { runNodeMenuShortcut(.toggleBranch, nodeID: node.id) },
+            onToggleTask: { runNodeMenuShortcut(.toggleTask, nodeID: node.id) },
+            onBoldTitle: { toggleTitleEmphasis(nodeID: node.id, marker: "**") },
+            onItalicTitle: { toggleTitleEmphasis(nodeID: node.id, marker: "*") },
+            onLinkNote: { selectedID = node.id; connectNote(node.id) },
+            onLinkSection: { selectedID = node.id; connectSection(node.id) },
+            onCreateLinkedNote: {
                 selectedID = node.id
                 createLinkedNote(node.id)
                 restoreCanvasFocusAfterMenu()
-            }
-            .accessibilityIdentifier("pks-mind-map-context-create-linked-note")
-            Button(language.text("Show in Markdown"), systemImage: "text.cursor") {
-                selectedID = node.id
-                revealSource(node.id)
-            }
-            .disabled(editingNodeID != nil)
-            Divider()
-            Button(language.text("Delete Leaf"), systemImage: "trash") {
-                selectedID = node.id
-                _ = performShortcut(.deleteLeaf)
-                restoreCanvasFocusAfterMenu()
-            }
-            .disabled(editingNodeID != nil || !availability.canDeleteLeaf)
-            .accessibilityIdentifier("pks-mind-map-context-delete-leaf")
-            Button(language.text("Delete Branch"), systemImage: "trash.slash", role: .destructive) {
+            },
+            onShowInMarkdown: { selectedID = node.id; revealSource(node.id) },
+            onDeleteLeaf: { runNodeMenuShortcut(.deleteLeaf, nodeID: node.id) },
+            onDeleteBranch: {
                 selectedID = node.id
                 branchDeleteCandidate = MindMapBranchDeleteCandidate(
                     nodeID: node.id, source: source, revision: revision
                 )
             }
-            .disabled(editingNodeID != nil ||
-                      MindMapOutline.deleteNodeSubtree(in: source, nodeID: node.id) == nil)
-            .accessibilityIdentifier("pks-mind-map-context-delete-branch")
-        }
-        // The double-tap must be declared first; otherwise the single tap
-        // recognizes the first click and the rename gesture never fires.
-        .onTapGesture(count: 2) {
-            guard editingNodeID != node.id else { return }
-            if editingNodeID != nil {
-                finishRename(save: true)
-                guard editingNodeID == nil else { return }
-            }
-            selectedID = node.id
-            beginRename()
-        }
-        .onTapGesture {
-            selectNode(node.id)
-        }
+        )
+    }
+
+    private func runNodeMenuShortcut(_ command: MindMapKeyboard.Command, nodeID: Int) {
+        selectedID = nodeID
+        _ = performShortcut(command)
+        restoreCanvasFocusAfterMenu()
     }
 
     @discardableResult

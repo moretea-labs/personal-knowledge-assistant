@@ -273,4 +273,25 @@ final class MindMapFunctionalShortcutsTests: XCTestCase {
             cachedNodes: nodes
         ))
     }
+
+    func testKeyboardCommandMatrixCoversPlainCommandAndModifierGuards() {
+        XCTAssertEqual(MindMapKeyboard.command(for: .upArrow, modifiers: []), .previous)
+        XCTAssertEqual(MindMapKeyboard.command(for: .downArrow, modifiers: []), .next)
+        XCTAssertEqual(MindMapKeyboard.command(for: .leftArrow, modifiers: []), .parentOrCollapse)
+        XCTAssertEqual(MindMapKeyboard.command(for: .rightArrow, modifiers: []), .childOrExpand)
+        XCTAssertEqual(MindMapKeyboard.command(for: .delete, modifiers: []), .deleteLeaf)
+        XCTAssertEqual(MindMapKeyboard.command(for: .space, modifiers: []), .toggleBranch)
+        XCTAssertEqual(MindMapKeyboard.command(for: .escape, modifiers: []), .clearSelection)
+        XCTAssertEqual(MindMapKeyboard.command(for: "e", modifiers: []), .rename)
+        XCTAssertNil(MindMapKeyboard.command(for: .tab, modifiers: .shift))
+        XCTAssertNil(MindMapKeyboard.command(for: "e", modifiers: .control))
+
+        XCTAssertEqual(MindMapKeyboard.command(for: .delete, modifiers: .command), .deleteBranch)
+        XCTAssertNil(MindMapKeyboard.command(for: .delete, modifiers: [.command, .shift]))
+        XCTAssertEqual(MindMapKeyboard.command(for: "-", modifiers: .command), .zoomOut)
+        XCTAssertNil(MindMapKeyboard.command(for: "-", modifiers: [.command, .shift]))
+        XCTAssertEqual(MindMapKeyboard.command(for: "=", modifiers: .command), .zoomIn)
+        XCTAssertEqual(MindMapKeyboard.command(for: "+", modifiers: [.command, .shift]), .zoomIn)
+        XCTAssertNil(MindMapKeyboard.command(for: "0", modifiers: [.command, .shift]))
+    }
 }

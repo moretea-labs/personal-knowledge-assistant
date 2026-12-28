@@ -17,39 +17,57 @@ enum MindMapKeyboard {
 
     static func command(for key: KeyEquivalent, modifiers: EventModifiers) -> Command? {
         if modifiers.contains(.option) {
-            guard !modifiers.contains(.control),
-                  !modifiers.contains(.command),
-                  !modifiers.contains(.shift) else { return nil }
-            switch key {
-            case .upArrow: return .moveUp
-            case .downArrow: return .moveDown
-            case .leftArrow: return .promote
-            case .rightArrow: return .demote
-            default: return nil
-            }
+            return optionCommand(for: key, modifiers: modifiers)
         }
         guard !modifiers.contains(.control) else { return nil }
         if modifiers.contains(.command) {
-            // Cmd+B / Cmd+I / Cmd+Return are owned by the app menu so they
-            // work without relying on canvas first-responder focus. The menu
-            // routes them back here only while a Mind Map is actually mounted.
-            if key == .delete, !modifiers.contains(.shift) { return .deleteBranch }
-            if key == "0", !modifiers.contains(.shift) { return .fit }
-            if key == "-", !modifiers.contains(.shift) { return .zoomOut }
-            if key == "=" || key == "+" { return .zoomIn }
-            return nil
+            return commandModifierCommand(for: key, modifiers: modifiers)
         }
-        // macOS consumes Shift+Tab as backward focus traversal before a
-        // SwiftUI canvas onKeyPress, so do not advertise an unreachable shortcut.
-        if key == .tab, !modifiers.contains(.shift) { return .addChild }
+        if key == .tab {
+            // macOS consumes Shift+Tab as backward focus traversal before a
+            // SwiftUI canvas onKeyPress, so do not advertise an unreachable shortcut.
+            return modifiers.contains(.shift) ? nil : .addChild
+        }
         if modifiers.contains(.shift) {
-            guard !modifiers.contains(.command),
-                  !modifiers.contains(.option),
-                  !modifiers.contains(.control) else { return nil }
-            if key == "1" || key == "!" { return .fit }
-            if key == "0" || key == ")" { return .centerRoot }
-            return nil
+            return shiftCommand(for: key)
         }
+        return plainCommand(for: key)
+    }
+
+    private static func optionCommand(for key: KeyEquivalent, modifiers: EventModifiers) -> Command? {
+        guard modifiers == .option else { return nil }
+        switch key {
+        case .upArrow: return .moveUp
+        case .downArrow: return .moveDown
+        case .leftArrow: return .promote
+        case .rightArrow: return .demote
+        default: return nil
+        }
+    }
+
+    private static func commandModifierCommand(for key: KeyEquivalent, modifiers: EventModifiers) -> Command? {
+        // Cmd+B / Cmd+I / Cmd+Return are owned by the app menu so they
+        // work without relying on canvas first-responder focus. The menu
+        // routes them back here only while a Mind Map is actually mounted.
+        let hasShift = modifiers.contains(.shift)
+        switch key {
+        case .delete where !hasShift: return .deleteBranch
+        case "0" where !hasShift: return .fit
+        case "-" where !hasShift: return .zoomOut
+        case "=", "+": return .zoomIn
+        default: return nil
+        }
+    }
+
+    private static func shiftCommand(for key: KeyEquivalent) -> Command? {
+        switch key {
+        case "1", "!": return .fit
+        case "0", ")": return .centerRoot
+        default: return nil
+        }
+    }
+
+    private static func plainCommand(for key: KeyEquivalent) -> Command? {
         switch key {
         case .upArrow: return .previous
         case .downArrow: return .next
