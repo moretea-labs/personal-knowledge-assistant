@@ -15,6 +15,14 @@ private final class OnceFlag: @unchecked Sendable {
     }
 }
 
+private final class StubDownloadFileManager: FileManager, @unchecked Sendable {
+    var requestedURLs: [URL] = []
+
+    override func startDownloadingUbiquitousItem(at url: URL) throws {
+        requestedURLs.append(url.standardizedFileURL)
+    }
+}
+
 final class CloudWorkspaceCoordinatorTests: XCTestCase {
     private func makeTempDir() throws -> URL {
         let dir = FileManager.default.temporaryDirectory
@@ -167,7 +175,26 @@ final class CloudWorkspaceCoordinatorTests: XCTestCase {
         let folderEvicted = LeafspanCloudFileInspector.evictedItemURLs(under: dir)
         XCTAssertEqual(folderEvicted.map(\.lastPathComponent), [".layer-1.bin.icloud"])
 
-        // Request download returns count without throwing on local test stubs
-        XCTAssertEqual(LeafspanCloudFileInspector.startDownloadingEvictedItems(under: packageURL), 1)
+        // Request download on local non-ubiquitous test stub does not throw and accounts for the stub
+        let localDetailed = LeafspanCloudFileInspector.startDownloadingEvictedItemsDetailed(under: packageURL)
+        XCTAssertEqual(localDetailed.requestedCount + localDetailed.failedItems.count, 1)
+        XCTAssertEqual(
+            LeafspanCloudFileInspector.startDownloadingEvictedItems(under: packageURL),
+            localDetailed.requestedCount
+        )
+
+        // When ubiquitous download succeeds, both detailed and count APIs report 1 requested item
+        let stubFM = StubDownloadFileManager()
+        let stubDetailed = LeafspanCloudFileInspector.startDownloadingEvictedItemsDetailed(
+            under: packageURL,
+            fileManager: stubFM
+        )
+        XCTAssertEqual(stubDetailed.requestedCount, 1)
+        XCTAssertTrue(stubDetailed.isSuccess)
+        XCTAssertEqual(stubFM.requestedURLs, [evictedLayerStub.standardizedFileURL])
+        XCTAssertEqual(
+            LeafspanCloudFileInspector.startDownloadingEvictedItems(under: packageURL, fileManager: stubFM),
+            1
+        )
     }
 }
