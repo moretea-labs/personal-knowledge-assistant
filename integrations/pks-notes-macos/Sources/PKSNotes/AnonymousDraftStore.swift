@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import LeafspanShared
 
@@ -54,8 +55,14 @@ struct AnonymousDraftStore {
             try removeLocked(id)
             return true
         }
+        if Self.isSymbolicLink(at: directory) {
+            throw CocoaError(.fileWriteNoPermission)
+        }
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let file = url(for: id)
+        if Self.isSymbolicLink(at: file) {
+            throw CocoaError(.fileWriteNoPermission)
+        }
         try LeafspanCoordinatedFileIO.coordinatedWrite(Data(markdown.utf8), to: file)
         try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
         return true
@@ -64,7 +71,13 @@ struct AnonymousDraftStore {
     func load(_ id: UUID) throws -> String {
         state.lock.lock()
         defer { state.lock.unlock() }
-        return try String(contentsOf: url(for: id), encoding: .utf8)
+        let file = url(for: id)
+        guard Self.isReadableRegularFile(at: file) else {
+            throw FileManager.default.fileExists(atPath: file.path) || Self.isSymbolicLink(at: file)
+                ? CocoaError(.fileReadNoPermission)
+                : CocoaError(.fileReadNoSuchFile)
+        }
+        return try String(contentsOf: file, encoding: .utf8)
     }
 
     func remove(_ id: UUID) throws {
@@ -88,7 +101,9 @@ struct AnonymousDraftStore {
     }
 
     private func displayNameOverrideLocked(for id: UUID) -> String? {
-        guard let data = try? Data(contentsOf: metadataURL(for: id)),
+        let metadataFile = metadataURL(for: id)
+        guard Self.isReadableRegularFile(at: metadataFile),
+              let data = try? Data(contentsOf: metadataFile),
               let metadata = try? JSONDecoder().decode(Metadata.self, from: data) else { return nil }
         let name = metadata.displayName.trimmingCharacters(in: .whitespacesAndNewlines)
         return name.isEmpty ? nil : name
@@ -101,9 +116,15 @@ struct AnonymousDraftStore {
         }
         state.lock.lock()
         defer { state.lock.unlock() }
+        if Self.isSymbolicLink(at: directory) {
+            throw CocoaError(.fileWriteNoPermission)
+        }
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let data = try JSONEncoder().encode(Metadata(displayName: name))
         let file = metadataURL(for: id)
+        if Self.isSymbolicLink(at: file) {
+            throw CocoaError(.fileWriteNoPermission)
+        }
         try LeafspanCoordinatedFileIO.coordinatedWrite(data, to: file)
         try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
         return name
@@ -118,6 +139,7 @@ struct AnonymousDraftStore {
         return urls.compactMap { file in
             guard file.pathExtension.lowercased() == "md",
                   let id = UUID(uuidString: file.deletingPathExtension().lastPathComponent),
+                  Self.isReadableRegularFile(at: file),
                   let content = try? String(contentsOf: file, encoding: .utf8),
                   Self.hasContent(content) else { return nil }
             let modifiedAt = (try? file.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
@@ -128,6 +150,26 @@ struct AnonymousDraftStore {
                 modifiedAt: modifiedAt
             )
         }.sorted { $0.modifiedAt > $1.modifiedAt }
+    }
+
+    private static func isSymbolicLink(at url: URL) -> Bool {
+        var info = Darwin.stat()
+        guard url.standardizedFileURL.path.withCString({ Darwin.lstat($0, &info) }) == 0 else {
+            return false
+        }
+        return (info.st_mode & mode_t(S_IFMT)) == mode_t(S_IFLNK)
+    }
+
+    private static func isReadableRegularFile(at url: URL) -> Bool {
+        let target = url.standardizedFileURL
+        var info = Darwin.stat()
+        guard target.path.withCString({ Darwin.lstat($0, &info) }) == 0,
+              (info.st_mode & mode_t(S_IFMT)) == mode_t(S_IFREG),
+              (info.st_flags & UInt32(SF_DATALESS)) == 0,
+              !LeafspanCloudFileInspector.hasEvictedPlaceholder(at: target) else {
+            return false
+        }
+        return true
     }
 
     static func hasContent(_ markdown: String) -> Bool {

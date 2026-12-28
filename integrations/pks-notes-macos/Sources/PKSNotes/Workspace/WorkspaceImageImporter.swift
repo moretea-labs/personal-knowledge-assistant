@@ -1,4 +1,5 @@
 import AppKit
+import Darwin
 import Foundation
 import LeafspanShared
 
@@ -13,6 +14,18 @@ struct WorkspaceImageImporter {
 
     nonisolated static func isCloudEvicted(_ url: URL) -> Bool {
         WorkspaceFiles.isDataless(url) || LeafspanCloudFileInspector.hasEvictedPlaceholder(at: url)
+    }
+
+    nonisolated static func isReadableRegularImageSource(_ url: URL) -> Bool {
+        let target = url.standardizedFileURL
+        guard !isCloudEvicted(target) else { return false }
+        var info = Darwin.stat()
+        guard target.path.withCString({ Darwin.lstat($0, &info) }) == 0,
+              (info.st_mode & mode_t(S_IFMT)) == mode_t(S_IFREG),
+              (info.st_flags & UInt32(SF_DATALESS)) == 0 else {
+            return false
+        }
+        return true
     }
 
     func importClipboardImageAsync(for targetNote: URL? = nil, host: Host) async -> String? {
@@ -62,7 +75,7 @@ struct WorkspaceImageImporter {
 
         let stored = await Task.detached(priority: .userInitiated) {
             () -> StoredWorkspaceImageAttachment? in
-            guard !Self.isCloudEvicted(sourceURL),
+            guard Self.isReadableRegularImageSource(sourceURL),
                   let sourceData = try? Data(contentsOf: sourceURL) else { return nil }
             return WorkspaceFiles.storePNGImageAttachment(
                 sourceData,
@@ -99,7 +112,7 @@ struct WorkspaceImageImporter {
         defer {
             if acquiredScope { sourceURL.stopAccessingSecurityScopedResource() }
         }
-        guard !Self.isCloudEvicted(sourceURL),
+        guard Self.isReadableRegularImageSource(sourceURL),
               let data = try? Data(contentsOf: sourceURL),
               let image = NSImage(data: data) else { return nil }
         return importImage(image, stem: "image", altText: "Image", host: host)

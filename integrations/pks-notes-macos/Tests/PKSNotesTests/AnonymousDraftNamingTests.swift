@@ -241,6 +241,34 @@ final class AnonymousDraftNamingTests: XCTestCase {
         XCTAssertNil(defaults.dictionary(forKey: AnonymousDraftFolderRegistry.workspacesDefaultsKey))
     }
 
+    func testDraftStoreRejectsSymlinkedBodyAndMetadataWithoutFollowingLinks() throws {
+        let base = FileManager.default.temporaryDirectory
+            .appendingPathComponent("Leafspan-Draft-Symlink-\(UUID().uuidString)", isDirectory: true)
+        let directory = base.appendingPathComponent("Drafts", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: base) }
+
+        let secret = base.appendingPathComponent("secret.md")
+        try "# Secret\n\nDo not read or overwrite".write(to: secret, atomically: true, encoding: .utf8)
+        let secretMeta = base.appendingPathComponent("secret.json")
+        try Data("{\"displayName\":\"Leaked\"}".utf8).write(to: secretMeta)
+
+        let id = UUID()
+        let draftLink = directory.appendingPathComponent("\(id.uuidString.lowercased()).md")
+        let metaLink = directory.appendingPathComponent("\(id.uuidString.lowercased()).json")
+        try FileManager.default.createSymbolicLink(at: draftLink, withDestinationURL: secret)
+        try FileManager.default.createSymbolicLink(at: metaLink, withDestinationURL: secretMeta)
+
+        let store = AnonymousDraftStore(directory: directory)
+        XCTAssertThrowsError(try store.load(id))
+        XCTAssertThrowsError(try store.save("# Overwrite", id: id))
+        XCTAssertThrowsError(try store.rename(id, to: "Safe Name"))
+        XCTAssertNil(store.displayNameOverride(for: id))
+        XCTAssertTrue(store.summaries().isEmpty)
+        XCTAssertEqual(try String(contentsOf: secret, encoding: .utf8), "# Secret\n\nDo not read or overwrite")
+        XCTAssertEqual(try String(contentsOf: secretMeta, encoding: .utf8), "{\"displayName\":\"Leaked\"}")
+    }
+
     private func waitUntil(
         timeout: Duration = .seconds(5),
         _ condition: @escaping @MainActor () -> Bool

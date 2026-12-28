@@ -73,10 +73,9 @@ final class WorkspaceDocumentPersistenceCoordinator {
             }
             if actualStamp != expectedStamp {
                 // File Provider hydration/metadata updates may change ctime without
-                // changing Markdown. Verify the single authoritative file content
+                // changing Markdown. Verify the single authoritative regular file content
                 // before classifying the stamp drift as an external edit.
-                guard let diskData = try? Data(contentsOf: note),
-                      case .success(let decoded) = LeafspanTextEncodingPolicy.decode(diskData),
+                guard let decoded = WorkspaceFiles.readDecodedMarkdownSync(at: note),
                       decoded.textNormalizedLF == LeafspanLineEnding.normalizeToLF(expectedBaseline) else {
                     return .conflict
                 }

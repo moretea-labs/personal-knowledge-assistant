@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import ImageIO
 import LeafspanShared
@@ -600,7 +601,7 @@ final class IPadShelfThumbnailCache: @unchecked Sendable {
         in directory: URL
     ) -> UIImage? {
         guard let cacheURL = diskCacheURL(for: url, path: path, modifiedAt: modifiedAt, in: directory),
-              FileManager.default.fileExists(atPath: cacheURL.path),
+              isReadableRegularDiskCacheFile(cacheURL),
               let data = try? Data(contentsOf: cacheURL, options: [.mappedIfSafe]),
               let image = UIImage(data: data) else {
             return nil
@@ -616,10 +617,31 @@ final class IPadShelfThumbnailCache: @unchecked Sendable {
         in directory: URL
     ) {
         guard let cacheURL = diskCacheURL(for: url, path: path, modifiedAt: modifiedAt, in: directory),
+              !isSymbolicLink(cacheURL),
               let jpeg = image.jpegData(compressionQuality: 0.78) else {
             return
         }
         try? jpeg.write(to: cacheURL, options: [.atomic])
+    }
+
+    private nonisolated static func isSymbolicLink(_ url: URL) -> Bool {
+        var info = Darwin.stat()
+        guard url.standardizedFileURL.path.withCString({ Darwin.lstat($0, &info) }) == 0 else {
+            return false
+        }
+        return (info.st_mode & mode_t(S_IFMT)) == mode_t(S_IFLNK)
+    }
+
+    private nonisolated static func isReadableRegularDiskCacheFile(_ url: URL) -> Bool {
+        let target = url.standardizedFileURL
+        var info = Darwin.stat()
+        guard target.path.withCString({ Darwin.lstat($0, &info) }) == 0,
+              (info.st_mode & mode_t(S_IFMT)) == mode_t(S_IFREG),
+              (info.st_flags & UInt32(SF_DATALESS)) == 0,
+              !LeafspanCloudFileInspector.hasEvictedPlaceholder(at: target) else {
+            return false
+        }
+        return true
     }
 
     private nonisolated static func fnv1aHex(_ string: String) -> String {

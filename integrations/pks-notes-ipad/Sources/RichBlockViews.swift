@@ -1,3 +1,4 @@
+import Darwin
 import LeafspanShared
 import SwiftUI
 import UIKit
@@ -766,7 +767,12 @@ final class IPadRichAssetSchemeHandler: NSObject, WKURLSchemeHandler {
     }()
 
     static func cachedAssetData(at fileURL: URL) -> Data? {
-        guard !IPadCoordinatedFileReader.isEvictedPlaceholder(at: fileURL) else {
+        let target = fileURL.standardizedFileURL
+        var info = Darwin.stat()
+        guard target.path.withCString({ Darwin.lstat($0, &info) }) == 0,
+              (info.st_mode & mode_t(S_IFMT)) == mode_t(S_IFREG),
+              (info.st_flags & UInt32(SF_DATALESS)) == 0,
+              !IPadCoordinatedFileReader.isEvictedPlaceholder(at: target) else {
             return nil
         }
         let attrs = try? FileManager.default.attributesOfItem(atPath: fileURL.path)

@@ -105,6 +105,54 @@ final class ImageImportAsyncTests: XCTestCase {
     }
 
     @MainActor
+    func testFileImageImportRejectsSymbolicLinkWithoutAttachment() async throws {
+        let base = FileManager.default.temporaryDirectory
+            .appendingPathComponent("Leafspan-Symlink-Image-\(UUID().uuidString)", isDirectory: true)
+        let root = base.appendingPathComponent("Workspace", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: base) }
+
+        let note = root.appendingPathComponent("Note.md")
+        try "# Note".write(to: note, atomically: true, encoding: .utf8)
+
+        let bitmap = try XCTUnwrap(NSBitmapImageRep(
+            bitmapDataPlanes: nil,
+            pixelsWide: 2,
+            pixelsHigh: 2,
+            bitsPerSample: 8,
+            samplesPerPixel: 4,
+            hasAlpha: true,
+            isPlanar: false,
+            colorSpaceName: .deviceRGB,
+            bytesPerRow: 0,
+            bitsPerPixel: 0
+        ))
+        bitmap.setColor(.systemGreen, atX: 0, y: 0)
+        let png = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
+        let realSource = base.appendingPathComponent("real.png")
+        try png.write(to: realSource)
+
+        let symlink = base.appendingPathComponent("link.png")
+        try FileManager.default.createSymbolicLink(at: symlink, withDestinationURL: realSource)
+
+        XCTAssertFalse(WorkspaceImageImporter.isReadableRegularImageSource(symlink))
+
+        let model = NotesModel()
+        XCTAssertTrue(model.openWorkspace(root))
+        model.openNote(note)
+        await waitForNote(model, note)
+
+        let asyncImported = await model.importImageAsync(from: symlink)
+        XCTAssertNil(asyncImported)
+        XCTAssertNil(model.importImage(from: symlink))
+        XCTAssertFalse(
+            FileManager.default.fileExists(
+                atPath: root.appendingPathComponent("attachments", isDirectory: true).path
+            )
+        )
+    }
+
+    @MainActor
     private func waitForNote(_ model: NotesModel, _ url: URL) async {
         for _ in 0..<150 {
             if model.selected == url && !model.loadingNote { return }
