@@ -252,56 +252,61 @@ struct IPadPDFPageManagerSheet: View {
             thumbnailCache[cacheKey] = rendered
         }
         .contextMenu {
+            pageContextMenu(for: pageNumber, isBookmarked: isBookmarked)
+        }
+    }
+
+    @ViewBuilder
+    private func pageContextMenu(for pageNumber: Int, isBookmarked: Bool) -> some View {
+        Button {
+            toggleBookmark(for: pageNumber)
+        } label: {
+            Label(
+                isBookmarked ? String(localized: "Remove Bookmark") : String(localized: "Add Bookmark"),
+                systemImage: isBookmarked ? "bookmark.slash" : "bookmark"
+            )
+        }
+        Divider()
+        Button {
+            rotatePage(pageNumber, clockwise: true)
+        } label: {
+            Label(String(localized: "Rotate Right"), systemImage: "rotate.right")
+        }
+        Button {
+            rotatePage(pageNumber, clockwise: false)
+        } label: {
+            Label(String(localized: "Rotate Left"), systemImage: "rotate.left")
+        }
+        Button {
+            insertBlankPage(after: pageNumber)
+        } label: {
+            Label(String(localized: "Insert Blank Page After"), systemImage: "doc.badge.plus")
+        }
+        if pageNumber > 1 {
             Button {
-                toggleBookmark(for: pageNumber)
+                movePage(from: pageNumber, to: pageNumber - 1)
             } label: {
-                Label(
-                    isBookmarked ? String(localized: "Remove Bookmark") : String(localized: "Add Bookmark"),
-                    systemImage: isBookmarked ? "bookmark.slash" : "bookmark"
-                )
+                Label(String(localized: "Move Earlier"), systemImage: "arrow.left")
             }
-            Divider()
+        }
+        if pageNumber < pageCount {
             Button {
-                rotatePage(pageNumber, clockwise: true)
+                movePage(from: pageNumber, to: pageNumber + 1)
             } label: {
-                Label(String(localized: "Rotate Right"), systemImage: "rotate.right")
+                Label(String(localized: "Move Later"), systemImage: "arrow.right")
             }
-            Button {
-                rotatePage(pageNumber, clockwise: false)
+        }
+        Divider()
+        Button {
+            extractPages([pageNumber])
+        } label: {
+            Label(String(localized: "Extract Page as PDF"), systemImage: "square.and.arrow.up")
+        }
+        if pageCount > 1 {
+            Button(role: .destructive) {
+                deletePage(pageNumber)
             } label: {
-                Label(String(localized: "Rotate Left"), systemImage: "rotate.left")
-            }
-            Button {
-                insertBlankPage(after: pageNumber)
-            } label: {
-                Label(String(localized: "Insert Blank Page After"), systemImage: "doc.badge.plus")
-            }
-            if pageNumber > 1 {
-                Button {
-                    movePage(from: pageNumber, to: pageNumber - 1)
-                } label: {
-                    Label(String(localized: "Move Earlier"), systemImage: "arrow.left")
-                }
-            }
-            if pageNumber < pageCount {
-                Button {
-                    movePage(from: pageNumber, to: pageNumber + 1)
-                } label: {
-                    Label(String(localized: "Move Later"), systemImage: "arrow.right")
-                }
-            }
-            Divider()
-            Button {
-                extractPages([pageNumber])
-            } label: {
-                Label(String(localized: "Extract Page as PDF"), systemImage: "square.and.arrow.up")
-            }
-            if pageCount > 1 {
-                Button(role: .destructive) {
-                    deletePage(pageNumber)
-                } label: {
-                    Label(String(localized: "Delete Page"), systemImage: "trash")
-                }
+                Label(String(localized: "Delete Page"), systemImage: "trash")
             }
         }
     }

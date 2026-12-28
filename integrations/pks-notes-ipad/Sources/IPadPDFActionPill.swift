@@ -32,7 +32,7 @@ enum IPadPDFActionPillLayoutPolicy {
     }
 }
 
-private extension View {
+extension View {
     func pdfPillInteractiveTarget() -> some View {
         frame(
             minWidth: IPadPDFActionPillLayoutPolicy.minimumInteractiveTarget,
@@ -195,178 +195,42 @@ struct IPadPDFActionPill<SearchPopover: View, OutlinePopover: View, HighlightsPo
     }
 
     private var compactMoreMenu: some View {
-        Menu {
-            if hasPageReference {
-                Button {
-                    onCiteAction()
-                } label: {
-                    Label(
-                        copiedReference ? String(localized: "Copied") : String(localized: "Cite"),
-                        systemImage: copiedReference ? "checkmark" : (showsStudyNote ? "text.badge.plus" : "quote.opening")
-                    )
-                }
-            }
-            if let onShowPageManager {
-                Button {
-                    onShowPageManager()
-                } label: {
-                    Label(String(localized: "Pages & Bookmarks"), systemImage: "square.grid.2x2")
-                }
-                .accessibilityIdentifier("leafspan.pdf.pageManager.menuItem")
-            }
-            if hasOutlineItems {
-                Button {
-                    var outline = isOutlinePresented.wrappedValue
-                    IPadPDFModalCoordinationPolicy.clearCompetingModals(
-                        for: .outline,
-                        isOutlinePresented: &outline,
-                        showsHighlights: &showsPDFHighlights,
-                        showsSearch: &showsPDFSearch,
-                        showsDictation: &showsPDFDictation
-                    )
-                    onToggleOutline()
-                } label: {
-                    Label(String(localized: "Outline"), systemImage: "list.bullet.indent")
-                }
-            }
-            Button {
-                var outline = isOutlinePresented.wrappedValue
-                IPadPDFModalCoordinationPolicy.clearCompetingModals(
-                    for: .highlights,
-                    isOutlinePresented: &outline,
-                    showsHighlights: &showsPDFHighlights,
-                    showsSearch: &showsPDFSearch,
-                    showsDictation: &showsPDFDictation
-                )
-                if outline != isOutlinePresented.wrappedValue {
-                    isOutlinePresented.wrappedValue = outline
-                }
-                onShowHighlights()
-            } label: {
-                let totalCount = highlightsCount + citedRegionsCount
-                Label(
-                    totalCount == 0
-                        ? String(localized: "Highlights")
-                        : "\(String(localized: "Highlights")) (\(totalCount))",
-                    systemImage: "list.bullet.rectangle"
-                )
-            }
-            Divider()
-            Button {
-                onPrimaryHighlight()
-            } label: {
-                Label(String(localized: "Highlight"), systemImage: "highlighter")
-            }
-            Button {
-                onAddStickyNote()
-            } label: {
-                Label(String(localized: "Add Note"), systemImage: "note.text.badge.plus")
-            }
-            Button {
-                onToggleRegionExcerpt()
-            } label: {
-                Label(String(localized: "Box Excerpt"), systemImage: isRegionExcerptMode ? "crop.rotate" : "crop")
-            }
-            Button {
-                onToggleInkMode()
-            } label: {
-                Label(String(localized: "Draw on PDF"), systemImage: isPDFInkMode ? "pencil.tip.crop.circle.fill" : "pencil.tip.crop.circle")
-            }
-            Button {
-                onToggleDarkComfort()
-            } label: {
-                Label(String(localized: "PDF Dark Comfort"), systemImage: pdfDarkComfort ? "moon.stars.fill" : "moon.stars")
-            }
-            .accessibilityIdentifier("leafspan.pdf.darkComfort")
-            if let onSelectScrollDirection {
-                Menu {
-                    Button {
-                        onSelectScrollDirection(.vertical)
-                    } label: {
-                        Label(
-                            String(localized: "Vertical Scroll"),
-                            systemImage: scrollDirection == .vertical ? "checkmark" : "arrow.up.and.down"
-                        )
-                    }
-                    Button {
-                        onSelectScrollDirection(.horizontal)
-                    } label: {
-                        Label(
-                            String(localized: "Horizontal Paging"),
-                            systemImage: scrollDirection == .horizontal ? "checkmark" : "arrow.left.and.right"
-                        )
-                    }
-                } label: {
-                    Label(String(localized: "Page Layout"), systemImage: scrollDirection == .horizontal ? "arrow.left.and.right" : "arrow.up.and.down")
-                }
-                .accessibilityIdentifier("leafspan.pdf.displayMode.compact")
-            }
-            Divider()
-            if hasStudyNote {
-                Button {
-                    onToggleStudyNote()
-                } label: {
-                    Label(
-                        showsStudyNote
-                            ? String(localized: "Hide Study Note")
-                            : String(localized: "Show Study Note"),
-                        systemImage: showsStudyNote ? "rectangle" : "rectangle.split.2x1"
-                    )
-                }
-            }
-            Button {
-                onChooseStudyNote()
-            } label: {
-                Label(String(localized: "Choose Study Note"), systemImage: "doc.text")
-            }
-            Button {
-                onCreateStudyNote()
-            } label: {
-                Label(String(localized: "New Study Note"), systemImage: "doc.badge.plus")
-            }
-            Button {
-                onCreateHandwrittenStudyNote()
-            } label: {
-                Label(String(localized: "New Handwritten Study Note"), systemImage: "pencil.and.scribble")
-            }
-            Button {
-                onCreateMindMapFromPDF()
-            } label: {
-                Label(String(localized: "Project to Mind Map"), systemImage: "point.3.connected.trianglepath.dotted")
-            }
-            Button {
-                onInsertTaskExcerpt()
-            } label: {
-                Label(String(localized: "Add as Task"), systemImage: "checklist")
-            }
-            if let onShowExport {
-                Divider()
-                Button {
-                    onShowExport()
-                } label: {
-                    Label(String(localized: "Export & Print"), systemImage: "square.and.arrow.up")
-                }
-                .accessibilityIdentifier("leafspan.pdf.export.menuItem")
-            }
-            if hasStudyNote, hasPageReference {
-                Divider()
-                Button {
-                    onInsertPageReference()
-                } label: {
-                    Label(
-                        String(localized: "Insert Page Reference"),
-                        systemImage: "text.badge.plus"
-                    )
-                }
-            }
-        } label: {
-            Image(systemName: "ellipsis.circle")
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle((isPDFInkMode || isRegionExcerptMode || showsStudyNote) ? theme.accent : theme.ink)
-                .pdfPillInteractiveTarget()
-        }
-        .accessibilityLabel(String(localized: "More Actions"))
-        .accessibilityIdentifier("leafspan.pdf.more")
+        IPadPDFCompactMoreMenu(
+            hasPageReference: hasPageReference,
+            copiedReference: copiedReference,
+            hasOutlineItems: hasOutlineItems,
+            isOutlinePresented: isOutlinePresented,
+            showsPDFHighlights: $showsPDFHighlights,
+            showsPDFSearch: $showsPDFSearch,
+            showsPDFDictation: $showsPDFDictation,
+            highlightsCount: highlightsCount,
+            citedRegionsCount: citedRegionsCount,
+            isPDFInkMode: isPDFInkMode,
+            isRegionExcerptMode: isRegionExcerptMode,
+            pdfDarkComfort: pdfDarkComfort,
+            scrollDirection: scrollDirection,
+            hasStudyNote: hasStudyNote,
+            showsStudyNote: showsStudyNote,
+            theme: theme,
+            onCiteAction: onCiteAction,
+            onShowPageManager: onShowPageManager,
+            onToggleOutline: onToggleOutline,
+            onShowHighlights: onShowHighlights,
+            onPrimaryHighlight: onPrimaryHighlight,
+            onAddStickyNote: onAddStickyNote,
+            onToggleRegionExcerpt: onToggleRegionExcerpt,
+            onToggleInkMode: onToggleInkMode,
+            onToggleDarkComfort: onToggleDarkComfort,
+            onSelectScrollDirection: onSelectScrollDirection,
+            onToggleStudyNote: onToggleStudyNote,
+            onChooseStudyNote: onChooseStudyNote,
+            onCreateStudyNote: onCreateStudyNote,
+            onCreateHandwrittenStudyNote: onCreateHandwrittenStudyNote,
+            onCreateMindMapFromPDF: onCreateMindMapFromPDF,
+            onInsertTaskExcerpt: onInsertTaskExcerpt,
+            onShowExport: onShowExport,
+            onInsertPageReference: onInsertPageReference
+        )
     }
 
     private var divider: some View {
@@ -440,17 +304,13 @@ struct IPadPDFActionPill<SearchPopover: View, OutlinePopover: View, HighlightsPo
         Button {
             onPrimaryInteraction?()
             if !showsPDFSearch {
-                var outline = isOutlinePresented.wrappedValue
-                IPadPDFModalCoordinationPolicy.clearCompetingModals(
+                IPadPDFActionPillModalBridge.preparePresentation(
                     for: .search,
-                    isOutlinePresented: &outline,
-                    showsHighlights: &showsPDFHighlights,
-                    showsSearch: &showsPDFSearch,
-                    showsDictation: &showsPDFDictation
+                    isOutlinePresented: isOutlinePresented,
+                    showsHighlights: $showsPDFHighlights,
+                    showsSearch: $showsPDFSearch,
+                    showsDictation: $showsPDFDictation
                 )
-                if outline != isOutlinePresented.wrappedValue {
-                    isOutlinePresented.wrappedValue = outline
-                }
             }
             showsPDFSearch.toggle()
         } label: {
@@ -501,17 +361,13 @@ struct IPadPDFActionPill<SearchPopover: View, OutlinePopover: View, HighlightsPo
     private var citedBadgeButton: some View {
         Button {
             onPrimaryInteraction?()
-            var outline = isOutlinePresented.wrappedValue
-            IPadPDFModalCoordinationPolicy.clearCompetingModals(
+            IPadPDFActionPillModalBridge.preparePresentation(
                 for: .highlights,
-                isOutlinePresented: &outline,
-                showsHighlights: &showsPDFHighlights,
-                showsSearch: &showsPDFSearch,
-                showsDictation: &showsPDFDictation
+                isOutlinePresented: isOutlinePresented,
+                showsHighlights: $showsPDFHighlights,
+                showsSearch: $showsPDFSearch,
+                showsDictation: $showsPDFDictation
             )
-            if outline != isOutlinePresented.wrappedValue {
-                isOutlinePresented.wrappedValue = outline
-            }
             onShowHighlights()
         } label: {
             HStack(spacing: 4) {
@@ -533,112 +389,30 @@ struct IPadPDFActionPill<SearchPopover: View, OutlinePopover: View, HighlightsPo
     }
 
     private var highlightMenu: some View {
-        Menu {
-            Button {
-                pdfLastMarkupTypeKey = "highlight"
-                pdfLastMarkupColorKey = "yellow"
-                highlightRequest = .add(color: UIColor.systemYellow.withAlphaComponent(0.45), subtype: .highlight)
-            } label: {
-                Label(String(localized: "Yellow"), systemImage: "highlighter")
-            }
-            Button {
-                pdfLastMarkupTypeKey = "highlight"
-                pdfLastMarkupColorKey = "green"
-                highlightRequest = .add(color: UIColor.systemGreen.withAlphaComponent(0.38), subtype: .highlight)
-            } label: {
-                Label(String(localized: "Green"), systemImage: "highlighter")
-            }
-            Button {
-                pdfLastMarkupTypeKey = "highlight"
-                pdfLastMarkupColorKey = "blue"
-                highlightRequest = .add(color: UIColor.systemBlue.withAlphaComponent(0.32), subtype: .highlight)
-            } label: {
-                Label(String(localized: "Blue"), systemImage: "highlighter")
-            }
-            Button {
-                pdfLastMarkupTypeKey = "highlight"
-                pdfLastMarkupColorKey = "pink"
-                highlightRequest = .add(color: UIColor.systemPink.withAlphaComponent(0.36), subtype: .highlight)
-            } label: {
-                Label(String(localized: "Pink"), systemImage: "highlighter")
-            }
-            Divider()
-            Button {
-                pdfLastMarkupTypeKey = "underline"
-                highlightRequest = .add(color: UIColor.systemBlue.withAlphaComponent(0.85), subtype: .underline)
-            } label: {
-                Label(String(localized: "Underline"), systemImage: "underline")
-            }
-            Button {
-                pdfLastMarkupTypeKey = "strikeOut"
-                highlightRequest = .add(color: UIColor.systemRed.withAlphaComponent(0.82), subtype: .strikeOut)
-            } label: {
-                Label(String(localized: "Strikethrough"), systemImage: "strikethrough")
-            }
-            Button {
-                onAddStickyNote()
-            } label: {
-                Label(String(localized: "Add Note"), systemImage: "note.text.badge.plus")
-            }
-            Divider()
-            Button(role: .destructive) {
-                highlightRequest = .removeInSelection
-            } label: {
-                Label(String(localized: "Remove Highlight on Selection"), systemImage: "eraser")
-            }
-            if canUndo {
-                Button {
-                    onUndo()
-                } label: {
-                    Label(String(localized: "Undo Last Markup"), systemImage: "arrow.uturn.backward")
-                }
-            }
-            if canRedo {
-                Button {
-                    onRedo()
-                } label: {
-                    Label(String(localized: "Redo"), systemImage: "arrow.uturn.forward")
-                }
-            }
-            Button {
-                onClearSelection()
-            } label: {
-                Label(String(localized: "Clear Selection"), systemImage: "xmark.circle")
-            }
-            Divider()
-            Button {
-                onShowHighlights()
-            } label: {
-                let totalCount = highlightsCount + citedRegionsCount
-                Label(
-                    totalCount == 0
-                        ? String(localized: "Highlights")
-                        : "\(String(localized: "Highlights")) (\(totalCount))",
-                    systemImage: "list.bullet.rectangle"
-                )
-            }
-        } label: {
-            Image(systemName: "highlighter")
-                .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(hasSelectedAnnotation ? theme.accent : theme.ink)
-                .pdfPillInteractiveTarget()
-        } primaryAction: {
-            onPrimaryInteraction?()
-            onPrimaryHighlight()
-        }
-        .accessibilityLabel(String(localized: "Highlight"))
-        .accessibilityIdentifier("leafspan.pdf.highlight")
-        .popover(
-            isPresented: Binding(
-                get: {
-                    IPadPDFHighlightsFollowUpPolicy.presentationKind(isCompact: isCompact) == .popover
-                        && showsPDFHighlights
-                },
-                set: { showsPDFHighlights = $0 }
-            )
-        ) {
-            highlightsPopover().adaptivePopoverFrame(width: 340, height: 420)
-        }
+        IPadPDFHighlightMenu(
+            isCompact: isCompact,
+            isOutlinePresented: isOutlinePresented,
+            showsPDFHighlights: $showsPDFHighlights,
+            showsPDFSearch: $showsPDFSearch,
+            showsPDFDictation: $showsPDFDictation,
+            highlightRequest: $highlightRequest,
+            pdfLastMarkupTypeKey: $pdfLastMarkupTypeKey,
+            pdfLastMarkupColorKey: $pdfLastMarkupColorKey,
+            hasSelectedAnnotation: hasSelectedAnnotation,
+            canUndo: canUndo,
+            canRedo: canRedo,
+            highlightsCount: highlightsCount,
+            citedRegionsCount: citedRegionsCount,
+            theme: theme,
+            onPrimaryInteraction: onPrimaryInteraction,
+            onPrimaryHighlight: onPrimaryHighlight,
+            onAddStickyNote: onAddStickyNote,
+            onUndo: onUndo,
+            onRedo: onRedo,
+            onClearSelection: onClearSelection,
+            onShowHighlights: onShowHighlights,
+            highlightsPopover: highlightsPopover
+        )
     }
 
     private var pageManagerButton: some View {
@@ -783,63 +557,20 @@ struct IPadPDFActionPill<SearchPopover: View, OutlinePopover: View, HighlightsPo
 
     private var studyNoteMenu: some View {
         Menu {
-            if hasStudyNote {
-                Button {
-                    onToggleStudyNote()
-                } label: {
-                    Label(
-                        showsStudyNote
-                            ? String(localized: "Hide Study Note")
-                            : String(localized: "Show Study Note"),
-                        systemImage: showsStudyNote ? "rectangle" : "rectangle.split.2x1"
-                    )
-                }
-            }
-            Button {
-                onChooseStudyNote()
-            } label: {
-                Label(String(localized: "Choose Study Note"), systemImage: "doc.text")
-            }
-            Button {
-                onCreateStudyNote()
-            } label: {
-                Label(String(localized: "New Study Note"), systemImage: "doc.badge.plus")
-            }
-            Button {
-                onCreateHandwrittenStudyNote()
-            } label: {
-                Label(String(localized: "New Handwritten Study Note"), systemImage: "pencil.and.scribble")
-            }
-            Button {
-                onCreateMindMapFromPDF()
-            } label: {
-                Label(String(localized: "Project to Mind Map"), systemImage: "point.3.connected.trianglepath.dotted")
-            }
-            Button {
-                onInsertTaskExcerpt()
-            } label: {
-                Label(String(localized: "Add as Task"), systemImage: "checklist")
-            }
-            if let onShowExport {
-                Divider()
-                Button {
-                    onShowExport()
-                } label: {
-                    Label(String(localized: "Export & Print"), systemImage: "square.and.arrow.up")
-                }
-                .accessibilityIdentifier("leafspan.pdf.export.studyMenuItem")
-            }
-            if hasStudyNote, hasPageReference {
-                Divider()
-                Button {
-                    onInsertPageReference()
-                } label: {
-                    Label(
-                        String(localized: "Insert Page Reference"),
-                        systemImage: "text.badge.plus"
-                    )
-                }
-            }
+            IPadPDFStudyNoteMenuItems(
+                hasStudyNote: hasStudyNote,
+                showsStudyNote: showsStudyNote,
+                hasPageReference: hasPageReference,
+                exportAccessibilityIdentifier: "leafspan.pdf.export.studyMenuItem",
+                onToggleStudyNote: onToggleStudyNote,
+                onChooseStudyNote: onChooseStudyNote,
+                onCreateStudyNote: onCreateStudyNote,
+                onCreateHandwrittenStudyNote: onCreateHandwrittenStudyNote,
+                onCreateMindMapFromPDF: onCreateMindMapFromPDF,
+                onInsertTaskExcerpt: onInsertTaskExcerpt,
+                onShowExport: onShowExport,
+                onInsertPageReference: onInsertPageReference
+            )
         } label: {
             Image(systemName: showsStudyNote ? "rectangle.split.2x1.fill" : "rectangle.split.2x1")
                 .font(.system(size: 14, weight: .semibold))

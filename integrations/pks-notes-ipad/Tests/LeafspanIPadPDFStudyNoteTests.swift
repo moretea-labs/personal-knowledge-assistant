@@ -1,5 +1,6 @@
 import LeafspanShared
 import PDFKit
+import SwiftUI
 import XCTest
 @testable import Leafspan
 
@@ -718,5 +719,38 @@ final class LeafspanIPadPDFStudyNoteTests: XCTestCase {
         XCTAssertTrue(noteContent.isNoteOnly)
         XCTAssertEqual(noteContent.primaryText, "Ask instructor about Theorem 4.")
         XCTAssertNil(noteContent.revealedNoteText)
+    }
+
+    func testPDFActionPillModalBridgeClearsCompetingModalsAndPresetsMatchDefaults() {
+        var outline = true
+        var highlights = false
+        var search = true
+        var dictation = true
+
+        IPadPDFActionPillModalBridge.preparePresentation(
+            for: .highlights,
+            isOutlinePresented: Binding(get: { outline }, set: { outline = $0 }),
+            showsHighlights: Binding(get: { highlights }, set: { highlights = $0 }),
+            showsSearch: Binding(get: { search }, set: { search = $0 }),
+            showsDictation: Binding(get: { dictation }, set: { dictation = $0 })
+        )
+        XCTAssertFalse(outline)
+        XCTAssertFalse(search)
+        XCTAssertFalse(dictation)
+        XCTAssertFalse(highlights)
+
+        highlights = true
+        IPadPDFActionPillModalBridge.preparePresentation(
+            for: .search,
+            isOutlinePresented: Binding(get: { outline }, set: { outline = $0 }),
+            showsHighlights: Binding(get: { highlights }, set: { highlights = $0 }),
+            showsSearch: Binding(get: { search }, set: { search = $0 }),
+            showsDictation: Binding(get: { dictation }, set: { dictation = $0 })
+        )
+        XCTAssertFalse(highlights)
+
+        let presets = IPadPDFHighlightPreset.defaults
+        XCTAssertEqual(presets.map(\.key), ["yellow", "green", "blue", "pink"])
+        XCTAssertTrue(presets.allSatisfy { !$0.title.isEmpty })
     }
 }
