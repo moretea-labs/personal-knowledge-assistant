@@ -160,4 +160,87 @@ final class LeafspanIPadPDFJumpBackUITests: XCTestCase {
         backButton.tap()
         XCTAssertTrue(noteCard.waitForExistence(timeout: 8), "Back navigation should return cleanly to Library")
     }
+
+    @MainActor
+    func testPDFStudyReviewPreservesProgressAcrossJumpAndShowsRestart() throws {
+        let pdfURL = vaultURL.appendingPathComponent("Sample Paper.pdf")
+        let doc = try XCTUnwrap(PDFDocument(url: pdfURL))
+        let p1 = try XCTUnwrap(doc.page(at: 0))
+        let p2 = try XCTUnwrap(doc.page(at: 1))
+        let h1 = PDFAnnotation(bounds: CGRect(x: 64, y: 660, width: 240, height: 24), forType: .highlight, withProperties: nil)
+        h1.color = .systemYellow
+        h1.contents = "Review page 1 intro"
+        p1.addAnnotation(h1)
+        let h2 = PDFAnnotation(bounds: CGRect(x: 64, y: 640, width: 260, height: 24), forType: .highlight, withProperties: nil)
+        h2.color = .systemGreen
+        h2.contents = "Verify theorem on page 2"
+        p2.addAnnotation(h2)
+        XCTAssertTrue(doc.write(to: pdfURL))
+
+        let app = XCUIApplication()
+        app.launchArguments += [
+            "-LEAFSPAN_UITEST_WORKSPACE", vaultURL.path,
+            "-ApplePersistenceIgnoreState", "YES"
+        ]
+        app.launch()
+
+        let pdfCard = libraryItem(app, filename: "Sample Paper.pdf")
+        XCTAssertTrue(pdfCard.waitForExistence(timeout: 10), "Seeded PDF should appear in Library")
+        pdfCard.tap()
+
+        func openHighlightsReview() {
+            let highlightPill = app.buttons["leafspan.pdf.highlight"]
+            XCTAssertTrue(highlightPill.waitForExistence(timeout: 8))
+            highlightPill.press(forDuration: 0.7)
+            let highlightsMenuItem = app.buttons.matching(
+                NSPredicate(format: "label CONTAINS[cd] %@ OR label CONTAINS[cd] %@", "Highlights", "高亮")
+            ).firstMatch
+            XCTAssertTrue(highlightsMenuItem.waitForExistence(timeout: 5), "Highlights menu item should appear")
+            highlightsMenuItem.tap()
+
+            let actionsMenu = app.buttons["leafspan.pdf.highlights.actionsMenu"]
+            XCTAssertTrue(actionsMenu.waitForExistence(timeout: 5), "Highlights actions menu should appear")
+            actionsMenu.tap()
+
+            let reviewItem = app.buttons["leafspan.pdf.highlights.review"]
+            XCTAssertTrue(reviewItem.waitForExistence(timeout: 5), "Study Review menu item should appear")
+            reviewItem.tap()
+        }
+
+        openHighlightsReview()
+        let reviewCard = app.buttons["leafspan.pdf.review.card"]
+        XCTAssertTrue(reviewCard.waitForExistence(timeout: 6), "Study Review card should appear")
+
+        if let shotDir = ProcessInfo.processInfo.environment["LEAFSPAN_UI_SHOT_DIR"], !shotDir.isEmpty {
+            let dirURL = URL(fileURLWithPath: shotDir, isDirectory: true)
+            try FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
+            try XCUIScreen.main.screenshot().pngRepresentation
+                .write(to: dirURL.appendingPathComponent("ipad_study_review_card1.png"), options: .atomic)
+        }
+
+        let againButton = app.buttons["leafspan.pdf.review.again"]
+        XCTAssertTrue(againButton.waitForExistence(timeout: 4))
+        againButton.tap()
+
+        let jumpButton = app.buttons["leafspan.pdf.review.jump"]
+        XCTAssertTrue(jumpButton.waitForExistence(timeout: 4))
+        jumpButton.tap()
+
+        XCTAssertTrue(app.staticTexts["2 / 2"].waitForExistence(timeout: 5), "Jump should navigate to page 2")
+
+        openHighlightsReview()
+        let restartToolbar = app.buttons["leafspan.pdf.review.toolbarRestart"]
+        XCTAssertTrue(restartToolbar.waitForExistence(timeout: 5), "Restart button should appear because requeued progress survived Jump")
+
+        if let shotDir = ProcessInfo.processInfo.environment["LEAFSPAN_UI_SHOT_DIR"], !shotDir.isEmpty {
+            let dirURL = URL(fileURLWithPath: shotDir, isDirectory: true)
+            try XCUIScreen.main.screenshot().pngRepresentation
+                .write(to: dirURL.appendingPathComponent("ipad_study_review_resumed.png"), options: .atomic)
+        }
+
+        restartToolbar.tap()
+        let doneButton = app.buttons["leafspan.pdf.review.done"]
+        XCTAssertTrue(doneButton.waitForExistence(timeout: 4))
+        doneButton.tap()
+    }
 }
