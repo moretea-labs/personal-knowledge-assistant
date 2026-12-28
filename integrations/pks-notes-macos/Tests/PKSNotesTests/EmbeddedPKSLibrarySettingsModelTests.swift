@@ -297,6 +297,25 @@ final class EmbeddedPKSLibrarySettingsModelTests: XCTestCase {
         XCTAssertEqual(model.maintenanceStatus.lastIntegrityStatus, .healthy)
         XCTAssertNotNil(model.maintenanceStatus.lastSuccessAt)
 
+        let exportEN = model.buildDiagnosticsExportText(
+            chinese: false,
+            appVersion: "1.6 (1)",
+            proActive: false
+        )
+        XCTAssertTrue(exportEN.contains("Leafspan Diagnostics (macOS)"))
+        XCTAssertTrue(exportEN.contains("App Version: 1.6 (1)"))
+        XCTAssertTrue(exportEN.contains("Uploads Content: false"))
+        XCTAssertTrue(exportEN.contains("Includes Document Bodies: false"))
+        XCTAssertFalse(exportEN.contains(root.path))
+
+        let exportZH = model.buildDiagnosticsExportText(
+            chinese: true,
+            appVersion: "1.6 (1)",
+            proActive: true
+        )
+        XCTAssertTrue(exportZH.contains("Pro Active: true"))
+        XCTAssertFalse(exportZH.contains(root.path))
+
         await model.rebuildIndex()
         XCTAssertFalse(model.statusIsError)
         let report = try XCTUnwrap(model.diagnosticsReport)

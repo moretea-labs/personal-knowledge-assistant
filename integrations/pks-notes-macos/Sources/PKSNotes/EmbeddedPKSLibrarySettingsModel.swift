@@ -462,6 +462,43 @@ final class EmbeddedPKSLibrarySettingsModel: ObservableObject {
         }
     }
 
+    func buildDiagnosticsExportText(
+        chinese: Bool,
+        appVersion: String,
+        osVersion: String = ProcessInfo.processInfo.operatingSystemVersionString,
+        localeIdentifier: String = Locale.current.identifier,
+        proActive: Bool
+    ) -> String {
+        let roots = sources.map { URL(fileURLWithPath: $0.lastKnownPath) }
+        let snapshot = storageInventory ?? LeafspanStorageInventorySnapshot(
+            canonicalDocumentsBytes: 0,
+            canonicalDocumentCount: 0,
+            indexBytes: 0,
+            cacheBytes: 0,
+            historyBytes: 0,
+            tempFilesBytes: 0
+        )
+        let report = diagnosticsReport ?? LeafspanLocalDiagnosticsReport(
+            platform: "macOS",
+            workspaceRoots: roots,
+            inventory: snapshot,
+            status: maintenanceStatus
+        )
+        let lines = [
+            "Leafspan Diagnostics (macOS)",
+            "App Version: \(appVersion)",
+            "OS: \(osVersion)",
+            "Locale: \(localeIdentifier)",
+            "Pro Active: \(proActive)",
+            "Workspaces: \(report.workspaceCount)",
+            "Uploads Content: false",
+            "Includes Document Bodies: false",
+            "",
+            report.formattedSummary(chinese: chinese)
+        ]
+        return lines.joined(separator: "\n")
+    }
+
     private func updateDiagnosticsReport(roots: [URL]) {
         guard let inventory = storageInventory else { return }
         diagnosticsReport = LeafspanLocalDiagnosticsReport(

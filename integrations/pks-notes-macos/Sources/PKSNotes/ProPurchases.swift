@@ -427,10 +427,16 @@ struct ProSettingsView: View {
                 }
             }
 
-            if !ProAccess.isLocalQA && !purchases.unlocked {
-                Text(LeafspanProAccess.pricingReassurance(chinese: chinese))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+            if !ProAccess.isLocalQA {
+                if purchases.unlocked {
+                    Text(chinese ? "一次买断 · 无订阅" : "One-time purchase · No subscription")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                } else {
+                    Text(LeafspanProAccess.pricingReassurance(chinese: chinese))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
             }
 
             if let message = purchases.message {

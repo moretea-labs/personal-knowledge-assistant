@@ -2,6 +2,7 @@ import AppKit
 import Carbon.HIToolbox
 import LeafspanShared
 import SwiftUI
+import UniformTypeIdentifiers
 
 private struct AttachmentPreviewItem: Identifiable, Equatable {
     let url: URL
@@ -390,6 +391,10 @@ struct GlobalSearchSettingsView: View {
                     Task { await librarySettings.auditOrphanedAttachments() }
                 }
                 .disabled(librarySettings.sources.isEmpty)
+                Button(chinese ? "导出本地诊断" : "Export Local Diagnostics") {
+                    Task { await exportLocalDiagnostics() }
+                }
+                .accessibilityIdentifier("leafspan.settings.exportDiagnostics")
                 if librarySettings.isAuditingAttachments || librarySettings.isRunningMaintenance {
                     ProgressView().controlSize(.small)
                 }
@@ -406,6 +411,25 @@ struct GlobalSearchSettingsView: View {
              : "Diagnostics stay on your Mac; no document content or paths are ever uploaded.")
             .font(.caption2)
             .foregroundStyle(.secondary)
+    }
+
+    @MainActor
+    private func exportLocalDiagnostics() async {
+        await librarySettings.refreshDiagnostics()
+        let info = Bundle.main.infoDictionary
+        let short = (info?["CFBundleShortVersionString"] as? String) ?? "1.6"
+        let build = (info?["CFBundleVersion"] as? String) ?? "1"
+        let text = librarySettings.buildDiagnosticsExportText(
+            chinese: chinese,
+            appVersion: "\(short) (\(build))",
+            proActive: purchases.unlocked || ProAccess.isLocalQA
+        )
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = "leafspan-diagnostics.txt"
+        panel.allowedContentTypes = [.plainText]
+        panel.canCreateDirectories = true
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        try? text.write(to: url, atomically: true, encoding: .utf8)
     }
 
     @ViewBuilder

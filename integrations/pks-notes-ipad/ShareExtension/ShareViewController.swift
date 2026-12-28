@@ -39,7 +39,7 @@ final class ShareViewController: UIViewController {
     }
 }
 
-private struct PreparedSharePayload {
+private struct PreparedSharePayload: Sendable {
     let kind: LeafspanShareItemKind
     let defaultName: String
     let fileExtension: String
@@ -73,10 +73,6 @@ private final class ShareImportViewModel: ObservableObject {
         self.extensionContext = extensionContext
         self.onCancel = onCancel
         self.onComplete = onComplete
-
-        if let snapshot = LeafspanShareImportSharedStore.loadFoldersSnapshot() {
-            self.folders = snapshot.folders
-        }
     }
 
     var primaryKind: LeafspanShareItemKind {
@@ -106,8 +102,19 @@ private final class ShareImportViewModel: ObservableObject {
         activeTask?.cancel()
         activeTask = Task { [weak self] in
             guard let self else { return }
+            let snapshotTask = Task.detached(priority: .userInitiated) {
+                LeafspanShareImportSharedStore.loadFoldersSnapshot()
+            }
             let collected = await Self.extractPayloads(from: inputItems)
+            let snapshot = await withTaskCancellationHandler {
+                await snapshotTask.value
+            } onCancel: {
+                snapshotTask.cancel()
+            }
             guard !Task.isCancelled else { return }
+            if let snapshot {
+                self.folders = snapshot.folders
+            }
             self.payloads = collected
             self.isLoading = false
             self.statusText = nil
@@ -140,35 +147,45 @@ private final class ShareImportViewModel: ObservableObject {
         activeTask = Task { [weak self] in
             guard let self else { return }
             do {
-                let total = Double(max(1, snapshotPayloads.count))
-                for (index, payload) in snapshotPayloads.enumerated() {
-                    try Task.checkCancellation()
-                    let itemBaseName: String
-                    if snapshotPayloads.count == 1, !baseNameInput.isEmpty {
-                        itemBaseName = LeafspanShareImportSharedStore.sanitizedFilename(baseNameInput, fallback: payload.defaultName)
-                    } else if !baseNameInput.isEmpty {
-                        itemBaseName = LeafspanShareImportSharedStore.sanitizedFilename("\(baseNameInput) \(index + 1)", fallback: payload.defaultName)
-                    } else {
-                        itemBaseName = payload.defaultName
+                let enqueueTask = Task.detached(priority: .userInitiated) {
+                    let total = Double(max(1, snapshotPayloads.count))
+                    for (index, payload) in snapshotPayloads.enumerated() {
+                        try Task.checkCancellation()
+                        let itemBaseName: String
+                        if snapshotPayloads.count == 1, !baseNameInput.isEmpty {
+                            itemBaseName = LeafspanShareImportSharedStore.sanitizedFilename(baseNameInput, fallback: payload.defaultName)
+                        } else if !baseNameInput.isEmpty {
+                            itemBaseName = LeafspanShareImportSharedStore.sanitizedFilename("\(baseNameInput) \(index + 1)", fallback: payload.defaultName)
+                        } else {
+                            itemBaseName = payload.defaultName
+                        }
+
+                        let ext = payload.fileExtension.isEmpty ? "md" : payload.fileExtension
+                        let payloadFilename = "\(itemBaseName).\(ext)"
+                        let item = LeafspanShareInboxItem(
+                            kind: payload.kind,
+                            displayName: itemBaseName,
+                            payloadFilename: payloadFilename,
+                            targetFolderRelativePath: chosenFolder,
+                            sourceURLString: payload.webURLString
+                        )
+
+                        if let data = payload.data {
+                            try LeafspanShareImportSharedStore.enqueueItem(item, payloadData: data)
+                        } else if let sourceURL = payload.sourceURL {
+                            try LeafspanShareImportSharedStore.enqueueItem(item, payloadSourceURL: sourceURL)
+                        }
+
+                        let stepProgress = Double(index + 1) / total
+                        await MainActor.run { [weak self] in
+                            self?.progress = stepProgress
+                        }
                     }
-
-                    let ext = payload.fileExtension.isEmpty ? "md" : payload.fileExtension
-                    let payloadFilename = "\(itemBaseName).\(ext)"
-                    let item = LeafspanShareInboxItem(
-                        kind: payload.kind,
-                        displayName: itemBaseName,
-                        payloadFilename: payloadFilename,
-                        targetFolderRelativePath: chosenFolder,
-                        sourceURLString: payload.webURLString
-                    )
-
-                    if let data = payload.data {
-                        try LeafspanShareImportSharedStore.enqueueItem(item, payloadData: data)
-                    } else if let sourceURL = payload.sourceURL {
-                        try LeafspanShareImportSharedStore.enqueueItem(item, payloadSourceURL: sourceURL)
-                    }
-
-                    self.progress = Double(index + 1) / total
+                }
+                try await withTaskCancellationHandler {
+                    try await enqueueTask.value
+                } onCancel: {
+                    enqueueTask.cancel()
                 }
 
                 self.isSaving = false
