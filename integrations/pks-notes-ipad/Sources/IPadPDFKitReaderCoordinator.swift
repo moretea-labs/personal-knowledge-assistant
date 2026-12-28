@@ -57,7 +57,23 @@ final class IPadPDFKitReaderCoordinator: NSObject, UIGestureRecognizerDelegate, 
         }
     }
 
+    deinit {
+        scrollOffsetObservation?.invalidate()
+        if let token { NotificationCenter.default.removeObserver(token) }
+        if let scaleChangeToken { NotificationCenter.default.removeObserver(scaleChangeToken) }
+        if let flushRequestToken { NotificationCenter.default.removeObserver(flushRequestToken) }
+    }
+
     func attach(to view: PDFView) {
+        if self.view === view, token != nil, inkOverlay != nil, selectionBoxLayer != nil {
+            regionOverlay.attach(to: view, gestureDelegate: self)
+            return
+        }
+        if self.view != nil || token != nil || scaleChangeToken != nil || flushRequestToken != nil
+            || scrollOffsetObservation != nil || tapRecognizer != nil || inkOverlay != nil
+            || selectionBoxLayer != nil {
+            detach()
+        }
         self.view = view
         installObservers(for: view)
         installTapRecognizer(on: view)

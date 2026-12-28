@@ -181,6 +181,13 @@ final class IPadPDFRegionExcerptOverlayController: NSObject {
     private var regionActionBar: UIView?
 
     func attach(to view: PDFView, gestureDelegate: UIGestureRecognizerDelegate?) {
+        if self.view === view, let regionPanRecognizer, regionBoxLayer != nil {
+            regionPanRecognizer.delegate = gestureDelegate
+            return
+        }
+        if self.view != nil || regionPanRecognizer != nil || regionBoxLayer != nil || !regionHandleLayers.isEmpty {
+            detach()
+        }
         self.view = view
 
         let regionPan = UIPanGestureRecognizer(target: self, action: #selector(handleRegionPan(_:)))

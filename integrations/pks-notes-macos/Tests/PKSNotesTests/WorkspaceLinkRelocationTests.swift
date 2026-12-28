@@ -553,4 +553,34 @@ final class WorkspaceLinkRelocationTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: moved), externallyReencoded)
     }
 
+    @MainActor
+    func testRenamingMarkdownWithoutLinkChangesDoesNotReportUpdatedLinks() async throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try fm.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+
+        let note = root.appendingPathComponent("Plain.md")
+        try "# Plain Note\nJust text with no links.".write(to: note, atomically: true, encoding: .utf8)
+
+        let prepared = try await WorkspaceLinkRelocation.prepare(
+            from: note,
+            to: root.appendingPathComponent("Renamed.md"),
+            root: root
+        )
+        XCTAssertEqual(prepared?.hasChanges, false)
+
+        let priorWorkspace = UserDefaults.standard.object(forKey: "PKSNotesWorkspace")
+        defer {
+            if let priorWorkspace { UserDefaults.standard.set(priorWorkspace, forKey: "PKSNotesWorkspace") }
+            else { UserDefaults.standard.removeObject(forKey: "PKSNotesWorkspace") }
+        }
+        let model = NotesModel()
+        XCTAssertTrue(model.openWorkspace(root))
+        let renamed = await model.renameItem(note, to: "Renamed")
+
+        XCTAssertEqual(renamed?.lastPathComponent, "Renamed.md")
+        XCTAssertNil(model.message)
+    }
+
 }

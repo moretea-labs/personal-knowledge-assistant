@@ -3974,7 +3974,7 @@ final class NotesModel: ObservableObject {
             message = AppLanguage.current.text("Path changed, but some related links could not be preserved. Review affected notes.")
         } else if skippedLinkSources > 0 {
             message = "\(AppLanguage.current.text("Path changed. Some cloud-only or unavailable notes were not checked for links.")) (\(skippedLinkSources))"
-        } else if plans.own != nil || !plans.related.edits.isEmpty {
+        } else if plans.own?.hasChanges == true || !plans.related.edits.isEmpty {
             message = AppLanguage.current.text("Path changed and related links were updated.")
         } else {
             message = nil

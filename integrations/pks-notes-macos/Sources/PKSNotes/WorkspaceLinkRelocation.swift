@@ -10,6 +10,10 @@ enum WorkspaceLinkRelocation {
         let sourceStamp: WorkspaceFileStamp
         let encoding: LeafspanTextEncodingKind
         let lineEnding: LeafspanLineEnding
+
+        var hasChanges: Bool {
+            updated != original
+        }
     }
 
     struct RelatedEdit: Sendable {
