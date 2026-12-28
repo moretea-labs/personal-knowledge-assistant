@@ -394,6 +394,8 @@ enum AppLanguage: String, CaseIterable, Identifiable {
         "Node Actions": "节点操作",
         "Node Details": "节点详情",
         "Center Selected Node": "居中所选节点",
+        "Center Root Node": "居中根节点",
+        "Auto Layout & Fit": "自动整理并适合窗口",
         "Level": "层级",
         "Linked Sources": "关联来源",
         "No attached notes or links": "暂无节点正文或链接",

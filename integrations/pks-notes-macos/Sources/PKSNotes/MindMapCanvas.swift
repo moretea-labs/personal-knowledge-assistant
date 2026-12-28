@@ -1499,10 +1499,20 @@ struct MindMapCanvas: View {
                 restoreCanvasFocusAfterMenu()
             }
             .disabled(selectedID == nil)
+            Button(language.text("Center Root Node"), systemImage: "house") {
+                centerRootNode()
+                restoreCanvasFocusAfterMenu()
+            }
+            .disabled(mapLayout.placements.isEmpty)
             Button(language.text("Fit map to window"), systemImage: "arrow.down.right.and.arrow.up.left") {
                 _ = performShortcut(.fit)
                 restoreCanvasFocusAfterMenu()
             }
+            Button(language.text("Auto Layout & Fit"), systemImage: "rectangle.3.group") {
+                tidyAndFitLayout()
+                restoreCanvasFocusAfterMenu()
+            }
+            .disabled(nodes.isEmpty)
             Divider()
             Menu {
                 ForEach(MindMapVisualStyle.allCases) { style in
@@ -1869,7 +1879,8 @@ struct MindMapCanvas: View {
             ("Delete", "Delete Leaf"),
             ("⌘ Delete", "Delete Branch"),
             ("⌘ + / ⌘ −", "Zoom in / out"),
-            ("⌘ 0", "Fit map to window"),
+            ("⌘ 0 / ⇧ 1", "Fit map to window"),
+            ("⇧ 0", "Center Root Node"),
             ("Esc", "Clear selection")
         ]
         return VStack(alignment: .leading, spacing: 11) {
@@ -2109,6 +2120,12 @@ struct MindMapCanvas: View {
         case .fit:
             NotificationCenter.default.post(name: .pksMindMapFit, object: presentationIdentity)
             return true
+        case .centerRoot:
+            centerRootNode()
+            return true
+        case .tidyLayout:
+            tidyAndFitLayout()
+            return true
         default:
             return false
         }
@@ -2157,6 +2174,12 @@ struct MindMapCanvas: View {
             return true
         case .fit:
             NotificationCenter.default.post(name: .pksMindMapFit, object: presentationIdentity)
+            return true
+        case .centerRoot:
+            centerRootNode()
+            return true
+        case .tidyLayout:
+            tidyAndFitLayout()
             return true
         case .zoomIn:
             zoomAboutCenter(to: clampedZoom(liveViewportZoom * 1.15))
@@ -3361,6 +3384,27 @@ struct MindMapCanvas: View {
             viewportOffset = MindMapViewportGeometry.centeredOffset(
                 for: position.center, mapSize: mapLayout.size, zoom: zoom
             )
+        }
+    }
+
+    private func centerRootNode() {
+        guard let root = mapLayout.placements.first(where: { $0.parentID == nil })
+                ?? mapLayout.placements.first else { return }
+        commitLivePinch()
+        commitWheelPan()
+        withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) {
+            viewportOffset = MindMapViewportGeometry.centeredOffset(
+                for: root.center, mapSize: mapLayout.size, zoom: zoom
+            )
+        }
+    }
+
+    private func tidyAndFitLayout() {
+        commitLivePinch()
+        commitWheelPan()
+        Task { @MainActor in
+            await rebuildVisibleLayout(animated: !reduceMotion)
+            _ = fitToContent(viewport: viewportSize)
         }
     }
 

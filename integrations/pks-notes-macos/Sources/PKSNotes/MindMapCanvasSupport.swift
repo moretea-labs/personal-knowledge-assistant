@@ -12,7 +12,7 @@ enum MindMapKeyboard {
         case previous, next, parentOrCollapse, childOrExpand
         case moveUp, moveDown, addChild, addSibling, promote, demote, rename, toggleBranch
         case deleteLeaf, deleteBranch, boldTitle, italicTitle, toggleTask
-        case fit, zoomIn, zoomOut, clearSelection
+        case fit, centerRoot, tidyLayout, zoomIn, zoomOut, clearSelection
     }
 
     static func command(for key: KeyEquivalent, modifiers: EventModifiers) -> Command? {
@@ -42,7 +42,14 @@ enum MindMapKeyboard {
         // macOS consumes Shift+Tab as backward focus traversal before a
         // SwiftUI canvas onKeyPress, so do not advertise an unreachable shortcut.
         if key == .tab, !modifiers.contains(.shift) { return .addChild }
-        guard !modifiers.contains(.shift) else { return nil }
+        if modifiers.contains(.shift) {
+            guard !modifiers.contains(.command),
+                  !modifiers.contains(.option),
+                  !modifiers.contains(.control) else { return nil }
+            if key == "1" || key == "!" { return .fit }
+            if key == "0" || key == ")" { return .centerRoot }
+            return nil
+        }
         switch key {
         case .upArrow: return .previous
         case .downArrow: return .next

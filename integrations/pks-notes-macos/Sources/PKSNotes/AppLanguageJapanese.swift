@@ -306,6 +306,8 @@ extension AppLanguage {
         "Node Actions": "ノード操作",
         "Node Details": "ノード詳細",
         "Center Selected Node": "選択ノードを中央に表示",
+        "Center Root Node": "ルートノードを中央に表示",
+        "Auto Layout & Fit": "自動整列してウィンドウに合わせる",
         "Level": "レベル",
         "Linked Sources": "リンクされたソース",
         "No attached notes or links": "添付されたノートやリンクはありません",

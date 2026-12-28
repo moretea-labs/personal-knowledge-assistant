@@ -14,6 +14,17 @@ final class MindMapFunctionalShortcutsTests: XCTestCase {
         XCTAssertEqual(MindMapKeyboard.command(for: .return, modifiers: []), .addSibling)
     }
 
+    func testViewportFitAndCenterRootShortcuts() {
+        XCTAssertEqual(MindMapKeyboard.command(for: "0", modifiers: .command), .fit)
+        XCTAssertEqual(MindMapKeyboard.command(for: "1", modifiers: .shift), .fit)
+        XCTAssertEqual(MindMapKeyboard.command(for: "!", modifiers: .shift), .fit)
+        XCTAssertEqual(MindMapKeyboard.command(for: "0", modifiers: .shift), .centerRoot)
+        XCTAssertEqual(MindMapKeyboard.command(for: ")", modifiers: .shift), .centerRoot)
+        XCTAssertNil(MindMapKeyboard.command(for: "1", modifiers: [.command, .shift]))
+        XCTAssertNil(MindMapKeyboard.command(for: "0", modifiers: [.option, .shift]))
+        XCTAssertNil(MindMapKeyboard.command(for: "1", modifiers: [.control, .shift]))
+    }
+
     func testOptionArrowShortcutsReorderAndReparentWithoutChangingTextFieldEditing() {
         XCTAssertEqual(
             MindMapKeyboard.command(for: .upArrow, modifiers: .option),
