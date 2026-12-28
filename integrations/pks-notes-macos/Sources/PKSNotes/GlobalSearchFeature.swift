@@ -1461,9 +1461,15 @@ final class GlobalSearchController: NSObject, ObservableObject, NSWindowDelegate
         NSPasteboard.general.setString(item.url.path, forType: .string)
     }
 
+    static func shouldOfferCreateNote(for query: String) -> Bool {
+        let cleaned = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleaned.isEmpty else { return false }
+        return !LeafspanTagIndex.isMetadataQuery(cleaned)
+    }
+
     func createNote(named title: String) {
         let cleaned = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !cleaned.isEmpty,
+        guard Self.shouldOfferCreateNote(for: cleaned),
               let delegate = NSApplication.shared.delegate as? PKSNotesAppDelegate,
               let model = delegate.notesModel,
               model.root != nil else { return }
@@ -2156,7 +2162,7 @@ private struct GlobalSearchPalette: View {
                 Text(chinese ? "尝试更短的关键词，或按 ⌘1 / ⌘2 切换搜索范围" : "Try a shorter query or press ⌘1 / ⌘2 to switch scope")
                     .font(.system(size: 11.5))
                     .foregroundStyle(.tertiary)
-                if results.hasActiveWorkspace, !trimmedQuery.isEmpty {
+                if results.hasActiveWorkspace, GlobalSearchController.shouldOfferCreateNote(for: trimmedQuery) {
                     Button {
                         GlobalSearchController.shared.createNote(named: trimmedQuery)
                     } label: {

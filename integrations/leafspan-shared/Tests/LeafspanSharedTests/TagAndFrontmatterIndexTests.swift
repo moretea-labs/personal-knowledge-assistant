@@ -395,4 +395,18 @@ final class TagAndFrontmatterIndexTests: XCTestCase {
         let meta = LeafspanTagAndFrontmatterParser.parse(markdown: markdown)
         XCTAssertEqual(meta.inlineTags, ["real-after-escaped", "real-after-wikilink"])
     }
+
+    func testIsMetadataQueryDistinguishesTagsAndFrontmatterFiltersFromNoteTitles() {
+        XCTAssertTrue(LeafspanTagIndex.isMetadataQuery("#nonexistent"))
+        XCTAssertTrue(LeafspanTagIndex.isMetadataQuery("  #work/q4  "))
+        XCTAssertTrue(LeafspanTagIndex.isMetadataQuery("status:draft"))
+        XCTAssertTrue(LeafspanTagIndex.isMetadataQuery("author:greyson"))
+
+        XCTAssertFalse(LeafspanTagIndex.isMetadataQuery(""))
+        XCTAssertFalse(LeafspanTagIndex.isMetadataQuery("   "))
+        XCTAssertFalse(LeafspanTagIndex.isMetadataQuery("#"))
+        XCTAssertFalse(LeafspanTagIndex.isMetadataQuery("#   "))
+        XCTAssertFalse(LeafspanTagIndex.isMetadataQuery("Reading Plan"))
+        XCTAssertFalse(LeafspanTagIndex.isMetadataQuery("2026-12-28 Daily Note"))
+    }
 }

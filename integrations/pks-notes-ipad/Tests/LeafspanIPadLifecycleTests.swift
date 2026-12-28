@@ -3344,6 +3344,35 @@ final class LeafspanIPadLifecycleTests: XCTestCase {
             searchedEntryURIs: Set(fallbackEntries.map(\.id))
         )
         XCTAssertEqual(fallbackToInstant.map(\.uri), [freshInstantHit.uri])
+
+        // Metadata hits rank first and merge with instant/content hits without duplicates.
+        let metaHit = LeafspanSearchHit(
+            documentId: noteURL.standardizedFileURL.path,
+            chunkId: "meta:\(noteURL.standardizedFileURL.path)",
+            title: "Alpha",
+            uri: noteURL.standardizedFileURL.path,
+            sourceType: "local",
+            snippet: "#leafspan",
+            score: 1.2,
+            headingPath: nil
+        )
+        let mergedWithMetadata = IPadQuickOpenSearchPolicy.mergeHits(
+            metadataHits: [metaHit],
+            searchHits: [contentHit],
+            instantHits: [freshInstantHit, alreadyIndexedInstantHit],
+            searchedEntryURIs: Set(fallbackEntries.map(\.id))
+        )
+        XCTAssertEqual(
+            mergedWithMetadata.map(\.uri),
+            [noteURL.standardizedFileURL.path, freshDocURL.standardizedFileURL.path]
+        )
+        XCTAssertEqual(mergedWithMetadata.first?.chunkId, metaHit.chunkId)
+
+        // Suppress Create Note for #tag and key:value metadata syntax.
+        XCTAssertFalse(IPadQuickOpenSearchPolicy.shouldOfferCreateNote(for: ""))
+        XCTAssertFalse(IPadQuickOpenSearchPolicy.shouldOfferCreateNote(for: "#nonexistent"))
+        XCTAssertFalse(IPadQuickOpenSearchPolicy.shouldOfferCreateNote(for: "status:ready"))
+        XCTAssertTrue(IPadQuickOpenSearchPolicy.shouldOfferCreateNote(for: "Meeting Notes"))
     }
 
     @MainActor

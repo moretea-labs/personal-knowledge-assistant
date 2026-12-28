@@ -677,8 +677,6 @@ final class IPadWorkspaceCoordinator: ObservableObject {
         let metaHits = metadataSearchHits(for: trimmed)
         if !metaHits.isEmpty {
             searchResult = LeafspanWorkspaceSearch.Result(hits: metaHits)
-            isSearching = false
-            return
         }
 
         let entries = searchEntries
@@ -717,7 +715,19 @@ final class IPadWorkspaceCoordinator: ObservableObject {
             if let builtEntries, self.searchEntries.isEmpty {
                 self.searchEntries = builtEntries
             }
-            searchResult = result
+            if !metaHits.isEmpty {
+                var seenURIs = Set<String>()
+                var mergedHits: [LeafspanSearchHit] = []
+                for hit in metaHits where seenURIs.insert(hit.uri).inserted {
+                    mergedHits.append(hit)
+                }
+                for hit in result.hits where seenURIs.insert(hit.uri).inserted {
+                    mergedHits.append(hit)
+                }
+                searchResult = LeafspanWorkspaceSearch.Result(hits: mergedHits)
+            } else {
+                searchResult = result
+            }
             isSearching = false
         }
     }

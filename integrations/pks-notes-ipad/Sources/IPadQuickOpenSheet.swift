@@ -123,22 +123,47 @@ enum IPadQuickOpenSearchPolicy {
         return LeafspanSearchEntry.entries(from: fallbackDocuments)
     }
 
+    static func shouldOfferCreateNote(for query: String) -> Bool {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return false }
+        return !LeafspanTagIndex.isMetadataQuery(trimmed)
+    }
+
     static func mergeHits(
+        metadataHits: [LeafspanSearchHit] = [],
         searchHits: [LeafspanSearchHit],
         instantHits: [LeafspanSearchHit],
         searchedEntryURIs: Set<String>
     ) -> [LeafspanSearchHit] {
-        guard !searchHits.isEmpty else {
-            return instantHits
+        var seenURIs = Set<String>()
+        var ordered: [LeafspanSearchHit] = []
+
+        for hit in metadataHits where seenURIs.insert(hit.uri).inserted {
+            ordered.append(hit)
         }
-        let existingURIs = Set(searchHits.map(\.uri))
-        let unindexedInstantHits = instantHits.filter { hit in
-            !existingURIs.contains(hit.uri) && !searchedEntryURIs.contains(hit.uri)
+
+        if searchHits.isEmpty {
+            for hit in instantHits where seenURIs.insert(hit.uri).inserted {
+                ordered.append(hit)
+            }
+            return ordered
         }
-        guard !unindexedInstantHits.isEmpty else {
-            return searchHits
+
+        let searchURIs = Set(searchHits.map(\.uri))
+        for hit in instantHits {
+            guard !seenURIs.contains(hit.uri),
+                  !searchURIs.contains(hit.uri),
+                  !searchedEntryURIs.contains(hit.uri) else {
+                continue
+            }
+            seenURIs.insert(hit.uri)
+            ordered.append(hit)
         }
-        return unindexedInstantHits + searchHits
+
+        for hit in searchHits where seenURIs.insert(hit.uri).inserted {
+            ordered.append(hit)
+        }
+        return ordered
     }
 }
 
@@ -262,7 +287,7 @@ struct IPadQuickOpenSheet: View {
                         Text(String(localized: "No Results"))
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(appearance.theme.ink)
-                        if workspace.root != nil {
+                        if workspace.root != nil && IPadQuickOpenSearchPolicy.shouldOfferCreateNote(for: trimmedQuery) {
                             Button {
                                 if let created = workspace.createNewNote(title: trimmedQuery) {
                                     foundation.updateSession(document: created) { $0.presentationMode = .edit }
@@ -484,11 +509,6 @@ struct IPadQuickOpenSheet: View {
 
         // Phase 0: Instant #tag or frontmatter `key:value` matches from derived tag index.
         let metadataHits = workspace.metadataSearchHits(for: cleaned)
-        if !metadataHits.isEmpty {
-            results = Array(metadataHits.prefix(40))
-            isSearching = false
-            return
-        }
 
         // Phase 1: Instant filename hits (<1ms, zero disk I/O, works even before background search index finishes).
         let instantDocs = workspace.flattenedOpenableDocuments
@@ -508,12 +528,19 @@ struct IPadQuickOpenSheet: View {
                 headingPath: nil
             )
         }
-        results = Array(instantHits.prefix(40))
+        let cappedInstantHits = Array(instantHits.prefix(40))
+        results = Array(
+            IPadQuickOpenSearchPolicy.mergeHits(
+                metadataHits: metadataHits,
+                searchHits: [],
+                instantHits: cappedInstantHits,
+                searchedEntryURIs: []
+            ).prefix(40)
+        )
 
         let indexedEntries = workspace.searchEntries
         let fallbackDocuments = indexedEntries.isEmpty ? workspace.documents : []
         guard !indexedEntries.isEmpty || !fallbackDocuments.isEmpty else {
-            results = Array(instantHits.prefix(40))
             isSearching = false
             return
         }
@@ -537,8 +564,9 @@ struct IPadQuickOpenSheet: View {
             }.value
             guard !Task.isCancelled else { return }
             results = IPadQuickOpenSearchPolicy.mergeHits(
+                metadataHits: metadataHits,
                 searchHits: mergedHits,
-                instantHits: Array(instantHits.prefix(40)),
+                instantHits: cappedInstantHits,
                 searchedEntryURIs: searchedURIs
             )
             isSearching = false

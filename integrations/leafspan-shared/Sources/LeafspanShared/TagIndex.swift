@@ -306,6 +306,17 @@ public struct LeafspanTagIndex: Equatable, Sendable {
         return matched
     }
 
+    /// Returns true when a query uses `#tag` or frontmatter `key:value` metadata syntax.
+    public static func isMetadataQuery(_ query: String) -> Bool {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return false }
+        if trimmed.hasPrefix("#") {
+            let rawTag = String(trimmed.dropFirst())
+            return LeafspanTagAndFrontmatterParser.normalizeTag(rawTag) != nil
+        }
+        return LeafspanFrontmatterFilter.parse(trimmed) != nil
+    }
+
     /// Evaluates `#tag` or `key:value` queries for Quick Open / workspace search.
     public func searchHits(
         forQuery query: String,

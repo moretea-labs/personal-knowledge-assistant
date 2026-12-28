@@ -1271,4 +1271,16 @@ final class GlobalSearchPaletteShortcutTests: XCTestCase {
         XCTAssertEqual(results.items.count, 1)
         results.cancel()
     }
+
+    @MainActor
+    func testCreateNoteGuardRejectsTagAndFrontmatterMetadataSyntax() {
+        XCTAssertTrue(GlobalSearchController.shouldOfferCreateNote(for: "Reading Plan"))
+        XCTAssertTrue(GlobalSearchController.shouldOfferCreateNote(for: "  Project Alpha  "))
+        XCTAssertFalse(GlobalSearchController.shouldOfferCreateNote(for: ""))
+        XCTAssertFalse(GlobalSearchController.shouldOfferCreateNote(for: "   "))
+        XCTAssertFalse(GlobalSearchController.shouldOfferCreateNote(for: "#nonexistent"))
+        XCTAssertFalse(GlobalSearchController.shouldOfferCreateNote(for: "#work/q4"))
+        XCTAssertFalse(GlobalSearchController.shouldOfferCreateNote(for: "status:draft"))
+        XCTAssertFalse(GlobalSearchController.shouldOfferCreateNote(for: "author:greyson"))
+    }
 }
