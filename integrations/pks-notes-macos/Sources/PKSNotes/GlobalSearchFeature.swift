@@ -278,6 +278,12 @@ struct GlobalSearchItem: Identifiable, Sendable {
         )
     }
 
+    static func isLeafspanSupportedTransientDocument(_ item: GlobalSearchItem) -> Bool {
+        guard case .file = item.kind else { return false }
+        let ext = item.url.pathExtension.lowercased()
+        return ["md", "markdown", "pdf"].contains(ext) || WorkspaceFiles.isSupportedImage(item.url)
+    }
+
     static func isLeafspanWorkspaceItem(_ item: GlobalSearchItem, in root: URL?) -> Bool {
         guard let root else { return false }
         if case .application = item.kind { return false }
@@ -1314,6 +1320,14 @@ final class GlobalSearchController: NSObject, ObservableObject, NSWindowDelegate
                 // inside Leafspan with its native Quick Look panel instead of handing
                 // the file to Preview or another default application.
                 preview(item)
+            } else if let delegate = NSApplication.shared.delegate as? PKSNotesAppDelegate,
+                      let model = delegate.notesModel,
+                      GlobalSearchItem.isLeafspanSupportedTransientDocument(item) {
+                dismiss()
+                delegate.showMainWindow()
+                // Spotlight hits outside the active workspace still open inside
+                // Leafspan's read-only transient surface for supported formats.
+                model.openTransientFile(item.url)
             } else {
                 let opened = NSWorkspace.shared.open(item.url)
                 dismiss()

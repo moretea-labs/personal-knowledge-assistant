@@ -238,6 +238,34 @@ final class GlobalSearchFeatureTests: XCTestCase {
         XCTAssertFalse(GlobalSearchItem.isLeafspanWorkspaceDocument(note, in: nil))
     }
 
+    func testSpotlightSupportedFormatsOutsideWorkspaceOpenInsideLeafspan() {
+        let md = GlobalSearchItem.spotlight(
+            URL(fileURLWithPath: "/Users/test/Desktop/Guide.md"), title: "Guide.md", isFolder: false
+        )
+        let markdown = GlobalSearchItem.spotlight(
+            URL(fileURLWithPath: "/Users/test/Desktop/Spec.markdown"), title: "Spec.markdown", isFolder: false
+        )
+        let pdf = GlobalSearchItem.spotlight(
+            URL(fileURLWithPath: "/Users/test/Downloads/Paper.pdf"), title: "Paper.pdf", isFolder: false
+        )
+        let png = GlobalSearchItem.spotlight(
+            URL(fileURLWithPath: "/Users/test/Pictures/Diagram.png"), title: "Diagram.png", isFolder: false
+        )
+        let zip = GlobalSearchItem.spotlight(
+            URL(fileURLWithPath: "/Users/test/Downloads/Archive.zip"), title: "Archive.zip", isFolder: false
+        )
+        let folder = GlobalSearchItem.spotlight(
+            URL(fileURLWithPath: "/Users/test/Desktop/Notes", isDirectory: true), title: "Notes", isFolder: true
+        )
+
+        XCTAssertTrue(GlobalSearchItem.isLeafspanSupportedTransientDocument(md))
+        XCTAssertTrue(GlobalSearchItem.isLeafspanSupportedTransientDocument(markdown))
+        XCTAssertTrue(GlobalSearchItem.isLeafspanSupportedTransientDocument(pdf))
+        XCTAssertTrue(GlobalSearchItem.isLeafspanSupportedTransientDocument(png))
+        XCTAssertFalse(GlobalSearchItem.isLeafspanSupportedTransientDocument(zip))
+        XCTAssertFalse(GlobalSearchItem.isLeafspanSupportedTransientDocument(folder))
+    }
+
     func testSpotlightWorkspaceImagesUseLeafspanPreviewPath() {
         let root = URL(fileURLWithPath: "/Users/test/Notes", isDirectory: true)
         for ext in LocalAttachmentImageMetadata.supportedExtensions.sorted() {
