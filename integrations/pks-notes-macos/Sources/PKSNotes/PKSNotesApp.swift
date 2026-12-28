@@ -434,7 +434,7 @@ private struct DocumentContentInvalidationHost<Content: View>: View {
     }
 }
 
-private struct RelationshipStateInvalidationHost<Content: View>: View {
+struct RelationshipStateInvalidationHost<Content: View>: View {
     @ObservedObject var state: WorkspaceRelationshipPresentationState
     private let content: () -> Content
 
@@ -7997,182 +7997,58 @@ struct NotesWindow: View {
     }
 
     private func studyNotePane(_ note: URL, showsHeader: Bool = true) -> some View {
-        VStack(spacing: 0) {
-            if showsHeader {
+        StudyNotePaneContainerView(
+            canvasColor: theme.canvas,
+            showsHeader: showsHeader,
+            isDropTargeted: $studyNoteDropTargeted,
+            onDropProviders: { providers in
+                handleStudyNotePaneDrop(providers, note: note)
+            },
+            header: {
                 studyNoteHeader(note)
+            },
+            content: {
+                // The note and map are two views of the same canonical Markdown draft.
+                // Preserve the normal read/edit mode whenever the map is not visible.
+                if showingMindMap {
+                    mindMapCanvas(embeddedInStudy: true)
+                } else {
+                    // PDF Study already consumes one pane for the PDF. Keep the
+                    // note surface stable and collapse Split to Edit rather than
+                    // creating a third column.
+                    markdownDocumentHost(allowsSplit: false, splitFallback: .edit)
+                }
             }
-            // The note and map are two views of the same canonical Markdown draft.
-            // Preserve the normal read/edit mode whenever the map is not visible.
-            if showingMindMap {
-                mindMapCanvas(embeddedInStudy: true)
-            } else {
-                // PDF Study already consumes one pane for the PDF. Keep the
-                // note surface stable and collapse Split to Edit rather than
-                // creating a third column.
-                markdownDocumentHost(allowsSplit: false, splitFallback: .edit)
-            }
-        }
-        .background(theme.canvas)
-        .overlay {
-            if studyNoteDropTargeted {
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .strokeBorder(Color.accentColor.opacity(0.65), lineWidth: 2)
-                    .padding(4)
-                    .allowsHitTesting(false)
-            }
-        }
-        .onDrop(
-            of: [
-                UTType.utf8PlainText,
-                UTType.plainText,
-                UTType(PDFCitationPasteboard.type.rawValue) ?? .plainText
-            ],
-            isTargeted: $studyNoteDropTargeted
-        ) { providers, _ in
-            handleStudyNotePaneDrop(providers, note: note)
-        }
-        .accessibilityIdentifier("pks-study-note-pane")
+        )
     }
 
     private func studyNoteHeader(_ note: URL) -> some View {
         let folderHint = NoteTreePresentation.quickOpenFolder(for: note, in: model.root)
-        return RelationshipStateInvalidationHost(state: model.relationshipState) {
-            HStack(spacing: 8) {
-                studyNoteModeToggle()
-                studyNoteTitleControl(note, folderHint: folderHint)
-                LeafspanHoverIconButton(
-                    symbol: "scope",
-                    size: 22,
-                    cornerRadius: 6,
-                    symbolSize: 11
-                ) {
-                    revealNoteInSidebar(note)
-                }
-                .help(language.resolved == .simplifiedChinese
-                      ? "在侧边栏定位（\(folderHint)）"
-                      : "Reveal in sidebar (\(folderHint))")
-                .accessibilityLabel(language.text("Reveal in Sidebar"))
-                Spacer(minLength: 8)
-                if model.autoSavePending {
-                    ProgressView()
-                        .controlSize(.mini)
-                        .accessibilityLabel(language.text("Save"))
-                }
-                studyNoteHeaderActions
-                    .fixedSize()
-            }
-            .padding(.horizontal, 12)
-            .frame(height: NotesGeometry.secondaryToolbarHeight)
-            .background(theme.chromeToolbarSurface(for: colorScheme))
-            .overlay(alignment: .bottom) {
-                Rectangle()
-                    .fill(NotesGeometry.chromeHairline(for: colorScheme))
-                    .frame(height: 0.5)
-            }
-        }
-    }
-
-    @ViewBuilder
-    private func studyNoteModeToggle() -> some View {
-        if ProAccess.allows(.mindMap, unlocked: purchases.unlocked) {
-            HStack(spacing: 2) {
-                studyNoteModeSegment(title: "Note", isActive: !showingMindMap) {
-                    setMindMapVisible(false)
-                }
-                studyNoteModeSegment(title: "Mind Map", isActive: showingMindMap) {
-                    setMindMapVisible(true)
-                }
-            }
-            .padding(2)
-            .background(
-                Color.primary.opacity(colorScheme == .dark ? 0.07 : 0.045),
-                in: RoundedRectangle(cornerRadius: 7.5, style: .continuous)
-            )
-            .fixedSize()
-        } else {
-            Image(systemName: "note.text")
-                .symbolRenderingMode(.monochrome)
-                .font(.system(size: NotesGeometry.symbolSize, weight: .medium))
-                .foregroundStyle(.secondary)
-        }
-    }
-
-    private func studyNoteModeSegment(
-        title: String,
-        isActive: Bool,
-        action: @escaping () -> Void
-    ) -> some View {
-        let fill = isActive
-            ? (colorScheme == .dark ? Color.white.opacity(0.14) : Color.white.opacity(0.92))
-            : Color.clear
-        return Button(action: action) {
-            Text(language.text(title))
-                .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(isActive ? .primary : .secondary)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 3)
-                .background(fill, in: RoundedRectangle(cornerRadius: 5.5, style: .continuous))
-        }
-        .buttonStyle(.plain)
-    }
-
-    @ViewBuilder
-    private func studyNoteTitleControl(_ note: URL, folderHint: String) -> some View {
-        let title = note.deletingPathExtension().lastPathComponent
-        if model.backlinks.count > 1 {
-            Menu {
-                ForEach(model.backlinks) { backlink in
-                    Button {
-                        model.openStudyNote(backlink.source.standardizedFileURL)
-                    } label: {
-                        if backlink.source.standardizedFileURL == note.standardizedFileURL {
-                            Label(backlink.title, systemImage: "checkmark")
-                        } else {
-                            Text(backlink.title)
-                        }
-                    }
-                }
-                if let pdf = model.previewPDF {
-                    Divider()
-                    Button {
-                        beginPDFCapture(
-                            pdf: pdf,
-                            page: pdfReaderController.referencePageForCurrentSelection(),
-                            selectedText: pdfReaderController.selectedText(),
-                            anchor: pdfReaderController.selectedSourceAnchor()
-                        )
-                    } label: {
-                        Label(
-                            language.resolved == .simplifiedChinese ? "新建关联笔记…" : "New Linked Note…",
-                            systemImage: "plus"
-                        )
-                    }
-                }
-            } label: {
-                HStack(spacing: 4) {
-                    Text(title)
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.primary)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                    Image(systemName: "chevron.down")
-                        .font(.system(size: 8.5, weight: .medium))
-                        .foregroundStyle(.tertiary)
-                }
-            }
-            .menuStyle(.borderlessButton)
-            .menuIndicator(.hidden)
-            .help("\(folderHint)/\(note.lastPathComponent)")
-            .accessibilityLabel(title)
-        } else {
-            Text(title)
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-                .truncationMode(.middle)
-                .help("\(folderHint)/\(note.lastPathComponent)")
-                .accessibilityLabel(title)
-        }
+        return StudyNoteHeaderView(
+            note: note,
+            folderHint: folderHint,
+            language: language,
+            theme: theme,
+            relationshipState: model.relationshipState,
+            backlinks: model.backlinks,
+            showsMindMapOption: ProAccess.allows(.mindMap, unlocked: purchases.unlocked),
+            showingMindMap: showingMindMap,
+            canCreateLinkedNote: model.previewPDF != nil,
+            autoSavePending: model.autoSavePending,
+            onSetMindMapVisible: { setMindMapVisible($0) },
+            onOpenStudyNote: { model.openStudyNote($0) },
+            onCreateLinkedNote: {
+                guard let pdf = model.previewPDF else { return }
+                beginPDFCapture(
+                    pdf: pdf,
+                    page: pdfReaderController.referencePageForCurrentSelection(),
+                    selectedText: pdfReaderController.selectedText(),
+                    anchor: pdfReaderController.selectedSourceAnchor()
+                )
+            },
+            onRevealInSidebar: { revealNoteInSidebar(note) },
+            actions: { studyNoteHeaderActions }
+        )
     }
 
     private func revealNoteInSidebar(_ note: URL) {

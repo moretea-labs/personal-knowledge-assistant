@@ -175,6 +175,72 @@ final class AnonymousDraftNamingTests: XCTestCase {
         XCTAssertEqual(try store.load(id), "# Fresh typing after clear")
     }
 
+    func testAnonymousDraftFolderRegistryRemembersRebasesRemovesAndIsolatesByVault() throws {
+        let suiteName = "Leafspan-DraftFolderRegistry-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let tempRoot = FileManager.default.temporaryDirectory
+            .appendingPathComponent("Leafspan-Registry-\(UUID().uuidString)", isDirectory: true)
+        let vaultA = tempRoot.appendingPathComponent("VaultA", isDirectory: true)
+        let vaultB = tempRoot.appendingPathComponent("VaultB", isDirectory: true)
+        let projects = vaultA.appendingPathComponent("Projects", isDirectory: true)
+        let renamed = vaultA.appendingPathComponent("Archive", isDirectory: true)
+        let nested = projects.appendingPathComponent("Sub", isDirectory: true)
+        try FileManager.default.createDirectory(at: nested, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: vaultB.appendingPathComponent("Projects", isDirectory: true), withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempRoot) }
+
+        let draftID = UUID()
+        AnonymousDraftFolderRegistry.remember(nested, id: draftID, in: vaultA, defaults: defaults)
+        XCTAssertEqual(
+            AnonymousDraftFolderRegistry.rememberedFolder(for: draftID, in: vaultA, defaults: defaults)?.standardizedFileURL,
+            nested.standardizedFileURL
+        )
+        XCTAssertEqual(
+            AnonymousDraftFolderRegistry.rememberedFolder(for: draftID, in: vaultB, defaults: defaults)?.standardizedFileURL,
+            vaultB.standardizedFileURL,
+            "A different vault with matching folder names must not inherit another vault's subfolder."
+        )
+
+        try FileManager.default.moveItem(at: projects, to: renamed)
+        let rebasedCurrent = AnonymousDraftFolderRegistry.rebaseFolders(
+            using: WorkspacePathMutation(oldURL: projects, newURL: renamed),
+            in: vaultA,
+            currentFolder: nested,
+            defaults: defaults
+        )
+        let expectedRenamedSub = renamed.appendingPathComponent("Sub", isDirectory: true).standardizedFileURL
+        XCTAssertEqual(rebasedCurrent?.standardizedFileURL, expectedRenamedSub)
+        XCTAssertEqual(
+            AnonymousDraftFolderRegistry.rememberedFolder(for: draftID, in: vaultA, defaults: defaults)?.standardizedFileURL,
+            expectedRenamedSub
+        )
+
+        let removedCurrent = AnonymousDraftFolderRegistry.removeFolders(
+            using: WorkspacePathRemoval(url: renamed),
+            in: vaultA,
+            currentFolder: expectedRenamedSub,
+            defaults: defaults
+        )
+        XCTAssertEqual(removedCurrent?.standardizedFileURL, vaultA.standardizedFileURL)
+        XCTAssertEqual(
+            AnonymousDraftFolderRegistry.rememberedFolder(for: draftID, in: vaultA, defaults: defaults)?.standardizedFileURL,
+            vaultA.standardizedFileURL
+        )
+
+        let ephemeral = vaultA.appendingPathComponent("Ephemeral", isDirectory: true)
+        try FileManager.default.createDirectory(at: ephemeral, withIntermediateDirectories: true)
+        AnonymousDraftFolderRegistry.remember(ephemeral, id: draftID, in: vaultA, defaults: defaults)
+        try FileManager.default.removeItem(at: ephemeral)
+        XCTAssertEqual(
+            AnonymousDraftFolderRegistry.rememberedFolder(for: draftID, in: vaultA, defaults: defaults)?.standardizedFileURL,
+            vaultA.standardizedFileURL
+        )
+        XCTAssertNil(defaults.dictionary(forKey: AnonymousDraftFolderRegistry.foldersDefaultsKey))
+        XCTAssertNil(defaults.dictionary(forKey: AnonymousDraftFolderRegistry.workspacesDefaultsKey))
+    }
+
     private func waitUntil(
         timeout: Duration = .seconds(5),
         _ condition: @escaping @MainActor () -> Bool

@@ -2189,128 +2189,28 @@ private struct GlobalSearchPalette: View {
     ) -> some View {
         let selected = results.selectedIndex == index
         let hovered = hoveredID == item.id && !selected
-        return Button {
-            results.select(item); searchFocused = true
-        } label: {
-            HStack(alignment: .top, spacing: 10) {
-                Image(nsImage: GlobalSearchIconCache.icon(for: item))
-                    .resizable()
-                    .interpolation(.high)
-                    .scaledToFit()
-                    .frame(width: 22, height: 22)
-                    .padding(.top, 1)
-                    .accessibilityHidden(true)
-
-                VStack(alignment: .leading, spacing: 2.5) {
-                    HStack(spacing: 6) {
-                        Text(GlobalSearchHighlight.attributed(
-                            item.title,
-                            query: trimmedQuery,
-                            baseFont: .system(size: 13, weight: .medium)
-                        ))
-                        .lineLimit(1)
-
-                        Spacer(minLength: 4)
-
-                        if let badge = itemBadge(for: item, inWorkspace: canLocateInLeafspan) {
-                            Text(badge)
-                                .font(.system(size: 9.5, weight: .medium))
-                                .foregroundStyle(selected ? Color.accentColor : Color.secondary)
-                                .padding(.horizontal, 5.5)
-                                .padding(.vertical, 1.5)
-                                .background(
-                                    selected ? Color.accentColor.opacity(0.14) : Color.primary.opacity(0.05),
-                                    in: Capsule()
-                                )
-                        }
-                    }
-
-                    Text(item.subtitle)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                        .font(.system(size: 10.5))
-                        .foregroundStyle(.secondary)
-
-                    if let snippet = item.snippet,
-                       !snippet.isEmpty,
-                       snippet != item.subtitle {
-                        Text(GlobalSearchHighlight.attributed(
-                            snippet,
-                            query: trimmedQuery,
-                            baseFont: .system(size: 11)
-                        ))
-                        .lineLimit(2)
-                        .foregroundStyle(.secondary.opacity(0.85))
-                    } else if item.spotlightContentMatch {
-                        Text(chinese ? "正文匹配" : "Content match")
-                            .lineLimit(1)
-                            .font(.system(size: 10.5))
-                            .foregroundStyle(.tertiary)
-                    }
-                }
-            }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 7.5)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(
-                selected
-                    ? Color.accentColor.opacity(0.16)
-                    : (hovered ? Color.primary.opacity(0.04) : .clear),
-                in: RoundedRectangle(cornerRadius: 8, style: .continuous)
-            )
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(item.title)
-        .accessibilityValue(item.accessibilityDetails(chinese: chinese))
-        .accessibilityHint(chinese ? "选择此结果；使用「打开」操作或双击打开" : "Selects this result; use the Open action or double-click to open")
-        .accessibilityAddTraits(selected ? .isSelected : [])
-        .accessibilityRemoveTraits(selected ? [] : .isSelected)
-        .accessibilityAction(named: Text(chinese ? "打开" : "Open")) {
-            GlobalSearchController.shared.open(item)
-        }
-        .simultaneousGesture(
-            TapGesture(count: 2).onEnded {
-                GlobalSearchController.shared.open(item)
-            }
+        return GlobalSearchResultRow(
+            item: item,
+            index: index,
+            trimmedQuery: trimmedQuery,
+            chinese: chinese,
+            selected: selected,
+            isHovered: hovered,
+            badge: itemBadge(for: item, inWorkspace: canLocateInLeafspan),
+            canSearchInFolder: results.canSearch(in: item.url),
+            canLocateInLeafspan: canLocateInLeafspan,
+            onSelect: { results.select(item); searchFocused = true },
+            onOpen: { GlobalSearchController.shared.open(item) },
+            onHoverChanged: { isHovering in
+                hoveredID = isHovering ? item.id : (hoveredID == item.id ? nil : hoveredID)
+            },
+            onSearchInFolder: { results.search(in: item.url) },
+            onLocateInLeafspan: { GlobalSearchController.shared.locateInLeafspan(item) },
+            onPreview: { GlobalSearchController.shared.preview(item) },
+            onReveal: { GlobalSearchController.shared.reveal(item) },
+            onCopyPath: { GlobalSearchController.shared.copyPath(item) },
+            onCopyName: { GlobalSearchController.shared.copyName(item) }
         )
-        .onHover { isHovering in
-            hoveredID = isHovering ? item.id : (hoveredID == item.id ? nil : hoveredID)
-        }
-        .contextMenu {
-            if case .folder = item.kind, results.canSearch(in: item.url) {
-                Button(chinese ? "在此文件夹中搜索" : "Search in This Folder") {
-                    results.search(in: item.url)
-                }
-                .accessibilityIdentifier("leafspan-global-search-folder-scope")
-            }
-            if canLocateInLeafspan {
-                Button(chinese ? "在 Leafspan 文件树中定位" : "Reveal in Leafspan") {
-                    GlobalSearchController.shared.locateInLeafspan(item)
-                }
-                .accessibilityIdentifier("leafspan-global-search-locate-in-tree")
-            }
-            Button(chinese ? "打开" : "Open") {
-                GlobalSearchController.shared.open(item)
-            }
-            if item.supportsQuickLook {
-                Button(chinese ? "快速查看" : "Quick Look") {
-                    GlobalSearchController.shared.preview(item)
-                }
-                .accessibilityIdentifier("leafspan-global-search-preview")
-            }
-            Button(chinese ? "在 Finder 中显示" : "Show in Finder") {
-                GlobalSearchController.shared.reveal(item)
-            }
-            Button(chinese ? "复制路径" : "Copy Path") {
-                GlobalSearchController.shared.copyPath(item)
-            }
-            Button(chinese ? "复制名称" : "Copy Name") {
-                GlobalSearchController.shared.copyName(item)
-            }
-        }
-        .accessibilityIdentifier("leafspan-global-result-\(index)")
     }
 
     @ViewBuilder
@@ -2363,7 +2263,7 @@ private struct GlobalSearchPalette: View {
 }
 
 @MainActor
-private enum GlobalSearchIconCache {
+enum GlobalSearchIconCache {
     private static let baseCostLimit = 16 * 1024 * 1024
     private static let baseCountLimit = 256
     private static let cache: NSCache<NSString, NSImage> = {

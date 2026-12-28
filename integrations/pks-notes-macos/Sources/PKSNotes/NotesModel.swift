@@ -258,8 +258,6 @@ final class NotesModel: ObservableObject {
     private let anonymousDraftStore: AnonymousDraftStore
     private let vaultRegistry: VaultRegistry
     private static let activeAnonymousDraftDefaultsKey = "LeafspanActiveAnonymousDraftID"
-    private static let anonymousDraftFoldersDefaultsKey = "LeafspanAnonymousDraftFolders"
-    private static let anonymousDraftWorkspacesDefaultsKey = "LeafspanAnonymousDraftWorkspaces"
     private var anonymousDraftFolder: URL?
 
     private var markdownSemanticSnapshotCache: MarkdownSemanticSnapshot?
@@ -539,77 +537,22 @@ final class NotesModel: ObservableObject {
         using removal: WorkspacePathRemoval,
         in root: URL
     ) {
-        let workspace = root.standardizedFileURL
-        if removal.contains(anonymousDraftFolder) {
-            anonymousDraftFolder = workspace
-        }
-
-        let defaults = UserDefaults.standard
-        guard var folders = defaults.dictionary(
-            forKey: Self.anonymousDraftFoldersDefaultsKey
-        ) as? [String: String],
-        let workspaces = defaults.dictionary(
-            forKey: Self.anonymousDraftWorkspacesDefaultsKey
-        ) as? [String: String] else { return }
-
-        var changed = false
-        for (draftID, relativePath) in folders
-        where workspaces[draftID] == workspace.path {
-            let current = relativePath.isEmpty
-                ? workspace
-                : workspace.appendingPathComponent(
-                    relativePath,
-                    isDirectory: true
-                ).standardizedFileURL
-            if removal.contains(current), !relativePath.isEmpty {
-                folders[draftID] = ""
-                changed = true
-            }
-        }
-        if changed {
-            defaults.set(folders, forKey: Self.anonymousDraftFoldersDefaultsKey)
-        }
+        anonymousDraftFolder = AnonymousDraftFolderRegistry.removeFolders(
+            using: removal,
+            in: root,
+            currentFolder: anonymousDraftFolder
+        )
     }
 
     private func rebaseAnonymousDraftFolders(
         using mutation: WorkspacePathMutation,
         in root: URL
     ) {
-        let workspace = root.standardizedFileURL
-        if let current = anonymousDraftFolder,
-           let rebased = mutation.rebased(current) {
-            anonymousDraftFolder = rebased
-        }
-
-        let defaults = UserDefaults.standard
-        guard var folders = defaults.dictionary(
-            forKey: Self.anonymousDraftFoldersDefaultsKey
-        ) as? [String: String],
-        let workspaces = defaults.dictionary(
-            forKey: Self.anonymousDraftWorkspacesDefaultsKey
-        ) as? [String: String] else { return }
-
-        var changed = false
-        for (draftID, relativePath) in folders
-        where workspaces[draftID] == workspace.path {
-            let current = relativePath.isEmpty
-                ? workspace
-                : workspace.appendingPathComponent(
-                    relativePath,
-                    isDirectory: true
-                ).standardizedFileURL
-            guard let rebased = mutation.rebased(current) else { continue }
-            let nextRelative = rebased == workspace
-                ? ""
-                : String(rebased.path.dropFirst(workspace.path.count + 1))
-            if folders[draftID] != nextRelative {
-                folders[draftID] = nextRelative
-                changed = true
-            }
-        }
-        if changed {
-            defaults.set(folders, forKey: Self.anonymousDraftFoldersDefaultsKey)
-        }
+        anonymousDraftFolder = AnonymousDraftFolderRegistry.rebaseFolders(
+            using: mutation,
+            in: root,
+            currentFolder: anonymousDraftFolder
+        )
     }
 
     /// Named notes retain the single-file writer. Anonymous drafts use a plain
@@ -2051,77 +1994,15 @@ final class NotesModel: ObservableObject {
     }
 
     private func rememberAnonymousDraftFolder(_ folder: URL, id: UUID) {
-        guard let root else { return }
-        let workspace = root.standardizedFileURL
-        let target = folder.standardizedFileURL
-        guard target == workspace || WorkspaceFiles.contains(target, in: workspace) else { return }
-
-        let rootPath = workspace.path
-        let relativePath = target == workspace
-            ? ""
-            : String(target.path.dropFirst(rootPath.count + 1))
-        let key = id.uuidString.lowercased()
-        let defaults = UserDefaults.standard
-        var folders = defaults.dictionary(forKey: Self.anonymousDraftFoldersDefaultsKey) as? [String: String] ?? [:]
-        var workspaces = defaults.dictionary(forKey: Self.anonymousDraftWorkspacesDefaultsKey) as? [String: String] ?? [:]
-        folders[key] = relativePath
-        workspaces[key] = rootPath
-        defaults.set(folders, forKey: Self.anonymousDraftFoldersDefaultsKey)
-        defaults.set(workspaces, forKey: Self.anonymousDraftWorkspacesDefaultsKey)
+        AnonymousDraftFolderRegistry.remember(folder, id: id, in: root)
     }
 
     private func rememberedAnonymousDraftFolder(for id: UUID) -> URL? {
-        guard let root else { return nil }
-        let workspace = root.standardizedFileURL
-        let defaults = UserDefaults.standard
-        let key = id.uuidString.lowercased()
-        guard let folders = defaults.dictionary(forKey: Self.anonymousDraftFoldersDefaultsKey) as? [String: String],
-              let workspaces = defaults.dictionary(forKey: Self.anonymousDraftWorkspacesDefaultsKey) as? [String: String],
-              let relativePath = folders[key],
-              let recordedWorkspace = workspaces[key] else {
-            return workspace
-        }
-        guard recordedWorkspace == workspace.path else {
-            // A saved draft may outlive a Vault switch. Never reinterpret its
-            // relative folder inside a different Vault that happens to share
-            // the same directory name.
-            return workspace
-        }
-
-        let candidate = relativePath.isEmpty
-            ? workspace
-            : workspace.appendingPathComponent(relativePath, isDirectory: true).standardizedFileURL
-        var isDirectory: ObjCBool = false
-        guard (candidate == workspace || WorkspaceFiles.contains(candidate, in: workspace)),
-              FileManager.default.fileExists(atPath: candidate.path, isDirectory: &isDirectory),
-              isDirectory.boolValue else {
-            forgetAnonymousDraftFolder(id)
-            return workspace
-        }
-        return candidate
+        AnonymousDraftFolderRegistry.rememberedFolder(for: id, in: root)
     }
 
     private func forgetAnonymousDraftFolder(_ id: UUID) {
-        let defaults = UserDefaults.standard
-        let key = id.uuidString.lowercased()
-
-        if var folders = defaults.dictionary(forKey: Self.anonymousDraftFoldersDefaultsKey) as? [String: String] {
-            folders.removeValue(forKey: key)
-            if folders.isEmpty {
-                defaults.removeObject(forKey: Self.anonymousDraftFoldersDefaultsKey)
-            } else {
-                defaults.set(folders, forKey: Self.anonymousDraftFoldersDefaultsKey)
-            }
-        }
-
-        if var workspaces = defaults.dictionary(forKey: Self.anonymousDraftWorkspacesDefaultsKey) as? [String: String] {
-            workspaces.removeValue(forKey: key)
-            if workspaces.isEmpty {
-                defaults.removeObject(forKey: Self.anonymousDraftWorkspacesDefaultsKey)
-            } else {
-                defaults.set(workspaces, forKey: Self.anonymousDraftWorkspacesDefaultsKey)
-            }
-        }
+        AnonymousDraftFolderRegistry.forget(id)
     }
 
     func refreshSavedDrafts() {
