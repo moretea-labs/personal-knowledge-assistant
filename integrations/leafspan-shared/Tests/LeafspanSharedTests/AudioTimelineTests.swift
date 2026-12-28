@@ -139,4 +139,132 @@ final class AudioTimelineTests: XCTestCase {
         XCTAssertTrue(manifest.adjustingForDeletedPage(at: 3, remainingPageCount: 3))
         XCTAssertEqual(manifest.markers.map(\.pageIndex), [0, 1, 1, 2])
     }
+
+    func testRejectsSymlinkedAudioDirectoryAndPreservesExternalFiles() throws {
+        let fm = FileManager.default
+        let base = fm.temporaryDirectory
+            .appendingPathComponent("leafspan-audio-symdir-\(UUID().uuidString)", isDirectory: true)
+        let pkg = base.appendingPathComponent("Note.leafnote", isDirectory: true)
+        let outside = base.appendingPathComponent("Outside", isDirectory: true)
+        try fm.createDirectory(at: pkg, withIntermediateDirectories: true)
+        try fm.createDirectory(at: outside, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: base) }
+
+        let outsideManifest = outside.appendingPathComponent("timeline.json")
+        let outsideAudio = outside.appendingPathComponent("rec-ext.m4a")
+        let sentinelJSON = Data("{\"schemaVersion\":1,\"recordings\":[],\"markers\":[]}".utf8)
+        let sentinelAudio = Data("external-audio".utf8)
+        try sentinelJSON.write(to: outsideManifest)
+        try sentinelAudio.write(to: outsideAudio)
+
+        try fm.createSymbolicLink(at: pkg.appendingPathComponent("audio"), withDestinationURL: outside)
+
+        let store = LeafspanAudioTimelineStore(packageRootURL: pkg)
+        if case .unreadable = store.loadManifestStatus() {
+            // expected
+        } else {
+            XCTFail("Expected .unreadable for symlinked audio directory")
+        }
+        XCTAssertThrowsError(try store.ensureAudioDirectory())
+        XCTAssertThrowsError(try store.saveManifest(LeafspanAudioTimelineManifest()))
+
+        let entry = store.makeNewRecordingEntry(title: "Ext", id: "rec-ext")
+        XCTAssertThrowsError(try store.audioFileURL(for: entry))
+        XCTAssertThrowsError(try store.audioFileAvailability(for: entry))
+        var manifest = LeafspanAudioTimelineManifest(recordings: [entry])
+        XCTAssertThrowsError(try store.deleteRecording(id: entry.id, from: &manifest))
+
+        XCTAssertEqual(try Data(contentsOf: outsideManifest), sentinelJSON)
+        XCTAssertEqual(try Data(contentsOf: outsideAudio), sentinelAudio)
+    }
+
+    func testRejectsSymlinkedManifestAudioFileAndPlaceholder() throws {
+        let fm = FileManager.default
+        let base = fm.temporaryDirectory
+            .appendingPathComponent("leafspan-audio-symfile-\(UUID().uuidString)", isDirectory: true)
+        let pkg = base.appendingPathComponent("Note.leafnote", isDirectory: true)
+        let outside = base.appendingPathComponent("Outside", isDirectory: true)
+        try fm.createDirectory(at: pkg, withIntermediateDirectories: true)
+        try fm.createDirectory(at: outside, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: base) }
+
+        let outsideSecret = outside.appendingPathComponent("secret.json")
+        let outsideSecretData = Data("{\"schemaVersion\":1,\"recordings\":[],\"markers\":[]}".utf8)
+        try outsideSecretData.write(to: outsideSecret)
+
+        let store = LeafspanAudioTimelineStore(packageRootURL: pkg)
+        try store.ensureAudioDirectory()
+        try fm.createSymbolicLink(at: store.manifestURL, withDestinationURL: outsideSecret)
+
+        if case .unreadable = store.loadManifestStatus() {
+            // expected
+        } else {
+            XCTFail("Expected .unreadable for symlinked manifest")
+        }
+        XCTAssertThrowsError(try store.saveManifest(LeafspanAudioTimelineManifest()))
+        XCTAssertEqual(try Data(contentsOf: outsideSecret), outsideSecretData)
+
+        // Replace symlinked manifest with real manifest, then test symlinked audio & placeholder files.
+        try fm.removeItem(at: store.manifestURL)
+        let entry = store.makeNewRecordingEntry(title: "Secret", id: "rec-sym")
+        var manifest = LeafspanAudioTimelineManifest(recordings: [entry])
+        try store.saveManifest(manifest)
+
+        let outsideAudio = outside.appendingPathComponent("secret.m4a")
+        try Data("secret-audio".utf8).write(to: outsideAudio)
+        let audioLink = store.audioDirectoryURL.appendingPathComponent(entry.fileName)
+        try fm.createSymbolicLink(at: audioLink, withDestinationURL: outsideAudio)
+
+        XCTAssertThrowsError(try store.audioFileURL(for: entry))
+        XCTAssertThrowsError(try store.audioFileAvailability(for: entry))
+        XCTAssertThrowsError(try store.deleteRecording(id: entry.id, from: &manifest))
+        XCTAssertEqual(manifest.recordings.count, 1)
+        XCTAssertTrue(fm.fileExists(atPath: outsideAudio.path))
+
+        try fm.removeItem(at: audioLink)
+        let placeholderLink = store.audioDirectoryURL.appendingPathComponent(".\(entry.fileName).icloud")
+        try fm.createSymbolicLink(at: placeholderLink, withDestinationURL: outsideAudio)
+        XCTAssertThrowsError(try store.audioFileAvailability(for: entry))
+        XCTAssertThrowsError(try store.deleteRecording(id: entry.id, from: &manifest))
+        XCTAssertEqual(manifest.recordings.count, 1)
+        XCTAssertTrue(fm.fileExists(atPath: outsideAudio.path))
+    }
+
+    func testDetectsEvictedAudioDirectoryPlaceholderAndNonDirectoryCollision() throws {
+        let fm = FileManager.default
+        let base = fm.temporaryDirectory
+            .appendingPathComponent("leafspan-audio-dircloud-\(UUID().uuidString)", isDirectory: true)
+        let pkg = base.appendingPathComponent("Note.leafnote", isDirectory: true)
+        try fm.createDirectory(at: pkg, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: base) }
+
+        let store = LeafspanAudioTimelineStore(packageRootURL: pkg)
+        let audioDirPlaceholder = pkg.appendingPathComponent(".audio.icloud")
+        try Data("stub".utf8).write(to: audioDirPlaceholder)
+        XCTAssertEqual(store.loadManifestStatus(), .evictedPlaceholder)
+        XCTAssertThrowsError(try store.ensureAudioDirectory())
+        XCTAssertThrowsError(try store.saveManifest(LeafspanAudioTimelineManifest()))
+        try fm.removeItem(at: audioDirPlaceholder)
+
+        // Regular file at audio/ path must fail safely without clobbering.
+        try Data("not-a-dir".utf8).write(to: store.audioDirectoryURL)
+        if case .unreadable = store.loadManifestStatus() {
+            // expected
+        } else {
+            XCTFail("Expected .unreadable when audio path is a regular file")
+        }
+        XCTAssertThrowsError(try store.ensureAudioDirectory())
+        XCTAssertEqual(try Data(contentsOf: store.audioDirectoryURL), Data("not-a-dir".utf8))
+
+        // Symlinked package root itself must be rejected.
+        let symlinkPkg = base.appendingPathComponent("Symlink.leafnote")
+        try fm.createSymbolicLink(at: symlinkPkg, withDestinationURL: pkg)
+        let symlinkStore = LeafspanAudioTimelineStore(packageRootURL: symlinkPkg)
+        if case .unreadable = symlinkStore.loadManifestStatus() {
+            // expected
+        } else {
+            XCTFail("Expected .unreadable when packageRootURL is a symlink")
+        }
+        XCTAssertThrowsError(try symlinkStore.ensureAudioDirectory())
+    }
 }

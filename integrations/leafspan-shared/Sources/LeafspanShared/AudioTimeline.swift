@@ -210,18 +210,36 @@ public struct LeafspanAudioTimelineStore: Sendable {
         for entry: LeafspanAudioRecordingEntry,
         fileManager: FileManager = .default
     ) throws -> LeafspanAudioFileAvailability {
-        let fileURL = try audioFileURL(for: entry)
+        try validateAudioContainer(fileManager: fileManager)
+        let fileURL = try containedAudioURL(fileName: entry.fileName, fileManager: fileManager)
         if LeafspanCloudFileInspector.hasEvictedPlaceholder(at: fileURL, fileManager: fileManager) {
             let downloadTarget = LeafspanCloudFileInspector.downloadTargetURL(for: fileURL, fileManager: fileManager)
+            guard !LeafspanPathSecurity.isSymbolicLink(at: downloadTarget, fileManager: fileManager),
+                  case .success = LeafspanPathSecurity.validateContainedURL(
+                    downloadTarget,
+                    in: packageRootURL,
+                    allowSymlinks: false,
+                    fileManager: fileManager
+                  ) else {
+                throw Failure.pathEscapesPackage
+            }
             return .evictedPlaceholder(downloadTarget: downloadTarget)
         }
-        if fileManager.fileExists(atPath: fileURL.path) {
+        var isDirectory: ObjCBool = false
+        if fileManager.fileExists(atPath: fileURL.path, isDirectory: &isDirectory), !isDirectory.boolValue {
             return .available(fileURL)
         }
         return .missing(fileURL)
     }
 
     public func loadManifestStatus(fileManager: FileManager = .default) -> LeafspanAudioManifestLoadStatus {
+        do {
+            try validateManifestTarget(fileManager: fileManager)
+        } catch Failure.manifestInCloud {
+            return .evictedPlaceholder
+        } catch {
+            return .unreadable(error.localizedDescription)
+        }
         if LeafspanCloudFileInspector.hasEvictedPlaceholder(at: manifestURL, fileManager: fileManager) {
             return .evictedPlaceholder
         }
@@ -261,6 +279,7 @@ public struct LeafspanAudioTimelineStore: Sendable {
         fileManager: FileManager = .default
     ) throws {
         try ensureAudioDirectory(fileManager: fileManager)
+        try validateManifestTarget(fileManager: fileManager)
         if LeafspanCloudFileInspector.hasEvictedPlaceholder(at: manifestURL, fileManager: fileManager) {
             throw Failure.manifestInCloud
         }
@@ -298,8 +317,13 @@ public struct LeafspanAudioTimelineStore: Sendable {
     }
 
     public func ensureAudioDirectory(fileManager: FileManager = .default) throws {
+        try validateAudioContainer(fileManager: fileManager)
         if !fileManager.fileExists(atPath: audioDirectoryURL.path) {
-            try fileManager.createDirectory(at: audioDirectoryURL, withIntermediateDirectories: true)
+            try LeafspanCoordinatedFileIO.coordinatedCreateDirectory(
+                at: audioDirectoryURL,
+                withIntermediateDirectories: true,
+                fileManager: fileManager
+            )
         }
     }
 
@@ -308,22 +332,47 @@ public struct LeafspanAudioTimelineStore: Sendable {
         from manifest: inout LeafspanAudioTimelineManifest,
         fileManager: FileManager = .default
     ) throws {
+        try validateManifestTarget(fileManager: fileManager)
+        if LeafspanCloudFileInspector.hasEvictedPlaceholder(at: manifestURL, fileManager: fileManager) {
+            throw Failure.manifestInCloud
+        }
+        var pendingAudioURL: URL?
+        var pendingPlaceholderURL: URL?
         if let entry = manifest.recordings.first(where: { $0.id == recordingID }) {
-            let fileURL = try containedAudioURL(fileName: entry.fileName)
+            let fileURL = try containedAudioURL(fileName: entry.fileName, fileManager: fileManager)
             if fileManager.fileExists(atPath: fileURL.path) {
-                try LeafspanCoordinatedFileIO.coordinatedRemove(at: fileURL, fileManager: fileManager)
+                var isDir: ObjCBool = false
+                guard fileManager.fileExists(atPath: fileURL.path, isDirectory: &isDir), !isDir.boolValue else {
+                    throw Failure.pathEscapesPackage
+                }
+                pendingAudioURL = fileURL
             }
             let placeholderURL = LeafspanCloudFileInspector.hiddenICloudPlaceholderURL(for: fileURL)
+            if LeafspanPathSecurity.isSymbolicLink(at: placeholderURL, fileManager: fileManager) {
+                throw Failure.pathEscapesPackage
+            }
             if fileManager.fileExists(atPath: placeholderURL.path) {
-                try LeafspanCoordinatedFileIO.coordinatedRemove(at: placeholderURL, fileManager: fileManager)
+                pendingPlaceholderURL = placeholderURL
             }
         }
-        manifest.recordings.removeAll { $0.id == recordingID }
-        manifest.markers.removeAll { $0.recordingID == recordingID }
-        try saveManifest(manifest, fileManager: fileManager)
+        var nextManifest = manifest
+        nextManifest.recordings.removeAll { $0.id == recordingID }
+        nextManifest.markers.removeAll { $0.recordingID == recordingID }
+        try saveManifest(nextManifest, fileManager: fileManager)
+        manifest = nextManifest
+        if let pendingAudioURL {
+            try LeafspanCoordinatedFileIO.coordinatedRemove(at: pendingAudioURL, fileManager: fileManager)
+        }
+        if let pendingPlaceholderURL {
+            try LeafspanCoordinatedFileIO.coordinatedRemove(at: pendingPlaceholderURL, fileManager: fileManager)
+        }
     }
 
     public func containedAudioURL(fileName: String) throws -> URL {
+        try containedAudioURL(fileName: fileName, fileManager: .default)
+    }
+
+    private func containedAudioURL(fileName: String, fileManager: FileManager) throws -> URL {
         let trimmed = fileName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty,
               !trimmed.contains("/"),
@@ -332,11 +381,59 @@ public struct LeafspanAudioTimelineStore: Sendable {
               trimmed != ".." else {
             throw Failure.invalidFileName
         }
+        try validateAudioContainer(fileManager: fileManager)
         let base = audioDirectoryURL.standardizedFileURL.path
         let candidate = audioDirectoryURL.appendingPathComponent(trimmed, isDirectory: false).standardizedFileURL
         guard candidate.path.hasPrefix(base + "/") else {
             throw Failure.pathEscapesPackage
         }
+        guard !LeafspanPathSecurity.isSymbolicLink(at: candidate, fileManager: fileManager),
+              case .success = LeafspanPathSecurity.validateContainedURL(
+                candidate,
+                in: packageRootURL,
+                allowSymlinks: false,
+                fileManager: fileManager
+              ) else {
+            throw Failure.pathEscapesPackage
+        }
         return candidate
+    }
+
+    private func validateAudioContainer(fileManager: FileManager) throws {
+        guard !LeafspanPathSecurity.isSymbolicLink(at: packageRootURL, fileManager: fileManager),
+              !LeafspanPathSecurity.isSymbolicLink(at: audioDirectoryURL, fileManager: fileManager),
+              case .success = LeafspanPathSecurity.validateContainedURL(
+                audioDirectoryURL,
+                in: packageRootURL,
+                allowSymlinks: false,
+                fileManager: fileManager
+              ) else {
+            throw Failure.pathEscapesPackage
+        }
+        var isDirectory: ObjCBool = false
+        if fileManager.fileExists(atPath: audioDirectoryURL.path, isDirectory: &isDirectory) {
+            guard isDirectory.boolValue else {
+                throw Failure.manifestUnreadable
+            }
+        } else if LeafspanCloudFileInspector.hasEvictedPlaceholder(at: audioDirectoryURL, fileManager: fileManager) {
+            throw Failure.manifestInCloud
+        }
+    }
+
+    private func validateManifestTarget(fileManager: FileManager) throws {
+        try validateAudioContainer(fileManager: fileManager)
+        guard !LeafspanPathSecurity.isSymbolicLink(at: manifestURL, fileManager: fileManager),
+              case .success = LeafspanPathSecurity.validateContainedURL(
+                manifestURL,
+                in: packageRootURL,
+                allowSymlinks: false,
+                fileManager: fileManager
+              ) else {
+            throw Failure.pathEscapesPackage
+        }
+        var isDirectory: ObjCBool = false
+        if fileManager.fileExists(atPath: manifestURL.path, isDirectory: &isDirectory), isDirectory.boolValue {
+            throw Failure.manifestUnreadable
+        }
     }
 }
