@@ -128,4 +128,27 @@ final class CommunityThemeTests: XCTestCase {
         XCTAssertTrue(runs.contains(where: { $0.foregroundColor == palette.string }))
         XCTAssertTrue(runs.contains(where: { $0.foregroundColor == palette.number }))
     }
+
+    func testThemeImportRejectsEvictedPlaceholderAndDanglingSymlink() throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("CommunityThemePlaceholder-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+
+        let store = CommunityThemeStore(directory: directory)
+        let theme = try CommunityThemeStore.decode(Data(contentsOf: sampleURL))
+        let target = directory.appendingPathComponent("\(theme.id).leafspan-theme")
+
+        let placeholder = directory.appendingPathComponent(".\(target.lastPathComponent).icloud")
+        try Data("placeholder".utf8).write(to: placeholder)
+        XCTAssertThrowsError(try store.importFile(sampleURL))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: placeholder.path))
+
+        try FileManager.default.removeItem(at: placeholder)
+        try FileManager.default.createSymbolicLink(
+            at: target,
+            withDestinationURL: directory.appendingPathComponent("missing-theme.json")
+        )
+        XCTAssertThrowsError(try store.importFile(sampleURL))
+    }
 }

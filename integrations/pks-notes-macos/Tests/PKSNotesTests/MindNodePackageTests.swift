@@ -410,6 +410,26 @@ final class MindNodePackageTests: XCTestCase {
                        "A collision must never overwrite the existing export")
     }
 
+    func testNativeExportRejectsEvictedPlaceholderAndDanglingSymlink() throws {
+        let (base, template) = try fixture()
+        defer { try? FileManager.default.removeItem(at: base) }
+        let markdown = "# Guarded\n- Topic\n"
+
+        let evictedDest = base.appendingPathComponent("Evicted.mindnode", isDirectory: true)
+        let placeholder = base.appendingPathComponent(".Evicted.mindnode.icloud")
+        try Data("stub".utf8).write(to: placeholder)
+        XCTAssertThrowsError(try MindNodePackage.exportOutline(markdown, usingTemplate: template, to: evictedDest))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: placeholder.path),
+                      "Evicted iCloud placeholder must remain untouched on export collision")
+
+        let symlinkDest = base.appendingPathComponent("Dangling.mindnode", isDirectory: true)
+        try FileManager.default.createSymbolicLink(
+            at: symlinkDest,
+            withDestinationURL: base.appendingPathComponent("missing-target.mindnode", isDirectory: true)
+        )
+        XCTAssertThrowsError(try MindNodePackage.exportOutline(markdown, usingTemplate: template, to: symlinkDest))
+    }
+
     func testNativeExportRejectsProseAndMultipleRootsWithoutCreatingFiles() throws {
         let (base, template) = try fixture()
         defer { try? FileManager.default.removeItem(at: base) }

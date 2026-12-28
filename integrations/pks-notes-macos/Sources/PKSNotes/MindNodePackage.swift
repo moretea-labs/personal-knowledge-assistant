@@ -434,7 +434,7 @@ enum MindNodePackage {
               templatePath != destinationPath,
               !destinationPath.hasPrefix(templatePath + "/") else { throw Failure.unsupported }
         let fileManager = FileManager.default
-        guard !fileManager.fileExists(atPath: destination.path) else { throw Failure.destinationExists }
+        guard !LeafspanCoordinatedFileIO.hasExistingItemOrPlaceholder(at: destination, fileManager: fileManager) else { throw Failure.destinationExists }
         // Reject symbolic links throughout the selected template before copying it.
         guard let enumerator = fileManager.enumerator(at: template, includingPropertiesForKeys: [.isSymbolicLinkKey, .isDirectoryKey, .fileSizeKey]) else {
             throw Failure.malformed
@@ -469,7 +469,7 @@ enum MindNodePackage {
                 try? fileManager.removeItem(at: oldData)
             }
         }
-        guard !fileManager.fileExists(atPath: destination.path) else {
+        guard !LeafspanCoordinatedFileIO.hasExistingItemOrPlaceholder(at: destination, fileManager: fileManager) else {
             throw Failure.destinationExists
         }
         try LeafspanCoordinatedFileIO.coordinatedMove(from: staging, to: destination, fileManager: fileManager)

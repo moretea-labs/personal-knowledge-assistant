@@ -303,7 +303,7 @@ struct LeafspanFlowchartBridgeModifier: ViewModifier {
             let trimmedFile = filePart.trimmingCharacters(in: .whitespacesAndNewlines)
             guard trimmedFile.lowercased().hasSuffix(".leafnote") else { break }
             let candidate = directory.appendingPathComponent(trimmedFile)
-            if FileManager.default.fileExists(atPath: candidate.path) {
+            if LeafspanCoordinatedFileIO.hasExistingItemOrPlaceholder(at: candidate) {
                 return candidate
             }
             break
