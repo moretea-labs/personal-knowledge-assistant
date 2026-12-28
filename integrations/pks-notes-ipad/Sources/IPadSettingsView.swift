@@ -632,7 +632,7 @@ struct IPadSettingsView: View {
             "Workspaces: \(report.workspaceCount)",
             "Unresolved Conflicts: \(workspace.unresolvedCloudConflicts.count)",
             "Recently Deleted Items: \(workspace.trashedDocuments().count)",
-            "Spotlight Enabled: \(spotlight.isEnabled)",
+            "Spotlight Enabled: \(spotlight.isIndexingEnabled && !appLock.isEnabled)",
             "Uploads Content: false",
             "Includes Document Bodies: false",
             "",
