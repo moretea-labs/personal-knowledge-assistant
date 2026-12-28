@@ -85,7 +85,15 @@ enum AppLanguage: String, CaseIterable, Identifiable {
         }
     }
 
-    private static let zhHans: [String: String] = [
+    static let zhHans: [String: String] = AppLanguageSimplifiedChineseCore.entries
+        .merging(AppLanguageSimplifiedChineseFeatures.entries) { _, rhs in rhs }
+
+    static let ja: [String: String] = AppLanguageJapaneseCore.entries
+        .merging(AppLanguageJapaneseFeatures.entries) { _, rhs in rhs }
+}
+
+private enum AppLanguageSimplifiedChineseCore {
+    static let entries: [String: String] = [
         "All": "全部",
         "Handwritten": "手写笔记",
         "Images": "图片",
@@ -513,7 +521,7 @@ enum AppLanguage: String, CaseIterable, Identifiable {
         "Copy PDF page link": "复制 PDF 页码链接",
         "PDF page link copied": "PDF 页码链接已复制",
         "PDF page is unavailable.": "PDF 页码不可用。",
-        pdfPageOnlySelectionWarningKey: "此 PDF 选区无法精确高亮。只会保存指向所选内容起始页的链接，不会包含所选引文。请在单页中选择更短的内容，以启用精确高亮。",
+        AppLanguage.pdfPageOnlySelectionWarningKey: "此 PDF 选区无法精确高亮。只会保存指向所选内容起始页的链接，不会包含所选引文。请在单页中选择更短的内容，以启用精确高亮。",
         "Referenced PDF selection changed. The page is open, but the exact highlight is no longer available.": "引用的 PDF 选区已发生变化。当前已打开对应页面，但无法恢复精确高亮。",
         "Linked Notes": "关联笔记",
         "Linked notes for this PDF": "查看关联到此 PDF 的笔记",
@@ -521,6 +529,11 @@ enum AppLanguage: String, CaseIterable, Identifiable {
         "No notes link to this PDF yet.": "还没有笔记关联到此 PDF。",
         "Cannot preview this PDF": "无法预览此 PDF",
         "The original file may be unavailable or damaged.": "原始文件可能不可用或已损坏。",
+    ]
+}
+
+private enum AppLanguageSimplifiedChineseFeatures {
+    static let entries: [String: String] = [
         "Node title": "节点标题",
         "Open linked note": "打开链接笔记",
         "Open linked source": "打开关联来源",

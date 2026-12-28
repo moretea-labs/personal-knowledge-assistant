@@ -1,8 +1,8 @@
 // Generated for REQ-LEAFSPAN-MACOS-STRING-CATALOG-AND-JA-LOCALIZATION-20261227 (Slice 3).
 // Full key parity with AppLanguage.zhHans is enforced by scripts/verify-localization.py.
 
-extension AppLanguage {
-    static let ja: [String: String] = [
+enum AppLanguageJapaneseCore {
+    static let entries: [String: String] = [
         "All": "すべて",
         "Handwritten": "手書き",
         "Images": "画像",
@@ -424,6 +424,7 @@ extension AppLanguage {
         "Copy PDF page link": "PDF ページリンクをコピー",
         "PDF page link copied": "PDF ページリンクをコピーしました",
         "PDF page is unavailable.": "PDF ページを利用できません。",
+        AppLanguage.pdfPageOnlySelectionWarningKey: "この PDF 選択範囲は正確にハイライトできません。最初のページへのリンクのみが保存され、選択した引用文は含まれません。正確なハイライトを有効にするには、1 ページ内のより短い箇所を選択してください。",
         "Referenced PDF selection changed. The page is open, but the exact highlight is no longer available.": "参照先の PDF 選択範囲が変更されました。ページは開いていますが、正確なハイライトは利用できません。",
         "Linked Notes": "リンクされたノート",
         "Linked notes for this PDF": "この PDF にリンクされたノート",
@@ -431,6 +432,11 @@ extension AppLanguage {
         "No notes link to this PDF yet.": "この PDF にリンクしているノートはまだありません。",
         "Cannot preview this PDF": "この PDF をプレビューできません",
         "The original file may be unavailable or damaged.": "元のファイルが利用できないか破損している可能性があります。",
+    ]
+}
+
+enum AppLanguageJapaneseFeatures {
+    static let entries: [String: String] = [
         "Node title": "ノードタイトル",
         "Open linked note": "リンク先ノートを開く",
         "Open linked source": "リンク先ソースを開く",

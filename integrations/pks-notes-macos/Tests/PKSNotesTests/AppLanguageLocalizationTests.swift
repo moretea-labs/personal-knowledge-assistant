@@ -25,4 +25,24 @@ final class AppLanguageLocalizationTests: XCTestCase {
         XCTAssertEqual(AppLanguage.japanese.text("Unknown Key Sentinel"), "Unknown Key Sentinel")
         XCTAssertEqual(AppLanguage.simplifiedChinese.text("Japanese"), "日本語")
     }
+
+    func testSplitCatalogsPreserveParityAndConstantKeys() {
+        let zhKeys = Set(AppLanguage.zhHans.keys)
+        let jaKeys = Set(AppLanguage.ja.keys)
+        XCTAssertEqual(zhKeys, jaKeys)
+        XCTAssertGreaterThan(zhKeys.count, 800)
+
+        // Constant key outside literal verify-localization.py regex must exist in both tables.
+        let warningKey = AppLanguage.pdfPageOnlySelectionWarningKey
+        XCTAssertNotEqual(AppLanguage.simplifiedChinese.text(warningKey), warningKey)
+        XCTAssertNotEqual(AppLanguage.japanese.text(warningKey), warningKey)
+
+        // Core + Feature partition spot checks across both locales.
+        XCTAssertEqual(AppLanguage.simplifiedChinese.text("Appearance"), "外观")
+        XCTAssertEqual(AppLanguage.japanese.text("Appearance"), "外観")
+        XCTAssertEqual(AppLanguage.simplifiedChinese.text("Version History"), "版本历史")
+        XCTAssertEqual(AppLanguage.japanese.text("Version History"), "バージョン履歴")
+        XCTAssertEqual(AppLanguage.simplifiedChinese.text("Refresh"), "刷新")
+        XCTAssertEqual(AppLanguage.japanese.text("Refresh"), "更新")
+    }
 }
