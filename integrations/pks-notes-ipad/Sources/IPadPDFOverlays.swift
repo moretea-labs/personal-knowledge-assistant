@@ -522,13 +522,20 @@ struct IPadPDFStudyNoteSplitView<PDFSurface: View>: View {
     var onCloseStudyNote: (() -> Void)? = nil
     @ViewBuilder let pdfSurface: () -> PDFSurface
 
+    @EnvironmentObject private var appLock: IPadAppLockController
+
     var body: some View {
         let isHandwrittenNote = studyNoteURL.pathExtension.lowercased() == "leafnote"
+        let isProtected = appLock.isNoteContentProtected(studyNoteURL)
+        let studyDoc = LeafspanDocument(
+            url: studyNoteURL,
+            kind: isHandwrittenNote ? .handwritten : .markdown
+        )
         IPadCompanionHost(
             activePane: $studyPane,
             primaryTitle: String(localized: "PDF"),
             companionTitle: studyNoteURL.deletingPathExtension().lastPathComponent,
-            showsSideBySideCompanionHeader: isHandwrittenNote,
+            showsSideBySideCompanionHeader: isHandwrittenNote && !isProtected,
             onCloseCompanion: onCloseStudyNote
         ) {
             pdfSurface()
@@ -558,7 +565,10 @@ struct IPadPDFStudyNoteSplitView<PDFSurface: View>: View {
                 }
             }
             Group {
-                if isHandwrittenNote {
+                if isProtected {
+                    IPadLockedNoteGateView(document: studyDoc)
+                        .id(studyNoteURL)
+                } else if isHandwrittenNote {
                     IPadHandwrittenNoteView(
                         url: studyNoteURL,
                         insertionRequest: $pendingPageReference,

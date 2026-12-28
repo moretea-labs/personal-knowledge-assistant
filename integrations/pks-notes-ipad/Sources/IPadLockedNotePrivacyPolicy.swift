@@ -260,4 +260,28 @@ enum IPadLockedNotePrivacyPolicy {
             !isProtectedURL(URL(fileURLWithPath: path), protectedPaths: protectedPaths)
         }
     }
+
+    static func filterNoteSources(
+        _ sources: [(url: URL, title: String)],
+        protectedPaths: Set<String>
+    ) -> [(url: URL, title: String)] {
+        guard !protectedPaths.isEmpty else { return sources }
+        return sources.filter { !isProtectedURL($0.url, protectedPaths: protectedPaths) }
+    }
+
+    static func isProtectedStudyNote(
+        _ studyNoteURL: URL?,
+        protectedPaths: Set<String>
+    ) -> Bool {
+        guard let studyNoteURL, !protectedPaths.isEmpty else { return false }
+        return isProtectedURL(studyNoteURL, protectedPaths: protectedPaths)
+    }
+
+    static func canMutateStudyNote(
+        _ studyNoteURL: URL?,
+        protectedPaths: Set<String>
+    ) -> Bool {
+        guard let studyNoteURL else { return false }
+        return !isProtectedURL(studyNoteURL, protectedPaths: protectedPaths)
+    }
 }

@@ -19,6 +19,7 @@ struct PDFFilePreview: View {
     @EnvironmentObject private var workspace: IPadWorkspaceCoordinator
     @EnvironmentObject private var foundation: IPadWorkspaceFoundationState
     @EnvironmentObject private var appearance: IPadAppearanceStore
+    @EnvironmentObject private var appLock: IPadAppLockController
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.scenePhase) private var scenePhase
     @State private var document: PDFDocument?
@@ -245,6 +246,11 @@ struct PDFFilePreview: View {
         .onChange(of: workspace.libraryRevision) { _, _ in
             syncStudyNoteWithFoundationAndDisk()
         }
+        .onChange(of: appLock.contentProtectedNotePaths) { _, _ in
+            if isStudyNoteProtected {
+                pendingPageReference = nil
+            }
+        }
         .onChange(of: currentPage) { _, newPage in
             if horizontalSizeClass == .compact && isCompactHUDVisible {
                 withAnimation(.easeOut(duration: 0.16)) {
@@ -437,7 +443,7 @@ struct PDFFilePreview: View {
             },
             onSaveAnnotations: savePDFAnnotations,
             onCaptureRegionExcerpt: handleCapturedRegionExcerpt,
-            onCiteAction: { (showsStudyNote && isMarkdownStudyNote) ? insertCurrentPageReference() : copyPageReference() },
+            onCiteAction: { (showsStudyNote && isMarkdownStudyNote && !isStudyNoteProtected) ? insertCurrentPageReference() : copyPageReference() },
             onAddStickyNote: beginNewStickyNoteAnnotation,
             onToggleInkMode: toggleInkMode,
             onToggleRegionExcerpt: toggleRegionExcerptMode,
@@ -531,6 +537,13 @@ struct PDFFilePreview: View {
         return studyNoteURL.pathExtension.lowercased() != "leafnote"
     }
 
+    private var isStudyNoteProtected: Bool {
+        IPadLockedNotePrivacyPolicy.isProtectedStudyNote(
+            studyNoteURL,
+            protectedPaths: appLock.contentProtectedNotePaths
+        )
+    }
+
     private func enqueueStudyNoteInsertion(_ text: String) {
         if let existing = pendingPageReference, !existing.isEmpty {
             pendingPageReference = existing + "\n\n" + text
@@ -540,10 +553,13 @@ struct PDFFilePreview: View {
     }
 
     private func insertCurrentPageReference() {
-        guard studyNoteURL != nil, let pageReference else { copyPageReference(); return }
-        setStudyNoteVisible(true); studyPane = .companion
-        enqueueStudyNoteInsertion(pageReference)
-        if !isMarkdownStudyNote { platform.copyText(pageReference) }
+        guard let noteURL = studyNoteURL, let pageReference else { copyPageReference(); return }
+        IPadPDFStudyNoteActionSupport.performWithUnlockedNote(at: noteURL, appLock: appLock) {
+            setStudyNoteVisible(true)
+            studyPane = .companion
+            enqueueStudyNoteInsertion(pageReference)
+            if !isMarkdownStudyNote { platform.copyText(pageReference) }
+        }
     }
 
     private func insertDictationSummary(_ formattedSummary: String) {
@@ -556,21 +572,17 @@ struct PDFFilePreview: View {
 
     private func handleCapturedRegionExcerpt(image: UIImage, pageNumber: Int) {
         guard let workspaceRoot else { return }
-        let pdfURL = url
-        Task {
-            guard let noteURL = await ensureStudyNoteAsync() else { return }
-            do {
-                if let md = try await IPadPDFDocumentHelpers.saveRegionExcerptAsync(image: image, pdfURL: pdfURL, page: pageNumber, targetDirectory: noteURL.deletingLastPathComponent(), root: workspaceRoot) {
-                    setStudyNoteVisible(true)
-                    studyPane = .companion
-                    enqueueStudyNoteInsertion(md)
-                    if case .handwritten = IPadPDFStudyNoteTarget.resolve(currentURL: noteURL) {
-                        platform.copyText(md)
-                    }
-                    annotations.showStatus(String(localized: "Box excerpt added with page backlink"))
-                }
-            } catch { annotations.showStatus(error.localizedDescription) }
-        }
+        IPadPDFStudyNoteActionSupport.performRegionExcerptCapture(
+            image: image, pageNumber: pageNumber, pdfURL: url, workspaceRoot: workspaceRoot,
+            studyNoteURL: studyNoteURL, appLock: appLock,
+            ensureStudyNote: { await ensureStudyNoteAsync() },
+            onInserted: { md, noteURL in
+                setStudyNoteVisible(true); studyPane = .companion; enqueueStudyNoteInsertion(md)
+                if case .handwritten = IPadPDFStudyNoteTarget.resolve(currentURL: noteURL) { platform.copyText(md) }
+                annotations.showStatus(String(localized: "Box excerpt added with page backlink"))
+            },
+            onError: { annotations.showStatus($0) }
+        )
     }
 
     private func insertTaskExcerptToStudyNote() {
@@ -590,19 +602,22 @@ struct PDFFilePreview: View {
         createdStatus: String? = nil,
         copiedStatus: String
     ) {
-        switch IPadPDFStudyNoteTarget.resolve(currentURL: studyNoteURL) {
-        case .handwritten:
-            if !showsStudyNote { withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) { setStudyNoteVisible(true) } }
-            studyPane = .companion; enqueueStudyNoteInsertion(content)
-            platform.copyText(content)
-            annotations.showStatus(existingStatus ?? copiedStatus)
-        case .markdown:
-            if !showsStudyNote {
-                withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) { setStudyNoteVisible(true) }
+        let target = IPadPDFStudyNoteTarget.resolve(currentURL: studyNoteURL)
+        switch target {
+        case .handwritten(let noteURL), .markdown(let noteURL):
+            IPadPDFStudyNoteActionSupport.performWithUnlockedNote(at: noteURL, appLock: appLock) {
+                if !showsStudyNote {
+                    withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) { setStudyNoteVisible(true) }
+                }
+                studyPane = .companion
+                enqueueStudyNoteInsertion(content)
+                if case .handwritten = target {
+                    platform.copyText(content)
+                    annotations.showStatus(existingStatus ?? copiedStatus)
+                } else if let existingStatus {
+                    annotations.showStatus(existingStatus)
+                }
             }
-            studyPane = .companion
-            enqueueStudyNoteInsertion(content)
-            if let existingStatus { annotations.showStatus(existingStatus) }
         case .needsCreate:
             studyNoteURL = nil
             Task {
@@ -768,24 +783,18 @@ struct PDFFilePreview: View {
     }
 
     private func writeDigestMarkdown(to digestURL: URL, markdown: String) {
-        do {
-            try LeafspanCoordinatedFileIO.coordinatedWrite(Data(markdown.utf8), to: digestURL)
-            workspace.refresh()
-            workspace.selectDocument(at: digestURL)
-            annotations.showStatus(
-                String(
-                    format: String(localized: "Exported digest to %@"),
-                    digestURL.lastPathComponent
-                )
-            )
-        } catch {
-            annotations.showStatus(String(localized: "Unable to export study digest."))
-        }
+        IPadPDFStudyNoteActionSupport.exportDigestMarkdown(
+            markdown,
+            to: digestURL,
+            appLock: appLock,
+            workspace: workspace,
+            annotations: annotations
+        )
     }
 
     private func copyAllHighlightsAsMarkdown() {
         let combined = IPadPDFDocumentHelpers.highlightsMarkdown(highlights: annotations.highlights, url: url, workspaceRoot: workspaceRoot)
-        if showsStudyNote, isMarkdownStudyNote {
+        if showsStudyNote, isMarkdownStudyNote, !isStudyNoteProtected {
             studyPane = .companion
             enqueueStudyNoteInsertion(combined)
             annotations.showStatus(String(localized: "Inserted highlights into Study Note"))

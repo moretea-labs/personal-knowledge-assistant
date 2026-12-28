@@ -367,4 +367,65 @@ final class LeafspanIPadPDFCitedRegionsTests: XCTestCase {
         let centerAbove = IPadPDFRegionExcerptGeometry.actionBarCenter(for: bottomRect, barSize: barSize, in: bounds)
         XCTAssertLessThan(centerAbove.y, bottomRect.minY)
     }
+
+    func testCitedOverlayRendererRedactsLockedCitingNotesAndReconcilesWhenUnlocked() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("leafspan-cited-lock-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+
+        let pdfURL = root.appendingPathComponent("Paper.pdf")
+        let doc = try makePDF(at: pdfURL, pages: ["Locked passage on page one."])
+        guard let page1 = doc.page(at: 0),
+              let sel = doc.findString("Locked passage", withOptions: .caseInsensitive).first,
+              let anchor = IPadPDFAnchorHelper.sourceAnchor(for: page1, bounds: sel.bounds(for: page1), pageNumber: 1) else {
+            return XCTFail("Expected anchor")
+        }
+
+        let secretNote = root.appendingPathComponent("Secret.md").standardizedFileURL
+        let publicNote = root.appendingPathComponent("Public.md").standardizedFileURL
+        try "Secret quote [p.1](Paper.pdf#\(anchor.fragment))\n".write(to: secretNote, atomically: true, encoding: .utf8)
+        try "Public quote [p.1](Paper.pdf#\(anchor.fragment))\n".write(to: publicNote, atomically: true, encoding: .utf8)
+
+        let protectedPaths: Set<String> = [
+            secretNote.resolvingSymlinksInPath().standardizedFileURL.path
+        ]
+        let sources: [(url: URL, title: String)] = [
+            (secretNote, "Secret"),
+            (publicNote, "Public")
+        ]
+
+        var appliedRegions: [LeafspanPDFCitedRegion] = []
+        var appliedPageCounts: [Int: Int] = [:]
+        await IPadPDFCitedOverlayRenderer.scanAndApplyCitedRegions(
+            pdfURL: pdfURL,
+            workspaceRoot: root,
+            noteSources: sources,
+            protectedNotePaths: protectedPaths,
+            document: doc,
+            isCurrentDocument: { true }
+        ) { regions, pageCounts in
+            appliedRegions = regions
+            appliedPageCounts = pageCounts
+        }
+
+        XCTAssertEqual(appliedRegions.map(\.sourceTitle), ["Public"])
+        XCTAssertEqual(appliedPageCounts, [1: 1])
+
+        // Unlocking (clearing protectedPaths) restores both citing notes cleanly.
+        await IPadPDFCitedOverlayRenderer.scanAndApplyCitedRegions(
+            pdfURL: pdfURL,
+            workspaceRoot: root,
+            noteSources: sources,
+            protectedNotePaths: [],
+            document: doc,
+            isCurrentDocument: { true }
+        ) { regions, pageCounts in
+            appliedRegions = regions
+            appliedPageCounts = pageCounts
+        }
+
+        XCTAssertEqual(Set(appliedRegions.map(\.sourceTitle)), ["Public", "Secret"])
+        XCTAssertEqual(appliedPageCounts, [1: 2])
+    }
 }

@@ -593,3 +593,96 @@ enum IPadPDFTransientUIResetPolicy {
         highlightRequest = nil
     }
 }
+
+enum IPadPDFStudyNoteActionSupport {
+    static func studyNoteDocument(for noteURL: URL) -> LeafspanDocument {
+        LeafspanDocument(
+            url: noteURL,
+            kind: noteURL.pathExtension.lowercased() == "leafnote" ? .handwritten : .markdown
+        )
+    }
+
+    @MainActor
+    static func performWithUnlockedNote(
+        at noteURL: URL?,
+        appLock: IPadAppLockController,
+        action: @escaping () -> Void
+    ) {
+        guard let noteURL, appLock.isNoteContentProtected(noteURL) else {
+            action()
+            return
+        }
+        appLock.performAfterUnlock(for: studyNoteDocument(for: noteURL), action: action)
+    }
+
+    static func writeDigestMarkdownSafely(
+        _ markdown: String,
+        to digestURL: URL
+    ) async -> Bool {
+        await Task.detached(priority: .userInitiated) {
+            let target = digestURL.standardizedFileURL
+            guard !LeafspanPathSecurity.isSymbolicLink(at: target),
+                  !LeafspanCloudFileInspector.hasEvictedPlaceholder(at: target) else {
+                return false
+            }
+            return (try? LeafspanCoordinatedFileIO.coordinatedWrite(Data(markdown.utf8), to: target)) != nil
+        }.value
+    }
+
+    @MainActor
+    static func exportDigestMarkdown(
+        _ markdown: String,
+        to digestURL: URL,
+        appLock: IPadAppLockController,
+        workspace: IPadWorkspaceCoordinator,
+        annotations: IPadPDFAnnotationSession
+    ) {
+        performWithUnlockedNote(at: digestURL, appLock: appLock) {
+            Task {
+                guard await writeDigestMarkdownSafely(markdown, to: digestURL) else {
+                    annotations.showStatus(String(localized: "Unable to export study digest."))
+                    return
+                }
+                workspace.refresh()
+                workspace.selectDocument(at: digestURL)
+                annotations.showStatus(
+                    String(format: String(localized: "Exported digest to %@"), digestURL.lastPathComponent)
+                )
+            }
+        }
+    }
+
+    @MainActor
+    static func performRegionExcerptCapture(
+        image: UIImage,
+        pageNumber: Int,
+        pdfURL: URL,
+        workspaceRoot: URL,
+        studyNoteURL: URL?,
+        appLock: IPadAppLockController,
+        ensureStudyNote: @escaping () async -> URL?,
+        onInserted: @escaping (String, URL) -> Void,
+        onError: @escaping (String) -> Void
+    ) {
+        let lockedExisting = studyNoteURL.flatMap { FileManager.default.fileExists(atPath: $0.path) ? $0 : nil }
+        performWithUnlockedNote(at: lockedExisting, appLock: appLock) {
+            Task {
+                guard let noteURL = await ensureStudyNote(),
+                      !appLock.isNoteContentProtected(noteURL) else { return }
+                do {
+                    if let md = try await IPadPDFDocumentHelpers.saveRegionExcerptAsync(
+                        image: image,
+                        pdfURL: pdfURL,
+                        page: pageNumber,
+                        targetDirectory: noteURL.deletingLastPathComponent(),
+                        root: workspaceRoot
+                    ) {
+                        onInserted(md, noteURL)
+                    }
+                } catch {
+                    onError(error.localizedDescription)
+                }
+            }
+        }
+    }
+}

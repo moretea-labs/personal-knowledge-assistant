@@ -248,4 +248,37 @@ struct PDFCitedRegionsTests {
         #expect(regions[2].excerpt == "Encoded parens")
         #expect(regions[3].excerpt == "Bare parens")
     }
+
+    @Test("Skips evicted iCloud placeholders without stalling or leaking")
+    func skipsEvictedPlaceholders() throws {
+        let root = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let pdfURL = root.appendingPathComponent("Paper.pdf")
+        try Data("%PDF-1.4\n".utf8).write(to: pdfURL)
+
+        let anchor = try #require(LeafspanPDFSourceAnchor(
+            page: 1,
+            normalizedRects: [CGRect(x: 0.1, y: 0.2, width: 0.4, height: 0.05)],
+            fingerprint: "0102030405060708"
+        ))
+
+        let localNote = root.appendingPathComponent("Local.md")
+        try "- Local [p.1](Paper.pdf#\(anchor.fragment))\n".write(to: localNote, atomically: true, encoding: .utf8)
+
+        let evictedNote = root.appendingPathComponent("Cloud.md")
+        let placeholder = LeafspanCloudFileInspector.hiddenICloudPlaceholderURL(for: evictedNote)
+        try Data("- Cloud [p.1](Paper.pdf#\(anchor.fragment))\n".utf8).write(to: placeholder)
+
+        let regions = LeafspanPDFCitedRegionScanner.extractCitedRegions(
+            for: pdfURL,
+            in: root,
+            noteSources: [
+                (url: localNote, title: "Local"),
+                (url: evictedNote, title: "Cloud")
+            ]
+        )
+        #expect(regions.count == 1)
+        #expect(regions.first?.sourceTitle == "Local")
+    }
 }

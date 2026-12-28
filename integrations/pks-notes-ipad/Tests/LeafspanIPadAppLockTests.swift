@@ -1195,4 +1195,47 @@ final class LeafspanIPadAppLockTests: XCTestCase {
         )
         XCTAssertEqual(symlinkFiltered.tags.map(\.id), ["publiconly"])
     }
+
+    func testPDFStudyNoteAndCitedSourcePrivacyHelpersCoverSymlinksAndHandwrittenNotes() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("leafspan-pdf-study-lock-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let lockedNote = root.appendingPathComponent("Secret - Notes.md").standardizedFileURL
+        let lockedInk = root.appendingPathComponent("Secret - Notes.leafnote").standardizedFileURL
+        let publicNote = root.appendingPathComponent("Public - Notes.md").standardizedFileURL
+        try Data("# Secret\n".utf8).write(to: lockedNote)
+        try FileManager.default.createDirectory(at: lockedInk, withIntermediateDirectories: true)
+        try Data("# Public\n".utf8).write(to: publicNote)
+
+        let symlinkNote = root.appendingPathComponent("Alias.md").standardizedFileURL
+        try FileManager.default.createSymbolicLink(at: symlinkNote, withDestinationURL: lockedNote)
+
+        let protectedPaths: Set<String> = [
+            lockedNote.resolvingSymlinksInPath().standardizedFileURL.path,
+            lockedInk.resolvingSymlinksInPath().standardizedFileURL.path
+        ]
+
+        XCTAssertTrue(IPadLockedNotePrivacyPolicy.isProtectedStudyNote(lockedNote, protectedPaths: protectedPaths))
+        XCTAssertTrue(IPadLockedNotePrivacyPolicy.isProtectedStudyNote(symlinkNote, protectedPaths: protectedPaths))
+        XCTAssertTrue(IPadLockedNotePrivacyPolicy.isProtectedStudyNote(lockedInk, protectedPaths: protectedPaths))
+        XCTAssertFalse(IPadLockedNotePrivacyPolicy.isProtectedStudyNote(publicNote, protectedPaths: protectedPaths))
+        XCTAssertFalse(IPadLockedNotePrivacyPolicy.isProtectedStudyNote(nil, protectedPaths: protectedPaths))
+
+        XCTAssertFalse(IPadLockedNotePrivacyPolicy.canMutateStudyNote(lockedNote, protectedPaths: protectedPaths))
+        XCTAssertFalse(IPadLockedNotePrivacyPolicy.canMutateStudyNote(lockedInk, protectedPaths: protectedPaths))
+        XCTAssertFalse(IPadLockedNotePrivacyPolicy.canMutateStudyNote(nil, protectedPaths: protectedPaths))
+        XCTAssertTrue(IPadLockedNotePrivacyPolicy.canMutateStudyNote(publicNote, protectedPaths: protectedPaths))
+
+        let filteredSources = IPadLockedNotePrivacyPolicy.filterNoteSources(
+            [
+                (url: lockedNote, title: "Secret - Notes"),
+                (url: symlinkNote, title: "Alias"),
+                (url: publicNote, title: "Public - Notes")
+            ],
+            protectedPaths: protectedPaths
+        )
+        XCTAssertEqual(filteredSources.map(\.title), ["Public - Notes"])
+    }
 }

@@ -69,6 +69,9 @@ public enum LeafspanPDFCitedRegionScanner {
                 in: canonicalRoot,
                 allowSymlinks: false
             ) else { continue }
+            guard !LeafspanCloudFileInspector.hasEvictedPlaceholder(at: safeNoteURL) else {
+                continue
+            }
             guard let data = try? LeafspanCoordinatedFileIO.coordinatedRead(from: safeNoteURL),
                   case .success(let decoded) = LeafspanTextEncodingPolicy.decode(data) else {
                 continue

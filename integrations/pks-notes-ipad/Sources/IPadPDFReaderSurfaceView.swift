@@ -396,6 +396,7 @@ struct IPadPDFReaderSurfaceView<HighlightsPopover: View>: View {
                     pdfReloadToken: pdfReloadToken,
                     libraryRevision: workspace.libraryRevision,
                     markdownDocuments: markdownDocuments,
+                    protectedNotePaths: appLock.contentProtectedNotePaths,
                     annotations: annotations
                 )
             )
