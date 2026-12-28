@@ -542,7 +542,9 @@ struct IPadSettingsView: View {
             .accessibilityIdentifier("leafspan.settings.featureGuide")
 
             Button {
-                exportLocalDiagnostics()
+                Task {
+                    await exportLocalDiagnostics()
+                }
             } label: {
                 Label(String(localized: "Export Local Diagnostics"), systemImage: "doc.text.magnifyingglass")
             }
@@ -600,11 +602,14 @@ struct IPadSettingsView: View {
         return "\(short) (\(build))"
     }
 
-    private func exportLocalDiagnostics() {
+    private func exportLocalDiagnostics() async {
         let platformName = UIDevice.current.userInterfaceIdiom == .pad ? "iPadOS" : "iOS"
         let osVersion = ProcessInfo.processInfo.operatingSystemVersionString
         let roots = workspace.root.map { [$0] } ?? []
-        let snapshot = LeafspanStorageInventorySnapshot(
+        if workspace.storageInventory == nil {
+            await workspace.refreshStorageInventory()
+        }
+        let snapshot = workspace.storageInventory ?? LeafspanStorageInventorySnapshot(
             canonicalDocumentsBytes: 0,
             canonicalDocumentCount: 0,
             indexBytes: 0,
@@ -616,10 +621,7 @@ struct IPadSettingsView: View {
             platform: platformName,
             workspaceRoots: roots,
             inventory: snapshot,
-            status: LeafspanMaintenanceStatus(
-                autoMaintenanceEnabled: true,
-                deferredCount: workspace.unresolvedCloudConflicts.count
-            )
+            status: workspace.maintenanceStatus
         )
         let lines = [
             "Leafspan Diagnostics (\(platformName))",
