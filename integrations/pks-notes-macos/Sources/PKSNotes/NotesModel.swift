@@ -3547,9 +3547,7 @@ final class NotesModel: ObservableObject {
             }
         }
 
-        if !targetIsDirectory {
-            guard await hydrateCopySourceIfNeeded(target, root: root) else { return nil }
-        }
+        guard await hydrateCopySourceIfNeeded(target, isDirectory: targetIsDirectory, root: root) else { return nil }
 
         let selectedBeforeCopy = selected
         let draftRevisionBeforeCopy = draftRevision
@@ -3570,16 +3568,20 @@ final class NotesModel: ObservableObject {
             return nil
         }
 
-        let copyError = await Task.detached(priority: .userInitiated) { () -> String? in
+        let copyError = await Task.detached(priority: .userInitiated) { () -> Error? in
             do {
-                try FileManager.default.copyItem(at: target, to: destination)
+                try LeafspanSafeFileCopier.copyItemSafely(
+                    from: target,
+                    to: destination,
+                    workspaceRoot: root
+                )
                 return nil
             } catch {
-                return error.localizedDescription
+                return error
             }
         }.value
         if let copyError {
-            message = "\(AppLanguage.current.text("Could not copy item")): \(copyError)"
+            message = "\(AppLanguage.current.text("Could not copy item")): \(WorkspaceSafeCopyHelper.copyFailureReason(for: copyError))"
             return nil
         }
 
@@ -3889,18 +3891,16 @@ final class NotesModel: ObservableObject {
         return ValidatedCopyRequest(target: target, folder: folder, destination: destination, root: root, targetIsDirectory: targetIsDirectory)
     }
 
-    private func hydrateCopySourceIfNeeded(_ target: URL, root: URL) async -> Bool {
+    private func hydrateCopySourceIfNeeded(_ target: URL, isDirectory: Bool, root: URL) async -> Bool {
         guard !Task.isCancelled else { return false }
         do {
-            // A single iCloud file may be a dataless placeholder. Materialize
-            // the selected source before FileManager copies its contents.
-            try await WorkspaceFiles.hydrateUbiquitousItemIfNeeded(target)
+            try await WorkspaceSafeCopyHelper.hydrateAndValidateSource(target, isDirectory: isDirectory)
             try Task.checkCancellation()
         } catch is CancellationError {
             return false
         } catch {
             let failure = AppLanguage.current.text("Could not copy item")
-            message = "\(failure): \(error.localizedDescription)"
+            message = "\(failure): \(WorkspaceSafeCopyHelper.copyFailureReason(for: error))"
             return false
         }
 
@@ -3910,8 +3910,9 @@ final class NotesModel: ObservableObject {
             return false
         }
         var hydratedTargetInfo = Darwin.stat()
+        let expectedMode = isDirectory ? mode_t(S_IFDIR) : mode_t(S_IFREG)
         guard target.path.withCString({ Darwin.lstat($0, &hydratedTargetInfo) }) == 0,
-              (hydratedTargetInfo.st_mode & mode_t(S_IFMT)) == mode_t(S_IFREG) else {
+              (hydratedTargetInfo.st_mode & mode_t(S_IFMT)) == expectedMode else {
             message = AppLanguage.current.text("The original item is no longer available.")
             return false
         }

@@ -103,4 +103,95 @@ final class WorkspaceFileSafetyTests: XCTestCase {
             ))
         }
     }
+
+    func testDirectoryCopyRejectsNestedSymlinksAndEvictedPlaceholdersWithoutPartialCopy() async throws {
+        let base = FileManager.default.temporaryDirectory
+            .appendingPathComponent("Leafspan-Folder-Copy-Safety-\(UUID().uuidString)", isDirectory: true)
+        let root = base.appendingPathComponent("Vault", isDirectory: true)
+        let outside = base.appendingPathComponent("Outside", isDirectory: true)
+        let copies = root.appendingPathComponent("Copies", isDirectory: true)
+        let symlinkFolder = root.appendingPathComponent("SymlinkFolder", isDirectory: true)
+        let nestedDir = symlinkFolder.appendingPathComponent("Nested", isDirectory: true)
+        let evictedFolder = root.appendingPathComponent("EvictedFolder", isDirectory: true)
+        let cleanFolder = root.appendingPathComponent("CleanFolder", isDirectory: true)
+        let cleanBundle = cleanFolder.appendingPathComponent("Sketch.leafnote", isDirectory: true)
+        try FileManager.default.createDirectory(at: outside, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: copies, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: nestedDir, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: evictedFolder, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: cleanBundle, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: base) }
+
+        let externalSecret = outside.appendingPathComponent("External.pdf")
+        try Data("%PDF-1.4\noutside\n".utf8).write(to: externalSecret)
+        try "# Safe Note\n".write(to: symlinkFolder.appendingPathComponent("Safe.md"), atomically: true, encoding: .utf8)
+        try FileManager.default.createSymbolicLink(
+            at: nestedDir.appendingPathComponent("Escape.pdf"),
+            withDestinationURL: externalSecret
+        )
+
+        try "# Valid\n".write(to: evictedFolder.appendingPathComponent("Valid.md"), atomically: true, encoding: .utf8)
+        try Data("stub".utf8).write(to: evictedFolder.appendingPathComponent(".Diagram.pdf.icloud"))
+
+        try "# Clean\n".write(to: cleanFolder.appendingPathComponent("Note.md"), atomically: true, encoding: .utf8)
+        try Data("%PDF-1.4\nclean\n".utf8).write(to: cleanFolder.appendingPathComponent("Guide.pdf"))
+        try Data("{}".utf8).write(to: cleanBundle.appendingPathComponent("manifest.json"))
+
+        let defaults = UserDefaults.standard
+        let previousWorkspace = defaults.object(forKey: "PKSNotesWorkspace")
+        let previousBookmark = defaults.object(forKey: "PKSNotesWorkspaceBookmark")
+        let previousLastOpened = defaults.object(forKey: "PKSNotesLastOpenedMarkdown")
+        defer {
+            if let previousWorkspace { defaults.set(previousWorkspace, forKey: "PKSNotesWorkspace") }
+            else { defaults.removeObject(forKey: "PKSNotesWorkspace") }
+            if let previousBookmark { defaults.set(previousBookmark, forKey: "PKSNotesWorkspaceBookmark") }
+            else { defaults.removeObject(forKey: "PKSNotesWorkspaceBookmark") }
+            if let previousLastOpened { defaults.set(previousLastOpened, forKey: "PKSNotesLastOpenedMarkdown") }
+            else { defaults.removeObject(forKey: "PKSNotesLastOpenedMarkdown") }
+        }
+
+        defaults.set(root.path, forKey: "PKSNotesWorkspace")
+        defaults.removeObject(forKey: "PKSNotesWorkspaceBookmark")
+        defaults.removeObject(forKey: "PKSNotesLastOpenedMarkdown")
+
+        let model = NotesModel(
+            anonymousDraftStore: AnonymousDraftStore(
+                directory: base.appendingPathComponent("Drafts", isDirectory: true)
+            )
+        )
+
+        // Nested symlink inside a copied folder must abort before creating any destination copy.
+        let rejectedSymlinkCopy = await model.copyItem(symlinkFolder, to: copies)
+        XCTAssertNil(rejectedSymlinkCopy)
+        XCTAssertFalse(
+            FileManager.default.fileExists(atPath: copies.appendingPathComponent("SymlinkFolder").path)
+        )
+        XCTAssertTrue(model.message?.contains(AppLanguage.current.text("Could not copy item")) == true)
+
+        // Hidden .icloud placeholder for a non-Markdown file inside a copied folder must abort cleanly.
+        model.message = nil
+        let rejectedEvictedCopy = await model.copyItem(evictedFolder, to: copies)
+        XCTAssertNil(rejectedEvictedCopy)
+        XCTAssertFalse(
+            FileManager.default.fileExists(atPath: copies.appendingPathComponent("EvictedFolder").path)
+        )
+        XCTAssertTrue(model.message?.contains(AppLanguage.current.text("Could not copy item")) == true)
+
+        // Valid folder containing Markdown, PDF, and .leafnote bundle copies cleanly.
+        model.message = nil
+        let copiedClean = await model.copyItem(cleanFolder, to: copies)
+        let copiedCleanURL = try XCTUnwrap(copiedClean)
+        XCTAssertEqual(
+            try String(contentsOf: copiedCleanURL.appendingPathComponent("Note.md"), encoding: .utf8),
+            "# Clean\n"
+        )
+        XCTAssertEqual(
+            try Data(contentsOf: copiedCleanURL.appendingPathComponent("Guide.pdf")),
+            Data("%PDF-1.4\nclean\n".utf8)
+        )
+        XCTAssertEqual(
+            try Data(contentsOf: copiedCleanURL.appendingPathComponent("Sketch.leafnote/manifest.json")),
+            Data("{}".utf8)
+        )
+    }
 }

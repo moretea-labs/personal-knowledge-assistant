@@ -619,6 +619,8 @@ private enum AppLanguageSimplifiedChineseFeatures {
         "Could not move to Trash": "无法移到废纸篓",
         "Could not rename file": "无法重命名文件",
         "Could not copy item": "无法复制项目",
+        "Symbolic links cannot be copied into the workspace.": "不能将符号链接复制到工作区中。",
+        "This file is stored in iCloud and has not finished downloading.": "此文件存储在 iCloud 中，尚未完成下载。",
         "Could not move item": "无法移动项目",
         "Could not prepare path change": "无法安全准备路径变更",
         "The file changed while preparing the path change. Try again.": "准备路径变更期间文件或导航状态发生变化，请重试。",

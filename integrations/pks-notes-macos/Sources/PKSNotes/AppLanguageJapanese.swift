@@ -521,6 +521,8 @@ enum AppLanguageJapaneseFeatures {
         "Could not move to Trash": "ゴミ箱に入れられませんでした",
         "Could not rename file": "ファイル名を変更できませんでした",
         "Could not copy item": "項目をコピーできませんでした",
+        "Symbolic links cannot be copied into the workspace.": "シンボリックリンクはワークスペースにコピーできません。",
+        "This file is stored in iCloud and has not finished downloading.": "このファイルは iCloud に保存されており、まだダウンロードが完了していません。",
         "Could not move item": "項目を移動できませんでした",
         "Could not prepare path change": "パス変更を準備できませんでした",
         "The file changed while preparing the path change. Try again.": "パス変更の準備中にファイルが変更されました。やり直してください。",
