@@ -129,4 +129,67 @@ final class DocumentTrashManagerTests: XCTestCase {
             XCTAssertEqual(error as? LeafspanDocumentTrashError, .symbolicLinkNotAllowed)
         }
     }
+
+    func testLockedRelativePathsPersistAcrossTrashRestoreAndLegacyDecode() throws {
+        // 1. Single locked file disambiguated on restore preserves [""] lock marker.
+        let noteURL = tempRoot.appendingPathComponent("Secret.md")
+        try Data("Top secret".utf8).write(to: noteURL)
+        let trashedNote = try LeafspanDocumentTrashManager.moveToTrash(
+            itemURL: noteURL,
+            kind: .markdown,
+            workspaceRoot: tempRoot,
+            lockedRelativePaths: ["", "../escape.md", "/abs.md", ""]
+        )
+        XCTAssertTrue(trashedNote.record.hasLockedContent)
+        XCTAssertEqual(trashedNote.record.lockedRelativePaths, [""])
+
+        let listed = LeafspanDocumentTrashManager.listTrashed(workspaceRoot: tempRoot)
+        XCTAssertEqual(listed.first?.record.lockedRelativePaths, [""])
+        XCTAssertTrue(listed.first?.record.hasLockedContent == true)
+
+        try Data("New unrelated note".utf8).write(to: noteURL)
+        let restoredNote = try LeafspanDocumentTrashManager.restore(trashedNote.id, workspaceRoot: tempRoot)
+        XCTAssertTrue(restoredNote.disambiguated)
+        XCTAssertEqual(restoredNote.restoredRelativePath, "Secret-restored-1.md")
+        XCTAssertEqual(restoredNote.lockedRelativePaths, [""])
+
+        // 2. Folder with nested locked note preserves nested relative lock path on disambiguated restore.
+        let vault = tempRoot.appendingPathComponent("Vault", isDirectory: true)
+        let sub = vault.appendingPathComponent("Sub", isDirectory: true)
+        try FileManager.default.createDirectory(at: sub, withIntermediateDirectories: true)
+        try Data("Diary".utf8).write(to: sub.appendingPathComponent("Diary.md"))
+        try Data("Public".utf8).write(to: vault.appendingPathComponent("Public.md"))
+
+        let trashedVault = try LeafspanDocumentTrashManager.moveToTrash(
+            itemURL: vault,
+            kind: .folder,
+            workspaceRoot: tempRoot,
+            lockedRelativePaths: ["Sub/Diary.md", "./Sub/Diary.md", "../outside.md"]
+        )
+        XCTAssertEqual(trashedVault.record.lockedRelativePaths, ["Sub/Diary.md"])
+
+        try FileManager.default.createDirectory(at: vault, withIntermediateDirectories: true)
+        let restoredVault = try LeafspanDocumentTrashManager.restore(trashedVault.id, workspaceRoot: tempRoot)
+        XCTAssertTrue(restoredVault.disambiguated)
+        XCTAssertEqual(restoredVault.restoredRelativePath, "Vault-restored-1")
+        XCTAssertEqual(restoredVault.lockedRelativePaths, ["Sub/Diary.md"])
+
+        // 3. Legacy manifest JSON without lockedRelativePaths decodes cleanly.
+        let legacyJSON = """
+        {
+          "byteSize" : 12,
+          "id" : "legacy-1",
+          "isDirectory" : false,
+          "itemName" : "Legacy.md",
+          "kind" : "markdown",
+          "originalRelativePath" : "Legacy.md",
+          "trashedAt" : "2026-12-28T00:00:00Z"
+        }
+        """
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        let decodedLegacy = try decoder.decode(LeafspanTrashedDocumentRecord.self, from: Data(legacyJSON.utf8))
+        XCTAssertEqual(decodedLegacy.lockedRelativePaths, [])
+        XCTAssertFalse(decodedLegacy.hasLockedContent)
+    }
 }

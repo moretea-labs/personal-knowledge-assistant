@@ -1043,3 +1043,8 @@
 "This PDF is locked and cannot be modified." = "この PDF はロックされているため編集できません。";
 "Delete Page %lld?" = "%lld ページ目を削除しますか？";
 "This permanently removes the page from the PDF." = "この操作により、PDF からこのページが完全に削除されます。";
+
+/* Recently Deleted Lock Protection */
+"Verify your identity to restore “%@”." = "本人確認して「%@」を復元します。";
+"Verify your identity to permanently delete “%@”." = "本人確認して「%@」を完全に削除します。";
+"Verify your identity to permanently delete locked items from Recently Deleted." = "本人確認して「最近削除した項目」からロックされた項目を完全に削除します。";

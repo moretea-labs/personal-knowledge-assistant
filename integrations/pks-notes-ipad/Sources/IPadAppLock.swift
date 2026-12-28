@@ -433,6 +433,45 @@ final class IPadAppLockController: ObservableObject {
         persistLockedNotePaths()
     }
 
+    func restoreLocks(at urls: [URL]) {
+        guard !urls.isEmpty else { return }
+        var changed = false
+        for url in urls {
+            let path = url.standardizedFileURL.path
+            if lockedNotePaths.insert(path).inserted {
+                changed = true
+            }
+            unlockedNotePaths.remove(path)
+        }
+        if changed {
+            persistLockedNotePaths()
+        }
+    }
+
+    @discardableResult
+    func authenticateAction(reason: String) async -> Bool {
+        guard !isAuthenticating else { return false }
+        lastErrorMessage = nil
+        let capability = evaluator.canAuthenticate()
+        guard capability.available else {
+            lastErrorMessage = capability.errorMessage
+                ?? String(localized: "Device authentication is unavailable.")
+            return false
+        }
+        let result = await authenticateInternal(reason: reason)
+        switch result {
+        case .authenticated:
+            lastErrorMessage = nil
+            return true
+        case .cancelled:
+            lastErrorMessage = nil
+            return false
+        case .failed(let message):
+            lastErrorMessage = message
+            return false
+        }
+    }
+
     func lockAllNotesNow() {
         unlockedNotePaths.removeAll()
     }

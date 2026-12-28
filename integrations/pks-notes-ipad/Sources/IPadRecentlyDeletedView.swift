@@ -4,6 +4,7 @@ import SwiftUI
 struct IPadRecentlyDeletedView: View {
     @EnvironmentObject private var appearance: IPadAppearanceStore
     @EnvironmentObject private var workspace: IPadWorkspaceCoordinator
+    @EnvironmentObject private var appLock: IPadAppLockController
 
     @State private var items: [LeafspanTrashedDocument] = []
     @State private var showingEmptyConfirm = false
@@ -33,6 +34,7 @@ struct IPadRecentlyDeletedView: View {
                                 } label: {
                                     Label(String(localized: "Delete Permanently"), systemImage: "trash")
                                 }
+                                .disabled(appLock.isAuthenticating)
                             }
                             .swipeActions(edge: .leading, allowsFullSwipe: true) {
                                 Button {
@@ -41,6 +43,7 @@ struct IPadRecentlyDeletedView: View {
                                     Label(String(localized: "Restore"), systemImage: "arrow.uturn.backward")
                                 }
                                 .tint(appearance.theme.accent)
+                                .disabled(appLock.isAuthenticating)
                             }
                     }
                 }
@@ -55,6 +58,7 @@ struct IPadRecentlyDeletedView: View {
                     Button(String(localized: "Empty Trash"), role: .destructive) {
                         showingEmptyConfirm = true
                     }
+                    .disabled(appLock.isAuthenticating)
                     .accessibilityIdentifier("leafspan.trash.empty")
                 }
             }
@@ -65,11 +69,7 @@ struct IPadRecentlyDeletedView: View {
         ) {
             Button(String(localized: "Cancel"), role: .cancel) {}
             Button(String(localized: "Delete All Permanently"), role: .destructive) {
-                let count = workspace.emptyRecentlyDeleted()
-                reload()
-                if count > 0 {
-                    showStatus(String(format: String(localized: "Permanently deleted %d items"), count))
-                }
+                emptyAllItems()
             }
         } message: {
             Text(String(format: String(localized: "This will permanently remove %d items. This cannot be undone."), items.count))
@@ -102,9 +102,17 @@ struct IPadRecentlyDeletedView: View {
                 .frame(width: 28, height: 28)
 
             VStack(alignment: .leading, spacing: 2) {
-                Text(entry.record.itemName)
-                    .font(.body.weight(.medium))
-                    .lineLimit(1)
+                HStack(spacing: 6) {
+                    Text(entry.record.itemName)
+                        .font(.body.weight(.medium))
+                        .lineLimit(1)
+                    if entry.record.hasLockedContent {
+                        Image(systemName: "lock.fill")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                            .accessibilityLabel(String(localized: "Locked"))
+                    }
+                }
                 HStack(spacing: 6) {
                     if let folder = parentFolderLabel(for: entry.record.originalRelativePath) {
                         Text(folder)
@@ -131,6 +139,7 @@ struct IPadRecentlyDeletedView: View {
             }
             .buttonStyle(.borderless)
             .tint(appearance.theme.accent)
+            .disabled(appLock.isAuthenticating)
             .accessibilityLabel(String(localized: "Restore"))
         }
         .contentShape(Rectangle())
@@ -159,19 +168,62 @@ struct IPadRecentlyDeletedView: View {
     }
 
     private func restore(_ entry: LeafspanTrashedDocument) {
-        if let result = workspace.restoreTrashedDocument(entry) {
-            reload()
-            let message = result.disambiguated
-                ? String(format: String(localized: "Restored as %@"), result.restoredURL.lastPathComponent)
-                : String(localized: "Item restored")
-            showStatus(message)
+        Task {
+            if entry.record.hasLockedContent {
+                let reason = String(format: String(localized: "Verify your identity to restore “%@”."), entry.record.itemName)
+                guard await appLock.authenticateAction(reason: reason) else {
+                    if let error = appLock.lastErrorMessage, !error.isEmpty {
+                        showStatus(error)
+                    }
+                    return
+                }
+            }
+            if let result = workspace.restoreTrashedDocument(entry) {
+                reload()
+                let message = result.disambiguated
+                    ? String(format: String(localized: "Restored as %@"), result.restoredURL.lastPathComponent)
+                    : String(localized: "Item restored")
+                showStatus(message)
+            }
         }
     }
 
     private func deletePermanently(_ entry: LeafspanTrashedDocument) {
-        if workspace.permanentlyDeleteTrashedDocument(entry) {
+        Task {
+            if entry.record.hasLockedContent {
+                let reason = String(format: String(localized: "Verify your identity to permanently delete “%@”."), entry.record.itemName)
+                guard await appLock.authenticateAction(reason: reason) else {
+                    if let error = appLock.lastErrorMessage, !error.isEmpty {
+                        showStatus(error)
+                    }
+                    return
+                }
+            }
+            if workspace.permanentlyDeleteTrashedDocument(entry) {
+                reload()
+                showStatus(String(localized: "Deleted permanently"))
+            }
+        }
+    }
+
+    private func emptyAllItems() {
+        let hasLockedItems = items.contains(where: \.record.hasLockedContent)
+            || workspace.trashedDocuments().contains(where: \.record.hasLockedContent)
+        Task {
+            if hasLockedItems {
+                let reason = String(localized: "Verify your identity to permanently delete locked items from Recently Deleted.")
+                guard await appLock.authenticateAction(reason: reason) else {
+                    if let error = appLock.lastErrorMessage, !error.isEmpty {
+                        showStatus(error)
+                    }
+                    return
+                }
+            }
+            let count = workspace.emptyRecentlyDeleted()
             reload()
-            showStatus(String(localized: "Deleted permanently"))
+            if count > 0 {
+                showStatus(String(format: String(localized: "Permanently deleted %d items"), count))
+            }
         }
     }
 

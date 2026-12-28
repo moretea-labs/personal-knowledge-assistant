@@ -245,13 +245,21 @@ enum IPadShortNoteService {
         return nextPinned
     }
 
-    static func promoteToLongNoteAsync(at url: URL, workspaceRoot: URL) async throws -> URL {
+    static func promoteToLongNoteAsync(
+        at url: URL,
+        workspaceRoot: URL,
+        isSourceLocked: Bool = false
+    ) async throws -> URL {
         try await Task.detached(priority: .userInitiated) {
-            try promoteToLongNote(at: url, workspaceRoot: workspaceRoot)
+            try promoteToLongNote(at: url, workspaceRoot: workspaceRoot, isSourceLocked: isSourceLocked)
         }.value
     }
 
-    static func promoteToLongNote(at url: URL, workspaceRoot: URL) throws -> URL {
+    static func promoteToLongNote(
+        at url: URL,
+        workspaceRoot: URL,
+        isSourceLocked: Bool = false
+    ) throws -> URL {
         let validatedURL = try LeafspanPathSecurity.validateContainedURL(
             url,
             in: workspaceRoot,
@@ -286,7 +294,8 @@ enum IPadShortNoteService {
             _ = try? LeafspanDocumentTrashManager.moveToTrash(
                 itemURL: validatedURL,
                 kind: .markdown,
-                workspaceRoot: workspaceRoot
+                workspaceRoot: workspaceRoot,
+                lockedRelativePaths: isSourceLocked ? [""] : []
             )
         }
         return destination

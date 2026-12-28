@@ -1043,3 +1043,8 @@
 "This PDF is locked and cannot be modified." = "此 PDF 已加密锁定，无法修改页面。";
 "Delete Page %lld?" = "删除第 %lld 页？";
 "This permanently removes the page from the PDF." = "此操作会从 PDF 中永久移除该页面。";
+
+/* Recently Deleted Lock Protection */
+"Verify your identity to restore “%@”." = "验证身份以恢复“%@”。";
+"Verify your identity to permanently delete “%@”." = "验证身份以永久删除“%@”。";
+"Verify your identity to permanently delete locked items from Recently Deleted." = "验证身份以从最近删除中永久移除已锁定的项目。";

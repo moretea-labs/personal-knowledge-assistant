@@ -194,4 +194,60 @@ enum IPadLockedNotePrivacyPolicy {
             return !isProtectedURL(url, protectedPaths: lockedNotePaths)
         }
     }
+
+    static func trashedLockedRelativePaths(
+        for itemURL: URL,
+        isFolder: Bool,
+        lockedPaths: Set<String>
+    ) -> [String] {
+        guard !lockedPaths.isEmpty else { return [] }
+        if !isFolder {
+            return isProtectedURL(itemURL, protectedPaths: lockedPaths) ? [""] : []
+        }
+
+        let stdFolder = itemURL.standardizedFileURL
+        let resolvedFolder = stdFolder.resolvingSymlinksInPath().standardizedFileURL
+        var folderPrefixes: [String] = []
+        for folderPath in [stdFolder.path, resolvedFolder.path] {
+            let prefix = folderPath.hasSuffix("/") ? folderPath : folderPath + "/"
+            if !folderPrefixes.contains(prefix) {
+                folderPrefixes.append(prefix)
+            }
+        }
+
+        var relativePaths: [String] = []
+        for lockedPath in lockedPaths {
+            let lockedURL = URL(fileURLWithPath: lockedPath).standardizedFileURL
+            let candidates = [
+                lockedURL.path,
+                lockedURL.resolvingSymlinksInPath().standardizedFileURL.path
+            ]
+            for candidate in candidates {
+                if let matchedPrefix = folderPrefixes.first(where: { candidate.hasPrefix($0) }) {
+                    let rel = String(candidate.dropFirst(matchedPrefix.count))
+                    if !rel.isEmpty {
+                        relativePaths.append(rel)
+                        break
+                    }
+                }
+            }
+        }
+        return LeafspanDocumentTrashManager.sanitizeLockedRelativePaths(relativePaths)
+    }
+
+    static func restoredLockedURLs(for result: LeafspanDocumentRestoreResult) -> [URL] {
+        let base = result.restoredURL.standardizedFileURL
+        let sanitized = LeafspanDocumentTrashManager.sanitizeLockedRelativePaths(result.lockedRelativePaths)
+        var urls: [URL] = []
+        var seen = Set<String>()
+        for rel in sanitized {
+            let target = rel.isEmpty
+                ? base
+                : base.appendingPathComponent(rel, isDirectory: false).standardizedFileURL
+            if seen.insert(target.path).inserted {
+                urls.append(target)
+            }
+        }
+        return urls
+    }
 }

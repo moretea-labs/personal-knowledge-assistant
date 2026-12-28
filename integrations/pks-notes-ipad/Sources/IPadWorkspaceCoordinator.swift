@@ -64,6 +64,7 @@ final class IPadWorkspaceCoordinator: ObservableObject {
     private var shortNoteTask: Task<Void, Never>?
     private var didAttemptWorkspaceRestore = false
     var onDocumentLocationChanged: ((URL, URL?) -> Void)?
+    var onLockedDocumentsRestored: (([URL]) -> Void)?
     var contentProtectedNotePathsProvider: (() -> Set<String>)?
     var lockedNotePathsProvider: (() -> Set<String>)?
     var isAppLockEnabledProvider: (() -> Bool)?
@@ -815,7 +816,16 @@ final class IPadWorkspaceCoordinator: ObservableObject {
         guard let currentRoot = root else { return nil }
         do {
             await IPadWorkspaceSaveLifecycle.waitForPendingSaves(at: document.url)
-            let newURL = try await IPadShortNoteService.promoteToLongNoteAsync(at: document.url, workspaceRoot: currentRoot)
+            let isSourceLocked = !IPadLockedNotePrivacyPolicy.trashedLockedRelativePaths(
+                for: document.url,
+                isFolder: false,
+                lockedPaths: lockedPathsForWidget
+            ).isEmpty
+            let newURL = try await IPadShortNoteService.promoteToLongNoteAsync(
+                at: document.url,
+                workspaceRoot: currentRoot,
+                isSourceLocked: isSourceLocked
+            )
             guard root == currentRoot else { return nil }
             let promoted = applyRelocationState(of: document, to: newURL, selectImmediately: selectImmediately)
             AppReviewPromptPolicy.shared.recordPositiveMilestone()
@@ -832,10 +842,16 @@ final class IPadWorkspaceCoordinator: ObservableObject {
             let wasSelected = selectedDocument?.id == document.id
             let selectedDescendant = LeafspanWorkspacePathUtilities.isDescendant(selectedDocument?.url, ofFolder: document.url)
             if let currentRoot = root {
+                let lockedRelativePaths = IPadLockedNotePrivacyPolicy.trashedLockedRelativePaths(
+                    for: document.url,
+                    isFolder: document.kind == .folder,
+                    lockedPaths: lockedPathsForWidget
+                )
                 try IPadWorkspaceSaveLifecycle.performMoveToTrash(
                     at: document.url,
                     kind: document.kind,
-                    workspaceRoot: currentRoot
+                    workspaceRoot: currentRoot,
+                    lockedRelativePaths: lockedRelativePaths
                 )
             } else {
                 try IPadWorkspaceSaveLifecycle.performDeletion(at: document.url)
@@ -864,6 +880,10 @@ final class IPadWorkspaceCoordinator: ObservableObject {
             let result = try LeafspanDocumentTrashManager.restore(entry.id, workspaceRoot: currentRoot)
             IPadWorkspaceSaveLifecycle.clearDeletionFences(at: result.restoredURL)
             IPadWorkspaceSaveLifecycle.invalidateAllCachesSubtree(at: result.restoredURL)
+            let restoredLockedURLs = IPadLockedNotePrivacyPolicy.restoredLockedURLs(for: result)
+            if !restoredLockedURLs.isEmpty {
+                onLockedDocumentsRestored?(restoredLockedURLs)
+            }
             refresh(selecting: selectedDocument?.url)
             return result
         } catch {

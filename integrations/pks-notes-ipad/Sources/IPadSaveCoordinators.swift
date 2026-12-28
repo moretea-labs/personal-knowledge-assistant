@@ -806,14 +806,16 @@ enum IPadWorkspaceSaveLifecycle {
     static func performMoveToTrash(
         at url: URL,
         kind: LeafspanDocumentKind,
-        workspaceRoot: URL
+        workspaceRoot: URL,
+        lockedRelativePaths: [String] = []
     ) throws -> LeafspanTrashedDocument {
         let mdDeletion = IPadMarkdownSaveCoordinator.shared.prepareDeletion(at: url)
         let inkDeletion = IPadInkPackageSaveCoordinator.shared.prepareDeletion(at: url)
         let trashed = try LeafspanDocumentTrashManager.moveToTrash(
             itemURL: url,
             kind: kind,
-            workspaceRoot: workspaceRoot
+            workspaceRoot: workspaceRoot,
+            lockedRelativePaths: lockedRelativePaths
         )
         IPadMarkdownSaveCoordinator.shared.commitDeletion(mdDeletion)
         IPadInkPackageSaveCoordinator.shared.commitDeletion(inkDeletion)

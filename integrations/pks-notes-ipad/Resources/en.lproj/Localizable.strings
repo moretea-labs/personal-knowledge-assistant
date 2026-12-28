@@ -1043,3 +1043,8 @@
 "This PDF is locked and cannot be modified." = "This PDF is locked and cannot be modified.";
 "Delete Page %lld?" = "Delete Page %lld?";
 "This permanently removes the page from the PDF." = "This permanently removes the page from the PDF.";
+
+/* Recently Deleted Lock Protection */
+"Verify your identity to restore “%@”." = "Verify your identity to restore “%@”.";
+"Verify your identity to permanently delete “%@”." = "Verify your identity to permanently delete “%@”.";
+"Verify your identity to permanently delete locked items from Recently Deleted." = "Verify your identity to permanently delete locked items from Recently Deleted.";

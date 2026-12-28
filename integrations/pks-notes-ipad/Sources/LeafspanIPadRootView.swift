@@ -364,6 +364,9 @@ struct LeafspanIPadRootView: View {
             workspace.onDocumentLocationChanged = { [weak foundation] oldURL, newURL in
                 foundation?.migrateDocumentLocation(from: oldURL, to: newURL)
             }
+            workspace.onLockedDocumentsRestored = { [weak appLock] urls in
+                appLock?.restoreLocks(at: urls)
+            }
             workspace.contentProtectedNotePathsProvider = { [weak appLock] in
                 appLock?.contentProtectedNotePaths ?? []
             }

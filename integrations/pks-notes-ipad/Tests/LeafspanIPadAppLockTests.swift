@@ -834,4 +834,130 @@ final class LeafspanIPadAppLockTests: XCTestCase {
         XCTAssertTrue(controller.isNoteContentProtected(conflictCopyURL))
         XCTAssertTrue(controller.isNoteContentProtected(keptCopyURL))
     }
+
+    func testTrashedLockedNoteAndFolderRestorePreserveLockProtectionAcrossDisambiguation() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("leafspan-trash-lock-tests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let controller = makeController()
+        let coordinator = IPadWorkspaceCoordinator()
+        coordinator.lockedNotePathsProvider = { [weak controller] in controller?.lockedNotePaths ?? [] }
+        coordinator.contentProtectedNotePathsProvider = { [weak controller] in controller?.contentProtectedNotePaths ?? [] }
+        coordinator.onLockedDocumentsRestored = { [weak controller] urls in
+            controller?.restoreLocks(at: urls)
+        }
+        let observer = NotificationCenter.default.addObserver(
+            forName: .leafspanDocumentLocationDidChange,
+            object: nil,
+            queue: .main
+        ) { notification in
+            guard let oldURL = notification.userInfo?["oldURL"] as? URL else { return }
+            let newURL = notification.userInfo?["newURL"] as? URL
+            Task { @MainActor in
+                controller.reconcileLocationChange(from: oldURL, to: newURL)
+            }
+        }
+        defer { NotificationCenter.default.removeObserver(observer) }
+
+        let secretURL = root.appendingPathComponent("Secret.md").standardizedFileURL
+        let vaultURL = root.appendingPathComponent("Vault", isDirectory: true).standardizedFileURL
+        let subURL = vaultURL.appendingPathComponent("Sub", isDirectory: true)
+        let diaryURL = subURL.appendingPathComponent("Diary.md").standardizedFileURL
+        let publicURL = vaultURL.appendingPathComponent("Public.md").standardizedFileURL
+        let siblingURL = root.appendingPathComponent("VaultExtra/Sib.md").standardizedFileURL
+
+        try FileManager.default.createDirectory(at: subURL, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: siblingURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("# Secret\nPrivate body".utf8).write(to: secretURL)
+        try Data("# Diary\nNested secret".utf8).write(to: diaryURL)
+        try Data("# Public\nOpen".utf8).write(to: publicURL)
+        try Data("# Sibling".utf8).write(to: siblingURL)
+
+        coordinator.openWorkspaceForUITest(root)
+
+        evaluator.nextResult = .authenticated
+        let lockedSecret = await controller.setNoteLocked(true, for: secretURL, title: "Secret")
+        let lockedDiary = await controller.setNoteLocked(true, for: diaryURL, title: "Diary")
+        let lockedSibling = await controller.setNoteLocked(true, for: siblingURL, title: "Sib")
+        XCTAssertTrue(lockedSecret)
+        XCTAssertTrue(lockedDiary)
+        XCTAssertTrue(lockedSibling)
+
+        // Simulate user unlocking Secret for deletion (as delete UI does).
+        let unlockedForDelete = await controller.unlockNote(at: secretURL, title: "Secret")
+        XCTAssertTrue(unlockedForDelete)
+
+        // 1. Delete single locked note -> trashed entry records lock; live lockedNotePaths drops Secret.md.
+        let secretDoc = LeafspanDocument(url: secretURL, kind: .markdown)
+        XCTAssertTrue(coordinator.deleteDocument(secretDoc))
+        await Task.yield()
+        XCTAssertFalse(controller.isNoteLocked(secretURL))
+
+        // Creating a brand-new note at the same path stays unlocked.
+        try Data("# Replacement\nPublic replacement".utf8).write(to: secretURL)
+        XCTAssertFalse(controller.isNoteLocked(secretURL))
+
+        let trashedAfterNoteDelete = coordinator.trashedDocuments()
+        let trashedSecret = try XCTUnwrap(trashedAfterNoteDelete.first(where: { $0.record.itemName == "Secret.md" }))
+        XCTAssertTrue(trashedSecret.record.hasLockedContent)
+        XCTAssertEqual(trashedSecret.record.lockedRelativePaths, [""])
+
+        // Restore disambiguated Secret-restored-1.md -> restored copy is locked & content-protected; replacement stays unlocked.
+        let restoreNoteResult = try XCTUnwrap(coordinator.restoreTrashedDocument(trashedSecret))
+        XCTAssertTrue(restoreNoteResult.disambiguated)
+        XCTAssertTrue(controller.isNoteLocked(restoreNoteResult.restoredURL))
+        XCTAssertTrue(controller.isNoteContentProtected(restoreNoteResult.restoredURL))
+        XCTAssertFalse(controller.isNoteLocked(secretURL))
+
+        // 2. Delete folder containing locked nested note (while sibling VaultExtra stays untouched).
+        let vaultDoc = LeafspanDocument(url: vaultURL, kind: .folder)
+        XCTAssertTrue(coordinator.deleteDocument(vaultDoc))
+        await Task.yield()
+        XCTAssertFalse(controller.isNoteLocked(diaryURL))
+        XCTAssertTrue(controller.isNoteLocked(siblingURL))
+
+        let trashedVault = try XCTUnwrap(coordinator.trashedDocuments().first(where: { $0.record.itemName == "Vault" }))
+        XCTAssertTrue(trashedVault.record.hasLockedContent)
+        XCTAssertEqual(trashedVault.record.lockedRelativePaths, ["Sub/Diary.md"])
+
+        // Create a new folder at Vault/ so restore disambiguates to Vault-restored-1/.
+        try FileManager.default.createDirectory(at: vaultURL, withIntermediateDirectories: true)
+        let restoreVaultResult = try XCTUnwrap(coordinator.restoreTrashedDocument(trashedVault))
+        XCTAssertTrue(restoreVaultResult.disambiguated)
+
+        let restoredDiaryURL = restoreVaultResult.restoredURL.appendingPathComponent("Sub/Diary.md").standardizedFileURL
+        let restoredPublicURL = restoreVaultResult.restoredURL.appendingPathComponent("Public.md").standardizedFileURL
+        XCTAssertTrue(controller.isNoteLocked(restoredDiaryURL))
+        XCTAssertTrue(controller.isNoteContentProtected(restoredDiaryURL))
+        XCTAssertFalse(controller.isNoteLocked(restoredPublicURL))
+        XCTAssertFalse(controller.isNoteLocked(diaryURL))
+    }
+
+    func testAuthenticateActionGatesCancelFailureUnavailableAndSuccess() async {
+        let controller = makeController()
+
+        evaluator.available = false
+        evaluator.unavailableMessage = "Passcode required"
+        let unavailableOK = await controller.authenticateAction(reason: "Verify")
+        XCTAssertFalse(unavailableOK)
+        XCTAssertEqual(controller.lastErrorMessage, "Passcode required")
+
+        evaluator.available = true
+        evaluator.nextResult = .cancelled
+        let cancelledOK = await controller.authenticateAction(reason: "Verify")
+        XCTAssertFalse(cancelledOK)
+        XCTAssertNil(controller.lastErrorMessage)
+
+        evaluator.nextResult = .failed("Biometry failed")
+        let failedOK = await controller.authenticateAction(reason: "Verify")
+        XCTAssertFalse(failedOK)
+        XCTAssertEqual(controller.lastErrorMessage, "Biometry failed")
+
+        evaluator.nextResult = .authenticated
+        let authOK = await controller.authenticateAction(reason: "Verify")
+        XCTAssertTrue(authOK)
+        XCTAssertNil(controller.lastErrorMessage)
+    }
 }

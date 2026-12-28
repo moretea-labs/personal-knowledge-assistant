@@ -3539,4 +3539,104 @@ final class LeafspanIPadUITests: XCTestCase {
             "Closing Page Manager must return to PDF reader"
         )
     }
+
+    func testRecentlyDeletedDisplaysLockedBadgeAndNavigatesCleanly() throws {
+        let trashRoot = vaultURL
+            .appendingPathComponent(".leafspan", isDirectory: true)
+            .appendingPathComponent("document-trash", isDirectory: true)
+        let lockedID = "11111111-1111-1111-1111-111111111111"
+        let publicID = "22222222-2222-2222-2222-222222222222"
+
+        let lockedDir = trashRoot.appendingPathComponent(lockedID, isDirectory: true)
+        let publicDir = trashRoot.appendingPathComponent(publicID, isDirectory: true)
+        try FileManager.default.createDirectory(at: lockedDir, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: publicDir, withIntermediateDirectories: true)
+
+        try Data("# Locked Secret\nConfidential".utf8).write(to: lockedDir.appendingPathComponent("Locked Secret.md"))
+        try Data("# Public Draft\nOrdinary text".utf8).write(to: publicDir.appendingPathComponent("Public Draft.md"))
+
+        let lockedManifest = """
+        {
+          "byteSize" : 30,
+          "id" : "\(lockedID)",
+          "isDirectory" : false,
+          "itemName" : "Locked Secret.md",
+          "kind" : "markdown",
+          "lockedRelativePaths" : [
+            ""
+          ],
+          "originalRelativePath" : "Vault/Locked Secret.md",
+          "trashedAt" : "2026-12-29T03:00:00Z"
+        }
+        """
+        let publicManifest = """
+        {
+          "byteSize" : 28,
+          "id" : "\(publicID)",
+          "isDirectory" : false,
+          "itemName" : "Public Draft.md",
+          "kind" : "markdown",
+          "originalRelativePath" : "Public Draft.md",
+          "trashedAt" : "2026-12-29T02:00:00Z"
+        }
+        """
+        try Data(lockedManifest.utf8).write(to: lockedDir.appendingPathComponent("manifest.json"))
+        try Data(publicManifest.utf8).write(to: publicDir.appendingPathComponent("manifest.json"))
+
+        let app = launchApp()
+        let settingsBtn = app.buttons["Settings"]
+        if settingsBtn.waitForExistence(timeout: 6) {
+            settingsBtn.tap()
+        } else {
+            let moreBtn = app.buttons["More"]
+            XCTAssertTrue(moreBtn.waitForExistence(timeout: 5))
+            moreBtn.tap()
+            let menuSettings = app.buttons["Settings"]
+            XCTAssertTrue(menuSettings.waitForExistence(timeout: 5))
+            menuSettings.tap()
+        }
+
+        let recentlyDeletedCell = app.buttons["leafspan.settings.recentlyDeleted"]
+        for _ in 0..<4 where !recentlyDeletedCell.exists || !recentlyDeletedCell.isHittable {
+            app.swipeUp()
+        }
+        XCTAssertTrue(recentlyDeletedCell.waitForExistence(timeout: 6), "Recently Deleted row must appear in Settings")
+        recentlyDeletedCell.tap()
+
+        let navTitle = app.navigationBars["Recently Deleted"]
+        XCTAssertTrue(navTitle.waitForExistence(timeout: 6), "Recently Deleted screen must open")
+
+        if let shotDir = ProcessInfo.processInfo.environment["LEAFSPAN_UI_SHOT_DIR"], !shotDir.isEmpty {
+            let dirURL = URL(fileURLWithPath: shotDir, isDirectory: true)
+            try FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
+            try XCUIScreen.main.screenshot().pngRepresentation
+                .write(to: dirURL.appendingPathComponent("recently_deleted_list.png"), options: .atomic)
+        }
+
+        let lockedRowText = app.staticTexts["Locked Secret.md"]
+        let publicRowText = app.staticTexts["Public Draft.md"]
+        XCTAssertTrue(
+            lockedRowText.waitForExistence(timeout: 6),
+            "Locked trashed item must be listed; visible texts: \(app.staticTexts.allElementsBoundByIndex.map(\.label))"
+        )
+        XCTAssertTrue(publicRowText.waitForExistence(timeout: 6), "Unlocked trashed item must be listed")
+        XCTAssertTrue(app.images["Locked"].exists, "Locked trashed item must display lock badge")
+
+        let emptyTrashButton = app.buttons["leafspan.trash.empty"]
+        XCTAssertTrue(emptyTrashButton.waitForExistence(timeout: 4))
+        XCTAssertTrue(emptyTrashButton.isHittable)
+
+        emptyTrashButton.tap()
+        let cancelBtn = app.alerts.buttons["Cancel"]
+        XCTAssertTrue(cancelBtn.waitForExistence(timeout: 4))
+        cancelBtn.tap()
+
+        // Navigate back to Settings and close cleanly.
+        let backBtn = app.navigationBars.buttons.element(boundBy: 0)
+        XCTAssertTrue(backBtn.waitForExistence(timeout: 4))
+        backBtn.tap()
+        let doneSettings = app.buttons["leafspan.settings.done"]
+        XCTAssertTrue(doneSettings.waitForExistence(timeout: 5))
+        doneSettings.tap()
+    }
 }

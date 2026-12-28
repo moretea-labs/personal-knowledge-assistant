@@ -11,6 +11,22 @@ public struct LeafspanTrashedDocumentRecord: Codable, Equatable, Sendable, Ident
     public let isDirectory: Bool
     public let byteSize: UInt64
     public let trashedAt: Date
+    public let lockedRelativePaths: [String]
+
+    public var hasLockedContent: Bool {
+        !lockedRelativePaths.isEmpty
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id
+        case originalRelativePath
+        case itemName
+        case kind
+        case isDirectory
+        case byteSize
+        case trashedAt
+        case lockedRelativePaths
+    }
 
     public init(
         id: String,
@@ -19,7 +35,8 @@ public struct LeafspanTrashedDocumentRecord: Codable, Equatable, Sendable, Ident
         kind: LeafspanDocumentKind,
         isDirectory: Bool,
         byteSize: UInt64,
-        trashedAt: Date
+        trashedAt: Date,
+        lockedRelativePaths: [String] = []
     ) {
         self.id = id
         self.originalRelativePath = originalRelativePath
@@ -28,6 +45,34 @@ public struct LeafspanTrashedDocumentRecord: Codable, Equatable, Sendable, Ident
         self.isDirectory = isDirectory
         self.byteSize = byteSize
         self.trashedAt = trashedAt
+        self.lockedRelativePaths = LeafspanDocumentTrashManager.sanitizeLockedRelativePaths(lockedRelativePaths)
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(String.self, forKey: .id)
+        originalRelativePath = try container.decode(String.self, forKey: .originalRelativePath)
+        itemName = try container.decode(String.self, forKey: .itemName)
+        kind = try container.decode(LeafspanDocumentKind.self, forKey: .kind)
+        isDirectory = try container.decode(Bool.self, forKey: .isDirectory)
+        byteSize = try container.decode(UInt64.self, forKey: .byteSize)
+        trashedAt = try container.decode(Date.self, forKey: .trashedAt)
+        let rawLocked = try container.decodeIfPresent([String].self, forKey: .lockedRelativePaths) ?? []
+        lockedRelativePaths = LeafspanDocumentTrashManager.sanitizeLockedRelativePaths(rawLocked)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(id, forKey: .id)
+        try container.encode(originalRelativePath, forKey: .originalRelativePath)
+        try container.encode(itemName, forKey: .itemName)
+        try container.encode(kind, forKey: .kind)
+        try container.encode(isDirectory, forKey: .isDirectory)
+        try container.encode(byteSize, forKey: .byteSize)
+        try container.encode(trashedAt, forKey: .trashedAt)
+        if !lockedRelativePaths.isEmpty {
+            try container.encode(lockedRelativePaths, forKey: .lockedRelativePaths)
+        }
     }
 }
 
@@ -48,17 +93,20 @@ public struct LeafspanDocumentRestoreResult: Equatable, Sendable {
     public let restoredRelativePath: String
     public let kind: LeafspanDocumentKind
     public let disambiguated: Bool
+    public let lockedRelativePaths: [String]
 
     public init(
         restoredURL: URL,
         restoredRelativePath: String,
         kind: LeafspanDocumentKind,
-        disambiguated: Bool
+        disambiguated: Bool,
+        lockedRelativePaths: [String] = []
     ) {
         self.restoredURL = restoredURL
         self.restoredRelativePath = restoredRelativePath
         self.kind = kind
         self.disambiguated = disambiguated
+        self.lockedRelativePaths = LeafspanDocumentTrashManager.sanitizeLockedRelativePaths(lockedRelativePaths)
     }
 }
 
@@ -102,6 +150,7 @@ public enum LeafspanDocumentTrashManager: Sendable {
         itemURL: URL,
         kind: LeafspanDocumentKind,
         workspaceRoot: URL,
+        lockedRelativePaths: [String] = [],
         fileManager: FileManager = .default
     ) throws -> LeafspanTrashedDocument {
         let root = workspaceRoot.standardizedFileURL.resolvingSymlinksInPath()
@@ -160,7 +209,8 @@ public enum LeafspanDocumentTrashManager: Sendable {
             kind: kind,
             isDirectory: isDirectory,
             byteSize: byteSize,
-            trashedAt: Date()
+            trashedAt: Date(),
+            lockedRelativePaths: lockedRelativePaths
         )
         let manifestURL = entryDir.appendingPathComponent("manifest.json", isDirectory: false)
         let trashedItemURL = entryDir.appendingPathComponent(itemName, isDirectory: isDirectory)
@@ -310,7 +360,8 @@ public enum LeafspanDocumentTrashManager: Sendable {
             restoredURL: finalDestination,
             restoredRelativePath: rel,
             kind: record.kind,
-            disambiguated: disambiguated
+            disambiguated: disambiguated,
+            lockedRelativePaths: record.lockedRelativePaths
         )
     }
 
@@ -461,6 +512,29 @@ public enum LeafspanDocumentTrashManager: Sendable {
             return nil
         }
         return record
+    }
+
+    public static func sanitizeLockedRelativePaths(_ paths: [String]) -> [String] {
+        var unique = Set<String>()
+        for raw in paths {
+            if raw.isEmpty {
+                unique.insert("")
+                continue
+            }
+            guard !raw.hasPrefix("/"),
+                  !raw.hasPrefix("\\"),
+                  !raw.contains("\0"),
+                  !raw.contains("\\") else {
+                continue
+            }
+            let components = raw.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
+            guard !components.isEmpty,
+                  components.allSatisfy({ isSafeSinglePathComponent($0) }) else {
+                continue
+            }
+            unique.insert(components.joined(separator: "/"))
+        }
+        return unique.sorted()
     }
 
     private static func isSafeSinglePathComponent(_ value: String) -> Bool {
