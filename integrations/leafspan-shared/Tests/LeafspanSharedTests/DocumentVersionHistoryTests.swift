@@ -192,4 +192,179 @@ final class DocumentVersionHistoryTests: XCTestCase {
         let remaining = LeafspanDocumentVersionHistory.listVersions(for: doc, workspaceRoot: tempRoot)
         XCTAssertFalse(remaining.contains { $0.id == snap.id })
     }
+
+    func testRejectsTamperedManifestPathTraversalAndSymlinkSnapshots() throws {
+        let doc = tempRoot.appendingPathComponent("Notes.md")
+        let victim = tempRoot.appendingPathComponent("Important.md")
+        try "keep me".write(to: victim, atomically: true, encoding: .utf8)
+        try "v1".write(to: doc, atomically: true, encoding: .utf8)
+
+        let snap = try XCTUnwrap(
+            LeafspanDocumentVersionHistory.recordSnapshot(for: doc, workspaceRoot: tempRoot)
+        )
+        let bucket = snap.versionURL.deletingLastPathComponent()
+        let manifestURL = bucket.appendingPathComponent("index.json")
+
+        let symlinkSnap = bucket.appendingPathComponent("link-snap.md")
+        try FileManager.default.createSymbolicLink(at: symlinkSnap, withDestinationURL: victim)
+
+        let tamperedManifest = """
+        {
+          "relativePath" : "Notes.md",
+          "snapshots" : [
+            {
+              "byteSize" : 7,
+              "contentSHA256" : "abc",
+              "createdAt" : "2026-12-28T00:00:00Z",
+              "filename" : "../../../Important.md",
+              "id" : "escape-id"
+            },
+            {
+              "byteSize" : 7,
+              "contentSHA256" : "def",
+              "createdAt" : "2026-12-28T00:01:00Z",
+              "filename" : "link-snap.md",
+              "id" : "symlink-id"
+            }
+          ]
+        }
+        """
+        try Data(tamperedManifest.utf8).write(to: manifestURL)
+
+        // listVersions must omit both traversal and symlink entries.
+        let versions = LeafspanDocumentVersionHistory.listVersions(for: doc, workspaceRoot: tempRoot)
+        XCTAssertTrue(versions.isEmpty)
+
+        // deleteSnapshot must refuse path traversal and symlink deletion without touching victim.
+        let traversalEntry = LeafspanDocumentVersionEntry(
+            id: "local:escape-id",
+            source: .localSnapshot,
+            displayDate: Date(),
+            versionURL: victim,
+            isDeletable: true
+        )
+        XCTAssertThrowsError(
+            try LeafspanDocumentVersionHistory.deleteSnapshot(traversalEntry, for: doc, workspaceRoot: tempRoot)
+        ) { error in
+            XCTAssertEqual(error as? LeafspanDocumentVersionHistoryError, .outsideWorkspace)
+        }
+        XCTAssertTrue(FileManager.default.fileExists(atPath: victim.path))
+
+        let symlinkEntry = LeafspanDocumentVersionEntry(
+            id: "local:symlink-id",
+            source: .localSnapshot,
+            displayDate: Date(),
+            versionURL: symlinkSnap,
+            isDeletable: true
+        )
+        XCTAssertThrowsError(
+            try LeafspanDocumentVersionHistory.deleteSnapshot(symlinkEntry, for: doc, workspaceRoot: tempRoot)
+        ) { error in
+            XCTAssertEqual(error as? LeafspanDocumentVersionHistoryError, .symbolicLinkNotAllowed)
+        }
+        XCTAssertTrue(FileManager.default.fileExists(atPath: victim.path))
+    }
+
+    func testGuardsSymlinkHistoryDirectoriesSymlinkDiffAndEvictedManifest() throws {
+        let externalDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("leafspan-vh-ext-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: externalDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: externalDir) }
+
+        let doc = tempRoot.appendingPathComponent("Doc.md")
+        try "hello".write(to: doc, atomically: true, encoding: .utf8)
+
+        // Symlinked .leafspan directory must block recordSnapshot.
+        let leafspanDir = tempRoot.appendingPathComponent(".leafspan", isDirectory: true)
+        try FileManager.default.createSymbolicLink(at: leafspanDir, withDestinationURL: externalDir)
+        XCTAssertThrowsError(
+            try LeafspanDocumentVersionHistory.recordSnapshot(for: doc, workspaceRoot: tempRoot)
+        ) { error in
+            XCTAssertEqual(error as? LeafspanDocumentVersionHistoryError, .symbolicLinkNotAllowed)
+        }
+        try FileManager.default.removeItem(at: leafspanDir)
+
+        // Record real snapshot, then test symlinked currentURL in loadDiff and symlinked resolved archive dir.
+        let snap = try XCTUnwrap(
+            LeafspanDocumentVersionHistory.recordSnapshot(for: doc, workspaceRoot: tempRoot)
+        )
+        let externalFile = externalDir.appendingPathComponent("External.md")
+        try "secret".write(to: externalFile, atomically: true, encoding: .utf8)
+        let symlinkDoc = tempRoot.appendingPathComponent("SymlinkDoc.md")
+        try FileManager.default.createSymbolicLink(at: symlinkDoc, withDestinationURL: externalFile)
+
+        XCTAssertEqual(
+            LeafspanDocumentVersionHistory.loadDiff(currentURL: symlinkDoc, versionEntry: snap),
+            .binaryOrUnavailable
+        )
+
+        let archiveLink = tempRoot.appendingPathComponent(
+            LeafspanCloudConflictDetector.resolvedArchiveDirectoryName,
+            isDirectory: true
+        )
+        let externalConflict = externalDir.appendingPathComponent("Doc (Conflict 2026-12-28 01-00-00).md")
+        try "conflict".write(to: externalConflict, atomically: true, encoding: .utf8)
+        try FileManager.default.createSymbolicLink(at: archiveLink, withDestinationURL: externalDir)
+
+        let listed = LeafspanDocumentVersionHistory.listVersions(for: doc, workspaceRoot: tempRoot)
+        XCTAssertFalse(listed.contains { $0.source == .resolvedConflictArchive })
+
+        // Evicted index.json placeholder must block overwriting the manifest in recordSnapshot.
+        let bucket = snap.versionURL.deletingLastPathComponent()
+        let manifestURL = bucket.appendingPathComponent("index.json")
+        try FileManager.default.removeItem(at: manifestURL)
+        let placeholderManifest = bucket.appendingPathComponent(".index.json.icloud")
+        try Data("evicted".utf8).write(to: placeholderManifest)
+        try "hello v2".write(to: doc, atomically: true, encoding: .utf8)
+        XCTAssertThrowsError(
+            try LeafspanDocumentVersionHistory.recordSnapshot(for: doc, workspaceRoot: tempRoot)
+        ) { error in
+            XCTAssertEqual(error as? LeafspanDocumentVersionHistoryError, .cloudPlaceholderNotDownloaded)
+        }
+    }
+
+    func testReadVersionDataAndLoadDiffSupportUTF8BOMAndRejectEvictedOrDirectoryRestore() throws {
+        let doc = tempRoot.appendingPathComponent("Unicode.md")
+        let bomData = Data([0xEF, 0xBB, 0xBF]) + Data("line 1\nline 2".utf8)
+        try bomData.write(to: doc)
+
+        let snap = try XCTUnwrap(
+            LeafspanDocumentVersionHistory.recordSnapshot(for: doc, workspaceRoot: tempRoot)
+        )
+        let readBack = try LeafspanDocumentVersionHistory.readVersionData(snap, workspaceRoot: tempRoot)
+        XCTAssertEqual(readBack, bomData)
+
+        try "line 1\nline 2 edited".write(to: doc, atomically: true, encoding: .utf8)
+        let diff = LeafspanDocumentVersionHistory.loadDiff(currentURL: doc, versionEntry: snap)
+        guard case .text(let lines) = diff else {
+            return XCTFail("Expected text diff for UTF-8 BOM snapshot")
+        }
+        XCTAssertTrue(lines.contains { $0.kind == .unchanged && $0.text == "line 1" })
+
+        // Evicted target file must block restoreVersion before overwriting.
+        try FileManager.default.removeItem(at: doc)
+        let evictedTarget = tempRoot.appendingPathComponent(".Unicode.md.icloud")
+        try Data("placeholder".utf8).write(to: evictedTarget)
+        XCTAssertThrowsError(
+            try LeafspanDocumentVersionHistory.restoreVersion(snap, to: doc, workspaceRoot: tempRoot)
+        ) { error in
+            XCTAssertEqual(error as? LeafspanDocumentVersionHistoryError, .cloudPlaceholderNotDownloaded)
+        }
+
+        // Local snapshot entry pointing outside history root must fail readVersionData.
+        let outside = tempRoot.appendingPathComponent("Outside.md")
+        try "outside".write(to: outside, atomically: true, encoding: .utf8)
+        let forgedEntry = LeafspanDocumentVersionEntry(
+            id: "local:forged",
+            source: .localSnapshot,
+            displayDate: Date(),
+            versionURL: outside,
+            isDeletable: true
+        )
+        XCTAssertThrowsError(
+            try LeafspanDocumentVersionHistory.readVersionData(forgedEntry, workspaceRoot: tempRoot)
+        ) { error in
+            XCTAssertEqual(error as? LeafspanDocumentVersionHistoryError, .outsideWorkspace)
+        }
+    }
 }

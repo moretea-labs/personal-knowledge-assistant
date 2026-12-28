@@ -419,7 +419,13 @@ struct VersionHistorySheet: View {
         panel.directoryURL = documentURL.deletingLastPathComponent()
         guard panel.runModal() == .OK, let destURL = panel.url else { return }
         do {
-            let data = try LeafspanCoordinatedFileIO.coordinatedRead(from: entry.versionURL)
+            guard !LeafspanPathSecurity.isSymbolicLink(at: destURL) else {
+                throw LeafspanDocumentVersionHistoryError.symbolicLinkNotAllowed
+            }
+            let data = try LeafspanDocumentVersionHistory.readVersionData(
+                entry,
+                workspaceRoot: workspaceRoot
+            )
             try LeafspanCoordinatedFileIO.coordinatedWrite(data, to: destURL)
             showStatus(language.text("Saved as copy."))
         } catch {
