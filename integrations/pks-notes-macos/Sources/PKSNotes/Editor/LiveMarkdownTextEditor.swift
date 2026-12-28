@@ -62,6 +62,13 @@ struct LiveMarkdownTextEditor: View {
     @State private var editingTable: LeafspanLiveMarkdownTable?
     @State private var showingFindBar = false
     @State private var findQuery = ""
+    @State private var findReplacement = ""
+    @State private var findCaseSensitive = false
+    @State private var findWholeWord = false
+    @State private var findUseRegex = false
+    @State private var findRegexError: String? = nil
+    @State private var recentFindQueries: [String] = LiveMarkdownFindHistory.load()
+    @State private var findShowsReplace = false
     @State private var findMatches: [NSRange] = []
     @State private var findMatchIndex = 0
     @State private var findJumpRequest: LiveMarkdownJumpRequest?
@@ -231,15 +238,84 @@ struct LiveMarkdownTextEditor: View {
         }
     }
 
+    private func recordCurrentFindQuery() {
+        recentFindQueries = LiveMarkdownFindHistory.record(findQuery, into: recentFindQueries)
+    }
+
     private func updateFindMatches(jumpToFirst: Bool) {
-        findMatches = LiveMarkdownFindMatcher.matchRanges(for: findQuery, in: text)
+        findRegexError = LiveMarkdownFindMatcher.validatePattern(
+            findQuery,
+            caseSensitive: findCaseSensitive,
+            useRegex: findUseRegex
+        )
+        if findRegexError != nil {
+            findMatches = []
+            findMatchIndex = 0
+            return
+        }
+        findMatches = LiveMarkdownFindMatcher.matchRanges(
+            for: findQuery,
+            in: text,
+            caseSensitive: findCaseSensitive,
+            wholeWord: findWholeWord,
+            useRegex: findUseRegex
+        )
         if findMatches.isEmpty { findMatchIndex = 0; return }
         if jumpToFirst || !findMatches.indices.contains(findMatchIndex) { findMatchIndex = 0 }
         if jumpToFirst { navigateToCurrentFindMatch() }
     }
 
+    private func replaceCurrentFindMatch() {
+        guard findRegexError == nil,
+              let result = LiveMarkdownFindMatcher.replacingMatch(
+                  at: findMatchIndex,
+                  in: text,
+                  query: findQuery,
+                  replacement: findReplacement,
+                  caseSensitive: findCaseSensitive,
+                  wholeWord: findWholeWord,
+                  useRegex: findUseRegex
+              ) else { return }
+        recordCurrentFindQuery()
+        text = result.updated
+        findMatches = result.matches
+        findMatchIndex = result.nextIndex
+        if !findMatches.isEmpty {
+            navigateToCurrentFindMatch()
+        }
+        if !cachedRichBlocks.isEmpty || Self.mightContainRichBlock(result.updated) {
+            scheduleDebouncedStructureRefresh()
+        }
+    }
+
+    private func replaceAllFindMatches() {
+        guard findRegexError == nil,
+              let result = LiveMarkdownFindMatcher.replacingAll(
+                  in: text,
+                  query: findQuery,
+                  replacement: findReplacement,
+                  caseSensitive: findCaseSensitive,
+                  wholeWord: findWholeWord,
+                  useRegex: findUseRegex
+              ) else { return }
+        recordCurrentFindQuery()
+        text = result.updated
+        findMatches = LiveMarkdownFindMatcher.matchRanges(
+            for: findQuery,
+            in: result.updated,
+            caseSensitive: findCaseSensitive,
+            wholeWord: findWholeWord,
+            useRegex: findUseRegex
+        )
+        findMatchIndex = 0
+        if !cachedRichBlocks.isEmpty || Self.mightContainRichBlock(result.updated) {
+            scheduleDebouncedStructureRefresh()
+        }
+    }
+
     private func stepFindMatch(delta: Int) {
         guard !findMatches.isEmpty else { return }
+        recordCurrentFindQuery()
         findMatchIndex = (findMatchIndex + delta + findMatches.count) % findMatches.count
         navigateToCurrentFindMatch()
     }
@@ -331,9 +407,30 @@ struct LiveMarkdownTextEditor: View {
         VStack(alignment: .leading, spacing: 0) {
             if showingFindBar {
                 LiveMarkdownFindBar(
-                    query: $findQuery, matchCount: findMatches.count, currentIndex: findMatchIndex,
-                    theme: theme, isChinese: isChinese, focusTrigger: findRequestSequence,
-                    onPrevious: { stepFindMatch(delta: -1) }, onNext: { stepFindMatch(delta: 1) },
+                    query: $findQuery,
+                    replacement: $findReplacement,
+                    caseSensitive: $findCaseSensitive,
+                    wholeWord: $findWholeWord,
+                    useRegex: $findUseRegex,
+                    showsReplace: $findShowsReplace,
+                    matchCount: findMatches.count,
+                    currentIndex: findMatchIndex,
+                    regexError: findRegexError,
+                    recentQueries: recentFindQueries,
+                    theme: theme,
+                    isChinese: isChinese,
+                    focusTrigger: findRequestSequence,
+                    onPrevious: { stepFindMatch(delta: -1) },
+                    onNext: { stepFindMatch(delta: 1) },
+                    onReplaceCurrent: replaceCurrentFindMatch,
+                    onReplaceAll: replaceAllFindMatches,
+                    onSelectRecentQuery: { selected in
+                        findQuery = selected
+                        recentFindQueries = LiveMarkdownFindHistory.record(selected, into: recentFindQueries)
+                    },
+                    onClearRecentQueries: {
+                        recentFindQueries = LiveMarkdownFindHistory.clear()
+                    },
                     onDismiss: { showingFindBar = false; findJumpRequest = nil }
                 )
             }
@@ -402,6 +499,9 @@ struct LiveMarkdownTextEditor: View {
         }
         .onChange(of: findRequestSequence) { _, seq in guard seq > 0 else { return }; showingFindBar = true; updateFindMatches(jumpToFirst: !findQuery.isEmpty) }
         .onChange(of: findQuery) { _, _ in updateFindMatches(jumpToFirst: true) }
+        .onChange(of: findCaseSensitive) { _, _ in updateFindMatches(jumpToFirst: true) }
+        .onChange(of: findWholeWord) { _, _ in updateFindMatches(jumpToFirst: true) }
+        .onChange(of: findUseRegex) { _, _ in updateFindMatches(jumpToFirst: true) }
         .onChange(of: jumpRequest) { _, req in applyJumpRequestIfNeeded(req) }
         .onChange(of: cachedRichBlocks.isEmpty) { _, isEmpty in
             if isEmpty {

@@ -266,6 +266,153 @@ final class LiveMarkdownInlineAndCopyTests: XCTestCase {
         XCTAssertTrue(LiveMarkdownFindMatcher.matchRanges(for: "", in: doc).isEmpty)
     }
 
+    func testFindMatcherCaseSensitiveAndWholeWordOptions() {
+        let doc = "foo Foo foobar _foo bar_foo foo. (Foo) [foo] a.b[0] aXb[0]"
+        let ns = doc as NSString
+
+        let defaultMatches = LiveMarkdownFindMatcher.matchRanges(for: "foo", in: doc)
+        XCTAssertEqual(defaultMatches.count, 8)
+
+        let caseSensitiveMatches = LiveMarkdownFindMatcher.matchRanges(
+            for: "Foo",
+            in: doc,
+            caseSensitive: true,
+            wholeWord: false
+        )
+        XCTAssertEqual(caseSensitiveMatches.count, 2)
+        XCTAssertEqual(ns.substring(with: caseSensitiveMatches[0]), "Foo")
+        XCTAssertEqual(ns.substring(with: caseSensitiveMatches[1]), "Foo")
+
+        let wholeWordMatches = LiveMarkdownFindMatcher.matchRanges(
+            for: "foo",
+            in: doc,
+            caseSensitive: false,
+            wholeWord: true
+        )
+        XCTAssertEqual(wholeWordMatches.count, 5)
+        XCTAssertEqual(wholeWordMatches.map { ns.substring(with: $0) }, ["foo", "Foo", "foo", "Foo", "foo"])
+
+        let exactWordMatches = LiveMarkdownFindMatcher.matchRanges(
+            for: "foo",
+            in: doc,
+            caseSensitive: true,
+            wholeWord: true
+        )
+        XCTAssertEqual(exactWordMatches.count, 3)
+        XCTAssertEqual(exactWordMatches.map { ns.substring(with: $0) }, ["foo", "foo", "foo"])
+
+        let literalRegexMeta = LiveMarkdownFindMatcher.matchRanges(
+            for: "a.b[0]",
+            in: doc,
+            caseSensitive: true,
+            wholeWord: false
+        )
+        XCTAssertEqual(literalRegexMeta.count, 1)
+        XCTAssertEqual(ns.substring(with: literalRegexMeta[0]), "a.b[0]")
+    }
+
+    func testFindMatcherReplaceCurrentAndReplaceAll() {
+        let doc = "foo Foo foobar foo"
+        let single = LiveMarkdownFindMatcher.replacingMatch(
+            at: 1,
+            in: doc,
+            query: "foo",
+            replacement: "BAZ",
+            caseSensitive: false,
+            wholeWord: true
+        )
+        XCTAssertEqual(single?.updated, "foo BAZ foobar foo")
+        XCTAssertEqual(single?.matches.count, 2)
+        XCTAssertEqual(single?.nextIndex, 1)
+
+        let all = LiveMarkdownFindMatcher.replacingAll(
+            in: doc,
+            query: "foo",
+            replacement: "qux",
+            caseSensitive: false,
+            wholeWord: true
+        )
+        XCTAssertEqual(all?.replacedCount, 3)
+        XCTAssertEqual(all?.updated, "qux qux foobar qux")
+
+        let noOp = LiveMarkdownFindMatcher.replacingAll(
+            in: doc,
+            query: "missing",
+            replacement: "x",
+            caseSensitive: true,
+            wholeWord: true
+        )
+        XCTAssertNil(noOp)
+    }
+
+    func testFindMatcherRegexValidationCaptureReplaceAndHistory() {
+        let doc = "item-12 ITEM-34 item-567 extra"
+        let ns = doc as NSString
+
+        XCTAssertNil(LiveMarkdownFindMatcher.validatePattern("item-\\d+", caseSensitive: false, useRegex: true))
+        XCTAssertNotNil(LiveMarkdownFindMatcher.validatePattern("[unclosed", caseSensitive: false, useRegex: true))
+        XCTAssertTrue(LiveMarkdownFindMatcher.matchRanges(for: "[unclosed", in: doc, useRegex: true).isEmpty)
+
+        let ciMatches = LiveMarkdownFindMatcher.matchRanges(
+            for: "item-(\\d+)",
+            in: doc,
+            caseSensitive: false,
+            useRegex: true
+        )
+        XCTAssertEqual(ciMatches.map { ns.substring(with: $0) }, ["item-12", "ITEM-34", "item-567"])
+
+        let csMatches = LiveMarkdownFindMatcher.matchRanges(
+            for: "item-(\\d+)",
+            in: doc,
+            caseSensitive: true,
+            useRegex: true
+        )
+        XCTAssertEqual(csMatches.map { ns.substring(with: $0) }, ["item-12", "item-567"])
+
+        let zeroLen = LiveMarkdownFindMatcher.matchRanges(for: "^", in: "abc", useRegex: true)
+        XCTAssertEqual(zeroLen.count, 1)
+
+        let single = LiveMarkdownFindMatcher.replacingMatch(
+            at: 1,
+            in: doc,
+            query: "item-(\\d+)",
+            replacement: "#$1",
+            caseSensitive: false,
+            useRegex: true
+        )
+        XCTAssertEqual(single?.updated, "item-12 #34 item-567 extra")
+
+        let all = LiveMarkdownFindMatcher.replacingAll(
+            in: doc,
+            query: "item-(\\d+)",
+            replacement: "#$1",
+            caseSensitive: false,
+            useRegex: true
+        )
+        XCTAssertEqual(all?.replacedCount, 3)
+        XCTAssertEqual(all?.updated, "#12 #34 #567 extra")
+
+        let suiteName = "leafspan.find.history.test.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        var history: [String] = []
+        history = LiveMarkdownFindHistory.record("   ", into: history, defaults: defaults)
+        XCTAssertTrue(history.isEmpty)
+
+        for i in 1...10 {
+            history = LiveMarkdownFindHistory.record("q\(i)", into: history, defaults: defaults)
+        }
+        XCTAssertEqual(history.count, LiveMarkdownFindHistory.maxEntries)
+        XCTAssertEqual(history.first, "q10")
+
+        history = LiveMarkdownFindHistory.record("q5", into: history, defaults: defaults)
+        XCTAssertEqual(history.first, "q5")
+        XCTAssertEqual(history.filter { $0 == "q5" }.count, 1)
+        XCTAssertEqual(LiveMarkdownFindHistory.load(defaults: defaults), history)
+        XCTAssertTrue(LiveMarkdownFindHistory.clear(defaults: defaults).isEmpty)
+    }
+
     func testIncrementalSelectionChangeRestyleMatchesFullRestyle() {
         let source = """
         # Title Heading
