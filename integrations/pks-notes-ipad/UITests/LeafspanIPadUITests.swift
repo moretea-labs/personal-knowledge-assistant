@@ -3380,4 +3380,89 @@ final class LeafspanIPadUITests: XCTestCase {
                 .write(to: dirURL.appendingPathComponent("ipad_version_history_restored.png"), options: .atomic)
         }
     }
+
+    @MainActor
+    func testAudioTimelineCloudRetryAndDeleteConfirmationLoop() throws {
+        let audioDir = vaultURL
+            .appendingPathComponent("Architecture Sketch.leafnote", isDirectory: true)
+            .appendingPathComponent("audio", isDirectory: true)
+        try FileManager.default.createDirectory(at: audioDir, withIntermediateDirectories: true)
+        let manifestJSON = """
+        {
+          "markers": [
+            {
+              "createdAt": "2026-12-28T10:00:00Z",
+              "id": "m-ui-1",
+              "label": "Intro",
+              "pageIndex": 0,
+              "recordingID": "rec-ui-1",
+              "timestampSeconds": 12
+            }
+          ],
+          "recordings": [
+            {
+              "createdAt": "2026-12-28T10:00:00Z",
+              "durationSeconds": 45,
+              "fileName": "rec-ui-1.m4a",
+              "id": "rec-ui-1",
+              "title": "Lecture 1"
+            }
+          ],
+          "schemaVersion": 1
+        }
+        """
+        try Data(manifestJSON.utf8).write(to: audioDir.appendingPathComponent("timeline.json"))
+        try Data("stub".utf8).write(to: audioDir.appendingPathComponent(".rec-ui-1.m4a.icloud"))
+
+        let app = launchApp()
+        let handCard = libraryItem(app, filename: "Architecture Sketch.leafnote")
+        XCTAssertTrue(handCard.waitForExistence(timeout: 10))
+        handCard.tap()
+
+        let audioToggle = app.buttons["leafspan.handwritten.audioToggle"]
+        XCTAssertTrue(audioToggle.waitForExistence(timeout: 8))
+        audioToggle.tap()
+
+        let playButton = app.buttons["leafspan.handwritten.audio.play"]
+        XCTAssertTrue(playButton.waitForExistence(timeout: 5))
+        playButton.tap()
+
+        let retryButton = app.buttons["leafspan.handwritten.audio.retry"]
+        XCTAssertTrue(retryButton.waitForExistence(timeout: 5), "Cloud placeholder playback error should expose Retry button")
+
+        let listButton = app.buttons["leafspan.handwritten.audio.list"]
+        XCTAssertTrue(listButton.waitForExistence(timeout: 5))
+        listButton.tap()
+
+        let deleteButton = app.buttons["leafspan.handwritten.audio.delete.rec-ui-1"]
+        XCTAssertTrue(deleteButton.waitForExistence(timeout: 5))
+
+        if let shotDir = ProcessInfo.processInfo.environment["LEAFSPAN_UI_SHOT_DIR"], !shotDir.isEmpty {
+            let dirURL = URL(fileURLWithPath: shotDir, isDirectory: true)
+            try FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
+            try XCUIScreen.main.screenshot().pngRepresentation
+                .write(to: dirURL.appendingPathComponent("audio_timeline_cloud_retry.png"), options: .atomic)
+        }
+
+        deleteButton.tap()
+        let confirmTitle = app.staticTexts["Delete Recording?"]
+        XCTAssertTrue(confirmTitle.waitForExistence(timeout: 4), "Deleting a recording must ask for confirmation first")
+
+        if let shotDir = ProcessInfo.processInfo.environment["LEAFSPAN_UI_SHOT_DIR"], !shotDir.isEmpty {
+            let dirURL = URL(fileURLWithPath: shotDir, isDirectory: true)
+            try XCUIScreen.main.screenshot().pngRepresentation
+                .write(to: dirURL.appendingPathComponent("audio_timeline_delete_confirm.png"), options: .atomic)
+        }
+
+        let cancelButton = app.alerts.buttons["Cancel"]
+        XCTAssertTrue(cancelButton.waitForExistence(timeout: 3))
+        cancelButton.tap()
+        XCTAssertTrue(deleteButton.waitForExistence(timeout: 4), "Cancelling delete dialog must keep recording")
+
+        deleteButton.tap()
+        let confirmDelete = app.alerts.buttons["Delete"]
+        XCTAssertTrue(confirmDelete.waitForExistence(timeout: 4))
+        confirmDelete.tap()
+        XCTAssertFalse(deleteButton.waitForExistence(timeout: 2), "Confirming delete must remove recording from list")
+    }
 }

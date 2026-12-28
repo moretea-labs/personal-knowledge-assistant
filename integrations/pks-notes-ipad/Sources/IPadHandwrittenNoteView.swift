@@ -506,6 +506,11 @@ struct IPadHandwrittenNoteView: View {
                 saveTask?.cancel()
                 flushCurrentPageSync()
             }
+            if phase == .background {
+                audioTimelineController.handleDidEnterBackground()
+            } else if phase == .active {
+                audioTimelineController.refreshIfNeeded()
+            }
         }
 
         .modifier(
@@ -2485,6 +2490,7 @@ struct IPadHandwrittenNoteView: View {
         let deletesCurrentPage = index == currentPageIndex
         let removedLayers = LeafspanDiagramMutator.deletePage(at: index, in: &current)
         guard !removedLayers.isEmpty else { return }
+        audioTimelineController.adjustMarkersForDeletedPage(at: index, remainingPageCount: current.pages.count)
         // A pending debounced save must not run after the delete; the queued write below
         // saves the loaded ink instead (unless that page is the one being deleted).
         saveTask?.cancel()

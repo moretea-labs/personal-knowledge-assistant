@@ -25,7 +25,7 @@ public struct LeafspanAudioRecordingEntry: Codable, Equatable, Identifiable, Sen
 public struct LeafspanAudioTimelineMarker: Codable, Equatable, Identifiable, Sendable {
     public let id: String
     public let recordingID: String
-    public let pageIndex: Int
+    public var pageIndex: Int
     public let timestampSeconds: Double
     public var label: String
     public let createdAt: Date
@@ -80,6 +80,30 @@ public struct LeafspanAudioTimelineManifest: Codable, Equatable, Sendable {
             .filter { $0.pageIndex == pageIndex }
             .sorted { $0.timestampSeconds < $1.timestampSeconds }
     }
+
+    @discardableResult
+    public mutating func adjustingForDeletedPage(at deletedIndex: Int, remainingPageCount: Int) -> Bool {
+        guard deletedIndex >= 0 else { return false }
+        let upperBound = max(0, remainingPageCount - 1)
+        var changed = false
+        for idx in markers.indices {
+            let current = markers[idx].pageIndex
+            if current > deletedIndex {
+                markers[idx].pageIndex = max(0, current - 1)
+                changed = true
+            } else if current == deletedIndex {
+                let clamped = min(deletedIndex, upperBound)
+                if current != clamped {
+                    markers[idx].pageIndex = clamped
+                    changed = true
+                }
+            } else if current > upperBound {
+                markers[idx].pageIndex = upperBound
+                changed = true
+            }
+        }
+        return changed
+    }
 }
 
 public enum LeafspanAudioTimelineFormatting {
@@ -110,10 +134,26 @@ public enum LeafspanAudioTimelineFormatting {
 
 /// Zero-lock-in file-based store for note-scoped audio recordings and timeline markers.
 /// Lives inside the note's package folder under `audio/` (`timeline.json` + `.m4a` files).
+public enum LeafspanAudioManifestLoadStatus: Equatable, Sendable {
+    case missing
+    case loaded(LeafspanAudioTimelineManifest)
+    case evictedPlaceholder
+    case corrupt(Data)
+    case unreadable(String)
+}
+
+public enum LeafspanAudioFileAvailability: Equatable, Sendable {
+    case available(URL)
+    case evictedPlaceholder(downloadTarget: URL)
+    case missing(URL)
+}
+
 public struct LeafspanAudioTimelineStore: Sendable {
     public enum Failure: LocalizedError, Sendable {
         case invalidFileName
         case pathEscapesPackage
+        case manifestInCloud
+        case manifestUnreadable
 
         public var errorDescription: String? {
             switch self {
@@ -121,6 +161,10 @@ public struct LeafspanAudioTimelineStore: Sendable {
                 return "Invalid audio recording filename."
             case .pathEscapesPackage:
                 return "Audio path escapes the note package folder."
+            case .manifestInCloud:
+                return "Audio timeline metadata is still in iCloud and must finish downloading before saving."
+            case .manifestUnreadable:
+                return "Audio timeline metadata could not be read safely."
             }
         }
     }
@@ -162,20 +206,54 @@ public struct LeafspanAudioTimelineStore: Sendable {
         )
     }
 
-    public func loadManifest(fileManager: FileManager = .default) -> LeafspanAudioTimelineManifest {
-        guard fileManager.fileExists(atPath: manifestURL.path) else {
-            return LeafspanAudioTimelineManifest()
+    public func audioFileAvailability(
+        for entry: LeafspanAudioRecordingEntry,
+        fileManager: FileManager = .default
+    ) throws -> LeafspanAudioFileAvailability {
+        let fileURL = try audioFileURL(for: entry)
+        if LeafspanCloudFileInspector.hasEvictedPlaceholder(at: fileURL, fileManager: fileManager) {
+            let downloadTarget = LeafspanCloudFileInspector.downloadTargetURL(for: fileURL, fileManager: fileManager)
+            return .evictedPlaceholder(downloadTarget: downloadTarget)
         }
-        guard let data = try? LeafspanCoordinatedFileIO.coordinatedRead(from: manifestURL, fileManager: fileManager) else {
-            return LeafspanAudioTimelineManifest()
+        if fileManager.fileExists(atPath: fileURL.path) {
+            return .available(fileURL)
+        }
+        return .missing(fileURL)
+    }
+
+    public func loadManifestStatus(fileManager: FileManager = .default) -> LeafspanAudioManifestLoadStatus {
+        if LeafspanCloudFileInspector.hasEvictedPlaceholder(at: manifestURL, fileManager: fileManager) {
+            return .evictedPlaceholder
+        }
+        guard fileManager.fileExists(atPath: manifestURL.path) else {
+            return .missing
+        }
+        let data: Data
+        do {
+            data = try LeafspanCoordinatedFileIO.coordinatedRead(from: manifestURL, fileManager: fileManager)
+        } catch {
+            return .unreadable(error.localizedDescription)
+        }
+        let bom: [UInt8] = [0xEF, 0xBB, 0xBF]
+        let stripped = data.starts(with: bom) ? Data(data.dropFirst(3)) : data
+        let isWhitespaceOnly = stripped.allSatisfy { $0 == 0x20 || $0 == 0x09 || $0 == 0x0A || $0 == 0x0D }
+        if isWhitespaceOnly {
+            return .loaded(LeafspanAudioTimelineManifest())
         }
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
-        guard let decoded = try? decoder.decode(LeafspanAudioTimelineManifest.self, from: data),
+        guard let decoded = try? decoder.decode(LeafspanAudioTimelineManifest.self, from: stripped),
               decoded.schemaVersion == LeafspanAudioTimelineManifest.currentSchemaVersion else {
-            return LeafspanAudioTimelineManifest()
+            return .corrupt(data)
         }
-        return decoded
+        return .loaded(decoded)
+    }
+
+    public func loadManifest(fileManager: FileManager = .default) -> LeafspanAudioTimelineManifest {
+        if case .loaded(let manifest) = loadManifestStatus(fileManager: fileManager) {
+            return manifest
+        }
+        return LeafspanAudioTimelineManifest()
     }
 
     public func saveManifest(
@@ -183,11 +261,40 @@ public struct LeafspanAudioTimelineStore: Sendable {
         fileManager: FileManager = .default
     ) throws {
         try ensureAudioDirectory(fileManager: fileManager)
+        if LeafspanCloudFileInspector.hasEvictedPlaceholder(at: manifestURL, fileManager: fileManager) {
+            throw Failure.manifestInCloud
+        }
+        if fileManager.fileExists(atPath: manifestURL.path) {
+            switch loadManifestStatus(fileManager: fileManager) {
+            case .corrupt(let rawData):
+                try preserveCorruptManifest(rawData, fileManager: fileManager)
+            case .evictedPlaceholder:
+                throw Failure.manifestInCloud
+            case .unreadable:
+                throw Failure.manifestUnreadable
+            case .missing, .loaded:
+                break
+            }
+        }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         encoder.dateEncodingStrategy = .iso8601
         let data = try encoder.encode(manifest)
         try LeafspanCoordinatedFileIO.coordinatedWrite(data, to: manifestURL, fileManager: fileManager)
+    }
+
+    private func preserveCorruptManifest(_ rawData: Data, fileManager: FileManager) throws {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyyMMdd-HHmmss"
+        let baseName = "timeline.corrupt-\(formatter.string(from: Date()))"
+        let backupURL = LeafspanWorkspacePathUtilities.uniqueDestinationURL(
+            directory: audioDirectoryURL.standardizedFileURL,
+            baseName: baseName,
+            pathExtension: "json",
+            fileManager: fileManager
+        )
+        try LeafspanCoordinatedFileIO.coordinatedWrite(rawData, to: backupURL, fileManager: fileManager)
     }
 
     public func ensureAudioDirectory(fileManager: FileManager = .default) throws {
@@ -205,6 +312,10 @@ public struct LeafspanAudioTimelineStore: Sendable {
             let fileURL = try containedAudioURL(fileName: entry.fileName)
             if fileManager.fileExists(atPath: fileURL.path) {
                 try LeafspanCoordinatedFileIO.coordinatedRemove(at: fileURL, fileManager: fileManager)
+            }
+            let placeholderURL = LeafspanCloudFileInspector.hiddenICloudPlaceholderURL(for: fileURL)
+            if fileManager.fileExists(atPath: placeholderURL.path) {
+                try LeafspanCoordinatedFileIO.coordinatedRemove(at: placeholderURL, fileManager: fileManager)
             }
         }
         manifest.recordings.removeAll { $0.id == recordingID }

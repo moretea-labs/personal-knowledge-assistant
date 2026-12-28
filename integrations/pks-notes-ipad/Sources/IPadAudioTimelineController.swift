@@ -14,6 +14,7 @@ final class IPadAudioTimelineController: NSObject, ObservableObject, AVAudioReco
     @Published private(set) var durationSeconds: Double = 0
     @Published var playbackRate: Float = 1.0
     @Published var errorMessage: String?
+    @Published private(set) var manifestBlockedByCloudPlaceholder = false
 
     private var store: LeafspanAudioTimelineStore?
     private var recorder: AVAudioRecorder?
@@ -56,13 +57,59 @@ final class IPadAudioTimelineController: NSObject, ObservableObject, AVAudioReco
     func configure(packageURL: URL) {
         let nextStore = LeafspanAudioTimelineStore(packageRootURL: packageURL)
         self.store = nextStore
-        let loaded = nextStore.loadManifest()
-        manifest = loaded
-        if selectedRecordingID == nil || !loaded.recordings.contains(where: { $0.id == selectedRecordingID }) {
-            selectedRecordingID = loaded.recordings.last?.id
+        reloadManifestFromStore(nextStore)
+    }
+
+    func refreshIfNeeded() {
+        guard !isRecording, !isPlaying, let store else { return }
+        reloadManifestFromStore(store)
+    }
+
+    func retrySyncAndLoad() {
+        guard !isRecording, !isPlaying, let store else { return }
+        reloadManifestFromStore(store)
+        if !manifestBlockedByCloudPlaceholder, let entry = selectedRecording {
+            do {
+                if case .evictedPlaceholder(let downloadTarget) = try store.audioFileAvailability(for: entry) {
+                    try? FileManager.default.startDownloadingUbiquitousItem(at: downloadTarget)
+                    errorMessage = String(localized: "Audio recording is in iCloud and downloading. Tap Retry shortly.")
+                }
+            } catch {
+                errorMessage = error.localizedDescription
+            }
         }
-        if let rec = selectedRecording {
-            durationSeconds = rec.durationSeconds
+    }
+
+    private func reloadManifestFromStore(_ store: LeafspanAudioTimelineStore) {
+        switch store.loadManifestStatus() {
+        case .missing:
+            manifest = LeafspanAudioTimelineManifest()
+            manifestBlockedByCloudPlaceholder = false
+            errorMessage = nil
+            selectedRecordingID = nil
+            durationSeconds = 0
+        case .loaded(let loaded):
+            manifest = loaded
+            manifestBlockedByCloudPlaceholder = false
+            errorMessage = nil
+            if selectedRecordingID == nil || !loaded.recordings.contains(where: { $0.id == selectedRecordingID }) {
+                selectedRecordingID = loaded.recordings.last?.id
+            }
+            durationSeconds = selectedRecording?.durationSeconds ?? 0
+        case .evictedPlaceholder:
+            manifest = LeafspanAudioTimelineManifest()
+            manifestBlockedByCloudPlaceholder = true
+            let target = LeafspanCloudFileInspector.downloadTargetURL(for: store.manifestURL)
+            try? FileManager.default.startDownloadingUbiquitousItem(at: target)
+            errorMessage = String(localized: "Audio timeline index is in iCloud and downloading. Retry shortly.")
+        case .corrupt:
+            manifest = LeafspanAudioTimelineManifest()
+            manifestBlockedByCloudPlaceholder = false
+            errorMessage = String(localized: "Audio timeline metadata could not be read. A backup will be preserved before new changes.")
+        case .unreadable(let reason):
+            manifest = LeafspanAudioTimelineManifest()
+            manifestBlockedByCloudPlaceholder = true
+            errorMessage = reason
         }
     }
 
@@ -98,6 +145,23 @@ final class IPadAudioTimelineController: NSObject, ObservableObject, AVAudioReco
             return
         }
         guard !isRecording, let store = self.store else { return }
+        switch store.loadManifestStatus() {
+        case .evictedPlaceholder:
+            manifestBlockedByCloudPlaceholder = true
+            let target = LeafspanCloudFileInspector.downloadTargetURL(for: store.manifestURL)
+            try? FileManager.default.startDownloadingUbiquitousItem(at: target)
+            errorMessage = String(localized: "Audio timeline index is still downloading from iCloud.")
+            return
+        case .unreadable(let reason):
+            manifestBlockedByCloudPlaceholder = true
+            errorMessage = reason
+            return
+        case .loaded(let latest):
+            manifest = latest
+            manifestBlockedByCloudPlaceholder = false
+        case .missing, .corrupt:
+            manifestBlockedByCloudPlaceholder = false
+        }
 
         var didActivateSession = false
         do {
@@ -191,8 +255,15 @@ final class IPadAudioTimelineController: NSObject, ObservableObject, AVAudioReco
 
         var didActivateSession = false
         do {
-            let fileURL = try store.audioFileURL(for: entry)
-            guard FileManager.default.fileExists(atPath: fileURL.path) else {
+            let fileURL: URL
+            switch try store.audioFileAvailability(for: entry) {
+            case .available(let resolvedURL):
+                fileURL = resolvedURL
+            case .evictedPlaceholder(let downloadTarget):
+                try? FileManager.default.startDownloadingUbiquitousItem(at: downloadTarget)
+                errorMessage = String(localized: "Audio recording is in iCloud and downloading. Tap Retry shortly.")
+                return
+            case .missing:
                 errorMessage = String(localized: "Audio file is missing from this note package.")
                 return
             }
@@ -298,6 +369,10 @@ final class IPadAudioTimelineController: NSObject, ObservableObject, AVAudioReco
 
     func deleteRecording(_ entry: LeafspanAudioRecordingEntry) {
         guard let store else { return }
+        if manifestBlockedByCloudPlaceholder {
+            errorMessage = String(localized: "Audio timeline index is still downloading from iCloud.")
+            return
+        }
         if selectedRecordingID == entry.id {
             if isRecording { stopRecording() }
             stopPlayback()
@@ -313,6 +388,23 @@ final class IPadAudioTimelineController: NSObject, ObservableObject, AVAudioReco
             }
         } catch {
             errorMessage = error.localizedDescription
+        }
+    }
+
+    func adjustMarkersForDeletedPage(at deletedIndex: Int, remainingPageCount: Int) {
+        guard let store, !manifestBlockedByCloudPlaceholder else { return }
+        var updated = manifest
+        if updated.adjustingForDeletedPage(at: deletedIndex, remainingPageCount: remainingPageCount) {
+            manifest = updated
+            persistManifest(updated, using: store)
+        }
+    }
+
+    func handleDidEnterBackground() {
+        if isRecording {
+            stopRecording()
+        } else if isPlaying {
+            pausePlayback()
         }
     }
 
@@ -455,6 +547,7 @@ struct IPadAudioTimelineBar: View {
     let onDismiss: () -> Void
 
     @State private var isExpanded = false
+    @State private var pendingDeleteRecording: LeafspanAudioRecordingEntry?
 
     var body: some View {
         IPadFloatingGlassPill(cornerRadius: 18) {
@@ -570,10 +663,22 @@ struct IPadAudioTimelineBar: View {
                 }
 
                 if let errorMessage = controller.errorMessage, !errorMessage.isEmpty {
-                    Text(errorMessage)
-                        .font(.caption2)
-                        .foregroundStyle(Color.red)
-                        .lineLimit(2)
+                    HStack(spacing: 8) {
+                        Text(errorMessage)
+                            .font(.caption2)
+                            .foregroundStyle(Color.red)
+                            .lineLimit(2)
+                        Spacer(minLength: 0)
+                        if !controller.isRecording {
+                            Button(String(localized: "Retry")) {
+                                controller.retrySyncAndLoad()
+                            }
+                            .font(.caption2.weight(.semibold))
+                            .buttonStyle(.bordered)
+                            .controlSize(.mini)
+                            .accessibilityIdentifier("leafspan.handwritten.audio.retry")
+                        }
+                    }
                 }
 
                 if isExpanded && !controller.manifest.recordings.isEmpty {
@@ -599,7 +704,7 @@ struct IPadAudioTimelineBar: View {
                                     .buttonStyle(.plain)
                                     Spacer()
                                     Button(role: .destructive) {
-                                        controller.deleteRecording(rec)
+                                        pendingDeleteRecording = rec
                                     } label: {
                                         Image(systemName: "trash")
                                             .font(.caption)
@@ -607,6 +712,7 @@ struct IPadAudioTimelineBar: View {
                                     }
                                     .buttonStyle(.plain)
                                     .accessibilityLabel(String(localized: "Delete"))
+                                    .accessibilityIdentifier("leafspan.handwritten.audio.delete.\(rec.id)")
                                 }
                             }
 
@@ -647,6 +753,25 @@ struct IPadAudioTimelineBar: View {
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
+        }
+        .alert(
+            String(localized: "Delete Recording?"),
+            isPresented: Binding(
+                get: { pendingDeleteRecording != nil },
+                set: { if !$0 { pendingDeleteRecording = nil } }
+            )
+        ) {
+            Button(String(localized: "Delete"), role: .destructive) {
+                if let entry = pendingDeleteRecording {
+                    controller.deleteRecording(entry)
+                }
+                pendingDeleteRecording = nil
+            }
+            Button(String(localized: "Cancel"), role: .cancel) {
+                pendingDeleteRecording = nil
+            }
+        } message: {
+            Text(pendingDeleteRecording?.title ?? "")
         }
     }
 }

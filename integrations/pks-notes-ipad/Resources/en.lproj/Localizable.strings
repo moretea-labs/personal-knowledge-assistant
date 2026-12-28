@@ -942,9 +942,14 @@
 "Renders the entire Markdown note as a single continuous long-image PNG." = "Renders the entire Markdown note as a single continuous long-image PNG.";
 "Audio Timeline" = "Audio Timeline";
 "Audio file is missing from this note package." = "Audio file is missing from this note package.";
+"Audio recording is in iCloud and downloading. Tap Retry shortly." = "Audio recording is in iCloud and downloading. Tap Retry shortly.";
+"Audio timeline index is in iCloud and downloading. Retry shortly." = "Audio timeline index is in iCloud and downloading. Retry shortly.";
+"Audio timeline index is still downloading from iCloud." = "Audio timeline index is still downloading from iCloud.";
+"Audio timeline metadata could not be read. A backup will be preserved before new changes." = "Audio timeline metadata could not be read. A backup will be preserved before new changes.";
 "Audio recording failed." = "Audio recording failed.";
 "Audio playback failed." = "Audio playback failed.";
 "Could not start audio recording." = "Could not start audio recording.";
+"Delete Recording?" = "Delete Recording?";
 "Mark" = "Mark";
 "Microphone permission is required to record audio notes." = "Microphone permission is required to record audio notes.";
 "No recordings yet" = "No recordings yet";

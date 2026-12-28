@@ -942,9 +942,14 @@
 "Renders the entire Markdown note as a single continuous long-image PNG." = "Markdown ノート全体を 1 枚の連続した長い PNG 画像として書き出します。";
 "Audio Timeline" = "オーディオタイムライン";
 "Audio file is missing from this note package." = "このノートパッケージにオーディオファイルが見つかりません。";
+"Audio recording is in iCloud and downloading. Tap Retry shortly." = "録音ファイルは iCloud にあり、ダウンロード中です。しばらくしてから「再試行」をタップしてください。";
+"Audio timeline index is in iCloud and downloading. Retry shortly." = "オーディオタイムラインのインデックスは iCloud にあり、ダウンロード中です。しばらくしてから再試行してください。";
+"Audio timeline index is still downloading from iCloud." = "オーディオタイムラインのインデックスはまだ iCloud からダウンロード中です。";
+"Audio timeline metadata could not be read. A backup will be preserved before new changes." = "オーディオタイムラインのメタデータを読み込めませんでした。新しい変更を保存する前にバックアップを保持します。";
 "Audio recording failed." = "録音に失敗しました。";
 "Audio playback failed." = "再生に失敗しました。";
 "Could not start audio recording." = "録音を開始できませんでした。";
+"Delete Recording?" = "録音を削除しますか？";
 "Mark" = "マーク";
 "Microphone permission is required to record audio notes." = "音声ノートを録音するにはマイクの許可が必要です。";
 "No recordings yet" = "録音はまだありません";
