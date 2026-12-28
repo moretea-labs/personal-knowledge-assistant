@@ -1,0 +1,168 @@
+import Foundation
+import XCTest
+@testable import Leafspan
+@testable import LeafspanShared
+
+final class LeafspanIPadWorkspaceServiceTests: XCTestCase {
+    private func makeTempWorkspace() throws -> URL {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("leafspan-ipad-workspace-svc-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        addTeardownBlock {
+            try? FileManager.default.removeItem(at: dir)
+        }
+        return dir
+    }
+
+    func testDocumentTreeSummarizeInsertReplaceRemoveAndFind() throws {
+        let root = try makeTempWorkspace()
+        let folderURL = root.appendingPathComponent("Notes", isDirectory: true)
+        let childURL = folderURL.appendingPathComponent("Alpha.md")
+        let pdfURL = root.appendingPathComponent("Spec.pdf")
+        let imgURL = root.appendingPathComponent("Diagram.png")
+        let mindMapURL = root.appendingPathComponent("Map.mindnode")
+        let inkURL = root.appendingPathComponent("Sketch.leafnote")
+
+        let childDoc = LeafspanDocument(url: childURL, kind: .markdown, modifiedAt: Date(timeIntervalSince1970: 100))
+        let folderDoc = LeafspanDocument(url: folderURL, kind: .folder, children: [childDoc])
+        let pdfDoc = LeafspanDocument(url: pdfURL, kind: .pdf)
+        let imgDoc = LeafspanDocument(url: imgURL, kind: .image)
+        let mindMapDoc = LeafspanDocument(url: mindMapURL, kind: .mindMap)
+        let inkDoc = LeafspanDocument(url: inkURL, kind: .handwritten)
+
+        let summary = IPadWorkspaceDocumentTree.summarize([folderDoc, pdfDoc, imgDoc, mindMapDoc, inkDoc])
+        XCTAssertEqual(summary.stats, IPadWorkspaceStats(notes: 2, pdfs: 1, mindMaps: 1, images: 1))
+        XCTAssertEqual(summary.counts, IPadWorkspaceSectionCounts(all: 5, markdown: 1, handwritten: 1, pdfs: 1, mindMaps: 1))
+        XCTAssertEqual(summary.folders.map(\.id), [folderDoc.id])
+        XCTAssertNotNil(IPadWorkspaceDocumentTree.findDocument(path: childDoc.id, in: summary.scanned))
+
+        // Insert into existing folder
+        let betaURL = folderURL.appendingPathComponent("Beta.md")
+        let betaDoc = LeafspanDocument(url: betaURL, kind: .markdown)
+        let afterInsert = try XCTUnwrap(
+            IPadWorkspaceDocumentTree.applyingInsert(betaDoc, into: summary.scanned, root: root)
+        )
+        XCTAssertNotNil(IPadWorkspaceDocumentTree.findDocument(path: betaDoc.id, in: afterInsert))
+
+        // Insert into newly created first-level folder synthesizes folder node
+        let newDirDoc = LeafspanDocument(
+            url: root.appendingPathComponent("FreshFolder", isDirectory: true).appendingPathComponent("One.md"),
+            kind: .markdown
+        )
+        let afterNewFolderInsert = try XCTUnwrap(
+            IPadWorkspaceDocumentTree.applyingInsert(newDirDoc, into: afterInsert, root: root)
+        )
+        XCTAssertNotNil(IPadWorkspaceDocumentTree.findDocument(path: newDirDoc.id, in: afterNewFolderInsert))
+
+        // Deep nested missing folder returns nil so caller performs full refresh
+        let deepDoc = LeafspanDocument(
+            url: root.appendingPathComponent("MissingA/MissingB/Deep.md"),
+            kind: .markdown
+        )
+        XCTAssertNil(IPadWorkspaceDocumentTree.applyingInsert(deepDoc, into: afterNewFolderInsert, root: root))
+
+        // Replace moves document cleanly across folders
+        let movedBeta = LeafspanDocument(url: root.appendingPathComponent("BetaRenamed.md"), kind: .markdown)
+        let afterReplace = try XCTUnwrap(
+            IPadWorkspaceDocumentTree.applyingReplace(old: betaDoc, with: movedBeta, in: afterNewFolderInsert, root: root)
+        )
+        XCTAssertNil(IPadWorkspaceDocumentTree.findDocument(path: betaDoc.id, in: afterReplace))
+        XCTAssertNotNil(IPadWorkspaceDocumentTree.findDocument(path: movedBeta.id, in: afterReplace))
+
+        // Remove prunes from nested folder
+        let afterRemove = IPadWorkspaceDocumentTree.removing(id: childDoc.id, from: afterReplace)
+        XCTAssertNil(IPadWorkspaceDocumentTree.findDocument(path: childDoc.id, in: afterRemove))
+    }
+
+    func testRelocationHelperRebasesTabsRecentsAndFavorites() throws {
+        let root = try makeTempWorkspace()
+        let oldFolder = root.appendingPathComponent("OldDir", isDirectory: true)
+        let newFolder = root.appendingPathComponent("NewDir", isDirectory: true)
+        let oldNote = oldFolder.appendingPathComponent("Plan.md").standardizedFileURL
+        let otherNote = root.appendingPathComponent("Keep.md").standardizedFileURL
+
+        let tabs = [
+            LeafspanDocument(url: oldNote, kind: .markdown),
+            LeafspanDocument(url: otherNote, kind: .markdown)
+        ]
+        let recents = [oldNote.path, otherNote.path]
+        let favorites: Set<String> = ["OldDir/Plan.md", "Keep.md"]
+
+        let locatorFn: (URL) -> String? = { url in
+            LeafspanWorkspacePathUtilities.relativeLocator(for: url, in: root)
+        }
+
+        let moved = IPadWorkspaceRelocationHelper.reconcileLocationCollections(
+            oldURL: oldFolder,
+            newURL: newFolder,
+            openTabs: tabs,
+            recentPaths: recents,
+            favoriteLocators: favorites,
+            relativeLocator: locatorFn
+        )
+        let expectedMovedNote = newFolder.appendingPathComponent("Plan.md").standardizedFileURL
+        XCTAssertEqual(moved.openTabs.map { $0.url.standardizedFileURL.path }, [expectedMovedNote.path, otherNote.path])
+        XCTAssertEqual(moved.recentPaths, [expectedMovedNote.path, otherNote.path])
+        XCTAssertEqual(moved.favoriteLocators, Set(["NewDir/Plan.md", "Keep.md"]))
+
+        let deleted = IPadWorkspaceRelocationHelper.reconcileLocationCollections(
+            oldURL: oldFolder,
+            newURL: nil,
+            openTabs: tabs,
+            recentPaths: recents,
+            favoriteLocators: favorites,
+            relativeLocator: locatorFn
+        )
+        XCTAssertEqual(deleted.openTabs.map { $0.url.standardizedFileURL.path }, [otherNote.path])
+        XCTAssertEqual(deleted.recentPaths, [otherNote.path])
+        XCTAssertEqual(deleted.favoriteLocators, Set(["Keep.md"]))
+    }
+
+    @MainActor
+    func testDocumentFactoryGuardsUnsupportedImportAndSanitizesMindMap() throws {
+        let root = try makeTempWorkspace()
+        let unsupportedURL = root.appendingPathComponent("archive.zip")
+        try Data("zip".utf8).write(to: unsupportedURL)
+
+        XCTAssertThrowsError(
+            try IPadWorkspaceDocumentFactory.importDocument(from: unsupportedURL, into: root, workspaceRoot: root)
+        ) { error in
+            XCTAssertEqual(error as? IPadWorkspaceFactoryError, .unsupportedDocumentType)
+        }
+
+        let mindMap = try IPadWorkspaceDocumentFactory.createMindMap(title: "..", in: root)
+        XCTAssertEqual(mindMap.url.deletingLastPathComponent().standardizedFileURL, root.standardizedFileURL)
+        XCTAssertEqual(mindMap.url.pathExtension, "md")
+        let content = try String(contentsOf: mindMap.url, encoding: .utf8)
+        XCTAssertFalse(content.hasPrefix("# .."))
+    }
+
+    @MainActor
+    func testUpdateSearchIgnoresStaleResultsAfterWorkspaceSwitch() async throws {
+        let rootA = try makeTempWorkspace()
+        let rootB = try makeTempWorkspace()
+        try "# Alpha unique keyword\n".write(
+            to: rootA.appendingPathComponent("Alpha.md"),
+            atomically: true,
+            encoding: .utf8
+        )
+        try "# Beta note\n".write(
+            to: rootB.appendingPathComponent("Beta.md"),
+            atomically: true,
+            encoding: .utf8
+        )
+
+        let coordinator = IPadWorkspaceCoordinator()
+        coordinator.openWorkspaceForUITest(rootA)
+        try await Task.sleep(for: .milliseconds(250))
+
+        coordinator.updateSearch("Alpha")
+        coordinator.openWorkspaceForUITest(rootB)
+        try await Task.sleep(for: .milliseconds(450))
+
+        XCTAssertEqual(coordinator.root?.standardizedFileURL, rootB.standardizedFileURL)
+        XCTAssertTrue(coordinator.searchQuery.isEmpty)
+        XCTAssertTrue(coordinator.searchResult.hits.isEmpty)
+        coordinator.releaseAccess()
+    }
+}
