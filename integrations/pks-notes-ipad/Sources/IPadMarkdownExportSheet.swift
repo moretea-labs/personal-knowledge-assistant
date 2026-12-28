@@ -14,6 +14,7 @@ struct IPadMarkdownExportSheet: View {
     @State private var statusMessage: String?
     @State private var errorMessage: String?
     @State private var shareRequest: IPadShareRequest?
+    @State private var activeTask: Task<Void, Never>?
 
     private var documentTitle: String {
         document.url.deletingPathExtension().lastPathComponent
@@ -95,15 +96,20 @@ struct IPadMarkdownExportSheet: View {
             .sheet(item: $shareRequest) { request in
                 IPadActivityView(items: request.items)
             }
+            .onDisappear {
+                activeTask?.cancel()
+                activeTask = nil
+            }
         }
     }
 
-    private func loadMarkdownText() throws -> String {
-        let state = try IPadCoordinatedFileReader.loadMarkdown(from: document.url)
+    private nonisolated static func loadMarkdownText(from url: URL) throws -> String {
+        let state = try IPadCoordinatedFileReader.loadMarkdown(from: url)
         return state.draft
     }
 
     private func runExportAndShare() {
+        activeTask?.cancel()
         errorMessage = nil
         statusMessage = nil
         isWorking = true
@@ -113,19 +119,25 @@ struct IPadMarkdownExportSheet: View {
         let sourceURL = document.url
         let title = documentTitle
 
-        Task {
+        activeTask = Task {
+            defer { activeTask = nil }
             do {
-                let markdown = try loadMarkdownText()
+                let markdown = try await Task.detached(priority: .userInitiated) {
+                    try Self.loadMarkdownText(from: sourceURL)
+                }.value
+                try Task.checkCancellation()
                 let outputURL: URL
                 switch selectedFormat {
                 case .html:
-                    outputURL = try IPadMarkdownExportService.exportHTML(
-                        markdown: markdown,
-                        title: title,
-                        sourceURL: sourceURL,
-                        theme: activeCommunityTheme,
-                        isDark: isDark
-                    )
+                    outputURL = try await Task.detached(priority: .userInitiated) {
+                        try IPadMarkdownExportService.exportHTML(
+                            markdown: markdown,
+                            title: title,
+                            sourceURL: sourceURL,
+                            theme: activeCommunityTheme,
+                            isDark: isDark
+                        )
+                    }.value
                 case .pdf:
                     outputURL = try await IPadMarkdownExportService.shared.exportPDF(
                         markdown: markdown,
@@ -143,9 +155,13 @@ struct IPadMarkdownExportSheet: View {
                         isDark: isDark
                     )
                 }
+                guard !Task.isCancelled else { return }
                 isWorking = false
                 shareRequest = IPadShareRequest(items: [outputURL])
+            } catch is CancellationError {
+                isWorking = false
             } catch {
+                guard !Task.isCancelled else { return }
                 isWorking = false
                 errorMessage = error.localizedDescription
             }
@@ -153,6 +169,7 @@ struct IPadMarkdownExportSheet: View {
     }
 
     private func runPrint() {
+        activeTask?.cancel()
         errorMessage = nil
         statusMessage = nil
         isWorking = true
@@ -161,9 +178,13 @@ struct IPadMarkdownExportSheet: View {
         let sourceURL = document.url
         let title = documentTitle
 
-        Task {
+        activeTask = Task {
+            defer { activeTask = nil }
             do {
-                let markdown = try loadMarkdownText()
+                let markdown = try await Task.detached(priority: .userInitiated) {
+                    try Self.loadMarkdownText(from: sourceURL)
+                }.value
+                try Task.checkCancellation()
                 let outputURL = try await IPadMarkdownExportService.shared.exportPDF(
                     markdown: markdown,
                     title: title,
@@ -171,6 +192,7 @@ struct IPadMarkdownExportSheet: View {
                     theme: activeCommunityTheme,
                     isDark: isDark
                 )
+                guard !Task.isCancelled else { return }
                 isWorking = false
                 let presented = IPadPDFExportService.presentPrint(
                     url: outputURL,
@@ -185,7 +207,10 @@ struct IPadMarkdownExportSheet: View {
                 if !presented {
                     errorMessage = String(localized: "Printing is unavailable on this device.")
                 }
+            } catch is CancellationError {
+                isWorking = false
             } catch {
+                guard !Task.isCancelled else { return }
                 isWorking = false
                 errorMessage = error.localizedDescription
             }

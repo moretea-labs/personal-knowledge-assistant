@@ -69,16 +69,17 @@ enum IPadMarkdownExportError: LocalizedError, Equatable {
 @MainActor
 final class IPadMarkdownExportService: NSObject, WKNavigationDelegate {
     static let shared = IPadMarkdownExportService()
-    static let defaultLongImageWidth: CGFloat = 794
-    static let defaultLongImageScale: CGFloat = 2.0
-    static let defaultLongImageMaxPixelHeight: CGFloat = 16_384
+    nonisolated static let defaultLongImageWidth: CGFloat = 794
+    nonisolated static let defaultLongImageScale: CGFloat = 2.0
+    nonisolated static let defaultLongImageMaxPixelHeight: CGFloat = 16_384
 
     private var webView: WKWebView?
     private var readyPollTask: Task<Void, Never>?
     private var navigationContinuation: CheckedContinuation<Void, Error>?
     private var didResumeNavigation = false
+    private var activeGeneration: UInt64 = 0
 
-    static func sanitizedBaseName(title: String, sourceURL: URL?) -> String {
+    nonisolated static func sanitizedBaseName(title: String, sourceURL: URL?) -> String {
         let candidate = sourceURL?.deletingPathExtension().lastPathComponent
             ?? title.trimmingCharacters(in: .whitespacesAndNewlines)
         let cleaned = candidate
@@ -88,7 +89,7 @@ final class IPadMarkdownExportService: NSObject, WKNavigationDelegate {
         return cleaned.isEmpty ? "Leafspan-Document" : cleaned
     }
 
-    static func renderStandaloneHTML(
+    nonisolated static func renderStandaloneHTML(
         markdown: String,
         title: String,
         sourceURL: URL?,
@@ -108,7 +109,7 @@ final class IPadMarkdownExportService: NSObject, WKNavigationDelegate {
         )
     }
 
-    static func exportHTML(
+    nonisolated static func exportHTML(
         markdown: String,
         title: String,
         sourceURL: URL?,
@@ -187,12 +188,15 @@ final class IPadMarkdownExportService: NSObject, WKNavigationDelegate {
         let backgroundColor = isDark
             ? UIColor(red: 0x11 / 255.0, green: 0x13 / 255.0, blue: 0x18 / 255.0, alpha: 1.0)
             : .white
-        let pngData = try Self.rasterizePDFToLongPNG(
-            pdfData: pdfData,
-            scale: scale,
-            maxPixelHeight: maxPixelHeight,
-            backgroundColor: backgroundColor
-        )
+        let pngData = try await Task.detached(priority: .userInitiated) {
+            try Self.rasterizePDFToLongPNG(
+                pdfData: pdfData,
+                scale: scale,
+                maxPixelHeight: maxPixelHeight,
+                backgroundColor: backgroundColor
+            )
+        }.value
+        try Task.checkCancellation()
 
         let directory = outputDirectory ?? FileManager.default.temporaryDirectory
         let outputURL = directory.appendingPathComponent(
@@ -209,7 +213,7 @@ final class IPadMarkdownExportService: NSObject, WKNavigationDelegate {
 
     /// Rasterizes one or more PDF pages into a single continuous top-to-bottom PNG image,
     /// clamping scale when needed so the output stays within `maxPixelHeight`.
-    static func rasterizePDFToLongPNG(
+    nonisolated static func rasterizePDFToLongPNG(
         pdfData: Data,
         scale: CGFloat = defaultLongImageScale,
         maxPixelHeight: CGFloat = defaultLongImageMaxPixelHeight,
@@ -222,28 +226,34 @@ final class IPadMarkdownExportService: NSObject, WKNavigationDelegate {
             throw IPadMarkdownExportError.emptyPNGOutput
         }
 
-        var pages: [(page: CGPDFPage, rect: CGRect)] = []
+        var pages: [(page: CGPDFPage, box: CGRect)] = []
         pages.reserveCapacity(document.numberOfPages)
         var totalWidth: CGFloat = 0
         var totalHeight: CGFloat = 0
 
         for index in 1...document.numberOfPages {
             guard let page = document.page(at: index) else { continue }
-            let box = page.getBoxRect(.mediaBox)
-            let pageWidth = max(1, abs(box.width))
-            let pageHeight = max(1, abs(box.height))
-            pages.append((page: page, rect: CGRect(x: 0, y: 0, width: pageWidth, height: pageHeight)))
+            let box = page.getBoxRect(.mediaBox).standardized
+            guard box.width.isFinite, box.height.isFinite,
+                  box.minX.isFinite, box.minY.isFinite else { continue }
+            let pageWidth = max(1, box.width)
+            let pageHeight = max(1, box.height)
+            pages.append((page: page, box: CGRect(x: box.minX, y: box.minY, width: pageWidth, height: pageHeight)))
             totalWidth = max(totalWidth, pageWidth)
             totalHeight += pageHeight
         }
 
-        guard !pages.isEmpty, totalWidth > 0, totalHeight > 0 else {
+        guard !pages.isEmpty, totalWidth.isFinite, totalHeight.isFinite, totalWidth > 0, totalHeight > 0 else {
             throw IPadMarkdownExportError.emptyPNGOutput
         }
 
-        var effectiveScale = max(1.0, scale)
-        if totalHeight * effectiveScale > maxPixelHeight {
-            effectiveScale = max(0.25, maxPixelHeight / totalHeight)
+        let safeScale = (scale.isFinite && scale > 0) ? max(1.0, scale) : defaultLongImageScale
+        let safeMaxPixelHeight = (maxPixelHeight.isFinite && maxPixelHeight > 0)
+            ? maxPixelHeight
+            : defaultLongImageMaxPixelHeight
+        var effectiveScale = safeScale
+        if totalHeight * effectiveScale > safeMaxPixelHeight {
+            effectiveScale = max(0.25, safeMaxPixelHeight / totalHeight)
         }
 
         let format = UIGraphicsImageRendererFormat()
@@ -261,13 +271,13 @@ final class IPadMarkdownExportService: NSObject, WKNavigationDelegate {
 
             var currentY: CGFloat = 0
             for entry in pages {
-                let offsetX = (totalWidth - entry.rect.width) / 2.0
+                let offsetX = (totalWidth - entry.box.width) / 2.0
                 cgContext.saveGState()
-                cgContext.translateBy(x: offsetX, y: currentY + entry.rect.height)
+                cgContext.translateBy(x: offsetX - entry.box.minX, y: currentY + entry.box.height + entry.box.minY)
                 cgContext.scaleBy(x: 1.0, y: -1.0)
                 cgContext.drawPDFPage(entry.page)
                 cgContext.restoreGState()
-                currentY += entry.rect.height
+                currentY += entry.box.height
             }
         }
 
@@ -285,7 +295,10 @@ final class IPadMarkdownExportService: NSObject, WKNavigationDelegate {
         isDark: Bool,
         continuousSinglePage: Bool
     ) async throws -> Data {
+        try Task.checkCancellation()
         cancelActiveWork()
+        activeGeneration &+= 1
+        let generation = activeGeneration
 
         let config = WKWebViewConfiguration()
         config.preferences.setValue(true, forKey: "allowFileAccessFromFileURLs")
@@ -297,7 +310,7 @@ final class IPadMarkdownExportService: NSObject, WKNavigationDelegate {
         self.webView = view
 
         defer {
-            cancelActiveWork()
+            cancelWorkIfCurrent(generation: generation)
         }
 
         let html = LeafspanMarkdownHTMLExporter.renderHTML(
@@ -313,26 +326,55 @@ final class IPadMarkdownExportService: NSObject, WKNavigationDelegate {
         )
         let baseURL = LeafspanRichRenderAssets.directoryURL ?? sourceURL?.deletingLastPathComponent()
 
-        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-            self.navigationContinuation = continuation
-            self.didResumeNavigation = false
-            view.loadHTMLString(html, baseURL: baseURL)
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                guard generation == self.activeGeneration, !Task.isCancelled else {
+                    continuation.resume(throwing: CancellationError())
+                    return
+                }
+                self.navigationContinuation = continuation
+                self.didResumeNavigation = false
+                view.loadHTMLString(html, baseURL: baseURL)
+            }
+        } onCancel: {
+            Task { @MainActor in
+                self.cancelWorkIfCurrent(generation: generation)
+            }
+        }
+
+        try Task.checkCancellation()
+        guard generation == activeGeneration, self.webView === view else {
+            throw CancellationError()
         }
 
         // Poll briefly for offline KaTeX & Mermaid rendering to finish (max ~3 seconds).
         await waitForExportReady(in: view)
+
+        try Task.checkCancellation()
+        guard generation == activeGeneration, self.webView === view else {
+            throw CancellationError()
+        }
 
         let pdfConfiguration = WKPDFConfiguration()
         if continuousSinglePage {
             let measuredHeight = (try? await view.evaluateJavaScript(
                 "Math.ceil(Math.max(document.body ? document.body.scrollHeight : 0, document.documentElement ? document.documentElement.scrollHeight : 0))"
             )) as? NSNumber
-            let contentHeight = min(40_000, max(100, CGFloat(measuredHeight?.doubleValue ?? 1123)))
+            try Task.checkCancellation()
+            guard generation == activeGeneration, self.webView === view else {
+                throw CancellationError()
+            }
+            let rawHeight = measuredHeight?.doubleValue ?? 1123
+            let contentHeight = min(40_000, max(100, CGFloat(rawHeight.isFinite ? rawHeight : 1123)))
             view.frame = CGRect(x: 0, y: 0, width: Self.defaultLongImageWidth, height: contentHeight)
             pdfConfiguration.rect = CGRect(x: 0, y: 0, width: Self.defaultLongImageWidth, height: contentHeight)
         }
 
         let pdfData = try await view.pdf(configuration: pdfConfiguration)
+        try Task.checkCancellation()
+        guard generation == activeGeneration else {
+            throw CancellationError()
+        }
         guard !pdfData.isEmpty else {
             throw IPadMarkdownExportError.emptyPDFOutput
         }
@@ -355,11 +397,21 @@ final class IPadMarkdownExportService: NSObject, WKNavigationDelegate {
         await task.value
     }
 
+    func resumeNavigationIfCurrent(for sourceWebView: WKWebView, result: Result<Void, Error>) {
+        guard self.webView === sourceWebView else { return }
+        resumeNavigation(with: result)
+    }
+
     private func resumeNavigation(with result: Result<Void, Error>) {
         guard !didResumeNavigation, let continuation = navigationContinuation else { return }
         didResumeNavigation = true
         navigationContinuation = nil
         continuation.resume(with: result)
+    }
+
+    private func cancelWorkIfCurrent(generation: UInt64) {
+        guard generation == activeGeneration else { return }
+        cancelActiveWork()
     }
 
     private func cancelActiveWork() {
@@ -377,13 +429,13 @@ final class IPadMarkdownExportService: NSObject, WKNavigationDelegate {
 
     nonisolated func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         Task { @MainActor in
-            self.resumeNavigation(with: .success(()))
+            self.resumeNavigationIfCurrent(for: webView, result: .success(()))
         }
     }
 
     nonisolated func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
         Task { @MainActor in
-            self.resumeNavigation(with: .failure(error))
+            self.resumeNavigationIfCurrent(for: webView, result: .failure(error))
         }
     }
 
@@ -393,7 +445,13 @@ final class IPadMarkdownExportService: NSObject, WKNavigationDelegate {
         withError error: Error
     ) {
         Task { @MainActor in
-            self.resumeNavigation(with: .failure(error))
+            self.resumeNavigationIfCurrent(for: webView, result: .failure(error))
+        }
+    }
+
+    nonisolated func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        Task { @MainActor in
+            self.resumeNavigationIfCurrent(for: webView, result: .failure(IPadMarkdownExportError.emptyPDFOutput))
         }
     }
 }

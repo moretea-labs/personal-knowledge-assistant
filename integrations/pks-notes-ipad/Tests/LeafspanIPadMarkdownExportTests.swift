@@ -133,4 +133,52 @@ final class LeafspanIPadMarkdownExportTests: XCTestCase {
             XCTAssertEqual(error as? IPadMarkdownExportError, .emptyPNGOutput)
         }
     }
+
+    func testRasterizePDFToLongPNGSanitizesNonFiniteScaleAndMaxHeight() throws {
+        let pageBounds = CGRect(x: 0, y: 0, width: 120, height: 180)
+        let pdfRenderer = UIGraphicsPDFRenderer(bounds: pageBounds)
+        let pdfData = pdfRenderer.pdfData { ctx in
+            ctx.beginPage()
+            UIColor.systemOrange.setFill()
+            ctx.fill(CGRect(x: 10, y: 10, width: 100, height: 160))
+        }
+
+        let pngData = try IPadMarkdownExportService.rasterizePDFToLongPNG(
+            pdfData: pdfData,
+            scale: .nan,
+            maxPixelHeight: -10,
+            backgroundColor: .white
+        )
+
+        let image = try XCTUnwrap(UIImage(data: pngData))
+        let cgImage = try XCTUnwrap(image.cgImage)
+        XCTAssertEqual(cgImage.width, 240)
+        XCTAssertEqual(cgImage.height, 360)
+    }
+
+    func testRasterizePDFToLongPNGHandlesNonZeroMediaBoxOrigin() throws {
+        let data = NSMutableData()
+        var mediaBox = CGRect(x: 50, y: 80, width: 100, height: 120)
+        guard let consumer = CGDataConsumer(data: data),
+              let ctx = CGContext(consumer: consumer, mediaBox: &mediaBox, nil) else {
+            return XCTFail("Failed to create PDF context")
+        }
+        ctx.beginPDFPage(nil)
+        ctx.setFillColor(UIColor.systemPurple.cgColor)
+        ctx.fill(CGRect(x: 50, y: 80, width: 100, height: 120))
+        ctx.endPDFPage()
+        ctx.closePDF()
+
+        let pngData = try IPadMarkdownExportService.rasterizePDFToLongPNG(
+            pdfData: data as Data,
+            scale: 1.0,
+            maxPixelHeight: 1_000,
+            backgroundColor: .white
+        )
+
+        let image = try XCTUnwrap(UIImage(data: pngData))
+        let cgImage = try XCTUnwrap(image.cgImage)
+        XCTAssertEqual(cgImage.width, 100)
+        XCTAssertEqual(cgImage.height, 120)
+    }
 }
