@@ -215,7 +215,7 @@ struct IPadHandwrittenNoteView: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.scenePhase) private var scenePhase
 
-    @AppStorage("leafspan.ipad.fingerDraws") private var fingerDrawsPreference = true
+    @AppStorage("leafspan.ipad.fingerDraws") private var fingerDrawsPreference = false
     @AppStorage("leafspan.ipad.pixelEraser") private var pixelEraserPreference = false
     @AppStorage("leafspan.ipad.eraserAutoReturn") private var eraserAutoReturnPreference = false
     @AppStorage("leafspan.ipad.holdToSnapEnabled") private var holdToSnapEnabled = true
@@ -232,7 +232,7 @@ struct IPadHandwrittenNoteView: View {
         inputPolicy: LeafspanInputPolicy(
             pencilTool: .pen,
             fingerNavigates: true,
-            fingerDraws: true,
+            fingerDraws: false,
             keyboardEditsText: false,
             trackpadSelects: true
         )
@@ -2725,6 +2725,11 @@ struct IPadHandwrittenNoteView: View {
                             .foregroundStyle(appearance.theme.secondaryInk)
                             .frame(width: 34, height: 34)
                             .background(Circle().fill(appearance.theme.surface))
+                            .frame(
+                                minWidth: LeafspanDesignMetrics.minimumInteractiveTarget,
+                                minHeight: LeafspanDesignMetrics.minimumInteractiveTarget
+                            )
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(String(localized: "Close"))

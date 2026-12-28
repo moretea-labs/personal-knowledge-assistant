@@ -44,7 +44,7 @@ struct IPadSettingsView: View {
 
     @AppStorage("leafspan.ipad.pdfDarkComfort") private var pdfDarkComfort = false
     @AppStorage("leafspan.ipad.pdfDarkFollowsAppearance") private var pdfDarkFollowsAppearance = false
-    @AppStorage("leafspan.ipad.fingerDraws") private var fingerDrawsPreference = true
+    @AppStorage("leafspan.ipad.fingerDraws") private var fingerDrawsPreference = false
     @AppStorage("leafspan.ipad.pixelEraser") private var pixelEraserPreference = false
     @AppStorage("leafspan.ipad.eraserAutoReturn") private var eraserAutoReturnPreference = false
     @AppStorage("leafspan.ipad.pdfInkPencilOnly") private var pdfInkPencilOnly = true

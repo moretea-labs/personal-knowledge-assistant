@@ -443,11 +443,7 @@ private struct IPadHighlightsAdaptiveFrameModifier: ViewModifier {
     let isInPopover: Bool
 
     func body(content: Content) -> some View {
-        if isInPopover {
-            content.frame(width: 340, height: 420)
-        } else {
-            content.adaptivePopoverFrame(width: 340, height: 420)
-        }
+        content.adaptivePopoverFrame(width: 340, height: 420)
     }
 }
 

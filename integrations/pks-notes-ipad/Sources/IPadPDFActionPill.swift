@@ -474,7 +474,7 @@ struct IPadPDFActionPill<SearchPopover: View, OutlinePopover: View, HighlightsPo
                 set: { showsPDFSearch = $0 }
             )
         ) {
-            searchPopover().frame(width: 340, height: 420)
+            searchPopover().adaptivePopoverFrame(width: 340, height: 420)
         }
     }
 
@@ -494,7 +494,7 @@ struct IPadPDFActionPill<SearchPopover: View, OutlinePopover: View, HighlightsPo
         .accessibilityRemoveTraits(isOutlinePresented.wrappedValue ? [] : .isSelected)
         .accessibilityIdentifier("leafspan.pdf.outline")
         .popover(isPresented: isOutlinePresented) {
-            outlinePopover().frame(width: 320, height: 420)
+            outlinePopover().adaptivePopoverFrame(width: 320, height: 420)
         }
     }
 
@@ -637,7 +637,7 @@ struct IPadPDFActionPill<SearchPopover: View, OutlinePopover: View, HighlightsPo
                 set: { showsPDFHighlights = $0 }
             )
         ) {
-            highlightsPopover().frame(width: 340, height: 420)
+            highlightsPopover().adaptivePopoverFrame(width: 340, height: 420)
         }
     }
 

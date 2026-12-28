@@ -41,7 +41,7 @@ struct LocalImagePreview: View {
 
     @EnvironmentObject private var appearance: IPadAppearanceStore
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
-    @AppStorage("leafspan.ipad.fingerDraws") private var fingerDrawsPreference = true
+    @AppStorage("leafspan.ipad.fingerDraws") private var fingerDrawsPreference = false
     @State private var loadedImage: UIImage?
     @State private var didFail = false
     @State private var imageReloadToken = 0
