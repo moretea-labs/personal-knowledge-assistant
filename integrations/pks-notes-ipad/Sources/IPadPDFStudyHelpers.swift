@@ -1,0 +1,538 @@
+import LeafspanShared
+import PDFKit
+import SwiftUI
+import UIKit
+
+extension IPadPDFDocumentHelpers {
+    static func resolveWorkspaceLink(_ link: URL, root: URL, relativeTo sourceURL: URL? = nil) -> URL? {
+        let rawPath = link.path.removingPercentEncoding ?? link.path
+        let isRootRelative = rawPath.hasPrefix("/")
+        let relativePath = isRootRelative
+            ? String(rawPath.dropFirst())
+            : rawPath
+        guard !relativePath.isEmpty else { return nil }
+
+        let canonicalRoot = root.standardizedFileURL
+            .resolvingSymlinksInPath()
+            .standardizedFileURL
+        let rootPrefix = canonicalRoot.path.hasSuffix("/")
+            ? canonicalRoot.path
+            : canonicalRoot.path + "/"
+
+        if !isRootRelative, let sourceURL {
+            let sourceBase = sourceURL.deletingLastPathComponent()
+                .standardizedFileURL
+                .resolvingSymlinksInPath()
+                .standardizedFileURL
+            let relativeCandidate = sourceBase
+                .appendingPathComponent(relativePath)
+                .standardizedFileURL
+                .resolvingSymlinksInPath()
+                .standardizedFileURL
+            if relativeCandidate.path.hasPrefix(rootPrefix),
+               FileManager.default.fileExists(atPath: relativeCandidate.path) {
+                return relativeCandidate
+            }
+        }
+
+        let candidate = canonicalRoot
+            .appendingPathComponent(relativePath)
+            .standardizedFileURL
+            .resolvingSymlinksInPath()
+            .standardizedFileURL
+
+        guard candidate.path.hasPrefix(rootPrefix) else { return nil }
+        return candidate
+    }
+
+    @MainActor
+    static func matchingStudyNotePDFTarget(
+        for link: URL,
+        pdfURL: URL,
+        studyNoteURL: URL?,
+        workspaceRoot: URL?,
+        workspace: IPadWorkspaceCoordinator
+    ) -> LeafspanPDFNavigationTarget? {
+        guard let target = LeafspanPDFNavigationTarget(url: link) else {
+            return nil
+        }
+        let linkedPDF: URL? = if let studyNoteURL,
+                                 let matchedDoc = IPadMarkdownLinkResolver.resolve(
+                                     link: link,
+                                     sourceURL: studyNoteURL,
+                                     workspace: workspace
+                                 ) {
+            matchedDoc.url
+        } else if let workspaceRoot {
+            resolveWorkspaceLink(link, root: workspaceRoot, relativeTo: studyNoteURL)
+        } else {
+            nil
+        }
+        guard let linkedPDF, sameFile(linkedPDF, pdfURL) else {
+            return nil
+        }
+        return target
+    }
+
+    @MainActor
+    static func matchingStudyNotePDFPage(
+        for link: URL,
+        pdfURL: URL,
+        studyNoteURL: URL?,
+        workspaceRoot: URL?,
+        workspace: IPadWorkspaceCoordinator
+    ) -> Int? {
+        matchingStudyNotePDFTarget(
+            for: link,
+            pdfURL: pdfURL,
+            studyNoteURL: studyNoteURL,
+            workspaceRoot: workspaceRoot,
+            workspace: workspace
+        )?.page
+    }
+
+    static func sameFile(_ lhs: URL, _ rhs: URL) -> Bool {
+        lhs.standardizedFileURL
+            .resolvingSymlinksInPath()
+            .standardizedFileURL.path
+        ==
+        rhs.standardizedFileURL
+            .resolvingSymlinksInPath()
+            .standardizedFileURL.path
+    }
+
+    static func normalizedSingleLineExcerpt(_ rawText: String?) -> String {
+        guard let rawText else { return "" }
+        return LeafspanPreviewCodeFence.splitLinesNormalized(rawText)
+            .joined(separator: " ")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    static func formattedCitation(
+        url: URL,
+        workspaceRoot: URL?,
+        excerpt: String?,
+        pageNumber: Int,
+        anchor: LeafspanPDFSourceAnchor? = nil
+    ) -> String {
+        let ref: String
+        if let workspaceRoot {
+            let validAnchor = (anchor?.page == pageNumber) ? anchor : nil
+            ref = LeafspanPDFPageReference.markdown(
+                for: url,
+                page: pageNumber,
+                root: workspaceRoot,
+                anchor: validAnchor
+            ) ?? "p.\(pageNumber)"
+        } else {
+            ref = "p.\(pageNumber)"
+        }
+        let cleaned = excerpt?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard !cleaned.isEmpty else { return ref }
+        let quoted = LeafspanPreviewCodeFence.splitLinesNormalized(cleaned)
+            .map { "> \($0)" }
+            .joined(separator: "\n")
+        return "\(quoted)\n\(ref)"
+    }
+
+    static func highlightAnchor(for item: IPadPDFHighlightItem) -> LeafspanPDFSourceAnchor? {
+        item.annotation.type == "Text"
+            ? nil
+            : IPadPDFAnchorHelper.sourceAnchor(for: item.page, bounds: item.annotation.bounds, pageNumber: item.pageNumber)
+    }
+
+    static func highlightsMarkdown(
+        highlights: [IPadPDFHighlightItem],
+        url: URL,
+        workspaceRoot: URL?
+    ) -> String {
+        highlights.map { item in
+            formattedCitation(
+                url: url,
+                workspaceRoot: workspaceRoot,
+                excerpt: item.excerpt,
+                pageNumber: item.pageNumber,
+                anchor: highlightAnchor(for: item)
+            )
+        }.joined(separator: "\n\n")
+    }
+
+    static func highlightDigestEntries(
+        highlights: [IPadPDFHighlightItem],
+        url: URL,
+        workspaceRoot: URL?
+    ) -> [LeafspanPDFHighlightDigestEntry] {
+        highlights.map { item in
+            let link = formattedCitation(
+                url: url,
+                workspaceRoot: workspaceRoot,
+                excerpt: nil,
+                pageNumber: item.pageNumber,
+                anchor: highlightAnchor(for: item)
+            )
+            return LeafspanPDFHighlightDigestEntry(
+                id: item.id,
+                pageNumber: item.pageNumber,
+                kind: LeafspanPDFHighlightKind(annotationType: item.annotation.type),
+                excerpt: item.excerpt,
+                note: item.noteContents,
+                citationLink: link
+            )
+        }
+    }
+
+    static func createStudyNote(for pdfURL: URL) throws -> URL {
+        let directory = pdfURL.deletingLastPathComponent()
+        let title = pdfURL.deletingPathExtension().lastPathComponent
+        let note = directory.appendingPathComponent(title + " - Notes.md")
+        let isSymlink = (try? note.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) == true
+        guard !isSymlink else {
+            throw LeafspanPathSecurityError.symlinkDetected(note.path)
+        }
+        if !FileManager.default.fileExists(atPath: note.path) {
+            let markdown = "# " + title + "\n\n"
+            try LeafspanCoordinatedFileIO.coordinatedWrite(Data(markdown.utf8), to: note)
+        }
+        return note
+    }
+
+    static func createStudyNoteAsync(for pdfURL: URL) async throws -> URL {
+        try await Task.detached(priority: .userInitiated) {
+            try createStudyNote(for: pdfURL)
+        }.value
+    }
+
+    enum ExplicitStudyNoteOutcome: Equatable {
+        case openAndSelect(url: URL, kind: LeafspanDocumentKind, shouldRegisterDocument: Bool)
+        case keepExisting(url: URL)
+    }
+
+    /// Resolves the target study note URL and presentation intent for explicit
+    /// "New Study Note" / "Box Excerpt" actions without silently no-oping when a
+    /// note (or handwritten `.leafnote`) already exists on disk.
+    static func resolveExplicitMarkdownStudyNote(
+        for pdfURL: URL,
+        alreadyRegistered: (URL) -> Bool
+    ) throws -> ExplicitStudyNoteOutcome {
+        let noteURL = try createStudyNote(for: pdfURL)
+        return .openAndSelect(
+            url: noteURL,
+            kind: .markdown,
+            shouldRegisterDocument: !alreadyRegistered(noteURL)
+        )
+    }
+
+    static func resolveEnsureStudyNote(
+        for pdfURL: URL,
+        currentStudyNoteURL: URL?,
+        fileExists: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) },
+        alreadyRegistered: (URL) -> Bool
+    ) throws -> ExplicitStudyNoteOutcome {
+        if let currentStudyNoteURL, fileExists(currentStudyNoteURL.path) {
+            return .keepExisting(url: currentStudyNoteURL)
+        }
+        return try resolveExplicitMarkdownStudyNote(
+            for: pdfURL,
+            alreadyRegistered: alreadyRegistered
+        )
+    }
+
+    static func createMindMapFromPDF(
+        document: PDFDocument,
+        pdfURL: URL,
+        workspaceRoot: URL?
+    ) throws -> URL {
+        let projected = LeafspanPDFMindMapProjector.project(
+            document: document,
+            pdfURL: pdfURL,
+            workspaceRoot: workspaceRoot
+        )
+        let directory = pdfURL.deletingLastPathComponent()
+        let stem = projected.suggestedFilename.hasSuffix(".md")
+            ? String(projected.suggestedFilename.dropLast(3))
+            : projected.suggestedFilename
+        var candidate = directory.appendingPathComponent("\(stem).md")
+        var suffix = 2
+        while FileManager.default.fileExists(atPath: candidate.path) {
+            candidate = directory.appendingPathComponent("\(stem) \(suffix).md")
+            suffix += 1
+        }
+        try LeafspanCoordinatedFileIO.coordinatedWrite(Data(projected.markdown.utf8), to: candidate)
+        return candidate
+    }
+
+    static func createMindMapFromPDFAsync(
+        document: PDFDocument,
+        pdfURL: URL,
+        workspaceRoot: URL?
+    ) async throws -> URL {
+        try await Task.detached(priority: .userInitiated) {
+            try createMindMapFromPDF(document: document, pdfURL: pdfURL, workspaceRoot: workspaceRoot)
+        }.value
+    }
+
+    static func createHandwrittenStudyNote(for pdfURL: URL) async throws -> URL {
+        let directory = pdfURL.deletingLastPathComponent()
+        let title = pdfURL.deletingPathExtension().lastPathComponent
+        let noteURL = directory.appendingPathComponent(title + " - Notes.leafnote")
+        let isSymlink = (try? noteURL.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) == true
+            || (try? FileManager.default.attributesOfItem(atPath: noteURL.path)[.type] as? FileAttributeType) == .typeSymbolicLink
+        guard !isSymlink else {
+            throw LeafspanPathSecurityError.symlinkDetected(noteURL.path)
+        }
+        if !FileManager.default.fileExists(atPath: noteURL.path) {
+            let pageID = LeafspanInkPageID(rawValue: "page-1")
+            let descriptor = LeafspanInkDocumentDescriptor(
+                canvasMode: .paged,
+                paperPreset: .a4,
+                orientation: .portrait,
+                pages: [
+                    LeafspanInkPageDescriptor(
+                        id: pageID,
+                        coordinateSpace: LeafspanInkCoordinateSpace(
+                            canvasSize: LeafspanInkPaperPreset.a4.canvasSize(orientation: .portrait)
+                        )
+                    )
+                ],
+                layers: [
+                    LeafspanInkLayerDescriptor(
+                        id: LeafspanInkLayerID(rawValue: "layer-page-1"),
+                        pageID: pageID
+                    )
+                ]
+            )
+            let packageStore = LeafspanInkPackageStore(rootURL: noteURL)
+            try await packageStore.createDocument(descriptor)
+        }
+        return noteURL
+    }
+
+    static func formatQuoteBlock(
+        excerpt: String,
+        pdfURL: URL,
+        pageNumber: Int,
+        workspaceRoot: URL?,
+        anchor: LeafspanPDFSourceAnchor? = nil
+    ) -> String {
+        formattedCitation(
+            url: pdfURL,
+            workspaceRoot: workspaceRoot,
+            excerpt: excerpt,
+            pageNumber: pageNumber,
+            anchor: anchor
+        )
+    }
+
+    static func saveRegionExcerptAsync(
+        image: UIImage,
+        pdfURL: URL,
+        page: Int,
+        targetDirectory: URL,
+        root: URL
+    ) async throws -> String? {
+        try await Task.detached(priority: .userInitiated) { () -> String? in
+            guard let pngData = image.pngData() else { return nil }
+            return try LeafspanPDFStudyHelper.saveRegionExcerptPNG(
+                pngData,
+                pdfURL: pdfURL,
+                page: page,
+                targetDirectory: targetDirectory,
+                root: root
+            )
+        }.value
+    }
+}
+
+enum IPadPDFHighlightsPresentationKind: Equatable {
+    case sheet
+    case popover
+}
+
+enum IPadPDFHighlightsFollowUpPolicy {
+    struct PendingNoteEdit {
+        let draft: IPadPDFNoteDraft
+        let text: String
+    }
+
+    struct NoteEditPlan {
+        let shouldDismissHighlights: Bool
+        let pendingNoteEdit: PendingNoteEdit?
+        let shouldSchedulePopoverFollowUp: Bool
+    }
+
+    static func presentationKind(isCompact: Bool) -> IPadPDFHighlightsPresentationKind {
+        isCompact ? .sheet : .popover
+    }
+
+    static func planNoteEdit(
+        _ edit: PendingNoteEdit,
+        isCompact: Bool
+    ) -> NoteEditPlan {
+        NoteEditPlan(
+            shouldDismissHighlights: true,
+            pendingNoteEdit: edit,
+            shouldSchedulePopoverFollowUp: !isCompact
+        )
+    }
+
+    static func consumePendingNoteEdit(_ pending: inout PendingNoteEdit?) -> PendingNoteEdit? {
+        defer { pending = nil }
+        return pending
+    }
+}
+
+@MainActor
+final class IPadPDFHighlightsFollowUpController: ObservableObject {
+    private var pendingNoteEdit: IPadPDFHighlightsFollowUpPolicy.PendingNoteEdit?
+    private var pendingPresenter: ((IPadPDFNoteDraft, String) -> Void)?
+    private var pendingDeferredAction: (() -> Void)?
+    private var popoverFollowUpTask: Task<Void, Never>?
+
+    var hasPendingNoteEdit: Bool {
+        pendingNoteEdit != nil
+    }
+
+    var hasPendingAction: Bool {
+        pendingNoteEdit != nil || pendingDeferredAction != nil
+    }
+
+    func requestNoteEdit(
+        for item: IPadPDFHighlightItem,
+        isCompact: Bool,
+        dismissHighlights: () -> Void,
+        presentNoteEditor: @escaping (IPadPDFNoteDraft, String) -> Void
+    ) {
+        cancelPending()
+        let edit = IPadPDFHighlightsFollowUpPolicy.PendingNoteEdit(
+            draft: IPadPDFNoteDraft(
+                page: item.page,
+                existingAnnotation: item.annotation,
+                excerpt: item.excerpt
+            ),
+            text: item.annotation.contents ?? ""
+        )
+        let plan = IPadPDFHighlightsFollowUpPolicy.planNoteEdit(edit, isCompact: isCompact)
+        pendingNoteEdit = plan.pendingNoteEdit
+        pendingPresenter = presentNoteEditor
+        if plan.shouldDismissHighlights {
+            dismissHighlights()
+        }
+        if plan.shouldSchedulePopoverFollowUp {
+            popoverFollowUpTask = Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .milliseconds(250))
+                guard !Task.isCancelled else { return }
+                self?.flushPending()
+            }
+        }
+    }
+
+    func requestDeferredAction(
+        isCompact: Bool,
+        dismissHighlights: () -> Void,
+        perform: @escaping () -> Void
+    ) {
+        cancelPending()
+        guard isCompact else {
+            dismissHighlights()
+            perform()
+            return
+        }
+        pendingDeferredAction = perform
+        dismissHighlights()
+    }
+
+    func handleHighlightsDismissed() {
+        flushPending()
+    }
+
+    func cancelPending() {
+        popoverFollowUpTask?.cancel()
+        popoverFollowUpTask = nil
+        pendingNoteEdit = nil
+        pendingPresenter = nil
+        pendingDeferredAction = nil
+    }
+
+    private func flushPending() {
+        popoverFollowUpTask?.cancel()
+        popoverFollowUpTask = nil
+        if let pending = IPadPDFHighlightsFollowUpPolicy.consumePendingNoteEdit(&pendingNoteEdit) {
+            let presenter = pendingPresenter
+            pendingPresenter = nil
+            pendingDeferredAction = nil
+            presenter?(pending.draft, pending.text)
+            return
+        }
+        pendingPresenter = nil
+        if let action = pendingDeferredAction {
+            pendingDeferredAction = nil
+            action()
+        }
+    }
+}
+
+struct IPadPDFTransientUIResetResult: Equatable {
+    var showsHighlights: Bool
+    var showsSearch: Bool
+    var showsDictation: Bool
+    var showsPageManager: Bool
+    var showsExportSheet: Bool
+    var showsHighlightReview: Bool
+    var isChoosingStudyNote: Bool
+    var isPDFInkMode: Bool
+    var isRegionExcerptMode: Bool
+    var editingPDFNoteText: String
+    var studyNoteError: String?
+    var hasEditingNoteTarget: Bool
+    var hasHighlightRequest: Bool
+
+    static let cleared = IPadPDFTransientUIResetResult(
+        showsHighlights: false,
+        showsSearch: false,
+        showsDictation: false,
+        showsPageManager: false,
+        showsExportSheet: false,
+        showsHighlightReview: false,
+        isChoosingStudyNote: false,
+        isPDFInkMode: false,
+        isRegionExcerptMode: false,
+        editingPDFNoteText: "",
+        studyNoteError: nil,
+        hasEditingNoteTarget: false,
+        hasHighlightRequest: false
+    )
+}
+
+enum IPadPDFTransientUIResetPolicy {
+    static func resetAll(
+        showsHighlights: inout Bool,
+        showsSearch: inout Bool,
+        showsDictation: inout Bool,
+        showsPageManager: inout Bool,
+        showsExportSheet: inout Bool,
+        showsHighlightReview: inout Bool,
+        isChoosingStudyNote: inout Bool,
+        isPDFInkMode: inout Bool,
+        isRegionExcerptMode: inout Bool,
+        editingPDFNoteTarget: inout IPadPDFNoteDraft?,
+        editingPDFNoteText: inout String,
+        studyNoteError: inout String?,
+        highlightRequest: inout IPadPDFHighlightRequest?
+    ) {
+        IPadPDFModalCoordinationPolicy.resetAll(
+            showsHighlights: &showsHighlights,
+            showsSearch: &showsSearch,
+            showsDictation: &showsDictation
+        )
+        showsPageManager = false
+        showsExportSheet = false
+        showsHighlightReview = false
+        isChoosingStudyNote = false
+        isPDFInkMode = false
+        isRegionExcerptMode = false
+        editingPDFNoteTarget = nil
+        editingPDFNoteText = ""
+        studyNoteError = nil
+        highlightRequest = nil
+    }
+}

@@ -753,4 +753,98 @@ final class LeafspanIPadPDFStudyNoteTests: XCTestCase {
         XCTAssertEqual(presets.map(\.key), ["yellow", "green", "blue", "pink"])
         XCTAssertTrue(presets.allSatisfy { !$0.title.isEmpty })
     }
+
+    func testPDFHighlightDigestEntriesPreserveKindsNotesAndWorkspaceCitations() throws {
+        let root = try makeTempDir()
+        let pdfURL = root.appendingPathComponent("Paper.pdf")
+        try Data("%PDF-1.4\n".utf8).write(to: pdfURL)
+
+        let page = PDFPage()
+        let highlight = PDFAnnotation(bounds: CGRect(x: 20, y: 100, width: 120, height: 14), forType: .highlight, withProperties: nil)
+        let note = PDFAnnotation(bounds: CGRect(x: 20, y: 200, width: 28, height: 28), forType: .text, withProperties: nil)
+        let items = [
+            IPadPDFHighlightItem(
+                id: "h-1",
+                pageNumber: 2,
+                excerpt: "Entropy increases",
+                noteContents: "Check section 3",
+                typeSymbolName: "highlighter",
+                color: .yellow,
+                page: page,
+                annotation: highlight
+            ),
+            IPadPDFHighlightItem(
+                id: "n-1",
+                pageNumber: 4,
+                excerpt: "Sticky reminder",
+                noteContents: nil,
+                typeSymbolName: "note.text",
+                color: .yellow,
+                page: page,
+                annotation: note
+            )
+        ]
+
+        let entries = IPadPDFDocumentHelpers.highlightDigestEntries(
+            highlights: items,
+            url: pdfURL,
+            workspaceRoot: root
+        )
+        XCTAssertEqual(entries.count, 2)
+        XCTAssertEqual(entries[0].kind, .highlight)
+        XCTAssertEqual(entries[0].pageNumber, 2)
+        XCTAssertEqual(entries[0].excerpt, "Entropy increases")
+        XCTAssertEqual(entries[0].note, "Check section 3")
+        XCTAssertEqual(entries[0].citationLink, "[Paper.pdf · p. 2](/Paper.pdf#page=2)")
+        XCTAssertEqual(entries[1].kind, .note)
+        XCTAssertEqual(entries[1].pageNumber, 4)
+        XCTAssertEqual(entries[1].citationLink, "[Paper.pdf · p. 4](/Paper.pdf#page=4)")
+    }
+
+    func testPDFTransientUIResetPolicyClearsAllModalsOverlaysAndDraftState() {
+        let page = PDFPage()
+        var showsHighlights = true
+        var showsSearch = true
+        var showsDictation = true
+        var showsPageManager = true
+        var showsExportSheet = true
+        var showsHighlightReview = true
+        var isChoosingStudyNote = true
+        var isPDFInkMode = true
+        var isRegionExcerptMode = true
+        var editingPDFNoteTarget: IPadPDFNoteDraft? = IPadPDFNoteDraft(page: page, existingAnnotation: nil, excerpt: "Quote")
+        var editingPDFNoteText = "Draft note"
+        var studyNoteError: String? = "Previous error"
+        var highlightRequest: IPadPDFHighlightRequest? = .removeInSelection
+
+        IPadPDFTransientUIResetPolicy.resetAll(
+            showsHighlights: &showsHighlights,
+            showsSearch: &showsSearch,
+            showsDictation: &showsDictation,
+            showsPageManager: &showsPageManager,
+            showsExportSheet: &showsExportSheet,
+            showsHighlightReview: &showsHighlightReview,
+            isChoosingStudyNote: &isChoosingStudyNote,
+            isPDFInkMode: &isPDFInkMode,
+            isRegionExcerptMode: &isRegionExcerptMode,
+            editingPDFNoteTarget: &editingPDFNoteTarget,
+            editingPDFNoteText: &editingPDFNoteText,
+            studyNoteError: &studyNoteError,
+            highlightRequest: &highlightRequest
+        )
+
+        XCTAssertFalse(showsHighlights)
+        XCTAssertFalse(showsSearch)
+        XCTAssertFalse(showsDictation)
+        XCTAssertFalse(showsPageManager)
+        XCTAssertFalse(showsExportSheet)
+        XCTAssertFalse(showsHighlightReview)
+        XCTAssertFalse(isChoosingStudyNote)
+        XCTAssertFalse(isPDFInkMode)
+        XCTAssertFalse(isRegionExcerptMode)
+        XCTAssertNil(editingPDFNoteTarget)
+        XCTAssertEqual(editingPDFNoteText, "")
+        XCTAssertNil(studyNoteError)
+        XCTAssertNil(highlightRequest)
+    }
 }
