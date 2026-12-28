@@ -788,7 +788,7 @@ enum IPadWorkspaceSaveLifecycle {
     static func performRelocation(from oldURL: URL, to newURL: URL) throws {
         let mdRelocation = IPadMarkdownSaveCoordinator.shared.prepareRelocation(from: oldURL, to: newURL)
         let inkRelocation = IPadInkPackageSaveCoordinator.shared.prepareRelocation(from: oldURL, to: newURL)
-        try FileManager.default.moveItem(at: oldURL, to: newURL)
+        try LeafspanCoordinatedFileIO.coordinatedMove(from: oldURL, to: newURL)
         IPadMarkdownSaveCoordinator.shared.finishRelocation(mdRelocation)
         IPadInkPackageSaveCoordinator.shared.finishRelocation(inkRelocation)
     }
@@ -796,7 +796,7 @@ enum IPadWorkspaceSaveLifecycle {
     static func performDeletion(at url: URL) throws {
         let mdDeletion = IPadMarkdownSaveCoordinator.shared.prepareDeletion(at: url)
         let inkDeletion = IPadInkPackageSaveCoordinator.shared.prepareDeletion(at: url)
-        try FileManager.default.removeItem(at: url)
+        try LeafspanCoordinatedFileIO.coordinatedRemove(at: url)
         IPadMarkdownSaveCoordinator.shared.commitDeletion(mdDeletion)
         IPadInkPackageSaveCoordinator.shared.commitDeletion(inkDeletion)
     }

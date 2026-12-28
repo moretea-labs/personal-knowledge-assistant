@@ -170,9 +170,9 @@ public enum LeafspanDocumentTrashManager: Sendable {
             encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
             let manifestData = try encoder.encode(record)
             try LeafspanCoordinatedFileIO.coordinatedWrite(manifestData, to: manifestURL, fileManager: fileManager)
-            try coordinatedMove(from: resolvedSource, to: trashedItemURL, fileManager: fileManager)
+            try LeafspanCoordinatedFileIO.coordinatedMove(from: resolvedSource, to: trashedItemURL, fileManager: fileManager)
         } catch {
-            try? coordinatedRemove(at: entryDir, fileManager: fileManager)
+            try? LeafspanCoordinatedFileIO.coordinatedRemove(at: entryDir, fileManager: fileManager)
             throw error
         }
 
@@ -300,8 +300,8 @@ public enum LeafspanDocumentTrashManager: Sendable {
             fileManager: fileManager
         )
 
-        try coordinatedMove(from: validatedPayloadURL, to: finalDestination, fileManager: fileManager)
-        try? coordinatedRemove(at: entryDir, fileManager: fileManager)
+        try LeafspanCoordinatedFileIO.coordinatedMove(from: validatedPayloadURL, to: finalDestination, fileManager: fileManager)
+        try? LeafspanCoordinatedFileIO.coordinatedRemove(at: entryDir, fileManager: fileManager)
 
         let rel = finalDestination.path.hasPrefix(rootPrefix)
             ? String(finalDestination.path.dropFirst(rootPrefix.count))
@@ -328,7 +328,7 @@ public enum LeafspanDocumentTrashManager: Sendable {
         if (mode & mode_t(S_IFMT)) == mode_t(S_IFLNK) {
             throw LeafspanDocumentTrashError.symbolicLinkNotAllowed
         }
-        try coordinatedRemove(at: entryDir, fileManager: fileManager)
+        try LeafspanCoordinatedFileIO.coordinatedRemove(at: entryDir, fileManager: fileManager)
     }
 
     @discardableResult
@@ -461,63 +461,6 @@ public enum LeafspanDocumentTrashManager: Sendable {
             return nil
         }
         return record
-    }
-
-    private static func coordinatedMove(
-        from sourceURL: URL,
-        to destinationURL: URL,
-        fileManager: FileManager
-    ) throws {
-        let needsCoordination = LeafspanCloudFileInspector.isCloudBackedURL(sourceURL, fileManager: fileManager)
-            || LeafspanCloudFileInspector.isCloudBackedURL(destinationURL, fileManager: fileManager)
-        guard needsCoordination else {
-            try fileManager.moveItem(at: sourceURL, to: destinationURL)
-            return
-        }
-        var coordinationError: NSError?
-        var moveError: Error?
-        let coordinator = NSFileCoordinator(filePresenter: nil)
-        coordinator.coordinate(
-            writingItemAt: sourceURL,
-            options: [.forMoving],
-            writingItemAt: destinationURL,
-            options: [.forReplacing],
-            error: &coordinationError
-        ) { coordinatedSource, coordinatedDestination in
-            do {
-                try fileManager.moveItem(at: coordinatedSource, to: coordinatedDestination)
-                coordinator.item(at: coordinatedSource, didMoveTo: coordinatedDestination)
-            } catch {
-                moveError = error
-            }
-        }
-        if let moveError { throw moveError }
-        if let coordinationError { throw coordinationError }
-    }
-
-    private static func coordinatedRemove(at url: URL, fileManager: FileManager) throws {
-        guard LeafspanCloudFileInspector.isCloudBackedURL(url, fileManager: fileManager) else {
-            try fileManager.removeItem(at: url)
-            return
-        }
-        var coordinationError: NSError?
-        var removeError: Error?
-        let coordinator = NSFileCoordinator(filePresenter: nil)
-        coordinator.coordinate(
-            writingItemAt: url,
-            options: [.forDeleting],
-            error: &coordinationError
-        ) { coordinatedURL in
-            do {
-                if fileManager.fileExists(atPath: coordinatedURL.path) {
-                    try fileManager.removeItem(at: coordinatedURL)
-                }
-            } catch {
-                removeError = error
-            }
-        }
-        if let removeError { throw removeError }
-        if let coordinationError { throw coordinationError }
     }
 
     private static func isSafeSinglePathComponent(_ value: String) -> Bool {

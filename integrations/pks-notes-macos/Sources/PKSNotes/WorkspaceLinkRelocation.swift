@@ -498,7 +498,7 @@ enum WorkspaceLinkRelocation {
             preservingLineEnding: lineEnding,
             encoding: encoding
         )
-        try data.write(to: destination, options: .atomic)
+        try LeafspanCoordinatedFileIO.coordinatedWrite(data, to: destination)
     }
 
     /// Preflight every destination before writing any repair. The filesystem
@@ -515,6 +515,7 @@ enum WorkspaceLinkRelocation {
                 return false
             }
         }
+        var written: [RelatedEdit] = []
         do {
             for edit in plan.edits {
                 try writeEncoded(
@@ -523,9 +524,20 @@ enum WorkspaceLinkRelocation {
                     lineEnding: edit.lineEnding,
                     to: edit.destination
                 )
+                written.append(edit)
             }
             return true
         } catch {
+            // Best-effort rollback so a mid-batch write failure does not leave
+            // partially updated wikilinks across the workspace.
+            for edit in written.reversed() {
+                try? writeEncoded(
+                    edit.original,
+                    encoding: edit.encoding,
+                    lineEnding: edit.lineEnding,
+                    to: edit.destination
+                )
+            }
             return false
         }
     }

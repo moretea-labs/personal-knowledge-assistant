@@ -472,7 +472,7 @@ enum MindNodePackage {
         guard !fileManager.fileExists(atPath: destination.path) else {
             throw Failure.destinationExists
         }
-        try fileManager.moveItem(at: staging, to: destination)
+        try LeafspanCoordinatedFileIO.coordinatedMove(from: staging, to: destination, fileManager: fileManager)
     }
 
     private struct ExportTopic {

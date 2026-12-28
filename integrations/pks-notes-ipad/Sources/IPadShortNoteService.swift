@@ -239,7 +239,7 @@ enum IPadShortNoteService {
         )
         try LeafspanCoordinatedFileIO.coordinatedWrite(encoded, to: destination)
         if destination.standardizedFileURL.resolvingSymlinksInPath() != validatedURL {
-            try? FileManager.default.removeItem(at: validatedURL)
+            try? LeafspanCoordinatedFileIO.coordinatedRemove(at: validatedURL)
         }
         return destination
     }
@@ -301,7 +301,7 @@ enum IPadShortNoteService {
             baseName: "Quick Capture (Migrated)",
             pathExtension: "md"
         )
-        try FileManager.default.moveItem(at: validatedLegacyURL, to: archiveURL)
+        try LeafspanCoordinatedFileIO.coordinatedMove(from: validatedLegacyURL, to: archiveURL)
         return drafts.count
     }
 

@@ -398,6 +398,88 @@ public enum LeafspanCoordinatedFileIO: Sendable {
         }
         throw CocoaError(.fileReadUnknown)
     }
+
+    public static func coordinatedMove(
+        from sourceURL: URL,
+        to destinationURL: URL,
+        filePresenter: NSFilePresenter? = nil,
+        forceCoordination: Bool = false,
+        fileManager: FileManager = .default
+    ) throws {
+        let source = sourceURL.standardizedFileURL
+        let destination = destinationURL.standardizedFileURL
+        let needsCoordination = forceCoordination
+            || LeafspanCloudFileInspector.isCloudBackedURL(source, fileManager: fileManager)
+            || LeafspanCloudFileInspector.isCloudBackedURL(destination, fileManager: fileManager)
+        guard needsCoordination else {
+            try fileManager.moveItem(at: source, to: destination)
+            return
+        }
+
+        var coordinationError: NSError?
+        var moveError: Error?
+        let coordinator = NSFileCoordinator(filePresenter: filePresenter)
+        coordinator.coordinate(
+            writingItemAt: source,
+            options: [.forMoving],
+            writingItemAt: destination,
+            options: [.forReplacing],
+            error: &coordinationError
+        ) { coordinatedSource, coordinatedDestination in
+            do {
+                try fileManager.moveItem(at: coordinatedSource, to: coordinatedDestination)
+                coordinator.item(at: coordinatedSource, didMoveTo: coordinatedDestination)
+            } catch {
+                moveError = error
+            }
+        }
+
+        if let moveError {
+            throw moveError
+        }
+        if let coordinationError {
+            throw coordinationError
+        }
+    }
+
+    public static func coordinatedRemove(
+        at url: URL,
+        filePresenter: NSFilePresenter? = nil,
+        forceCoordination: Bool = false,
+        fileManager: FileManager = .default
+    ) throws {
+        let target = url.standardizedFileURL
+        let needsCoordination = forceCoordination
+            || LeafspanCloudFileInspector.isCloudBackedURL(target, fileManager: fileManager)
+        guard needsCoordination else {
+            try fileManager.removeItem(at: target)
+            return
+        }
+
+        var coordinationError: NSError?
+        var removeError: Error?
+        let coordinator = NSFileCoordinator(filePresenter: filePresenter)
+        coordinator.coordinate(
+            writingItemAt: target,
+            options: [.forDeleting],
+            error: &coordinationError
+        ) { coordinatedURL in
+            do {
+                if fileManager.fileExists(atPath: coordinatedURL.path) {
+                    try fileManager.removeItem(at: coordinatedURL)
+                }
+            } catch {
+                removeError = error
+            }
+        }
+
+        if let removeError {
+            throw removeError
+        }
+        if let coordinationError {
+            throw coordinationError
+        }
+    }
 }
 
 /// Typed notifications emitted by `LeafspanDocumentFilePresenter` when an open

@@ -609,13 +609,13 @@ public enum LeafspanCloudConflictDetector: Sendable {
                 }
                 idx += 1
             }
-            try fileManager.moveItem(at: cleanCopy, to: destinationURL)
+            try LeafspanCoordinatedFileIO.coordinatedMove(from: cleanCopy, to: destinationURL, fileManager: fileManager)
             return destinationURL
 
         case .keepCurrentAndPreserveConflictCopies:
-            try fileManager.createDirectory(at: archiveBase, withIntermediateDirectories: true)
+            try LeafspanCoordinatedFileIO.coordinatedCreateDirectory(at: archiveBase, withIntermediateDirectories: true, fileManager: fileManager)
             let archivedCopyURL = uniqueArchiveURL(for: cleanCopy)
-            try fileManager.moveItem(at: cleanCopy, to: archivedCopyURL)
+            try LeafspanCoordinatedFileIO.coordinatedMove(from: cleanCopy, to: archivedCopyURL, fileManager: fileManager)
             return archivedCopyURL
 
         case .keepConflictCopyAndArchiveCurrent:
@@ -630,7 +630,7 @@ public enum LeafspanCloudConflictDetector: Sendable {
             }
             // Read replacement data before creating any archive directory or backup file.
             let replacementData = try LeafspanCoordinatedFileIO.coordinatedRead(from: cleanCopy, fileManager: fileManager)
-            try fileManager.createDirectory(at: archiveBase, withIntermediateDirectories: true)
+            try LeafspanCoordinatedFileIO.coordinatedCreateDirectory(at: archiveBase, withIntermediateDirectories: true, fileManager: fileManager)
 
             var archivedOriginalURL: URL?
             if fileManager.fileExists(atPath: originalURL.path) {
@@ -644,7 +644,7 @@ public enum LeafspanCloudConflictDetector: Sendable {
             try LeafspanCoordinatedFileIO.coordinatedWrite(replacementData, to: originalURL, fileManager: fileManager)
 
             let archivedCopyURL = uniqueArchiveURL(for: cleanCopy)
-            try fileManager.moveItem(at: cleanCopy, to: archivedCopyURL)
+            try LeafspanCoordinatedFileIO.coordinatedMove(from: cleanCopy, to: archivedCopyURL, fileManager: fileManager)
 
             let versions = NSFileVersion.unresolvedConflictVersionsOfItem(at: originalURL) ?? []
             for version in versions {

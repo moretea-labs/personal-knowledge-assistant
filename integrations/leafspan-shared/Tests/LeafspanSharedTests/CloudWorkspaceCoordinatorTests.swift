@@ -197,4 +197,27 @@ final class CloudWorkspaceCoordinatorTests: XCTestCase {
             1
         )
     }
+
+    func testCoordinatedMoveAndRemoveRoundTrip() throws {
+        let dir = try makeTempDir()
+        let source = dir.appendingPathComponent("origin.md")
+        let dest = dir.appendingPathComponent("moved.md")
+        let payload = Data("# Move Test\nCoordinated\n".utf8)
+
+        try LeafspanCoordinatedFileIO.coordinatedWrite(payload, to: source, forceCoordination: true)
+        try LeafspanCoordinatedFileIO.coordinatedMove(from: source, to: dest, forceCoordination: true)
+
+        XCTAssertFalse(FileManager.default.fileExists(atPath: source.path))
+        XCTAssertEqual(
+            try LeafspanCoordinatedFileIO.coordinatedRead(from: dest, forceCoordination: true),
+            payload
+        )
+
+        try LeafspanCoordinatedFileIO.coordinatedRemove(at: dest, forceCoordination: true)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: dest.path))
+        // Removing an already-absent file under coordination is a safe no-op.
+        XCTAssertNoThrow(
+            try LeafspanCoordinatedFileIO.coordinatedRemove(at: dest, forceCoordination: true)
+        )
+    }
 }
