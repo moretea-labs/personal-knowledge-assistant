@@ -1,4 +1,5 @@
 import PDFKit
+import SwiftUI
 import UIKit
 import XCTest
 @testable import Leafspan
@@ -106,5 +107,51 @@ final class LeafspanIPadPDFDisplayModeTests: XCTestCase {
         } else {
             XCTFail("Expected 4 pages in synthetic PDF")
         }
+    }
+
+    @MainActor
+    func testCoordinatorAttachDetachRegionScrollLockAndInkOverlayState() {
+        let doc = makePDF(pageCount: 3)
+        let pdfView = PDFView(frame: CGRect(x: 0, y: 0, width: 800, height: 1000))
+        pdfView.document = doc
+        pdfView.layoutDocumentView()
+
+        var page = 1
+        let binding = Binding(get: { page }, set: { page = $0 })
+        let coordinator = IPadPDFKitReaderCoordinator(
+            currentPage: binding,
+            onSelectAnnotation: nil,
+            onDidAnnotate: nil
+        )
+        coordinator.attach(to: pdfView)
+
+        let scrollView = pdfView.subviews.first { $0 is UIScrollView } as? UIScrollView
+        XCTAssertEqual(scrollView?.isScrollEnabled, true)
+
+        coordinator.updateRegionExcerptMode(true)
+        XCTAssertEqual(scrollView?.isScrollEnabled, false)
+
+        coordinator.updateRegionExcerptMode(false)
+        XCTAssertEqual(scrollView?.isScrollEnabled, true)
+        XCTAssertNil(coordinator.regionOverlay.pendingRegionRect)
+
+        coordinator.updateInkOverlay(
+            enabled: true,
+            tool: .pen,
+            color: .systemBlue,
+            lineWidth: 3.0,
+            pencilOnly: false
+        )
+        coordinator.flushPendingInkIfNeeded()
+        coordinator.updateInkOverlay(
+            enabled: false,
+            tool: .pen,
+            color: .systemBlue,
+            lineWidth: 3.0,
+            pencilOnly: false
+        )
+
+        coordinator.detach()
+        XCTAssertEqual(page, 1)
     }
 }
