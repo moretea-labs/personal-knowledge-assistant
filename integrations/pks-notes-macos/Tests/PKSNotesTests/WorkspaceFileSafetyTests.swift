@@ -242,5 +242,22 @@ final class WorkspaceFileSafetyTests: XCTestCase {
             XCTFail("Expected .conflict when saving through a symlink, got \(writeOutcome)")
         }
         XCTAssertEqual(try Data(contentsOf: outsideTarget), sentinel)
+
+        let directoryTarget = root.appendingPathComponent("DirectoryNote.md", isDirectory: true)
+        try fm.createDirectory(at: directoryTarget, withIntermediateDirectories: true)
+        let dirOutcome = WorkspaceDocumentPersistenceCoordinator.performCanonicalMarkdownWrite(
+            note: directoryTarget,
+            root: root,
+            snapshot: "overwrite",
+            expectedBaseline: "",
+            expectedStamp: nil,
+            lineEnding: .lf,
+            cloudConflictChecker: { _ in false }
+        )
+        if case .conflict = dirOutcome {
+            // expected
+        } else {
+            XCTFail("Expected .conflict when target is a directory, got \(dirOutcome)")
+        }
     }
 }

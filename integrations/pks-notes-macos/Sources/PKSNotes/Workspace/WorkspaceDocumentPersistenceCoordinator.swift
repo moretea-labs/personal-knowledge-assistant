@@ -65,11 +65,13 @@ final class WorkspaceDocumentPersistenceCoordinator {
             if cloudConflictChecker(note) {
                 return .cloudConflict
             }
-            if !WorkspaceFiles.isRegularFile(note) {
-                return .conflict
-            }
+            // Check evicted/dataless cloud state before regular-file existence because an
+            // evicted iCloud item removes the local file and leaves `.Name.icloud`.
             if WorkspaceFiles.isDataless(note) || LeafspanCloudFileInspector.hasEvictedPlaceholder(at: note) {
                 return .cloudConflict
+            }
+            if !WorkspaceFiles.isRegularFile(note) {
+                return .conflict
             }
             guard let actualStamp = WorkspaceFiles.fileStamp(note) else {
                 return .conflict
