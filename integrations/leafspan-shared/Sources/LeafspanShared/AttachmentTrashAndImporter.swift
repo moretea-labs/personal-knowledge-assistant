@@ -656,49 +656,20 @@ public enum LeafspanAttachmentImporter: Sendable {
         fileManager: FileManager,
         writeToHandle: (FileHandle, Data) throws -> Void
     ) -> ExclusiveWriteOutcome {
-        guard needsCoordination else {
-            return writeExclusivePOSIX(data, to: destination, fileManager: fileManager, writeToHandle: writeToHandle)
-        }
-        var coordinationError: NSError?
-        var outcome: ExclusiveWriteOutcome = .failed
-        let coordinator = NSFileCoordinator(filePresenter: nil)
-        coordinator.coordinate(
-            writingItemAt: destination,
-            options: [.forReplacing],
-            error: &coordinationError
-        ) { coordinatedURL in
-            if LeafspanCloudFileInspector.hasEvictedPlaceholder(at: coordinatedURL, fileManager: fileManager) {
-                outcome = .collision
-                return
-            }
-            outcome = writeExclusivePOSIX(data, to: coordinatedURL, fileManager: fileManager, writeToHandle: writeToHandle)
-        }
-        if coordinationError != nil {
-            return .failed
-        }
-        return outcome
-    }
-
-    private static func writeExclusivePOSIX(
-        _ data: Data,
-        to destination: URL,
-        fileManager: FileManager,
-        writeToHandle: (FileHandle, Data) throws -> Void
-    ) -> ExclusiveWriteOutcome {
-        let descriptor = destination.path.withCString {
-            Darwin.open($0, O_WRONLY | O_CREAT | O_EXCL, mode_t(0o644))
-        }
-        if descriptor < 0 {
-            return errno == EEXIST ? .collision : .failed
-        }
-        let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
         do {
-            try writeToHandle(handle, data)
-            try handle.close()
-            return .written
+            let result = try LeafspanCoordinatedFileIO.coordinatedCreateExclusive(
+                at: destination,
+                forceCoordination: needsCoordination,
+                fileManager: fileManager
+            ) { handle, _ in
+                try writeToHandle(handle, data)
+            }
+            switch result {
+            case .created: return .written
+            case .collision: return .collision
+            case .failed: return .failed
+            }
         } catch {
-            try? handle.close()
-            try? fileManager.removeItem(at: destination)
             return .failed
         }
     }

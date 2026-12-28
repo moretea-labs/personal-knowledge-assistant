@@ -2486,9 +2486,10 @@ final class NotesModel: ObservableObject {
         let std = url.standardizedFileURL.path, raw = url.path
         noteCache.removeValue(forKey: std); noteCache.removeValue(forKey: raw); noteCacheOrder.removeAll { $0 == std || $0 == raw }
     }
-    func reloadUnmodifiedNoteIfOpen(at url: URL) {
+    func reloadUnmodifiedNoteIfOpen(at url: URL, forceIfDirty: Bool = false) {
         let target = url.standardizedFileURL; evictNoteCache(at: target)
-        guard selected?.standardizedFileURL == target, !isDirty, requestedNote == nil else { return }
+        guard selected?.standardizedFileURL == target, (forceIfDirty || !isDirty), requestedNote == nil else { return }
+        if forceIfDirty { persistenceCoordinator.cancelAutoSave(); autoSavePending = false; baseline = draft }
         loadNote(target, preservePDFPreview: previewPDF != nil, reportFailure: false)
     }
     func setShortNoteOperationInProgress(_ url: URL?) { fileOperationInProgress = url }
@@ -2982,40 +2983,36 @@ final class NotesModel: ObservableObject {
             return false
         }
         let folder = url.deletingLastPathComponent()
-        let descriptor = url.path.withCString {
-            Darwin.open($0, O_WRONLY | O_CREAT | O_EXCL, mode_t(0o644))
-        }
-        guard descriptor >= 0 else {
-            message = AppLanguage.current.text("Cannot create note. The filename may already exist.")
-            return false
-        }
-
-        let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
         var createdAttachments: [(url: URL, data: Data)] = []
         do {
-            var content = initialContent
-            for image in importedImages {
-                guard content.contains(image.marker),
-                      let relative = WorkspaceFiles.storeAttachment(
-                          image.png, for: url, in: root, stem: image.stem, fileExtension: "png"
-                      ) else { throw CocoaError(.fileWriteUnknown) }
-                createdAttachments.append((
-                    folder.appendingPathComponent(relative).standardizedFileURL, image.png
-                ))
-                content = content.replacingOccurrences(of: image.marker, with: relative)
+            let outcome = try LeafspanCoordinatedFileIO.coordinatedCreateExclusive(at: url) { handle, coordinatedURL in
+                var content = initialContent
+                for image in importedImages {
+                    guard content.contains(image.marker),
+                          let relative = WorkspaceFiles.storeAttachment(
+                              image.png, for: coordinatedURL, in: root, stem: image.stem, fileExtension: "png"
+                          ) else { throw CocoaError(.fileWriteUnknown) }
+                    createdAttachments.append((
+                        folder.appendingPathComponent(relative).standardizedFileURL, image.png
+                    ))
+                    content = content.replacingOccurrences(of: image.marker, with: relative)
+                }
+                for pdf in importedPDFs {
+                    guard content.contains(pdf.marker),
+                          let relative = WorkspaceFiles.storeAttachment(
+                              pdf.data, for: coordinatedURL, in: root, stem: pdf.stem, fileExtension: "pdf"
+                          ) else { throw CocoaError(.fileWriteUnknown) }
+                    createdAttachments.append((
+                        folder.appendingPathComponent(relative).standardizedFileURL, pdf.data
+                    ))
+                    content = content.replacingOccurrences(of: pdf.marker, with: relative)
+                }
+                try handle.write(contentsOf: Data(content.utf8))
             }
-            for pdf in importedPDFs {
-                guard content.contains(pdf.marker),
-                      let relative = WorkspaceFiles.storeAttachment(
-                          pdf.data, for: url, in: root, stem: pdf.stem, fileExtension: "pdf"
-                      ) else { throw CocoaError(.fileWriteUnknown) }
-                createdAttachments.append((
-                    folder.appendingPathComponent(relative).standardizedFileURL, pdf.data
-                ))
-                content = content.replacingOccurrences(of: pdf.marker, with: relative)
+            guard outcome == .created else {
+                message = AppLanguage.current.text("Cannot create note. The filename may already exist.")
+                return false
             }
-            try handle.write(contentsOf: Data(content.utf8))
-            try handle.close()
             let indexPatched = patchGlobalFileIndex {
                 $0.adding([url] + createdAttachments.map(\.url))
             }
@@ -3023,7 +3020,6 @@ final class NotesModel: ObservableObject {
             AppReviewPromptPolicy.shared.recordPositiveMilestone()
             return true
         } catch {
-            try? handle.close()
             for attachment in createdAttachments {
                 if !WorkspaceFiles.isDataless(attachment.url),
                    !LeafspanCloudFileInspector.hasEvictedPlaceholder(at: attachment.url),
@@ -3031,7 +3027,6 @@ final class NotesModel: ObservableObject {
                     try? LeafspanCoordinatedFileIO.coordinatedRemove(at: attachment.url)
                 }
             }
-            try? LeafspanCoordinatedFileIO.coordinatedRemove(at: url)
             message = AppLanguage.current.text("Cannot create note") + ": " + error.localizedDescription
             return false
         }

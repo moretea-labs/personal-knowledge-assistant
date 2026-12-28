@@ -507,6 +507,86 @@ public enum LeafspanCoordinatedFileIO: Sendable {
         }
     }
 
+    /// Outcome of an exclusive (`O_CREAT | O_EXCL`) file creation.
+    public enum ExclusiveCreateOutcome: Equatable, Sendable {
+        case created
+        case collision
+        case failed
+    }
+
+    /// Exclusively creates a file without overwriting existing files or evicted
+    /// cloud placeholders. When the destination is cloud-backed (or
+    /// `forceCoordination` is true), creation and failure cleanup run inside
+    /// `NSFileCoordinator`.
+    public static func coordinatedCreateExclusive(
+        at url: URL,
+        filePresenter: NSFilePresenter? = nil,
+        forceCoordination: Bool = false,
+        fileManager: FileManager = .default,
+        body: (FileHandle, URL) throws -> Void
+    ) throws -> ExclusiveCreateOutcome {
+        let target = url.standardizedFileURL
+        let needsCoordination = forceCoordination
+            || LeafspanCloudFileInspector.isCloudBackedURL(target, fileManager: fileManager)
+        guard needsCoordination else {
+            return try createExclusivePOSIX(at: target, fileManager: fileManager, body: body)
+        }
+
+        var coordinationError: NSError?
+        var bodyError: Error?
+        var outcome: ExclusiveCreateOutcome = .failed
+        let coordinator = NSFileCoordinator(filePresenter: filePresenter)
+        coordinator.coordinate(
+            writingItemAt: target,
+            options: [.forReplacing],
+            error: &coordinationError
+        ) { coordinatedURL in
+            do {
+                outcome = try createExclusivePOSIX(
+                    at: coordinatedURL,
+                    fileManager: fileManager,
+                    body: body
+                )
+            } catch {
+                bodyError = error
+            }
+        }
+
+        if let bodyError {
+            throw bodyError
+        }
+        if let coordinationError {
+            throw coordinationError
+        }
+        return outcome
+    }
+
+    private static func createExclusivePOSIX(
+        at destination: URL,
+        fileManager: FileManager,
+        body: (FileHandle, URL) throws -> Void
+    ) throws -> ExclusiveCreateOutcome {
+        if LeafspanCloudFileInspector.hasEvictedPlaceholder(at: destination, fileManager: fileManager) {
+            return .collision
+        }
+        let descriptor = destination.path.withCString {
+            Darwin.open($0, O_WRONLY | O_CREAT | O_EXCL, mode_t(0o644))
+        }
+        if descriptor < 0 {
+            return errno == EEXIST ? .collision : .failed
+        }
+        let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
+        do {
+            try body(handle, destination)
+            try handle.close()
+            return .created
+        } catch {
+            try? handle.close()
+            try? fileManager.removeItem(at: destination)
+            throw error
+        }
+    }
+
     @discardableResult
     public static func coordinatedTrash(
         at url: URL,

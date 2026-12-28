@@ -220,4 +220,58 @@ final class CloudWorkspaceCoordinatorTests: XCTestCase {
             try LeafspanCoordinatedFileIO.coordinatedRemove(at: dest, forceCoordination: true)
         )
     }
+
+    func testCoordinatedCreateExclusiveHandlesCreateCollisionEvictedPlaceholderAndRollback() throws {
+        let dir = try makeTempDir()
+        let noteURL = dir.appendingPathComponent("exclusive.md")
+        let payload = Data("# First\n".utf8)
+
+        let created = try LeafspanCoordinatedFileIO.coordinatedCreateExclusive(
+            at: noteURL,
+            forceCoordination: true
+        ) { handle, _ in
+            try handle.write(contentsOf: payload)
+        }
+        XCTAssertEqual(created, .created)
+        XCTAssertEqual(try Data(contentsOf: noteURL), payload)
+
+        // Existing file returns .collision without overwriting.
+        let existingCollision = try LeafspanCoordinatedFileIO.coordinatedCreateExclusive(
+            at: noteURL,
+            forceCoordination: true
+        ) { handle, _ in
+            try handle.write(contentsOf: Data("overwrite".utf8))
+        }
+        XCTAssertEqual(existingCollision, .collision)
+        XCTAssertEqual(try Data(contentsOf: noteURL), payload)
+
+        // Evicted iCloud placeholder returns .collision without creating a conflict copy.
+        let evictedTarget = dir.appendingPathComponent("evicted.md")
+        let evictedStub = dir.appendingPathComponent(".evicted.md.icloud")
+        try Data().write(to: evictedStub)
+        let evictedCollision = try LeafspanCoordinatedFileIO.coordinatedCreateExclusive(
+            at: evictedTarget,
+            forceCoordination: true
+        ) { handle, _ in
+            try handle.write(contentsOf: Data("duplicate".utf8))
+        }
+        XCTAssertEqual(evictedCollision, .collision)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: evictedTarget.path))
+
+        // Throwing body rolls back the newly created file and rethrows.
+        struct RollbackError: Error {}
+        let rollbackTarget = dir.appendingPathComponent("rollback.md")
+        XCTAssertThrowsError(
+            try LeafspanCoordinatedFileIO.coordinatedCreateExclusive(
+                at: rollbackTarget,
+                forceCoordination: true
+            ) { handle, _ in
+                try handle.write(contentsOf: Data("partial".utf8))
+                throw RollbackError()
+            }
+        ) { error in
+            XCTAssertTrue(error is RollbackError)
+        }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: rollbackTarget.path))
+    }
 }
