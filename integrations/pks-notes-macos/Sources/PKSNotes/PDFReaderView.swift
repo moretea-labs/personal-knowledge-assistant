@@ -1137,20 +1137,10 @@ struct NativePDFPreview: View {
     @State private var searchText = ""
     @FocusState private var pdfSearchFocused: Bool
     @State private var copiedPage: Int?
-    @State private var copiedSelectionQuote = false
     @State private var isRegionExcerptMode = false
     @State private var copiedRegionExcerpt = false
     @State private var regionExcerptToast: String?
-    private struct QuickNoteDraft {
-        let page: Int
-        let quote: String
-        let anchor: PDFSourceAnchor?
-    }
-
     @State private var showingQuickNotePopover = false
-    @State private var quickNoteText = ""
-    @State private var quickNoteColor: PDFHighlightColor = .yellow
-    @State private var quickNoteDraft: QuickNoteDraft? = nil
     @State private var showingCompactSearch = false
     @State private var readerToolbarWidth: CGFloat = 860
 
@@ -1237,9 +1227,18 @@ struct NativePDFPreview: View {
                     .overlay(alignment: .bottom) {
                         if let toast = regionExcerptToast { MacPDFRegionExcerptToast(message: toast) }
                         else if (controller.hasSelectedText || showingQuickNotePopover), let root {
-                            pdfSelectionFloatingBar(root: root)
-                                .padding(.bottom, 18)
-                                .transition(.opacity.combined(with: .move(edge: .bottom)))
+                            PDFSelectionFloatingBarView(
+                                language: language,
+                                url: url,
+                                root: root,
+                                controller: controller,
+                                onAddPageToNote: onAddPageToNote,
+                                onQuoteToCurrentNote: onQuoteToCurrentNote,
+                                onAddHighlight: onAddHighlight,
+                                showingQuickNotePopover: $showingQuickNotePopover
+                            )
+                            .padding(.bottom, 18)
+                            .transition(.opacity.combined(with: .move(edge: .bottom)))
                         }
                     }
                     .animation(.easeOut(duration: 0.16), value: controller.hasSelectedText || showingQuickNotePopover)
@@ -1268,6 +1267,7 @@ struct NativePDFPreview: View {
             pageText = "1"
             copiedPage = nil
             showingCompactSearch = false
+            showingQuickNotePopover = false
             isRegionExcerptMode = false
         }
         .onChange(of: controller.currentPageIndex) { _, page in
@@ -1782,236 +1782,6 @@ struct NativePDFPreview: View {
         .accessibilityIdentifier("pks-pdf-zoom-menu")
     }
 
-    @ViewBuilder
-    private func pdfSelectionFloatingBar(root: URL) -> some View {
-        let isChinese = language.resolved == .simplifiedChinese
-        HStack(spacing: 4) {
-            if let onAddHighlight {
-                HStack(spacing: 5) {
-                    ForEach(PDFHighlightColor.allCases) { color in
-                        Button {
-                            let anchor = controller.selectedSourceAnchor()
-                            let page = anchor?.page ?? controller.referencePageForCurrentSelection()
-                            let quote = controller.selectedText() ?? ""
-                            guard !quote.isEmpty else { return }
-                            onAddHighlight(page, quote, "", color, anchor)
-                            controller.clearCurrentSelection()
-                        } label: {
-                            Circle()
-                                .fill(color.swiftUIColor)
-                                .frame(width: 14, height: 14)
-                                .overlay {
-                                    Circle()
-                                        .strokeBorder(Color.primary.opacity(0.18), lineWidth: 0.5)
-                                }
-                                .frame(width: 22, height: 22)
-                                .contentShape(Circle())
-                        }
-                        .buttonStyle(.plain)
-                        .help(isChinese ? "高亮（\(color.label(chinese: true))）" : "Highlight (\(color.label(chinese: false)))")
-                    }
-
-                    Button {
-                        let anchor = controller.selectedSourceAnchor()
-                        let page = anchor?.page ?? controller.referencePageForCurrentSelection()
-                        let quote = controller.selectedText() ?? ""
-                        guard !quote.isEmpty else { return }
-                        quickNoteDraft = QuickNoteDraft(page: page, quote: quote, anchor: anchor)
-                        quickNoteText = ""
-                        showingQuickNotePopover = true
-                    } label: {
-                        Image(systemName: "text.bubble")
-                            .symbolRenderingMode(.monochrome)
-                            .font(.system(size: 11.5, weight: .regular))
-                            .foregroundStyle(.secondary)
-                            .frame(width: 26, height: 26)
-                            .contentShape(Circle())
-                    }
-                    .buttonStyle(.plain)
-                    .help(isChinese ? "高亮并添加批注" : "Highlight with note").accessibilityLabel(isChinese ? "高亮并添加批注" : "Highlight with note")
-                    .popover(isPresented: $showingQuickNotePopover, arrowEdge: .top) {
-                        VStack(alignment: .leading, spacing: 10) {
-                            HStack(spacing: 8) {
-                                Text(isChinese ? "添加批注" : "Add Note")
-                                    .font(.system(size: 12.5, weight: .semibold))
-                                if let page = quickNoteDraft?.page {
-                                    Text("p.\(page)")
-                                        .font(.system(size: 10.5, weight: .medium).monospacedDigit())
-                                        .foregroundStyle(.secondary)
-                                        .padding(.horizontal, 6)
-                                        .padding(.vertical, 2)
-                                        .background(Color.primary.opacity(0.06), in: Capsule())
-                                }
-                                Spacer()
-                                ForEach(PDFHighlightColor.allCases) { color in
-                                    Button {
-                                        quickNoteColor = color
-                                    } label: {
-                                        Circle()
-                                            .fill(color.swiftUIColor)
-                                            .frame(width: 13, height: 13)
-                                            .overlay {
-                                                if quickNoteColor == color {
-                                                    Circle()
-                                                        .strokeBorder(Color.primary, lineWidth: 1.5)
-                                                        .padding(-2)
-                                                }
-                                            }
-                                            .frame(width: 20, height: 20)
-                                            .contentShape(Circle())
-                                    }
-                                    .buttonStyle(.plain)
-                                }
-                            }
-                            if let quote = quickNoteDraft?.quote, !quote.isEmpty {
-                                HStack(alignment: .top, spacing: 7) {
-                                    RoundedRectangle(cornerRadius: 1.5)
-                                        .fill(quickNoteColor.swiftUIColor)
-                                        .frame(width: 2.5)
-                                    Text(quote)
-                                        .font(.system(size: 11.5))
-                                        .foregroundStyle(.secondary)
-                                        .lineLimit(2)
-                                }
-                                .fixedSize(horizontal: false, vertical: true)
-                            }
-                            TextField(
-                                isChinese ? "写下你的批注…" : "Write your note…",
-                                text: $quickNoteText,
-                                axis: .vertical
-                            )
-                            .textFieldStyle(.plain)
-                            .font(.system(size: 12.5))
-                            .lineLimit(2...5)
-                            .padding(8)
-                            .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 8))
-                            HStack {
-                                Spacer()
-                                Button(isChinese ? "取消" : "Cancel") {
-                                    quickNoteDraft = nil
-                                    showingQuickNotePopover = false
-                                }
-                                .buttonStyle(.plain)
-                                .font(.system(size: 12))
-                                .foregroundStyle(.secondary)
-                                Button(isChinese ? "保存" : "Save") {
-                                    if let draft = quickNoteDraft {
-                                        onAddHighlight(draft.page, draft.quote, quickNoteText, quickNoteColor, draft.anchor)
-                                        controller.clearCurrentSelection()
-                                    }
-                                    quickNoteDraft = nil
-                                    showingQuickNotePopover = false
-                                }
-                                .buttonStyle(.borderedProminent)
-                                .controlSize(.small)
-                                .keyboardShortcut(.return, modifiers: .command)
-                            }
-                        }
-                        .padding(14)
-                        .frame(width: 296)
-                    }
-                }
-                .padding(.leading, 4)
-
-                Divider()
-                    .frame(height: 14)
-                    .opacity(0.35)
-            }
-
-            // Reliable draggable citation grip that never competes with PDFView mouseDown selection
-            HStack(spacing: 5) {
-                Image(systemName: "hand.draw")
-                    .symbolRenderingMode(.monochrome)
-                    .font(.system(size: 11.5, weight: .regular))
-                Text(isChinese ? "拖入笔记" : "Drag to Note")
-                    .font(.system(size: 11.5, weight: .medium))
-            }
-            .foregroundStyle(.secondary)
-            .padding(.horizontal, 10)
-            .frame(height: 28)
-            .contentShape(Capsule())
-            .onDrag {
-                let citation = controller.selectedCitationForDrag(pdf: url, root: root)
-                    ?? controller.selectedText() ?? ""
-                let provider = NSItemProvider()
-                provider.registerDataRepresentation(
-                    forTypeIdentifier: PDFCitationPasteboard.type.rawValue,
-                    visibility: .all
-                ) { completion in
-                    completion(citation.data(using: .utf8), nil)
-                    return nil
-                }
-                provider.registerObject(citation as NSString, visibility: .all)
-                return provider
-            }
-            .help(isChinese ? "拖到右侧笔记或导图节点中直接插入引用" : "Drag into the study note or mind map node to insert quote")
-
-            Divider()
-                .frame(height: 14)
-                .opacity(0.35)
-
-            Button {
-                let anchor = controller.selectedSourceAnchor()
-                let page = anchor?.page ?? controller.referencePageForCurrentSelection()
-                let selectedText = controller.selectedText()
-                if let onQuoteToCurrentNote {
-                    onQuoteToCurrentNote(page, selectedText, anchor)
-                } else {
-                    onAddPageToNote(page, selectedText, anchor)
-                }
-            } label: {
-                HStack(spacing: 5) {
-                    Image(systemName: "plus.bubble")
-                        .symbolRenderingMode(.monochrome)
-                        .font(.system(size: 11.5, weight: .regular))
-                    Text(onQuoteToCurrentNote != nil
-                         ? (isChinese ? "加入当前笔记" : "Add to Note")
-                         : (isChinese ? "加入学习笔记…" : "Add to Study Note…"))
-                        .font(.system(size: 11.5, weight: .medium))
-                }
-                .foregroundStyle(.primary)
-                .padding(.horizontal, 10)
-                .frame(height: 28)
-                .background(Color.accentColor.opacity(0.14), in: Capsule())
-                .contentShape(Capsule())
-            }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier("pks-pdf-selection-add-to-note")
-
-            Button {
-                if let citation = controller.selectedCitationForDrag(pdf: url, root: root) {
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(citation, forType: .string)
-                    copiedSelectionQuote = true
-                    Task { @MainActor in
-                        try? await Task.sleep(for: .milliseconds(1200))
-                        copiedSelectionQuote = false
-                    }
-                }
-            } label: {
-                Image(systemName: copiedSelectionQuote ? "checkmark" : "doc.on.doc")
-                    .symbolRenderingMode(.monochrome)
-                    .font(.system(size: 11.5, weight: .regular))
-                    .foregroundStyle(copiedSelectionQuote ? Color.accentColor : Color.secondary)
-                    .frame(width: 28, height: 28)
-                    .contentShape(Circle())
-            }
-            .buttonStyle(.plain)
-            .help(language.text("Copy Quote with Source"))
-            .accessibilityLabel(language.text("Copy Quote with Source"))
-        }
-        .padding(.horizontal, 6)
-        .padding(.vertical, 4)
-        .background(.regularMaterial, in: Capsule())
-        .overlay {
-            Capsule()
-                .strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.5)
-                .allowsHitTesting(false)
-        }
-        .shadow(color: .black.opacity(0.14), radius: 12, x: 0, y: 4)
-        .accessibilityIdentifier("pks-pdf-selection-floating-bar")
-    }
-
     private func copyCurrentPageReference() {
         let anchor = controller.selectedSourceAnchor()
         let page = anchor?.page ?? controller.referencePageForCurrentSelection()
@@ -2033,179 +1803,6 @@ struct NativePDFPreview: View {
     }
 
 }
-
-/// Preserve PDFKit's native copy/search menu and add a direct path to the
-/// active Markdown note only when the current PDF contains a text selection.
-/// Hit-test individual text-line bounds instead of the union rectangle for a
-/// multi-line selection. The union includes whitespace that should remain usable
-/// for native PDFView scrolling rather than starting a citation drag.
-enum PDFSelectionHitTesting {
-    private static let hitSlop: CGFloat = 3
-
-    static func contains(_ point: CGPoint, in selection: PDFSelection, on page: PDFPage) -> Bool {
-        let lineSelections = selection.selectionsByLine()
-        let candidates = lineSelections.isEmpty ? [selection] : lineSelections
-        return candidates.contains { line in
-            let bounds = line.bounds(for: page).standardized
-            guard !bounds.isNull, bounds.width > 0, bounds.height > 0 else { return false }
-            return bounds.insetBy(dx: -hitSlop, dy: -hitSlop).contains(point)
-        }
-    }
-}
-
-@MainActor
-final class PDFSelectionDragGestureRecognizer: NSPanGestureRecognizer {
-    private(set) var initialMouseDownEvent: NSEvent?
-
-    override func mouseDown(with event: NSEvent) {
-        initialMouseDownEvent = event
-        super.mouseDown(with: event)
-    }
-
-    override func reset() {
-        super.reset()
-        initialMouseDownEvent = nil
-    }
-}
-
-private struct PDFCanvas: NSViewRepresentable {
-    let document: PDFDocument
-    let url: URL
-    let root: URL?
-    let requestedPage: Int?
-    let requestedAnchor: PDFSourceAnchor?
-    let navigationSequence: UInt64
-    let controller: PDFReaderController
-    let quoteTitle: String
-    let copyCitationTitle: String
-    let onQuoteToCurrentNote: (() -> Void)?
-    let onCopySelectedCitation: (() -> Void)?
-    let onJumpToCitedNote: ((URL, Int) -> Void)?
-    let isRegionExcerptMode: Bool
-    let onCaptureRegionExcerpt: ((NSImage, Int) -> Void)?
-    let onCancelRegionExcerpt: (() -> Void)?
-
-    @MainActor
-    final class Coordinator: NSObject, NSGestureRecognizerDelegate, NSDraggingSource {
-        let controller: PDFReaderController
-        weak var view: PDFView?
-        var pdf: URL?
-        var root: URL?
-
-        init(controller: PDFReaderController) {
-            self.controller = controller
-        }
-
-        func gestureRecognizerShouldBegin(_ gestureRecognizer: NSGestureRecognizer) -> Bool {
-            guard let pan = gestureRecognizer as? NSPanGestureRecognizer,
-                  let view, let selection = view.currentSelection,
-                  controller.selectedText() != nil else { return false }
-            let location = pan.location(in: view)
-            let translation = pan.translation(in: view)
-            let origin = CGPoint(x: location.x - translation.x, y: location.y - translation.y)
-            guard let page = view.page(for: origin, nearest: false),
-                  selection.pages.contains(where: { $0 === page }) else { return false }
-            return PDFSelectionHitTesting.contains(
-                view.convert(origin, to: page),
-                in: selection,
-                on: page
-            )
-        }
-
-        @objc func dragSelectedText(_ recognizer: PDFSelectionDragGestureRecognizer) {
-            guard recognizer.state == .began,
-                  let view, let pdf, let root,
-                  let citation = controller.selectedCitationForDrag(pdf: pdf, root: root),
-                  let event = recognizer.initialMouseDownEvent,
-                  event.type == .leftMouseDown else { return }
-
-            let item = NSPasteboardItem()
-            item.setString(citation, forType: .string)
-            item.setString(citation, forType: PDFCitationPasteboard.type)
-            let drag = NSDraggingItem(pasteboardWriter: item)
-            let label = String(citation.prefix(64)).replacingOccurrences(of: "\n", with: " ")
-            let image = NSImage(size: NSSize(width: 250, height: 34))
-            image.lockFocus()
-            NSColor.controlBackgroundColor.setFill()
-            NSBezierPath(roundedRect: NSRect(x: 0, y: 0, width: 250, height: 34),
-                         xRadius: 6, yRadius: 6).fill()
-            (label as NSString).draw(in: NSRect(x: 10, y: 9, width: 230, height: 20),
-                                     withAttributes: [.font: NSFont.systemFont(ofSize: 12),
-                                                      .foregroundColor: NSColor.labelColor])
-            image.unlockFocus()
-            let initialLocation = view.convert(event.locationInWindow, from: nil)
-            drag.setDraggingFrame(NSRect(origin: initialLocation,
-                                         size: image.size), contents: image)
-            view.beginDraggingSession(with: [drag], event: event, source: self)
-        }
-
-        func draggingSession(_ session: NSDraggingSession,
-                             sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
-            .copy
-        }
-    }
-
-    func makeCoordinator() -> Coordinator {
-        Coordinator(controller: controller)
-    }
-
-    func makeNSView(context: Context) -> PDFView {
-        let view = StudyPDFView()
-        view.quoteTitle = quoteTitle
-        view.copyCitationTitle = copyCitationTitle
-        view.onQuoteToCurrentNote = onQuoteToCurrentNote
-        view.onCopySelectedCitation = onCopySelectedCitation
-        view.onJumpToCitedNote = onJumpToCitedNote
-        view.isRegionExcerptMode = isRegionExcerptMode
-        view.onCaptureRegionExcerpt = onCaptureRegionExcerpt
-        view.onCancelRegionExcerpt = onCancelRegionExcerpt
-        context.coordinator.view = view
-        context.coordinator.pdf = url
-        context.coordinator.root = root
-        let recognizer = PDFSelectionDragGestureRecognizer(target: context.coordinator,
-                                                              action: #selector(Coordinator.dragSelectedText(_:)))
-        recognizer.delegate = context.coordinator
-        view.addGestureRecognizer(recognizer)
-        controller.attach(
-            view: view,
-            document: document,
-            url: url,
-            requestedPage: requestedPage,
-            requestedAnchor: requestedAnchor,
-            navigationSequence: navigationSequence
-        )
-        return view
-    }
-
-    func updateNSView(_ view: PDFView, context: Context) {
-        if let view = view as? StudyPDFView {
-            view.quoteTitle = quoteTitle
-            view.copyCitationTitle = copyCitationTitle
-            view.onQuoteToCurrentNote = onQuoteToCurrentNote
-            view.onCopySelectedCitation = onCopySelectedCitation
-            view.onJumpToCitedNote = onJumpToCitedNote
-            view.isRegionExcerptMode = isRegionExcerptMode
-            view.onCaptureRegionExcerpt = onCaptureRegionExcerpt
-            view.onCancelRegionExcerpt = onCancelRegionExcerpt
-        }
-        context.coordinator.pdf = url
-        context.coordinator.root = root
-        controller.attach(
-            view: view,
-            document: document,
-            url: url,
-            requestedPage: requestedPage,
-            requestedAnchor: requestedAnchor,
-            navigationSequence: navigationSequence
-        )
-    }
-
-    static func dismantleNSView(_ view: PDFView, coordinator: Coordinator) {
-        coordinator.controller.detach(view: view)
-        view.document = nil
-    }
-}
-
 
 private extension View {
     @ViewBuilder
