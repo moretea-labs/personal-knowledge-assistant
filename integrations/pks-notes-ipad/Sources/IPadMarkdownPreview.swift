@@ -362,6 +362,19 @@ struct MarkdownFilePreview: View {
                 Text(String(format: String(localized: "This file changed on disk, so your edits were saved as a conflict copy: %@."), conflictCopyURL.lastPathComponent))
             }
         }
+        .onReceive(NotificationCenter.default.publisher(for: .leafspanDocumentDidRestore)) { notification in
+            guard let restoredURL = notification.object as? URL,
+                  restoredURL.standardizedFileURL.path == url.standardizedFileURL.path else {
+                return
+            }
+            autosaveTask?.cancel()
+            autosaveTask = nil
+            IPadMarkdownMemoryCache.shared.invalidate(url: url)
+            findSession.resetForDocumentChange()
+            loadedURL = nil
+            document = LeafspanMarkdownDocumentState()
+            reloadToken &+= 1
+        }
         .sheet(item: $presentedConflictItem) { item in
             IPadCloudConflictDetailSheet(
                 item: item,

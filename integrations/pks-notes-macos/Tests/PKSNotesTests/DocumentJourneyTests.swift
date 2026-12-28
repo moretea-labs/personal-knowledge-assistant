@@ -169,6 +169,23 @@ final class DocumentJourneyTests: XCTestCase {
         XCTAssertEqual(try String(contentsOf: saved, encoding: .utf8), "# Saved")
     }
 
+    func testReloadUnmodifiedNoteIfOpenForcesReloadWhenRestoredFromDirtyDraft() async throws {
+        let a = try note("Restored")
+        try await open(a)
+        model.draft = "# Unsaved local edit"
+        XCTAssertTrue(model.isDirty)
+
+        try "# Restored from history\n".write(to: a, atomically: true, encoding: .utf8)
+        model.reloadUnmodifiedNoteIfOpen(at: a)
+        try await settled(a)
+        XCTAssertEqual(model.draft, "# Unsaved local edit", "Default guard must protect dirty drafts.")
+
+        model.reloadUnmodifiedNoteIfOpen(at: a, forceIfDirty: true)
+        try await settled(a)
+        XCTAssertEqual(model.draft, "# Restored from history\n")
+        XCTAssertFalse(model.isDirty)
+    }
+
     private func note(_ title: String) throws -> URL {
         let url = root.appendingPathComponent(title + ".md")
         try ("# " + title).write(to: url, atomically: true, encoding: .utf8)

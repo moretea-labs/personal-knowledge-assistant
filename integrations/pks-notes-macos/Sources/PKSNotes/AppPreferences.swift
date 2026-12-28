@@ -915,6 +915,8 @@ private enum AppLanguageSimplifiedChineseFeatures {
         "Version History": "版本历史",
         "Version History…": "版本历史…",
         "Save Snapshot": "保存快照",
+        "Manual Snapshot": "手动快照",
+        "Before Restore": "恢复前备份",
         "Snapshot saved.": "已保存快照。",
         "Content matches the latest snapshot.": "内容与最新快照一致，未重复保存。",
         "No Version History Yet": "暂无历史版本",

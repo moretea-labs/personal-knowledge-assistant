@@ -162,7 +162,7 @@ struct VersionHistorySheet: View {
                 .font(.subheadline)
                 .foregroundStyle(.primary)
             if let label = entry.label, !label.isEmpty {
-                Text(label)
+                Text(entry.source == .localSnapshot ? language.text(label) : label)
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)

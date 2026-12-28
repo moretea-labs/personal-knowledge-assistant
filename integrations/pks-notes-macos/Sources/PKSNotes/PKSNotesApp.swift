@@ -1196,7 +1196,7 @@ struct NotesWindow: View {
                     workspaceRoot: root,
                     language: language,
                     onRestored: { url in
-                        model.reloadUnmodifiedNoteIfOpen(at: url)
+                        model.reloadUnmodifiedNoteIfOpen(at: url, forceIfDirty: true)
                     }
                 )
             }

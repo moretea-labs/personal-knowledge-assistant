@@ -212,7 +212,7 @@ struct IPadVersionHistorySheet: View {
                 let created = try LeafspanDocumentVersionHistory.recordSnapshot(
                     for: docURL,
                     workspaceRoot: rootURL,
-                    label: String(localized: "Manual Snapshot")
+                    label: "Manual Snapshot"
                 )
                 let loaded = LeafspanDocumentVersionHistory.listVersions(
                     for: docURL,
@@ -464,25 +464,21 @@ private struct IPadVersionHistoryDetailSheet: View {
     private func performRestore() {
         isRestoring = true
         let targetEntry = entry
-        let docURL = document.url
+        let targetDocument = document
         let rootURL = workspaceRoot
-        Task.detached(priority: .userInitiated) {
+        Task { @MainActor in
             do {
-                _ = try LeafspanDocumentVersionHistory.restoreVersion(
+                _ = try await IPadWorkspaceSaveLifecycle.performVersionRestore(
                     targetEntry,
-                    to: docURL,
+                    for: targetDocument,
                     workspaceRoot: rootURL
                 )
-                await MainActor.run {
-                    isRestoring = false
-                    onRestored?(String(localized: "Version restored (safety snapshot saved)"))
-                    dismiss()
-                }
+                isRestoring = false
+                onRestored?(String(localized: "Version restored (safety snapshot saved)"))
+                dismiss()
             } catch {
-                await MainActor.run {
-                    isRestoring = false
-                    errorMessage = error.localizedDescription
-                }
+                isRestoring = false
+                errorMessage = error.localizedDescription
             }
         }
     }

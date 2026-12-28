@@ -3270,4 +3270,104 @@ final class LeafspanIPadUITests: XCTestCase {
                 .write(to: dirURL.appendingPathComponent("ipad_short_notes_evicted_banner.png"), options: .atomic)
         }
     }
+
+    @MainActor
+    func testVersionHistorySnapshotRestoreAndReload() throws {
+        let app = launchApp()
+
+        let welcomeItem = libraryItem(app, filename: "Welcome Note.md")
+        XCTAssertTrue(welcomeItem.waitForExistence(timeout: 10))
+        welcomeItem.tap()
+
+        let editor = app.textViews["Markdown Editor"]
+        XCTAssertTrue(editor.waitForExistence(timeout: 8))
+        let originalText = (editor.value as? String) ?? ""
+        XCTAssertTrue(originalText.contains("Seeded workspace note for UI acceptance."))
+
+        let docMenu = app.buttons["Document"]
+        XCTAssertTrue(docMenu.waitForExistence(timeout: 5))
+        docMenu.tap()
+
+        let docInfoButton = app.buttons["Document Info"]
+        XCTAssertTrue(docInfoButton.waitForExistence(timeout: 5))
+        docInfoButton.tap()
+
+        let versionHistoryButton = app.buttons["leafspan.docInfo.versionHistory"]
+        XCTAssertTrue(versionHistoryButton.waitForExistence(timeout: 5))
+        versionHistoryButton.tap()
+
+        let saveSnapshot = app.buttons["leafspan.versionHistory.saveSnapshot"]
+        XCTAssertTrue(saveSnapshot.waitForExistence(timeout: 5))
+        saveSnapshot.tap()
+
+        let snapshotRow = app.buttons.matching(
+            NSPredicate(format: "identifier BEGINSWITH 'leafspan.versionHistory.row.'")
+        ).firstMatch
+        XCTAssertTrue(snapshotRow.waitForExistence(timeout: 6))
+
+        if let shotDir = ProcessInfo.processInfo.environment["LEAFSPAN_UI_SHOT_DIR"], !shotDir.isEmpty {
+            let dirURL = URL(fileURLWithPath: shotDir, isDirectory: true)
+            try FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
+            try XCUIScreen.main.screenshot().pngRepresentation
+                .write(to: dirURL.appendingPathComponent("ipad_version_history_list.png"), options: .atomic)
+        }
+
+        let vhDone = app.buttons["leafspan.versionHistory.done"]
+        XCTAssertTrue(vhDone.waitForExistence(timeout: 4))
+        vhDone.tap()
+
+        let docInfoDone = app.buttons["leafspan.docInfo.done"]
+        XCTAssertTrue(docInfoDone.waitForExistence(timeout: 4))
+        docInfoDone.tap()
+
+        XCTAssertTrue(editor.waitForExistence(timeout: 5))
+        editor.tap()
+        editor.typeText("\nEdited line before restore")
+        // Allow autosave or test dirty-draft reload directly
+        Thread.sleep(forTimeInterval: 0.8)
+
+        XCTAssertTrue(docMenu.waitForExistence(timeout: 5))
+        docMenu.tap()
+        XCTAssertTrue(docInfoButton.waitForExistence(timeout: 5))
+        docInfoButton.tap()
+        XCTAssertTrue(versionHistoryButton.waitForExistence(timeout: 5))
+        versionHistoryButton.tap()
+
+        let targetRow = app.buttons.matching(
+            NSPredicate(format: "identifier BEGINSWITH 'leafspan.versionHistory.row.'")
+        ).allElementsBoundByIndex.last
+        XCTAssertNotNil(targetRow)
+        targetRow?.tap()
+
+        let restoreButton = app.buttons["leafspan.versionHistory.restore"]
+        XCTAssertTrue(restoreButton.waitForExistence(timeout: 5))
+        restoreButton.tap()
+
+        let confirmRestore = app.buttons["Restore Version"]
+        XCTAssertTrue(confirmRestore.waitForExistence(timeout: 5))
+        confirmRestore.tap()
+
+        XCTAssertTrue(vhDone.waitForExistence(timeout: 6))
+        vhDone.tap()
+
+        XCTAssertTrue(docInfoDone.waitForExistence(timeout: 5))
+        docInfoDone.tap()
+
+        XCTAssertTrue(editor.waitForExistence(timeout: 5))
+        let deadline = Date().addingTimeInterval(4)
+        var restoredValue = (editor.value as? String) ?? ""
+        while restoredValue.contains("Edited line before restore") && Date() < deadline {
+            Thread.sleep(forTimeInterval: 0.2)
+            restoredValue = (editor.value as? String) ?? ""
+        }
+        XCTAssertFalse(restoredValue.contains("Edited line before restore"), "Open editor must reload restored version")
+        XCTAssertTrue(restoredValue.contains("Seeded workspace note for UI acceptance."))
+
+        if let shotDir = ProcessInfo.processInfo.environment["LEAFSPAN_UI_SHOT_DIR"], !shotDir.isEmpty {
+            let dirURL = URL(fileURLWithPath: shotDir, isDirectory: true)
+            try FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
+            try XCUIScreen.main.screenshot().pngRepresentation
+                .write(to: dirURL.appendingPathComponent("ipad_version_history_restored.png"), options: .atomic)
+        }
+    }
 }

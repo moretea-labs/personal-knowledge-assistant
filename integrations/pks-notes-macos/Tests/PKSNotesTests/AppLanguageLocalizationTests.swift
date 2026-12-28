@@ -42,6 +42,10 @@ final class AppLanguageLocalizationTests: XCTestCase {
         XCTAssertEqual(AppLanguage.japanese.text("Appearance"), "外観")
         XCTAssertEqual(AppLanguage.simplifiedChinese.text("Version History"), "版本历史")
         XCTAssertEqual(AppLanguage.japanese.text("Version History"), "バージョン履歴")
+        XCTAssertEqual(AppLanguage.simplifiedChinese.text("Manual Snapshot"), "手动快照")
+        XCTAssertEqual(AppLanguage.japanese.text("Manual Snapshot"), "手動スナップショット")
+        XCTAssertEqual(AppLanguage.simplifiedChinese.text("Before Restore"), "恢复前备份")
+        XCTAssertEqual(AppLanguage.japanese.text("Before Restore"), "復元前")
         XCTAssertEqual(AppLanguage.simplifiedChinese.text("Refresh"), "刷新")
         XCTAssertEqual(AppLanguage.japanese.text("Refresh"), "更新")
     }

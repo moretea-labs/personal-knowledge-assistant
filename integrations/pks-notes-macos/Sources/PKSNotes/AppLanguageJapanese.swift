@@ -817,6 +817,8 @@ enum AppLanguageJapaneseFeatures {
         "Version History": "バージョン履歴",
         "Version History…": "バージョン履歴…",
         "Save Snapshot": "スナップショットを保存",
+        "Manual Snapshot": "手動スナップショット",
+        "Before Restore": "復元前",
         "Snapshot saved.": "スナップショットを保存しました。",
         "Content matches the latest snapshot.": "最新のスナップショットと同じ内容です。",
         "No Version History Yet": "バージョン履歴はまだありません",

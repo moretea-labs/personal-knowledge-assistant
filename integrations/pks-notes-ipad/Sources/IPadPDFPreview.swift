@@ -281,6 +281,18 @@ struct PDFFilePreview: View {
                 annotations.flushPendingSave(document, to: loadedDocumentURL ?? url)
             }
         }
+        .onReceive(NotificationCenter.default.publisher(for: .leafspanDocumentDidRestore)) { notification in
+            guard let restoredURL = notification.object as? URL,
+                  restoredURL.standardizedFileURL.path == url.standardizedFileURL.path else {
+                return
+            }
+            IPadPDFDocumentMemoryCache.shared.invalidate(url: restoredURL)
+            IPadShelfThumbnailCache.shared.invalidate(url: restoredURL)
+            annotations.reset(highlights: [])
+            document = nil
+            loadedDocumentURL = nil
+            pdfReloadToken &+= 1
+        }
         .onChange(of: colorScheme) { _, _ in
             darkComfortSessionOverride = nil
         }

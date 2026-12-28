@@ -20,6 +20,7 @@ struct IPadDocumentInfoView: View {
     @State private var copiedPath = false
     @State private var showVersionHistory = false
     @State private var versionHistoryBanner: String?
+    @State private var metadataReloadToken = 0
     @State private var sizeText = "—"
     @State private var modifiedText = "—"
     @State private var extraMetrics: [(label: String, value: String)] = []
@@ -306,12 +307,13 @@ struct IPadDocumentInfoView: View {
                     workspaceRoot: root,
                     onRestored: { message in
                         versionHistoryBanner = message
+                        metadataReloadToken &+= 1
                     }
                 )
                 .environmentObject(appearance)
             }
         }
-        .task(id: document.id) {
+        .task(id: "\(document.id)#\(metadataReloadToken)") {
             isLoadingBacklinks = true
             let targetURL = document.url
             let targetKind = document.kind

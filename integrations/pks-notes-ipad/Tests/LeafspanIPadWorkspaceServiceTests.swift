@@ -165,4 +165,52 @@ final class LeafspanIPadWorkspaceServiceTests: XCTestCase {
         XCTAssertTrue(coordinator.searchResult.hits.isEmpty)
         coordinator.releaseAccess()
     }
+
+    @MainActor
+    func testPerformVersionRestoreInvalidatesCachePostsNotificationAndCreatesSafetySnapshot() async throws {
+        let root = try makeTempWorkspace()
+        let noteURL = root.appendingPathComponent("HistoryNote.md").standardizedFileURL
+        try "v1 original content\n".write(to: noteURL, atomically: true, encoding: .utf8)
+
+        let snapshot = try XCTUnwrap(
+            LeafspanDocumentVersionHistory.recordSnapshot(
+                for: noteURL,
+                workspaceRoot: root,
+                label: "Manual Snapshot"
+            )
+        )
+        XCTAssertEqual(snapshot.label, "Manual Snapshot")
+
+        try "v2 edited content\n".write(to: noteURL, atomically: true, encoding: .utf8)
+        let staleState = LeafspanMarkdownDocumentState(
+            draft: "v2 edited content\n",
+            baseline: "v2 edited content\n"
+        )
+        IPadMarkdownMemoryCache.shared.store(staleState, for: noteURL)
+        XCTAssertNotNil(IPadMarkdownMemoryCache.shared.cachedFast(for: noteURL))
+
+        var notifiedURLs: [URL] = []
+        let observer = NotificationCenter.default.addObserver(
+            forName: .leafspanDocumentDidRestore,
+            object: nil,
+            queue: .main
+        ) { notification in
+            if let url = notification.object as? URL {
+                notifiedURLs.append(url.standardizedFileURL)
+            }
+        }
+        defer { NotificationCenter.default.removeObserver(observer) }
+
+        let document = LeafspanDocument(url: noteURL, kind: .markdown)
+        let result = try await IPadWorkspaceSaveLifecycle.performVersionRestore(
+            snapshot,
+            for: document,
+            workspaceRoot: root
+        )
+
+        XCTAssertEqual(try String(contentsOf: noteURL, encoding: .utf8), "v1 original content\n")
+        XCTAssertEqual(result.safetySnapshot?.label, "Before Restore")
+        XCTAssertNil(IPadMarkdownMemoryCache.shared.cachedFast(for: noteURL))
+        XCTAssertEqual(notifiedURLs, [noteURL])
+    }
 }

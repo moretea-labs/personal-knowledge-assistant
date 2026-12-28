@@ -24,6 +24,10 @@ actor IPadPDFWriteCoordinator {
         }
     }
 
+    func performSerialized<T: Sendable>(_ operation: () throws -> T) throws -> T {
+        try operation()
+    }
+
     private func writeTempFile(to targetURL: URL, populate: (URL) -> Bool) -> Bool {
         let fm = FileManager.default
         let dir = targetURL.deletingLastPathComponent()

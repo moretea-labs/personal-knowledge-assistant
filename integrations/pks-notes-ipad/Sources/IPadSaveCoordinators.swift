@@ -4,6 +4,7 @@ import UIKit
 
 extension Notification.Name {
     static let leafspanMarkdownDidSave = Notification.Name("leafspan.ipad.markdownDidSave")
+    static let leafspanDocumentDidRestore = Notification.Name("leafspan.ipad.documentDidRestore")
 }
 
 final class IPadMarkdownMemoryCache: @unchecked Sendable {
@@ -821,6 +822,38 @@ enum IPadWorkspaceSaveLifecycle {
 
     static func waitForPendingSaves(at url: URL) async {
         await IPadMarkdownSaveCoordinator.shared.waitForPendingSaves(at: url)
+    }
+
+    @discardableResult
+    static func performVersionRestore(
+        _ entry: LeafspanDocumentVersionEntry,
+        for document: LeafspanDocument,
+        workspaceRoot: URL
+    ) async throws -> LeafspanVersionRestoreResult {
+        let docURL = document.url.standardizedFileURL
+        let rootURL = workspaceRoot.standardizedFileURL
+        let result: LeafspanVersionRestoreResult
+        if document.kind == .markdown {
+            result = try await IPadMarkdownSaveCoordinator.shared.performSerializedMutation(at: docURL) { targetURL in
+                try LeafspanDocumentVersionHistory.restoreVersion(
+                    entry,
+                    to: targetURL,
+                    workspaceRoot: rootURL
+                )
+            }
+            LeafspanWorkspaceSearchCache.shared.invalidate(path: docURL.path)
+        } else {
+            result = try await IPadPDFWriteCoordinator.shared.performSerialized {
+                try LeafspanDocumentVersionHistory.restoreVersion(
+                    entry,
+                    to: docURL,
+                    workspaceRoot: rootURL
+                )
+            }
+            invalidateAllCachesSubtree(at: docURL)
+        }
+        NotificationCenter.default.post(name: .leafspanDocumentDidRestore, object: docURL)
+        return result
     }
 
     static func migrateStudyNotePreferences(fromPath oldPath: String, toPath newPath: String?) {
