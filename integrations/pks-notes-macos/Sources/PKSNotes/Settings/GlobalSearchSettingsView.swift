@@ -26,6 +26,8 @@ struct GlobalSearchSettingsView: View {
     @State private var recording = false
     @State private var recordingMonitor: Any?
     @State private var recordingHint: String?
+    @State private var excludedPatterns: [String] = GlobalSearchPreferences.loadExcludedPatterns()
+    @State private var newExcludedPattern = ""
 
     private var chinese: Bool { AppLanguage.current.resolved == .simplifiedChinese }
     private var canAddLibraries: Bool { ProAccess.allows(.indexedLibraries, unlocked: purchases.unlocked) }
@@ -40,11 +42,15 @@ struct GlobalSearchSettingsView: View {
         Form {
             globalShortcutSection
             searchScopeSection
+            excludedFoldersSection
             maintenanceDisclosureSection
         }
         .formStyle(.grouped)
         .padding(.top, 8)
-        .onAppear { controller.configure() }
+        .onAppear {
+            controller.configure()
+            excludedPatterns = GlobalSearchPreferences.loadExcludedPatterns()
+        }
         .task {
             await librarySettings.reload()
             await librarySettings.refreshDiagnostics()
@@ -157,6 +163,83 @@ struct GlobalSearchSettingsView: View {
         } header: {
             Text(chinese ? "搜索范围与扩展资料库" : "Search Scope & Additional Libraries")
         }
+    }
+
+    private var excludedFoldersSection: some View {
+        Section {
+            HStack(spacing: 8) {
+                TextField(
+                    chinese ? "例如：Archive/、drafts/、*.tmp" : "e.g. Archive/, drafts/, *.tmp",
+                    text: $newExcludedPattern
+                )
+                .textFieldStyle(.roundedBorder)
+                .onSubmit { addExcludedPattern() }
+                .accessibilityIdentifier("leafspan.search.exclude.input")
+
+                Button(chinese ? "添加规则" : "Add") {
+                    addExcludedPattern()
+                }
+                .controlSize(.small)
+                .disabled(GlobalSearchPreferences.normalizedExcludedPattern(newExcludedPattern) == nil)
+                .accessibilityIdentifier("leafspan.search.exclude.add")
+            }
+
+            if excludedPatterns.isEmpty {
+                Text(chinese
+                     ? "未设置全局排除规则。根目录中的 .leafspanignore 规则仍会自动生效。"
+                     : "No global exclusion rules. Rules in .leafspanignore are still applied automatically.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } else {
+                ForEach(Array(excludedPatterns.enumerated()), id: \.offset) { index, pattern in
+                    HStack(spacing: 8) {
+                        Image(systemName: pattern.hasSuffix("/") ? "folder.badge.minus" : "line.3.horizontal.decrease.circle")
+                            .foregroundStyle(.secondary)
+                            .frame(width: 16)
+                        Text(pattern)
+                            .font(.system(.body, design: .monospaced))
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                        Spacer(minLength: 4)
+                        Button(role: .destructive) {
+                            removeExcludedPattern(pattern)
+                        } label: {
+                            Image(systemName: "minus.circle")
+                        }
+                        .buttonStyle(.borderless)
+                        .help(chinese ? "移除排除规则" : "Remove Exclusion Rule")
+                        .accessibilityLabel(chinese ? "移除排除规则" : "Remove Exclusion Rule")
+                        .accessibilityIdentifier("leafspan.search.exclude.remove.\(index)")
+                    }
+                }
+                Text(chinese
+                     ? "支持文件夹名、相对路径和通配符（与 .leafspanignore 叠加）。额外资料库在下次刷新时生效。"
+                     : "Supports folder names, relative paths, and globs (merged with .leafspanignore). Applies to additional libraries on next refresh.")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            }
+        } header: {
+            Text(chinese ? "排除文件夹与规则" : "Excluded Folders & Patterns")
+        }
+    }
+
+    private func addExcludedPattern() {
+        guard let normalized = GlobalSearchPreferences.normalizedExcludedPattern(newExcludedPattern) else {
+            return
+        }
+        var updated = excludedPatterns
+        if !updated.contains(normalized) {
+            updated.append(normalized)
+            GlobalSearchPreferences.saveExcludedPatterns(updated)
+            excludedPatterns = GlobalSearchPreferences.loadExcludedPatterns()
+        }
+        newExcludedPattern = ""
+    }
+
+    private func removeExcludedPattern(_ pattern: String) {
+        let updated = excludedPatterns.filter { $0 != pattern }
+        GlobalSearchPreferences.saveExcludedPatterns(updated)
+        excludedPatterns = GlobalSearchPreferences.loadExcludedPatterns()
     }
 
     private var proAdditionalFoldersCard: some View {

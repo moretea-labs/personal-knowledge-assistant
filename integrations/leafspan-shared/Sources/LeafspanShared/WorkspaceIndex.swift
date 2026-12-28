@@ -255,14 +255,18 @@ public struct LeafspanWorkspaceIndex: Equatable, Sendable {
     public static func rebuild(
         workspaceRoot: URL,
         fileManager: FileManager = .default,
-        maxBytesPerFile: Int = 2 * 1024 * 1024
+        maxBytesPerFile: Int = 2 * 1024 * 1024,
+        additionalIgnoreRules: LeafspanIgnoreRules = .default
     ) -> LeafspanWorkspaceIndex {
         let root = workspaceRoot.standardizedFileURL
         let rootPath = root.path
         let canonicalRoot = root.resolvingSymlinksInPath().standardizedFileURL
         let canonicalRootPath = canonicalRoot.path
         let skippedBundleExtensions: Set<String> = ["leafnote", "mindnode", "app", "xcworkspace", "xcodeproj"]
-        let ignoreRules = LeafspanIgnoreRules.load(fromWorkspaceRoot: canonicalRoot, fileManager: fileManager)
+        let fileIgnoreRules = LeafspanIgnoreRules.load(fromWorkspaceRoot: canonicalRoot, fileManager: fileManager)
+        let ignoreRules = additionalIgnoreRules.rules.isEmpty
+            ? fileIgnoreRules
+            : LeafspanIgnoreRules(rules: fileIgnoreRules.rules + additionalIgnoreRules.rules)
         let rootIsSymlink = (try? root.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) == true
         let enumRoot = rootIsSymlink ? canonicalRoot : root
         let enumPrefix = enumRoot.path == "/" ? "/" : (enumRoot.path.hasSuffix("/") ? enumRoot.path : enumRoot.path + "/")

@@ -289,11 +289,16 @@ actor EmbeddedPKSLibraryIndexer {
         }
 
         try validateRootDirectory(root)
+        let ignoreRules = GlobalSearchPreferences.combinedIgnoreRules(
+            forWorkspaceRoot: root,
+            fileManager: fileManager
+        )
         let fileURLs = try Self.enumeratedFiles(
             at: root,
             keys: Self.refreshResourceKeys,
             fileManager: fileManager,
-            isDataless: isDataless
+            isDataless: isDataless,
+            ignoreRules: ignoreRules
         )
 
         // Constrain all indexed files to the granted root, including symlink targets.
@@ -503,11 +508,12 @@ actor EmbeddedPKSLibraryIndexer {
         try? await core.purgeExpiredIndexData(retentionDays: retentionDays)
     }
 
-    private static func enumeratedFiles(
+    static func enumeratedFiles(
         at root: URL,
         keys: [URLResourceKey],
         fileManager: FileManager,
-        isDataless: @Sendable (URL) -> Bool
+        isDataless: @Sendable (URL) -> Bool,
+        ignoreRules: LeafspanIgnoreRules = .default
     ) throws -> [URL] {
         // A partial scan must not mark unseen indexed documents as deleted.
         // Inaccessible File Provider/iCloud subdirectories are not deletions.
@@ -523,15 +529,26 @@ actor EmbeddedPKSLibraryIndexer {
         ) else {
             throw EmbeddedPKSLibraryError.enumerationFailed
         }
+        let rootPath = root.standardizedFileURL.resolvingSymlinksInPath().path
+        let rootPrefix = rootPath.hasSuffix("/") ? rootPath : rootPath + "/"
         var files: [URL] = []
         while let next = enumerator.nextObject() as? URL {
             let values = try next.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+            let isDir = values.isDirectory == true
+            let nextPath = next.standardizedFileURL.resolvingSymlinksInPath().path
+            if nextPath.hasPrefix(rootPrefix) {
+                let relative = String(nextPath.dropFirst(rootPrefix.count))
+                if ignoreRules.isIgnored(relativePath: relative, isDirectory: isDir) {
+                    if isDir { enumerator.skipDescendants() }
+                    continue
+                }
+            }
             if values.isSymbolicLink == true {
                 // Never recurse through a link, even when its target is inside the grant.
                 enumerator.skipDescendants()
                 continue
             }
-            if values.isDirectory == true && isDataless(next) {
+            if isDir && isDataless(next) {
                 // Descending into a cloud-only folder may hydrate it. Abort the source
                 // refresh so finalize cannot purge the folder's previously indexed children.
                 enumerator.skipDescendants()

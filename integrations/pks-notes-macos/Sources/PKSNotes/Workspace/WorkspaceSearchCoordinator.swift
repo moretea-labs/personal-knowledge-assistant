@@ -137,11 +137,22 @@ final class WorkspaceSearchCoordinator {
             let snapshotRevision = host.globalFileIndexRevision()
             // Reuse the complete-vault Quick Open projection; do not create another index.
             let allEntries = host.globalQuickOpenEntries()
-            let entries = isNestedScope
+            let scopedEntries = isNestedScope
                 ? allEntries.filter {
                     $0.item.url.standardizedFileURL.path.hasPrefix(searchPrefix)
                 }
                 : allEntries
+            let ignoreRules = GlobalSearchPreferences.combinedIgnoreRules(forWorkspaceRoot: workspaceRoot)
+            let rootPath = workspaceRoot.standardizedFileURL.path
+            let rootPrefix = rootPath.hasSuffix("/") ? rootPath : rootPath + "/"
+            let entries = ignoreRules.rules.isEmpty
+                ? scopedEntries
+                : scopedEntries.filter { entry in
+                    let path = entry.item.url.standardizedFileURL.path
+                    guard path.hasPrefix(rootPrefix) else { return true }
+                    let relative = String(path.dropFirst(rootPrefix.count))
+                    return !ignoreRules.isIgnored(relativePath: relative, isDirectory: entry.item.isFolder)
+                }
             let currentNote = host.selected()
             let currentDraft = host.draft()
             let localTask = Task.detached(priority: .userInitiated) {

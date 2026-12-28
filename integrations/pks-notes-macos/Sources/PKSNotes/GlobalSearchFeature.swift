@@ -11,6 +11,53 @@ enum GlobalSearchPreferences {
     static let enabledKey = "LeafspanGlobalSearchEnabled"
     static let indexedFoldersEnabledKey = "LeafspanPKSIndexedFoldersEnabled"
     static let shortcutKey = "LeafspanGlobalSearchShortcut"
+    static let excludedFoldersKey = "LeafspanGlobalSearchExcludedFolders"
+
+    static func normalizedExcludedPattern(_ raw: String) -> String? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, !trimmed.hasPrefix("#") else { return nil }
+        return trimmed
+    }
+
+    static func loadExcludedPatterns(defaults: UserDefaults = .standard) -> [String] {
+        let raw = defaults.stringArray(forKey: excludedFoldersKey) ?? []
+        var seen = Set<String>()
+        var result: [String] = []
+        for entry in raw {
+            guard let normalized = normalizedExcludedPattern(entry),
+                  seen.insert(normalized).inserted else { continue }
+            result.append(normalized)
+        }
+        return result
+    }
+
+    static func saveExcludedPatterns(_ patterns: [String], defaults: UserDefaults = .standard) {
+        var seen = Set<String>()
+        var cleaned: [String] = []
+        for entry in patterns {
+            guard let normalized = normalizedExcludedPattern(entry),
+                  seen.insert(normalized).inserted else { continue }
+            cleaned.append(normalized)
+        }
+        defaults.set(cleaned, forKey: excludedFoldersKey)
+    }
+
+    static func additionalIgnoreRules(defaults: UserDefaults = .standard) -> LeafspanIgnoreRules {
+        let patterns = loadExcludedPatterns(defaults: defaults)
+        guard !patterns.isEmpty else { return .default }
+        return LeafspanIgnoreRules.parse(patterns.joined(separator: "\n"))
+    }
+
+    static func combinedIgnoreRules(
+        forWorkspaceRoot root: URL,
+        fileManager: FileManager = .default,
+        defaults: UserDefaults = .standard
+    ) -> LeafspanIgnoreRules {
+        let fileRules = LeafspanIgnoreRules.load(fromWorkspaceRoot: root, fileManager: fileManager)
+        let extra = additionalIgnoreRules(defaults: defaults)
+        guard !extra.rules.isEmpty else { return fileRules }
+        return LeafspanIgnoreRules(rules: fileRules.rules + extra.rules)
+    }
 }
 
 enum GlobalSearchScope: String, CaseIterable, Identifiable, Equatable, Sendable {
