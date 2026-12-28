@@ -130,8 +130,8 @@ public struct LeafspanWidgetSnapshot: Codable, Hashable, Sendable {
     public func filtered(source: String, tag: String?, limit: Int) -> [LeafspanWidgetShortNoteItem] {
         var result = items
         if source == "pinned" {
-            let pinned = result.filter(\.isPinned)
-            result = pinned.isEmpty ? result : pinned
+            // Respect explicit pinned-only widget selection; never leak unpinned notes on empty state.
+            result = result.filter(\.isPinned)
         } else if source == "tag", let tag, !tag.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             let needle = tag.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
             result = result.filter { item in

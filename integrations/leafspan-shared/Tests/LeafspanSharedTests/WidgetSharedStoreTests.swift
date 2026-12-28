@@ -69,7 +69,7 @@ struct WidgetSharedStoreTests {
         #expect(LeafspanDeepLink.parse(encodedBackslashTraversal) == nil)
     }
 
-    @Test("Filters snapshot by pinned fallback, case-insensitive tag, and clamped limit")
+    @Test("Filters snapshot strictly by pinned without unpinned fallback, case-insensitive tag, and clamped limit")
     func snapshotFilteringBoundaries() {
         let unpinnedItems = [
             makeItem(id: "a", tags: ["Work", "Swift"], isPinned: false),
@@ -78,11 +78,12 @@ struct WidgetSharedStoreTests {
         ]
         let snapshot = LeafspanWidgetSnapshot(workspaceName: "Vault", items: unpinnedItems)
 
-        // When no item is pinned, `pinned` falls back to all items.
-        #expect(snapshot.filtered(source: "pinned", tag: nil, limit: 10).map(\.id) == ["a", "b", "c"])
+        // When no item is pinned, `pinned` must return empty rather than leaking unpinned notes.
+        #expect(snapshot.filtered(source: "pinned", tag: nil, limit: 10).isEmpty)
 
-        // Tag filtering trims whitespace and matches case-insensitively.
+        // Tag filtering trims whitespace, matches case-insensitively, and returns empty on miss.
         #expect(snapshot.filtered(source: "tag", tag: "  SWIFT  ", limit: 10).map(\.id) == ["a", "c"])
+        #expect(snapshot.filtered(source: "tag", tag: "nonexistent", limit: 10).isEmpty)
 
         // Empty or nil tag leaves items unfiltered.
         #expect(snapshot.filtered(source: "tag", tag: "   ", limit: 10).map(\.id) == ["a", "b", "c"])

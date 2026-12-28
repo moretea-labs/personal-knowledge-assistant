@@ -621,12 +621,7 @@ public enum LeafspanShortNoteStore {
         source: String? = nil,
         workspaceRoot: URL
     ) throws -> URL {
-        let folder = workspaceRoot.appendingPathComponent(LeafspanShortNoteParser.folderName, isDirectory: true)
-        if FileManager.default.fileExists(atPath: folder.path) || isSymbolicLink(at: folder) {
-            _ = try LeafspanPathSecurity.validateContainedURL(folder, in: workspaceRoot, allowSymlinks: false).get()
-        } else {
-            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        }
+        let folder = try ensureShortNotesDirectory(in: workspaceRoot)
 
         let now = Date()
         let baseName = LeafspanShortNoteParser.defaultFilename(for: now)
@@ -813,12 +808,7 @@ public enum LeafspanShortNoteStore {
         let drafts = LeafspanShortNoteParser.splitLegacyQuickCapture(decoded.textNormalizedLF)
         guard !drafts.isEmpty else { return 0 }
 
-        let folder = workspaceRoot.appendingPathComponent(LeafspanShortNoteParser.folderName, isDirectory: true)
-        if FileManager.default.fileExists(atPath: folder.path) || isSymbolicLink(at: folder) {
-            _ = try LeafspanPathSecurity.validateContainedURL(folder, in: workspaceRoot, allowSymlinks: false).get()
-        } else {
-            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        }
+        let folder = try ensureShortNotesDirectory(in: workspaceRoot)
 
         for draft in drafts {
             let base = LeafspanShortNoteParser.defaultFilename(for: draft.createdAt)
@@ -840,6 +830,18 @@ public enum LeafspanShortNoteStore {
 
         try? LeafspanCoordinatedFileIO.coordinatedRemove(at: validatedLegacyURL)
         return drafts.count
+    }
+
+    private static func ensureShortNotesDirectory(in workspaceRoot: URL) throws -> URL {
+        let folder = workspaceRoot.appendingPathComponent(LeafspanShortNoteParser.folderName, isDirectory: true)
+        if FileManager.default.fileExists(atPath: folder.path) || isSymbolicLink(at: folder) {
+            return try LeafspanPathSecurity.validateContainedURL(folder, in: workspaceRoot, allowSymlinks: false).get()
+        }
+        try LeafspanCoordinatedFileIO.coordinatedCreateDirectory(
+            at: folder,
+            withIntermediateDirectories: true
+        )
+        return folder
     }
 
     private static func normalizedFolderPrefix(_ path: String) -> String {
