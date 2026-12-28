@@ -65,9 +65,15 @@ final class IPadWorkspaceCoordinator: ObservableObject {
     private var didAttemptWorkspaceRestore = false
     var onDocumentLocationChanged: ((URL, URL?) -> Void)?
     var contentProtectedNotePathsProvider: (() -> Set<String>)?
+    var lockedNotePathsProvider: (() -> Set<String>)?
+    var isAppLockEnabledProvider: (() -> Bool)?
 
     private var contentProtectedPaths: Set<String> {
         contentProtectedNotePathsProvider?() ?? []
+    }
+
+    private var lockedPathsForWidget: Set<String> {
+        lockedNotePathsProvider?() ?? contentProtectedNotePathsProvider?() ?? []
     }
 
     func openWorkspace(_ url: URL) {
@@ -322,8 +328,15 @@ final class IPadWorkspaceCoordinator: ObservableObject {
             return nil
         }
         let docsSnapshot = markdownDocuments
+        let lockedPaths = lockedPathsForWidget
+        let appLockEnabled = isAppLockEnabledProvider?() ?? false
         let task = Task { [weak self] in
-            let collected = await IPadShortNoteService.collectAndSyncInBackground(from: docsSnapshot, workspaceRoot: currentRoot)
+            let collected = await IPadShortNoteService.collectAndSyncInBackground(
+                from: docsSnapshot,
+                workspaceRoot: currentRoot,
+                lockedNotePaths: lockedPaths,
+                appLockEnabled: appLockEnabled
+            )
             guard let self, !Task.isCancelled, self.root == currentRoot else { return }
             var changed = false
             if self.shortNoteDocuments != collected.documents {
@@ -344,6 +357,23 @@ final class IPadWorkspaceCoordinator: ObservableObject {
         }
         shortNoteTask = task
         return task
+    }
+
+    func syncWidgetShortNotesSnapshot() {
+        guard let currentRoot = root else { return }
+        let notesSnapshot = shortNotes
+        let lockedPaths = lockedPathsForWidget
+        let appLockEnabled = isAppLockEnabledProvider?() ?? false
+        let workspaceName = currentRoot.lastPathComponent
+        Task.detached(priority: .utility) {
+            let widgetNotes = IPadLockedNotePrivacyPolicy.widgetVisibleShortNotes(
+                notesSnapshot,
+                workspaceRoot: currentRoot,
+                lockedNotePaths: lockedPaths,
+                appLockEnabled: appLockEnabled
+            )
+            IPadShortNoteService.syncWidgetSnapshot(shortNotes: widgetNotes, workspaceName: workspaceName)
+        }
     }
 
     func drainWidgetOutboxIfNeeded() {

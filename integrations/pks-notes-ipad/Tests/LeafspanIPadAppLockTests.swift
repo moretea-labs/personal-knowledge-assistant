@@ -472,4 +472,141 @@ final class LeafspanIPadAppLockTests: XCTestCase {
         XCTAssertEqual(coordinator.searchResult.hits.count, 1)
         XCTAssertNotNil(coordinator.searchResult.hits.first?.snippet)
     }
+
+    func testShortNotesPrivacyPolicyMasksProtectedMetadataFiltersAndWidgetItems() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("leafspan-lock-shortnotes-\(UUID().uuidString)", isDirectory: true)
+        let shortNotesDir = root.appendingPathComponent(LeafspanShortNoteParser.folderName, isDirectory: true)
+        try FileManager.default.createDirectory(at: shortNotesDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let secretURL = shortNotesDir.appendingPathComponent("SecretShort.md").standardizedFileURL
+        let publicURL = shortNotesDir.appendingPathComponent("PublicShort.md").standardizedFileURL
+
+        let secretNote = LeafspanShortNote(
+            id: "\(LeafspanShortNoteParser.folderName)/SecretShort.md",
+            relativePath: "\(LeafspanShortNoteParser.folderName)/SecretShort.md",
+            title: "Secret PIN 4242",
+            body: "Secret PIN 4242",
+            previewText: "Secret PIN 4242",
+            tags: ["private"],
+            isPinned: true,
+            createdAt: now,
+            modifiedAt: now,
+            source: "voice"
+        )
+        let publicNote = LeafspanShortNote(
+            id: "\(LeafspanShortNoteParser.folderName)/PublicShort.md",
+            relativePath: "\(LeafspanShortNoteParser.folderName)/PublicShort.md",
+            title: "Grocery list",
+            body: "Grocery list",
+            previewText: "Grocery list",
+            tags: ["errands"],
+            isPinned: false,
+            createdAt: now,
+            modifiedAt: now,
+            source: "quick-capture"
+        )
+
+        let controller = makeController()
+        evaluator.nextResult = .authenticated
+        let locked = await controller.setNoteLocked(true, for: secretURL, title: "SecretShort")
+        XCTAssertTrue(locked)
+
+        let protected = controller.contentProtectedNotePaths
+        XCTAssertTrue(
+            IPadLockedNotePrivacyPolicy.isShortNoteProtected(
+                secretNote,
+                workspaceRoot: root,
+                protectedPaths: protected
+            )
+        )
+        XCTAssertFalse(
+            IPadLockedNotePrivacyPolicy.isShortNoteProtected(
+                publicNote,
+                workspaceRoot: root,
+                protectedPaths: protected
+            )
+        )
+
+        let metadataVisible = IPadLockedNotePrivacyPolicy.visibleShortNotesForMetadata(
+            [secretNote, publicNote],
+            workspaceRoot: root,
+            protectedPaths: protected
+        )
+        XCTAssertEqual(metadataVisible.map(\.id), [publicNote.id])
+
+        // All filter keeps locked short notes in the feed (rendered redacted in UI),
+        // while metadata filters (Pinned/Voice/Tag) exclude protected notes.
+        let allFiltered = IPadLockedNotePrivacyPolicy.filterShortNotes(
+            [secretNote, publicNote],
+            by: .all,
+            workspaceRoot: root,
+            protectedPaths: protected
+        )
+        XCTAssertEqual(allFiltered.map(\.id), [secretNote.id, publicNote.id])
+        XCTAssertTrue(
+            IPadLockedNotePrivacyPolicy.filterShortNotes(
+                [secretNote, publicNote],
+                by: .pinned,
+                workspaceRoot: root,
+                protectedPaths: protected
+            ).isEmpty
+        )
+        XCTAssertTrue(
+            IPadLockedNotePrivacyPolicy.filterShortNotes(
+                [secretNote, publicNote],
+                by: .voice,
+                workspaceRoot: root,
+                protectedPaths: protected
+            ).isEmpty
+        )
+        XCTAssertTrue(
+            IPadLockedNotePrivacyPolicy.filterShortNotes(
+                [secretNote, publicNote],
+                by: .tag("private"),
+                workspaceRoot: root,
+                protectedPaths: protected
+            ).isEmpty
+        )
+        XCTAssertEqual(
+            IPadLockedNotePrivacyPolicy.filterShortNotes(
+                [secretNote, publicNote],
+                by: .tag("errands"),
+                workspaceRoot: root,
+                protectedPaths: protected
+            ).map(\.id),
+            [publicNote.id]
+        )
+
+        // Widget snapshot must exclude locked short notes even while unlocked in-session,
+        // and must pause all short-note previews when App Lock is enabled.
+        let unlocked = await controller.unlockNote(at: secretURL, title: "SecretShort")
+        XCTAssertTrue(unlocked)
+        XCTAssertEqual(
+            IPadLockedNotePrivacyPolicy.visibleShortNotesForMetadata(
+                [secretNote, publicNote],
+                workspaceRoot: root,
+                protectedPaths: controller.contentProtectedNotePaths
+            ).map(\.id),
+            [secretNote.id, publicNote.id]
+        )
+        XCTAssertEqual(
+            IPadLockedNotePrivacyPolicy.widgetVisibleShortNotes(
+                [secretNote, publicNote],
+                workspaceRoot: root,
+                lockedNotePaths: controller.lockedNotePaths,
+                appLockEnabled: false
+            ).map(\.id),
+            [publicNote.id]
+        )
+        XCTAssertTrue(
+            IPadLockedNotePrivacyPolicy.widgetVisibleShortNotes(
+                [secretNote, publicNote],
+                workspaceRoot: root,
+                lockedNotePaths: controller.lockedNotePaths,
+                appLockEnabled: true
+            ).isEmpty
+        )
+    }
 }

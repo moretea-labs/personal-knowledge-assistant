@@ -769,4 +769,56 @@ enum IPadLockedNotePrivacyPolicy {
         }
         return merged
     }
+
+    static func isShortNoteProtected(
+        _ note: LeafspanShortNote,
+        workspaceRoot: URL?,
+        protectedPaths: Set<String>
+    ) -> Bool {
+        guard let workspaceRoot, !protectedPaths.isEmpty else { return false }
+        let url = workspaceRoot.standardizedFileURL
+            .appendingPathComponent(note.relativePath)
+            .standardizedFileURL
+        return protectedPaths.contains(url.path)
+            || protectedPaths.contains(url.resolvingSymlinksInPath().standardizedFileURL.path)
+    }
+
+    static func visibleShortNotesForMetadata(
+        _ notes: [LeafspanShortNote],
+        workspaceRoot: URL?,
+        protectedPaths: Set<String>
+    ) -> [LeafspanShortNote] {
+        guard !protectedPaths.isEmpty else { return notes }
+        return notes.filter {
+            !isShortNoteProtected($0, workspaceRoot: workspaceRoot, protectedPaths: protectedPaths)
+        }
+    }
+
+    static func filterShortNotes(
+        _ notes: [LeafspanShortNote],
+        by filter: LeafspanShortNotesFilter,
+        workspaceRoot: URL?,
+        protectedPaths: Set<String>
+    ) -> [LeafspanShortNote] {
+        let base = filter == .all
+            ? notes
+            : visibleShortNotesForMetadata(notes, workspaceRoot: workspaceRoot, protectedPaths: protectedPaths)
+        return LeafspanShortNotesFilter.filter(base, by: filter)
+    }
+
+    static func widgetVisibleShortNotes(
+        _ notes: [LeafspanShortNote],
+        workspaceRoot: URL,
+        lockedNotePaths: Set<String>,
+        appLockEnabled: Bool
+    ) -> [LeafspanShortNote] {
+        guard !appLockEnabled else { return [] }
+        guard !lockedNotePaths.isEmpty else { return notes }
+        let rootStd = workspaceRoot.standardizedFileURL
+        return notes.filter { note in
+            let url = rootStd.appendingPathComponent(note.relativePath).standardizedFileURL
+            return !lockedNotePaths.contains(url.path)
+                && !lockedNotePaths.contains(url.resolvingSymlinksInPath().standardizedFileURL.path)
+        }
+    }
 }

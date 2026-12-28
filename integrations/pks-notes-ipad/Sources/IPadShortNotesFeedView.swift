@@ -102,6 +102,7 @@ enum IPadShortNotesFeedFilterPolicy {
 struct IPadShortNotesFeedView: View {
     @EnvironmentObject private var workspace: IPadWorkspaceCoordinator
     @EnvironmentObject private var appearance: IPadAppearanceStore
+    @EnvironmentObject private var appLock: IPadAppLockController
 
     let isCompact: Bool
     var isBatchSelecting: Bool = false
@@ -123,20 +124,33 @@ struct IPadShortNotesFeedView: View {
         return f
     }()
 
+    private var metadataVisibleNotes: [LeafspanShortNote] {
+        IPadLockedNotePrivacyPolicy.visibleShortNotesForMetadata(
+            workspace.shortNotes,
+            workspaceRoot: workspace.root,
+            protectedPaths: appLock.contentProtectedNotePaths
+        )
+    }
+
     private var availableTags: [String] {
-        IPadShortNotesFeedFilterPolicy.topTags(from: workspace.shortNotes, limit: 8)
+        IPadShortNotesFeedFilterPolicy.topTags(from: metadataVisibleNotes, limit: 8)
     }
 
     private var hasPinnedNotes: Bool {
-        workspace.shortNotes.contains(where: \.isPinned)
+        metadataVisibleNotes.contains(where: \.isPinned)
     }
 
     private var hasVoiceNotes: Bool {
-        workspace.shortNotes.contains { $0.source?.hasPrefix("voice") == true }
+        metadataVisibleNotes.contains { $0.source?.hasPrefix("voice") == true }
     }
 
     private var filteredShortNotes: [LeafspanShortNote] {
-        IPadShortNotesFeedFilterPolicy.filter(workspace.shortNotes, by: activeFilter)
+        IPadLockedNotePrivacyPolicy.filterShortNotes(
+            workspace.shortNotes,
+            by: activeFilter,
+            workspaceRoot: workspace.root,
+            protectedPaths: appLock.contentProtectedNotePaths
+        )
     }
 
     private var showsFilterBar: Bool {
@@ -493,36 +507,45 @@ struct IPadShortNotesFeedView: View {
     }
 
     private func performTogglePin(for doc: LeafspanDocument) {
-        let url = doc.url
-        guard mutationGate.beginItemMutation(url) else { return }
-        Task {
-            defer { mutationGate.endItemMutation(url) }
-            do {
-                let pinned = try await IPadShortNoteService.togglePinSerialized(at: url)
-                workspace.refreshShortNotes()
-                onShowToast(pinned ? String(localized: "Pinned to Widget") : String(localized: "Unpinned"))
-            } catch {
-                workspace.errorMessage = error.localizedDescription
+        appLock.performAfterUnlock(for: doc) {
+            let url = doc.url
+            guard mutationGate.beginItemMutation(url) else { return }
+            Task {
+                defer { mutationGate.endItemMutation(url) }
+                do {
+                    let pinned = try await IPadShortNoteService.togglePinSerialized(at: url)
+                    workspace.refreshShortNotes()
+                    onShowToast(pinned ? String(localized: "Pinned to Widget") : String(localized: "Unpinned"))
+                } catch {
+                    workspace.errorMessage = error.localizedDescription
+                }
             }
         }
     }
 
     private func performPromote(for doc: LeafspanDocument) {
-        let url = doc.url
-        guard mutationGate.beginItemMutation(url) else { return }
-        Task {
-            defer { mutationGate.endItemMutation(url) }
-            guard let promotedDoc = await workspace.promoteShortNote(doc, selectImmediately: false) else {
-                return
+        appLock.performAfterUnlock(for: doc) {
+            let url = doc.url
+            guard mutationGate.beginItemMutation(url) else { return }
+            Task {
+                defer { mutationGate.endItemMutation(url) }
+                guard let promotedDoc = await workspace.promoteShortNote(doc, selectImmediately: false) else {
+                    return
+                }
+                mergeSelection.remove(url.standardizedFileURL)
+                onShowToast(String(localized: "Promoted to Long Note"))
+                onOpenDocument(promotedDoc)
             }
-            mergeSelection.remove(url.standardizedFileURL)
-            onShowToast(String(localized: "Promoted to Long Note"))
-            onOpenDocument(promotedDoc)
         }
     }
 
     private func shortNoteCard(_ note: LeafspanShortNote) -> some View {
         let doc = documentForNote(note)
+        let isProtected = IPadLockedNotePrivacyPolicy.isShortNoteProtected(
+            note,
+            workspaceRoot: workspace.root,
+            protectedPaths: appLock.contentProtectedNotePaths
+        )
         let isSelectedForBatch = isBatchSelecting && (doc.map { selectedDocumentIDs.contains($0.id) } ?? false)
         let isSelectedForMerge = !isBatchSelecting && (doc.map { mergeSelection.contains($0.url.standardizedFileURL) } ?? false)
         let showSelectionIndicator = isBatchSelecting || isSelectingForMerge
@@ -538,19 +561,31 @@ struct IPadShortNotesFeedView: View {
                             .foregroundStyle(isSelected ? appearance.theme.accent : appearance.theme.mutedInk)
                             .padding(.top, 1)
                     }
-                    Text(note.previewText.isEmpty ? note.title : note.previewText)
-                        .font(.body)
-                        .foregroundStyle(appearance.theme.ink)
-                        .lineLimit(4)
-                        .multilineTextAlignment(.leading)
+                    if isProtected {
+                        HStack(spacing: 8) {
+                            Image(systemName: "lock.fill")
+                                .font(.system(size: 14, weight: .semibold))
+                                .foregroundStyle(appearance.theme.accent)
+                            Text(String(localized: "This Note is Locked"))
+                                .font(.subheadline.weight(.medium))
+                                .foregroundStyle(appearance.theme.secondaryInk)
+                        }
                         .frame(maxWidth: .infinity, alignment: .leading)
+                    } else {
+                        Text(note.previewText.isEmpty ? note.title : note.previewText)
+                            .font(.body)
+                            .foregroundStyle(appearance.theme.ink)
+                            .lineLimit(4)
+                            .multilineTextAlignment(.leading)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
                 }
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier("leafspan.shortNotes.card.\(doc?.url.lastPathComponent ?? note.id)")
 
-            shortNoteCardFooter(note: note, doc: doc, showSelectionIndicator: showSelectionIndicator)
+            shortNoteCardFooter(note: note, doc: doc, isProtected: isProtected, showSelectionIndicator: showSelectionIndicator)
         }
         .padding(14)
         .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(appearance.theme.surface))
@@ -575,15 +610,16 @@ struct IPadShortNotesFeedView: View {
     private func shortNoteCardFooter(
         note: LeafspanShortNote,
         doc: LeafspanDocument?,
+        isProtected: Bool,
         showSelectionIndicator: Bool
     ) -> some View {
         HStack(spacing: 8) {
-            if note.isPinned {
+            if !isProtected && note.isPinned {
                 Label(String(localized: "Pinned"), systemImage: "pin.fill")
                     .font(.caption2.weight(.semibold))
                     .foregroundStyle(appearance.theme.accent)
             }
-            if note.source?.hasPrefix("voice") == true {
+            if !isProtected && note.source?.hasPrefix("voice") == true {
                 Image(systemName: "waveform")
                     .font(.caption2)
                     .foregroundStyle(appearance.theme.mutedInk)
@@ -595,7 +631,7 @@ struct IPadShortNotesFeedView: View {
 
             Spacer(minLength: 4)
 
-            if !note.tags.isEmpty {
+            if !isProtected && !note.tags.isEmpty {
                 HStack(spacing: 4) {
                     ForEach(note.tags.prefix(2), id: \.self) { tag in
                         if showSelectionIndicator {
@@ -701,12 +737,17 @@ struct IPadShortNotesFeedView: View {
         Divider()
 
         Button(role: .destructive) {
-            let url = doc.url
-            guard mutationGate.beginItemMutation(url) else { return }
-            defer { mutationGate.endItemMutation(url) }
-            if workspace.deleteDocument(doc) {
-                mergeSelection.remove(url.standardizedFileURL)
-                onShowToast(String(localized: "Moved to Recently Deleted"))
+            appLock.performAfterUnlock(
+                forDocuments: [doc],
+                batchReason: String(localized: "Unlock Leafspan to view your notes.")
+            ) {
+                let url = doc.url
+                guard mutationGate.beginItemMutation(url) else { return }
+                defer { mutationGate.endItemMutation(url) }
+                if workspace.deleteDocument(doc) {
+                    mergeSelection.remove(url.standardizedFileURL)
+                    onShowToast(String(localized: "Moved to Recently Deleted"))
+                }
             }
         } label: {
             Label(String(localized: "Delete"), systemImage: "trash")
@@ -725,28 +766,35 @@ struct IPadShortNotesFeedView: View {
 
     private func mergeSelectedShortNotes() {
         guard let root = workspace.root, mergeSelection.count >= 2 else { return }
-        let orderedURLs = workspace.shortNotes
-            .compactMap { documentForNote($0)?.url }
-            .filter { mergeSelection.contains($0.standardizedFileURL) }
-        guard orderedURLs.count >= 2, mutationGate.beginMerge() else { return }
-        let title = String(localized: "Short Notes Synthesis")
-        Task {
-            defer { mutationGate.endMerge() }
-            do {
-                let mergedURL = try await IPadShortNoteService.mergeToLongNoteSerialized(
-                    urls: orderedURLs,
-                    title: title,
-                    workspaceRoot: root,
-                    removeOriginals: false
-                )
-                let mergedDoc = LeafspanDocument(url: mergedURL, kind: .markdown, modifiedAt: Date())
-                isSelectingForMerge = false
-                mergeSelection.removeAll()
-                workspace.registerCreatedDocument(at: mergedURL, kind: .markdown, selectImmediately: false)
-                onShowToast(String(localized: "Merged into Long Note"))
-                onOpenDocument(workspace.document(at: mergedURL) ?? mergedDoc)
-            } catch {
-                workspace.errorMessage = error.localizedDescription
+        let selectedDocs = workspace.shortNotes
+            .compactMap { documentForNote($0) }
+            .filter { mergeSelection.contains($0.url.standardizedFileURL) }
+        let orderedURLs = selectedDocs.map(\.url)
+        guard orderedURLs.count >= 2 else { return }
+        appLock.performAfterUnlock(
+            forDocuments: selectedDocs,
+            batchReason: String(localized: "Unlock Leafspan to view your notes.")
+        ) {
+            guard mutationGate.beginMerge() else { return }
+            let title = String(localized: "Short Notes Synthesis")
+            Task {
+                defer { mutationGate.endMerge() }
+                do {
+                    let mergedURL = try await IPadShortNoteService.mergeToLongNoteSerialized(
+                        urls: orderedURLs,
+                        title: title,
+                        workspaceRoot: root,
+                        removeOriginals: false
+                    )
+                    let mergedDoc = LeafspanDocument(url: mergedURL, kind: .markdown, modifiedAt: Date())
+                    isSelectingForMerge = false
+                    mergeSelection.removeAll()
+                    workspace.registerCreatedDocument(at: mergedURL, kind: .markdown, selectImmediately: false)
+                    onShowToast(String(localized: "Merged into Long Note"))
+                    onOpenDocument(workspace.document(at: mergedURL) ?? mergedDoc)
+                } catch {
+                    workspace.errorMessage = error.localizedDescription
+                }
             }
         }
     }

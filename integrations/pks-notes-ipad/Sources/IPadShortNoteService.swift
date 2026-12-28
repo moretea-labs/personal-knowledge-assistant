@@ -22,12 +22,20 @@ enum IPadShortNoteService {
     }
     static func collectAndSyncInBackground(
         from markdownDocuments: [LeafspanDocument],
-        workspaceRoot: URL
+        workspaceRoot: URL,
+        lockedNotePaths: Set<String> = [],
+        appLockEnabled: Bool = false
     ) async -> (documents: [LeafspanDocument], notes: [LeafspanShortNote], evictedCount: Int) {
         let workspaceName = workspaceRoot.lastPathComponent
         return await Task.detached(priority: .utility) {
             let result = collectShortNotesReport(from: markdownDocuments, workspaceRoot: workspaceRoot)
-            syncWidgetSnapshot(shortNotes: result.notes, workspaceName: workspaceName)
+            let widgetNotes = IPadLockedNotePrivacyPolicy.widgetVisibleShortNotes(
+                result.notes,
+                workspaceRoot: workspaceRoot,
+                lockedNotePaths: lockedNotePaths,
+                appLockEnabled: appLockEnabled
+            )
+            syncWidgetSnapshot(shortNotes: widgetNotes, workspaceName: workspaceName)
             return result
         }.value
     }

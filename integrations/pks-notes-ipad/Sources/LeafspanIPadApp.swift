@@ -55,12 +55,14 @@ struct LeafspanIPadApp: App {
                     }
                 }
                 .onChange(of: appLock.isEnabled) { _, _ in
+                    workspace.syncWidgetShortNotesSnapshot()
                     Task { await syncSpotlightIndex() }
                 }
                 .onChange(of: appLock.lockedNotePaths) { _, _ in
                     if !workspace.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                         workspace.updateSearch(workspace.searchQuery)
                     }
+                    workspace.syncWidgetShortNotesSnapshot()
                     Task { await syncSpotlightIndex() }
                 }
                 .onChange(of: appLock.unlockedNotePaths) { _, _ in

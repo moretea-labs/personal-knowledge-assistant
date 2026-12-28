@@ -367,6 +367,12 @@ struct LeafspanIPadRootView: View {
             workspace.contentProtectedNotePathsProvider = { [weak appLock] in
                 appLock?.contentProtectedNotePaths ?? []
             }
+            workspace.lockedNotePathsProvider = { [weak appLock] in
+                appLock?.lockedNotePaths ?? []
+            }
+            workspace.isAppLockEnabledProvider = { [weak appLock] in
+                appLock?.isEnabled ?? false
+            }
             let args = ProcessInfo.processInfo.arguments
             if let flagIndex = args.firstIndex(of: "-LEAFSPAN_UITEST_WORKSPACE"),
                args.indices.contains(flagIndex + 1) {
