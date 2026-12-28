@@ -1,0 +1,373 @@
+import AppKit
+import LeafspanShared
+
+extension NSAttributedString.Key {
+    static let leafspanCodeBlockBackground = NSAttributedString.Key("leafspan.liveMarkdown.codeBlockBackground")
+    static let leafspanInlineCodeBackground = NSAttributedString.Key("leafspan.liveMarkdown.inlineCodeBackground")
+    static let leafspanBulletMarker = NSAttributedString.Key("leafspan.liveMarkdown.bulletMarker")
+    static let leafspanTaskCheckbox = NSAttributedString.Key("leafspan.liveMarkdown.taskCheckbox")
+    static let leafspanBlockquoteBar = NSAttributedString.Key("leafspan.liveMarkdown.blockquoteBar")
+    static let leafspanHorizontalRule = NSAttributedString.Key("leafspan.liveMarkdown.horizontalRule")
+}
+
+final class LiveMarkdownBulletMarker: NSObject {
+    let level: Int
+    let color: NSColor
+
+    init(level: Int, color: NSColor) {
+        self.level = level
+        self.color = color
+    }
+}
+
+final class LiveMarkdownTaskCheckbox: NSObject {
+    let checked: Bool
+    let accentColor: NSColor
+    let mutedColor: NSColor
+
+    init(checked: Bool, accentColor: NSColor, mutedColor: NSColor) {
+        self.checked = checked
+        self.accentColor = accentColor
+        self.mutedColor = mutedColor
+    }
+}
+
+final class LiveMarkdownBlockquoteBar: NSObject {
+    let depth: Int
+    let color: NSColor
+
+    init(depth: Int, color: NSColor) {
+        self.depth = depth
+        self.color = color
+    }
+}
+
+struct LeafspanLiveMarkdownTheme {
+    let bodyFontSize: CGFloat
+    let lineSpacing: CGFloat
+    let useSerifFont: Bool
+    let inkColor: NSColor
+    let mutedInkColor: NSColor
+    let syntaxRevealColor: NSColor
+    let accentColor: NSColor
+    let linkColor: NSColor
+    let codeBackgroundColor: NSColor
+    let codeTextColor: NSColor
+    let highlightBackgroundColor: NSColor
+}
+
+struct LiveMarkdownFencedCodeBlock: Equatable {
+    let fullRange: NSRange
+    let codeBody: String
+    let language: String
+}
+
+struct LiveMarkdownDecorationFlags: OptionSet {
+    let rawValue: UInt8
+
+    static let codeBlockCards   = LiveMarkdownDecorationFlags(rawValue: 1 << 0)
+    static let inlineCodePills  = LiveMarkdownDecorationFlags(rawValue: 1 << 1)
+    static let blockquoteBars   = LiveMarkdownDecorationFlags(rawValue: 1 << 2)
+    static let horizontalRules  = LiveMarkdownDecorationFlags(rawValue: 1 << 3)
+    static let bulletMarkers    = LiveMarkdownDecorationFlags(rawValue: 1 << 4)
+    static let taskCheckboxes   = LiveMarkdownDecorationFlags(rawValue: 1 << 5)
+
+    static let all: LiveMarkdownDecorationFlags = [
+        .codeBlockCards, .inlineCodePills, .blockquoteBars,
+        .horizontalRules, .bulletMarkers, .taskCheckboxes
+    ]
+}
+
+struct MacLiveMarkdownStylingResult {
+    let document: LeafspanLiveMarkdownDocument
+    let fencedCodeBlocks: [LiveMarkdownFencedCodeBlock]
+    let presentDecorations: LiveMarkdownDecorationFlags
+}
+
+enum LiveMarkdownCodeBlockExtractor {
+    /// Extracts fenced code blocks from live Markdown source along with their clean
+    /// code body (excluding opening and closing fence lines) for one-click copying.
+    static func extract(from source: String) -> [LiveMarkdownFencedCodeBlock] {
+        let ns = source as NSString
+        guard ns.length > 0, (source.contains("```") || source.contains("~~~")) else { return [] }
+        let doc = LeafspanLiveMarkdownEngine.parse(source)
+        return extract(from: doc, nsText: ns)
+    }
+
+    static func extract(from doc: LeafspanLiveMarkdownDocument, nsText: NSString) -> [LiveMarkdownFencedCodeBlock] {
+        guard nsText.length > 0 else { return [] }
+        var results: [LiveMarkdownFencedCodeBlock] = []
+        var openStart: Int?
+        var openLanguage = ""
+        var bodyLines: [String] = []
+
+        for line in doc.lines {
+            switch line.kind {
+            case .codeFence(let isOpening):
+                if isOpening {
+                    openStart = line.fullLineRange.location
+                    let raw = nsText.substring(with: line.lineRange).trimmingCharacters(in: .whitespacesAndNewlines)
+                    let stripped = raw.drop(while: { $0 == "`" || $0 == "~" })
+                    openLanguage = stripped.trimmingCharacters(in: .whitespacesAndNewlines)
+                        .split(whereSeparator: { $0.isWhitespace })
+                        .first
+                        .map { String($0).lowercased() } ?? ""
+                    bodyLines.removeAll(keepingCapacity: true)
+                } else if let start = openStart {
+                    let end = NSMaxRange(line.fullLineRange)
+                    let fullRange = NSRange(location: start, length: max(0, end - start))
+                    results.append(LiveMarkdownFencedCodeBlock(
+                        fullRange: fullRange,
+                        codeBody: bodyLines.joined(separator: "\n"),
+                        language: openLanguage
+                    ))
+                    openStart = nil
+                    openLanguage = ""
+                    bodyLines.removeAll(keepingCapacity: true)
+                }
+            case .codeBlockBody:
+                if openStart != nil {
+                    bodyLines.append(nsText.substring(with: line.lineRange))
+                }
+            default:
+                break
+            }
+        }
+        return results
+    }
+}
+
+enum MacLiveMarkdownInlineStyler {
+    static func applyInlineSpan(
+        _ span: LeafspanLiveMarkdownInlineSpan,
+        to storage: NSTextStorage,
+        isActiveLine: Bool,
+        baseFontSize: CGFloat,
+        preserveBold: Bool,
+        theme: LeafspanLiveMarkdownTheme,
+        hiddenFont: NSFont,
+        monoFont: NSFont
+    ) {
+        let spanMonoFont = baseFontSize > theme.bodyFontSize
+            ? MacLiveMarkdownStyler.cachedMonoFont(size: max(12, baseFontSize - 1.5), weight: preserveBold ? .semibold : .regular)
+            : monoFont
+        func styleMarker(_ range: NSRange) {
+            if isActiveLine {
+                storage.addAttributes([.font: spanMonoFont, .foregroundColor: theme.syntaxRevealColor], range: range)
+            } else {
+                storage.addAttributes([.font: hiddenFont, .foregroundColor: NSColor.clear], range: range)
+            }
+        }
+
+        switch span {
+        case .bold(let content, let lead, let trail):
+            applyFontTrait(.boldFontMask, to: content, in: storage, baseFontSize: baseFontSize, preserveBold: preserveBold, theme: theme)
+            styleMarker(lead); styleMarker(trail)
+        case .italic(let content, let lead, let trail):
+            applyFontTrait(.italicFontMask, to: content, in: storage, baseFontSize: baseFontSize, preserveBold: preserveBold, theme: theme)
+            styleMarker(lead); styleMarker(trail)
+        case .boldItalic(let content, let lead, let trail):
+            storage.addAttribute(.font, value: LiveMarkdownFontCache.bodyFont(size: baseFontSize, serif: theme.useSerifFont, bold: true, italic: true), range: content)
+            styleMarker(lead); styleMarker(trail)
+        case .strikethrough(let content, let lead, let trail):
+            storage.addAttributes([.strikethroughStyle: NSUnderlineStyle.single.rawValue, .foregroundColor: theme.mutedInkColor], range: content)
+            styleMarker(lead); styleMarker(trail)
+        case .highlight(let content, let lead, let trail):
+            storage.addAttribute(.backgroundColor, value: theme.highlightBackgroundColor, range: content)
+            styleMarker(lead); styleMarker(trail)
+        case .inlineCode(let content, let lead, let trail):
+            storage.addAttributes([.font: spanMonoFont, .foregroundColor: theme.codeTextColor, .leafspanInlineCodeBackground: theme.codeBackgroundColor], range: content)
+            styleMarker(lead); styleMarker(trail)
+        case .inlineMath(let content, let lead, let trail):
+            let mathFont = LiveMarkdownFontCache.bodyFont(size: baseFontSize, serif: true, bold: preserveBold, italic: true)
+            storage.addAttributes([.font: mathFont, .foregroundColor: theme.inkColor, .leafspanInlineCodeBackground: theme.codeBackgroundColor.withAlphaComponent(0.28)], range: content)
+            styleMarker(lead); styleMarker(trail)
+        case .image(let alt, _, let lead, let trail):
+            if alt.length > 0 {
+                storage.addAttributes([
+                    .foregroundColor: theme.accentColor,
+                    .backgroundColor: theme.accentColor.withAlphaComponent(0.10),
+                    .underlineStyle: NSUnderlineStyle.single.rawValue
+                ], range: alt)
+                styleMarker(lead); styleMarker(trail)
+            } else {
+                storage.addAttributes([.font: monoFont, .foregroundColor: theme.accentColor], range: lead)
+                storage.addAttributes([.font: monoFont, .foregroundColor: isActiveLine ? theme.syntaxRevealColor : theme.mutedInkColor], range: trail)
+            }
+        case .link(let label, let urlString, let lead, let trail):
+            storage.addAttributes(LiveMarkdownLinkStyleHelper.attributes(forURLString: urlString, theme: theme), range: label)
+            styleMarker(lead); styleMarker(trail)
+        case .wikiLink(let label, let target, let lead, let trail):
+            storage.addAttributes(LiveMarkdownLinkStyleHelper.wikiLinkAttributes(forTarget: target, theme: theme), range: label)
+            styleMarker(lead); styleMarker(trail)
+        case .footnoteReference(let label, let lead, let trail):
+            let fnFont = NSFont.systemFont(ofSize: max(10, baseFontSize - 4), weight: .semibold)
+            storage.addAttributes([
+                .font: fnFont,
+                .foregroundColor: theme.accentColor,
+                .baselineOffset: 4
+            ], range: label)
+            styleMarker(lead); styleMarker(trail)
+        }
+    }
+
+    static func parseFenceLanguage(from rawLine: String) -> String {
+        let trimmed = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
+        let stripped = trimmed.drop(while: { $0 == "`" || $0 == "~" })
+        return stripped.trimmingCharacters(in: .whitespacesAndNewlines)
+            .split(whereSeparator: { $0.isWhitespace })
+            .first
+            .map { String($0).lowercased() } ?? ""
+    }
+
+    static func fenceLanguageRange(in rawLine: String, lineLocation: Int) -> NSRange? {
+        let ns = rawLine as NSString
+        var idx = 0
+        while idx < ns.length {
+            let ch = ns.character(at: idx)
+            if ch == 32 || ch == 9 || ch == 96 || ch == 126 { idx += 1 } else { break }
+        }
+        var end = ns.length
+        while end > idx {
+            let ch = ns.character(at: end - 1)
+            if ch == 32 || ch == 9 || ch == 10 || ch == 13 { end -= 1 } else { break }
+        }
+        guard end > idx else { return nil }
+        return NSRange(location: lineLocation + idx, length: end - idx)
+    }
+
+    private static func applyFontTrait(
+        _ trait: NSFontTraitMask,
+        to content: NSRange,
+        in storage: NSTextStorage,
+        baseFontSize: CGFloat,
+        preserveBold: Bool,
+        theme: LeafspanLiveMarkdownTheme
+    ) {
+        guard content.location >= 0, content.length > 0, NSMaxRange(content) <= storage.length else { return }
+        let unstyledFont = LiveMarkdownFontCache.bodyFont(
+            size: baseFontSize,
+            serif: theme.useSerifFont,
+            bold: preserveBold,
+            italic: false
+        )
+        var effective = NSRange(location: 0, length: 0)
+        if let firstFont = storage.attribute(.font, at: content.location, longestEffectiveRange: &effective, in: content) as? NSFont,
+           effective == content,
+           firstFont === unstyledFont {
+            let resolved = LiveMarkdownFontCache.bodyFont(
+                size: baseFontSize,
+                serif: theme.useSerifFont,
+                bold: preserveBold || trait == .boldFontMask,
+                italic: trait == .italicFontMask
+            )
+            storage.addAttribute(.font, value: resolved, range: content)
+            return
+        }
+        var updates: [(NSRange, Bool, Bool)] = []
+        storage.enumerateAttribute(.font, in: content, options: []) { value, subrange, _ in
+            if let currentFont = value as? NSFont, currentFont === unstyledFont {
+                updates.append((subrange, preserveBold || trait == .boldFontMask, trait == .italicFontMask))
+                return
+            }
+            let traits = (value as? NSFont).map { NSFontManager.shared.traits(of: $0) } ?? []
+            let bold = preserveBold || trait == .boldFontMask || traits.contains(.boldFontMask)
+            let italic = trait == .italicFontMask || traits.contains(.italicFontMask)
+            updates.append((subrange, bold, italic))
+        }
+        for (subrange, bold, italic) in updates {
+            storage.addAttribute(.font, value: LiveMarkdownFontCache.bodyFont(size: baseFontSize, serif: theme.useSerifFont, bold: bold, italic: italic), range: subrange)
+        }
+    }
+}
+
+enum MacLiveMarkdownBlockStyler {
+    static func applyFootnoteDefinitionStyle(
+        _ line: LeafspanLiveMarkdownLine,
+        to storage: NSTextStorage,
+        isActive: Bool,
+        theme: LeafspanLiveMarkdownTheme
+    ) {
+        let p = NSMutableParagraphStyle()
+        p.lineSpacing = max(2, theme.lineSpacing * 0.65)
+        p.paragraphSpacing = max(3, theme.lineSpacing * 0.45)
+        p.firstLineHeadIndent = 6
+        p.headIndent = 20
+        let fnBodyFont = LiveMarkdownFontCache.bodyFont(size: max(11.5, theme.bodyFontSize - 1.5), serif: theme.useSerifFont, bold: false, italic: false)
+        storage.addAttributes([
+            .font: fnBodyFont,
+            .foregroundColor: theme.mutedInkColor,
+            .paragraphStyle: p
+        ], range: line.lineRange)
+        if let prefix = line.syntaxPrefixRange {
+            let fnTagFont = NSFont.monospacedSystemFont(ofSize: max(11, theme.bodyFontSize - 2), weight: .semibold)
+            storage.addAttributes([
+                .font: fnTagFont,
+                .foregroundColor: isActive ? theme.syntaxRevealColor : theme.accentColor
+            ], range: prefix)
+        }
+    }
+
+    private static let calloutTipColor = NSColor(name: nil) { appearance in
+        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            ? NSColor.systemGreen
+            : NSColor(calibratedRed: 0.08, green: 0.48, blue: 0.23, alpha: 1)
+    }
+    private static let calloutImportantColor = NSColor(name: nil) { appearance in
+        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            ? NSColor.systemPurple
+            : NSColor(calibratedRed: 0.43, green: 0.24, blue: 0.66, alpha: 1)
+    }
+    private static let calloutWarningColor = NSColor(name: nil) { appearance in
+        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            ? NSColor.systemOrange
+            : NSColor(calibratedRed: 0.70, green: 0.37, blue: 0.00, alpha: 1)
+    }
+    private static let calloutCautionColor = NSColor(name: nil) { appearance in
+        appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+            ? NSColor.systemRed
+            : NSColor(calibratedRed: 0.71, green: 0.14, blue: 0.09, alpha: 1)
+    }
+
+    private static func calloutTint(for kind: LeafspanCalloutKind, theme: LeafspanLiveMarkdownTheme) -> NSColor {
+        switch kind {
+        case .note: return theme.accentColor
+        case .tip: return calloutTipColor
+        case .important: return calloutImportantColor
+        case .warning: return calloutWarningColor
+        case .caution: return calloutCautionColor
+        }
+    }
+
+    static func applyCalloutHeaderStyle(
+        _ line: LeafspanLiveMarkdownLine,
+        kind: LeafspanCalloutKind,
+        to storage: NSTextStorage,
+        isActive: Bool,
+        theme: LeafspanLiveMarkdownTheme,
+        hiddenFont: NSFont
+    ) {
+        let tint = calloutTint(for: kind, theme: theme)
+        let p = NSMutableParagraphStyle()
+        p.lineSpacing = 0
+        p.paragraphSpacingBefore = 6
+        p.paragraphSpacing = 4
+        p.firstLineHeadIndent = 14
+        p.headIndent = 14
+        let headerFont = LiveMarkdownFontCache.bodyFont(size: theme.bodyFontSize, serif: false, bold: true, italic: false)
+        storage.addAttributes([
+            .font: headerFont,
+            .foregroundColor: tint,
+            .backgroundColor: tint.withAlphaComponent(0.10),
+            .paragraphStyle: p,
+            .leafspanBlockquoteBar: LiveMarkdownBlockquoteBar(depth: 1, color: tint.withAlphaComponent(0.85))
+        ], range: line.lineRange)
+        if let prefix = line.syntaxPrefixRange {
+            if isActive {
+                storage.addAttribute(.foregroundColor, value: theme.syntaxRevealColor, range: prefix)
+            } else {
+                storage.addAttributes([.font: hiddenFont, .foregroundColor: NSColor.clear], range: prefix)
+            }
+        }
+    }
+}

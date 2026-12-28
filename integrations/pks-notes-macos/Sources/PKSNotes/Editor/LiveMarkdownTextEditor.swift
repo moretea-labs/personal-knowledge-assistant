@@ -2,33 +2,6 @@ import AppKit
 import LeafspanShared
 import SwiftUI
 
-@MainActor
-final class LiveMarkdownScrollJumpGuard {
-    private(set) var generation: UInt64 = 0
-    private(set) var activeDocumentIdentity: String = ""
-
-    func updateDocumentIdentity(_ identity: String) {
-        if activeDocumentIdentity != identity {
-            activeDocumentIdentity = identity
-            generation &+= 1
-        }
-    }
-
-    func issueToken(for identity: String) -> UInt64 {
-        updateDocumentIdentity(identity)
-        generation &+= 1
-        return generation
-    }
-
-    func invalidate() {
-        generation &+= 1
-    }
-
-    func isValid(token: UInt64, documentIdentity: String) -> Bool {
-        token == generation && activeDocumentIdentity == documentIdentity
-    }
-}
-
 struct LiveMarkdownTextEditor: View {
     @Binding var text: String
     let theme: NotesTheme
@@ -133,6 +106,49 @@ struct LiveMarkdownTextEditor: View {
         return validSepLine && hasPipe && hasDash
     }
 
+    typealias StructureSyncResult = LiveMarkdownStructureSyncSupport.StructureSyncResult
+    typealias SpliceSegmentResult = LiveMarkdownStructureSyncSupport.SpliceSegmentResult
+
+    nonisolated static func resetSpliceDedupSentinel(hash: inout Int, length: inout Int) {
+        LiveMarkdownStructureSyncSupport.resetSpliceDedupSentinel(hash: &hash, length: &length)
+    }
+
+    nonisolated static func consumeSpliceDedupSentinel(for newValue: String, hash: Int, length: inout Int) -> Bool {
+        LiveMarkdownStructureSyncSupport.consumeSpliceDedupSentinel(for: newValue, hash: hash, length: &length)
+    }
+
+    nonisolated static func computeTableSaveSync(
+        in currentText: String,
+        table: LeafspanLiveMarkdownTable,
+        updatedTable: LeafspanLiveMarkdownTable,
+        previousBlocks: [LeafspanLiveRichBlock],
+        editingBlockIDs: Set<String>
+    ) -> StructureSyncResult {
+        LiveMarkdownStructureSyncSupport.computeTableSaveSync(
+            in: currentText,
+            table: table,
+            updatedTable: updatedTable,
+            previousBlocks: previousBlocks,
+            editingBlockIDs: editingBlockIDs
+        )
+    }
+
+    nonisolated static func computeRichBlockSourceUpdateSync(
+        in currentText: String,
+        block: LeafspanLiveRichBlock,
+        updatedBlockSource: String,
+        previousBlocks: [LeafspanLiveRichBlock],
+        editingBlockIDs: Set<String>
+    ) -> StructureSyncResult? {
+        LiveMarkdownStructureSyncSupport.computeRichBlockSourceUpdateSync(
+            in: currentText,
+            block: block,
+            updatedBlockSource: updatedBlockSource,
+            previousBlocks: previousBlocks,
+            editingBlockIDs: editingBlockIDs
+        )
+    }
+
     private func applyStructureSyncResult(_ result: StructureSyncResult) {
         richBlockRefreshTask?.cancel()
         richBlockRefreshTask = nil
@@ -197,16 +213,6 @@ struct LiveMarkdownTextEditor: View {
         LeafspanLiveMarkdownEngine.shiftingRichBlocks(blocks, after: editEnd, by: delta)
     }
 
-    struct SpliceSegmentResult: Equatable, Sendable {
-        let updatedText: String
-        let richBlocks: [LeafspanLiveRichBlock]
-        let segments: [MacLiveDocumentSegment]
-        let editingBlockIDs: Set<String>
-        let lastSplicedTextHash: Int
-        let lastSplicedTextLength: Int
-        let shouldScheduleStructureRefresh: Bool
-    }
-
     nonisolated static func computeSpliceSegmentSync(
         in currentText: String,
         range: NSRange,
@@ -214,30 +220,12 @@ struct LiveMarkdownTextEditor: View {
         previousBlocks: [LeafspanLiveRichBlock],
         editingBlockIDs: Set<String>
     ) -> SpliceSegmentResult? {
-        let ns = currentText as NSString
-        let safeLoc = min(max(0, range.location), ns.length)
-        let safeLen = min(max(0, range.length), ns.length - safeLoc)
-        let safeRange = NSRange(location: safeLoc, length: safeLen)
-        let updated = ns.replacingCharacters(in: safeRange, with: replacement)
-        guard updated != currentText else { return nil }
-        let delta = (replacement as NSString).length - safeLen
-        let shifted = LeafspanLiveMarkdownEngine.shiftingRichBlocks(previousBlocks, after: NSMaxRange(safeRange), by: delta)
-        let nextEditingIDs = shifted == previousBlocks
-            ? editingBlockIDs
-            : LeafspanLiveRichBlock.remappingShiftedEditingIDs(
-                editingBlockIDs,
-                previousBlocks: previousBlocks,
-                updatedBlocks: shifted
-            )
-        let nextSegments = shifted.isEmpty ? [] : MacLiveDocumentSegment.split(text: updated, richBlocks: shifted)
-        return SpliceSegmentResult(
-            updatedText: updated,
-            richBlocks: shifted,
-            segments: nextSegments,
-            editingBlockIDs: nextEditingIDs,
-            lastSplicedTextHash: updated.hashValue,
-            lastSplicedTextLength: (updated as NSString).length,
-            shouldScheduleStructureRefresh: mightContainRichBlock(replacement)
+        LiveMarkdownStructureSyncSupport.computeSpliceSegmentSync(
+            in: currentText,
+            range: range,
+            replacement: replacement,
+            previousBlocks: previousBlocks,
+            editingBlockIDs: editingBlockIDs
         )
     }
 
@@ -489,9 +477,52 @@ struct LiveMarkdownTextEditor: View {
                     onResolveDroppedFileURLs: onResolveDroppedFileURLs, onFocusDidBegin: onFocusDidBegin
                 )
             } else {
-                segmentedLiveEditor(
+                LiveMarkdownSegmentedEditorView(
+                    text: $text,
                     segments: activeState.segments,
-                    referenceDefinitions: activeState.referenceDefinitions
+                    referenceDefinitions: activeState.referenceDefinitions,
+                    theme: theme,
+                    fontSize: fontSize,
+                    lineSpacing: lineSpacing,
+                    isChinese: isChinese,
+                    workspaceRoot: workspaceRoot,
+                    currentNoteURL: currentNoteURL,
+                    effectiveDocumentIdentity: effectiveDocumentIdentity,
+                    layoutInsets: layoutInsets,
+                    cachedSegments: cachedSegments,
+                    cachedSegmentsDocumentIdentity: cachedSegmentsDocumentIdentity,
+                    cachedSegmentsVersion: cachedSegmentsVersion,
+                    jumpRequest: jumpRequest,
+                    lastHandledJumpSequence: lastHandledJumpSequence,
+                    findJumpRequest: findJumpRequest,
+                    pendingSegmentFocus: pendingSegmentFocus,
+                    showingFindBar: showingFindBar,
+                    findMatches: findMatches,
+                    findMatchIndex: findMatchIndex,
+                    editingBlockIDs: editingBlockIDs,
+                    highlightedJumpBlockID: highlightedJumpBlockID,
+                    onOpenLink: onOpenLink,
+                    onResolveDroppedFileURLs: onResolveDroppedFileURLs,
+                    onFocusDidBegin: onFocusDidBegin,
+                    onSpliceSegment: spliceSegment,
+                    onToggleEditSource: { blockID in
+                        if editingBlockIDs.contains(blockID) { editingBlockIDs.remove(blockID) } else { editingBlockIDs.insert(blockID) }
+                    },
+                    onUpdateBlockSource: { block, updatedBlockSource in
+                        guard let result = Self.computeRichBlockSourceUpdateSync(
+                            in: text,
+                            block: block,
+                            updatedBlockSource: updatedBlockSource,
+                            previousBlocks: cachedRichBlocks,
+                            editingBlockIDs: editingBlockIDs
+                        ) else { return }
+                        applyStructureSyncResult(result)
+                        if result.updatedText != text { text = result.updatedText }
+                    },
+                    onEditTable: { editingTable = $0 },
+                    onApplyJumpRequest: applyJumpRequestToSegmented,
+                    onApplyFindJumpRequest: applyFindJumpRequestToSegmented,
+                    onInvalidateScrollGuard: { scrollJumpGuard.invalidate() }
                 )
             }
         }
@@ -581,145 +612,6 @@ struct LiveMarkdownTextEditor: View {
     }
 
     nonisolated static let eagerSegmentThreshold = 28
-
-    private func segmentedLiveEditor(
-        segments: [MacLiveDocumentSegment],
-        referenceDefinitions: [String: String]
-    ) -> some View {
-        let indexedSegments = segments.enumerated().map { (ordinal: $0.offset, segment: $0.element, stableID: MacLiveDocumentSegment.stableID(for: $0.element, ordinal: $0.offset)) }
-        let ns = text as NSString
-        return ScrollViewReader { proxy in
-            ScrollView(.vertical, showsIndicators: true) {
-                Group {
-                    if indexedSegments.count <= Self.eagerSegmentThreshold {
-                        VStack(alignment: .leading, spacing: 8) {
-                            segmentRows(indexedSegments, ns: ns, referenceDefinitions: referenceDefinitions)
-                        }
-                    } else {
-                        LazyVStack(alignment: .leading, spacing: 8) {
-                            segmentRows(indexedSegments, ns: ns, referenceDefinitions: referenceDefinitions)
-                        }
-                    }
-                }
-                .frame(maxWidth: layoutInsets?.contentWidth ?? .infinity, alignment: .leading)
-                .clipped()
-                .padding(.leading, layoutInsets?.horizontalInset ?? 0)
-                .padding(.trailing, layoutInsets.map { max($0.horizontalInset, $0.trailingMinimumInset) } ?? 0)
-                .padding(.top, layoutInsets?.topInset ?? 0)
-                .padding(.bottom, max(layoutInsets?.bottomInset ?? 0, 32))
-                .frame(maxWidth: .infinity, alignment: .top)
-                .background {
-                    EnclosingScrollViewProbe { scrollView in
-                        scrollView.hasHorizontalScroller = false
-                        LeafspanScrollChrome.apply(to: scrollView)
-                    }
-                    .frame(width: 0, height: 0)
-                }
-            }
-            .id(effectiveDocumentIdentity)
-            .onAppear {
-                let targetSegments = cachedSegments.isEmpty ? segments : cachedSegments
-                if let req = jumpRequest, req.sequence != lastHandledJumpSequence {
-                    applyJumpRequestToSegmented(req, in: targetSegments, proxy: proxy)
-                }
-                applyFindJumpRequestToSegmented(findJumpRequest, in: targetSegments, proxy: proxy)
-            }
-            .onChange(of: effectiveDocumentIdentity) { _, _ in
-                if let req = jumpRequest, req.sequence != lastHandledJumpSequence {
-                    applyJumpRequestToSegmented(req, in: cachedSegments, proxy: proxy)
-                }
-                applyFindJumpRequestToSegmented(findJumpRequest, in: cachedSegments, proxy: proxy)
-            }
-            .onChange(of: cachedSegmentsDocumentIdentity) { _, _ in
-                if let req = jumpRequest, req.sequence != lastHandledJumpSequence {
-                    applyJumpRequestToSegmented(req, in: cachedSegments, proxy: proxy)
-                }
-                applyFindJumpRequestToSegmented(findJumpRequest, in: cachedSegments, proxy: proxy)
-            }
-            .onChange(of: cachedSegmentsVersion) { _, _ in
-                if let req = jumpRequest, req.sequence != lastHandledJumpSequence {
-                    applyJumpRequestToSegmented(req, in: cachedSegments, proxy: proxy)
-                }
-                applyFindJumpRequestToSegmented(findJumpRequest, in: cachedSegments, proxy: proxy)
-            }
-            .onChange(of: jumpRequest) { _, req in
-                guard let req, req.sequence != lastHandledJumpSequence else { return }
-                applyJumpRequestToSegmented(req, in: cachedSegments, proxy: proxy)
-            }
-            .onChange(of: findJumpRequest) { _, req in
-                applyFindJumpRequestToSegmented(req, in: cachedSegments, proxy: proxy)
-            }
-            .onDisappear { scrollJumpGuard.invalidate() }
-        }
-    }
-
-    @ViewBuilder
-    private func segmentRows(
-        _ indexedSegments: [(ordinal: Int, segment: MacLiveDocumentSegment, stableID: String)],
-        ns: NSString,
-        referenceDefinitions: [String: String]
-    ) -> some View {
-        ForEach(indexedSegments, id: \.stableID) { item in
-            VStack(alignment: .leading, spacing: 0) {
-                switch item.segment {
-                case .text(_, let range, let slice):
-                    let segmentFocus = (pendingSegmentFocus?.stableID == item.stableID) ? pendingSegmentFocus : nil
-                    let hasFollowingRichBlock: Bool = {
-                        let nextIndex = item.ordinal + 1
-                        guard indexedSegments.indices.contains(nextIndex) else { return false }
-                        if case .rich = indexedSegments[nextIndex].segment { return true }
-                        return false
-                    }()
-                    let cachedMinHeight: CGFloat? = (indexedSegments.count > Self.eagerSegmentThreshold)
-                        ? LiveMarkdownSegmentHeightCache.height(
-                            documentIdentity: effectiveDocumentIdentity,
-                            stableID: item.stableID,
-                            text: slice
-                        )
-                        : nil
-                    LiveMarkdownInlineNSTextViewRepresentable(
-                        text: Binding(
-                            get: { slice },
-                            set: { newSlice in spliceSegment(range, with: newSlice) }
-                        ),
-                        theme: theme, fontSize: fontSize, lineSpacing: lineSpacing, isChinese: isChinese,
-                        externalReferenceDefinitions: referenceDefinitions, pendingFocus: segmentFocus,
-                        hasFollowingRichBlock: hasFollowingRichBlock, currentNoteURL: currentNoteURL,
-                        documentIdentity: effectiveDocumentIdentity, segmentStableID: item.stableID,
-                        onOpenLink: onOpenLink, onResolveDroppedFileURLs: onResolveDroppedFileURLs, onFocusDidBegin: onFocusDidBegin
-                    )
-                    .frame(minHeight: cachedMinHeight)
-                case .rich(let block):
-                    let safeLoc = min(max(0, block.range.location), ns.length)
-                    let safeLen = min(max(0, block.range.length), ns.length - safeLoc)
-                    let rawSlice = ns.substring(with: NSRange(location: safeLoc, length: safeLen))
-                    let activeFindMatch = (showingFindBar && findMatches.indices.contains(findMatchIndex)) ? findMatches[findMatchIndex] : nil
-                    let isBlockFindHighlighted = activeFindMatch.map { $0.location >= block.range.location && $0.location < NSMaxRange(block.range) } ?? false
-                    MacLiveInlineRichBlockCard(
-                        block: block, rawSource: rawSlice, isEditingSource: editingBlockIDs.contains(block.id),
-                        isFindHighlighted: isBlockFindHighlighted || highlightedJumpBlockID == block.id, theme: theme, isChinese: isChinese,
-                        workspaceRoot: workspaceRoot, currentNoteURL: currentNoteURL,
-                        onToggleEditSource: {
-                            if editingBlockIDs.contains(block.id) { editingBlockIDs.remove(block.id) } else { editingBlockIDs.insert(block.id) }
-                        },
-                        onUpdateSource: { updatedBlockSource in
-                            guard let result = Self.computeRichBlockSourceUpdateSync(
-                                in: text,
-                                block: block,
-                                updatedBlockSource: updatedBlockSource,
-                                previousBlocks: cachedRichBlocks,
-                                editingBlockIDs: editingBlockIDs
-                            ) else { return }
-                            applyStructureSyncResult(result)
-                            if result.updatedText != text { text = result.updatedText }
-                        },
-                        onEditTable: { editingTable = $0 }
-                    )
-                }
-            }
-            .id(item.stableID)
-        }
-    }
 
     nonisolated static func shouldApplyPlainTextJump(
         _ req: LiveMarkdownJumpRequest?,

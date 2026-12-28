@@ -2756,4 +2756,125 @@ final class LiveMarkdownInlineAndCopyTests: XCTestCase {
             .deferUntilReady
         )
     }
+
+    private func makeLiveTheme() -> LeafspanLiveMarkdownTheme {
+        LeafspanLiveMarkdownTheme(
+            bodyFontSize: 15,
+            lineSpacing: 4,
+            useSerifFont: false,
+            inkColor: .labelColor,
+            mutedInkColor: .secondaryLabelColor,
+            syntaxRevealColor: .tertiaryLabelColor,
+            accentColor: .controlAccentColor,
+            linkColor: .linkColor,
+            codeBackgroundColor: .textBackgroundColor,
+            codeTextColor: .labelColor,
+            highlightBackgroundColor: .systemYellow
+        )
+    }
+
+    func testCodeSyntaxHighlighterPreservesStringEscapesCommentsKeywordsAndNumbers() throws {
+        let theme = makeLiveTheme()
+        let swiftLine = #"let url = "https://a.b\"c" // trailing comment 42"#
+        let swiftStorage = NSTextStorage(string: swiftLine)
+        LiveMarkdownCodeSyntaxHighlighter.apply(
+            in: swiftStorage,
+            nsText: swiftLine as NSString,
+            lineRange: NSRange(location: 0, length: (swiftLine as NSString).length),
+            language: "swift",
+            theme: theme
+        )
+        let nsSwift = swiftLine as NSString
+        let letColor = swiftStorage.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor
+        XCTAssertEqual(letColor, theme.accentColor)
+        let stringRange = nsSwift.range(of: #""https://a.b\"c""#)
+        let insideStringSlash = nsSwift.range(of: "//a.b").location
+        let stringColor = swiftStorage.attribute(.foregroundColor, at: stringRange.location, effectiveRange: nil) as? NSColor
+        let slashInStringColor = swiftStorage.attribute(.foregroundColor, at: insideStringSlash, effectiveRange: nil) as? NSColor
+        XCTAssertNotNil(stringColor)
+        XCTAssertEqual(stringColor, slashInStringColor, "// inside string must keep string color rather than comment color")
+        let commentIdx = nsSwift.range(of: "// trailing").location
+        XCTAssertEqual(swiftStorage.attribute(.foregroundColor, at: commentIdx, effectiveRange: nil) as? NSColor, theme.mutedInkColor)
+
+        let pyLine = "count1 = 3.14 # py comment"
+        let pyStorage = NSTextStorage(string: pyLine)
+        LiveMarkdownCodeSyntaxHighlighter.apply(
+            in: pyStorage,
+            nsText: pyLine as NSString,
+            lineRange: NSRange(location: 0, length: (pyLine as NSString).length),
+            language: "python",
+            theme: theme
+        )
+        let nsPy = pyLine as NSString
+        XCTAssertNil(pyStorage.attribute(.foregroundColor, at: nsPy.range(of: "1 =").location, effectiveRange: nil), "Digits inside identifiers must not highlight as numbers")
+        let numColor = pyStorage.attribute(.foregroundColor, at: nsPy.range(of: "3.14").location, effectiveRange: nil) as? NSColor
+        XCTAssertNotNil(numColor)
+        XCTAssertEqual(pyStorage.attribute(.foregroundColor, at: nsPy.range(of: "# py").location, effectiveRange: nil) as? NSColor, theme.mutedInkColor)
+
+        let mermaidLine = "A --> B %% diagram note"
+        let mermaidStorage = NSTextStorage(string: mermaidLine)
+        LiveMarkdownCodeSyntaxHighlighter.apply(
+            in: mermaidStorage,
+            nsText: mermaidLine as NSString,
+            lineRange: NSRange(location: 0, length: (mermaidLine as NSString).length),
+            language: "mermaid",
+            theme: theme
+        )
+        let mmIdx = (mermaidLine as NSString).range(of: "%%").location
+        XCTAssertEqual(mermaidStorage.attribute(.foregroundColor, at: mmIdx, effectiveRange: nil) as? NSColor, theme.mutedInkColor)
+    }
+
+    func testStylerAppliesTableRowHorizontalRuleAndReferenceDefinitionAttributes() {
+        let theme = makeLiveTheme()
+        let source = "| Col |\n| --- |\n---\n[ref]: https://example.com"
+        let inactiveStorage = NSTextStorage(string: source)
+        MacLiveMarkdownStyler.applyLiveStyling(
+            to: inactiveStorage,
+            selection: NSRange(location: 0, length: 0),
+            theme: theme,
+            isFocused: false
+        )
+        let ns = source as NSString
+        let hrIdx = ns.range(of: "---\n").location
+        XCTAssertNotNil(inactiveStorage.attribute(.leafspanHorizontalRule, at: hrIdx, effectiveRange: nil))
+        let refIdx = ns.range(of: "[ref]:").location
+        let collapsedParagraph = inactiveStorage.attribute(.paragraphStyle, at: refIdx, effectiveRange: nil) as? NSParagraphStyle
+        XCTAssertEqual(collapsedParagraph?.maximumLineHeight ?? 0, 0.01, accuracy: 0.001)
+
+        let activeStorage = NSTextStorage(string: source)
+        MacLiveMarkdownStyler.applyLiveStyling(
+            to: activeStorage,
+            selection: NSRange(location: refIdx + 2, length: 0),
+            theme: theme,
+            isFocused: true
+        )
+        XCTAssertEqual(activeStorage.attribute(.foregroundColor, at: refIdx, effectiveRange: nil) as? NSColor, theme.syntaxRevealColor)
+    }
+
+    func testFindMatcherReplaceOneAndReplaceAllSupportRegexTemplatesAndWholeWord() throws {
+        let source = "foo_1 foo fooBar foo"
+        let replacedOne = try XCTUnwrap(
+            LiveMarkdownFindMatcher.replacingMatch(
+                at: 0,
+                in: source,
+                query: "foo",
+                replacement: "bar",
+                wholeWord: true
+            )
+        )
+        XCTAssertEqual(replacedOne.updated, "foo_1 bar fooBar foo")
+        XCTAssertEqual(replacedOne.matches.count, 1)
+
+        let regexSource = "item-12 item-34"
+        let replacedAll = try XCTUnwrap(
+            LiveMarkdownFindMatcher.replacingAll(
+                in: regexSource,
+                query: #"item-(\d+)"#,
+                replacement: "#$1",
+                useRegex: true
+            )
+        )
+        XCTAssertEqual(replacedAll.updated, "#12 #34")
+        XCTAssertEqual(replacedAll.replacedCount, 2)
+    }
 }

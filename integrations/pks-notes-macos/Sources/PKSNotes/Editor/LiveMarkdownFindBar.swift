@@ -2,251 +2,6 @@ import AppKit
 import LeafspanShared
 import SwiftUI
 
-struct LiveMarkdownJumpRequest: Equatable {
-    let utf16Offset: Int
-    var length: Int = 0
-    var claimFocus: Bool = true
-    var noteURL: URL? = nil
-    var documentIdentity: String? = nil
-    let sequence: UInt64
-
-    func matchesTarget(noteURL currentNoteURL: URL?, documentIdentity currentDocumentIdentity: String) -> Bool {
-        if let targetIdentity = documentIdentity, !targetIdentity.isEmpty {
-            return targetIdentity == currentDocumentIdentity
-        }
-        if let targetURL = noteURL {
-            return targetURL.standardizedFileURL == currentNoteURL?.standardizedFileURL
-        }
-        return true
-    }
-
-    func shouldPreserveAcrossIdentityChange(noteURL currentNoteURL: URL?, documentIdentity currentDocumentIdentity: String) -> Bool {
-        if let targetIdentity = documentIdentity, !targetIdentity.isEmpty {
-            return targetIdentity == currentDocumentIdentity
-        }
-        if let targetURL = noteURL {
-            return targetURL.standardizedFileURL == currentNoteURL?.standardizedFileURL
-        }
-        return false
-    }
-}
-
-struct SearchMatchJumpModifier: ViewModifier {
-    @ObservedObject var model: NotesModel
-    let isLivePreviewEngine: Bool
-    let showingMindMap: Bool
-    @FocusState.Binding var editorFocused: Bool
-    @Binding var liveEditorJumpRequest: LiveMarkdownJumpRequest?
-    @Binding var pendingMarkdownReveal: MarkdownEditorRevealRequest?
-    let applyPendingReveal: () -> Void
-
-    func body(content: Content) -> some View {
-        content.onChange(of: model.matchJumpSequence) { _, _ in
-            guard let hit = model.activeMatch,
-                  let selected = model.selected,
-                  model.externalBody == nil,
-                  !model.loadingNote,
-                  !showingMindMap else { return }
-            let stdSelected = selected.standardizedFileURL
-            guard hit.localFileURL?.standardizedFileURL == stdSelected else { return }
-            let effectiveMode = isLivePreviewEngine ? .edit : DocumentReadingModeStore.effectiveMode(for: stdSelected.path)
-            guard effectiveMode == .edit || effectiveMode == .split else { return }
-            guard let matchRange = MarkdownSearchMatchLocator.matchRange(
-                in: model.draft,
-                headingPath: hit.headingPath,
-                snippet: hit.snippet,
-                query: model.matchedQuery
-            ) else { return }
-            editorFocused = true
-            liveEditorJumpRequest = LiveMarkdownJumpRequest(
-                utf16Offset: matchRange.location,
-                length: matchRange.length,
-                claimFocus: true,
-                noteURL: stdSelected,
-                documentIdentity: model.documentIdentity,
-                sequence: (liveEditorJumpRequest?.sequence ?? 0) &+ 1
-            )
-        }
-    }
-}
-
-extension LiveMarkdownTextEditor {
-    struct StructureSyncResult: Equatable, Sendable {
-        let updatedText: String
-        let frontmatter: LeafspanLiveFrontmatterSummary?
-        let richBlocks: [LeafspanLiveRichBlock]
-        let segments: [MacLiveDocumentSegment]
-        let referenceDefinitions: [String: String]
-        let editingBlockIDs: Set<String>
-        let lastSplicedTextHash: Int
-        let lastSplicedTextLength: Int
-    }
-
-    nonisolated static func resetSpliceDedupSentinel(hash: inout Int, length: inout Int) {
-        hash = 0
-        length = -1
-    }
-
-    nonisolated static func consumeSpliceDedupSentinel(for newValue: String, hash: Int, length: inout Int) -> Bool {
-        let len = (newValue as NSString).length
-        if newValue.hashValue == hash && len == length {
-            length = -1
-            return true
-        }
-        return false
-    }
-
-    nonisolated static func computeTableSaveSync(
-        in currentText: String,
-        table: LeafspanLiveMarkdownTable,
-        updatedTable: LeafspanLiveMarkdownTable,
-        previousBlocks: [LeafspanLiveRichBlock],
-        editingBlockIDs: Set<String>
-    ) -> StructureSyncResult {
-        let updatedText = updatedTable.replacing(in: currentText)
-        let updatedBlocks = mightContainRichBlock(updatedText) ? LeafspanLiveMarkdownEngine.parse(updatedText).richBlocks : []
-        let nextEditingIDs: Set<String>
-        if updatedBlocks.isEmpty {
-            nextEditingIDs = []
-        } else if let editedBlock = previousBlocks.first(where: { $0.range == table.range }) {
-            let replacementLen = (updatedText as NSString).length - (currentText as NSString).length + table.range.length
-            nextEditingIDs = LeafspanLiveMarkdownEngine.remappingEditingBlockIDs(
-                editingBlockIDs,
-                previousBlocks: previousBlocks,
-                editedBlock: editedBlock,
-                updatedBlocks: updatedBlocks,
-                replacementUTF16Length: replacementLen
-            )
-        } else {
-            nextEditingIDs = LeafspanLiveRichBlock.remappingShiftedEditingIDs(
-                editingBlockIDs,
-                previousBlocks: previousBlocks,
-                updatedBlocks: updatedBlocks
-            )
-        }
-        let frontmatter = updatedText.hasPrefix("---") ? LeafspanLiveMarkdownEngine.extractFrontmatter(in: updatedText) : nil
-        let segments = updatedBlocks.isEmpty ? [] : MacLiveDocumentSegment.split(text: updatedText, richBlocks: updatedBlocks)
-        let refs = updatedText.contains("]:") ? LeafspanLiveMarkdownEngine.extractReferenceDefinitions(in: updatedText) : [:]
-        let textChanged = updatedText != currentText
-        return StructureSyncResult(
-            updatedText: updatedText,
-            frontmatter: frontmatter,
-            richBlocks: updatedBlocks,
-            segments: segments,
-            referenceDefinitions: refs,
-            editingBlockIDs: nextEditingIDs,
-            lastSplicedTextHash: textChanged ? updatedText.hashValue : 0,
-            lastSplicedTextLength: textChanged ? (updatedText as NSString).length : -1
-        )
-    }
-
-    nonisolated static func computeRichBlockSourceUpdateSync(
-        in currentText: String,
-        block: LeafspanLiveRichBlock,
-        updatedBlockSource: String,
-        previousBlocks: [LeafspanLiveRichBlock],
-        editingBlockIDs: Set<String>
-    ) -> StructureSyncResult? {
-        let currentNS = currentText as NSString
-        guard block.range.location >= 0, NSMaxRange(block.range) <= currentNS.length else { return nil }
-        var remaining = editingBlockIDs
-        remaining.remove(block.id)
-        let updatedText = currentNS.replacingCharacters(in: block.range, with: updatedBlockSource)
-        let updatedBlocks = mightContainRichBlock(updatedText) ? LeafspanLiveMarkdownEngine.parse(updatedText).richBlocks : []
-        let nextEditingIDs: Set<String>
-        if updatedBlocks.isEmpty {
-            nextEditingIDs = []
-        } else {
-            nextEditingIDs = LeafspanLiveMarkdownEngine.remappingEditingBlockIDs(
-                remaining,
-                previousBlocks: previousBlocks,
-                editedBlock: block,
-                updatedBlocks: updatedBlocks,
-                replacementUTF16Length: (updatedBlockSource as NSString).length
-            )
-        }
-        let frontmatter = updatedText.hasPrefix("---") ? LeafspanLiveMarkdownEngine.extractFrontmatter(in: updatedText) : nil
-        let segments = updatedBlocks.isEmpty ? [] : MacLiveDocumentSegment.split(text: updatedText, richBlocks: updatedBlocks)
-        let refs = updatedText.contains("]:") ? LeafspanLiveMarkdownEngine.extractReferenceDefinitions(in: updatedText) : [:]
-        let textChanged = updatedText != currentText
-        return StructureSyncResult(
-            updatedText: updatedText,
-            frontmatter: frontmatter,
-            richBlocks: updatedBlocks,
-            segments: segments,
-            referenceDefinitions: refs,
-            editingBlockIDs: nextEditingIDs,
-            lastSplicedTextHash: textChanged ? updatedText.hashValue : 0,
-            lastSplicedTextLength: textChanged ? (updatedText as NSString).length : -1
-        )
-    }
-}
-
-struct LiveMarkdownSegmentFocus: Equatable {
-    let stableID: String
-    let localOffset: Int
-    var length: Int = 0
-    var claimFocus: Bool = true
-    let sequence: UInt64
-}
-
-enum LiveMarkdownCoordinatorSupport {
-    static func makeLiveTheme(_ theme: NotesTheme, fontSize: CGFloat, lineSpacing: CGFloat) -> LeafspanLiveMarkdownTheme {
-        let ink = NSColor(theme.ink)
-        let link = NSColor(theme.linkColor)
-        return LeafspanLiveMarkdownTheme(
-            bodyFontSize: fontSize,
-            lineSpacing: lineSpacing,
-            useSerifFont: theme.typography.design == .serif,
-            inkColor: ink,
-            mutedInkColor: ink.withAlphaComponent(0.58),
-            syntaxRevealColor: ink.withAlphaComponent(0.38),
-            accentColor: link,
-            linkColor: link,
-            codeBackgroundColor: NSColor(theme.codeBackground),
-            codeTextColor: ink,
-            highlightBackgroundColor: NSColor.systemYellow.withAlphaComponent(0.28)
-        )
-    }
-
-    static func applyTypingAttributes(
-        to textView: LiveMarkdownNSTextView,
-        storage: NSTextStorage,
-        savedSelection: NSRange,
-        theme: NotesTheme,
-        fontSize: CGFloat,
-        lineSpacing: CGFloat
-    ) {
-        let fallbackFont: NSFont
-        if theme.typography.design == .serif,
-           let descriptor = NSFont.systemFont(ofSize: fontSize).fontDescriptor.withDesign(.serif),
-           let serifFont = NSFont(descriptor: descriptor, size: fontSize) {
-            fallbackFont = serifFont
-        } else {
-            fallbackFont = NSFont.systemFont(ofSize: fontSize)
-        }
-        let baseParagraph = NSMutableParagraphStyle()
-        baseParagraph.lineSpacing = lineSpacing
-        baseParagraph.paragraphSpacing = max(4, lineSpacing * 0.65)
-        var resolvedTyping: [NSAttributedString.Key: Any] = [
-            .font: fallbackFont,
-            .foregroundColor: NSColor(theme.ink),
-            .paragraphStyle: baseParagraph
-        ]
-        if storage.length > 0 {
-            let sampleIndex = savedSelection.location > 0 ? min(savedSelection.location - 1, storage.length - 1) : 0
-            let attrs = storage.attributes(at: sampleIndex, effectiveRange: nil)
-            if let sampledFont = attrs[.font] as? NSFont, sampledFont.pointSize >= 1.0 { resolvedTyping[.font] = sampledFont }
-            if let sampledColor = attrs[.foregroundColor] as? NSColor, sampledColor != .clear { resolvedTyping[.foregroundColor] = sampledColor }
-            if let sampledParagraph = attrs[.paragraphStyle] as? NSParagraphStyle,
-               sampledParagraph.maximumLineHeight == 0 || sampledParagraph.maximumLineHeight >= 1.0 {
-                resolvedTyping[.paragraphStyle] = sampledParagraph
-            }
-        }
-        textView.typingAttributes = resolvedTyping
-    }
-}
-
 enum LiveMarkdownFindHistory {
     static let storageKey = "leafspan.macos.find.recentQueries"
     static let maxEntries = 8
@@ -360,32 +115,17 @@ enum LiveMarkdownFindMatcher {
         useRegex: Bool = false
     ) -> (updated: String, matches: [NSRange], nextIndex: Int)? {
         let ns = text as NSString
-        let regex = useRegex ? (try? compiledRegex(for: query, caseSensitive: caseSensitive)) : nil
-        let regexMatches = regex.map {
-            $0.matches(in: text, options: [], range: NSRange(location: 0, length: ns.length))
-                .filter { $0.range.location != NSNotFound && (!wholeWord || matchesWholeWordBoundaries($0.range, in: ns)) }
-        }
-        let currentMatches = regexMatches?.map(\.range) ?? matchRanges(
-            for: query,
+        let resolved = resolveMatches(in: text, query: query, caseSensitive: caseSensitive, wholeWord: wholeWord, useRegex: useRegex)
+        guard !resolved.ranges.isEmpty else { return nil }
+        let safeIndex = min(max(0, index), resolved.ranges.count - 1)
+        let targetRange = resolved.ranges[safeIndex]
+        let effectiveReplacement = resolvedReplacement(
+            for: safeIndex,
             in: text,
-            caseSensitive: caseSensitive,
-            wholeWord: wholeWord,
-            useRegex: useRegex
+            template: replacement,
+            regex: resolved.regex,
+            regexMatches: resolved.regexMatches
         )
-        guard !currentMatches.isEmpty else { return nil }
-        let safeIndex = min(max(0, index), currentMatches.count - 1)
-        let targetRange = currentMatches[safeIndex]
-        let effectiveReplacement: String
-        if let regex, let checkingResult = regexMatches?[safeIndex] {
-            effectiveReplacement = regex.replacementString(
-                for: checkingResult,
-                in: text,
-                offset: 0,
-                template: replacement
-            )
-        } else {
-            effectiveReplacement = replacement
-        }
         let updated = ns.replacingCharacters(in: targetRange, with: effectiveReplacement)
         let remainingMatches = matchRanges(
             for: query,
@@ -412,37 +152,54 @@ enum LiveMarkdownFindMatcher {
         wholeWord: Bool = false,
         useRegex: Bool = false
     ) -> (updated: String, replacedCount: Int)? {
+        let resolved = resolveMatches(in: text, query: query, caseSensitive: caseSensitive, wholeWord: wholeWord, useRegex: useRegex)
+        guard !resolved.ranges.isEmpty else { return nil }
+        let mutable = NSMutableString(string: text)
+        for idx in resolved.ranges.indices.reversed() {
+            let effectiveReplacement = resolvedReplacement(
+                for: idx,
+                in: text,
+                template: replacement,
+                regex: resolved.regex,
+                regexMatches: resolved.regexMatches
+            )
+            mutable.replaceCharacters(in: resolved.ranges[idx], with: effectiveReplacement)
+        }
+        return (mutable as String, resolved.ranges.count)
+    }
+
+    private static func resolveMatches(
+        in text: String,
+        query: String,
+        caseSensitive: Bool,
+        wholeWord: Bool,
+        useRegex: Bool
+    ) -> (regex: NSRegularExpression?, regexMatches: [NSTextCheckingResult]?, ranges: [NSRange]) {
         let ns = text as NSString
         let regex = useRegex ? (try? compiledRegex(for: query, caseSensitive: caseSensitive)) : nil
         let regexMatches = regex.map {
             $0.matches(in: text, options: [], range: NSRange(location: 0, length: ns.length))
                 .filter { $0.range.location != NSNotFound && (!wholeWord || matchesWholeWordBoundaries($0.range, in: ns)) }
         }
-        let currentMatches = regexMatches?.map(\.range) ?? matchRanges(
+        let ranges = regexMatches?.map(\.range) ?? matchRanges(
             for: query,
             in: text,
             caseSensitive: caseSensitive,
             wholeWord: wholeWord,
             useRegex: useRegex
         )
-        guard !currentMatches.isEmpty else { return nil }
-        let mutable = NSMutableString(string: text)
-        for idx in currentMatches.indices.reversed() {
-            let range = currentMatches[idx]
-            let effectiveReplacement: String
-            if let regex, let checkingResult = regexMatches?[idx] {
-                effectiveReplacement = regex.replacementString(
-                    for: checkingResult,
-                    in: text,
-                    offset: 0,
-                    template: replacement
-                )
-            } else {
-                effectiveReplacement = replacement
-            }
-            mutable.replaceCharacters(in: range, with: effectiveReplacement)
-        }
-        return (mutable as String, currentMatches.count)
+        return (regex, regexMatches, ranges)
+    }
+
+    private static func resolvedReplacement(
+        for index: Int,
+        in text: String,
+        template: String,
+        regex: NSRegularExpression?,
+        regexMatches: [NSTextCheckingResult]?
+    ) -> String {
+        guard let regex, let checkingResult = regexMatches?[index] else { return template }
+        return regex.replacementString(for: checkingResult, in: text, offset: 0, template: template)
     }
 
     private static func compiledRegex(for query: String, caseSensitive: Bool) throws -> NSRegularExpression {
@@ -772,460 +529,5 @@ struct LiveMarkdownFindBar: View {
         .accessibilityLabel(helpText)
         .accessibilityValue(isOn.wrappedValue ? (isChinese ? "已开启" : "On") : (isChinese ? "已关闭" : "Off"))
         .accessibilityIdentifier(identifier)
-    }
-}
-
-struct LiveMarkdownTagCapsuleBar: View {
-    let frontmatter: LeafspanLiveFrontmatterSummary
-    let accentColor: Color
-    let inkColor: Color
-    let surfaceColor: Color
-    let onTap: (() -> Void)?
-
-    var body: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 6) {
-                Button {
-                    onTap?()
-                } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: "tag")
-                            .font(.system(size: 10.5, weight: .semibold))
-                        if frontmatter.tags.isEmpty {
-                            Text("\(AppLanguage.current.text("Properties")) (\(frontmatter.propertyCount))")
-                                .font(.system(size: 11, weight: .medium))
-                        }
-                    }
-                    .foregroundStyle(accentColor)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 3.5)
-                    .background(Capsule().fill(accentColor.opacity(0.12)))
-                }
-                .buttonStyle(.plain)
-                .disabled(onTap == nil)
-                .accessibilityLabel(AppLanguage.current.text("Properties"))
-
-                ForEach(frontmatter.tags, id: \.self) { tag in
-                    Button {
-                        onTap?()
-                    } label: {
-                        Text("#\(tag)")
-                            .font(.system(size: 11, weight: .medium))
-                            .foregroundStyle(inkColor.opacity(0.82))
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 3.5)
-                            .background(Capsule().fill(surfaceColor))
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(onTap == nil)
-                }
-            }
-            .padding(.bottom, 8)
-        }
-    }
-}
-
-@MainActor
-final class ClassicSourceFocusController {
-    weak var textView: NSTextView?
-    private(set) var lastHandledJumpSequence: UInt64 = 0
-    private(set) var lastHandledFindSequence: UInt64 = 0
-    private(set) var focusGeneration: UInt64 = 0
-    private(set) var activeDocumentIdentity: String = ""
-    private var selectionObserver: NSObjectProtocol?
-    private var textObserver: NSObjectProtocol?
-    private var lastHasMarkedText = false
-    var onMarkedTextChanged: ((Bool) -> Void)?
-
-    deinit {
-        if let selectionObserver {
-            NotificationCenter.default.removeObserver(selectionObserver)
-        }
-        if let textObserver {
-            NotificationCenter.default.removeObserver(textObserver)
-        }
-    }
-
-    private func removeObservers() {
-        if let selectionObserver {
-            NotificationCenter.default.removeObserver(selectionObserver)
-            self.selectionObserver = nil
-        }
-        if let textObserver {
-            NotificationCenter.default.removeObserver(textObserver)
-            self.textObserver = nil
-        }
-    }
-
-    func syncMarkedTextState(forceNotify: Bool = false) {
-        let marked = textView?.hasMarkedText() ?? false
-        if forceNotify || marked != lastHasMarkedText {
-            lastHasMarkedText = marked
-            onMarkedTextChanged?(marked)
-        }
-    }
-
-    func attach(_ textView: NSTextView) {
-        guard self.textView !== textView else {
-            syncMarkedTextState()
-            return
-        }
-        removeObservers()
-        self.textView = textView
-        syncMarkedTextState(forceNotify: true)
-        selectionObserver = NotificationCenter.default.addObserver(
-            forName: NSTextView.didChangeSelectionNotification,
-            object: textView,
-            queue: .main
-        ) { [weak self] _ in
-            MainActor.assumeIsolated {
-                self?.syncMarkedTextState()
-            }
-        }
-        textObserver = NotificationCenter.default.addObserver(
-            forName: NSText.didChangeNotification,
-            object: textView,
-            queue: .main
-        ) { [weak self] _ in
-            MainActor.assumeIsolated {
-                self?.syncMarkedTextState()
-            }
-        }
-    }
-
-    func updateDocumentIdentity(_ identity: String) {
-        guard activeDocumentIdentity != identity else { return }
-        activeDocumentIdentity = identity
-        focusGeneration &+= 1
-    }
-
-    func invalidate() {
-        focusGeneration &+= 1
-        removeObservers()
-        if lastHasMarkedText {
-            lastHasMarkedText = false
-            onMarkedTextChanged?(false)
-        }
-        textView = nil
-    }
-
-    nonisolated static func shouldApplyDeferredReclaim(
-        scheduledGeneration: UInt64,
-        currentGeneration: UInt64,
-        scheduledSequence: UInt64,
-        currentSequence: UInt64,
-        scheduledDocumentIdentity: String,
-        currentDocumentIdentity: String,
-        isAttachedToWindow: Bool
-    ) -> Bool {
-        guard isAttachedToWindow else { return false }
-        guard scheduledGeneration == currentGeneration else { return false }
-        guard scheduledSequence == currentSequence else { return false }
-        return scheduledDocumentIdentity == currentDocumentIdentity
-    }
-
-    nonisolated static func shouldApplyDeferredFind(
-        scheduledGeneration: UInt64,
-        currentGeneration: UInt64,
-        scheduledDocumentIdentity: String,
-        currentDocumentIdentity: String,
-        isAttachedToWindow: Bool
-    ) -> Bool {
-        guard isAttachedToWindow else { return false }
-        guard scheduledGeneration == currentGeneration else { return false }
-        return scheduledDocumentIdentity == currentDocumentIdentity
-    }
-
-    func acknowledgeFindSequence(_ sequence: UInt64) {
-        if sequence > lastHandledFindSequence {
-            lastHandledFindSequence = sequence
-        }
-    }
-
-    @discardableResult
-    func applyFindRequestIfNeeded(
-        sequence: UInt64,
-        currentDocumentIdentity: String,
-        fallbackTextView: NSTextView? = nil
-    ) -> Bool {
-        guard sequence != 0, sequence != lastHandledFindSequence else { return false }
-        updateDocumentIdentity(currentDocumentIdentity)
-        let target = textView ?? fallbackTextView
-        guard let target, target.window != nil else { return false }
-        lastHandledFindSequence = sequence
-        focusGeneration &+= 1
-        let scheduledGeneration = focusGeneration
-        let scheduledIdentity = activeDocumentIdentity
-        Task { @MainActor [weak self, weak target] in
-            await Task.yield()
-            guard let self, let target,
-                  Self.shouldApplyDeferredFind(
-                      scheduledGeneration: scheduledGeneration,
-                      currentGeneration: self.focusGeneration,
-                      scheduledDocumentIdentity: scheduledIdentity,
-                      currentDocumentIdentity: self.activeDocumentIdentity,
-                      isAttachedToWindow: target.window != nil
-                  ) else { return }
-            target.usesFindBar = true
-            target.window?.makeFirstResponder(target)
-            let action = NSMenuItem()
-            action.tag = Int(NSTextFinder.Action.showFindInterface.rawValue)
-            target.performFindPanelAction(action)
-        }
-        return true
-    }
-
-    @discardableResult
-    func applyJumpRequestIfNeeded(
-        _ req: LiveMarkdownJumpRequest?,
-        currentNoteURL: URL?,
-        currentDocumentIdentity: String
-    ) -> Bool {
-        updateDocumentIdentity(currentDocumentIdentity)
-        guard let textView,
-              textView.window != nil,
-              let req,
-              LiveMarkdownTextEditor.shouldApplyPlainTextJump(
-                  req,
-                  isPlainTextMode: true,
-                  lastHandledSequence: lastHandledJumpSequence,
-                  currentNoteURL: currentNoteURL,
-                  currentDocumentIdentity: currentDocumentIdentity
-              ) else {
-            return false
-        }
-        lastHandledJumpSequence = req.sequence
-        focusGeneration &+= 1
-        let scheduledGeneration = focusGeneration
-        let scheduledSequence = req.sequence
-        let maxLen = (textView.string as NSString).length
-        let safeLoc = min(max(0, req.utf16Offset), maxLen)
-        let safeLen = min(max(0, req.length), maxLen - safeLoc)
-        let clamped = NSRange(location: safeLoc, length: safeLen)
-        if req.claimFocus {
-            textView.window?.makeFirstResponder(textView)
-        }
-        textView.setSelectedRange(clamped)
-        textView.scrollRangeToVisible(clamped)
-        if clamped.length > 0 { textView.showFindIndicator(for: clamped) }
-        if req.claimFocus {
-            DispatchQueue.main.async { [weak self, weak textView] in
-                guard let self, let textView,
-                      Self.shouldApplyDeferredReclaim(
-                          scheduledGeneration: scheduledGeneration,
-                          currentGeneration: self.focusGeneration,
-                          scheduledSequence: scheduledSequence,
-                          currentSequence: self.lastHandledJumpSequence,
-                          scheduledDocumentIdentity: currentDocumentIdentity,
-                          currentDocumentIdentity: self.activeDocumentIdentity,
-                          isAttachedToWindow: textView.window != nil
-                      ),
-                      textView.window?.firstResponder !== textView else { return }
-                textView.window?.makeFirstResponder(textView)
-                let currentLen = (textView.string as NSString).length
-                let loc = min(clamped.location, currentLen)
-                let len = min(clamped.length, currentLen - loc)
-                let updatedRange = NSRange(location: loc, length: len)
-                textView.setSelectedRange(updatedRange)
-                textView.scrollRangeToVisible(updatedRange)
-            }
-        }
-        return true
-    }
-}
-
-struct ClassicSourceEmptyPlaceholderOverlay: View {
-    let text: String
-    let hasMarkedText: Bool
-    let isChineseLocale: Bool
-    let bodySize: CGFloat
-    let design: Font.Design
-    let ink: Color
-    var leadingPadding: CGFloat = NotesGeometry.markdownLineFragmentPadding
-    var topPadding: CGFloat = NotesGeometry.markdownSectionVerticalInset
-
-    var body: some View {
-        if let placeholder = LiveMarkdownNSTextView.emptyDocumentPlaceholder(
-            for: text,
-            hasMarkedText: hasMarkedText,
-            showsPlaceholder: true,
-            isChineseLocale: isChineseLocale
-        ) {
-            HStack(spacing: 0) {
-                if placeholder.isHeadingStub {
-                    Text("# ").hidden()
-                }
-                Text(placeholder.text)
-            }
-            .font(.system(size: bodySize, design: design))
-            .foregroundColor(ink.opacity(0.36))
-            .padding(.leading, leadingPadding)
-            .padding(.top, topPadding)
-            .allowsHitTesting(false)
-        }
-    }
-}
-
-struct LeafspanAdaptiveMarkdownEditor: View {
-    @AppStorage(LeafspanMarkdownEditorEngineMode.userDefaultsKey)
-    private var editorEngineModeRaw = LeafspanMarkdownEditorEngineMode.livePreview.rawValue
-    @AppStorage(AppLanguage.defaultsKey)
-    private var languageRaw = AppLanguage.system.rawValue
-
-    @Binding var text: String
-    @FocusState.Binding var editorFocused: Bool
-    let theme: NotesTheme
-    let fontAdjustment: CGFloat
-    let lineAdjustment: CGFloat
-    let onOpenTags: () -> Void
-    let onOpenLink: (URL) -> Bool
-    let onConfigureTextView: (NSTextView, NSScrollView) -> Void
-    var workspaceRoot: URL? = nil
-    var currentNoteURL: URL? = nil
-    var documentIdentity: String = ""
-    var layoutInsets: LiveMarkdownEditorLayoutInsets? = nil
-    var jumpRequest: LiveMarkdownJumpRequest? = nil
-    var findRequestSequence: UInt64 = 0
-    var onFocusDidBegin: (() -> Void)? = nil
-
-    @State private var classicFocusController = ClassicSourceFocusController()
-    @State private var classicHasMarkedText = false
-
-    private var bodySize: CGFloat { theme.typography.bodySize + fontAdjustment }
-    private var lineSpacingValue: CGFloat { CGFloat(max(0.08, theme.typography.lineSpacing + lineAdjustment) * 9) }
-    private var isChinese: Bool { (AppLanguage(rawValue: languageRaw) ?? .system).resolved == .simplifiedChinese }
-    private var effectiveDocumentIdentity: String {
-        documentIdentity.isEmpty ? (currentNoteURL?.standardizedFileURL.path ?? "") : documentIdentity
-    }
-
-    var body: some View {
-        if LeafspanMarkdownEditorEngineMode.restored(from: editorEngineModeRaw) == .livePreview {
-            LiveMarkdownTextEditor(
-                text: $text,
-                theme: theme,
-                fontSize: bodySize,
-                lineSpacing: lineSpacingValue,
-                onOpenTags: onOpenTags,
-                onOpenLink: onOpenLink,
-                onConfigureTextView: onConfigureTextView,
-                onResolveDroppedFileURLs: { LeafspanDropLinkFormatter.formatDroppedFileLinks($0, relativeTo: currentNoteURL, workspaceRoot: workspaceRoot) },
-                workspaceRoot: workspaceRoot,
-                currentNoteURL: currentNoteURL,
-                documentIdentity: documentIdentity,
-                layoutInsets: layoutInsets,
-                jumpRequest: jumpRequest,
-                findRequestSequence: findRequestSequence,
-                onFocusDidBegin: onFocusDidBegin
-            )
-            .onAppear {
-                classicFocusController.acknowledgeFindSequence(findRequestSequence)
-            }
-            .onChange(of: findRequestSequence) { _, seq in
-                classicFocusController.acknowledgeFindSequence(seq)
-            }
-        } else {
-            TextEditor(text: $text)
-                .focused($editorFocused)
-                .onChange(of: editorFocused) { _, focused in
-                    if focused { onFocusDidBegin?() }
-                }
-                .font(.system(size: bodySize, design: theme.typography.design))
-                .lineSpacing(lineSpacingValue)
-                .foregroundColor(theme.ink)
-                .tint(theme.linkColor)
-                .scrollContentBackground(.hidden)
-                .overlay(alignment: .topLeading) {
-                    ClassicSourceEmptyPlaceholderOverlay(
-                        text: text,
-                        hasMarkedText: classicHasMarkedText,
-                        isChineseLocale: isChinese,
-                        bodySize: bodySize,
-                        design: theme.typography.design,
-                        ink: theme.ink
-                    )
-                    .padding(.leading, layoutInsets?.horizontalInset ?? 0)
-                    .padding(.top, layoutInsets?.topInset ?? 0)
-                }
-                .background {
-                    EditorTextViewProbe { textView, scrollView in
-                        classicFocusController.onMarkedTextChanged = { hasMarked in
-                            if classicHasMarkedText != hasMarked {
-                                classicHasMarkedText = hasMarked
-                            }
-                        }
-                        classicFocusController.attach(textView)
-                        classicFocusController.updateDocumentIdentity(effectiveDocumentIdentity)
-                        onConfigureTextView(textView, scrollView)
-                        scrollView.hasHorizontalScroller = false
-                        LeafspanScrollChrome.apply(to: scrollView)
-                        if let insets = layoutInsets {
-                            let sideInset = LiveMarkdownEditorLayoutInsets.horizontalContainerInset(
-                                viewportWidth: scrollView.contentSize.width,
-                                contentWidth: insets.contentWidth,
-                                horizontalInset: insets.horizontalInset,
-                                trailingMinimumInset: insets.trailingMinimumInset
-                            )
-                            textView.textContainerInset = NSSize(
-                                width: sideInset,
-                                height: max(NotesGeometry.markdownSectionVerticalInset, insets.topInset)
-                            )
-                        }
-                        _ = classicFocusController.applyJumpRequestIfNeeded(
-                            jumpRequest,
-                            currentNoteURL: currentNoteURL,
-                            currentDocumentIdentity: effectiveDocumentIdentity
-                        )
-                        _ = classicFocusController.applyFindRequestIfNeeded(
-                            sequence: findRequestSequence,
-                            currentDocumentIdentity: effectiveDocumentIdentity
-                        )
-                    }
-                    .frame(width: 0, height: 0)
-                }
-                .onChange(of: jumpRequest) { _, req in
-                    _ = classicFocusController.applyJumpRequestIfNeeded(
-                        req,
-                        currentNoteURL: currentNoteURL,
-                        currentDocumentIdentity: effectiveDocumentIdentity
-                    )
-                }
-                .onChange(of: findRequestSequence) { _, seq in
-                    _ = classicFocusController.applyFindRequestIfNeeded(
-                        sequence: seq,
-                        currentDocumentIdentity: effectiveDocumentIdentity
-                    )
-                }
-                .onChange(of: effectiveDocumentIdentity) { _, identity in
-                    classicFocusController.updateDocumentIdentity(identity)
-                    _ = classicFocusController.applyJumpRequestIfNeeded(
-                        jumpRequest,
-                        currentNoteURL: currentNoteURL,
-                        currentDocumentIdentity: identity
-                    )
-                }
-                .onDisappear {
-                    classicFocusController.invalidate()
-                }
-        }
-    }
-}
-
-struct WorkspaceSearchDebounceModifier: ViewModifier {
-    let query: String
-    @Binding var sidebarTab: SidebarTab
-    let model: NotesModel
-
-    func body(content: Content) -> some View {
-        content.task(id: query) {
-            let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !trimmed.isEmpty else {
-                if !model.hits.isEmpty || model.searching || model.searchFailed { model.search() }
-                return
-            }
-            if sidebarTab != .search { sidebarTab = .search }
-            try? await Task.sleep(for: .milliseconds(220))
-            guard !Task.isCancelled else { return }
-            model.search()
-        }
     }
 }

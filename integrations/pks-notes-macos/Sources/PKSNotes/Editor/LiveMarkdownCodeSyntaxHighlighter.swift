@@ -115,93 +115,106 @@ enum LiveMarkdownCodeSyntaxHighlighter {
         var idx = start
         while idx < end {
             let ch = nsText.character(at: idx)
-
-            // Line comments (//, #, %%) consume the rest of the line.
-            if (style == .slash && ch == 47 && idx + 1 < end && nsText.character(at: idx + 1) == 47)
-                || (style == .hash && ch == 35)
-                || (style == .mermaid && ch == 37 && idx + 1 < end && nsText.character(at: idx + 1) == 37) {
-                storage.addAttribute(
-                    .foregroundColor,
-                    value: theme.mutedInkColor,
-                    range: NSRange(location: idx, length: end - idx)
-                )
+            if isLineCommentStart(ch, at: idx, in: nsText, end: end, style: style) {
+                storage.addAttribute(.foregroundColor, value: theme.mutedInkColor, range: NSRange(location: idx, length: end - idx))
                 return
             }
-
-            // Quoted string literal ("..." or '...').
             if ch == 34 || ch == 39 {
-                let quote = ch
-                var scan = idx + 1
-                var closed = false
-                while scan < end {
-                    let cur = nsText.character(at: scan)
-                    if cur == 92 { // backslash escape
-                        scan += 2
-                        continue
-                    }
-                    if cur == quote {
-                        scan += 1
-                        closed = true
-                        break
-                    }
-                    scan += 1
-                }
-                if closed {
-                    storage.addAttribute(
-                        .foregroundColor,
-                        value: liveCodeStringColor,
-                        range: NSRange(location: idx, length: scan - idx)
-                    )
-                    idx = scan
-                    continue
-                }
+                idx = highlightStringOrAdvance(at: idx, quote: ch, in: nsText, end: end, storage: storage)
+            } else if isIdentStart(ch) {
+                idx = highlightIdentifierToken(from: idx, in: nsText, end: end, storage: storage, accentColor: theme.accentColor)
+            } else if isDigit(ch) {
+                idx = highlightNumericToken(from: idx, in: nsText, start: start, end: end, storage: storage)
+            } else {
                 idx += 1
-                continue
             }
-
-            // Identifier / keyword token.
-            if isIdentStart(ch) {
-                var scan = idx + 1
-                while scan < end && isIdentContinue(nsText.character(at: scan)) {
-                    scan += 1
-                }
-                let tokenRange = NSRange(location: idx, length: scan - idx)
-                if tokenRange.length >= 2 && tokenRange.length <= 16 {
-                    let token = nsText.substring(with: tokenRange)
-                    if codeKeywords.contains(token) {
-                        storage.addAttribute(.foregroundColor, value: theme.accentColor, range: tokenRange)
-                    }
-                }
-                idx = scan
-                continue
-            }
-
-            // Numeric literal (\b\d+(?:\.\d+)?\b).
-            if isDigit(ch) {
-                let prevIsWord = idx > start && isIdentContinue(nsText.character(at: idx - 1))
-                var scan = idx + 1
-                while scan < end && isDigit(nsText.character(at: scan)) {
-                    scan += 1
-                }
-                if scan + 1 < end && nsText.character(at: scan) == 46 && isDigit(nsText.character(at: scan + 1)) {
-                    scan += 2
-                    while scan < end && isDigit(nsText.character(at: scan)) {
-                        scan += 1
-                    }
-                }
-                let nextIsWord = scan < end && isIdentContinue(nsText.character(at: scan))
-                if !prevIsWord && !nextIsWord {
-                    storage.addAttribute(
-                        .foregroundColor,
-                        value: liveCodeNumberColor,
-                        range: NSRange(location: idx, length: scan - idx)
-                    )
-                }
-                idx = scan
-                continue
-            }
-
-            idx += 1
         }
+    }
+
+    private static func isLineCommentStart(
+        _ ch: unichar,
+        at idx: Int,
+        in nsText: NSString,
+        end: Int,
+        style: CommentStyle
+    ) -> Bool {
+        switch style {
+        case .slash:
+            return ch == 47 && idx + 1 < end && nsText.character(at: idx + 1) == 47
+        case .hash:
+            return ch == 35
+        case .mermaid:
+            return ch == 37 && idx + 1 < end && nsText.character(at: idx + 1) == 37
+        }
+    }
+
+    private static func highlightStringOrAdvance(
+        at idx: Int,
+        quote: unichar,
+        in nsText: NSString,
+        end: Int,
+        storage: NSTextStorage
+    ) -> Int {
+        var scan = idx + 1
+        while scan < end {
+            let cur = nsText.character(at: scan)
+            if cur == 92 { // backslash escape
+                scan += 2
+                continue
+            }
+            if cur == quote {
+                let endIdx = scan + 1
+                storage.addAttribute(.foregroundColor, value: liveCodeStringColor, range: NSRange(location: idx, length: endIdx - idx))
+                return endIdx
+            }
+            scan += 1
+        }
+        return idx + 1
+    }
+
+    private static func highlightIdentifierToken(
+        from idx: Int,
+        in nsText: NSString,
+        end: Int,
+        storage: NSTextStorage,
+        accentColor: NSColor
+    ) -> Int {
+        var scan = idx + 1
+        while scan < end && isIdentContinue(nsText.character(at: scan)) {
+            scan += 1
+        }
+        let tokenRange = NSRange(location: idx, length: scan - idx)
+        if tokenRange.length >= 2 && tokenRange.length <= 16 {
+            let token = nsText.substring(with: tokenRange)
+            if codeKeywords.contains(token) {
+                storage.addAttribute(.foregroundColor, value: accentColor, range: tokenRange)
+            }
+        }
+        return scan
+    }
+
+    private static func highlightNumericToken(
+        from idx: Int,
+        in nsText: NSString,
+        start: Int,
+        end: Int,
+        storage: NSTextStorage
+    ) -> Int {
+        let prevIsWord = idx > start && isIdentContinue(nsText.character(at: idx - 1))
+        var scan = idx + 1
+        while scan < end && isDigit(nsText.character(at: scan)) {
+            scan += 1
+        }
+        if scan + 1 < end && nsText.character(at: scan) == 46 && isDigit(nsText.character(at: scan + 1)) {
+            scan += 2
+            while scan < end && isDigit(nsText.character(at: scan)) {
+                scan += 1
+            }
+        }
+        let nextIsWord = scan < end && isIdentContinue(nsText.character(at: scan))
+        if !prevIsWord && !nextIsWord {
+            storage.addAttribute(.foregroundColor, value: liveCodeNumberColor, range: NSRange(location: idx, length: scan - idx))
+        }
+        return scan
     }
 }
