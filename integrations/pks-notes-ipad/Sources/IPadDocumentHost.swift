@@ -13,6 +13,7 @@ struct IPadDocumentHost: View {
     @EnvironmentObject private var purchases: LeafspanProPurchases
     @EnvironmentObject private var workspace: IPadWorkspaceCoordinator
     @EnvironmentObject private var platform: IPadPlatformServices
+    @EnvironmentObject private var appLock: IPadAppLockController
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @FocusedValue(\.leafspanDocumentCommands) private var documentCommands
 
@@ -281,6 +282,14 @@ struct IPadDocumentHost: View {
                 pendingCompanionPickerFollowUp = nil
                 pendingInspectorFollowUp = nil
             }
+            .onChange(of: appLock.unlockedNotePaths) { _, _ in
+                if let doc = document, appLock.isNoteContentProtected(doc.url) { showsMarkdownExportSheet = false }
+                if let inspected = inspectedDocument, appLock.isNoteContentProtected(inspected.url) { foundation.closeInspector() }
+            }
+            .onChange(of: appLock.lockedNotePaths) { _, _ in
+                if let doc = document, appLock.isNoteContentProtected(doc.url) { showsMarkdownExportSheet = false }
+                if let inspected = inspectedDocument, appLock.isNoteContentProtected(inspected.url) { foundation.closeInspector() }
+            }
     }
 
     private func withCompanionAndAppearanceSheets<Content: View>(_ content: Content) -> some View {
@@ -333,7 +342,7 @@ struct IPadDocumentHost: View {
                     .environmentObject(appearance)
             }
             .sheet(isPresented: $showsMarkdownExportSheet) {
-                if let activeDoc = document, activeDoc.kind == .markdown {
+                if let activeDoc = document, activeDoc.kind == .markdown, !appLock.isNoteContentProtected(activeDoc.url) {
                     IPadMarkdownExportSheet(
                         document: activeDoc,
                         communityTheme: appearance.activeCommunityTheme,
@@ -344,8 +353,9 @@ struct IPadDocumentHost: View {
             .sheet(
                 isPresented: Binding(
                     get: {
-                        foundation.interaction.inspector == .properties
-                            || foundation.interaction.inspector == .relationships
+                        (foundation.interaction.inspector == .properties
+                            || foundation.interaction.inspector == .relationships)
+                            && inspectedDocument.map { !appLock.isNoteContentProtected($0.url) } == true
                     },
                     set: { isPresented in
                         if !isPresented,
@@ -477,107 +487,18 @@ struct IPadDocumentHost: View {
                 }
 
                 if let document {
-                    Menu {
-                        if document.kind == .markdown, let commands = documentCommands {
-                            Button {
-                                commands.toggleSplit()
-                            } label: {
-                                Label(
-                                    commands.isSplitActive
-                                        ? String(localized: "Exit Split View")
-                                        : String(localized: "Split View"),
-                                    systemImage: commands.isSplitActive ? "rectangle" : "rectangle.split.2x1"
-                                )
-                            }
-                            Divider()
-                        }
-
-                        if !eligibleCompanionDocuments.isEmpty {
-                            Button {
-                                isChoosingCompanion = true
-                            } label: {
-                                Label(String(localized: "Choose Companion…"), systemImage: "rectangle.split.2x1")
-                            }
-                            if foundation.isSplit {
-                                if horizontalSizeClass == .compact,
-                                   !(document.kind == .pdf && isPDFStudyNoteActive),
-                                   let compDoc = companionDocument {
-                                    Button {
-                                        swapPrimaryAndCompanion(current: document, companion: compDoc)
-                                    } label: {
-                                        Label(String(localized: "Swap Panes"), systemImage: "arrow.left.arrow.right")
-                                    }
-                                }
-                                Button(role: .destructive) {
-                                    withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
-                                        isPDFStudyNoteActive = false
-                                        foundation.activateCompanion(nil)
-                                    }
-                                } label: {
-                                    Label(String(localized: "Close Companion"), systemImage: "xmark.rectangle")
-                                }
-                            }
-                            Divider()
-                        }
-
-                        Button {
-                            foundation.setInspector(.properties)
-                        } label: {
-                            Label(String(localized: "Document Info"), systemImage: "info.circle")
-                        }
-
-                        Button {
-                            if purchases.allows(.relationships) {
-                                foundation.setInspector(.relationships)
-                            } else {
-                                showingProPaywall = true
-                            }
-                        } label: {
-                            Label(
-                                LeafspanProAccess.menuTitle(
-                                    String(localized: "Links & Backlinks"),
-                                    for: .relationships,
-                                    unlocked: purchases.allows(.relationships)
-                                ),
-                                systemImage: "link"
-                            )
-                        }
-
-                        if document.kind == .markdown {
-                            Button {
-                                showsMarkdownExportSheet = true
-                            } label: {
-                                Label(String(localized: "Export & Print…"), systemImage: "printer")
-                            }
-                            .accessibilityIdentifier("leafspan.host.markdownExport")
-                        }
-
-                        Button {
-                            platform.share(url: document.url)
-                        } label: {
-                            Label(String(localized: "Share"), systemImage: "square.and.arrow.up")
-                        }
-
-                        Divider()
-
-                        if horizontalSizeClass == .compact {
-                            Button {
-                                showsAppearancePopover = true
-                            } label: {
-                                Label(String(localized: "Appearance…"), systemImage: "textformat.size")
-                            }
-                        }
-
-                        Button {
-                            platform.requestSettings()
-                        } label: {
-                            Label(String(localized: "Settings…"), systemImage: "gearshape")
-                        }
-                    } label: {
-                        Image(systemName: "ellipsis.circle")
-                    }
-                    .accessibilityLabel(String(localized: "Document"))
-                    .accessibilityIdentifier("leafspan.host.documentMenu")
+                    IPadDocumentToolbarMenu(
+                        document: document,
+                        companionDocument: companionDocument,
+                        hasEligibleCompanions: !eligibleCompanionDocuments.isEmpty,
+                        documentCommands: documentCommands,
+                        isChoosingCompanion: $isChoosingCompanion,
+                        isPDFStudyNoteActive: $isPDFStudyNoteActive,
+                        showingProPaywall: $showingProPaywall,
+                        showsMarkdownExportSheet: $showsMarkdownExportSheet,
+                        showsAppearancePopover: $showsAppearancePopover,
+                        onSwapPanes: swapPrimaryAndCompanion
+                    )
                 }
             }
         }
@@ -746,7 +667,11 @@ struct IPadDocumentHost: View {
         case .quickOpen:
             platform.requestQuickOpen()
         case .documentInfo:
-            foundation.setInspector(.properties)
+            if let doc = document {
+                appLock.performAfterUnlock(for: doc) { foundation.setInspector(.properties) }
+            } else {
+                foundation.setInspector(.properties)
+            }
         case .setCompanion(let doc):
             performHostModalFollowUp(.openSplit(doc))
         case .clearCompanion:

@@ -173,6 +173,7 @@ struct IPadQuickOpenSheet: View {
     @EnvironmentObject private var workspace: IPadWorkspaceCoordinator
     @EnvironmentObject private var foundation: IPadWorkspaceFoundationState
     @EnvironmentObject private var appearance: IPadAppearanceStore
+    @EnvironmentObject private var appLock: IPadAppLockController
     @Environment(\.dismiss) private var dismiss
 
     @State private var query = ""
@@ -443,17 +444,26 @@ struct IPadQuickOpenSheet: View {
                             dismiss()
                         } label: {
                             VStack(alignment: .leading, spacing: 4) {
-                                Text(highlighted(hit.title))
-                                    .font(.subheadline.weight(.semibold))
-                                    .foregroundStyle(appearance.theme.ink)
-                                    .lineLimit(1)
+                                HStack(spacing: 5) {
+                                    Text(highlighted(hit.title))
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundStyle(appearance.theme.ink)
+                                        .lineLimit(1)
+                                    if let resolvedDoc, appLock.isNoteLocked(resolvedDoc.url) {
+                                        Image(systemName: "lock.fill")
+                                            .font(.system(size: 10, weight: .semibold))
+                                            .foregroundStyle(appearance.theme.accent)
+                                            .accessibilityLabel(String(localized: "Locked"))
+                                    }
+                                }
                                 if !hit.sourceLocation.isEmpty {
                                     Text(hit.sourceLocation)
                                         .font(.caption2)
                                         .foregroundStyle(appearance.theme.mutedInk)
                                         .lineLimit(1)
                                 }
-                                if let snippet = hit.snippet, !snippet.isEmpty {
+                                let isProtected = resolvedDoc.map { appLock.isNoteContentProtected($0.url) } ?? false
+                                if !isProtected, let snippet = hit.snippet, !snippet.isEmpty {
                                     Text(highlighted(snippet))
                                         .font(.caption)
                                         .foregroundStyle(appearance.theme.secondaryInk)
@@ -545,6 +555,7 @@ struct IPadQuickOpenSheet: View {
             return
         }
 
+        let protectedPaths = appLock.contentProtectedNotePaths
         isSearching = true
         searchTask = Task {
             try? await Task.sleep(for: .milliseconds(100))
@@ -554,20 +565,34 @@ struct IPadQuickOpenSheet: View {
                     indexedEntries: indexedEntries,
                     fallbackDocuments: fallbackDocuments
                 )
-                let hits = LeafspanPDFSearchNavigator.searchWorkspaceWithPDFs(
-                    entries: effectiveEntries,
-                    root: root,
-                    query: cleaned,
-                    cache: LeafspanWorkspaceSearchCache.shared
-                ).hits
-                return (hits, Set(effectiveEntries.map(\.id)))
+                let searchableEntries = IPadLockedNotePrivacyPolicy.filterSearchEntries(
+                    effectiveEntries,
+                    protectedPaths: protectedPaths
+                )
+                let hits = searchableEntries.isEmpty
+                    ? []
+                    : LeafspanPDFSearchNavigator.searchWorkspaceWithPDFs(
+                        entries: searchableEntries,
+                        root: root,
+                        query: cleaned,
+                        cache: LeafspanWorkspaceSearchCache.shared
+                    ).hits
+                return (hits, Set(searchableEntries.map(\.id)))
             }.value
             guard !Task.isCancelled else { return }
-            results = IPadQuickOpenSearchPolicy.mergeHits(
+            let liveProtected = appLock.contentProtectedNotePaths
+            let rawMerged = IPadQuickOpenSearchPolicy.mergeHits(
                 metadataHits: metadataHits,
                 searchHits: mergedHits,
                 instantHits: cappedInstantHits,
                 searchedEntryURIs: searchedURIs
+            )
+            results = IPadLockedNotePrivacyPolicy.sanitizedHits(
+                rawMerged,
+                protectedPaths: liveProtected,
+                resolveURL: { hit in
+                    (workspace.document(withID: hit.uri) ?? hit.localFileURL.flatMap { workspace.document(at: $0) })?.url
+                }
             )
             isSearching = false
         }

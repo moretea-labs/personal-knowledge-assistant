@@ -335,3 +335,142 @@ struct IPadOpenTabsStrip: View {
         }
     }
 }
+
+struct IPadDocumentToolbarMenu: View {
+    let document: LeafspanDocument
+    let companionDocument: LeafspanDocument?
+    let hasEligibleCompanions: Bool
+    let documentCommands: IPadDocumentCommandActions?
+    @Binding var isChoosingCompanion: Bool
+    @Binding var isPDFStudyNoteActive: Bool
+    @Binding var showingProPaywall: Bool
+    @Binding var showsMarkdownExportSheet: Bool
+    @Binding var showsAppearancePopover: Bool
+    let onSwapPanes: (LeafspanDocument, LeafspanDocument) -> Void
+
+    @EnvironmentObject private var foundation: IPadWorkspaceFoundationState
+    @EnvironmentObject private var purchases: LeafspanProPurchases
+    @EnvironmentObject private var platform: IPadPlatformServices
+    @EnvironmentObject private var appLock: IPadAppLockController
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+
+    var body: some View {
+        Menu {
+            if appLock.isNoteContentProtected(document.url) {
+                Button {
+                    Task { await appLock.unlockNote(at: document.url, title: document.name) }
+                } label: {
+                    Label(
+                        String(format: String(localized: "Unlock with %@"), appLock.biometryKind.displayName),
+                        systemImage: appLock.biometryKind.systemImage
+                    )
+                }
+                Divider()
+            } else {
+                unlockedDocumentItems
+                Divider()
+            }
+
+            if horizontalSizeClass == .compact {
+                Button {
+                    showsAppearancePopover = true
+                } label: {
+                    Label(String(localized: "Appearance…"), systemImage: "textformat.size")
+                }
+            }
+
+            Button {
+                platform.requestSettings()
+            } label: {
+                Label(String(localized: "Settings…"), systemImage: "gearshape")
+            }
+        } label: {
+            Image(systemName: "ellipsis.circle")
+        }
+        .accessibilityLabel(String(localized: "Document"))
+        .accessibilityIdentifier("leafspan.host.documentMenu")
+    }
+
+    @ViewBuilder
+    private var unlockedDocumentItems: some View {
+        if document.kind == .markdown, let commands = documentCommands {
+            Button {
+                commands.toggleSplit()
+            } label: {
+                Label(
+                    commands.isSplitActive
+                        ? String(localized: "Exit Split View")
+                        : String(localized: "Split View"),
+                    systemImage: commands.isSplitActive ? "rectangle" : "rectangle.split.2x1"
+                )
+            }
+            Divider()
+        }
+
+        if hasEligibleCompanions {
+            Button {
+                isChoosingCompanion = true
+            } label: {
+                Label(String(localized: "Choose Companion…"), systemImage: "rectangle.split.2x1")
+            }
+            if foundation.isSplit {
+                if horizontalSizeClass == .compact,
+                   !(document.kind == .pdf && isPDFStudyNoteActive),
+                   let compDoc = companionDocument {
+                    Button {
+                        onSwapPanes(document, compDoc)
+                    } label: {
+                        Label(String(localized: "Swap Panes"), systemImage: "arrow.left.arrow.right")
+                    }
+                }
+                Button(role: .destructive) {
+                    withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
+                        isPDFStudyNoteActive = false
+                        foundation.activateCompanion(nil)
+                    }
+                } label: {
+                    Label(String(localized: "Close Companion"), systemImage: "xmark.rectangle")
+                }
+            }
+            Divider()
+        }
+
+        Button {
+            foundation.setInspector(.properties)
+        } label: {
+            Label(String(localized: "Document Info"), systemImage: "info.circle")
+        }
+
+        Button {
+            if purchases.allows(.relationships) {
+                foundation.setInspector(.relationships)
+            } else {
+                showingProPaywall = true
+            }
+        } label: {
+            Label(
+                LeafspanProAccess.menuTitle(
+                    String(localized: "Links & Backlinks"),
+                    for: .relationships,
+                    unlocked: purchases.allows(.relationships)
+                ),
+                systemImage: "link"
+            )
+        }
+
+        if document.kind == .markdown {
+            Button {
+                showsMarkdownExportSheet = true
+            } label: {
+                Label(String(localized: "Export & Print…"), systemImage: "printer")
+            }
+            .accessibilityIdentifier("leafspan.host.markdownExport")
+        }
+
+        Button {
+            platform.share(url: document.url)
+        } label: {
+            Label(String(localized: "Share"), systemImage: "square.and.arrow.up")
+        }
+    }
+}

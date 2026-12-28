@@ -1,5 +1,6 @@
 import XCTest
 @testable import Leafspan
+@testable import LeafspanShared
 
 private final class StubAppLockEvaluator: IPadAppLockAuthEvaluating {
     var biometryKind: IPadBiometryKind = .faceID
@@ -273,5 +274,202 @@ final class LeafspanIPadAppLockTests: XCTestCase {
         XCTAssertFalse(controller.isNoteLocked(movedURL))
         XCTAssertTrue(controller.lockedNotePaths.isEmpty)
         XCTAssertTrue(controller.unlockedNotePaths.isEmpty)
+    }
+
+    func testProtectedNoteSearchPolicyFiltersEntriesAndStripsSnippets() {
+        let secretURL = makeTestNoteURL("Vault/SecretDiary.md").standardizedFileURL
+        let publicURL = makeTestNoteURL("PublicNote.md").standardizedFileURL
+        let secretDoc = LeafspanDocument(url: secretURL, kind: .markdown)
+        let publicDoc = LeafspanDocument(url: publicURL, kind: .markdown)
+        let entries = LeafspanSearchEntry.entries(from: [secretDoc, publicDoc])
+        let protectedPaths: Set<String> = [secretURL.path]
+
+        let filtered = IPadLockedNotePrivacyPolicy.filterSearchEntries(entries, protectedPaths: protectedPaths)
+        XCTAssertEqual(filtered.map(\.item.url), [publicURL])
+
+        let filteredDocs = IPadLockedNotePrivacyPolicy.filterDocuments([secretDoc, publicDoc], protectedPaths: protectedPaths)
+        XCTAssertEqual(filteredDocs.map(\.url), [publicURL])
+
+        let titleHits = IPadLockedNotePrivacyPolicy.titleOnlyMatches(
+            for: "Secret",
+            in: [secretDoc, publicDoc],
+            protectedPaths: protectedPaths
+        )
+        XCTAssertEqual(titleHits.count, 1)
+        XCTAssertEqual(titleHits.first?.uri, secretDoc.id)
+        XCTAssertNil(titleHits.first?.snippet)
+        XCTAssertNil(titleHits.first?.chunkId)
+
+        // Metadata queries (#tag or key:value) must never match locked notes.
+        XCTAssertTrue(
+            IPadLockedNotePrivacyPolicy.titleOnlyMatches(
+                for: "#secret",
+                in: [secretDoc, publicDoc],
+                protectedPaths: protectedPaths
+            ).isEmpty
+        )
+        XCTAssertTrue(
+            IPadLockedNotePrivacyPolicy.titleOnlyMatches(
+                for: "status:secret",
+                in: [secretDoc, publicDoc],
+                protectedPaths: protectedPaths
+            ).isEmpty
+        )
+
+        let leakedBodyHit = LeafspanSearchHit(
+            documentId: secretDoc.id,
+            chunkId: "chunk-1",
+            title: secretDoc.name,
+            uri: secretDoc.id,
+            sourceType: "local",
+            snippet: "confidential passphrase",
+            score: 1.0,
+            headingPath: "Secrets"
+        )
+        let titleOnlyHit = LeafspanSearchHit(
+            documentId: secretDoc.id,
+            chunkId: nil,
+            title: secretDoc.name,
+            uri: secretDoc.id,
+            sourceType: "local",
+            snippet: nil,
+            score: 0.95,
+            headingPath: nil
+        )
+        let publicHit = LeafspanSearchHit(
+            documentId: publicDoc.id,
+            chunkId: "chunk-2",
+            title: publicDoc.name,
+            uri: publicDoc.id,
+            sourceType: "local",
+            snippet: "ordinary text",
+            score: 0.8,
+            headingPath: nil
+        )
+
+        let sanitized = IPadLockedNotePrivacyPolicy.sanitizedHits(
+            [leakedBodyHit, titleOnlyHit, publicHit],
+            protectedPaths: protectedPaths,
+            resolveURL: { hit in hit.uri == secretDoc.id ? secretURL : publicURL }
+        )
+        XCTAssertEqual(sanitized, [titleOnlyHit, publicHit])
+    }
+
+    func testPerformAfterUnlockGatesProtectedDocumentAndFolderActions() async {
+        let controller = makeController()
+        let folderURL = makeTestNoteURL("PrivateFolder").standardizedFileURL
+        let secretURL = folderURL.appendingPathComponent("Locked.md").standardizedFileURL
+        let secretDoc = LeafspanDocument(url: secretURL, kind: .markdown)
+        let folderDoc = LeafspanDocument(url: folderURL, kind: .folder, children: [secretDoc])
+
+        _ = await controller.setNoteLocked(true, for: secretURL, title: secretDoc.name)
+        XCTAssertEqual(controller.protectedURLs(inFolder: folderURL), [secretURL])
+
+        var didRunSingle = false
+        evaluator.nextResult = .cancelled
+        controller.performAfterUnlock(for: secretDoc) {
+            didRunSingle = true
+        }
+        try? await Task.sleep(for: .milliseconds(40))
+        XCTAssertFalse(didRunSingle)
+        XCTAssertTrue(controller.isNoteContentProtected(secretURL))
+
+        evaluator.nextResult = .authenticated
+        controller.performAfterUnlock(for: secretDoc) {
+            didRunSingle = true
+        }
+        try? await Task.sleep(for: .milliseconds(40))
+        XCTAssertTrue(didRunSingle)
+        XCTAssertFalse(controller.isNoteContentProtected(secretURL))
+
+        controller.lockNoteNow(secretURL)
+        XCTAssertTrue(controller.isNoteContentProtected(secretURL))
+
+        var didRunBatch = false
+        evaluator.nextResult = .cancelled
+        controller.performAfterUnlock(forDocuments: [folderDoc], batchReason: "Unlock") {
+            didRunBatch = true
+        }
+        try? await Task.sleep(for: .milliseconds(40))
+        XCTAssertFalse(didRunBatch)
+
+        evaluator.nextResult = .authenticated
+        controller.performAfterUnlock(forDocuments: [folderDoc], batchReason: "Unlock") {
+            didRunBatch = true
+        }
+        try? await Task.sleep(for: .milliseconds(40))
+        XCTAssertTrue(didRunBatch)
+        XCTAssertFalse(controller.isNoteContentProtected(secretURL))
+    }
+
+    func testWorkspaceCoordinatorExcludesProtectedNotesFromTagAndBodySearch() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("leafspan-lock-search-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let secretURL = root.appendingPathComponent("VaultNote.md")
+        let publicURL = root.appendingPathComponent("PublicNote.md")
+        try "---\ntags: [\"#vaulttag\"]\nstatus: confidential\n---\nTopSecretToken inside locked body.\n".write(
+            to: secretURL,
+            atomically: true,
+            encoding: .utf8
+        )
+        try "---\ntags: [\"#publictag\"]\n---\nSharedTopic inside public body.\n".write(
+            to: publicURL,
+            atomically: true,
+            encoding: .utf8
+        )
+
+        let controller = makeController()
+        _ = await controller.setNoteLocked(true, for: secretURL, title: "VaultNote")
+
+        let coordinator = IPadWorkspaceCoordinator()
+        coordinator.contentProtectedNotePathsProvider = { [weak controller] in
+            controller?.contentProtectedNotePaths ?? []
+        }
+        coordinator.openWorkspaceForUITest(root)
+
+        // Wait for initial workspace scan & tag/search index build.
+        for _ in 0..<40 where coordinator.tagIndex == .empty || coordinator.flattenedOpenableDocuments.count < 2 {
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        XCTAssertEqual(coordinator.flattenedOpenableDocuments.count, 2)
+
+        // Protected note must not appear in tag filter or metadata search.
+        XCTAssertTrue(coordinator.documents(matchingTag: "vaulttag").isEmpty)
+        XCTAssertTrue(coordinator.metadataSearchHits(for: "#vaulttag").isEmpty)
+        XCTAssertTrue(coordinator.metadataSearchHits(for: "status:confidential").isEmpty)
+        XCTAssertEqual(coordinator.documents(matchingTag: "publictag").map(\.url.standardizedFileURL), [publicURL.standardizedFileURL])
+
+        // Body search for secret token must return zero hits while locked.
+        coordinator.updateSearch("TopSecretToken")
+        for _ in 0..<40 where coordinator.isSearching {
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        XCTAssertTrue(coordinator.searchResult.hits.isEmpty)
+
+        // Title search matches locked note by title only without leaking snippet.
+        coordinator.updateSearch("VaultNote")
+        for _ in 0..<40 where coordinator.isSearching {
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        XCTAssertEqual(coordinator.searchResult.hits.count, 1)
+        XCTAssertEqual(coordinator.searchResult.hits.first?.title, "VaultNote")
+        XCTAssertNil(coordinator.searchResult.hits.first?.snippet)
+
+        // After unlocking for the session, tag and body search work normally.
+        evaluator.nextResult = .authenticated
+        let unlocked = await controller.unlockNote(at: secretURL, title: "VaultNote")
+        XCTAssertTrue(unlocked)
+        XCTAssertEqual(coordinator.documents(matchingTag: "vaulttag").map(\.url.standardizedFileURL), [secretURL.standardizedFileURL])
+        XCTAssertEqual(coordinator.metadataSearchHits(for: "#vaulttag").count, 1)
+
+        coordinator.updateSearch("TopSecretToken")
+        for _ in 0..<40 where coordinator.isSearching {
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        XCTAssertEqual(coordinator.searchResult.hits.count, 1)
+        XCTAssertNotNil(coordinator.searchResult.hits.first?.snippet)
     }
 }

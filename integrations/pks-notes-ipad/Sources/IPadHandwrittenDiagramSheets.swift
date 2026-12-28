@@ -194,3 +194,98 @@ struct IPadHandwrittenEditConnectorSheet: View {
         .presentationDetents([.height(310)])
     }
 }
+
+struct IPadNewHandwrittenSheet: View {
+    let initialTitle: String
+    let onCreate: (String, LeafspanInkCanvasMode, LeafspanInkPaperPreset, LeafspanInkPageOrientation, LeafspanHandwrittenStarterTemplate) -> Void
+    let onCancel: () -> Void
+
+    @EnvironmentObject private var appearance: IPadAppearanceStore
+    @State private var title: String
+    @FocusState private var isTitleFocused: Bool
+    @State private var canvasMode: LeafspanInkCanvasMode = .paged
+    @State private var paperPreset: LeafspanInkPaperPreset = .a4
+    @State private var orientation: LeafspanInkPageOrientation = .portrait
+    @State private var starterTemplate: LeafspanHandwrittenStarterTemplate = .blank
+
+    init(
+        initialTitle: String,
+        onCreate: @escaping (String, LeafspanInkCanvasMode, LeafspanInkPaperPreset, LeafspanInkPageOrientation, LeafspanHandwrittenStarterTemplate) -> Void,
+        onCancel: @escaping () -> Void
+    ) {
+        self.initialTitle = initialTitle
+        self.onCreate = onCreate
+        self.onCancel = onCancel
+        _title = State(initialValue: initialTitle)
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    TextField(String(localized: "Handwritten Note Title"), text: $title)
+                        .focused($isTitleFocused)
+                        .accessibilityIdentifier("leafspan.prompt.textField")
+                        .submitLabel(.done)
+                        .onSubmit {
+                            onCreate(title, canvasMode, paperPreset, orientation, starterTemplate)
+                        }
+                }
+
+                Section(String(localized: "Canvas Mode")) {
+                    Picker(String(localized: "Canvas Mode"), selection: $canvasMode) {
+                        Label(String(localized: "Paged Notebook"), systemImage: "doc.on.doc")
+                            .tag(LeafspanInkCanvasMode.paged)
+                        Label(String(localized: "Infinite Canvas"), systemImage: "infinity")
+                            .tag(LeafspanInkCanvasMode.infinite)
+                    }
+                    .pickerStyle(.segmented)
+                }
+
+                Section(String(localized: "Starter Template")) {
+                    Picker(String(localized: "Starter Template"), selection: $starterTemplate) {
+                        ForEach(LeafspanHandwrittenStarterTemplate.allCases) { tpl in
+                            Text(tpl.localizedTitle).tag(tpl)
+                        }
+                    }
+                    .pickerStyle(.menu)
+                }
+
+                if canvasMode == .paged {
+                    Section(String(localized: "Paper Size")) {
+                        Picker(String(localized: "Paper Size"), selection: $paperPreset) {
+                            Text("A4").tag(LeafspanInkPaperPreset.a4)
+                            Text("A3").tag(LeafspanInkPaperPreset.a3)
+                            Text("B5").tag(LeafspanInkPaperPreset.b5)
+                            Text("16:9").tag(LeafspanInkPaperPreset.widescreen16x9)
+                        }
+                        .pickerStyle(.segmented)
+
+                        Picker(String(localized: "Orientation"), selection: $orientation) {
+                            Text(String(localized: "Portrait")).tag(LeafspanInkPageOrientation.portrait)
+                            Text(String(localized: "Landscape")).tag(LeafspanInkPageOrientation.landscape)
+                        }
+                        .pickerStyle(.segmented)
+                    }
+                }
+            }
+            .navigationTitle(String(localized: "New Handwritten Note"))
+            .navigationBarTitleDisplayMode(.inline)
+            .onAppear {
+                isTitleFocused = true
+            }
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(String(localized: "Cancel"), action: onCancel)
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(String(localized: "Create")) {
+                        onCreate(title, canvasMode, paperPreset, orientation, starterTemplate)
+                    }
+                    .fontWeight(.semibold)
+                    .accessibilityIdentifier("leafspan.prompt.confirm")
+                }
+            }
+        }
+    }
+}

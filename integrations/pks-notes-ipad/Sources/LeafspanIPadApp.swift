@@ -72,6 +72,9 @@ struct LeafspanIPadApp: App {
                     }
                 }
                 .onChange(of: appLock.lockedNotePaths) { _, _ in
+                    if !workspace.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        workspace.updateSearch(workspace.searchQuery)
+                    }
                     Task {
                         await spotlight.syncDocuments(
                             workspace.flattenedOpenableDocuments,
@@ -79,6 +82,11 @@ struct LeafspanIPadApp: App {
                             appLockEnabled: appLock.isEnabled,
                             lockedNotePaths: appLock.lockedNotePaths
                         )
+                    }
+                }
+                .onChange(of: appLock.unlockedNotePaths) { _, _ in
+                    if !workspace.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        workspace.updateSearch(workspace.searchQuery)
                     }
                 }
                 .onChange(of: spotlight.isIndexingEnabled) { _, _ in

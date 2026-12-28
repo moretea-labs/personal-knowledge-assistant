@@ -64,6 +64,11 @@ final class IPadWorkspaceCoordinator: ObservableObject {
     private var shortNoteTask: Task<Void, Never>?
     private var didAttemptWorkspaceRestore = false
     var onDocumentLocationChanged: ((URL, URL?) -> Void)?
+    var contentProtectedNotePathsProvider: (() -> Set<String>)?
+
+    private var contentProtectedPaths: Set<String> {
+        contentProtectedNotePathsProvider?() ?? []
+    }
 
     func openWorkspace(_ url: URL) {
         activateWorkspace(url, persistBookmark: true)
@@ -451,11 +456,19 @@ final class IPadWorkspaceCoordinator: ObservableObject {
     func documents(matchingTag tag: String) -> [LeafspanDocument] {
         let matchedPaths = tagIndex.paths(matchingTag: tag, includeChildren: true)
         guard !matchedPaths.isEmpty else { return [] }
-        return markdownDocuments.filter { matchedPaths.contains($0.url.standardizedFileURL.path) }
+        let protectedPaths = contentProtectedPaths
+        return markdownDocuments.filter {
+            let path = $0.url.standardizedFileURL.path
+            return matchedPaths.contains(path) && !protectedPaths.contains(path)
+        }
     }
 
     func metadataSearchHits(for query: String) -> [LeafspanSearchHit] {
-        tagIndex.searchHits(forQuery: query, documentsByPath: documentsByPath)
+        let protectedPaths = contentProtectedPaths
+        let visibleDocsByPath = protectedPaths.isEmpty
+            ? documentsByPath
+            : documentsByPath.filter { !protectedPaths.contains($0.key) }
+        return tagIndex.searchHits(forQuery: query, documentsByPath: visibleDocsByPath)
     }
 
     func updateSearch(_ query: String) {
@@ -469,9 +482,21 @@ final class IPadWorkspaceCoordinator: ObservableObject {
             return
         }
 
+        let protectedPaths = contentProtectedPaths
         let metaHits = metadataSearchHits(for: trimmed)
-        if !metaHits.isEmpty {
-            searchResult = LeafspanWorkspaceSearch.Result(hits: metaHits)
+        let initialLockedHits = IPadLockedNotePrivacyPolicy.titleOnlyMatches(
+            for: trimmed,
+            in: flattenedOpenableDocuments,
+            protectedPaths: protectedPaths
+        )
+        if !metaHits.isEmpty || !initialLockedHits.isEmpty {
+            searchResult = LeafspanWorkspaceSearch.Result(
+                hits: IPadLockedNotePrivacyPolicy.mergeLibraryHits(
+                    metaHits: metaHits,
+                    searchHits: [],
+                    lockedTitleHits: initialLockedHits
+                )
+            )
         }
 
         let entries = searchEntries
@@ -492,12 +517,18 @@ final class IPadWorkspaceCoordinator: ObservableObject {
                     builtEntries = nil
                     effectiveEntries = entries
                 }
-                let result = LeafspanPDFSearchNavigator.searchWorkspaceWithPDFs(
-                    entries: effectiveEntries,
-                    root: root,
-                    query: trimmed,
-                    cache: LeafspanWorkspaceSearchCache.shared
+                let searchableEntries = IPadLockedNotePrivacyPolicy.filterSearchEntries(
+                    effectiveEntries,
+                    protectedPaths: protectedPaths
                 )
+                let result = searchableEntries.isEmpty
+                    ? LeafspanWorkspaceSearch.Result()
+                    : LeafspanPDFSearchNavigator.searchWorkspaceWithPDFs(
+                        entries: searchableEntries,
+                        root: root,
+                        query: trimmed,
+                        cache: LeafspanWorkspaceSearchCache.shared
+                    )
                 return (builtEntries, result)
             }
             let (builtEntries, result) = await withTaskCancellationHandler {
@@ -510,19 +541,27 @@ final class IPadWorkspaceCoordinator: ObservableObject {
             if let builtEntries, self.searchEntries.isEmpty {
                 self.searchEntries = builtEntries
             }
-            if !metaHits.isEmpty {
-                var seenURIs = Set<String>()
-                var mergedHits: [LeafspanSearchHit] = []
-                for hit in metaHits where seenURIs.insert(hit.uri).inserted {
-                    mergedHits.append(hit)
+            let liveProtectedPaths = contentProtectedPaths
+            let safeMetaHits = metadataSearchHits(for: trimmed)
+            let safeSearchHits = IPadLockedNotePrivacyPolicy.sanitizedHits(
+                result.hits,
+                protectedPaths: liveProtectedPaths,
+                resolveURL: { [weak self] hit in
+                    self?.document(withID: hit.uri)?.url ?? hit.localFileURL
                 }
-                for hit in result.hits where seenURIs.insert(hit.uri).inserted {
-                    mergedHits.append(hit)
-                }
-                searchResult = LeafspanWorkspaceSearch.Result(hits: mergedHits)
-            } else {
-                searchResult = result
-            }
+            )
+            let lockedTitleHits = IPadLockedNotePrivacyPolicy.titleOnlyMatches(
+                for: trimmed,
+                in: flattenedOpenableDocuments,
+                protectedPaths: liveProtectedPaths
+            )
+            searchResult = LeafspanWorkspaceSearch.Result(
+                hits: IPadLockedNotePrivacyPolicy.mergeLibraryHits(
+                    metaHits: safeMetaHits,
+                    searchHits: safeSearchHits,
+                    lockedTitleHits: lockedTitleHits
+                )
+            )
             isSearching = false
         }
     }

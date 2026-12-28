@@ -46,12 +46,16 @@ struct IPadLibraryDocumentContextMenu: View {
             }
             Divider()
             if item.kind == .markdown, let onEditTags {
-                Button { onEditTags(item) } label: {
+                Button {
+                    appLock.performAfterUnlock(for: item) { onEditTags(item) }
+                } label: {
                     Label(String(localized: "Manage Tags…"), systemImage: "tag")
                 }
             }
             Button { onRenameDocument(item) } label: { Label(String(localized: "Rename"), systemImage: "pencil") }
-            Button { workspace.duplicateDocument(item) } label: { Label(String(localized: "Duplicate"), systemImage: "doc.on.doc") }
+            Button {
+                appLock.performAfterUnlock(for: item) { workspace.duplicateDocument(item) }
+            } label: { Label(String(localized: "Duplicate"), systemImage: "doc.on.doc") }
             if let rootURL = workspace.root {
                 let rootPath = rootURL.standardized.path
                 let currentParentPath = (item.id as NSString).deletingLastPathComponent
@@ -87,7 +91,9 @@ struct IPadLibraryDocumentContextMenu: View {
                     Label(String(localized: "Download Locally"), systemImage: "icloud.and.arrow.down")
                 }
             }
-            Button { platform.share(url: item.url) } label: { Label(String(localized: "Share"), systemImage: "square.and.arrow.up") }
+            Button {
+                appLock.performAfterUnlock(for: item) { platform.share(url: item.url) }
+            } label: { Label(String(localized: "Share"), systemImage: "square.and.arrow.up") }
             Divider()
             Button(role: .destructive) { onDeleteDocument(item) } label: { Label(String(localized: "Delete"), systemImage: "trash") }
         } else if item.kind == .folder {
@@ -377,6 +383,7 @@ struct IPadLibrarySearchResultsShelf: View {
     @EnvironmentObject private var workspace: IPadWorkspaceCoordinator
     @EnvironmentObject private var foundation: IPadWorkspaceFoundationState
     @EnvironmentObject private var appearance: IPadAppearanceStore
+    @EnvironmentObject private var appLock: IPadAppLockController
 
     @Binding var searchVisibleLimit: Int
     let onOpenDocument: (LeafspanDocument) -> Void
@@ -400,9 +407,10 @@ struct IPadLibrarySearchResultsShelf: View {
             ScrollView {
                 LazyVStack(spacing: 8) {
                     ForEach(Array(visibleHits.enumerated()), id: \.element.id) { idx, hit in
+                        let resolvedDoc = workspace.document(withID: hit.uri)
+                            ?? hit.localFileURL.flatMap { workspace.document(at: $0) }
                         Button {
-                            if let doc = workspace.document(withID: hit.uri)
-                                ?? hit.localFileURL.flatMap({ workspace.document(at: $0) }) {
+                            if let doc = resolvedDoc {
                                 if let matchedPage = LeafspanPDFSearchNavigator.matchedPage(
                                     for: hit,
                                     isPDF: doc.kind == .pdf,
@@ -416,11 +424,20 @@ struct IPadLibrarySearchResultsShelf: View {
                             }
                         } label: {
                             VStack(alignment: .leading, spacing: 4) {
-                                Text(hit.title).font(.subheadline.weight(.semibold)).foregroundStyle(appearance.theme.ink).lineLimit(1)
+                                HStack(spacing: 5) {
+                                    Text(hit.title).font(.subheadline.weight(.semibold)).foregroundStyle(appearance.theme.ink).lineLimit(1)
+                                    if let doc = resolvedDoc, appLock.isNoteLocked(doc.url) {
+                                        Image(systemName: "lock.fill")
+                                            .font(.system(size: 10, weight: .semibold))
+                                            .foregroundStyle(appearance.theme.accent)
+                                            .accessibilityLabel(String(localized: "Locked"))
+                                    }
+                                }
                                 if !hit.sourceLocation.isEmpty {
                                     Text(hit.sourceLocation).font(.caption2).foregroundStyle(appearance.theme.mutedInk).lineLimit(1)
                                 }
-                                if let snippet = hit.snippet, !snippet.isEmpty {
+                                let isProtected = resolvedDoc.map { appLock.isNoteContentProtected($0.url) } ?? false
+                                if !isProtected, let snippet = hit.snippet, !snippet.isEmpty {
                                     Text(snippet).font(.caption).foregroundStyle(appearance.theme.secondaryInk).lineLimit(2)
                                 }
                             }

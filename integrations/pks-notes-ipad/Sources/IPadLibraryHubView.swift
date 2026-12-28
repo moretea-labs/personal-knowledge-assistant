@@ -5,6 +5,7 @@ struct IPadLibraryHubView: View {
     @EnvironmentObject private var workspace: IPadWorkspaceCoordinator
     @EnvironmentObject private var platform: IPadPlatformServices
     @EnvironmentObject private var appearance: IPadAppearanceStore
+    @EnvironmentObject private var appLock: IPadAppLockController
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
     let onOpenDocument: (LeafspanDocument) -> Void
@@ -401,15 +402,18 @@ struct IPadLibraryHubView: View {
             Button(String(localized: "Cancel"), role: .cancel) {}
             Button(String(localized: "Delete"), role: .destructive) {
                 let targets = selectedDocuments
-                var deletedCount = 0
-                for item in targets {
-                    if workspace.deleteDocument(item) {
+                appLock.performAfterUnlock(
+                    forDocuments: targets,
+                    batchReason: String(localized: "Unlock Leafspan to view your notes.")
+                ) {
+                    var deletedCount = 0
+                    for item in targets where workspace.deleteDocument(item) {
                         deletedCount += 1
                     }
-                }
-                exitSelectionMode()
-                if deletedCount > 0 {
-                    showShelfToast(String(format: String(localized: "Moved %d items to Recently Deleted"), deletedCount))
+                    exitSelectionMode()
+                    if deletedCount > 0 {
+                        showShelfToast(String(format: String(localized: "Moved %d items to Recently Deleted"), deletedCount))
+                    }
                 }
             }
         } message: {
