@@ -663,22 +663,11 @@ struct LocalImagePreview: View {
                 targetURL.stopAccessingSecurityScopedResource()
             }
         }
-        var coordinationError: NSError?
-        var writeError: Error?
-        let coordinator = NSFileCoordinator(filePresenter: nil)
-        coordinator.coordinate(
-            writingItemAt: targetURL,
-            options: .forReplacing,
-            error: &coordinationError
-        ) { coordinatedURL in
-            do {
-                try data.write(to: coordinatedURL, options: .atomic)
-            } catch {
-                writeError = error
-            }
-        }
-        if let writeError { throw writeError }
-        if let coordinationError { throw coordinationError }
+        try LeafspanCoordinatedFileIO.coordinatedWrite(
+            data,
+            to: targetURL,
+            forceCoordination: true
+        )
     }
 
     private func showToast(_ message: String) {

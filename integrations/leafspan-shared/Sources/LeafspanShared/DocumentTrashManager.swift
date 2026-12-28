@@ -200,7 +200,7 @@ public enum LeafspanDocumentTrashManager: Sendable {
 
         let byteSize = measureByteSize(at: resolvedSource, isDirectory: isDirectory, fileManager: fileManager)
         let entryDir = trashDir.appendingPathComponent(id, isDirectory: true)
-        try fileManager.createDirectory(at: entryDir, withIntermediateDirectories: true)
+        try LeafspanCoordinatedFileIO.coordinatedCreateDirectory(at: entryDir, withIntermediateDirectories: true, fileManager: fileManager)
 
         let record = LeafspanTrashedDocumentRecord(
             id: id,
@@ -342,7 +342,7 @@ public enum LeafspanDocumentTrashManager: Sendable {
             fileManager: fileManager
         )
         let parentDir = intendedDestination.deletingLastPathComponent()
-        try fileManager.createDirectory(at: parentDir, withIntermediateDirectories: true)
+        try LeafspanCoordinatedFileIO.coordinatedCreateDirectory(at: parentDir, withIntermediateDirectories: true, fileManager: fileManager)
 
         let (finalDestination, disambiguated) = try uniqueRestoreDestination(
             for: intendedDestination,

@@ -163,6 +163,55 @@ final class CloudWorkspaceCoordinatorBoundaryTests: XCTestCase {
         XCTAssertThrowsError(try LeafspanCoordinatedFileIO.coordinatedRead(from: missing, forceCoordination: true))
     }
 
+    func testCoordinatedCreateDirectoryRejectsSymlinksAndEvictedPlaceholders() throws {
+        let dir = try makeTempDir()
+        let external = try makeTempDir()
+
+        let liveLink = dir.appendingPathComponent("live-link", isDirectory: true)
+        try FileManager.default.createSymbolicLink(at: liveLink, withDestinationURL: external)
+        XCTAssertThrowsError(try LeafspanCoordinatedFileIO.coordinatedCreateDirectory(at: liveLink, forceCoordination: false))
+        XCTAssertThrowsError(try LeafspanCoordinatedFileIO.coordinatedCreateDirectory(at: liveLink, forceCoordination: true))
+
+        let danglingLink = dir.appendingPathComponent("dangling-link", isDirectory: true)
+        try FileManager.default.createSymbolicLink(
+            at: danglingLink,
+            withDestinationURL: external.appendingPathComponent("nonexistent", isDirectory: true)
+        )
+        XCTAssertThrowsError(try LeafspanCoordinatedFileIO.coordinatedCreateDirectory(at: danglingLink, forceCoordination: false))
+        XCTAssertThrowsError(try LeafspanCoordinatedFileIO.coordinatedCreateDirectory(at: danglingLink, forceCoordination: true))
+
+        let evictedDir = dir.appendingPathComponent("EvictedFolder", isDirectory: true)
+        let placeholder = LeafspanCloudFileInspector.hiddenICloudPlaceholderURL(for: evictedDir)
+        try Data().write(to: placeholder)
+        XCTAssertThrowsError(try LeafspanCoordinatedFileIO.coordinatedCreateDirectory(at: evictedDir, forceCoordination: false))
+        XCTAssertThrowsError(try LeafspanCoordinatedFileIO.coordinatedCreateDirectory(at: evictedDir, forceCoordination: true))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: evictedDir.path))
+    }
+
+    func testCoordinatedMoveRejectsSymlinkAndEvictedPlaceholderDestinations() throws {
+        let dir = try makeTempDir()
+        let external = try makeTempDir()
+        let source = dir.appendingPathComponent("source.md")
+        try Data("hello".utf8).write(to: source)
+
+        let symlinkDest = dir.appendingPathComponent("link-dest.md")
+        let externalTarget = external.appendingPathComponent("target.md")
+        try Data("external".utf8).write(to: externalTarget)
+        try FileManager.default.createSymbolicLink(at: symlinkDest, withDestinationURL: externalTarget)
+
+        XCTAssertThrowsError(try LeafspanCoordinatedFileIO.coordinatedMove(from: source, to: symlinkDest, forceCoordination: false))
+        XCTAssertThrowsError(try LeafspanCoordinatedFileIO.coordinatedMove(from: source, to: symlinkDest, forceCoordination: true))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: source.path))
+        XCTAssertEqual(try Data(contentsOf: externalTarget), Data("external".utf8))
+
+        let evictedDest = dir.appendingPathComponent("evicted.md")
+        try Data().write(to: LeafspanCloudFileInspector.hiddenICloudPlaceholderURL(for: evictedDest))
+        XCTAssertThrowsError(try LeafspanCoordinatedFileIO.coordinatedMove(from: source, to: evictedDest, forceCoordination: false))
+        XCTAssertThrowsError(try LeafspanCoordinatedFileIO.coordinatedMove(from: source, to: evictedDest, forceCoordination: true))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: source.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: evictedDest.path))
+    }
+
     // MARK: - LeafspanDocumentFilePresenter
 
     func testFilePresenterStartStopIdempotentMoveAndDeleteCallbacks() {

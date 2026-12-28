@@ -254,7 +254,7 @@ public enum LeafspanAttachmentTrashManager: Sendable {
             fileManager: fileManager
         )
         let parentDir = intendedDestination.deletingLastPathComponent()
-        try fileManager.createDirectory(at: parentDir, withIntermediateDirectories: true)
+        try LeafspanCoordinatedFileIO.coordinatedCreateDirectory(at: parentDir, withIntermediateDirectories: true, fileManager: fileManager)
 
         let (finalDestination, disambiguated) = try uniqueRestoreDestination(
             for: intendedDestination,
@@ -568,7 +568,7 @@ public enum LeafspanAttachmentImporter: Sendable {
             return nil
         }
         do {
-            try fileManager.createDirectory(at: folder, withIntermediateDirectories: true)
+            try LeafspanCoordinatedFileIO.coordinatedCreateDirectory(at: folder, withIntermediateDirectories: true, fileManager: fileManager)
             guard case .success(let resolvedFolder) = LeafspanPathSecurity.validateContainedURL(
                 folder,
                 in: root,

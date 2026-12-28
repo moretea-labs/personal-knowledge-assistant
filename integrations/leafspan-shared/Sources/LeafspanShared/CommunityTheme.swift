@@ -505,7 +505,7 @@ public struct LeafspanCommunityThemeStore: Sendable {
         guard !Self.isSymbolicLink(at: directoryURL) else {
             throw LeafspanCommunityThemeError.invalidFile
         }
-        try FileManager.default.createDirectory(at: directoryURL, withIntermediateDirectories: true)
+        try LeafspanCoordinatedFileIO.coordinatedCreateDirectory(at: directoryURL, withIntermediateDirectories: true)
         let targetURL = try validatedStoredFileURL(for: theme.id)
         try LeafspanCoordinatedFileIO.coordinatedWrite(encode(theme), to: targetURL)
         return theme
@@ -536,6 +536,9 @@ public struct LeafspanCommunityThemeStore: Sendable {
         let coordinator = NSFileCoordinator()
         coordinator.coordinate(writingItemAt: fileURL, options: [.forDeleting], error: &coordinatorError) { coordinatedURL in
             do {
+                if Self.isSymbolicLink(at: coordinatedURL) {
+                    throw LeafspanCommunityThemeError.invalidFile
+                }
                 if FileManager.default.fileExists(atPath: coordinatedURL.path) {
                     try FileManager.default.removeItem(at: coordinatedURL)
                 }

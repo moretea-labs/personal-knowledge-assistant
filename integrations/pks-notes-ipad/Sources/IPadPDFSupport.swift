@@ -30,7 +30,15 @@ actor IPadPDFWriteCoordinator {
 
     private func writeTempFile(to targetURL: URL, populate: (URL) -> Bool) -> Bool {
         let fm = FileManager.default
-        let dir = targetURL.deletingLastPathComponent()
+        let normalizedTarget = targetURL.standardizedFileURL
+        guard !LeafspanPathSecurity.isSymbolicLink(at: normalizedTarget, fileManager: fm) else {
+            return false
+        }
+        if !fm.fileExists(atPath: normalizedTarget.path),
+           LeafspanCloudFileInspector.hasEvictedPlaceholder(at: normalizedTarget, fileManager: fm) {
+            return false
+        }
+        let dir = normalizedTarget.deletingLastPathComponent()
         let tempURL = dir.appendingPathComponent(".\(targetURL.lastPathComponent).\(UUID().uuidString).tmp")
         defer { try? fm.removeItem(at: tempURL) }
 
@@ -54,6 +62,15 @@ actor IPadPDFWriteCoordinator {
             error: &coordinationError
         ) { coordinatedURL in
             do {
+                guard !LeafspanPathSecurity.isSymbolicLink(at: coordinatedURL, fileManager: fm) else {
+                    replaced = false
+                    return
+                }
+                if !fm.fileExists(atPath: coordinatedURL.path),
+                   LeafspanCloudFileInspector.hasEvictedPlaceholder(at: coordinatedURL, fileManager: fm) {
+                    replaced = false
+                    return
+                }
                 _ = try fm.replaceItemAt(coordinatedURL, withItemAt: tempURL)
                 replaced = true
             } catch {
@@ -63,10 +80,11 @@ actor IPadPDFWriteCoordinator {
         if replaced && coordinationError == nil {
             return true
         }
-        guard fm.fileExists(atPath: targetURL.path) else {
+        guard !LeafspanPathSecurity.isSymbolicLink(at: normalizedTarget, fileManager: fm),
+              fm.fileExists(atPath: normalizedTarget.path) else {
             return false
         }
-        if (try? fm.replaceItemAt(targetURL, withItemAt: tempURL)) != nil {
+        if (try? fm.replaceItemAt(normalizedTarget, withItemAt: tempURL)) != nil {
             return true
         }
         return false

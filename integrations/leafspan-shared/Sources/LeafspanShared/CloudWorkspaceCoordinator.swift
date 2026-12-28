@@ -283,11 +283,24 @@ public enum LeafspanCoordinatedFileIO: Sendable {
         fileManager: FileManager = .default
     ) throws {
         let target = url.standardizedFileURL
+        if LeafspanPathSecurity.isSymbolicLink(at: target, fileManager: fileManager) {
+            throw CocoaError(.fileWriteNoPermission)
+        }
         guard !fileManager.fileExists(atPath: target.path) else { return }
+        if LeafspanCloudFileInspector.hasEvictedPlaceholder(at: target, fileManager: fileManager) {
+            throw CocoaError(.fileWriteFileExists)
+        }
 
         let needsCoordination = forceCoordination
             || LeafspanCloudFileInspector.isCloudBackedURL(target, fileManager: fileManager)
         guard needsCoordination else {
+            if LeafspanPathSecurity.isSymbolicLink(at: target, fileManager: fileManager) {
+                throw CocoaError(.fileWriteNoPermission)
+            }
+            if !fileManager.fileExists(atPath: target.path),
+               LeafspanCloudFileInspector.hasEvictedPlaceholder(at: target, fileManager: fileManager) {
+                throw CocoaError(.fileWriteFileExists)
+            }
             try fileManager.createDirectory(
                 at: target,
                 withIntermediateDirectories: withIntermediateDirectories
@@ -304,7 +317,13 @@ public enum LeafspanCoordinatedFileIO: Sendable {
             error: &coordinationError
         ) { coordinatedURL in
             do {
+                if LeafspanPathSecurity.isSymbolicLink(at: coordinatedURL, fileManager: fileManager) {
+                    throw CocoaError(.fileWriteNoPermission)
+                }
                 if !fileManager.fileExists(atPath: coordinatedURL.path) {
+                    if LeafspanCloudFileInspector.hasEvictedPlaceholder(at: coordinatedURL, fileManager: fileManager) {
+                        throw CocoaError(.fileWriteFileExists)
+                    }
                     try fileManager.createDirectory(
                         at: coordinatedURL,
                         withIntermediateDirectories: withIntermediateDirectories
@@ -455,6 +474,9 @@ public enum LeafspanCoordinatedFileIO: Sendable {
     ) throws {
         let source = sourceURL.standardizedFileURL
         let destination = destinationURL.standardizedFileURL
+        if LeafspanPathSecurity.isSymbolicLink(at: destination, fileManager: fileManager) {
+            throw CocoaError(.fileWriteNoPermission)
+        }
         if !fileManager.fileExists(atPath: destination.path),
            LeafspanCloudFileInspector.hasEvictedPlaceholder(at: destination, fileManager: fileManager) {
             throw CocoaError(.fileWriteFileExists)
@@ -463,6 +485,13 @@ public enum LeafspanCoordinatedFileIO: Sendable {
             || LeafspanCloudFileInspector.isCloudBackedURL(source, fileManager: fileManager)
             || LeafspanCloudFileInspector.isCloudBackedURL(destination, fileManager: fileManager)
         guard needsCoordination else {
+            if LeafspanPathSecurity.isSymbolicLink(at: destination, fileManager: fileManager) {
+                throw CocoaError(.fileWriteNoPermission)
+            }
+            if !fileManager.fileExists(atPath: destination.path),
+               LeafspanCloudFileInspector.hasEvictedPlaceholder(at: destination, fileManager: fileManager) {
+                throw CocoaError(.fileWriteFileExists)
+            }
             try fileManager.moveItem(at: source, to: destination)
             return
         }
@@ -478,6 +507,13 @@ public enum LeafspanCoordinatedFileIO: Sendable {
             error: &coordinationError
         ) { coordinatedSource, coordinatedDestination in
             do {
+                if LeafspanPathSecurity.isSymbolicLink(at: coordinatedDestination, fileManager: fileManager) {
+                    throw CocoaError(.fileWriteNoPermission)
+                }
+                if !fileManager.fileExists(atPath: coordinatedDestination.path),
+                   LeafspanCloudFileInspector.hasEvictedPlaceholder(at: coordinatedDestination, fileManager: fileManager) {
+                    throw CocoaError(.fileWriteFileExists)
+                }
                 try fileManager.moveItem(at: coordinatedSource, to: coordinatedDestination)
                 coordinator.item(at: coordinatedSource, didMoveTo: coordinatedDestination)
             } catch {
