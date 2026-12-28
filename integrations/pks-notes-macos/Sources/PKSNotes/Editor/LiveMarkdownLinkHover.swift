@@ -13,18 +13,20 @@ enum LiveMarkdownLinkStyleHelper {
         case .externalWeb:
             attrs = [
                 .foregroundColor: theme.linkColor,
-                .underlineStyle: NSUnderlineStyle.single.rawValue
+                .underlineStyle: NSUnderlineStyle.single.rawValue,
+                .underlineColor: theme.linkColor.withAlphaComponent(0.42)
             ]
         case .sameDocumentAnchor:
             attrs = [
-                .foregroundColor: theme.accentColor.withAlphaComponent(0.9),
-                .underlineStyle: NSUnderlineStyle.single.rawValue | NSUnderlineStyle.patternDot.rawValue
+                .foregroundColor: theme.accentColor.withAlphaComponent(0.88),
+                .underlineStyle: NSUnderlineStyle.single.rawValue,
+                .underlineColor: theme.accentColor.withAlphaComponent(0.24)
             ]
         case .internalWorkspace:
             attrs = [
                 .foregroundColor: theme.accentColor,
-                .underlineStyle: NSUnderlineStyle.single.rawValue | NSUnderlineStyle.patternDash.rawValue,
-                .leafspanInlineCodeBackground: theme.accentColor.withAlphaComponent(0.08)
+                .underlineStyle: NSUnderlineStyle.single.rawValue,
+                .underlineColor: theme.accentColor.withAlphaComponent(0.26)
             ]
         }
         if let url = LeafspanWikiLinkCodec.linkURL(for: urlString) {
@@ -39,8 +41,8 @@ enum LiveMarkdownLinkStyleHelper {
     ) -> [NSAttributedString.Key: Any] {
         var attrs: [NSAttributedString.Key: Any] = [
             .foregroundColor: theme.accentColor,
-            .underlineStyle: NSUnderlineStyle.single.rawValue | NSUnderlineStyle.patternDash.rawValue,
-            .leafspanInlineCodeBackground: theme.accentColor.withAlphaComponent(0.08)
+            .underlineStyle: NSUnderlineStyle.single.rawValue,
+            .underlineColor: theme.accentColor.withAlphaComponent(0.26)
         ]
         if let url = LeafspanWikiLinkCodec.wikiLinkURL(for: target) {
             attrs[.link] = url
@@ -89,11 +91,11 @@ final class LiveMarkdownLinkHoverController {
     private var hoveredRange: NSRange?
 
     func installTrackingArea(on textView: NSTextView) {
-        if let existing = trackingArea {
-            textView.removeTrackingArea(existing)
+        if let existing = trackingArea, textView.trackingAreas.contains(existing) {
+            return
         }
         let area = NSTrackingArea(
-            rect: textView.bounds,
+            rect: .zero,
             options: [.activeInKeyWindow, .inVisibleRect, .mouseEnteredAndExited, .mouseMoved],
             owner: textView,
             userInfo: nil

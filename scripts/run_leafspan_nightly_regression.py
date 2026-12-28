@@ -563,7 +563,12 @@ def run_perf_benchmarks_stage(
     if not any(rec.name == "macos-tests" for rec in prior_records):
         standalone_log = run_dir / "perf-benchmarks-macos.log"
         cmd = wrap_coordinator(
-            ["swift", "test", "--filter", "MindMapViewportPerformanceTests"],
+            [
+                "swift",
+                "test",
+                "--filter",
+                "MindMapViewportPerformanceTests|DocumentSwitchAndScrollPerformanceTests",
+            ],
             coordinator,
             kind="portable-test",
         )
@@ -577,7 +582,7 @@ def run_perf_benchmarks_stage(
                 duration_sec=time.monotonic() - stage_start,
                 exit_code=code,
                 log_path=str(standalone_log),
-                error=f"MindMapViewportPerformanceTests failed (exit={code})",
+                error=f"macOS perf benchmark tests failed (exit={code})",
             )
 
     metrics = parse_perf_metrics_from_logs(log_texts, budgets)

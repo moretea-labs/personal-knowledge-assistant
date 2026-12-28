@@ -24,11 +24,85 @@ final class WindowCloseGuardTests: XCTestCase {
     func testTitlebarDoubleClickActionResolvesSystemDefaultsValues() {
         XCTAssertEqual(WindowTitlebarDoubleClickAction.resolve(defaultsValue: nil), .zoom)
         XCTAssertEqual(WindowTitlebarDoubleClickAction.resolve(defaultsValue: ""), .zoom)
+        XCTAssertEqual(WindowTitlebarDoubleClickAction.resolve(defaultsValue: "Fill"), .zoom)
         XCTAssertEqual(WindowTitlebarDoubleClickAction.resolve(defaultsValue: "Maximize"), .zoom)
         XCTAssertEqual(WindowTitlebarDoubleClickAction.resolve(defaultsValue: "Minimize"), .minimize)
         XCTAssertEqual(WindowTitlebarDoubleClickAction.resolve(defaultsValue: " Minimize \n"), .minimize)
         XCTAssertEqual(WindowTitlebarDoubleClickAction.resolve(defaultsValue: "None"), .none)
         XCTAssertEqual(WindowTitlebarDoubleClickAction.resolve(defaultsValue: " None "), .none)
+    }
+
+    func testTitlebarDoubleClickPolicyGuardsAgainstDragAndDuplicateZoom() {
+        let baseFrame = NSRect(x: 100, y: 100, width: 1000, height: 700)
+        let zoomedFrame = NSRect(x: 0, y: 0, width: 1440, height: 900)
+        let downPoint = NSPoint(x: 400, y: 690)
+
+        XCTAssertTrue(WindowTitlebarDoubleClickPolicy.shouldTrigger(
+            clickCount: 2,
+            isFullScreen: false,
+            inTitlebarBand: true,
+            isInteractiveControl: false,
+            mouseDownLocation: downPoint,
+            mouseUpLocation: NSPoint(x: 402, y: 691),
+            mouseDownWindowFrame: baseFrame,
+            currentWindowFrame: baseFrame
+        ))
+
+        // Reject if pointer dragged away between mouseDown and mouseUp.
+        XCTAssertFalse(WindowTitlebarDoubleClickPolicy.shouldTrigger(
+            clickCount: 2,
+            isFullScreen: false,
+            inTitlebarBand: true,
+            isInteractiveControl: false,
+            mouseDownLocation: downPoint,
+            mouseUpLocation: NSPoint(x: 420, y: 690),
+            mouseDownWindowFrame: baseFrame,
+            currentWindowFrame: baseFrame
+        ))
+
+        // Reject if macOS already changed the window frame on mouseDown (prevents zoom->revert).
+        XCTAssertFalse(WindowTitlebarDoubleClickPolicy.shouldTrigger(
+            clickCount: 2,
+            isFullScreen: false,
+            inTitlebarBand: true,
+            isInteractiveControl: false,
+            mouseDownLocation: downPoint,
+            mouseUpLocation: downPoint,
+            mouseDownWindowFrame: baseFrame,
+            currentWindowFrame: zoomedFrame
+        ))
+
+        // Reject interactive controls, non-titlebar clicks, and full-screen mode.
+        XCTAssertFalse(WindowTitlebarDoubleClickPolicy.shouldTrigger(
+            clickCount: 2,
+            isFullScreen: false,
+            inTitlebarBand: true,
+            isInteractiveControl: true,
+            mouseDownLocation: downPoint,
+            mouseUpLocation: downPoint,
+            mouseDownWindowFrame: baseFrame,
+            currentWindowFrame: baseFrame
+        ))
+        XCTAssertFalse(WindowTitlebarDoubleClickPolicy.shouldTrigger(
+            clickCount: 2,
+            isFullScreen: true,
+            inTitlebarBand: true,
+            isInteractiveControl: false,
+            mouseDownLocation: downPoint,
+            mouseUpLocation: downPoint,
+            mouseDownWindowFrame: baseFrame,
+            currentWindowFrame: baseFrame
+        ))
+        XCTAssertFalse(WindowTitlebarDoubleClickPolicy.shouldTrigger(
+            clickCount: 1,
+            isFullScreen: false,
+            inTitlebarBand: true,
+            isInteractiveControl: false,
+            mouseDownLocation: downPoint,
+            mouseUpLocation: downPoint,
+            mouseDownWindowFrame: baseFrame,
+            currentWindowFrame: baseFrame
+        ))
     }
 
     @MainActor

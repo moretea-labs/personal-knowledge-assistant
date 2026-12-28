@@ -41,6 +41,7 @@ struct LiveMarkdownTextEditor: View {
     var workspaceRoot: URL? = nil
     var currentNoteURL: URL? = nil
     var documentIdentity: String = ""
+    var layoutInsets: LiveMarkdownEditorLayoutInsets? = nil
     var jumpRequest: LiveMarkdownJumpRequest? = nil
     var findRequestSequence: UInt64 = 0
     var onFocusDidBegin: (() -> Void)? = nil
@@ -88,7 +89,10 @@ struct LiveMarkdownTextEditor: View {
     }
 
     nonisolated static func mightContainRichBlock(_ value: String) -> Bool {
-        if value.contains("![") || value.contains("$$") || value.contains("|") {
+        if value.contains("![") || value.contains("$$") {
+            return true
+        }
+        if value.contains("|") && hasPotentialPipeTableSeparatorLine(in: value) {
             return true
         }
         guard value.contains("```") || value.contains("~~~") else { return false }
@@ -102,6 +106,31 @@ struct LiveMarkdownTextEditor: View {
             || lower.contains("katex")
             || lower.contains("```tex")
             || lower.contains("~~~tex")
+    }
+
+    /// Every GFM pipe table requires a separator row containing only `|`, `-`, `:`, and
+    /// horizontal whitespace (with at least one `|` and one `-`). Scanning UTF-8 bytes
+    /// avoids false positives from wiki-links (`[[Note|Alias]]`) or prose `||`.
+    private nonisolated static func hasPotentialPipeTableSeparatorLine(in value: String) -> Bool {
+        var hasPipe = false
+        var hasDash = false
+        var validSepLine = true
+        for byte in value.utf8 {
+            if byte == 10 || byte == 13 {
+                if validSepLine && hasPipe && hasDash { return true }
+                hasPipe = false
+                hasDash = false
+                validSepLine = true
+            } else if validSepLine {
+                switch byte {
+                case 124: hasPipe = true   // '|'
+                case 45:  hasDash = true   // '-'
+                case 58, 32, 9: break      // ':', ' ', '\t'
+                default: validSepLine = false
+                }
+            }
+        }
+        return validSepLine && hasPipe && hasDash
     }
 
     private func applyStructureSyncResult(_ result: StructureSyncResult) {
@@ -122,10 +151,9 @@ struct LiveMarkdownTextEditor: View {
 
     private func refreshDocumentStructure(source: String? = nil) {
         let current = source ?? text
-        let nextFrontmatter = current.hasPrefix("---") ? LeafspanLiveMarkdownEngine.extractFrontmatter(in: current) : nil
-        if cachedFrontmatter != nextFrontmatter { cachedFrontmatter = nextFrontmatter }
-
         guard Self.mightContainRichBlock(current) else {
+            let nextFrontmatter = current.hasPrefix("---") ? LeafspanLiveMarkdownEngine.extractFrontmatter(in: current) : nil
+            if cachedFrontmatter != nextFrontmatter { cachedFrontmatter = nextFrontmatter }
             if !cachedRichBlocks.isEmpty { cachedRichBlocks = [] }
             if !cachedSegments.isEmpty {
                 cachedSegments = []
@@ -136,16 +164,24 @@ struct LiveMarkdownTextEditor: View {
             if !editingBlockIDs.isEmpty { editingBlockIDs.removeAll() }
             return
         }
-        let parsedBlocks = LiveMarkdownParsedDocumentCache.parse(current).richBlocks
-        if parsedBlocks != cachedRichBlocks { editingBlockIDs = LeafspanLiveRichBlock.remappingShiftedEditingIDs(editingBlockIDs, previousBlocks: cachedRichBlocks, updatedBlocks: parsedBlocks); cachedRichBlocks = parsedBlocks }
-        let nextSegments = parsedBlocks.isEmpty ? [] : MacLiveDocumentSegment.split(text: current, richBlocks: parsedBlocks)
-        if nextSegments != cachedSegments {
-            cachedSegments = nextSegments
+        let structure = LiveMarkdownParsedDocumentCache.structure(for: current)
+        if cachedFrontmatter != structure.frontmatter { cachedFrontmatter = structure.frontmatter }
+        if structure.richBlocks != cachedRichBlocks {
+            editingBlockIDs = LeafspanLiveRichBlock.remappingShiftedEditingIDs(
+                editingBlockIDs,
+                previousBlocks: cachedRichBlocks,
+                updatedBlocks: structure.richBlocks
+            )
+            cachedRichBlocks = structure.richBlocks
+        }
+        if structure.segments != cachedSegments {
+            cachedSegments = structure.segments
             cachedSegmentsVersion &+= 1
         }
         cachedSegmentsDocumentIdentity = effectiveDocumentIdentity
-        let nextRefs = current.contains("]:") ? LeafspanLiveMarkdownEngine.extractReferenceDefinitions(in: current) : [:]
-        if nextRefs != cachedReferenceDefinitions { cachedReferenceDefinitions = nextRefs }
+        if structure.referenceDefinitions != cachedReferenceDefinitions {
+            cachedReferenceDefinitions = structure.referenceDefinitions
+        }
     }
 
     private func scheduleDebouncedStructureRefresh() {
@@ -385,13 +421,11 @@ struct LiveMarkdownTextEditor: View {
         guard mightContainRichBlock(text) else {
             return ActiveSegmentState(richBlocks: [], segments: [], referenceDefinitions: [:])
         }
-        let parsedBlocks = LiveMarkdownParsedDocumentCache.parse(text).richBlocks
-        let nextSegments = parsedBlocks.isEmpty ? [] : MacLiveDocumentSegment.split(text: text, richBlocks: parsedBlocks)
-        let nextRefs = text.contains("]:") ? LeafspanLiveMarkdownEngine.extractReferenceDefinitions(in: text) : [:]
+        let structure = LiveMarkdownParsedDocumentCache.structure(for: text)
         return ActiveSegmentState(
-            richBlocks: parsedBlocks,
-            segments: nextSegments,
-            referenceDefinitions: nextRefs
+            richBlocks: structure.richBlocks,
+            segments: structure.segments,
+            referenceDefinitions: structure.referenceDefinitions
         )
     }
 
@@ -433,9 +467,16 @@ struct LiveMarkdownTextEditor: View {
                     },
                     onDismiss: { showingFindBar = false; findJumpRequest = nil }
                 )
+                .padding(.horizontal, layoutInsets?.horizontalInset ?? 0)
+                .padding(.top, layoutInsets != nil ? 10 : 0)
             }
             if let frontmatter = cachedFrontmatter, cachedSegmentsDocumentIdentity == effectiveDocumentIdentity {
                 LiveMarkdownTagCapsuleBar(frontmatter: frontmatter, accentColor: theme.linkColor, inkColor: theme.ink, surfaceColor: theme.codeBackground, onTap: onOpenTags)
+                    .frame(maxWidth: layoutInsets?.contentWidth ?? .infinity, alignment: .leading)
+                    .padding(.leading, layoutInsets?.horizontalInset ?? 0)
+                    .padding(.trailing, layoutInsets.map { max($0.horizontalInset, $0.trailingMinimumInset) } ?? 0)
+                    .padding(.top, layoutInsets != nil ? 12 : 0)
+                    .frame(maxWidth: .infinity, alignment: .center)
             }
             if activeState.richBlocks.isEmpty {
                 LiveMarkdownNSTextViewRepresentable(
@@ -443,6 +484,7 @@ struct LiveMarkdownTextEditor: View {
                     requestedFocusClaimsFirstResponder: requestedFocusClaimsFirstResponder,
                     theme: theme, fontSize: fontSize, lineSpacing: lineSpacing, isChinese: isChinese,
                     currentNoteURL: currentNoteURL, documentIdentity: effectiveDocumentIdentity,
+                    layoutInsets: layoutInsets,
                     onOpenLink: onOpenLink, onConfigureTextView: onConfigureTextView,
                     onResolveDroppedFileURLs: onResolveDroppedFileURLs, onFocusDidBegin: onFocusDidBegin
                 )
@@ -559,8 +601,20 @@ struct LiveMarkdownTextEditor: View {
                         }
                     }
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.bottom, 32)
+                .frame(maxWidth: layoutInsets?.contentWidth ?? .infinity, alignment: .leading)
+                .clipped()
+                .padding(.leading, layoutInsets?.horizontalInset ?? 0)
+                .padding(.trailing, layoutInsets.map { max($0.horizontalInset, $0.trailingMinimumInset) } ?? 0)
+                .padding(.top, layoutInsets?.topInset ?? 0)
+                .padding(.bottom, max(layoutInsets?.bottomInset ?? 0, 32))
+                .frame(maxWidth: .infinity, alignment: .top)
+                .background {
+                    EnclosingScrollViewProbe { scrollView in
+                        scrollView.hasHorizontalScroller = false
+                        LeafspanScrollChrome.apply(to: scrollView)
+                    }
+                    .frame(width: 0, height: 0)
+                }
             }
             .id(effectiveDocumentIdentity)
             .onAppear {

@@ -41,6 +41,7 @@ struct LiveMarkdownInlineNSTextViewRepresentable: NSViewRepresentable {
         textView.textContainer?.widthTracksTextView = true
         textView.textContainer?.containerSize = NSSize(width: 640, height: CGFloat.greatestFiniteMagnitude)
         textView.insertionPointColor = NSColor(theme.linkColor)
+        textView.linkTextAttributes = [.cursor: NSCursor.pointingHand]
         textView.isChineseLocale = isChinese
         textView.registerForDraggedTypes([.fileURL, .string])
         textView.onResolveDroppedFileURLs = onResolveDroppedFileURLs
@@ -71,8 +72,13 @@ struct LiveMarkdownInlineNSTextViewRepresentable: NSViewRepresentable {
 
     func updateNSView(_ textView: LiveMarkdownNSTextView, context: Context) {
         context.coordinator.parent = self
-        textView.insertionPointColor = NSColor(theme.linkColor)
-        textView.isChineseLocale = isChinese
+        let targetInsertionColor = NSColor(theme.linkColor)
+        if textView.insertionPointColor != targetInsertionColor {
+            textView.insertionPointColor = targetInsertionColor
+        }
+        if textView.isChineseLocale != isChinese {
+            textView.isChineseLocale = isChinese
+        }
         textView.onResolveDroppedFileURLs = onResolveDroppedFileURLs
 
         let noteChanged = context.coordinator.lastNoteURL != currentNoteURL
@@ -110,7 +116,8 @@ struct LiveMarkdownInlineNSTextViewRepresentable: NSViewRepresentable {
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, nsView: LiveMarkdownNSTextView, context: Context) -> CGSize? {
-        let targetWidth = max(200, proposal.width ?? max(nsView.bounds.width, 640))
+        let proposedWidth = proposal.width.map { max(1, $0) }
+        let targetWidth = proposedWidth ?? max(200, max(nsView.bounds.width, 640))
         let coord = context.coordinator
         let current = nsView.string
         let h = current.hashValue

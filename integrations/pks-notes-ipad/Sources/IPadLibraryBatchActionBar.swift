@@ -7,6 +7,7 @@ struct IPadLibraryBatchActionBar: View {
 
     let cachedDisplayedItems: [LeafspanDocument]
     @Binding var selectedDocumentIDs: Set<String>
+    let selectedDocuments: [LeafspanDocument]
     let selectedOpenableDocuments: [LeafspanDocument]
     let allSelectedAreFavorites: Bool
     let isCompact: Bool
@@ -17,7 +18,7 @@ struct IPadLibraryBatchActionBar: View {
     var body: some View {
         let count = selectedDocumentIDs.count
         let allSelected = !cachedDisplayedItems.isEmpty && count == cachedDisplayedItems.count
-        let movableDocs = selectedOpenableDocuments
+        let movableDocs = IPadLibraryBatchPolicy.movableDocuments(from: selectedDocuments)
         return IPadFloatingGlassPill(cornerRadius: 20) {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 10) {
@@ -68,44 +69,28 @@ struct IPadLibraryBatchActionBar: View {
                         systemImage: allSelectedAreFavorites ? "star.slash" : "star"
                     )
                     .font(.caption.weight(.medium))
-                    .foregroundStyle(movableDocs.isEmpty ? appearance.theme.mutedInk : appearance.theme.ink)
+                    .foregroundStyle(selectedOpenableDocuments.isEmpty ? appearance.theme.mutedInk : appearance.theme.ink)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 6)
                 }
                 .buttonStyle(.plain)
-                .disabled(movableDocs.isEmpty)
+                .disabled(selectedOpenableDocuments.isEmpty)
                 .accessibilityIdentifier("leafspan.library.batch.favorite")
 
                 if let rootURL = workspace.root {
-                    let excludedFolderIDs = selectedDocumentIDs
-                    let destinationFolders = workspace.allFolders.filter { !excludedFolderIDs.contains($0.id) }
+                    let destinationFolders = IPadLibraryBatchPolicy.destinationFolders(
+                        from: workspace.allFolders,
+                        excludingSelected: selectedDocuments
+                    )
                     Menu {
                         Button {
-                            var moved = 0
-                            for doc in movableDocs {
-                                if workspace.moveDocument(doc, toFolder: rootURL) {
-                                    moved += 1
-                                }
-                            }
-                            onExitSelectionMode()
-                            if moved > 0 {
-                                onShowToast(String(format: String(localized: "Moved %d items"), moved))
-                            }
+                            moveItems(movableDocs, to: rootURL)
                         } label: {
                             Label(String(localized: "Workspace Root"), systemImage: "house")
                         }
                         ForEach(destinationFolders) { folder in
                             Button {
-                                var moved = 0
-                                for doc in movableDocs {
-                                    if workspace.moveDocument(doc, toFolder: folder.url) {
-                                        moved += 1
-                                    }
-                                }
-                                onExitSelectionMode()
-                                if moved > 0 {
-                                    onShowToast(String(format: String(localized: "Moved %d items"), moved))
-                                }
+                                moveItems(movableDocs, to: folder.url)
                             } label: {
                                 Label(folder.name, systemImage: "folder")
                             }
@@ -155,6 +140,17 @@ struct IPadLibraryBatchActionBar: View {
                 .padding(.vertical, 6)
             }
             .fixedSize(horizontal: !isCompact, vertical: true)
+        }
+    }
+
+    private func moveItems(_ items: [LeafspanDocument], to destinationURL: URL) {
+        var moved = 0
+        for item in items where workspace.moveDocument(item, toFolder: destinationURL) {
+            moved += 1
+        }
+        onExitSelectionMode()
+        if moved > 0 {
+            onShowToast(String(format: String(localized: "Moved %d items"), moved))
         }
     }
 }

@@ -31,6 +31,9 @@ RULES = (
     "MAIN_THREAD_BLOCKING_CALL",
     "NON_PRIVATE_VIEW_STATE",
     "SYNC_CHILD_PROCESS_IN_RUNTIME",
+    "CUSTOM_SCROLLER_MISSING_OVERLAY_COMPAT",
+    "SCROLL_HITTEST_IN_VISIBLE_OFFSET",
+    "SHADOW_ON_CLIPPED_CONTENT_HOST",
 )
 
 RE_ANIMATION_START = re.compile(r"\.animation\s*\(")
@@ -46,6 +49,15 @@ RE_BLOCKING = re.compile(
 RE_NON_PRIVATE_STATE = re.compile(r"^\s*@(?:State|FocusState)\s+var\b")
 RE_VIEW_BODY = re.compile(r"\bvar\s+body\s*:\s*some\s+View\b")
 RE_TS_SYNC_SPAWN = re.compile(r"\b(?:execFileSync|execSync|spawnSync)\s*\(")
+RE_CUSTOM_SCROLLER_CLASS = re.compile(r"\bclass\s+\w+\s*:\s*NSScroller\b")
+RE_OVERLAY_COMPAT_TRUE = re.compile(
+    r"\boverride\s+class\s+var\s+isCompatibleWithOverlayScrollers\s*:\s*Bool\s*\{\s*(?:return\s+)?true\s*\}"
+)
+RE_CHAR_INDEX_FOR_INSERTION = re.compile(r"\bcharacterIndexForInsertion\s*\(")
+RE_VISIBLE_RECT_OR_SCROLL_CONTEXT = re.compile(r"\b(?:visibleRect|boundsDidChangeNotification|updateVisiblePosition)\b")
+RE_CLIPPED_CONTENT_HOST = re.compile(r"\b(?:DocumentContentInvalidationHost|auxiliaryListPanel)\s*\(")
+RE_SHADOW_MODIFIER = re.compile(r"\.shadow\s*\(")
+RE_BACKGROUND_BLOCK = re.compile(r"\.background\s*[\(\{]")
 
 
 def sanitize_swift_lines(lines: list[str]) -> list[str]:
@@ -453,7 +465,42 @@ def scan_swift(path: Path) -> list[tuple[str, int, str]]:
             findings.append(("MAIN_THREAD_BLOCKING_CALL", lineno, raw.strip()[:100]))
         if RE_NON_PRIVATE_STATE.search(line):
             findings.append(("NON_PRIVATE_VIEW_STATE", lineno, raw.strip()[:100]))
+        if RE_CUSTOM_SCROLLER_CLASS.search(line):
+            class_body = _extract_brace_block(sanitized, idx)
+            if not RE_OVERLAY_COMPAT_TRUE.search(class_body):
+                findings.append(("CUSTOM_SCROLLER_MISSING_OVERLAY_COMPAT", lineno, raw.strip()[:100]))
+        if RE_CHAR_INDEX_FOR_INSERTION.search(line):
+            window = "\n".join(sanitized[max(0, idx - 18) : min(len(sanitized), idx + 4)])
+            if RE_VISIBLE_RECT_OR_SCROLL_CONTEXT.search(window):
+                findings.append(("SCROLL_HITTEST_IN_VISIBLE_OFFSET", lineno, raw.strip()[:100]))
+        if RE_SHADOW_MODIFIER.search(line):
+            prev_lines = sanitized[max(0, idx - 28) : idx]
+            prev_window = "\n".join(prev_lines)
+            if RE_CLIPPED_CONTENT_HOST.search(prev_window) and ".clipShape(" in prev_window:
+                # Allow .shadow(...) inside a static .background { RoundedRectangle(...).fill(...).shadow(...) }
+                recent_bg = "\n".join(sanitized[max(0, idx - 12) : idx])
+                if not RE_BACKGROUND_BLOCK.search(recent_bg):
+                    findings.append(("SHADOW_ON_CLIPPED_CONTENT_HOST", lineno, raw.strip()[:100]))
     return findings
+
+
+def _extract_brace_block(sanitized_lines: list[str], start_idx: int, max_lines: int = 120) -> str:
+    depth = 0
+    seen_open = False
+    collected: list[str] = []
+    end_idx = min(len(sanitized_lines), start_idx + max_lines)
+    for idx in range(start_idx, end_idx):
+        line = sanitized_lines[idx]
+        collected.append(line)
+        for ch in line:
+            if ch == "{":
+                depth += 1
+                seen_open = True
+            elif ch == "}":
+                depth -= 1
+                if seen_open and depth <= 0:
+                    return "\n".join(collected)
+    return "\n".join(collected)
 
 
 def scan_ts(path: Path) -> list[tuple[str, int, str]]:

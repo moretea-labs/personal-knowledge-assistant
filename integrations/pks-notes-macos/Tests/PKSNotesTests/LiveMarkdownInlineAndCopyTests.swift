@@ -2494,7 +2494,7 @@ final class LiveMarkdownInlineAndCopyTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(clearance, 6.0, "Bullet dot must maintain >= 6pt breathing room before first glyph")
     }
 
-    func testWikiLinkOnlyDocumentEnablesInlineCodePillsDecorationFlag() {
+    func testLinksUseCleanSolidUnderlineWithoutBackgroundPillsOrDashedPatterns() {
         let theme = LeafspanLiveMarkdownTheme(
             bodyFontSize: 15,
             lineSpacing: 4,
@@ -2515,16 +2515,78 @@ final class LiveMarkdownInlineAndCopyTests: XCTestCase {
             theme: theme,
             isFocused: false
         )
-        XCTAssertTrue(wikiResult?.presentDecorations.contains(.inlineCodePills) == true)
+        XCTAssertFalse(wikiResult?.presentDecorations.contains(.inlineCodePills) == true)
+        let wikiRange = (wikiStorage.string as NSString).range(of: "01-欢迎与核心工作流")
+        XCTAssertNil(wikiStorage.attribute(.leafspanInlineCodeBackground, at: wikiRange.location, effectiveRange: nil))
+        XCTAssertNil(wikiStorage.attribute(.backgroundColor, at: wikiRange.location, effectiveRange: nil))
+        XCTAssertEqual(
+            wikiStorage.attribute(.underlineStyle, at: wikiRange.location, effectiveRange: nil) as? Int,
+            NSUnderlineStyle.single.rawValue
+        )
+        XCTAssertNotNil(wikiStorage.attribute(.underlineColor, at: wikiRange.location, effectiveRange: nil) as? NSColor)
 
-        let internalLinkStorage = NSTextStorage(string: "查看 [学习笔记](study-note.md)")
+        let internalLinkStorage = NSTextStorage(string: "查看 [学习笔记](study-note.md) 与 [外部](https://moretea-lab.tech) 与 [章节](#intro)")
         let internalResult = MacLiveMarkdownStyler.applyLiveStyling(
             to: internalLinkStorage,
             selection: NSRange(location: 0, length: 0),
             theme: theme,
             isFocused: false
         )
-        XCTAssertTrue(internalResult?.presentDecorations.contains(.inlineCodePills) == true)
+        XCTAssertFalse(internalResult?.presentDecorations.contains(.inlineCodePills) == true)
+        let ns = internalLinkStorage.string as NSString
+        for token in ["学习笔记", "外部", "章节"] {
+            let range = ns.range(of: token)
+            XCTAssertNil(internalLinkStorage.attribute(.leafspanInlineCodeBackground, at: range.location, effectiveRange: nil))
+            XCTAssertNil(internalLinkStorage.attribute(.backgroundColor, at: range.location, effectiveRange: nil))
+            XCTAssertEqual(
+                internalLinkStorage.attribute(.underlineStyle, at: range.location, effectiveRange: nil) as? Int,
+                NSUnderlineStyle.single.rawValue,
+                "Link '\(token)' should use a clean solid underline without dashed/dotted noise"
+            )
+        }
+    }
+
+    @MainActor
+    func testVerticalScrollViewCentersReadingColumnAndLocksHorizontalScroll() {
+        let insets = LiveMarkdownEditorLayoutInsets(
+            contentWidth: 760,
+            horizontalInset: 24,
+            trailingMinimumInset: 28,
+            topInset: 24,
+            bottomInset: 24
+        )
+        XCTAssertEqual(
+            LiveMarkdownEditorLayoutInsets.horizontalContainerInset(
+                viewportWidth: 960,
+                contentWidth: 760,
+                horizontalInset: 24
+            ),
+            100
+        )
+        XCTAssertEqual(
+            LiveMarkdownEditorLayoutInsets.horizontalContainerInset(
+                viewportWidth: 400,
+                contentWidth: 352,
+                horizontalInset: 20
+            ),
+            24
+        )
+
+        let scrollView = LeafspanVerticalScrollView(frame: NSRect(x: 0, y: 0, width: 960, height: 600))
+        scrollView.hasVerticalScroller = true
+        scrollView.hasHorizontalScroller = false
+        let textView = LiveMarkdownNSTextView(frame: NSRect(x: 0, y: 0, width: 1120, height: 800))
+        scrollView.documentView = textView
+        LeafspanScrollChrome.apply(to: scrollView)
+        scrollView.layoutInsets = insets
+        scrollView.syncDocumentLayout(force: true)
+
+        XCTAssertFalse(scrollView.hasHorizontalScroller)
+        XCTAssertEqual(scrollView.horizontalScrollElasticity, .none)
+        XCTAssertEqual(textView.textContainerInset.width, 100, accuracy: 0.5)
+        XCTAssertEqual(textView.textContainerInset.height, 24, accuracy: 0.5)
+        XCTAssertEqual(textView.frame.width, scrollView.contentSize.width, accuracy: 0.5)
+        XCTAssertEqual(scrollView.contentView.bounds.origin.x, 0, accuracy: 0.1)
     }
 
     func testAnchorJumpPolicyResolvesSameDocAndCrossDocFragmentsInLiveAndClassicEditors() throws {

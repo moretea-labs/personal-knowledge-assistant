@@ -122,6 +122,17 @@ struct IPadLibraryHubView: View {
         }
     }
 
+    private func toggleSelectionMode() {
+        withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
+            if isSelecting {
+                isSelecting = false
+                selectedDocumentIDs.removeAll()
+            } else {
+                isSelecting = true
+            }
+        }
+    }
+
     private func showShelfToast(_ message: String) {
         shelfToastTask?.cancel()
         withAnimation(.easeInOut(duration: 0.18)) { shelfToastMessage = message }
@@ -270,14 +281,6 @@ struct IPadLibraryHubView: View {
         visibleLimit = min(cachedDisplayedItems.count, visibleLimit + initialBatchSize)
     }
 
-    private var activeGridColumns: [GridItem] {
-        if isCompact {
-            [GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14)]
-        } else {
-            [GridItem(.adaptive(minimum: 164, maximum: 204), spacing: 18)]
-        }
-    }
-
     var body: some View {
         HStack(spacing: 0) {
             if !isCompact {
@@ -356,6 +359,8 @@ struct IPadLibraryHubView: View {
         }
         .onChange(of: workspace.root) { _, _ in
             folderStack = []
+            selectedTag = nil
+            isCompactSearchExpanded = false
             selectedSection = isCompact ? .recent : .all
             visibleLimit = initialBatchSize
             exitSelectionMode()
@@ -479,69 +484,24 @@ struct IPadLibraryHubView: View {
             } else if cachedDisplayedItems.isEmpty {
                 emptyShelfView
             } else {
-                let slice = visibleItems
-                let prefetchIndex = max(0, slice.count - 6)
-                ScrollViewReader { proxy in
-                    ScrollView {
-                        Color.clear.frame(height: 0).id("shelf-top-anchor")
-
-                        if displayMode == .grid {
-                            let folders = slice.filter { $0.kind == .folder }
-                            let files = slice.filter { $0.kind != .folder }
-                            VStack(alignment: .leading, spacing: 14) {
-                                if !folders.isEmpty {
-                                    LazyVGrid(columns: activeGridColumns, alignment: .leading, spacing: 10) {
-                                        ForEach(Array(folders.enumerated()), id: \.element.id) { _, item in
-                                            compactFolderCard(item)
-                                        }
-                                    }
-                                }
-                                if !files.isEmpty {
-                                    LazyVGrid(columns: activeGridColumns, alignment: .leading, spacing: isCompact ? 16 : 20) {
-                                        ForEach(Array(files.enumerated()), id: \.element.id) { idx, item in
-                                            shelfCard(item)
-                                                .onAppear {
-                                                    if idx >= max(0, files.count - 6) {
-                                                        loadNextBatchIfNeeded()
-                                                    }
-                                                }
-                                        }
-                                    }
-                                }
-                            }
-                            .padding(.horizontal, isCompact ? 16 : 26)
-                            .padding(.top, isCompact ? 14 : 22)
-                            .padding(.bottom, hasMoreItems ? 14 : (isCompact ? 88 : 40))
-                        } else {
-                            LazyVStack(spacing: 5) {
-                                ForEach(Array(slice.enumerated()), id: \.element.id) { idx, item in
-                                    shelfListRow(item)
-                                        .onAppear {
-                                            if idx >= prefetchIndex {
-                                                loadNextBatchIfNeeded()
-                                            }
-                                        }
-                                }
-                            }
-                            .padding(.horizontal, isCompact ? 14 : 22)
-                            .padding(.top, isCompact ? 10 : 14)
-                            .padding(.bottom, hasMoreItems ? 14 : (isCompact ? 88 : 40))
-                        }
-
-                        if hasMoreItems {
-                            paginationFooter
-                                .onAppear {
-                                    loadNextBatchIfNeeded()
-                                }
-                        }
-                    }
-                    .refreshable {
-                        workspace.refresh()
-                    }
-                    .onChange(of: navigationScopeKey) { _, _ in
-                        proxy.scrollTo("shelf-top-anchor", anchor: .top)
-                    }
-                }
+                IPadLibraryShelfContent(
+                    visibleItems: visibleItems,
+                    hasMoreItems: hasMoreItems,
+                    visibleCount: min(visibleLimit, cachedDisplayedItems.count),
+                    totalCount: cachedDisplayedItems.count,
+                    displayMode: displayMode,
+                    isCompact: isCompact,
+                    isSelecting: isSelecting,
+                    selectedDocumentIDs: selectedDocumentIDs,
+                    navigationScopeKey: navigationScopeKey,
+                    onTapItem: handleItemTap,
+                    onDropURLsToFolder: { urls, folder in
+                        handleLibraryDrop(urls: urls, onto: folder.url, destinationName: folder.name)
+                    },
+                    onLoadMore: loadNextBatchIfNeeded,
+                    onRefresh: { workspace.refresh() },
+                    contextMenuContent: { documentContextMenu(for: $0) }
+                )
             }
         }
         .overlay {
@@ -585,157 +545,24 @@ struct IPadLibraryHubView: View {
         }
     }
 
-    @ViewBuilder
     private var shelfHeader: some View {
-        if isCompact {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(spacing: 8) {
-                    shelfTitleCluster
-                        .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
-                    HStack(spacing: 2) {
-                        if isSelecting && !isSearchActive {
-                            selectModeButton(size: 34)
-                        } else {
-                            compactSearchToggleButton(size: 34)
-                            newDocumentMenu(size: 34)
-                            compactMoreMenu(size: 34)
-                        }
-                    }
-                }
-
-                if isCompactSearchExpanded || isSearchActive {
-                    shelfSearchField
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 36)
-                        .transition(.opacity.combined(with: .move(edge: .top)))
-                }
-            }
-            .padding(.horizontal, 16)
-            .padding(.top, 10)
-            .padding(.bottom, 10)
-        } else {
-            HStack(spacing: 10) {
-                shelfTitleCluster
-                Spacer(minLength: 10)
-                shelfSearchField
-                    .frame(width: 220, height: 36)
-                HStack(spacing: 4) {
-                    if IPadLibraryFeedControlsPolicy.showsSortAndDisplayModeControls(
-                        isShortNotesFeedActive: isShortNotesFeedActive
-                    ) {
-                        sortMenuButton(size: 36)
-                        displayModeButton(size: 36)
-                    }
-                    if IPadLibraryFeedControlsPolicy.showsSelectModeControl(
-                        isSearchActive: isSearchActive,
-                        displayedItemsCount: cachedDisplayedItems.count
-                    ) {
-                        selectModeButton(size: 36)
-                    }
-                    newDocumentMenu(size: 36)
-                }
-            }
-            .padding(.horizontal, 26)
-            .padding(.vertical, 16)
-        }
-    }
-
-    private var shelfTitleCluster: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
-            if !folderStack.isEmpty && selectedSection == .all && selectedTag == nil && !isSearchActive {
-                breadcrumbBar
-            } else if let selectedTag, !isSearchActive {
-                HStack(spacing: 8) {
-                    Text("#\(selectedTag)")
-                        .font(.system(size: isCompact ? 22 : 26, weight: .bold, design: appearance.fontStyle.fontDesign))
-                        .tracking(-0.3)
-                        .foregroundStyle(appearance.theme.ink)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.8)
-                    Button {
-                        selectTag(selectedTag)
-                    } label: {
-                        Image(systemName: "xmark.circle.fill")
-                            .font(.system(size: 16, weight: .medium))
-                            .foregroundStyle(appearance.theme.mutedInk)
-                            .frame(
-                                minWidth: LeafspanDesignMetrics.minimumInteractiveTarget,
-                                minHeight: LeafspanDesignMetrics.minimumInteractiveTarget
-                            )
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(String(localized: "Clear Tag Filter"))
-                }
-            } else {
-                Text(isSearchActive ? String(localized: "Search notes") : selectedSection.title)
-                    .font(.system(size: isCompact ? 22 : 26, weight: .bold, design: appearance.fontStyle.fontDesign))
-                    .tracking(-0.3)
-                    .foregroundStyle(appearance.theme.ink)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
-            }
-
-        }
-    }
-
-    private var shelfSearchField: some View {
-        IPadLibrarySearchField(isCompact: isCompact, isCompactSearchExpanded: $isCompactSearchExpanded)
-    }
-
-    private func compactSearchToggleButton(size: CGFloat) -> some View {
-        Button {
-            platform.requestQuickOpen()
-        } label: {
-            Image(systemName: "magnifyingglass")
-                .font(.system(size: 14, weight: .medium))
-                .foregroundStyle(appearance.theme.ink)
-                .frame(width: size, height: size)
-                .background(Circle().fill(appearance.theme.surface))
-                .overlay(Circle().strokeBorder(appearance.theme.hairline, lineWidth: 0.75))
-                .frame(
-                    minWidth: LeafspanDesignMetrics.minimumInteractiveTarget,
-                    minHeight: LeafspanDesignMetrics.minimumInteractiveTarget
-                )
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(String(localized: "Quick Open"))
-        .accessibilityIdentifier("leafspan.library.searchToggle")
-    }
-
-    private func sortMenuButton(size: CGFloat) -> some View {
-        IPadLibrarySortMenuButton(size: size, sortOrder: sortOrder) { sortOrderRaw = $0.rawValue }
-    }
-
-    private func displayModeButton(size: CGFloat) -> some View {
-        IPadLibraryDisplayModeButton(size: size, displayMode: displayMode) {
-            withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
-                displayModeRaw = displayMode == .grid
-                    ? IPadLibraryDisplayMode.list.rawValue
-                    : IPadLibraryDisplayMode.grid.rawValue
-            }
-        }
-    }
-
-    private func selectModeButton(size: CGFloat) -> some View {
-        IPadLibrarySelectModeButton(size: size, isCompact: isCompact, isSelecting: isSelecting) {
-            withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
-                if isSelecting {
-                    isSelecting = false
-                    selectedDocumentIDs.removeAll()
-                } else {
-                    isSelecting = true
-                }
-            }
-        }
-    }
-
-    private func newDocumentMenu(size: CGFloat) -> some View {
-        IPadLibraryNewDocumentMenu(
-            size: size,
+        IPadLibraryShelfHeader(
+            selectedSection: selectedSection,
+            selectedTag: selectedTag,
+            folderStack: $folderStack,
+            isSearchActive: isSearchActive,
             isCompact: isCompact,
-            currentFolderURL: currentFolder?.url,
+            isSelecting: isSelecting,
+            isShortNotesFeedActive: isShortNotesFeedActive,
+            displayedItemsCount: cachedDisplayedItems.count,
+            sortOrder: sortOrder,
+            sortOrderRaw: $sortOrderRaw,
+            displayMode: displayMode,
+            displayModeRaw: $displayModeRaw,
+            isCompactSearchExpanded: $isCompactSearchExpanded,
+            showsAppearancePopover: $showsAppearancePopover,
+            onSelectTag: selectTag,
+            onToggleSelectionMode: toggleSelectionMode,
             onCreateNote: onCreateNote,
             onQuickCapture: { quickCapturePresentation = QuickCapturePresentation(initialVoiceMode: false) },
             onVoiceCapture: { quickCapturePresentation = QuickCapturePresentation(initialVoiceMode: true) },
@@ -745,44 +572,10 @@ struct IPadLibraryHubView: View {
             onCreateStarterGuide: onCreateStarterGuide,
             onImportFile: onImportFile,
             onOpenDocument: onOpenDocument,
-            onShowToast: showShelfToast
-        )
-    }
-
-    private func compactMoreMenu(size: CGFloat) -> some View {
-        let showSortDisplay = IPadLibraryFeedControlsPolicy.showsSortAndDisplayModeControls(
-            isShortNotesFeedActive: isShortNotesFeedActive
-        )
-        return IPadLibraryCompactMoreMenu(
-            size: size,
-            showsAppearancePopover: $showsAppearancePopover,
-            sortOrder: sortOrder,
-            onSelectSortOrder: showSortDisplay ? { sortOrderRaw = $0.rawValue } : nil,
-            displayMode: displayMode,
-            onToggleDisplayMode: showSortDisplay ? {
-                withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
-                    displayModeRaw = displayMode == .grid
-                        ? IPadLibraryDisplayMode.list.rawValue
-                        : IPadLibraryDisplayMode.grid.rawValue
-                }
-            } : nil,
-            canSelectItems: IPadLibraryFeedControlsPolicy.showsSelectModeControl(
-                isSearchActive: isSearchActive,
-                displayedItemsCount: cachedDisplayedItems.count
-            ),
-            isSelecting: isSelecting,
-            onToggleSelectMode: {
-                withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
-                    if isSelecting {
-                        isSelecting = false
-                        selectedDocumentIDs.removeAll()
-                    } else {
-                        isSelecting = true
-                    }
-                }
-            },
+            onShowToast: showShelfToast,
             onShowProPaywall: onShowProPaywall,
-            onShowFeatureGuide: { showsFeatureGuide = true }
+            onShowFeatureGuide: { showsFeatureGuide = true },
+            onDropURLs: handleLibraryDrop
         )
     }
 
@@ -828,19 +621,6 @@ struct IPadLibraryHubView: View {
         return movedCount > 0 || importedCount > 0
     }
 
-    private var breadcrumbBar: some View {
-        IPadLibraryBreadcrumbBar(folderStack: $folderStack) { urls, targetURL in
-            let destName: String
-            if let targetURL,
-               let match = folderStack.first(where: { $0.url.standardizedFileURL == targetURL.standardizedFileURL }) {
-                destName = match.name
-            } else {
-                destName = String(localized: "All Files")
-            }
-            return handleLibraryDrop(urls: urls, onto: targetURL, destinationName: destName)
-        }
-    }
-
     private var compactSectionStrip: some View {
         IPadLibraryCompactSectionStrip(
             selectedSection: selectedSection,
@@ -859,29 +639,6 @@ struct IPadLibraryHubView: View {
         )
     }
 
-    private func compactFolderCard(_ item: LeafspanDocument) -> some View {
-        IPadLibraryCompactFolderCard(
-            item: item,
-            isSelecting: isSelecting,
-            isSelected: isSelecting && selectedDocumentIDs.contains(item.id),
-            onTap: { handleItemTap(item) },
-            onDropURLs: { urls in
-                handleLibraryDrop(urls: urls, onto: item.url, destinationName: item.name)
-            },
-            contextMenuContent: { documentContextMenu(for: item) }
-        )
-    }
-
-    private func shelfCard(_ item: LeafspanDocument) -> some View {
-        IPadLibraryShelfCard(
-            item: item,
-            isSelecting: isSelecting,
-            isSelected: isSelecting && selectedDocumentIDs.contains(item.id),
-            onTap: { handleItemTap(item) },
-            contextMenuContent: { documentContextMenu(for: item) }
-        )
-    }
-
     private func handleItemTap(_ item: LeafspanDocument) {
         if isSelecting {
             toggleSelection(for: item)
@@ -890,27 +647,6 @@ struct IPadLibraryHubView: View {
         } else if item.kind.opensInsideLeafspan {
             onOpenDocument(item)
         }
-    }
-
-    private var paginationFooter: some View {
-        IPadLibraryPaginationFooter(
-            visibleCount: min(visibleLimit, cachedDisplayedItems.count),
-            totalCount: cachedDisplayedItems.count,
-            onLoadMore: loadNextBatchIfNeeded
-        )
-    }
-
-    private func shelfListRow(_ item: LeafspanDocument) -> some View {
-        IPadLibraryShelfListRow(
-            item: item,
-            isSelecting: isSelecting,
-            isSelected: isSelecting && selectedDocumentIDs.contains(item.id),
-            onTap: { handleItemTap(item) },
-            onDropURLs: item.kind == .folder ? { urls in
-                handleLibraryDrop(urls: urls, onto: item.url, destinationName: item.name)
-            } : nil,
-            contextMenuContent: { documentContextMenu(for: item) }
-        )
     }
 
     private var searchResultsShelf: some View {
@@ -924,7 +660,7 @@ struct IPadLibraryHubView: View {
         IPadLibraryEmptyShelfView(
             currentFolder: currentFolder,
             selectedSection: selectedSection,
-            onSelectAll: { selectedSection = .all },
+            onSelectAll: { selectSection(.all) },
             onCreateNote: onCreateNote,
             onCreateHandwritten: onCreateHandwritten,
             onCreateMindMap: onCreateMindMap,
@@ -937,6 +673,7 @@ struct IPadLibraryHubView: View {
         IPadLibraryBatchActionBar(
             cachedDisplayedItems: cachedDisplayedItems,
             selectedDocumentIDs: $selectedDocumentIDs,
+            selectedDocuments: selectedDocuments,
             selectedOpenableDocuments: selectedOpenableDocuments,
             allSelectedAreFavorites: allSelectedAreFavorites,
             isCompact: isCompact,

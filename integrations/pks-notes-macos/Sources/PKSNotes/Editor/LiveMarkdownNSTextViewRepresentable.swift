@@ -12,6 +12,7 @@ struct LiveMarkdownNSTextViewRepresentable: NSViewRepresentable {
     let isChinese: Bool
     var currentNoteURL: URL? = nil
     var documentIdentity: String = ""
+    var layoutInsets: LiveMarkdownEditorLayoutInsets? = nil
     let onOpenLink: ((URL) -> Bool)?
 
     var effectiveDocumentIdentity: String {
@@ -26,11 +27,13 @@ struct LiveMarkdownNSTextViewRepresentable: NSViewRepresentable {
     }
 
     func makeNSView(context: Context) -> NSScrollView {
-        let scrollView = NSScrollView()
+        let scrollView = LeafspanVerticalScrollView()
         scrollView.hasVerticalScroller = true
         scrollView.hasHorizontalScroller = false
+        scrollView.horizontalScrollElasticity = .none
         scrollView.drawsBackground = false
         scrollView.borderType = .noBorder
+        scrollView.layoutInsets = layoutInsets
 
         let textView = LiveMarkdownNSTextView()
         textView.delegate = context.coordinator
@@ -42,11 +45,14 @@ struct LiveMarkdownNSTextViewRepresentable: NSViewRepresentable {
         textView.allowsUndo = true
         textView.isVerticallyResizable = true
         textView.isHorizontallyResizable = false
+        textView.minSize = NSSize(width: 0, height: 0)
+        textView.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
         textView.autoresizingMask = [.width]
-        textView.layoutManager?.allowsNonContiguousLayout = true
         textView.textContainer?.widthTracksTextView = true
-        textView.textContainer?.containerSize = NSSize(width: 0, height: CGFloat.greatestFiniteMagnitude)
+        let initialWidth = max(200, layoutInsets?.contentWidth ?? 720)
+        textView.textContainer?.containerSize = NSSize(width: initialWidth, height: CGFloat.greatestFiniteMagnitude)
         textView.insertionPointColor = NSColor(theme.linkColor)
+        textView.linkTextAttributes = [.cursor: NSCursor.pointingHand]
         textView.isChineseLocale = isChinese
         textView.showsEmptyDocumentPlaceholder = true
         applyPlaceholderStyle(to: textView)
@@ -67,13 +73,16 @@ struct LiveMarkdownNSTextViewRepresentable: NSViewRepresentable {
         }
 
         textView.string = text
+        NotesGeometry.syncNonContiguousLayout(for: textView)
         scrollView.documentView = textView
+        LeafspanScrollChrome.apply(to: scrollView)
 
         context.coordinator.textView = textView
         context.coordinator.lastNoteURL = currentNoteURL
         context.coordinator.lastDocumentIdentity = effectiveDocumentIdentity
         context.coordinator.applyInitialStyling(textView)
         onConfigureTextView?(textView, scrollView)
+        scrollView.syncDocumentLayout(force: true)
         if let focusRange = requestedFocusRange {
             context.coordinator.scheduleFocusRequest(
                 focusRange,
@@ -88,9 +97,18 @@ struct LiveMarkdownNSTextViewRepresentable: NSViewRepresentable {
 
     func updateNSView(_ scrollView: NSScrollView, context: Context) {
         context.coordinator.parent = self
+        if let verticalScrollView = scrollView as? LeafspanVerticalScrollView {
+            verticalScrollView.layoutInsets = layoutInsets
+            verticalScrollView.syncDocumentLayout(force: false)
+        }
         guard let textView = scrollView.documentView as? LiveMarkdownNSTextView else { return }
-        textView.insertionPointColor = NSColor(theme.linkColor)
-        textView.isChineseLocale = isChinese
+        let targetInsertionColor = NSColor(theme.linkColor)
+        if textView.insertionPointColor != targetInsertionColor {
+            textView.insertionPointColor = targetInsertionColor
+        }
+        if textView.isChineseLocale != isChinese {
+            textView.isChineseLocale = isChinese
+        }
         textView.onResolveDroppedFileURLs = onResolveDroppedFileURLs
         applyPlaceholderStyle(to: textView)
 
@@ -103,12 +121,22 @@ struct LiveMarkdownNSTextViewRepresentable: NSViewRepresentable {
                 context.coordinator.lastDocumentIdentity = effectiveDocumentIdentity
             }
             context.coordinator.isProgrammaticUpdate = true
-            if noteChanged { textView.applyNoteSwitchText(text) } else { textView.applyExternalTextPreservingUndo(text, selection: textView.selectedRange()) }
+            if noteChanged {
+                textView.applyNoteSwitchText(text)
+                // Reset clip origin to top BEFORE restyling/copy-button placement so
+                // non-contiguous TextKit layout only inspects the new note's first screen,
+                // never the previous note's deep scroll offset.
+                if scrollView.contentView.bounds.origin != .zero {
+                    scrollView.contentView.scroll(to: .zero)
+                    scrollView.reflectScrolledClipView(scrollView.contentView)
+                }
+            } else {
+                textView.applyExternalTextPreservingUndo(text, selection: textView.selectedRange())
+            }
+            NotesGeometry.syncNonContiguousLayout(for: textView)
             context.coordinator.isProgrammaticUpdate = false
             context.coordinator.restyle(textView)
             if noteChanged {
-                scrollView.contentView.scroll(to: .zero)
-                scrollView.reflectScrolledClipView(scrollView.contentView)
                 onConfigureTextView?(textView, scrollView)
             }
         } else if !textView.hasMarkedText() {
@@ -131,9 +159,17 @@ struct LiveMarkdownNSTextViewRepresentable: NSViewRepresentable {
     }
 
     private func applyPlaceholderStyle(to textView: LiveMarkdownNSTextView) {
-        textView.placeholderFontSize = fontSize
-        textView.placeholderUseSerifFont = theme.typography.design == .serif
-        textView.placeholderColor = NSColor(theme.ink).withAlphaComponent(0.36)
+        let useSerif = theme.typography.design == .serif
+        let targetColor = NSColor(theme.ink).withAlphaComponent(0.36)
+        if textView.placeholderFontSize != fontSize {
+            textView.placeholderFontSize = fontSize
+        }
+        if textView.placeholderUseSerifFont != useSerif {
+            textView.placeholderUseSerifFont = useSerif
+        }
+        if textView.placeholderColor != targetColor {
+            textView.placeholderColor = targetColor
+        }
     }
 
     final class Coordinator: NSObject, NSTextViewDelegate {
@@ -305,6 +341,7 @@ struct LiveMarkdownNSTextViewRepresentable: NSViewRepresentable {
             guard !isProgrammaticUpdate,
                   let tv = notification.object as? LiveMarkdownNSTextView else { return }
             guard !LeafspanLiveMarkdownEngine.shouldDeferStyling(hasMarkedText: tv.hasMarkedText()) else { return }
+            NotesGeometry.syncNonContiguousLayout(for: tv)
             let updated = tv.string
             if parent.text != updated { parent.text = updated }
             restyle(tv)
@@ -392,6 +429,94 @@ struct LiveMarkdownNSTextViewRepresentable: NSViewRepresentable {
 
         private func themeSignature() -> String {
             "\(parent.theme.rawValue)#\(parent.fontSize)#\(parent.lineSpacing)#\(parent.isChinese)"
+        }
+    }
+}
+
+/// Full-bleed vertical scroll view that keeps the overlay scrollbar flush against the
+/// trailing edge of the document card, centers the reading column internally via
+/// `textContainerInset`, and strictly prevents accidental horizontal drift or rubber-banding.
+final class LeafspanVerticalScrollView: NSScrollView {
+    var layoutInsets: LiveMarkdownEditorLayoutInsets? {
+        didSet {
+            if oldValue != layoutInsets {
+                syncDocumentLayout(force: true)
+            }
+        }
+    }
+
+    private var lastSyncedWidth: CGFloat = -1
+    private var lastSyncedHeight: CGFloat = -1
+    private var lastSyncedInsets: LiveMarkdownEditorLayoutInsets?
+    private var isSyncingDocumentLayout = false
+
+    override func layout() {
+        super.layout()
+        syncDocumentLayout(force: false)
+    }
+
+    func syncDocumentLayout(force: Bool) {
+        guard !isSyncingDocumentLayout else { return }
+        isSyncingDocumentLayout = true
+        defer { isSyncingDocumentLayout = false }
+
+        if hasHorizontalScroller {
+            hasHorizontalScroller = false
+        }
+        if horizontalScrollElasticity != .none {
+            horizontalScrollElasticity = .none
+        }
+        if scrollerStyle != .overlay {
+            scrollerStyle = .overlay
+        }
+
+        let viewportWidth = contentSize.width
+        let viewportHeight = contentSize.height
+        guard viewportWidth > 0, let textView = documentView as? NSTextView else { return }
+
+        if force || abs(viewportWidth - lastSyncedWidth) > 0.5 || layoutInsets != lastSyncedInsets {
+            lastSyncedWidth = viewportWidth
+            lastSyncedInsets = layoutInsets
+
+            if let insets = layoutInsets {
+                let sideInset = LiveMarkdownEditorLayoutInsets.horizontalContainerInset(
+                    viewportWidth: viewportWidth,
+                    contentWidth: insets.contentWidth,
+                    horizontalInset: insets.horizontalInset,
+                    trailingMinimumInset: insets.trailingMinimumInset
+                )
+                let verticalInset = max(NotesGeometry.markdownSectionVerticalInset, insets.topInset)
+                let targetInset = NSSize(width: sideInset, height: verticalInset)
+                if textView.textContainerInset != targetInset {
+                    textView.textContainerInset = targetInset
+                }
+                let extraBottom = max(0, insets.bottomInset - verticalInset)
+                if automaticallyAdjustsContentInsets {
+                    automaticallyAdjustsContentInsets = false
+                }
+                if abs(contentInsets.bottom - extraBottom) > 0.5
+                    || contentInsets.top != 0
+                    || contentInsets.left != 0
+                    || contentInsets.right != 0 {
+                    contentInsets = NSEdgeInsets(top: 0, left: 0, bottom: extraBottom, right: 0)
+                }
+            }
+        }
+
+        // Lock documentView width strictly to the clip view so horizontal wobble cannot occur.
+        if textView.minSize.width != 0
+            || abs(textView.maxSize.width - viewportWidth) > 0.5
+            || abs(viewportHeight - lastSyncedHeight) > 0.5 {
+            lastSyncedHeight = viewportHeight
+            textView.minSize = NSSize(width: 0, height: viewportHeight)
+            textView.maxSize = NSSize(width: viewportWidth, height: CGFloat.greatestFiniteMagnitude)
+        }
+        if abs(textView.frame.width - viewportWidth) > 0.5 {
+            textView.setFrameSize(NSSize(width: viewportWidth, height: max(textView.frame.height, viewportHeight)))
+        }
+        if abs(contentView.bounds.origin.x) > 0.1 {
+            contentView.scroll(to: NSPoint(x: 0, y: contentView.bounds.origin.y))
+            reflectScrolledClipView(contentView)
         }
     }
 }

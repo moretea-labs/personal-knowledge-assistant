@@ -351,11 +351,26 @@ enum MacLiveInlineTableFormatter {
         return cache
     }()
 
+    private static func hasInlineMarkdownSyntax(_ text: String) -> Bool {
+        for byte in text.utf8 {
+            switch byte {
+            case 42, 95, 96, 126, 91, 93, 60, 92, 58, 61: // * _ ` ~ [ ] < \ : =
+                return true
+            default:
+                break
+            }
+        }
+        return false
+    }
+
     /// Renders inline Markdown (`**bold**`, `*italic*`, `` `code` ``, `~~strike~~`, `[link](url)`) inside GFM table cells.
-    /// Results are bounded-cached so scrolling or sibling edits never re-parse every cell on the main thread.
+    /// Plain cells without syntax triggers bypass Foundation's Markdown parser in O(1); rich cells are bounded-cached.
     static func attributedCell(_ raw: String, isHeader: Bool, theme: NotesTheme) -> AttributedString {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return AttributedString("") }
+        if !hasInlineMarkdownSyntax(trimmed) {
+            return AttributedString(trimmed)
+        }
         let cacheKey = "\(theme.rawValue)|\(isHeader ? "h" : "b")|\(trimmed)" as NSString
         if let cached = cellCache.object(forKey: cacheKey) {
             return cached.attributed

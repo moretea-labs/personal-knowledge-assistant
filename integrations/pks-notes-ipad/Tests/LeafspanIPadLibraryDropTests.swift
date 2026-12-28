@@ -142,4 +142,29 @@ final class LeafspanIPadLibraryDropTests: XCTestCase {
         XCTAssertNil(coordinator.selectedDocument)
         XCTAssertEqual(imported?.url.deletingLastPathComponent().standardizedFileURL, targetFolder.standardizedFileURL)
     }
+
+    func testBatchMovableDocumentsIncludesFoldersAndOpenableFilesOnly() {
+        let folder = LeafspanDocument(url: URL(fileURLWithPath: "/tmp/ws/Projects"), kind: .folder)
+        let note = LeafspanDocument(url: URL(fileURLWithPath: "/tmp/ws/Note.md"), kind: .markdown)
+        let pdf = LeafspanDocument(url: URL(fileURLWithPath: "/tmp/ws/Paper.pdf"), kind: .pdf)
+        let other = LeafspanDocument(url: URL(fileURLWithPath: "/tmp/ws/Data.bin"), kind: .other)
+
+        let movable = IPadLibraryBatchPolicy.movableDocuments(from: [folder, note, pdf, other])
+        XCTAssertEqual(movable.map(\.id), [folder.id, note.id, pdf.id])
+    }
+
+    func testBatchDestinationFoldersExcludesSelectedFoldersAndTheirDescendants() {
+        let selectedParent = LeafspanDocument(url: URL(fileURLWithPath: "/tmp/ws/Projects"), kind: .folder)
+        let nestedChild = LeafspanDocument(url: URL(fileURLWithPath: "/tmp/ws/Projects/2026"), kind: .folder)
+        let nestedGrandchild = LeafspanDocument(url: URL(fileURLWithPath: "/tmp/ws/Projects/2026/Q4"), kind: .folder)
+        let siblingSimilarPrefix = LeafspanDocument(url: URL(fileURLWithPath: "/tmp/ws/Projects Archive"), kind: .folder)
+        let otherFolder = LeafspanDocument(url: URL(fileURLWithPath: "/tmp/ws/Inbox"), kind: .folder)
+        let note = LeafspanDocument(url: URL(fileURLWithPath: "/tmp/ws/Draft.md"), kind: .markdown)
+
+        let destinations = IPadLibraryBatchPolicy.destinationFolders(
+            from: [selectedParent, nestedChild, nestedGrandchild, siblingSimilarPrefix, otherFolder],
+            excludingSelected: [selectedParent, note]
+        )
+        XCTAssertEqual(destinations.map(\.id), [siblingSimilarPrefix.id, otherFolder.id])
+    }
 }

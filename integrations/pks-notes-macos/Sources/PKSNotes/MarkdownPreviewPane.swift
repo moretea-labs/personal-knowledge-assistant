@@ -1000,6 +1000,7 @@ struct MarkdownPreviewPane: View {
                     .coordinateSpace(.named("markdown-reading-content"))
                     .background {
                         EnclosingScrollViewProbe { scrollView in
+                            scrollView.hasHorizontalScroller = false
                             LeafspanScrollChrome.apply(to: scrollView)
                             headingLocationStore.attachScrollView(scrollView)
                             onAttachScrollView?(scrollView)
@@ -1007,10 +1008,11 @@ struct MarkdownPreviewPane: View {
                         .frame(width: 0, height: 0)
                     }
                     .frame(maxWidth: contentWidth, alignment: .topLeading)
-                    .frame(maxWidth: .infinity, alignment: .top)
+                    .clipped()
                     .padding(.leading, horizontalInset)
                     .padding(.trailing, max(horizontalInset, snapshotHeadings.isEmpty ? 24 : 38))
                     .padding(.vertical, NotesGeometry.documentInset)
+                    .frame(maxWidth: .infinity, alignment: .top)
                     .simultaneousGesture(TapGesture(count: 2).onEnded { onDoubleClick() })
                 }
             }

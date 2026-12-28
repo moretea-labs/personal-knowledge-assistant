@@ -280,6 +280,13 @@ struct SecondaryNotePaneView: View {
                 preferredWidth: theme.typography.pageWidth + widthAdjustment,
                 horizontalInset: horizontalInset
             )
+            let editorLayoutInsets = LiveMarkdownEditorLayoutInsets(
+                contentWidth: contentWidth,
+                horizontalInset: horizontalInset,
+                trailingMinimumInset: max(horizontalInset, 28),
+                topInset: NotesGeometry.documentInset,
+                bottomInset: NotesGeometry.documentInset
+            )
             Group {
                 if editorEngineMode == .livePreview {
                     LiveMarkdownTextEditor(
@@ -309,6 +316,7 @@ struct SecondaryNotePaneView: View {
                         },
                         onConfigureTextView: { textView, scrollView in
                             NotesGeometry.configureMarkdownEditorTextView(textView)
+                            scrollView.hasHorizontalScroller = false
                             LeafspanScrollChrome.apply(to: scrollView)
                             let identity = session.fileURL?.standardizedFileURL.path ?? session.id.uuidString
                             editorPositionTracker.tracksOutlineActivity = showsScrollOutlineRail
@@ -323,6 +331,7 @@ struct SecondaryNotePaneView: View {
                         workspaceRoot: root,
                         currentNoteURL: session.fileURL,
                         documentIdentity: session.fileURL?.standardizedFileURL.path ?? session.id.uuidString,
+                        layoutInsets: editorLayoutInsets,
                         jumpRequest: liveJumpRequest,
                         findRequestSequence: liveFindSequence,
                         onFocusDidBegin: { onActivate?() }
@@ -361,7 +370,18 @@ struct SecondaryNotePaneView: View {
                                 classicFocusController.attach(textView)
                                 classicFocusController.updateDocumentIdentity(effectiveDocumentIdentity)
                                 NotesGeometry.configureMarkdownEditorTextView(textView)
+                                scrollView.hasHorizontalScroller = false
                                 LeafspanScrollChrome.apply(to: scrollView)
+                                let sideInset = LiveMarkdownEditorLayoutInsets.horizontalContainerInset(
+                                    viewportWidth: scrollView.contentSize.width,
+                                    contentWidth: editorLayoutInsets.contentWidth,
+                                    horizontalInset: editorLayoutInsets.horizontalInset,
+                                    trailingMinimumInset: editorLayoutInsets.trailingMinimumInset
+                                )
+                                textView.textContainerInset = NSSize(
+                                    width: sideInset,
+                                    height: max(NotesGeometry.markdownSectionVerticalInset, editorLayoutInsets.topInset)
+                                )
                                 editorPositionTracker.tracksOutlineActivity = showsScrollOutlineRail
                                 editorPositionTracker.attach(to: textView, identity: effectiveDocumentIdentity)
                                 editorFocusObserver.attach(to: textView) {
@@ -399,10 +419,6 @@ struct SecondaryNotePaneView: View {
                         }
                 }
             }
-                .frame(maxWidth: contentWidth)
-                .padding(.leading, horizontalInset)
-                .padding(.trailing, max(horizontalInset, 28))
-                .padding(.vertical, NotesGeometry.documentInset)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(theme.canvas)
                 .overlay(alignment: .trailing) {
@@ -549,12 +565,14 @@ struct SecondaryNotePaneView: View {
                         }
                     }
                     .frame(maxWidth: contentWidth, alignment: .topLeading)
-                    .frame(maxWidth: .infinity, alignment: .top)
+                    .clipped()
                     .padding(.leading, horizontalInset)
                     .padding(.trailing, max(horizontalInset, scrollHeadings.isEmpty ? 28 : 38))
                     .padding(.vertical, NotesGeometry.documentInset)
+                    .frame(maxWidth: .infinity, alignment: .top)
                     .background {
                         EnclosingScrollViewProbe { scrollView in
+                            scrollView.hasHorizontalScroller = false
                             LeafspanScrollChrome.apply(to: scrollView)
                         }
                         .frame(width: 0, height: 0)

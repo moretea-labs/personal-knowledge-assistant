@@ -1083,6 +1083,7 @@ struct LeafspanAdaptiveMarkdownEditor: View {
     var workspaceRoot: URL? = nil
     var currentNoteURL: URL? = nil
     var documentIdentity: String = ""
+    var layoutInsets: LiveMarkdownEditorLayoutInsets? = nil
     var jumpRequest: LiveMarkdownJumpRequest? = nil
     var findRequestSequence: UInt64 = 0
     var onFocusDidBegin: (() -> Void)? = nil
@@ -1111,6 +1112,7 @@ struct LeafspanAdaptiveMarkdownEditor: View {
                 workspaceRoot: workspaceRoot,
                 currentNoteURL: currentNoteURL,
                 documentIdentity: documentIdentity,
+                layoutInsets: layoutInsets,
                 jumpRequest: jumpRequest,
                 findRequestSequence: findRequestSequence,
                 onFocusDidBegin: onFocusDidBegin
@@ -1141,6 +1143,8 @@ struct LeafspanAdaptiveMarkdownEditor: View {
                         design: theme.typography.design,
                         ink: theme.ink
                     )
+                    .padding(.leading, layoutInsets?.horizontalInset ?? 0)
+                    .padding(.top, layoutInsets?.topInset ?? 0)
                 }
                 .background {
                     EditorTextViewProbe { textView, scrollView in
@@ -1152,6 +1156,20 @@ struct LeafspanAdaptiveMarkdownEditor: View {
                         classicFocusController.attach(textView)
                         classicFocusController.updateDocumentIdentity(effectiveDocumentIdentity)
                         onConfigureTextView(textView, scrollView)
+                        scrollView.hasHorizontalScroller = false
+                        LeafspanScrollChrome.apply(to: scrollView)
+                        if let insets = layoutInsets {
+                            let sideInset = LiveMarkdownEditorLayoutInsets.horizontalContainerInset(
+                                viewportWidth: scrollView.contentSize.width,
+                                contentWidth: insets.contentWidth,
+                                horizontalInset: insets.horizontalInset,
+                                trailingMinimumInset: insets.trailingMinimumInset
+                            )
+                            textView.textContainerInset = NSSize(
+                                width: sideInset,
+                                height: max(NotesGeometry.markdownSectionVerticalInset, insets.topInset)
+                            )
+                        }
                         _ = classicFocusController.applyJumpRequestIfNeeded(
                             jumpRequest,
                             currentNoteURL: currentNoteURL,

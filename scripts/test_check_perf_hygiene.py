@@ -253,6 +253,72 @@ const ratio = total / count; const after = "ok"; spawnSync("pwd");
             ],
         )
 
+    def test_custom_scroller_requires_overlay_compatibility(self) -> None:
+        bad = """
+private final class BadScroller: NSScroller {
+    override func drawKnob() {}
+}
+"""
+        good = """
+private final class GoodScroller: NSScroller {
+    override class var isCompatibleWithOverlayScrollers: Bool { true }
+    override func drawKnob() {}
+}
+"""
+        self.assertEqual(
+            [(f[0], f[1]) for f in self._scan_text(bad)],
+            [("CUSTOM_SCROLLER_MISSING_OVERLAY_COMPAT", 2)],
+        )
+        self.assertEqual(self._scan_text(good), [])
+
+    def test_scroll_visible_offset_forbids_character_index_for_insertion_hittest(self) -> None:
+        bad = """
+func updateVisiblePosition(in textView: NSTextView) -> Int {
+    let visible = textView.visibleRect
+    return textView.characterIndexForInsertion(at: NSPoint(x: 1, y: visible.minY + 24))
+}
+"""
+        good = """
+func dropLocation(in textView: NSTextView, viewPoint: NSPoint) -> Int {
+    return textView.characterIndexForInsertion(at: viewPoint)
+}
+"""
+        self.assertEqual(
+            [(f[0], f[1]) for f in self._scan_text(bad)],
+            [("SCROLL_HITTEST_IN_VISIBLE_OFFSET", 4)],
+        )
+        self.assertEqual(self._scan_text(good), [])
+
+    def test_shadow_on_clipped_content_host_is_flagged_unless_in_static_background(self) -> None:
+        bad = """
+struct Shell: View {
+    var body: some View {
+        DocumentContentInvalidationHost(state: state) { EmptyView() }
+            .clipShape(RoundedRectangle(cornerRadius: 12))
+            .overlay { RoundedRectangle(cornerRadius: 12).strokeBorder(.black) }
+            .shadow(color: .black.opacity(0.1), radius: 6, y: 1)
+    }
+}
+"""
+        good = """
+struct Shell: View {
+    var body: some View {
+        DocumentContentInvalidationHost(state: state) { EmptyView() }
+            .clipShape(RoundedRectangle(cornerRadius: 12))
+            .background {
+                RoundedRectangle(cornerRadius: 12)
+                    .fill(.white)
+                    .shadow(color: .black.opacity(0.1), radius: 6, y: 1)
+            }
+    }
+}
+"""
+        self.assertEqual(
+            [(f[0], f[1]) for f in self._scan_text(bad)],
+            [("SHADOW_ON_CLIPPED_CONTENT_HOST", 7)],
+        )
+        self.assertEqual(self._scan_text(good), [])
+
 
 if __name__ == "__main__":
     unittest.main()

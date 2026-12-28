@@ -57,12 +57,6 @@ enum LiveMarkdownCodeSyntaxHighlighter {
     private static let hashCommentLanguages: Set<String> = [
         "py", "python", "sh", "bash", "zsh", "yaml", "yml", "toml", "ruby"
     ]
-    private static let numberRegex = try? NSRegularExpression(pattern: "\\b\\d+(?:\\.\\d+)?\\b")
-    private static let wordRegex = try? NSRegularExpression(pattern: "\\b[A-Za-z_][A-Za-z0-9_]*\\b")
-    private static let stringRegex = try? NSRegularExpression(pattern: "\"(?:\\\\.|[^\"\\\\\\n])*\"|'(?:\\\\.|[^'\\\\\\n])*'")
-    private static let slashCommentRegex = try? NSRegularExpression(pattern: "//[^\\n]*")
-    private static let hashCommentRegex = try? NSRegularExpression(pattern: "#[^\\n]*")
-    private static let mermaidCommentRegex = try? NSRegularExpression(pattern: "%%[^\\n]*")
 
     private static let liveCodeStringColor = NSColor(name: nil) { appearance in
         let isDark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
@@ -77,30 +71,35 @@ enum LiveMarkdownCodeSyntaxHighlighter {
             : NSColor(calibratedRed: 0.68, green: 0.38, blue: 0.10, alpha: 1)
     }
 
-    private struct LineTokenHints {
-        var hasDigit = false
-        var hasAlphaOrUnderscore = false
-        var hasQuote = false
-        var hasCommentChar = false
-        var isEmpty: Bool { !(hasDigit || hasAlphaOrUnderscore || hasQuote || hasCommentChar) }
+    private enum CommentStyle {
+        case slash
+        case hash
+        case mermaid
     }
 
-    private static func scanLineHints(in line: String) -> LineTokenHints {
-        var hints = LineTokenHints()
-        for byte in line.utf8 {
-            if byte >= 48 && byte <= 57 { hints.hasDigit = true }
-            else if (byte >= 65 && byte <= 90) || (byte >= 97 && byte <= 122) || byte == 95 { hints.hasAlphaOrUnderscore = true }
-            else if byte == 34 || byte == 39 { hints.hasQuote = true }
-            else if byte == 47 || byte == 35 || byte == 37 { hints.hasCommentChar = true }
-        }
-        return hints
+    private static func commentStyle(for language: String) -> CommentStyle {
+        if language == "mermaid" { return .mermaid }
+        return hashCommentLanguages.contains(language) ? .hash : .slash
     }
 
-    private static func commentRegex(for language: String) -> NSRegularExpression? {
-        if language == "mermaid" { return mermaidCommentRegex }
-        return hashCommentLanguages.contains(language) ? hashCommentRegex : slashCommentRegex
+    @inline(__always)
+    private static func isIdentStart(_ ch: unichar) -> Bool {
+        (ch >= 65 && ch <= 90) || (ch >= 97 && ch <= 122) || ch == 95
     }
 
+    @inline(__always)
+    private static func isDigit(_ ch: unichar) -> Bool {
+        ch >= 48 && ch <= 57
+    }
+
+    @inline(__always)
+    private static func isIdentContinue(_ ch: unichar) -> Bool {
+        isIdentStart(ch) || isDigit(ch)
+    }
+
+    /// Single-pass UTF-16 code-line highlighter replacing 4–5 per-line `NSRegularExpression`
+    /// scans. Preserves exact string/comment precedence (comments never trigger inside
+    /// strings; comments override trailing tokens) with zero regex engine overhead.
     static func apply(
         in storage: NSTextStorage,
         nsText: NSString,
@@ -109,46 +108,100 @@ enum LiveMarkdownCodeSyntaxHighlighter {
         theme: LeafspanLiveMarkdownTheme
     ) {
         guard lineRange.length > 0, lineRange.length <= 2_000 else { return }
-        let lineString = nsText.substring(with: lineRange)
-        let hints = scanLineHints(in: lineString)
-        guard !hints.isEmpty else { return }
-        let localFull = NSRange(location: 0, length: (lineString as NSString).length)
-        if hints.hasDigit { applyRegex(numberRegex, color: liveCodeNumberColor, in: lineString, localFull: localFull, offset: lineRange.location, storage: storage) }
-        if hints.hasAlphaOrUnderscore { applyKeywords(in: lineString, localFull: localFull, offset: lineRange.location, color: theme.accentColor, storage: storage) }
-        let stringRanges = hints.hasQuote ? applyStrings(in: lineString, localFull: localFull, offset: lineRange.location, storage: storage) : []
-        if hints.hasCommentChar { applyComments(regex: commentRegex(for: language), in: lineString, localFull: localFull, offset: lineRange.location, excluding: stringRanges, color: theme.mutedInkColor, storage: storage) }
-    }
+        let start = lineRange.location
+        let end = NSMaxRange(lineRange)
+        let style = commentStyle(for: language)
 
-    private static func applyRegex(_ regex: NSRegularExpression?, color: NSColor, in line: String, localFull: NSRange, offset: Int, storage: NSTextStorage) {
-        guard let regex else { return }
-        for match in regex.matches(in: line, range: localFull) {
-            storage.addAttribute(.foregroundColor, value: color, range: NSRange(location: offset + match.range.location, length: match.range.length))
-        }
-    }
+        var idx = start
+        while idx < end {
+            let ch = nsText.character(at: idx)
 
-    private static func applyKeywords(in line: String, localFull: NSRange, offset: Int, color: NSColor, storage: NSTextStorage) {
-        guard let wordRegex else { return }
-        let localNS = line as NSString
-        for match in wordRegex.matches(in: line, range: localFull) where codeKeywords.contains(localNS.substring(with: match.range)) {
-            storage.addAttribute(.foregroundColor, value: color, range: NSRange(location: offset + match.range.location, length: match.range.length))
-        }
-    }
+            // Line comments (//, #, %%) consume the rest of the line.
+            if (style == .slash && ch == 47 && idx + 1 < end && nsText.character(at: idx + 1) == 47)
+                || (style == .hash && ch == 35)
+                || (style == .mermaid && ch == 37 && idx + 1 < end && nsText.character(at: idx + 1) == 37) {
+                storage.addAttribute(
+                    .foregroundColor,
+                    value: theme.mutedInkColor,
+                    range: NSRange(location: idx, length: end - idx)
+                )
+                return
+            }
 
-    private static func applyStrings(in line: String, localFull: NSRange, offset: Int, storage: NSTextStorage) -> [NSRange] {
-        guard let stringRegex else { return [] }
-        var ranges: [NSRange] = []
-        for match in stringRegex.matches(in: line, range: localFull) {
-            ranges.append(match.range)
-            storage.addAttribute(.foregroundColor, value: liveCodeStringColor, range: NSRange(location: offset + match.range.location, length: match.range.length))
-        }
-        return ranges
-    }
+            // Quoted string literal ("..." or '...').
+            if ch == 34 || ch == 39 {
+                let quote = ch
+                var scan = idx + 1
+                var closed = false
+                while scan < end {
+                    let cur = nsText.character(at: scan)
+                    if cur == 92 { // backslash escape
+                        scan += 2
+                        continue
+                    }
+                    if cur == quote {
+                        scan += 1
+                        closed = true
+                        break
+                    }
+                    scan += 1
+                }
+                if closed {
+                    storage.addAttribute(
+                        .foregroundColor,
+                        value: liveCodeStringColor,
+                        range: NSRange(location: idx, length: scan - idx)
+                    )
+                    idx = scan
+                    continue
+                }
+                idx += 1
+                continue
+            }
 
-    private static func applyComments(regex: NSRegularExpression?, in line: String, localFull: NSRange, offset: Int, excluding stringRanges: [NSRange], color: NSColor, storage: NSTextStorage) {
-        guard let regex else { return }
-        for match in regex.matches(in: line, range: localFull) {
-            guard !stringRanges.contains(where: { match.range.location >= $0.location && match.range.location < NSMaxRange($0) }) else { continue }
-            storage.addAttribute(.foregroundColor, value: color, range: NSRange(location: offset + match.range.location, length: match.range.length))
+            // Identifier / keyword token.
+            if isIdentStart(ch) {
+                var scan = idx + 1
+                while scan < end && isIdentContinue(nsText.character(at: scan)) {
+                    scan += 1
+                }
+                let tokenRange = NSRange(location: idx, length: scan - idx)
+                if tokenRange.length >= 2 && tokenRange.length <= 16 {
+                    let token = nsText.substring(with: tokenRange)
+                    if codeKeywords.contains(token) {
+                        storage.addAttribute(.foregroundColor, value: theme.accentColor, range: tokenRange)
+                    }
+                }
+                idx = scan
+                continue
+            }
+
+            // Numeric literal (\b\d+(?:\.\d+)?\b).
+            if isDigit(ch) {
+                let prevIsWord = idx > start && isIdentContinue(nsText.character(at: idx - 1))
+                var scan = idx + 1
+                while scan < end && isDigit(nsText.character(at: scan)) {
+                    scan += 1
+                }
+                if scan + 1 < end && nsText.character(at: scan) == 46 && isDigit(nsText.character(at: scan + 1)) {
+                    scan += 2
+                    while scan < end && isDigit(nsText.character(at: scan)) {
+                        scan += 1
+                    }
+                }
+                let nextIsWord = scan < end && isIdentContinue(nsText.character(at: scan))
+                if !prevIsWord && !nextIsWord {
+                    storage.addAttribute(
+                        .foregroundColor,
+                        value: liveCodeNumberColor,
+                        range: NSRange(location: idx, length: scan - idx)
+                    )
+                }
+                idx = scan
+                continue
+            }
+
+            idx += 1
         }
     }
 }

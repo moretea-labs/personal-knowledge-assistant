@@ -64,21 +64,41 @@ struct WorkspaceFileStamp: Equatable, Sendable {
     let modificationNanoseconds: Int64
     let changeSeconds: Int64
     let changeNanoseconds: Int64
+
+    init(
+        device: UInt64,
+        inode: UInt64,
+        size: Int64,
+        modificationSeconds: Int64,
+        modificationNanoseconds: Int64,
+        changeSeconds: Int64,
+        changeNanoseconds: Int64
+    ) {
+        self.device = device
+        self.inode = inode
+        self.size = size
+        self.modificationSeconds = modificationSeconds
+        self.modificationNanoseconds = modificationNanoseconds
+        self.changeSeconds = changeSeconds
+        self.changeNanoseconds = changeNanoseconds
+    }
+
+    init(stat info: Darwin.stat) {
+        self.device = UInt64(info.st_dev)
+        self.inode = UInt64(info.st_ino)
+        self.size = Int64(info.st_size)
+        self.modificationSeconds = Int64(info.st_mtimespec.tv_sec)
+        self.modificationNanoseconds = Int64(info.st_mtimespec.tv_nsec)
+        self.changeSeconds = Int64(info.st_ctimespec.tv_sec)
+        self.changeNanoseconds = Int64(info.st_ctimespec.tv_nsec)
+    }
 }
 
 enum WorkspaceFiles {
     static func fileStamp(_ url: URL) -> WorkspaceFileStamp? {
         var info = Darwin.stat()
         guard url.path.withCString({ Darwin.lstat($0, &info) }) == 0 else { return nil }
-        return WorkspaceFileStamp(
-            device: UInt64(info.st_dev),
-            inode: UInt64(info.st_ino),
-            size: Int64(info.st_size),
-            modificationSeconds: Int64(info.st_mtimespec.tv_sec),
-            modificationNanoseconds: Int64(info.st_mtimespec.tv_nsec),
-            changeSeconds: Int64(info.st_ctimespec.tv_sec),
-            changeNanoseconds: Int64(info.st_ctimespec.tv_nsec)
-        )
+        return WorkspaceFileStamp(stat: info)
     }
 
     /// Validate containment and capture the final POSIX stamp in one path walk.

@@ -626,7 +626,7 @@ final class PKSNotesTests: XCTestCase {
         XCTAssertEqual(AppAppearance.light.colorScheme, .light)
         XCTAssertEqual(AppAppearance.dark.colorScheme, .dark)
 
-        XCTAssertEqual(AppLanguage.allCases.map(\.rawValue), ["system", "zh-Hans", "en"])
+        XCTAssertEqual(AppLanguage.allCases.map(\.rawValue), ["system", "zh-Hans", "ja", "en"])
         XCTAssertEqual(AppLanguage.restored("unknown"), .system)
         XCTAssertEqual(AppLanguage.simplifiedChinese.text("Search"), "搜索")
         let pageOnlyWarning = AppLanguage.pdfPageOnlySelectionWarningKey

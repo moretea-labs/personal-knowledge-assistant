@@ -156,8 +156,8 @@ enum MacLiveMarkdownStyler {
             externalReferenceDefinitions: externalReferenceDefinitions
         )
         let baseFont = makeBodyFont(size: theme.bodyFontSize, serif: theme.useSerifFont, bold: false, italic: false)
-        let monoFont = NSFont.monospacedSystemFont(ofSize: max(12, theme.bodyFontSize - 1.5), weight: .regular)
-        let hiddenFont = NSFont.systemFont(ofSize: 0.01)
+        let monoFont = cachedMonoFont(size: max(12, theme.bodyFontSize - 1.5), weight: .regular)
+        let hiddenFont = Self.cachedHiddenFont
         let baseParagraph = makeBaseParagraph(lineSpacing: theme.lineSpacing)
 
         textStorage.beginEditing()
@@ -198,12 +198,8 @@ enum MacLiveMarkdownStyler {
             if !presentDecorations.contains(.inlineCodePills) {
                 for span in line.inlineSpans {
                     switch span {
-                    case .inlineCode, .inlineMath, .wikiLink:
+                    case .inlineCode, .inlineMath:
                         presentDecorations.insert(.inlineCodePills)
-                    case .link(_, let urlString, _, _):
-                        if LeafspanLinkKind.classify(urlString: urlString) == .internalWorkspace {
-                            presentDecorations.insert(.inlineCodePills)
-                        }
                     default:
                         break
                     }
@@ -275,8 +271,8 @@ enum MacLiveMarkdownStyler {
         guard !changedLines.isEmpty else { return true }
 
         let baseFont = makeBodyFont(size: theme.bodyFontSize, serif: theme.useSerifFont, bold: false, italic: false)
-        let monoFont = NSFont.monospacedSystemFont(ofSize: max(12, theme.bodyFontSize - 1.5), weight: .regular)
-        let hiddenFont = NSFont.systemFont(ofSize: 0.01)
+        let monoFont = cachedMonoFont(size: max(12, theme.bodyFontSize - 1.5), weight: .regular)
+        let hiddenFont = Self.cachedHiddenFont
         let baseAttrs: [NSAttributedString.Key: Any] = [
             .font: baseFont,
             .foregroundColor: theme.inkColor,
@@ -311,6 +307,7 @@ enum MacLiveMarkdownStyler {
         }
     }
 
+    private static let cachedHiddenFont = NSFont.systemFont(ofSize: 0.01)
     private static let styleCacheLock = NSLock()
     private nonisolated(unsafe) static var paragraphStyleCache: [String: NSParagraphStyle] = [:]
     private nonisolated(unsafe) static var monoFontCache: [String: NSFont] = [:]
@@ -324,13 +321,13 @@ enum MacLiveMarkdownStyler {
         styleCacheLock.unlock()
         let built = builder()
         styleCacheLock.lock()
-        if paragraphStyleCache.count >= 128 { paragraphStyleCache.removeAll(keepingCapacity: true) }
+        if paragraphStyleCache.count >= 256 { paragraphStyleCache.removeAll(keepingCapacity: true) }
         paragraphStyleCache[key] = built
         styleCacheLock.unlock()
         return built
     }
 
-    private static func cachedMonoFont(size: CGFloat, weight: NSFont.Weight, digits: Bool = false) -> NSFont {
+    static func cachedMonoFont(size: CGFloat, weight: NSFont.Weight, digits: Bool = false) -> NSFont {
         let key = "\(Int((size * 10).rounded()))|\(weight.rawValue)|\(digits)"
         styleCacheLock.lock()
         if let existing = monoFontCache[key] {
@@ -397,12 +394,15 @@ enum MacLiveMarkdownStyler {
         if isFocused && LeafspanLiveMarkdownEngine.selectionIntersects(selection, range: fm.range) {
             storage.addAttributes([.font: monoFont, .foregroundColor: theme.syntaxRevealColor], range: fm.range)
         } else {
-            let p = NSMutableParagraphStyle()
-            p.minimumLineHeight = 0.01
-            p.maximumLineHeight = 0.01
-            p.lineSpacing = 0
-            p.paragraphSpacing = 0
-            p.paragraphSpacingBefore = 0
+            let p = cachedParagraph(key: "collapsed") {
+                let p = NSMutableParagraphStyle()
+                p.minimumLineHeight = 0.01
+                p.maximumLineHeight = 0.01
+                p.lineSpacing = 0
+                p.paragraphSpacing = 0
+                p.paragraphSpacingBefore = 0
+                return p
+            }
             storage.addAttributes([.font: hiddenFont, .foregroundColor: NSColor.clear, .paragraphStyle: p], range: fm.range)
         }
     }
@@ -529,10 +529,13 @@ enum MacLiveMarkdownStyler {
         hiddenFont: NSFont
     ) {
         if isActive {
-            let p = NSMutableParagraphStyle()
-            p.firstLineHeadIndent = 12
-            p.headIndent = 12
-            p.tailIndent = -12
+            let p = cachedParagraph(key: "codeFence:active") {
+                let p = NSMutableParagraphStyle()
+                p.firstLineHeadIndent = 12
+                p.headIndent = 12
+                p.tailIndent = -12
+                return p
+            }
             storage.addAttributes([
                 .font: monoFont,
                 .foregroundColor: theme.syntaxRevealColor,
@@ -541,13 +544,16 @@ enum MacLiveMarkdownStyler {
             storage.addAttribute(.leafspanCodeBlockBackground, value: theme.codeBackgroundColor, range: line.fullLineRange)
         } else if isOpeningFence,
                   let langRange = fenceLanguageRange(in: nsText.substring(with: line.lineRange), lineLocation: line.lineRange.location) {
-            let p = NSMutableParagraphStyle()
-            p.lineSpacing = 1
-            p.paragraphSpacing = 3
-            p.paragraphSpacingBefore = 8
-            p.firstLineHeadIndent = 12
-            p.headIndent = 12
-            p.tailIndent = -12
+            let p = cachedParagraph(key: "codeFence:openLang") {
+                let p = NSMutableParagraphStyle()
+                p.lineSpacing = 1
+                p.paragraphSpacing = 3
+                p.paragraphSpacingBefore = 8
+                p.firstLineHeadIndent = 12
+                p.headIndent = 12
+                p.tailIndent = -12
+                return p
+            }
             storage.addAttributes([
                 .font: hiddenFont,
                 .foregroundColor: NSColor.clear,
@@ -555,16 +561,19 @@ enum MacLiveMarkdownStyler {
             ], range: line.lineRange)
             storage.addAttribute(.leafspanCodeBlockBackground, value: theme.codeBackgroundColor, range: line.fullLineRange)
             storage.addAttributes([
-                .font: NSFont.monospacedSystemFont(ofSize: 11, weight: .semibold),
+                .font: cachedMonoFont(size: 11, weight: .semibold),
                 .foregroundColor: theme.mutedInkColor.withAlphaComponent(0.75)
             ], range: langRange)
         } else {
-            let p = NSMutableParagraphStyle()
-            p.minimumLineHeight = 0.01
-            p.maximumLineHeight = 0.01
-            p.lineSpacing = 0
-            p.paragraphSpacing = isOpeningFence ? 2 : 6
-            p.paragraphSpacingBefore = isOpeningFence ? 4 : 0
+            let p = cachedParagraph(key: isOpeningFence ? "codeFence:openHidden" : "codeFence:closeHidden") {
+                let p = NSMutableParagraphStyle()
+                p.minimumLineHeight = 0.01
+                p.maximumLineHeight = 0.01
+                p.lineSpacing = 0
+                p.paragraphSpacing = isOpeningFence ? 2 : 6
+                p.paragraphSpacingBefore = isOpeningFence ? 4 : 0
+                return p
+            }
             storage.addAttributes([
                 .font: hiddenFont,
                 .foregroundColor: NSColor.clear,
@@ -674,9 +683,12 @@ enum MacLiveMarkdownStyler {
         case .mathBlockBody:
             applyMathBlockBodyStyle(line, to: storage, theme: theme)
         case .tableRow(let isSeparator):
-            let p = NSMutableParagraphStyle()
-            p.lineSpacing = max(2, theme.lineSpacing * 0.4)
-            p.paragraphSpacing = 2
+            let p = cachedParagraph(key: "tableRow:\(theme.lineSpacing)") {
+                let p = NSMutableParagraphStyle()
+                p.lineSpacing = max(2, theme.lineSpacing * 0.4)
+                p.paragraphSpacing = 2
+                return p
+            }
             storage.addAttributes([
                 .font: monoFont,
                 .foregroundColor: (isSeparator && !isActive) ? theme.mutedInkColor.withAlphaComponent(0.35) : theme.inkColor,
@@ -684,9 +696,12 @@ enum MacLiveMarkdownStyler {
                 .paragraphStyle: p
             ], range: line.lineRange)
         case .horizontalRule:
-            let p = NSMutableParagraphStyle()
-            p.paragraphSpacingBefore = 8
-            p.paragraphSpacing = 8
+            let p = cachedParagraph(key: "hr") {
+                let p = NSMutableParagraphStyle()
+                p.paragraphSpacingBefore = 8
+                p.paragraphSpacing = 8
+                return p
+            }
             var attrs: [NSAttributedString.Key: Any] = [
                 .foregroundColor: isActive ? theme.syntaxRevealColor : NSColor.clear,
                 .paragraphStyle: p
@@ -697,18 +712,21 @@ enum MacLiveMarkdownStyler {
             storage.addAttributes(attrs, range: line.lineRange)
         case .referenceDefinition:
             if isActive {
-                let refFont = NSFont.monospacedSystemFont(ofSize: max(11, theme.bodyFontSize - 2.5), weight: .regular)
+                let refFont = cachedMonoFont(size: max(11, theme.bodyFontSize - 2.5), weight: .regular)
                 storage.addAttributes([
                     .font: refFont,
                     .foregroundColor: theme.syntaxRevealColor
                 ], range: line.lineRange)
             } else {
-                let collapsed = NSMutableParagraphStyle()
-                collapsed.minimumLineHeight = 0.01
-                collapsed.maximumLineHeight = 0.01
-                collapsed.lineSpacing = 0
-                collapsed.paragraphSpacing = 0
-                collapsed.paragraphSpacingBefore = 0
+                let collapsed = cachedParagraph(key: "collapsed") {
+                    let p = NSMutableParagraphStyle()
+                    p.minimumLineHeight = 0.01
+                    p.maximumLineHeight = 0.01
+                    p.lineSpacing = 0
+                    p.paragraphSpacing = 0
+                    p.paragraphSpacingBefore = 0
+                    return p
+                }
                 storage.addAttributes([
                     .font: hiddenFont,
                     .foregroundColor: NSColor.clear,
@@ -825,10 +843,13 @@ enum MacLiveMarkdownStyler {
         default: 1.03
         }
         let font = makeBodyFont(size: (theme.bodyFontSize * scale).rounded(), serif: theme.useSerifFont, bold: true, italic: false)
-        let p = NSMutableParagraphStyle()
-        p.lineSpacing = max(2, theme.lineSpacing * 0.6)
-        p.paragraphSpacingBefore = level == 1 ? 10 : 8
-        p.paragraphSpacing = 6
+        let p = cachedParagraph(key: "heading:\(level == 1 ? 1 : 2):\(theme.lineSpacing)") {
+            let p = NSMutableParagraphStyle()
+            p.lineSpacing = max(2, theme.lineSpacing * 0.6)
+            p.paragraphSpacingBefore = level == 1 ? 10 : 8
+            p.paragraphSpacing = 6
+            return p
+        }
         storage.addAttributes([.font: font, .paragraphStyle: p], range: line.lineRange)
         if let prefix = line.syntaxPrefixRange {
             if isActive {
@@ -850,12 +871,16 @@ enum MacLiveMarkdownStyler {
         monoFont: NSFont,
         hiddenFont: NSFont
     ) {
-        let level = CGFloat(indentLevel(for: line, in: nsText))
-        let p = NSMutableParagraphStyle()
-        p.lineSpacing = theme.lineSpacing
-        p.paragraphSpacing = max(3, theme.lineSpacing * 0.5)
-        p.firstLineHeadIndent = 8 + level * 18
-        p.headIndent = 30 + level * 18
+        let levelInt = indentLevel(for: line, in: nsText)
+        let level = CGFloat(levelInt)
+        let p = cachedParagraph(key: "task:\(theme.lineSpacing):\(levelInt)") {
+            let p = NSMutableParagraphStyle()
+            p.lineSpacing = theme.lineSpacing
+            p.paragraphSpacing = max(3, theme.lineSpacing * 0.5)
+            p.firstLineHeadIndent = 8 + level * 18
+            p.headIndent = 30 + level * 18
+            return p
+        }
         storage.addAttribute(.paragraphStyle, value: p, range: line.lineRange)
         if !isActive, checkboxRange.location > line.lineRange.location {
             let hideLen = checkboxRange.location - line.lineRange.location
@@ -955,7 +980,7 @@ enum MacLiveMarkdownInlineStyler {
         monoFont: NSFont
     ) {
         let spanMonoFont = baseFontSize > theme.bodyFontSize
-            ? NSFont.monospacedSystemFont(ofSize: max(12, baseFontSize - 1.5), weight: preserveBold ? .semibold : .regular)
+            ? MacLiveMarkdownStyler.cachedMonoFont(size: max(12, baseFontSize - 1.5), weight: preserveBold ? .semibold : .regular)
             : monoFont
         func styleMarker(_ range: NSRange) {
             if isActiveLine {
@@ -1051,8 +1076,31 @@ enum MacLiveMarkdownInlineStyler {
         theme: LeafspanLiveMarkdownTheme
     ) {
         guard content.location >= 0, content.length > 0, NSMaxRange(content) <= storage.length else { return }
+        let unstyledFont = LiveMarkdownFontCache.bodyFont(
+            size: baseFontSize,
+            serif: theme.useSerifFont,
+            bold: preserveBold,
+            italic: false
+        )
+        var effective = NSRange(location: 0, length: 0)
+        if let firstFont = storage.attribute(.font, at: content.location, longestEffectiveRange: &effective, in: content) as? NSFont,
+           effective == content,
+           firstFont === unstyledFont {
+            let resolved = LiveMarkdownFontCache.bodyFont(
+                size: baseFontSize,
+                serif: theme.useSerifFont,
+                bold: preserveBold || trait == .boldFontMask,
+                italic: trait == .italicFontMask
+            )
+            storage.addAttribute(.font, value: resolved, range: content)
+            return
+        }
         var updates: [(NSRange, Bool, Bool)] = []
         storage.enumerateAttribute(.font, in: content, options: []) { value, subrange, _ in
+            if let currentFont = value as? NSFont, currentFont === unstyledFont {
+                updates.append((subrange, preserveBold || trait == .boldFontMask, trait == .italicFontMask))
+                return
+            }
             let traits = (value as? NSFont).map { NSFontManager.shared.traits(of: $0) } ?? []
             let bold = preserveBold || trait == .boldFontMask || traits.contains(.boldFontMask)
             let italic = trait == .italicFontMask || traits.contains(.italicFontMask)

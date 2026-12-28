@@ -12,7 +12,12 @@ final class NotesModel: ObservableObject {
         subsystem: "com.moretea.pks.notes",
         category: "NotesModel"
     )
-    @Published private(set) var root: URL?
+    @Published private(set) var root: URL? {
+        didSet {
+            canonicalRootPath = root?.standardizedFileURL.resolvingSymlinksInPath().path
+        }
+    }
+    private var canonicalRootPath: String?
     @Published private(set) var registeredVaults: [RegisteredVault] = []
     @Published private(set) var files: [NoteItem] = []
     @Published private(set) var loadingFiles = false
@@ -66,8 +71,27 @@ final class NotesModel: ObservableObject {
     /// Window-local presentation state consumes this; the filesystem stays authoritative.
     @Published private(set) var pathMutation: WorkspacePathMutation?
     @Published private(set) var pathRemoval: WorkspacePathRemoval?
-    private(set) var baseline: String = "" {
-        didSet { publishDocumentContentState() }
+    private var baselineStorage: String = ""
+    private(set) var baseline: String {
+        get { baselineStorage }
+        set {
+            baselineStorage = newValue
+            publishDocumentContentState()
+        }
+    }
+
+    /// Atomically replaces `baseline` and `draft` when opening a loaded note so
+    /// switching documents never exposes a transient `isDirty == true` state, never
+    /// schedules a redundant autosave comparison, and notifies `documentContentState` once.
+    private func commitLoadedDocumentContent(_ content: String) {
+        baselineStorage = content
+        draftStorage = content
+        draftRevision &+= 1
+        bodyRevision &+= 1
+        invalidateMarkdownSemanticSnapshot()
+        persistenceCoordinator.cancelAutoSave()
+        if autoSavePending { autoSavePending = false }
+        publishDocumentContentState()
     }
     @Published private(set) var externalTitle: String?
     @Published private(set) var externalBody: String? {
@@ -2201,7 +2225,11 @@ final class NotesModel: ObservableObject {
         if markdownAnchorRequest != nil {
             markdownAnchorRequest = nil
         }
-        guard let root, WorkspaceFiles.contains(url, in: root) else {
+        guard let root else {
+            message = AppLanguage.current.text("File is outside the selected directory."); return
+        }
+        let resolvedRootPath = canonicalRootPath ?? root.standardizedFileURL.resolvingSymlinksInPath().path
+        guard WorkspaceFiles.contains(url, inCanonicalRootPath: resolvedRootPath) else {
             message = AppLanguage.current.text("File is outside the selected directory."); return
         }
         var info = Darwin.stat()
@@ -2219,8 +2247,18 @@ final class NotesModel: ObservableObject {
         let ext = url.pathExtension.lowercased()
         if ["md", "markdown"].contains(ext) {
             // openFile already proved workspace containment and regular-file type.
-            // Do not repeat the full symlink/lstat chain on the main actor.
-            openValidatedNote(url, navigationDecision: navigationDecision, preservePDFPreview: false, historyIndex: historyIndex)
+            // Reuse the POSIX stamp from lstat so cached switches complete without
+            // another stat or a loading-state flash.
+            let knownStamp = (info.st_flags & UInt32(SF_DATALESS)) == 0
+                ? WorkspaceFileStamp(stat: info)
+                : nil
+            openValidatedNote(
+                url,
+                navigationDecision: navigationDecision,
+                preservePDFPreview: false,
+                historyIndex: historyIndex,
+                knownStamp: knownStamp
+            )
         } else if ext == "pdf" {
             openPDFFile(url, navigationDecision: navigationDecision, pdfPage: pdfPage, pdfAnchor: pdfAnchor, historyIndex: historyIndex)
         } else if ext == "leafnote" {
@@ -2360,7 +2398,8 @@ final class NotesModel: ObservableObject {
         navigationDecision: UnsavedNoteDecision?,
         preservePDFPreview: Bool,
         reportFailure: Bool = true,
-        historyIndex: Int? = nil
+        historyIndex: Int? = nil,
+        knownStamp: WorkspaceFileStamp? = nil
     ) {
         if requestedNote == url { return }
         if selected == url {
@@ -2370,8 +2409,13 @@ final class NotesModel: ObservableObject {
             return
         }
         guard confirmLeavingNote(decision: navigationDecision) else { return }
-        loadNote(url, preservePDFPreview: preservePDFPreview, reportFailure: reportFailure,
-                 historyIndex: historyIndex)
+        loadNote(
+            url,
+            preservePDFPreview: preservePDFPreview,
+            reportFailure: reportFailure,
+            historyIndex: historyIndex,
+            knownStamp: knownStamp
+        )
     }
 
     func markFilesDownloaded(_ urls: [URL]) { for u in urls { files = WorkspaceFiles.clearingCloudOnly(in: files, for: u) } }
@@ -2429,18 +2473,38 @@ final class NotesModel: ObservableObject {
     }
 
     private func loadNote(_ url: URL, preservePDFPreview: Bool = false,
-                          reportFailure: Bool = true, historyIndex: Int? = nil) {
+                          reportFailure: Bool = true, historyIndex: Int? = nil,
+                          knownStamp: WorkspaceFileStamp? = nil) {
         cancelNoteLoad()
         previewTask?.cancel()
-        requestedNote = url
+        cancelFilePrefetch()
+
         let identity = UUID()
+        // Fast path: when openFile already verified the POSIX stamp via lstat and our
+        // in-memory cache matches byte-for-byte, publish synchronously without flashing
+        // loadingNote or bouncing through a detached task.
+        if let knownStamp,
+           let cached = noteCache[url.path],
+           cached.stamp == knownStamp {
+            requestedNote = url
+            loadIdentity = identity
+            finishOpeningNote(
+                url,
+                identity: identity,
+                content: cached.content,
+                stamp: knownStamp,
+                textEncoding: cached.textEncoding,
+                lineEnding: cached.lineEnding,
+                preservePDFPreview: preservePDFPreview,
+                historyIndex: historyIndex
+            )
+            return
+        }
+
+        requestedNote = url
         loadIdentity = identity
         loadingNote = true; loadingNoteFromCloud = noteCache[url.path] == nil && WorkspaceFiles.isKnownCloudOnly(url, in: files)
-        message = nil
-
-        // Warmup never owns content. An actual click cancels any remaining debounce
-        // and immediately enters the canonical user-initiated hydration/read path.
-        cancelFilePrefetch()
+        if message != nil { message = nil }
 
         // iCloud File Provider can block while hydrating files. Never read Markdown
         // on the main actor; only publish a successful, current request. A small
@@ -2496,26 +2560,25 @@ final class NotesModel: ObservableObject {
                                    historyIndex: Int? = nil) {
         guard requestedNote == url, loadIdentity == identity else { return }
         recordNavigation(url, historyIndex: historyIndex)
-        selected = url
-        previewImage = nil
-        previewLeafnote = nil
+        if previewImage != nil { previewImage = nil }
+        if previewLeafnote != nil { previewLeafnote = nil }
         if !preservePDFPreview {
-            previewPDF = nil
-            previewPDFPage = nil
+            if previewPDF != nil { previewPDF = nil }
+            if previewPDFPage != nil { previewPDFPage = nil }
         }
-        baseline = content
-        draft = content
+        commitLoadedDocumentContent(content)
+        selected = url
         savedFileStamp = stamp
         savedTextEncoding = textEncoding
         savedLineEnding = lineEnding
         cacheNote(url, content: content, stamp: stamp, textEncoding: textEncoding, lineEnding: lineEnding)
-        externalBody = nil
-        externalTitle = nil
-        previewSource = nil
+        if externalBody != nil { externalBody = nil }
+        if externalTitle != nil { externalTitle = nil }
+        if previewSource != nil { previewSource = nil }
         if let pendingMatch {
             activateSearchMatch(pendingMatch, query: pendingMatchQuery ?? query)
         } else {
-            activeMatch = nil
+            if activeMatch != nil { activeMatch = nil }
             if !matchedQuery.isEmpty { matchedQuery = "" }
         }
         let wasCloud = loadingNoteFromCloud
@@ -2523,18 +2586,19 @@ final class NotesModel: ObservableObject {
         if wasCloud { files = WorkspaceFiles.clearingCloudOnly(in: files, for: url) }
         if let root {
             NoteNavigationStore.recordLastOpened(url, in: root)
-            recentNotes = NoteNavigationStore.recordRecent(url, in: root)
+            let updatedRecents = NoteNavigationStore.recordRecentFast(url, existing: recentNotes, in: root)
+            if recentNotes != updatedRecents { recentNotes = updatedRecents }
             requestRecentHydration(excluding: url, in: root)
         }
         UserDefaults.standard.set(url.path, forKey: "PKSNotesLastOpenedMarkdown")
         relationshipCoordinator.cancelTasks()
-        backlinks = []
-        backlinkSkippedCloudFiles = 0
-        loadingBacklinks = false
-        relatedHits = []
-        loadingRelated = false
-        relatedError = nil
-        message = nil
+        if !backlinks.isEmpty { backlinks = [] }
+        if backlinkSkippedCloudFiles != 0 { backlinkSkippedCloudFiles = 0 }
+        if loadingBacklinks { loadingBacklinks = false }
+        if !relatedHits.isEmpty { relatedHits = [] }
+        if loadingRelated { loadingRelated = false }
+        if relatedError != nil { relatedError = nil }
+        if message != nil { message = nil }
     }
 
     private func evictNoteCache(at url: URL) {

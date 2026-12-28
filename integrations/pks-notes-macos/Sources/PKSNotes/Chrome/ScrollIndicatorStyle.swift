@@ -3,8 +3,15 @@ import AppKit
 @MainActor
 enum LeafspanScrollChrome {
     static func apply(to scrollView: NSScrollView) {
-        scrollView.scrollerStyle = .overlay
-        scrollView.autohidesScrollers = true
+        if scrollView.scrollerStyle != .overlay {
+            scrollView.scrollerStyle = .overlay
+        }
+        if !scrollView.autohidesScrollers {
+            scrollView.autohidesScrollers = true
+        }
+        if !scrollView.hasHorizontalScroller, scrollView.horizontalScrollElasticity != .none {
+            scrollView.horizontalScrollElasticity = .none
+        }
 
         if scrollView.hasVerticalScroller {
             installScroller(in: scrollView, vertical: true)
@@ -12,11 +19,21 @@ enum LeafspanScrollChrome {
         if scrollView.hasHorizontalScroller {
             installScroller(in: scrollView, vertical: false)
         }
+        // Re-assert overlay style after installing custom scrollers so AppKit never
+        // falls back to legacy scrollers that steal clipView width and cause layout loops.
+        if scrollView.scrollerStyle != .overlay {
+            scrollView.scrollerStyle = .overlay
+        }
     }
 
     private static func installScroller(in scrollView: NSScrollView, vertical: Bool) {
         let current = vertical ? scrollView.verticalScroller : scrollView.horizontalScroller
-        guard !(current is LeafspanOverlayScroller) else { return }
+        if let existing = current as? LeafspanOverlayScroller {
+            if existing.scrollerStyle != .overlay {
+                existing.scrollerStyle = .overlay
+            }
+            return
+        }
 
         let replacement = LeafspanOverlayScroller(frame: current?.frame ?? .zero)
         replacement.controlSize = .small
@@ -32,6 +49,12 @@ enum LeafspanScrollChrome {
 }
 
 private final class LeafspanOverlayScroller: NSScroller {
+    /// Required by AppKit whenever a custom `NSScroller` overrides `drawKnob` / `drawKnobSlot`;
+    /// otherwise AppKit silently downgrades the owning `NSScrollView` to `.legacy` scroller style,
+    /// which resizes `NSClipView` width whenever the scrollbar shows/hides and triggers infinite
+    /// TextKit re-layout loops in `NSTextView`.
+    override class var isCompatibleWithOverlayScrollers: Bool { true }
+
     private let verticalMaximumLength: CGFloat = 54
     private let horizontalMaximumLength: CGFloat = 64
     private let visualThickness: CGFloat = 3

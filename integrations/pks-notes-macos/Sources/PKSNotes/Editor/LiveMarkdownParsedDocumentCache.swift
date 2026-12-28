@@ -2,10 +2,18 @@ import AppKit
 import Foundation
 import LeafspanShared
 
-/// Bounded LRU cache for parsed `LeafspanLiveMarkdownDocument` snapshots.
-/// Shared between `LiveMarkdownTextEditor` (structural rich-block scan) and
-/// `MacLiveMarkdownStyler` (TextKit styling) so switching documents never parses
-/// the same Markdown source twice and switching back hits in O(1).
+struct LiveMarkdownCachedStructure {
+    let frontmatter: LeafspanLiveFrontmatterSummary?
+    let richBlocks: [LeafspanLiveRichBlock]
+    let segments: [MacLiveDocumentSegment]
+    let referenceDefinitions: [String: String]
+}
+
+/// Bounded LRU cache for parsed `LeafspanLiveMarkdownDocument` snapshots and derived
+/// segmented editor structure. Shared between `LiveMarkdownTextEditor` (structural
+/// rich-block scan) and `MacLiveMarkdownStyler` (TextKit styling) so switching
+/// documents never parses or splits the same Markdown source twice and switching back
+/// hits in O(1).
 enum LiveMarkdownParsedDocumentCache {
     private struct Key: Hashable {
         let utf8Count: Int
@@ -17,6 +25,7 @@ enum LiveMarkdownParsedDocumentCache {
     private struct Entry {
         let document: LeafspanLiveMarkdownDocument
         let externalReferenceDefinitions: [String: String]
+        var structure: LiveMarkdownCachedStructure?
     }
 
     private static let lock = NSLock()
@@ -63,23 +72,56 @@ enum LiveMarkdownParsedDocumentCache {
         return acc
     }
 
+    /// Fast O(1) MRU check avoiding full-document UTF-8 hashing when the same String buffer
+    /// is queried back-to-back across `resolveActiveSegmentState`, `refreshDocumentStructure`,
+    /// and `MacLiveMarkdownStyler.applyLiveStyling`.
+    private static func mruMatchKey(
+        utf8Count: Int,
+        source: String,
+        externalReferenceDefinitions: [String: String]
+    ) -> Key? {
+        guard let lastKey = order.last,
+              lastKey.utf8Count == utf8Count,
+              lastKey.externalRefCount == externalReferenceDefinitions.count,
+              let cached = entries[lastKey],
+              cached.document.source == source,
+              cached.externalReferenceDefinitions == externalReferenceDefinitions else {
+            return nil
+        }
+        return lastKey
+    }
+
     static func parse(
         _ source: String,
         externalReferenceDefinitions: [String: String] = [:]
     ) -> LeafspanLiveMarkdownDocument {
+        let utf8Count = source.utf8.count
+        lock.lock()
+        registerGovernorIfNeeded()
+        if let hitKey = mruMatchKey(
+            utf8Count: utf8Count,
+            source: source,
+            externalReferenceDefinitions: externalReferenceDefinitions
+        ), let cached = entries[hitKey] {
+            lock.unlock()
+            return cached.document
+        }
+        lock.unlock()
+
         let key = Key(
-            utf8Count: source.utf8.count,
+            utf8Count: utf8Count,
             contentHash: fnv1a(source),
             externalRefCount: externalReferenceDefinitions.count,
             externalRefHash: refsHash(externalReferenceDefinitions)
         )
         lock.lock()
-        registerGovernorIfNeeded()
         if let cached = entries[key],
            cached.document.source == source,
            cached.externalReferenceDefinitions == externalReferenceDefinitions {
-            order.removeAll { $0 == key }
-            order.append(key)
+            if order.last != key {
+                order.removeAll { $0 == key }
+                order.append(key)
+            }
             lock.unlock()
             return cached.document
         }
@@ -93,7 +135,8 @@ enum LiveMarkdownParsedDocumentCache {
         lock.lock()
         entries[key] = Entry(
             document: parsed,
-            externalReferenceDefinitions: externalReferenceDefinitions
+            externalReferenceDefinitions: externalReferenceDefinitions,
+            structure: nil
         )
         order.removeAll { $0 == key }
         order.append(key)
@@ -103,6 +146,88 @@ enum LiveMarkdownParsedDocumentCache {
         }
         lock.unlock()
         return parsed
+    }
+
+    /// Returns cached segmented editor structure `(frontmatter, richBlocks, segments, refs)`
+    /// for `source`, computing and attaching it at most once per unique document revision.
+    static func structure(for source: String) -> LiveMarkdownCachedStructure {
+        let utf8Count = source.utf8.count
+        lock.lock()
+        registerGovernorIfNeeded()
+        if let hitKey = mruMatchKey(utf8Count: utf8Count, source: source, externalReferenceDefinitions: [:]),
+           let cached = entries[hitKey]?.structure {
+            lock.unlock()
+            return cached
+        }
+        lock.unlock()
+
+        let key = Key(
+            utf8Count: utf8Count,
+            contentHash: fnv1a(source),
+            externalRefCount: 0,
+            externalRefHash: 0
+        )
+        lock.lock()
+        if let cached = entries[key], cached.document.source == source {
+            if let existing = cached.structure {
+                if order.last != key {
+                    order.removeAll { $0 == key }
+                    order.append(key)
+                }
+                lock.unlock()
+                return existing
+            }
+            let doc = cached.document
+            lock.unlock()
+            let built = buildStructure(from: doc, source: source)
+            lock.lock()
+            if var latest = entries[key], latest.document.source == source {
+                latest.structure = built
+                entries[key] = latest
+                if order.last != key {
+                    order.removeAll { $0 == key }
+                    order.append(key)
+                }
+            }
+            lock.unlock()
+            return built
+        }
+        lock.unlock()
+
+        let parsed = LeafspanLiveMarkdownEngine.parse(source)
+        let built = buildStructure(from: parsed, source: source)
+        lock.lock()
+        entries[key] = Entry(
+            document: parsed,
+            externalReferenceDefinitions: [:],
+            structure: built
+        )
+        order.removeAll { $0 == key }
+        order.append(key)
+        while order.count > maxEntries {
+            let evicted = order.removeFirst()
+            entries.removeValue(forKey: evicted)
+        }
+        lock.unlock()
+        return built
+    }
+
+    private static func buildStructure(
+        from doc: LeafspanLiveMarkdownDocument,
+        source: String
+    ) -> LiveMarkdownCachedStructure {
+        let segments = doc.richBlocks.isEmpty
+            ? []
+            : MacLiveDocumentSegment.split(text: source, richBlocks: doc.richBlocks)
+        let refs = source.contains("]:")
+            ? LeafspanLiveMarkdownEngine.extractReferenceDefinitions(in: source)
+            : [:]
+        return LiveMarkdownCachedStructure(
+            frontmatter: doc.frontmatter,
+            richBlocks: doc.richBlocks,
+            segments: segments,
+            referenceDefinitions: refs
+        )
     }
 
     static func clear() {

@@ -150,7 +150,7 @@ final class MarkdownRichBlockTests: XCTestCase {
         XCTAssertEqual(seenKinds[.sameDocumentAnchor]?.hasUnderline, true)
         XCTAssertEqual(seenKinds[.sameDocumentAnchor]?.hasBackground, false)
         XCTAssertEqual(seenKinds[.internalWorkspace]?.hasUnderline, true)
-        XCTAssertEqual(seenKinds[.internalWorkspace]?.hasBackground, true)
+        XCTAssertEqual(seenKinds[.internalWorkspace]?.hasBackground, false)
     }
 
     func testReadPreviewLinkRendererSkipsImagesAndPreservesCodeSpans() {

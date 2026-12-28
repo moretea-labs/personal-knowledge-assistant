@@ -86,6 +86,18 @@ enum DocumentEditorPositionStore {
 
         let value = position.normalized
         var values = defaults.dictionary(forKey: defaultsKey) ?? [:]
+        if values.count > 256 {
+            var pruned: [String: Any] = [:]
+            pruned.reserveCapacity(256)
+            for (entryKey, entryVal) in values {
+                if entryKey == key
+                    || entryKey.hasPrefix("draft:")
+                    || entryKey.withCString({ Darwin.access($0, F_OK) == 0 }) {
+                    pruned[entryKey] = entryVal
+                }
+            }
+            values = pruned
+        }
         values[key] = [
             "selectionLocation": value.selectionLocation,
             "selectionLength": value.selectionLength,
@@ -336,9 +348,7 @@ final class MarkdownEditorPositionTracker: ObservableObject {
             force: force
         ) else { return }
 
-        let offset = textView.characterIndexForInsertion(
-            at: NSPoint(x: textView.textContainerOrigin.x + 1, y: visible.minY + 24)
-        )
+        guard let offset = NotesGeometry.visibleUTF16Offset(in: textView) else { return }
         if outlineActivity.visibleUTF16Offset != offset {
             outlineActivity.visibleUTF16Offset = offset
         }

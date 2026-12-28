@@ -73,7 +73,7 @@ struct LeafspanSplitDividerOverlay: View {
             updateCursor()
         }
         .gesture(
-            DragGesture(minimumDistance: 0, coordinateSpace: .named(coordinateSpaceName))
+            DragGesture(minimumDistance: 2, coordinateSpace: .named(coordinateSpaceName))
                 .onChanged { value in
                     if !isDragging {
                         isDragging = true

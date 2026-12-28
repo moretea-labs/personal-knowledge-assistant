@@ -179,8 +179,9 @@ class LeafspanNightlyRegressionTests(unittest.TestCase):
             ]
             rec = nightly.run_perf_benchmarks_stage(repo_root, run_dir, prior, coordinator=None, env={}, timeout=30)
             self.assertEqual(rec.status, "failed")
-            self.assertEqual(rec.failed_count, 1)
+            self.assertGreaterEqual(rec.failed_count or 0, 1)
             self.assertIn("mindmap_culling_p95", rec.details["failed_items"])
+            self.assertIn("macos_md_model_switch_cached_p95", rec.details["failed_items"])
             self.assertIn("missing perf metric", rec.error or "")
 
             md = nightly.render_markdown_report({
@@ -202,7 +203,15 @@ class LeafspanNightlyRegressionTests(unittest.TestCase):
             run_dir = Path(tmp)
             macos_log = run_dir / "macos-tests.log"
             macos_log.write_text(
-                "[MindMapPerf] 607 nodes / 8 levels; layout 1.20 ms; viewport culling P50 0.100 ms / P95 0.420 ms; max visible nodes 12\n",
+                "\n".join([
+                    "[MindMapPerf] 607 nodes / 8 levels; layout 1.20 ms; viewport culling P50 0.100 ms / P95 0.420 ms; max visible nodes 12",
+                    "[LeafspanPerf] metric=macos_md_model_switch_cached_p95 ms=6.200 budget_ms=25.000",
+                    "[LeafspanPerf] metric=macos_md_code_highlight_10kb ms=1.800 budget_ms=80.000",
+                    "[LeafspanPerf] metric=macos_md_switch_plain_100kb_cold ms=95.000 budget_ms=600.000",
+                    "[LeafspanPerf] metric=macos_md_switch_plain_100kb_warm ms=65.000 budget_ms=350.000",
+                    "[LeafspanPerf] metric=macos_md_switch_rich_doc_cold ms=12.000 budget_ms=300.000",
+                    "[LeafspanPerf] metric=macos_md_switch_rich_doc_warm ms=0.700 budget_ms=120.000",
+                ]) + "\n",
                 encoding="utf-8",
             )
             shared_log = run_dir / "shared-kernel.log"
@@ -223,7 +232,7 @@ class LeafspanNightlyRegressionTests(unittest.TestCase):
             ]
             rec = nightly.run_perf_benchmarks_stage(repo_root, run_dir, prior, coordinator=None, env={}, timeout=30)
             self.assertEqual(rec.status, "passed", rec.error)
-            self.assertEqual(rec.executed_count, 7)
+            self.assertEqual(rec.executed_count, 13)
             self.assertEqual(rec.failed_count, 0)
 
             # Exceeding a shared metric budget fails perf-benchmarks.

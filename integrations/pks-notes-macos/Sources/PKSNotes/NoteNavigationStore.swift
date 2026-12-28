@@ -91,6 +91,33 @@ enum NoteNavigationStore {
         return load(key: recentKey, root: root, defaults: defaults)
     }
 
+    /// Hot-path variant for document switching: persists the updated relative path list
+    /// and updates the in-memory `existing` list in O(1) without re-running `lstat` /
+    /// symlink containment checks across all 12 recent files on the main thread.
+    @discardableResult
+    static func recordRecentFast(
+        _ note: URL,
+        existing: [URL],
+        in root: URL,
+        defaults: UserDefaults = .standard
+    ) -> [URL] {
+        guard let relative = relativePath(note, in: root) else { return existing }
+        var paths = storedPaths(key: recentKey, root: root, defaults: defaults)
+        if paths.first != relative {
+            paths.removeAll { $0 == relative }
+            paths.insert(relative, at: 0)
+            if paths.count > recentLimit { paths.removeLast(paths.count - recentLimit) }
+            write(paths, key: recentKey, root: root, defaults: defaults)
+        }
+        let std = note.standardizedFileURL
+        guard ["md", "markdown"].contains(std.pathExtension.lowercased()) else { return existing }
+        var updated = existing
+        updated.removeAll { $0.standardizedFileURL == std }
+        updated.insert(std, at: 0)
+        if updated.count > recentLimit { updated.removeLast(updated.count - recentLimit) }
+        return updated
+    }
+
     @discardableResult
     static func toggleFavorite(_ note: URL, in root: URL,
                                defaults: UserDefaults = .standard) -> [URL] {
@@ -163,9 +190,10 @@ enum NoteNavigationStore {
     }
 
     private static func load(key: String, root: URL, defaults: UserDefaults) -> [URL] {
-        storedPaths(key: key, root: root, defaults: defaults).compactMap { relative in
+        let canonicalRootPath = root.standardizedFileURL.resolvingSymlinksInPath().path
+        return storedPaths(key: key, root: root, defaults: defaults).compactMap { relative in
             let url = root.appendingPathComponent(relative).standardizedFileURL
-            guard WorkspaceFiles.contains(url, in: root),
+            guard WorkspaceFiles.contains(url, inCanonicalRootPath: canonicalRootPath),
                   ["md", "markdown"].contains(url.pathExtension.lowercased()) else { return nil }
             var info = Darwin.stat()
             guard url.path.withCString({ Darwin.lstat($0, &info) }) == 0,
@@ -181,9 +209,21 @@ enum NoteNavigationStore {
         return path
     }
 
+    private static func pruned(_ dictionary: [String: Any], keeping activeKey: String) -> [String: Any] {
+        guard dictionary.count > 64 else { return dictionary }
+        var kept: [String: Any] = [:]
+        kept.reserveCapacity(min(dictionary.count, 64))
+        for (path, value) in dictionary {
+            if path == activeKey || path.withCString({ Darwin.access($0, F_OK) == 0 }) {
+                kept[path] = value
+            }
+        }
+        return kept
+    }
+
     private static func writePath(_ path: String?, key: String, root: URL, defaults: UserDefaults) {
-        var dictionary = defaults.dictionary(forKey: key) ?? [:]
         let workspacePath = root.standardizedFileURL.path
+        var dictionary = pruned(defaults.dictionary(forKey: key) ?? [:], keeping: workspacePath)
         if let path { dictionary[workspacePath] = path }
         else { dictionary.removeValue(forKey: workspacePath) }
         defaults.set(dictionary, forKey: key)
@@ -206,8 +246,8 @@ enum NoteNavigationStore {
     }
 
     private static func writeLastOpened(_ relative: String?, root: URL, defaults: UserDefaults) {
-        var dictionary = defaults.dictionary(forKey: lastOpenedKey) ?? [:]
         let key = root.standardizedFileURL.path
+        var dictionary = pruned(defaults.dictionary(forKey: lastOpenedKey) ?? [:], keeping: key)
         if let relative { dictionary[key] = relative }
         else { dictionary.removeValue(forKey: key) }
         defaults.set(dictionary, forKey: lastOpenedKey)
@@ -220,8 +260,9 @@ enum NoteNavigationStore {
     }
 
     private static func write(_ paths: [String], key: String, root: URL, defaults: UserDefaults) {
-        var dictionary = defaults.dictionary(forKey: key) ?? [:]
-        dictionary[root.standardizedFileURL.path] = paths
+        let workspacePath = root.standardizedFileURL.path
+        var dictionary = pruned(defaults.dictionary(forKey: key) ?? [:], keeping: workspacePath)
+        dictionary[workspacePath] = paths
         defaults.set(dictionary, forKey: key)
     }
 

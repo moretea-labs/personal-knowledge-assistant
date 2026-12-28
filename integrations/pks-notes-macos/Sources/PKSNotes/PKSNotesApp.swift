@@ -1613,10 +1613,7 @@ struct NotesWindow: View {
 
     private func currentEditorVisibleUTF16Offset() -> Int? {
         guard let textView = markdownTextView(in: NSApp.keyWindow?.contentView) else { return nil }
-        let visible = textView.visibleRect
-        return textView.characterIndexForInsertion(
-            at: NSPoint(x: textView.textContainerOrigin.x + 1, y: visible.minY + 24)
-        )
+        return NotesGeometry.visibleUTF16Offset(in: textView)
     }
 
     private func setReadingMode(_ choice: ReadingMode, identity: String? = nil) {
@@ -4745,19 +4742,23 @@ struct NotesWindow: View {
                 compactStudyShowsStudyPane = true
             }
         }
-        showingBacklinks = false
-        showingOutline = false
-        outgoingLinkPresentations = []
-        outlineHeadings = []
-        outlineSemanticKey = nil
+        if showingBacklinks { showingBacklinks = false }
+        if showingOutline { showingOutline = false }
+        if !outgoingLinkPresentations.isEmpty { outgoingLinkPresentations = [] }
+        if !outlineHeadings.isEmpty { outlineHeadings = [] }
+        if outlineSemanticKey != nil { outlineSemanticKey = nil }
         if let note, let root = model.root {
             let ancestors = NoteTreePresentation.ancestorPaths(for: note, in: root)
-            expandedFolderPaths.formUnion(ancestors)
+            if !ancestors.isSubset(of: expandedFolderPaths) {
+                expandedFolderPaths.formUnion(ancestors)
+            }
             model.prioritizeExpandedPath(
                 ancestors,
                 toward: note.deletingLastPathComponent()
             )
-            treeCursorPath = note.path
+            if treeCursorPath != note.path {
+                treeCursorPath = note.path
+            }
         }
         if note == pendingBacklinkNote,
            let line = pendingBacklinkLine,
@@ -5345,6 +5346,20 @@ struct NotesWindow: View {
                             cornerRadius: NotesGeometry.workspacePanelRadius,
                             style: .continuous
                         ))
+                        .background {
+                            RoundedRectangle(
+                                cornerRadius: NotesGeometry.workspacePanelRadius,
+                                style: .continuous
+                            )
+                            .fill(theme.canvas)
+                            .shadow(
+                                color: Color.black.opacity(colorScheme == .dark ? 0.24 : 0.032),
+                                radius: colorScheme == .dark ? 8 : 6,
+                                x: 0,
+                                y: colorScheme == .dark ? 2 : 1
+                            )
+                            .allowsHitTesting(false)
+                        }
                         .overlay {
                             RoundedRectangle(
                                 cornerRadius: NotesGeometry.workspacePanelRadius,
@@ -5358,12 +5373,6 @@ struct NotesWindow: View {
                             )
                             .allowsHitTesting(false)
                         }
-                        .shadow(
-                            color: Color.black.opacity(colorScheme == .dark ? 0.24 : 0.032),
-                            radius: colorScheme == .dark ? 8 : 6,
-                            x: 0,
-                            y: colorScheme == .dark ? 2 : 1
-                        )
 
                     if model.externalBody == nil
                         && inlineAuxiliary && (showingOutline || showingBacklinks || (showingPDFAnnotations && inspectedPDFURL != nil)) {
@@ -5374,6 +5383,20 @@ struct NotesWindow: View {
                                 cornerRadius: NotesGeometry.workspacePanelRadius,
                                 style: .continuous
                             ))
+                            .background {
+                                RoundedRectangle(
+                                    cornerRadius: NotesGeometry.workspacePanelRadius,
+                                    style: .continuous
+                                )
+                                .fill(theme.canvas)
+                                .shadow(
+                                    color: Color.black.opacity(colorScheme == .dark ? 0.24 : 0.032),
+                                    radius: colorScheme == .dark ? 8 : 6,
+                                    x: 0,
+                                    y: colorScheme == .dark ? 2 : 1
+                                )
+                                .allowsHitTesting(false)
+                            }
                             .overlay {
                                 RoundedRectangle(
                                     cornerRadius: NotesGeometry.workspacePanelRadius,
@@ -5387,16 +5410,16 @@ struct NotesWindow: View {
                                 )
                                 .allowsHitTesting(false)
                             }
-                            .shadow(
-                                color: Color.black.opacity(colorScheme == .dark ? 0.24 : 0.032),
-                                radius: colorScheme == .dark ? 8 : 6,
-                                x: 0,
-                                y: colorScheme == .dark ? 2 : 1
-                            )
                             .transition(.identity)
                     }
                 }
-                .padding(NotesGeometry.workspacePanelInset)
+                .padding(.top, NotesGeometry.workspacePanelInset)
+                .padding(.bottom, NotesGeometry.workspacePanelInset)
+                .padding(.trailing, NotesGeometry.workspacePanelInset)
+                .padding(
+                    .leading,
+                    columnVisibility == .detailOnly ? NotesGeometry.workspacePanelInset : 4
+                )
                 .background {
                     WorkspaceChromeBackground(theme: theme)
                     Group {
@@ -8226,6 +8249,15 @@ struct NotesWindow: View {
                 preferredWidth: theme.typography.pageWidth + widthAdjustment,
                 horizontalInset: horizontalInset
             )
+            let editorLayoutInsets = LiveMarkdownEditorLayoutInsets(
+                contentWidth: contentWidth,
+                horizontalInset: horizontalInset,
+                trailingMinimumInset: max(horizontalInset, 28),
+                topInset: NotesGeometry.editorContentTopInset(
+                    showingFormattingToolbar: showMarkdownToolbar
+                ),
+                bottomInset: NotesGeometry.documentInset
+            )
             VStack(spacing: 0) {
                 if showMarkdownToolbar {
                     markdownFormattingToolbar(
@@ -8245,23 +8277,19 @@ struct NotesWindow: View {
                     },
                     onConfigureTextView: { tv, sv in
                         NotesGeometry.configureMarkdownEditorTextView(tv)
+                        sv.hasHorizontalScroller = false
+                        LeafspanScrollChrome.apply(to: sv)
                         if !model.documentIdentity.isEmpty, !model.loadingNote { editorPositionTracker.attach(to: tv, identity: model.documentIdentity) }
                         syncSplitScrollEnabled(); splitScrollSynchronizer.attachEditor(sv)
                     },
                     workspaceRoot: model.root,
                     currentNoteURL: model.selected,
                     documentIdentity: model.documentIdentity,
+                    layoutInsets: editorLayoutInsets,
                     jumpRequest: liveEditorJumpRequest,
                     findRequestSequence: liveEditorFindSequence,
                     onFocusDidBegin: { activePane = .primary }
                 )
-                    .frame(maxWidth: contentWidth)
-                    .padding(.leading, horizontalInset)
-                    .padding(.trailing, max(horizontalInset, 28))
-                    .padding(.top, NotesGeometry.editorContentTopInset(
-                        showingFormattingToolbar: showMarkdownToolbar
-                    ))
-                    .padding(.bottom, NotesGeometry.documentInset)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .background(theme.canvas)
                     // Only the blank 20pt page gutter toggles back to Preview.

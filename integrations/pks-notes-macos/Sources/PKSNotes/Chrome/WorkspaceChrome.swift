@@ -1,6 +1,28 @@
 import SwiftUI
 import AppKit
 
+struct LiveMarkdownEditorLayoutInsets: Equatable {
+    var contentWidth: CGFloat
+    var horizontalInset: CGFloat
+    var trailingMinimumInset: CGFloat
+    var topInset: CGFloat
+    var bottomInset: CGFloat
+
+    static func horizontalContainerInset(
+        viewportWidth: CGFloat,
+        contentWidth: CGFloat,
+        horizontalInset: CGFloat,
+        trailingMinimumInset: CGFloat = 28
+    ) -> CGFloat {
+        guard viewportWidth > 0 else { return horizontalInset }
+        let centeredSide = floor((viewportWidth - contentWidth) / 2)
+        let preferredSide = max(horizontalInset, centeredSide)
+        let maxSafeSide = max(0, floor((viewportWidth - 160) / 2))
+        let _ = trailingMinimumInset
+        return min(preferredSide, maxSafeSide)
+    }
+}
+
 /// Local geometry authority for the native toolbar and folder/file tree.
 enum NotesGeometry {
     static let disclosureWidth: CGFloat = 16
@@ -69,14 +91,56 @@ enum NotesGeometry {
     static let markdownLineFragmentPadding: CGFloat = 0
     static let selectionCorner: CGFloat = 9
 
+    /// Contiguous layout eliminates per-scroll layout holes and height re-estimation
+    /// jumps on everyday notes (especially notes containing hidden 0.01pt wikilink
+    /// syntax); reserve non-contiguous layout for genuinely large documents.
+    static let nonContiguousLayoutUTF16Threshold = 24_000
+
+    static func syncNonContiguousLayout(for textView: NSTextView, utf16Length: Int? = nil) {
+        guard let layoutManager = textView.layoutManager else { return }
+        let length = utf16Length ?? textView.textStorage?.length ?? (textView.string as NSString).length
+        let shouldUseNonContiguous = length >= nonContiguousLayoutUTF16Threshold
+        if layoutManager.allowsNonContiguousLayout != shouldUseNonContiguous {
+            layoutManager.allowsNonContiguousLayout = shouldUseNonContiguous
+        }
+    }
+
+    /// Computes the UTF-16 character offset near the top of `textView.visibleRect` directly
+    /// via `NSLayoutManager` without invoking `characterIndexForInsertion(at:)` (which runs
+    /// a full window/SwiftUI hit-test and expects window coordinates).
+    static func visibleUTF16Offset(in textView: NSTextView) -> Int? {
+        guard let layoutManager = textView.layoutManager,
+              let textContainer = textView.textContainer else {
+            return nil
+        }
+        let textLength = textView.textStorage?.length ?? (textView.string as NSString).length
+        guard textLength > 0 else { return 0 }
+        let visible = textView.visibleRect
+        guard !visible.isEmpty else { return nil }
+        let origin = textView.textContainerOrigin
+        let containerPoint = NSPoint(
+            x: max(0, textContainer.lineFragmentPadding + 1),
+            y: max(0, visible.minY - origin.y + 24)
+        )
+        let glyphCount = layoutManager.numberOfGlyphs
+        guard glyphCount > 0 else { return 0 }
+        let glyphIndex = layoutManager.glyphIndex(
+            for: containerPoint,
+            in: textContainer,
+            fractionOfDistanceThroughGlyph: nil
+        )
+        let safeGlyph = min(max(0, glyphIndex), glyphCount - 1)
+        return min(max(0, layoutManager.characterIndexForGlyph(at: safeGlyph)), textLength)
+    }
+
     static func configureMarkdownEditorTextView(_ textView: NSTextView) {
         // Both primary and secondary TextEditor hosts must record native edits.
         textView.allowsUndo = true
-        textView.textContainerInset = NSSize(width: 0, height: markdownSectionVerticalInset)
+        if !(textView is LiveMarkdownNSTextView) && textView.textContainerInset == .zero {
+            textView.textContainerInset = NSSize(width: 0, height: markdownSectionVerticalInset)
+        }
         textView.textContainer?.lineFragmentPadding = markdownLineFragmentPadding
-        // Enable non-contiguous glyph layout so jumping/scrolling in long Markdown notes
-        // never stalls the main thread laying out every preceding line.
-        textView.layoutManager?.allowsNonContiguousLayout = true
+        syncNonContiguousLayout(for: textView)
         // Prevent macOS smart punctuation from corrupting Markdown fences, dashes, and quotes.
         textView.isAutomaticQuoteSubstitutionEnabled = false
         textView.isAutomaticDashSubstitutionEnabled = false

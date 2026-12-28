@@ -187,6 +187,74 @@
       }
     },
     {
+      "id": "macos.markdown-document-switch-performance",
+      "platform": "macos",
+      "title": "macOS Markdown Document Switch Latency, Overlay Scroller Stability & Zero-Loop Guardrails",
+      "loop_steps": [
+        "overlay_scroller_stability",
+        "plain_100kb_cold_warm_switch",
+        "rich_doc_cold_warm_switch",
+        "cached_model_switch_p95",
+        "code_highlight_10kb"
+      ],
+      "source_files": [
+        "integrations/pks-notes-macos/Sources/PKSNotes/Chrome/ScrollIndicatorStyle.swift",
+        "integrations/pks-notes-macos/Sources/PKSNotes/Editor/LiveMarkdownNSTextViewRepresentable.swift",
+        "integrations/pks-notes-macos/Sources/PKSNotes/Editor/LiveMarkdownParsedDocumentCache.swift",
+        "integrations/pks-notes-macos/Sources/PKSNotes/Editor/LiveMarkdownTextEditor.swift",
+        "integrations/pks-notes-macos/Sources/PKSNotes/Editor/LiveMarkdownTextStyler.swift",
+        "integrations/pks-notes-macos/Sources/PKSNotes/Editor/LiveMarkdownCodeSyntaxHighlighter.swift",
+        "integrations/pks-notes-macos/Sources/PKSNotes/NotesModel.swift",
+        "integrations/pks-notes-macos/Sources/PKSNotes/NoteNavigationStore.swift"
+      ],
+      "required_tests": [
+        {
+          "file": "integrations/pks-notes-macos/Tests/PKSNotesTests/DocumentSwitchAndScrollPerformanceTests.swift",
+          "symbols": [
+            "testOverlayScrollerPreservesOverlayStyleAndPreventsTextViewLayoutOscillation",
+            "testPlainMarkdown100KBSwitchColdAndWarmPerformanceBudget",
+            "testRichBenchmarkDocumentSwitchColdAndWarmPerformanceBudget",
+            "testCachedNotesModelDocumentSwitchLatencyAndZeroTransientDirty",
+            "testCodeSyntaxHighlighter10KBPerformanceAndParity"
+          ]
+        }
+      ],
+      "required_accessibility_ids": [],
+      "source_invariants": [
+        {
+          "file": "integrations/pks-notes-macos/Sources/PKSNotes/Chrome/ScrollIndicatorStyle.swift",
+          "must_contain": [
+            "override class var isCompatibleWithOverlayScrollers: Bool { true }"
+          ],
+          "must_not_contain": []
+        },
+        {
+          "file": "integrations/pks-notes-macos/Sources/PKSNotes/Editor/LiveMarkdownNSTextViewRepresentable.swift",
+          "must_contain": [
+            "NotesGeometry.syncNonContiguousLayout(for: textView)",
+            "scrollerStyle != .overlay"
+          ],
+          "must_not_contain": []
+        },
+        {
+          "file": "integrations/pks-notes-macos/Sources/PKSNotes/NotesModel.swift",
+          "must_contain": [
+            "commitLoadedDocumentContent",
+            "recordRecentFast"
+          ],
+          "must_not_contain": []
+        }
+      ],
+      "perf_budget_ms": {
+        "macos_md_model_switch_cached_p95": 25.0,
+        "macos_md_code_highlight_10kb": 80.0,
+        "macos_md_switch_plain_100kb_cold": 600.0,
+        "macos_md_switch_plain_100kb_warm": 350.0,
+        "macos_md_switch_rich_doc_cold": 300.0,
+        "macos_md_switch_rich_doc_warm": 120.0
+      }
+    },
+    {
       "id": "ipad.workspace-crud-cascade",
       "platform": "ipad",
       "title": "iPad Workspace CRUD, Folder Cascade & Foundation State Sync",
