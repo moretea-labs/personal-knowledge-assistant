@@ -1038,3 +1038,8 @@
 "Kept current version and archived cloud versions" = "現在のバージョンを保持し、クラウドバージョンをアーカイブしました";
 "Restored cloud version and archived previous version" = "クラウドバージョンを復元し、以前のバージョンをアーカイブしました";
 "Downloaded file from iCloud" = "iCloud からファイルをダウンロードしました";
+
+/* PDF Page Manager Safety */
+"This PDF is locked and cannot be modified." = "この PDF はロックされているため編集できません。";
+"Delete Page %lld?" = "%lld ページ目を削除しますか？";
+"This permanently removes the page from the PDF." = "この操作により、PDF からこのページが完全に削除されます。";

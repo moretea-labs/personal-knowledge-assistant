@@ -316,10 +316,11 @@ struct IPadPDFReaderSurfaceView<HighlightsPopover: View>: View {
                         currentPage = min(max(1, newCurrentPage), max(1, document.pageCount))
                         pdfOutlineItemsForMutation(document)
                         annotations.highlights = IPadPDFHighlightItem.extract(from: document)
-                        onSaveAnnotations(document)
+                        annotations.scheduleSave(document, to: loadedDocumentURL ?? url, debounceMilliseconds: 0)
                         annotations.showStatus(status)
                     },
                     onExtractedPDF: { extractedURL, count in
+                        workspace.registerCreatedDocument(at: extractedURL, kind: .pdf, selectImmediately: false)
                         workspace.refresh()
                         annotations.showStatus(
                             String(

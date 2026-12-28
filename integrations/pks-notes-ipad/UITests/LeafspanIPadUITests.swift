@@ -3465,4 +3465,78 @@ final class LeafspanIPadUITests: XCTestCase {
         confirmDelete.tap()
         XCTAssertFalse(deleteButton.waitForExistence(timeout: 2), "Confirming delete must remove recording from list")
     }
+
+    @MainActor
+    func testPDFPageManagerDeleteConfirmationAndMutationLoop() throws {
+        let app = launchApp()
+        let pdfCard = libraryItem(app, filename: "Sample Paper.pdf")
+        XCTAssertTrue(pdfCard.waitForExistence(timeout: 10), "Seeded Sample Paper.pdf should appear in Library")
+        pdfCard.tap()
+
+        let pageManagerButton = app.buttons["leafspan.pdf.pageManager"]
+        let moreButton = app.buttons["leafspan.pdf.more"]
+        if !pageManagerButton.waitForExistence(timeout: 3) && !moreButton.waitForExistence(timeout: 1) {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45)).tap()
+        }
+        if pageManagerButton.waitForExistence(timeout: 6), pageManagerButton.isHittable {
+            XCTAssertGreaterThanOrEqual(pageManagerButton.frame.width, 43.5, "Page Manager button must meet 44pt width target")
+            XCTAssertGreaterThanOrEqual(pageManagerButton.frame.height, 43.5, "Page Manager button must meet 44pt height target")
+            pageManagerButton.tap()
+        } else {
+            XCTAssertTrue(moreButton.waitForExistence(timeout: 6), "PDF More menu should be reachable")
+            moreButton.tap()
+            let pageManagerMenuItem = app.buttons["leafspan.pdf.pageManager.menuItem"]
+            XCTAssertTrue(pageManagerMenuItem.waitForExistence(timeout: 4))
+            pageManagerMenuItem.tap()
+        }
+
+        let page1 = app.buttons["leafspan.pdf.pageManager.page.1"]
+        let page2 = app.buttons["leafspan.pdf.pageManager.page.2"]
+        XCTAssertTrue(page1.waitForExistence(timeout: 5))
+        XCTAssertTrue(page2.waitForExistence(timeout: 5))
+
+        if let shotDir = ProcessInfo.processInfo.environment["LEAFSPAN_UI_SHOT_DIR"], !shotDir.isEmpty {
+            let dirURL = URL(fileURLWithPath: shotDir, isDirectory: true)
+            try FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
+            try XCUIScreen.main.screenshot().pngRepresentation
+                .write(to: dirURL.appendingPathComponent("pdf_page_manager_grid.png"), options: .atomic)
+        }
+
+        page2.press(forDuration: 0.7)
+        let deleteMenuButton = app.buttons["Delete Page"]
+        XCTAssertTrue(deleteMenuButton.waitForExistence(timeout: 4), "Context menu should offer Delete Page on multi-page PDF")
+        deleteMenuButton.tap()
+
+        let confirmDelete = app.alerts.buttons["leafspan.pdf.pageManager.confirmDelete"].firstMatch
+        XCTAssertTrue(confirmDelete.waitForExistence(timeout: 4), "Deleting a PDF page must ask for confirmation first")
+
+        if let shotDir = ProcessInfo.processInfo.environment["LEAFSPAN_UI_SHOT_DIR"], !shotDir.isEmpty {
+            let dirURL = URL(fileURLWithPath: shotDir, isDirectory: true)
+            try FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
+            try XCUIScreen.main.screenshot().pngRepresentation
+                .write(to: dirURL.appendingPathComponent("pdf_page_manager_delete_confirm.png"), options: .atomic)
+        }
+
+        let cancelButton = app.alerts.buttons["Cancel"]
+        XCTAssertTrue(cancelButton.waitForExistence(timeout: 3))
+        cancelButton.tap()
+        XCTAssertTrue(page2.waitForExistence(timeout: 4), "Cancelling delete dialog must keep page 2")
+
+        page2.press(forDuration: 0.7)
+        XCTAssertTrue(deleteMenuButton.waitForExistence(timeout: 4))
+        deleteMenuButton.tap()
+        XCTAssertTrue(confirmDelete.waitForExistence(timeout: 4))
+        confirmDelete.tap()
+
+        XCTAssertFalse(page2.waitForExistence(timeout: 3), "Confirming delete must remove page 2")
+        XCTAssertTrue(page1.exists, "Page 1 must remain after deleting page 2")
+
+        let doneButton = app.buttons["leafspan.pdf.pageManager.done"]
+        XCTAssertTrue(doneButton.waitForExistence(timeout: 3))
+        doneButton.tap()
+        XCTAssertTrue(
+            pageManagerButton.waitForExistence(timeout: 5) || moreButton.waitForExistence(timeout: 2),
+            "Closing Page Manager must return to PDF reader"
+        )
+    }
 }

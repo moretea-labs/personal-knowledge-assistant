@@ -159,4 +159,50 @@ final class PDFPageManagementTests: XCTestCase {
         store.saveBookmarks([], for: pdfURL)
         XCTAssertTrue(store.loadBookmarks(for: pdfURL).isEmpty)
     }
+
+    func testLockedPDFRejectsAllPageMutationsAndExtraction() throws {
+        let doc = makePDF(pageCount: 3)
+        guard let encryptedData = doc.dataRepresentation(options: [
+            PDFDocumentWriteOption.ownerPasswordOption: "owner-secret",
+            PDFDocumentWriteOption.userPasswordOption: "user-secret"
+        ]),
+              let locked = PDFDocument(data: encryptedData) else {
+            return XCTFail("Failed to create locked PDF")
+        }
+        XCTAssertTrue(locked.isLocked)
+
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("leafspan-pdf-locked-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+        let outURL = tempDir.appendingPathComponent("out.pdf")
+
+        XCTAssertFalse(LeafspanPDFPageOperations.rotatePage(locked, at: 0, clockwise: true))
+        XCTAssertNil(LeafspanPDFPageOperations.insertBlankPage(in: locked, after: 0))
+        XCTAssertFalse(LeafspanPDFPageOperations.deletePage(in: locked, at: 0))
+        XCTAssertFalse(LeafspanPDFPageOperations.movePage(in: locked, from: 0, to: 1))
+        XCTAssertFalse(LeafspanPDFPageOperations.extractPages(from: locked, oneBasedPages: [1], to: outURL))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: outURL.path))
+    }
+
+    func testExtractPagesRejectsSymlinkAndAvoidsEvictedCloudPlaceholders() throws {
+        let doc = makePDF(pageCount: 3)
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("leafspan-pdf-safe-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let sourcePDF = tempDir.appendingPathComponent("Deck.pdf")
+        let evictedFirst = tempDir.appendingPathComponent(".Deck-p2.pdf.icloud")
+        try Data("evicted".utf8).write(to: evictedFirst)
+
+        let nextAvailable = LeafspanPDFPageOperations.uniqueExtractedURL(nextTo: sourcePDF, pages: [2])
+        XCTAssertEqual(nextAvailable.lastPathComponent, "Deck-p2-2.pdf")
+
+        let realTarget = tempDir.appendingPathComponent("Real.pdf")
+        let symlinkTarget = tempDir.appendingPathComponent("Alias.pdf")
+        try FileManager.default.createSymbolicLink(at: symlinkTarget, withDestinationURL: realTarget)
+
+        XCTAssertFalse(LeafspanPDFPageOperations.extractPages(from: doc, oneBasedPages: [1], to: symlinkTarget))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: realTarget.path))
+    }
 }

@@ -1038,3 +1038,8 @@
 "Kept current version and archived cloud versions" = "Kept current version and archived cloud versions";
 "Restored cloud version and archived previous version" = "Restored cloud version and archived previous version";
 "Downloaded file from iCloud" = "Downloaded file from iCloud";
+
+/* PDF Page Manager Safety */
+"This PDF is locked and cannot be modified." = "This PDF is locked and cannot be modified.";
+"Delete Page %lld?" = "Delete Page %lld?";
+"This permanently removes the page from the PDF." = "This permanently removes the page from the PDF.";

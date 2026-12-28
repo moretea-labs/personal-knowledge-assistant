@@ -29,7 +29,8 @@ public enum LeafspanPDFPageOperations {
 
     @discardableResult
     public static func rotatePage(_ document: PDFDocument, at zeroBasedIndex: Int, clockwise: Bool) -> Bool {
-        guard zeroBasedIndex >= 0, zeroBasedIndex < document.pageCount,
+        guard !document.isLocked,
+              zeroBasedIndex >= 0, zeroBasedIndex < document.pageCount,
               let page = document.page(at: zeroBasedIndex) else {
             return false
         }
@@ -46,6 +47,7 @@ public enum LeafspanPDFPageOperations {
         after zeroBasedIndex: Int,
         size: CGSize? = nil
     ) -> Int? {
+        guard !document.isLocked else { return nil }
         let targetIndex = min(max(0, zeroBasedIndex + 1), document.pageCount)
         let referencePage = (zeroBasedIndex >= 0 && zeroBasedIndex < document.pageCount)
             ? document.page(at: zeroBasedIndex)
@@ -68,7 +70,8 @@ public enum LeafspanPDFPageOperations {
     /// Deletes the page at `zeroBasedIndex`, refusing to remove the final remaining page.
     @discardableResult
     public static func deletePage(in document: PDFDocument, at zeroBasedIndex: Int) -> Bool {
-        guard document.pageCount > 1,
+        guard !document.isLocked,
+              document.pageCount > 1,
               zeroBasedIndex >= 0,
               zeroBasedIndex < document.pageCount else {
             return false
@@ -81,7 +84,8 @@ public enum LeafspanPDFPageOperations {
     @discardableResult
     public static func movePage(in document: PDFDocument, from sourceIndex: Int, to destinationIndex: Int) -> Bool {
         let count = document.pageCount
-        guard sourceIndex >= 0, sourceIndex < count,
+        guard !document.isLocked,
+              sourceIndex >= 0, sourceIndex < count,
               destinationIndex >= 0, destinationIndex < count,
               sourceIndex != destinationIndex,
               let page = document.page(at: sourceIndex) else {
@@ -98,9 +102,17 @@ public enum LeafspanPDFPageOperations {
     public static func extractPages(
         from document: PDFDocument,
         oneBasedPages: [Int],
-        to destinationURL: URL
+        to destinationURL: URL,
+        fileManager: FileManager = .default
     ) -> Bool {
-        guard document.pageCount > 0 else { return false }
+        guard !document.isLocked, document.pageCount > 0 else { return false }
+        let target = destinationURL.standardizedFileURL
+        guard !isSymbolicLink(at: target, fileManager: fileManager),
+              !isSymbolicLink(at: target.deletingLastPathComponent(), fileManager: fileManager),
+              !LeafspanCloudFileInspector.hasEvictedPlaceholder(at: target, fileManager: fileManager) else {
+            return false
+        }
+
         var seen = Set<Int>()
         let validPages = oneBasedPages.filter { pageNumber in
             pageNumber >= 1 && pageNumber <= document.pageCount && seen.insert(pageNumber).inserted
@@ -115,17 +127,25 @@ public enum LeafspanPDFPageOperations {
             }
             output.insert(copied, at: insertIdx)
         }
-        guard output.pageCount > 0 else { return false }
-        let dir = destinationURL.deletingLastPathComponent()
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        return output.write(to: destinationURL)
+        guard output.pageCount > 0,
+              let pdfData = output.dataRepresentation(),
+              !pdfData.isEmpty else {
+            return false
+        }
+        do {
+            try LeafspanCoordinatedFileIO.coordinatedWrite(pdfData, to: target, fileManager: fileManager)
+            return true
+        } catch {
+            return false
+        }
     }
 
-    /// Builds a conflict-safe sibling URL for extracted PDF pages (e.g. `Lecture-p3.pdf` or `Lecture-p3-5.pdf`).
+    /// Builds a conflict-safe sibling URL for extracted PDF pages (e.g. `Lecture-p3.pdf` or `Lecture-p3-5.pdf`),
+    /// avoiding regular files, symlinks, and evicted iCloud `.icloud` placeholders.
     public static func uniqueExtractedURL(
         nextTo sourceURL: URL,
         pages: [Int],
-        fileExists: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) }
+        fileExists: (String) -> Bool = { LeafspanPDFPageOperations.destinationOccupied(atPath: $0) }
     ) -> URL {
         let sorted = Array(Set(pages.filter { $0 >= 1 })).sorted()
         let baseName = sourceURL.deletingPathExtension().lastPathComponent
@@ -249,6 +269,30 @@ public enum LeafspanPDFPageOperations {
         ctx.closePDF()
         guard let tempDoc = PDFDocument(data: data as Data) else { return nil }
         return tempDoc.page(at: 0)
+    }
+
+    public static func destinationOccupied(atPath path: String, fileManager: FileManager = .default) -> Bool {
+        if fileManager.fileExists(atPath: path) {
+            return true
+        }
+        let url = URL(fileURLWithPath: path).standardizedFileURL
+        if isSymbolicLink(at: url, fileManager: fileManager) {
+            return true
+        }
+        return LeafspanCloudFileInspector.hasEvictedPlaceholder(at: url, fileManager: fileManager)
+    }
+
+    private static func isSymbolicLink(at url: URL, fileManager: FileManager) -> Bool {
+        if let values = try? url.resourceValues(forKeys: [.isSymbolicLinkKey]),
+           values.isSymbolicLink == true {
+            return true
+        }
+        if let attrs = try? fileManager.attributesOfItem(atPath: url.path),
+           let type = attrs[.type] as? FileAttributeType,
+           type == .typeSymbolicLink {
+            return true
+        }
+        return false
     }
 }
 

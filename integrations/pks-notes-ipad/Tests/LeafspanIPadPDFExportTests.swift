@@ -328,4 +328,26 @@ final class LeafspanIPadPDFExportTests: XCTestCase {
             XCTAssertEqual(error as? IPadPDFExportError, .invalidPageRange)
         }
     }
+
+    func testPDFPageMutationPolicyRespectsLockedAndSinglePageGuards() {
+        XCTAssertFalse(IPadPDFPageMutationPolicy.canMutatePages(isLocked: true, pageCount: 5))
+        XCTAssertFalse(IPadPDFPageMutationPolicy.canMutatePages(isLocked: false, pageCount: 0))
+        XCTAssertTrue(IPadPDFPageMutationPolicy.canMutatePages(isLocked: false, pageCount: 1))
+
+        XCTAssertFalse(IPadPDFPageMutationPolicy.canDeletePage(isLocked: true, pageCount: 5))
+        XCTAssertFalse(IPadPDFPageMutationPolicy.canDeletePage(isLocked: false, pageCount: 1))
+        XCTAssertTrue(IPadPDFPageMutationPolicy.canDeletePage(isLocked: false, pageCount: 2))
+    }
+
+    func testUniqueExtractedURLSkipsEvictedCloudPlaceholders() throws {
+        let dir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let sourceURL = dir.appendingPathComponent("Paper.pdf")
+        try Data("pdf".utf8).write(to: sourceURL)
+        try Data("icloud".utf8).write(to: dir.appendingPathComponent(".Paper-p1.pdf.icloud"))
+
+        let candidate = LeafspanPDFPageOperations.uniqueExtractedURL(nextTo: sourceURL, pages: [1])
+        XCTAssertEqual(candidate.lastPathComponent, "Paper-p1-2.pdf")
+    }
 }

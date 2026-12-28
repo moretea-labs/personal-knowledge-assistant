@@ -3,6 +3,16 @@ import PDFKit
 import SwiftUI
 import UIKit
 
+enum IPadPDFPageMutationPolicy {
+    static func canMutatePages(isLocked: Bool, pageCount: Int) -> Bool {
+        !isLocked && pageCount > 0
+    }
+
+    static func canDeletePage(isLocked: Bool, pageCount: Int) -> Bool {
+        !isLocked && pageCount > 1
+    }
+}
+
 enum IPadPDFPageManagerTab: String, CaseIterable, Identifiable {
     case pages
     case bookmarks
@@ -37,6 +47,11 @@ struct IPadPDFPageManagerSheet: View {
     @State private var selectedPages: Set<Int> = []
     @State private var editingBookmark: LeafspanPDFBookmark?
     @State private var editingBookmarkLabel = ""
+    @State private var pendingDeletePage: Int?
+
+    private var canMutatePages: Bool {
+        IPadPDFPageMutationPolicy.canMutatePages(isLocked: document.isLocked, pageCount: pageCount)
+    }
 
     private let columns = [
         GridItem(.adaptive(minimum: 112, maximum: 150), spacing: 14)
@@ -65,6 +80,22 @@ struct IPadPDFPageManagerSheet: View {
 
                 Divider()
 
+                if document.isLocked {
+                    HStack(spacing: 8) {
+                        Image(systemName: "lock.fill")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(theme.accent)
+                        Text(String(localized: "This PDF is locked and cannot be modified."))
+                            .font(.caption)
+                            .foregroundStyle(theme.secondaryInk)
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 8)
+                    .background(theme.surface.opacity(0.75))
+                    .accessibilityIdentifier("leafspan.pdf.pageManager.lockedBanner")
+                }
+
                 Group {
                     switch selectedTab {
                     case .pages:
@@ -87,6 +118,7 @@ struct IPadPDFPageManagerSheet: View {
                                 if !isSelectingPages { selectedPages.removeAll() }
                             }
                         }
+                        .disabled(!canMutatePages)
                         .accessibilityIdentifier("leafspan.pdf.pageManager.selectToggle")
                     }
                 }
@@ -157,6 +189,26 @@ struct IPadPDFPageManagerSheet: View {
                     }
                     editingBookmark = nil
                 }
+            }
+            .alert(
+                String(format: String(localized: "Delete Page %lld?"), Int64(pendingDeletePage ?? 1)),
+                isPresented: Binding(
+                    get: { pendingDeletePage != nil },
+                    set: { if !$0 { pendingDeletePage = nil } }
+                )
+            ) {
+                if let pageToDelete = pendingDeletePage {
+                    Button(String(localized: "Delete Page"), role: .destructive) {
+                        pendingDeletePage = nil
+                        deletePage(pageToDelete)
+                    }
+                    .accessibilityIdentifier("leafspan.pdf.pageManager.confirmDelete")
+                }
+                Button(String(localized: "Cancel"), role: .cancel) {
+                    pendingDeletePage = nil
+                }
+            } message: {
+                Text(String(localized: "This permanently removes the page from the PDF."))
             }
             .onAppear {
                 pageCount = max(1, document.pageCount)
@@ -266,47 +318,49 @@ struct IPadPDFPageManagerSheet: View {
                 systemImage: isBookmarked ? "bookmark.slash" : "bookmark"
             )
         }
-        Divider()
-        Button {
-            rotatePage(pageNumber, clockwise: true)
-        } label: {
-            Label(String(localized: "Rotate Right"), systemImage: "rotate.right")
-        }
-        Button {
-            rotatePage(pageNumber, clockwise: false)
-        } label: {
-            Label(String(localized: "Rotate Left"), systemImage: "rotate.left")
-        }
-        Button {
-            insertBlankPage(after: pageNumber)
-        } label: {
-            Label(String(localized: "Insert Blank Page After"), systemImage: "doc.badge.plus")
-        }
-        if pageNumber > 1 {
+        if canMutatePages {
+            Divider()
             Button {
-                movePage(from: pageNumber, to: pageNumber - 1)
+                rotatePage(pageNumber, clockwise: true)
             } label: {
-                Label(String(localized: "Move Earlier"), systemImage: "arrow.left")
+                Label(String(localized: "Rotate Right"), systemImage: "rotate.right")
             }
-        }
-        if pageNumber < pageCount {
             Button {
-                movePage(from: pageNumber, to: pageNumber + 1)
+                rotatePage(pageNumber, clockwise: false)
             } label: {
-                Label(String(localized: "Move Later"), systemImage: "arrow.right")
+                Label(String(localized: "Rotate Left"), systemImage: "rotate.left")
             }
-        }
-        Divider()
-        Button {
-            extractPages([pageNumber])
-        } label: {
-            Label(String(localized: "Extract Page as PDF"), systemImage: "square.and.arrow.up")
-        }
-        if pageCount > 1 {
-            Button(role: .destructive) {
-                deletePage(pageNumber)
+            Button {
+                insertBlankPage(after: pageNumber)
             } label: {
-                Label(String(localized: "Delete Page"), systemImage: "trash")
+                Label(String(localized: "Insert Blank Page After"), systemImage: "doc.badge.plus")
+            }
+            if pageNumber > 1 {
+                Button {
+                    movePage(from: pageNumber, to: pageNumber - 1)
+                } label: {
+                    Label(String(localized: "Move Earlier"), systemImage: "arrow.left")
+                }
+            }
+            if pageNumber < pageCount {
+                Button {
+                    movePage(from: pageNumber, to: pageNumber + 1)
+                } label: {
+                    Label(String(localized: "Move Later"), systemImage: "arrow.right")
+                }
+            }
+            Divider()
+            Button {
+                extractPages([pageNumber])
+            } label: {
+                Label(String(localized: "Extract Page as PDF"), systemImage: "square.and.arrow.up")
+            }
+            if IPadPDFPageMutationPolicy.canDeletePage(isLocked: document.isLocked, pageCount: pageCount) {
+                Button(role: .destructive) {
+                    pendingDeletePage = pageNumber
+                } label: {
+                    Label(String(localized: "Delete Page"), systemImage: "trash")
+                }
             }
         }
     }
@@ -418,7 +472,8 @@ struct IPadPDFPageManagerSheet: View {
     }
 
     private func rotatePage(_ pageNumber: Int, clockwise: Bool) {
-        guard LeafspanPDFPageOperations.rotatePage(document, at: pageNumber - 1, clockwise: clockwise) else { return }
+        guard canMutatePages,
+              LeafspanPDFPageOperations.rotatePage(document, at: pageNumber - 1, clockwise: clockwise) else { return }
         invalidateThumbnails()
         let message = clockwise
             ? String(format: String(localized: "Rotated page %lld right"), Int64(pageNumber))
@@ -427,7 +482,8 @@ struct IPadPDFPageManagerSheet: View {
     }
 
     private func insertBlankPage(after pageNumber: Int) {
-        guard let insertedPage = LeafspanPDFPageOperations.insertBlankPage(in: document, after: pageNumber - 1) else {
+        guard canMutatePages,
+              let insertedPage = LeafspanPDFPageOperations.insertBlankPage(in: document, after: pageNumber - 1) else {
             return
         }
         bookmarks = LeafspanPDFPageOperations.bookmarksAfterInsert(in: bookmarks, afterOneBasedPage: pageNumber)
@@ -439,7 +495,8 @@ struct IPadPDFPageManagerSheet: View {
     }
 
     private func movePage(from sourcePage: Int, to targetPage: Int) {
-        guard LeafspanPDFPageOperations.movePage(in: document, from: sourcePage - 1, to: targetPage - 1) else {
+        guard canMutatePages,
+              LeafspanPDFPageOperations.movePage(in: document, from: sourcePage - 1, to: targetPage - 1) else {
             return
         }
         bookmarks = LeafspanPDFPageOperations.bookmarksAfterMove(
@@ -455,7 +512,8 @@ struct IPadPDFPageManagerSheet: View {
     }
 
     private func deletePage(_ pageNumber: Int) {
-        guard LeafspanPDFPageOperations.deletePage(in: document, at: pageNumber - 1) else { return }
+        guard canMutatePages,
+              LeafspanPDFPageOperations.deletePage(in: document, at: pageNumber - 1) else { return }
         bookmarks = LeafspanPDFPageOperations.bookmarksAfterDelete(in: bookmarks, deletedOneBasedPage: pageNumber)
         LeafspanPDFBookmarkStore.shared.saveBookmarks(bookmarks, for: pdfURL)
         pageCount = max(1, document.pageCount)
@@ -467,6 +525,10 @@ struct IPadPDFPageManagerSheet: View {
     }
 
     private func extractPages(_ pages: [Int]) {
+        guard canMutatePages else {
+            onStatus(String(localized: "Could not extract selected pages"))
+            return
+        }
         let targetURL = LeafspanPDFPageOperations.uniqueExtractedURL(nextTo: pdfURL, pages: pages)
         guard LeafspanPDFPageOperations.extractPages(from: document, oneBasedPages: pages, to: targetURL) else {
             onStatus(String(localized: "Could not extract selected pages"))

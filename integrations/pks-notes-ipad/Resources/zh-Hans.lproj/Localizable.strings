@@ -1038,3 +1038,8 @@
 "Kept current version and archived cloud versions" = "已保留当前版本并归档云端版本";
 "Restored cloud version and archived previous version" = "已恢复云端版本并归档旧版本";
 "Downloaded file from iCloud" = "已从 iCloud 下载文件";
+
+/* PDF Page Manager Safety */
+"This PDF is locked and cannot be modified." = "此 PDF 已加密锁定，无法修改页面。";
+"Delete Page %lld?" = "删除第 %lld 页？";
+"This permanently removes the page from the PDF." = "此操作会从 PDF 中永久移除该页面。";
