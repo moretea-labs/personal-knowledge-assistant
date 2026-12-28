@@ -224,23 +224,36 @@ public enum LeafspanPDFAnnotationInterop {
         annotations: [String: [LeafspanPDFStudyRecord]]
     ) -> [LeafspanPDFStudyRecord] {
         let fallbackName = pdfURL.lastPathComponent
-        guard !fallbackName.isEmpty else { return [] }
+        guard !fallbackName.isEmpty,
+              fallbackName != ".",
+              fallbackName != ".." else {
+            return []
+        }
         let matches = annotations.filter {
             $0.key == fallbackName || $0.key.hasSuffix("/" + fallbackName)
         }
         guard matches.count == 1, let matched = matches.first else {
             return []
         }
-        if matched.key == fallbackName {
-            return matched.value
-        }
-        // Only migrate a unique relative key when the original file no longer exists
-        // on disk (moved PDF), preventing cross-folder leakage between two same-named PDFs.
+        // Only migrate a unique relative key (including legacy flat basenames) when the
+        // original path is safely inside the workspace and no longer exists on disk,
+        // preventing cross-folder leakage from existing, evicted, or symlinked PDFs.
         guard !matched.key.hasPrefix("/") else { return [] }
         let canonicalRoot = workspaceRoot.standardizedFileURL.resolvingSymlinksInPath()
         let previousURL = canonicalRoot.appendingPathComponent(matched.key)
-        guard !FileManager.default.fileExists(atPath: previousURL.path),
-              !LeafspanCloudFileInspector.isDataless(previousURL) else {
+        guard case .success(let validatedPreviousURL) = LeafspanPathSecurity.validateContainedURL(
+            previousURL,
+            in: canonicalRoot,
+            allowSymlinks: false
+        ) else {
+            return []
+        }
+        let placeholderURL = LeafspanCloudFileInspector.hiddenICloudPlaceholderURL(for: validatedPreviousURL)
+        guard !FileManager.default.fileExists(atPath: validatedPreviousURL.path),
+              !LeafspanCloudFileInspector.isDataless(validatedPreviousURL),
+              !LeafspanCloudFileInspector.hasEvictedPlaceholder(at: validatedPreviousURL),
+              !LeafspanPathSecurity.isSymbolicLink(at: validatedPreviousURL),
+              !LeafspanPathSecurity.isSymbolicLink(at: placeholderURL) else {
             return []
         }
         return matched.value

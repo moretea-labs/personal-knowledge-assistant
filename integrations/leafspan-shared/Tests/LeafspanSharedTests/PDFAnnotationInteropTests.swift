@@ -280,4 +280,87 @@ final class PDFAnnotationInteropTests: XCTestCase {
         try utf16LEData.write(to: sidecarURL)
         XCTAssertEqual(LeafspanPDFAnnotationInterop.loadSidecarRecords(for: pdfURL, in: root).map(\.note), ["BOM note"])
     }
+
+    func testLoadSidecarRecordsDoesNotLeakEvictedSymlinkedTraversalOrRootFlatKeys() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("leafspan-pdf-leak-\(UUID().uuidString)", isDirectory: true)
+        let outsideDir = fm.temporaryDirectory.appendingPathComponent("leafspan-pdf-leak-out-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: root, withIntermediateDirectories: true)
+        try fm.createDirectory(at: outsideDir, withIntermediateDirectories: true)
+        defer {
+            try? fm.removeItem(at: root)
+            try? fm.removeItem(at: outsideDir)
+        }
+
+        let courseA = root.appendingPathComponent("CourseA", isDirectory: true)
+        let courseB = root.appendingPathComponent("CourseB", isDirectory: true)
+        try fm.createDirectory(at: courseA, withIntermediateDirectories: true)
+        try fm.createDirectory(at: courseB, withIntermediateDirectories: true)
+
+        // 1. Evicted iCloud placeholder in CourseA must prevent CourseB/evicted.pdf from stealing CourseA's records.
+        let evictedPlaceholder = courseA.appendingPathComponent(".evicted.pdf.icloud")
+        try Data("icloud-placeholder".utf8).write(to: evictedPlaceholder)
+        let courseBEvicted = courseB.appendingPathComponent("evicted.pdf")
+        try Data("%PDF-1.4\n".utf8).write(to: courseBEvicted)
+
+        // 2. Dangling symlink in CourseA must prevent CourseB/dangling.pdf from stealing CourseA's records.
+        let danglingTarget = outsideDir.appendingPathComponent("missing.pdf")
+        try fm.createSymbolicLink(at: courseA.appendingPathComponent("dangling.pdf"), withDestinationURL: danglingTarget)
+        let courseBDangling = courseB.appendingPathComponent("dangling.pdf")
+        try Data("%PDF-1.4\n".utf8).write(to: courseBDangling)
+
+        // 3. Symlinked directory in sidecar key must prevent migration.
+        let aliasDir = root.appendingPathComponent("AliasDir")
+        try fm.createSymbolicLink(at: aliasDir, withDestinationURL: outsideDir)
+        let courseBAlias = courseB.appendingPathComponent("aliased.pdf")
+        try Data("%PDF-1.4\n".utf8).write(to: courseBAlias)
+
+        // 4. Traversal key in sidecar JSON must never match or migrate.
+        let courseBTraversal = courseB.appendingPathComponent("escaped.pdf")
+        try Data("%PDF-1.4\n".utf8).write(to: courseBTraversal)
+
+        // 5. Existing root-level PDF with legacy flat key must NOT leak to subfolder PDF with same name.
+        let rootFlatPDF = root.appendingPathComponent("root-active.pdf")
+        try Data("%PDF-1.4\n".utf8).write(to: rootFlatPDF)
+        let courseBRootFlat = courseB.appendingPathComponent("root-active.pdf")
+        try Data("%PDF-1.4\n".utf8).write(to: courseBRootFlat)
+
+        // 6. Evicted root-level PDF with legacy flat key must NOT leak to subfolder PDF with same name.
+        try Data("icloud-placeholder".utf8).write(to: root.appendingPathComponent(".root-evicted.pdf.icloud"))
+        let courseBRootEvicted = courseB.appendingPathComponent("root-evicted.pdf")
+        try Data("%PDF-1.4\n".utf8).write(to: courseBRootEvicted)
+
+        let sidecarDir = root.appendingPathComponent(".leafspan", isDirectory: true)
+        try fm.createDirectory(at: sidecarDir, withIntermediateDirectories: true)
+        let sidecarURL = sidecarDir.appendingPathComponent("pdf-annotations.json")
+
+        func encodedRecord(key: String, quote: String) throws -> Any {
+            let record = LeafspanPDFStudyRecord(pdfKey: key, page: 1, quote: quote)
+            return try JSONSerialization.jsonObject(with: JSONEncoder().encode(record))
+        }
+
+        let payload: [String: Any] = [
+            "version": 1,
+            "annotations": [
+                "CourseA/evicted.pdf": [try encodedRecord(key: "CourseA/evicted.pdf", quote: "Evicted secret")],
+                "CourseA/dangling.pdf": [try encodedRecord(key: "CourseA/dangling.pdf", quote: "Dangling secret")],
+                "AliasDir/aliased.pdf": [try encodedRecord(key: "AliasDir/aliased.pdf", quote: "Alias secret")],
+                "../outside/escaped.pdf": [try encodedRecord(key: "../outside/escaped.pdf", quote: "Traversal secret")],
+                "root-active.pdf": [try encodedRecord(key: "root-active.pdf", quote: "Root active secret")],
+                "root-evicted.pdf": [try encodedRecord(key: "root-evicted.pdf", quote: "Root evicted secret")]
+            ]
+        ]
+        try JSONSerialization.data(withJSONObject: payload, options: [.prettyPrinted]).write(to: sidecarURL)
+
+        XCTAssertTrue(LeafspanPDFAnnotationInterop.loadSidecarRecords(for: courseBEvicted, in: root).isEmpty)
+        XCTAssertTrue(LeafspanPDFAnnotationInterop.loadSidecarRecords(for: courseBDangling, in: root).isEmpty)
+        XCTAssertTrue(LeafspanPDFAnnotationInterop.loadSidecarRecords(for: courseBAlias, in: root).isEmpty)
+        XCTAssertTrue(LeafspanPDFAnnotationInterop.loadSidecarRecords(for: courseBTraversal, in: root).isEmpty)
+        XCTAssertTrue(LeafspanPDFAnnotationInterop.loadSidecarRecords(for: courseBRootFlat, in: root).isEmpty)
+        XCTAssertTrue(LeafspanPDFAnnotationInterop.loadSidecarRecords(for: courseBRootEvicted, in: root).isEmpty)
+        XCTAssertEqual(
+            LeafspanPDFAnnotationInterop.loadSidecarRecords(for: rootFlatPDF, in: root).map(\.quote),
+            ["Root active secret"]
+        )
+    }
 }
