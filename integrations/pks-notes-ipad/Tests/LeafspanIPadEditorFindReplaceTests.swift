@@ -84,4 +84,49 @@ final class LeafspanIPadEditorFindReplaceTests: XCTestCase {
         XCTAssertEqual(matches[0], NSRange(location: 0, length: 2))
         XCTAssertEqual(matches[1], NSRange(location: 2, length: 2))
     }
+
+    func testFindSessionOpenStepReplaceAndDocumentReset() {
+        var session = IPadMarkdownFindSession()
+        let text = "Leafspan alpha, LEAFSPAN beta, leafspan gamma"
+        XCTAssertTrue(session.matches(in: text).isEmpty)
+
+        session.query = "leafspan"
+        let firstRange = session.open(in: text)
+        XCTAssertTrue(session.isPresented)
+        XCTAssertEqual(session.focusSequence, 1)
+        XCTAssertEqual(firstRange, NSRange(location: 0, length: 8))
+        XCTAssertEqual(session.matches(in: text).count, 3)
+
+        let secondRange = session.step(delta: 1, in: text)
+        XCTAssertEqual(session.matchIndex, 1)
+        XCTAssertEqual(secondRange, NSRange(location: 16, length: 8))
+
+        let wrappedBack = session.step(delta: -2, in: text)
+        XCTAssertEqual(session.matchIndex, 2)
+        XCTAssertEqual(wrappedBack, NSRange(location: 31, length: 8))
+
+        session.replacement = "Note"
+        guard let replacedOne = session.replaceCurrent(in: text) else {
+            return XCTFail("Expected single replacement")
+        }
+        XCTAssertEqual(replacedOne.updated, "Leafspan alpha, LEAFSPAN beta, Note gamma")
+        XCTAssertEqual(session.matchIndex, 0)
+        XCTAssertEqual(replacedOne.scrollTo, NSRange(location: 0, length: 8))
+
+        session.caseSensitive = true
+        let resetRange = session.resetForQueryOrCaseChange(in: replacedOne.updated)
+        XCTAssertEqual(session.matchIndex, 0)
+        XCTAssertNil(resetRange)
+
+        session.caseSensitive = false
+        _ = session.resetForQueryOrCaseChange(in: replacedOne.updated)
+        XCTAssertEqual(session.replaceAll(in: replacedOne.updated), "Note alpha, Note beta, Note gamma")
+
+        session.matchIndex = 2
+        session.resetForDocumentChange()
+        XCTAssertEqual(session.matchIndex, 0)
+        session.dismiss()
+        XCTAssertFalse(session.isPresented)
+        XCTAssertTrue(session.matches(in: text).isEmpty)
+    }
 }

@@ -45,8 +45,6 @@ struct MarkdownFilePreview: View {
     @State private var scrollToHeadingID: Int?
     @State private var splitActivePane: IPadCompanionPane = .primary
     @State private var cachedHeadings: [LeafspanMarkdownHeading] = []
-    @State private var showsAssetPicker = false
-    @State private var isKeyboardVisible = false
     @State private var showsLocalGraph = false
     @State private var modalCoordinator = IPadMarkdownCompactModalCoordinator()
     @State private var showsTagEditor = false
@@ -54,14 +52,7 @@ struct MarkdownFilePreview: View {
     @State private var mermaidConversionError: String?
     @State private var editorSelectionBox: Any?
     @State private var scrollToInsertionRange: NSRange?
-    @State private var isCitationDropTargeted = false
-    @State private var showingFindBar = false
-    @State private var findQuery = ""
-    @State private var findReplacement = ""
-    @State private var findCaseSensitive = false
-    @State private var showsFindReplaceRow = false
-    @State private var findMatchIndex = 0
-    @State private var findFocusSequence: UInt64 = 0
+    @State private var findSession = IPadMarkdownFindSession()
     @State private var isFocusMode = false
     @AppStorage(LeafspanMarkdownEditorEngineMode.userDefaultsKey)
     private var editorEngineModeRaw = LeafspanMarkdownEditorEngineMode.livePreview.rawValue
@@ -247,136 +238,60 @@ struct MarkdownFilePreview: View {
                     onClose: onCloseStudyNote
                 )
             } else if presentation == .document && horizontalSizeClass == .compact && !isFocusMode {
-                HStack(spacing: 8) {
-                    modeSegmentedPill(compact: true)
-                    Spacer(minLength: 4)
-                    liveVoiceToolbarButton(compact: true)
-                    IPadMarkdownCompactMoreMenu(
-                        theme: appearance.theme,
-                        canShowOutline: mode != .mindMap && !headings.isEmpty,
-                        isOutlinePresented: Binding(
-                            get: { foundation.isInspectorPresented(.outline, forDocumentURL: url) },
-                            set: { isPresented in
-                                if isPresented {
-                                    foundation.setInspector(.outline, forDocumentURL: url)
-                                } else if foundation.isInspectorPresented(.outline, forDocumentURL: url) {
-                                    foundation.closeInspector()
-                                }
-                            }
-                        ),
-                        showsLocalGraph: $showsLocalGraph,
-                        onToggleOutline: { foundation.toggleInspector(.outline, forDocumentURL: url) },
-                        onManageTags: { openTagEditor() },
-                        onFind: mode != .mindMap ? { openFindBar() } : nil,
-                        isFocusMode: isFocusMode,
-                        onToggleFocusMode: mode != .mindMap ? {
-                            withAnimation(.easeInOut(duration: 0.2)) { isFocusMode.toggle() }
-                        } : nil,
-                        onOutlineDismiss: {
-                            if let followUp = modalCoordinator.consumeOutlineDismissal() {
-                                performMarkdownModalFollowUp(followUp)
-                            }
-                        },
-                        onLocalGraphDismiss: {
-                            if let followUp = modalCoordinator.consumeLocalGraphDismissal() {
-                                performMarkdownModalFollowUp(followUp)
-                            }
-                        },
-                        outlinePopover: { outlinePopover },
-                        localGraphPopover: { localGraphPopover }
-                    )
-                }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 7)
-                .background(appearance.theme.sidebarCanvas)
-                .overlay(alignment: .bottom) {
-                    Rectangle()
-                        .fill(appearance.theme.hairline)
-                        .frame(height: 0.5)
-                }
+                IPadMarkdownCompactHeaderBar(
+                    url: url,
+                    mode: mode,
+                    loadFailed: loadFailed,
+                    isLivePreview: isLivePreviewEngine,
+                    canShowOutline: mode != .mindMap && !headings.isEmpty,
+                    isFocusMode: isFocusMode,
+                    theme: appearance.theme,
+                    voiceEngine: liveVoiceEngine,
+                    foundation: foundation,
+                    showsLocalGraph: $showsLocalGraph,
+                    onSelectMode: { setMode($0) },
+                    onToggleVoice: toggleLiveVoiceRecording,
+                    onManageTags: { openTagEditor() },
+                    onFind: { openFindBar() },
+                    onToggleFocusMode: {
+                        withAnimation(.easeInOut(duration: 0.2)) { isFocusMode.toggle() }
+                    },
+                    onOutlineDismiss: {
+                        if let followUp = modalCoordinator.consumeOutlineDismissal() {
+                            performMarkdownModalFollowUp(followUp)
+                        }
+                    },
+                    onLocalGraphDismiss: {
+                        if let followUp = modalCoordinator.consumeLocalGraphDismissal() {
+                            performMarkdownModalFollowUp(followUp)
+                        }
+                    },
+                    outlinePopover: { outlinePopover },
+                    localGraphPopover: { localGraphPopover }
+                )
             }
         }
         .toolbar(isFocusMode && presentation == .document ? .hidden : .visible, for: .navigationBar)
         .toolbar {
-            if presentation == .document && horizontalSizeClass != .compact && isActive && !isFocusMode {
-                ToolbarItem(placement: .principal) {
-                    modeSegmentedPill(compact: horizontalSizeClass == .compact)
-                }
-
-                ToolbarItem(placement: .topBarTrailing) {
-                    liveVoiceToolbarButton(compact: false)
-                }
-
-                if mode != .mindMap {
-                    ToolbarItem(placement: .topBarTrailing) {
-                        Button {
-                            openFindBar()
-                        } label: {
-                            Image(systemName: "magnifyingglass")
-                        }
-                        .accessibilityLabel(String(localized: "Find in Document"))
-                        .accessibilityIdentifier("leafspan.markdown.find")
-                    }
-                    ToolbarItem(placement: .topBarTrailing) {
-                        Button {
-                            withAnimation(.easeInOut(duration: 0.2)) {
-                                isFocusMode.toggle()
-                            }
-                        } label: {
-                            Image(systemName: isFocusMode ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
-                        }
-                        .accessibilityLabel(String(localized: "Focus Mode"))
-                        .accessibilityIdentifier("leafspan.markdown.focus")
-                    }
-                }
-
-                if mode != .mindMap, !headings.isEmpty {
-                    ToolbarItem(placement: .topBarTrailing) {
-                        Button {
-                            foundation.toggleInspector(.outline, forDocumentURL: url)
-                        } label: {
-                            Image(systemName: "list.bullet.indent")
-                        }
-                        .accessibilityLabel(String(localized: "Outline"))
-                        .popover(
-                            isPresented: Binding(
-                                get: { foundation.isInspectorPresented(.outline, forDocumentURL: url) },
-                                set: { isPresented in
-                                    if isPresented {
-                                        foundation.setInspector(.outline, forDocumentURL: url)
-                                    } else if foundation.isInspectorPresented(.outline, forDocumentURL: url) {
-                                        foundation.closeInspector()
-                                    }
-                                }
-                            )
-                        ) {
-                            outlinePopover
-                        }
-                    }
-                }
-
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        openTagEditor()
-                    } label: {
-                        Image(systemName: "tag")
-                    }
-                    .accessibilityLabel(String(localized: "Manage Tags"))
-                }
-
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        showsLocalGraph.toggle()
-                    } label: {
-                        Image(systemName: "circle.hexagongrid")
-                    }
-                    .accessibilityLabel(String(localized: "Local Graph"))
-                    .accessibilityIdentifier("leafspan.markdown.localGraph")
-                    .popover(isPresented: $showsLocalGraph) {
-                        localGraphPopover
-                    }
-                }
-            }
+            IPadMarkdownToolbarContent(
+                url: url,
+                isVisible: presentation == .document && horizontalSizeClass != .compact && isActive && !isFocusMode,
+                mode: mode,
+                loadFailed: loadFailed,
+                isLivePreview: isLivePreviewEngine,
+                hasHeadings: !headings.isEmpty,
+                isFocusMode: $isFocusMode,
+                showsLocalGraph: $showsLocalGraph,
+                theme: appearance.theme,
+                voiceEngine: liveVoiceEngine,
+                foundation: foundation,
+                onSelectMode: { setMode($0) },
+                onToggleVoice: toggleLiveVoiceRecording,
+                onOpenFindBar: { openFindBar() },
+                onManageTags: { openTagEditor() },
+                outlinePopover: { outlinePopover },
+                localGraphPopover: { localGraphPopover }
+            )
         }
         .task(id: "\(url.standardizedFileURL.path)#\(document.revision)#\(document.draft.utf8.count)") {
             let source = document.draft
@@ -484,17 +399,15 @@ struct MarkdownFilePreview: View {
         }
         .onChange(of: url) { _, _ in
             stopLiveVoiceCapture()
-            findMatchIndex = 0
+            findSession.resetForDocumentChange()
         }
-        .onChange(of: findQuery) { _, _ in
-            findMatchIndex = 0
-            if showingFindBar, let first = activeFindMatches.first {
+        .onChange(of: findSession.query) { _, _ in
+            if let first = findSession.resetForQueryOrCaseChange(in: document.draft) {
                 scrollToInsertionRange = first
             }
         }
-        .onChange(of: findCaseSensitive) { _, _ in
-            findMatchIndex = 0
-            if showingFindBar, let first = activeFindMatches.first {
+        .onChange(of: findSession.caseSensitive) { _, _ in
+            if let first = findSession.resetForQueryOrCaseChange(in: document.draft) {
                 scrollToInsertionRange = first
             }
         }
@@ -532,260 +445,80 @@ struct MarkdownFilePreview: View {
         }
     }
 
-    private func liveVoiceToolbarButton(compact: Bool) -> some View {
-        IPadLiveVoiceToolbarButton(engine: liveVoiceEngine, theme: appearance.theme, compact: compact, onTap: toggleLiveVoiceRecording)
-    }
-
-    private var liveVoiceStreamingBar: some View {
-        IPadLiveVoiceStreamingBar(engine: liveVoiceEngine, theme: appearance.theme, onTogglePause: { liveVoiceEngine.togglePause(currentText: document.draft) { document.updateDraft($0) } }, onDone: { liveVoiceEngine.stopRecording() })
-    }
-
-    private func modeSegmentedPill(compact: Bool) -> some View {
-        IPadMarkdownModePill(
-            mode: mode,
-            compact: compact,
-            disabled: loadFailed,
-            isLivePreview: isLivePreviewEngine,
-            theme: appearance.theme,
-            onSelectMode: { setMode($0) }
-        )
-    }
-
-    private var markdownTextEditorView: some View {
-        IPadAdaptiveMarkdownTextEditor(
-            text: Binding(get: { document.draft }, set: { document.updateDraft($0) }),
-            selectionBox: $editorSelectionBox,
-            appearance: appearance,
-            onOpenTags: { openTagEditor() },
-            onOpenLink: { link in
-                if onOpenLink?(link) == true { return true }
-                return openInternalNoteLink(link)
-            },
-            forceClassicSource: mode == .split,
-            workspaceRoot: workspace.root,
-            currentNoteURL: url,
-            wikiLinkCandidates: workspace.wikiLinkCandidates,
-            headings: headings,
-            scrollToHeadingID: $scrollToHeadingID,
-            scrollToRange: $scrollToInsertionRange,
-            undoBridge: editorUndoBridge,
-            onCommitProgrammaticEdit: { before, after in
-                commitProgrammaticDraftEdit(before: before, after: after)
-            },
-            isFocusMode: isFocusMode,
-            onOpenLeafnote: { IPadMarkdownLinkResolver.openLeafnote($0, pageIndex: $1, workspace: workspace, foundation: foundation) },
-            onSplitLeafnote: { IPadMarkdownLinkResolver.splitLeafnote($0, pageIndex: $1, foundation: foundation) }
-        )
-    }
-
-    private var activeFindMatches: [NSRange] {
-        guard showingFindBar else { return [] }
-        return IPadEditorFindReplaceEngine.matches(
-            for: findQuery,
-            in: document.draft,
-            caseSensitive: findCaseSensitive
-        )
-    }
-
     private func openFindBar() {
         guard !loadFailed else { return }
         onActivate?()
         if mode != .edit && mode != .split {
             setMode(.edit)
         }
-        showingFindBar = true
-        findFocusSequence &+= 1
-        let matches = IPadEditorFindReplaceEngine.matches(
-            for: findQuery,
-            in: document.draft,
-            caseSensitive: findCaseSensitive
-        )
-        if !matches.isEmpty {
-            findMatchIndex = IPadEditorFindReplaceEngine.clampedIndex(findMatchIndex, count: matches.count)
-            scrollToInsertionRange = matches[findMatchIndex]
+        if let range = findSession.open(in: document.draft) {
+            scrollToInsertionRange = range
         }
     }
 
     private func stepFindMatch(delta: Int) {
         guard !loadFailed else { return }
-        if !showingFindBar {
+        if !findSession.isPresented {
             openFindBar()
             return
         }
-        let matches = activeFindMatches
-        guard !matches.isEmpty else { return }
-        let next = IPadEditorFindReplaceEngine.steppedIndex(
-            current: findMatchIndex,
-            delta: delta,
-            count: matches.count
-        )
-        findMatchIndex = next
-        scrollToInsertionRange = matches[next]
+        if let range = findSession.step(delta: delta, in: document.draft) {
+            scrollToInsertionRange = range
+        }
     }
 
     private func replaceCurrentFindMatch() {
         guard !loadFailed else { return }
         let before = document.draft
-        guard let result = IPadEditorFindReplaceEngine.replacingMatch(
-            at: findMatchIndex,
-            in: before,
-            query: findQuery,
-            replacement: findReplacement,
-            caseSensitive: findCaseSensitive
-        ) else { return }
+        guard let result = findSession.replaceCurrent(in: before) else { return }
         commitProgrammaticDraftEdit(before: before, after: result.updated)
-        findMatchIndex = result.nextIndex
-        if !result.matches.isEmpty {
-            scrollToInsertionRange = result.matches[result.nextIndex]
+        if let scrollTo = result.scrollTo {
+            scrollToInsertionRange = scrollTo
         }
     }
 
     private func replaceAllFindMatches() {
         guard !loadFailed else { return }
         let before = document.draft
-        guard let result = IPadEditorFindReplaceEngine.replacingAll(
-            in: before,
-            query: findQuery,
-            replacement: findReplacement,
-            caseSensitive: findCaseSensitive
-        ) else { return }
-        commitProgrammaticDraftEdit(before: before, after: result.updated)
-        findMatchIndex = 0
+        guard let updated = findSession.replaceAll(in: before) else { return }
+        commitProgrammaticDraftEdit(before: before, after: updated)
     }
 
     private var editorSurface: some View {
-        let findMatches = activeFindMatches
-        return VStack(spacing: 0) {
-            if showingFindBar {
-                IPadEditorFindBar(
-                    query: $findQuery,
-                    replacement: $findReplacement,
-                    caseSensitive: $findCaseSensitive,
-                    showsReplace: $showsFindReplaceRow,
-                    matchCount: findMatches.count,
-                    currentIndex: findMatchIndex,
-                    theme: appearance.theme,
-                    focusTrigger: findFocusSequence,
-                    onPrevious: { stepFindMatch(delta: -1) },
-                    onNext: { stepFindMatch(delta: 1) },
-                    onReplaceCurrent: { replaceCurrentFindMatch() },
-                    onReplaceAll: { replaceAllFindMatches() },
-                    onDismiss: {
-                        showingFindBar = false
-                    }
-                )
-            }
-            ZStack(alignment: .bottom) {
-                markdownTextEditorView
-                    .font(appearance.bodyFont())
-                    .foregroundStyle(appearance.theme.ink)
-                    .lineSpacing(appearance.readingScale.lineSpacing - 1)
-                    .scrollContentBackground(.hidden)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(appearance.theme.canvas)
-                    .accessibilityLabel(String(localized: "Markdown Editor"))
-
-                VStack(spacing: 8) {
-                    if case .error(let voiceError) = liveVoiceEngine.state, !voiceError.isEmpty {
-                        Text(voiceError)
-                            .font(.caption.weight(.medium))
-                            .foregroundStyle(.red)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 6)
-                            .background(Capsule(style: .continuous).fill(appearance.theme.surface))
-                            .overlay(Capsule(style: .continuous).strokeBorder(Color.red.opacity(0.3), lineWidth: 0.75))
-                    }
-                    if liveVoiceEngine.isListeningOrPaused {
-                        liveVoiceStreamingBar
-                    }
-                    if !isFocusMode {
-                        editorQuickInsertBar
-                    }
-                }
-                .padding(.bottom, 16)
-                .padding(.horizontal, 16)
-
-                if isFocusMode {
-                    VStack {
-                        HStack {
-                            Spacer()
-                            Button {
-                                withAnimation(.easeInOut(duration: 0.2)) {
-                                    isFocusMode = false
-                                }
-                            } label: {
-                                HStack(spacing: 5) {
-                                    Image(systemName: "arrow.down.right.and.arrow.up.left")
-                                        .font(.system(size: 11, weight: .semibold))
-                                    Text(String(localized: "Exit Focus Mode"))
-                                        .font(.system(size: 12, weight: .medium))
-                                }
-                                .foregroundStyle(appearance.theme.ink.opacity(0.85))
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 6)
-                                .background(Capsule().fill(appearance.theme.surface.opacity(0.92)))
-                                .overlay(Capsule().strokeBorder(appearance.theme.hairline, lineWidth: 0.75))
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityIdentifier("leafspan.markdown.focus.exit")
-                        }
-                        .padding(.top, 12)
-                        .padding(.trailing, 16)
-                        Spacer()
-                    }
-                    .transition(.opacity)
-                }
-            }
-        }
-        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
-            isKeyboardVisible = true
-        }
-        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
-            isKeyboardVisible = false
-        }
-        .onDisappear {
-            isKeyboardVisible = false
-            liveVoiceStartTask?.cancel()
-            liveVoiceStartTask = nil
-            if liveVoiceEngine.isListeningOrPaused || liveVoiceEngine.state == .requestingPermission {
-                liveVoiceEngine.stopRecording()
-            }
-        }
-        .overlay {
-            if isCitationDropTargeted {
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .strokeBorder(appearance.theme.accent, style: StrokeStyle(lineWidth: 2, dash: [6, 4]))
-                    .padding(8)
-                    .allowsHitTesting(false)
-            }
-        }
-        .dropDestination(for: String.self) { items, _ in
-            handleDroppedCitation(items)
-        } isTargeted: { targeted in
-            isCitationDropTargeted = targeted
-        }
-        .sheet(isPresented: $showsAssetPicker) {
-            IPadMarkdownAssetPickerSheet(
-                documents: workspace.flattenedOpenableDocuments.filter { $0.kind == .handwritten || $0.kind == .image },
-                onSelect: { chosen, openInSplit in
-                    insertExistingAsset(chosen, openInSplit: openInSplit)
-                }
-            )
-            .presentationDetents([.medium, .large])
-        }
-    }
-
-    private var editorQuickInsertBar: some View {
-        IPadMarkdownQuickInsertBar(
-            theme: appearance.theme,
+        IPadMarkdownEditorSurface(
+            url: url,
+            draft: Binding(get: { document.draft }, set: { document.updateDraft($0) }),
+            selectionBox: $editorSelectionBox,
+            scrollToHeadingID: $scrollToHeadingID,
+            scrollToRange: $scrollToInsertionRange,
+            findSession: $findSession,
+            isFocusMode: $isFocusMode,
+            forceClassicSource: mode == .split,
+            headings: headings,
+            undoBridge: editorUndoBridge,
+            liveVoiceEngine: liveVoiceEngine,
             canUndo: editorUndoBridge.canUndo || markdownUndoHistory.canUndo(for: document.draft) || (!isUsingLivePreviewEditor && undoManager?.canUndo == true),
             canRedo: editorUndoBridge.canRedo || markdownUndoHistory.canRedo(for: document.draft) || (!isUsingLivePreviewEditor && undoManager?.canRedo == true),
             onUndo: { IPadMarkdownUndoRouter.executeUndo(document: &document, history: &markdownUndoHistory, editorBridge: editorUndoBridge, allowsSystemUndoManager: !isUsingLivePreviewEditor, undoManager: undoManager) },
             onRedo: { IPadMarkdownUndoRouter.executeRedo(document: &document, history: &markdownUndoHistory, editorBridge: editorUndoBridge, allowsSystemUndoManager: !isUsingLivePreviewEditor, undoManager: undoManager) },
+            onStepFindMatch: { stepFindMatch(delta: $0) },
+            onReplaceCurrentFindMatch: { replaceCurrentFindMatch() },
+            onReplaceAllFindMatches: { replaceAllFindMatches() },
+            onCommitProgrammaticEdit: { before, after in
+                commitProgrammaticDraftEdit(before: before, after: after)
+            },
             onInsertSnippet: { appendMarkdownSnippet($0) },
             onInsertSketch: { insertLinkedSketch(template: $0) },
-            onShowAssetPicker: { showsAssetPicker = true },
-            onDismissKeyboard: isKeyboardVisible ? { dismissKeyboard() } : nil
+            onInsertExistingAsset: { chosen, openInSplit in
+                insertExistingAsset(chosen, openInSplit: openInSplit)
+            },
+            onOpenTags: { openTagEditor() },
+            onOpenLink: { link in
+                if onOpenLink?(link) == true { return true }
+                return openInternalNoteLink(link)
+            },
+            onDropCitation: handleDroppedCitation,
+            onDisappearCleanup: stopLiveVoiceCapture
         )
     }
 
@@ -877,10 +610,11 @@ struct MarkdownFilePreview: View {
     }
 
     private var readerSurface: some View {
-        IPadEditorialMarkdownReader(
+        IPadMarkdownReaderSurface(
             markdown: document.draft,
             sourceURL: url,
             scrollToHeadingID: $scrollToHeadingID,
+            theme: appearance.theme,
             onToggleTaskOccurrence: { index in
                 let before = document.draft
                 if let updated = IPadMarkdownBlockParser.toggleTaskOccurrence(index, in: before) {
@@ -894,31 +628,11 @@ struct MarkdownFilePreview: View {
             },
             onExpand: {
                 expandedRichBlock = $0
-            }
+            },
+            onOpenLink: onOpenLink,
+            openInternal: openInternalNoteLink,
+            onDropCitation: handleDroppedCitation
         )
-        .environment(
-            \.openURL,
-            OpenURLAction { link in
-                IPadMarkdownLinkResolver.openURLActionResult(
-                    for: link,
-                    onOpenLink: onOpenLink,
-                    openInternal: openInternalNoteLink
-                )
-            }
-        )
-        .overlay {
-            if isCitationDropTargeted {
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .strokeBorder(appearance.theme.accent, style: StrokeStyle(lineWidth: 2, dash: [6, 4]))
-                    .padding(8)
-                    .allowsHitTesting(false)
-            }
-        }
-        .dropDestination(for: String.self) { items, _ in
-            handleDroppedCitation(items)
-        } isTargeted: { targeted in
-            isCitationDropTargeted = targeted
-        }
     }
 
     private func handleDroppedCitation(_ items: [String]) -> Bool {
