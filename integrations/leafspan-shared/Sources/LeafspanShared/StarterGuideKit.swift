@@ -106,7 +106,7 @@ public enum LeafspanStarterGuideKit {
         let showcaseStem = showcaseURL.deletingPathExtension().lastPathComponent
         let encodedPDFName = encodeRelativeFilename(pdfName)
 
-        try welcomeMarkdown(
+        let welcomeText = welcomeMarkdown(
             isChinese: isChinese,
             pdfFilename: pdfName,
             encodedPDFName: encodedPDFName,
@@ -114,30 +114,34 @@ public enum LeafspanStarterGuideKit {
             flowFilename: flowName,
             shortcutsStem: shortcutsStem,
             showcaseStem: showcaseStem
-        ).write(to: welcomeURL, atomically: true, encoding: .utf8)
+        )
+        try LeafspanCoordinatedFileIO.coordinatedWrite(Data(welcomeText.utf8), to: welcomeURL)
 
         let pdfData = try generateSamplePDFData(isChinese: isChinese)
-        try pdfData.write(to: pdfURL, options: .atomic)
+        try LeafspanCoordinatedFileIO.coordinatedWrite(pdfData, to: pdfURL)
 
-        try studyNoteMarkdown(
+        let studyText = studyNoteMarkdown(
             isChinese: isChinese,
             welcomeStem: welcomeStem,
             shortcutsStem: shortcutsStem,
             pdfFilename: pdfName,
             encodedPDFName: encodedPDFName
-        ).write(to: studyURL, atomically: true, encoding: .utf8)
+        )
+        try LeafspanCoordinatedFileIO.coordinatedWrite(Data(studyText.utf8), to: studyURL)
 
-        try shortcutsMarkdown(
+        let shortcutsText = shortcutsMarkdown(
             isChinese: isChinese,
             welcomeStem: welcomeStem,
             studyStem: studyStem
-        ).write(to: shortcutsURL, atomically: true, encoding: .utf8)
+        )
+        try LeafspanCoordinatedFileIO.coordinatedWrite(Data(shortcutsText.utf8), to: shortcutsURL)
 
-        try showcaseMarkdown(
+        let showcaseText = showcaseMarkdown(
             isChinese: isChinese,
             welcomeStem: welcomeStem,
             flowFilename: flowName
-        ).write(to: showcaseURL, atomically: true, encoding: .utf8)
+        )
+        try LeafspanCoordinatedFileIO.coordinatedWrite(Data(showcaseText.utf8), to: showcaseURL)
 
         let descriptor = starterFlowchartDescriptor(isChinese: isChinese)
         let store = LeafspanInkPackageStore(rootURL: flowURL)

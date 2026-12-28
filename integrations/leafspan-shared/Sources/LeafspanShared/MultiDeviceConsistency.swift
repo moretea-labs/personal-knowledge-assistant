@@ -851,18 +851,14 @@ public struct LeafspanOfflineWriteJournal: Sendable {
         }
         if entries.isEmpty {
             if fileManager.fileExists(atPath: journalURL.path) {
-                try fileManager.removeItem(at: journalURL)
+                try LeafspanCoordinatedFileIO.coordinatedRemove(at: journalURL, fileManager: fileManager)
             }
             return
-        }
-        let parent = journalURL.deletingLastPathComponent()
-        if !fileManager.fileExists(atPath: parent.path) {
-            try fileManager.createDirectory(at: parent, withIntermediateDirectories: true)
         }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         let data = try encoder.encode(entries)
-        try data.write(to: journalURL, options: [.atomic])
+        try LeafspanCoordinatedFileIO.coordinatedWrite(data, to: journalURL, fileManager: fileManager)
     }
 }
 

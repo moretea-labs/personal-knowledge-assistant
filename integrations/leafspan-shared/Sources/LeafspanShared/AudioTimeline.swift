@@ -204,7 +204,7 @@ public struct LeafspanAudioTimelineStore: Sendable {
         if let entry = manifest.recordings.first(where: { $0.id == recordingID }) {
             let fileURL = try containedAudioURL(fileName: entry.fileName)
             if fileManager.fileExists(atPath: fileURL.path) {
-                try fileManager.removeItem(at: fileURL)
+                try LeafspanCoordinatedFileIO.coordinatedRemove(at: fileURL, fileManager: fileManager)
             }
         }
         manifest.recordings.removeAll { $0.id == recordingID }

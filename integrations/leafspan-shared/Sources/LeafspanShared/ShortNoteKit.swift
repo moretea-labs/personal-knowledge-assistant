@@ -623,7 +623,7 @@ public enum LeafspanShortNoteStore {
         )
         try LeafspanCoordinatedFileIO.coordinatedWrite(encoded, to: destination)
         if destination.standardizedFileURL.resolvingSymlinksInPath() != validatedURL {
-            try? FileManager.default.removeItem(at: validatedURL)
+            try? LeafspanCoordinatedFileIO.coordinatedRemove(at: validatedURL)
         }
         return destination
     }
@@ -680,7 +680,7 @@ public enum LeafspanShortNoteStore {
         if removeOriginals {
             let canonicalDest = destination.standardizedFileURL.resolvingSymlinksInPath()
             for url in mergedSourceURLs where url != canonicalDest {
-                try? FileManager.default.removeItem(at: url)
+                try? LeafspanCoordinatedFileIO.coordinatedRemove(at: url)
             }
         }
         return destination
@@ -743,7 +743,7 @@ public enum LeafspanShortNoteStore {
             try LeafspanCoordinatedFileIO.coordinatedWrite(Data(md.utf8), to: dest)
         }
 
-        try? FileManager.default.removeItem(at: validatedLegacyURL)
+        try? LeafspanCoordinatedFileIO.coordinatedRemove(at: validatedLegacyURL)
         return drafts.count
     }
 

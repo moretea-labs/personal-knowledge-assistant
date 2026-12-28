@@ -238,7 +238,7 @@ public enum LeafspanDocumentVersionHistory: Sendable {
             let evicted = manifest.snapshots.suffix(from: cap)
             for old in evicted {
                 let oldURL = bucket.appendingPathComponent(old.filename, isDirectory: false)
-                try? fileManager.removeItem(at: oldURL)
+                try? LeafspanCoordinatedFileIO.coordinatedRemove(at: oldURL, fileManager: fileManager)
             }
             manifest.snapshots = Array(manifest.snapshots.prefix(cap))
         }
@@ -479,7 +479,7 @@ public enum LeafspanDocumentVersionHistory: Sendable {
         let removed = manifest.snapshots.remove(at: index)
         let fileURL = bucket.appendingPathComponent(removed.filename, isDirectory: false)
         if fileManager.fileExists(atPath: fileURL.path) {
-            try fileManager.removeItem(at: fileURL)
+            try LeafspanCoordinatedFileIO.coordinatedRemove(at: fileURL, fileManager: fileManager)
         }
         try saveManifest(manifest, at: bucket, fileManager: fileManager)
     }
