@@ -3229,4 +3229,45 @@ final class LeafspanIPadUITests: XCTestCase {
         XCTAssertTrue(editTableBtn.waitForExistence(timeout: 6), "Inline table card must remain visible after applying edit")
         try saveShot("ipad_live_table_after_apply.png")
     }
+
+    @MainActor
+    func testShortNotesFeedEvictedCloudBannerVisibility() throws {
+        let shortNotesDir = vaultURL.appendingPathComponent("Short Notes", isDirectory: true)
+        try FileManager.default.createDirectory(at: shortNotesDir, withIntermediateDirectories: true)
+        let localFilename = "2026-12-28-100000.md"
+        try """
+        ---
+        type: short-note
+        created: 2026-12-28T02:00:00Z
+        pinned: false
+        tags: ["cloud"]
+        ---
+
+        Materialized short note visible beside iCloud placeholder banner.
+        """.write(to: shortNotesDir.appendingPathComponent(localFilename), atomically: true, encoding: .utf8)
+        try Data("icloud-placeholder".utf8).write(
+            to: shortNotesDir.appendingPathComponent(".2026-12-28-090000.md.icloud")
+        )
+
+        let app = launchApp()
+
+        let shortNotesSection = app.buttons.matching(
+            NSPredicate(format: "label == %@ OR label == %@ OR label == %@", "Short Notes", "短笔记", "ショートノート")
+        ).firstMatch
+        XCTAssertTrue(shortNotesSection.waitForExistence(timeout: 10))
+        shortNotesSection.tap()
+
+        let card = app.buttons["leafspan.shortNotes.card.\(localFilename)"]
+        XCTAssertTrue(card.waitForExistence(timeout: 8))
+
+        let downloadBtn = app.buttons["leafspan.shortNotes.downloadEvicted"]
+        XCTAssertTrue(downloadBtn.waitForExistence(timeout: 8), "Evicted iCloud short note banner must be visible")
+
+        if let shotDir = ProcessInfo.processInfo.environment["LEAFSPAN_UI_SHOT_DIR"], !shotDir.isEmpty {
+            let dirURL = URL(fileURLWithPath: shotDir, isDirectory: true)
+            try FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
+            try XCUIScreen.main.screenshot().pngRepresentation
+                .write(to: dirURL.appendingPathComponent("ipad_short_notes_evicted_banner.png"), options: .atomic)
+        }
+    }
 }

@@ -163,6 +163,10 @@ struct IPadShortNotesFeedView: View {
                         legacyMigrationBanner
                     }
 
+                    if workspace.evictedShortNotesCount > 0 {
+                        evictedCloudBanner
+                    }
+
                     if workspace.shortNotes.isEmpty {
                         emptyStateView
                     } else if filteredShortNotes.isEmpty {
@@ -357,6 +361,41 @@ struct IPadShortNotesFeedView: View {
             .accessibilityIdentifier("leafspan.shortNotes.migrateLegacy")
         }
         .padding(14)
+        .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(appearance.theme.surface))
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(appearance.theme.hairline, lineWidth: 0.75))
+    }
+
+    private var evictedCloudBanner: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "icloud.and.arrow.down")
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(.orange)
+            Text(String(format: String(localized: "%d short notes are in iCloud and not yet downloaded."), workspace.evictedShortNotesCount))
+                .font(.caption)
+                .foregroundStyle(appearance.theme.ink)
+            Spacer(minLength: 8)
+            Button(String(localized: "Download")) {
+                guard let root = workspace.root else { return }
+                let folder = root.appendingPathComponent(LeafspanShortNoteParser.folderName, isDirectory: true)
+                Task {
+                    let result = await Task.detached(priority: .userInitiated) {
+                        LeafspanCloudFileInspector.startDownloadingEvictedItemsDetailed(under: folder)
+                    }.value
+                    workspace.refresh()
+                    if let firstError = result.failedItems.first?.message {
+                        workspace.errorMessage = firstError
+                    } else if result.requestedCount > 0 {
+                        onShowToast(String(format: String(localized: "Requested iCloud download for %d short notes."), result.requestedCount))
+                    } else {
+                        onShowToast(String(localized: "No downloadable iCloud placeholders found."))
+                    }
+                }
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            .accessibilityIdentifier("leafspan.shortNotes.downloadEvicted")
+        }
+        .padding(12)
         .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(appearance.theme.surface))
         .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(appearance.theme.hairline, lineWidth: 0.75))
     }

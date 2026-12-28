@@ -1007,3 +1007,8 @@
 "Close Search" = "关闭搜索";
 "Toggle Minimap" = "切换缩略地图";
 "Minimap" = "缩略地图";
+
+/* Short Notes Cloud Eviction */
+"%d short notes are in iCloud and not yet downloaded." = "有 %d 条短笔记仍在 iCloud 中尚未下载。";
+"Requested iCloud download for %d short notes." = "已请求从 iCloud 下载 %d 条短笔记。";
+"No downloadable iCloud placeholders found." = "未发现可下载的 iCloud 占位文件。";

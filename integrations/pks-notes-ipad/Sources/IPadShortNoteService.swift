@@ -14,10 +14,10 @@ enum IPadShortNoteService {
     static func collectAndSyncInBackground(
         from markdownDocuments: [LeafspanDocument],
         workspaceRoot: URL
-    ) async -> (documents: [LeafspanDocument], notes: [LeafspanShortNote]) {
+    ) async -> (documents: [LeafspanDocument], notes: [LeafspanShortNote], evictedCount: Int) {
         let workspaceName = workspaceRoot.lastPathComponent
         return await Task.detached(priority: .utility) {
-            let result = collectShortNotes(from: markdownDocuments, workspaceRoot: workspaceRoot)
+            let result = collectShortNotesReport(from: markdownDocuments, workspaceRoot: workspaceRoot)
             syncWidgetSnapshot(shortNotes: result.notes, workspaceName: workspaceName)
             return result
         }.value
@@ -31,14 +31,31 @@ enum IPadShortNoteService {
         from markdownDocuments: [LeafspanDocument],
         workspaceRoot: URL?
     ) -> (documents: [LeafspanDocument], notes: [LeafspanShortNote]) {
-        guard let root = workspaceRoot else { return ([], []) }
+        let report = collectShortNotesReport(from: markdownDocuments, workspaceRoot: workspaceRoot)
+        return (report.documents, report.notes)
+    }
+
+    static func collectShortNotesReport(
+        from markdownDocuments: [LeafspanDocument],
+        workspaceRoot: URL?
+    ) -> (documents: [LeafspanDocument], notes: [LeafspanShortNote], evictedCount: Int) {
+        guard let root = workspaceRoot else { return ([], [], 0) }
         var matchedDocs: [LeafspanDocument] = []
         var parsedNotes: [LeafspanShortNote] = []
+        var evictedPaths = Set<String>()
 
         for doc in markdownDocuments {
             let relPath = relativePath(for: doc.url, workspaceRoot: root)
             let isInFolder = LeafspanShortNoteParser.isInShortNotesFolder(relativePath: relPath)
-            let diskModifiedAt = ((try? FileManager.default.attributesOfItem(atPath: doc.url.standardizedFileURL.path)[.modificationDate]) as? Date)
+            let standardized = doc.url.standardizedFileURL
+            if LeafspanCloudFileInspector.hasEvictedPlaceholder(at: standardized)
+                || LeafspanCloudFileInspector.isDataless(standardized) {
+                if isInFolder {
+                    evictedPaths.insert(standardized.path)
+                }
+                continue
+            }
+            let diskModifiedAt = ((try? FileManager.default.attributesOfItem(atPath: standardized.path)[.modificationDate]) as? Date)
                 ?? doc.modifiedAt
                 ?? Date.distantPast
             guard let content = readTextIfShortNoteCandidate(url: doc.url, isInShortNotesFolder: isInFolder),
@@ -60,10 +77,15 @@ enum IPadShortNoteService {
             if l.createdAt != r.createdAt { return l.createdAt > r.createdAt }
             return l.modifiedAt > r.modifiedAt
         }
+        let hiddenEvicted = LeafspanShortNoteStore.countEvictedShortNotesInShortNotesFolder(
+            workspaceRoot: root,
+            excludingPaths: evictedPaths
+        )
 
         return (
             sortedIndices.map { matchedDocs[$0] },
-            sortedIndices.map { parsedNotes[$0] }
+            sortedIndices.map { parsedNotes[$0] },
+            evictedPaths.count + hiddenEvicted
         )
     }
 
@@ -239,7 +261,11 @@ enum IPadShortNoteService {
         )
         try LeafspanCoordinatedFileIO.coordinatedWrite(encoded, to: destination)
         if destination.standardizedFileURL.resolvingSymlinksInPath() != validatedURL {
-            try? LeafspanCoordinatedFileIO.coordinatedRemove(at: validatedURL)
+            _ = try? LeafspanDocumentTrashManager.moveToTrash(
+                itemURL: validatedURL,
+                kind: .markdown,
+                workspaceRoot: workspaceRoot
+            )
         }
         return destination
     }

@@ -35,6 +35,7 @@ final class IPadWorkspaceCoordinator: ObservableObject {
     @Published private(set) var markdownDocuments: [LeafspanDocument] = []
     @Published private(set) var shortNoteDocuments: [LeafspanDocument] = []
     @Published private(set) var shortNotes: [LeafspanShortNote] = []
+    @Published private(set) var evictedShortNotesCount: Int = 0
     @Published private(set) var handwrittenDocuments: [LeafspanDocument] = []
     @Published private(set) var pdfDocuments: [LeafspanDocument] = []
     @Published private(set) var mindMapDocuments: [LeafspanDocument] = []
@@ -206,6 +207,7 @@ final class IPadWorkspaceCoordinator: ObservableObject {
         markdownDocuments = []
         shortNoteDocuments = []
         shortNotes = []
+        evictedShortNotesCount = 0
         handwrittenDocuments = []
         pdfDocuments = []
         mindMapDocuments = []
@@ -286,7 +288,12 @@ final class IPadWorkspaceCoordinator: ObservableObject {
 
     @discardableResult func refreshShortNotes() -> Task<Void, Never>? {
         shortNoteTask?.cancel()
-        guard let currentRoot = root else { shortNoteDocuments = []; shortNotes = []; return nil }
+        guard let currentRoot = root else {
+            shortNoteDocuments = []
+            shortNotes = []
+            evictedShortNotesCount = 0
+            return nil
+        }
         let docsSnapshot = markdownDocuments
         let task = Task { [weak self] in
             let collected = await IPadShortNoteService.collectAndSyncInBackground(from: docsSnapshot, workspaceRoot: currentRoot)
@@ -298,6 +305,10 @@ final class IPadWorkspaceCoordinator: ObservableObject {
             }
             if self.shortNotes != collected.notes {
                 self.shortNotes = collected.notes
+                changed = true
+            }
+            if self.evictedShortNotesCount != collected.evictedCount {
+                self.evictedShortNotesCount = collected.evictedCount
                 changed = true
             }
             if changed {

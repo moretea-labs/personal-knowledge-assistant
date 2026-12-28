@@ -461,7 +461,21 @@ public enum LeafspanShortNoteStore {
         }
     }
 
+    public struct ScanReport: Sendable {
+        public let entries: [Entry]
+        public let evictedCount: Int
+
+        public init(entries: [Entry], evictedCount: Int) {
+            self.entries = entries
+            self.evictedCount = evictedCount
+        }
+    }
+
     public static func scanShortNotes(in workspaceRoot: URL) -> [Entry] {
+        scanShortNotesReport(in: workspaceRoot).entries
+    }
+
+    public static func scanShortNotesReport(in workspaceRoot: URL) -> ScanReport {
         let maxBytesPerFile = 2 * 1024 * 1024
         let standardizedRoot = workspaceRoot.standardizedFileURL
         let canonicalRoot = standardizedRoot.resolvingSymlinksInPath().standardizedFileURL
@@ -479,10 +493,14 @@ public enum LeafspanShortNoteStore {
             includingPropertiesForKeys: [.isDirectoryKey, .isRegularFileKey, .isSymbolicLinkKey, .contentModificationDateKey],
             options: [.skipsHiddenFiles, .skipsPackageDescendants]
         ) else {
-            return []
+            return ScanReport(
+                entries: [],
+                evictedCount: countEvictedShortNotesInShortNotesFolder(workspaceRoot: canonicalRoot)
+            )
         }
 
         var entries: [Entry] = []
+        var evictedPaths = Set<String>()
         for case let fileURL as URL in enumerator {
             let values = try? fileURL.resourceValues(forKeys: [.isDirectoryKey, .isRegularFileKey, .isSymbolicLinkKey, .contentModificationDateKey])
             let isDir = values?.isDirectory == true
@@ -517,8 +535,14 @@ public enum LeafspanShortNoteStore {
             ) else {
                 continue
             }
-            guard stamp.size <= Int64(maxBytesPerFile),
-                  !LeafspanSearchFileAccess.isDataless(standardized) else {
+            if LeafspanSearchFileAccess.isDataless(standardized)
+                || LeafspanCloudFileInspector.hasEvictedPlaceholder(at: standardized, fileManager: fm) {
+                if LeafspanShortNoteParser.isInShortNotesFolder(relativePath: relPath) {
+                    evictedPaths.insert(standardized.path)
+                }
+                continue
+            }
+            guard stamp.size <= Int64(maxBytesPerFile) else {
                 continue
             }
 
@@ -534,11 +558,60 @@ public enum LeafspanShortNoteStore {
             entries.append(Entry(url: standardized, note: note))
         }
 
-        return entries.sorted { lhs, rhs in
+        let sortedEntries = entries.sorted { lhs, rhs in
             if lhs.note.isPinned != rhs.note.isPinned { return lhs.note.isPinned && !rhs.note.isPinned }
             if lhs.note.createdAt != rhs.note.createdAt { return lhs.note.createdAt > rhs.note.createdAt }
             return lhs.note.modifiedAt > rhs.note.modifiedAt
         }
+        let hiddenEvicted = countEvictedShortNotesInShortNotesFolder(
+            workspaceRoot: canonicalRoot,
+            excludingPaths: evictedPaths,
+            fileManager: fm
+        )
+        return ScanReport(entries: sortedEntries, evictedCount: evictedPaths.count + hiddenEvicted)
+    }
+
+    public static func countEvictedShortNotesInShortNotesFolder(
+        workspaceRoot: URL,
+        excludingPaths: Set<String> = [],
+        fileManager: FileManager = .default
+    ) -> Int {
+        let shortFolder = workspaceRoot.standardizedFileURL
+            .appendingPathComponent(LeafspanShortNoteParser.folderName, isDirectory: true)
+        guard case .success(let validatedFolder) = LeafspanPathSecurity.validateContainedURL(
+            shortFolder,
+            in: workspaceRoot,
+            allowSymlinks: false
+        ),
+              let items = try? fileManager.contentsOfDirectory(
+                at: validatedFolder,
+                includingPropertiesForKeys: [.isSymbolicLinkKey, .isRegularFileKey],
+                options: []
+              ) else {
+            return 0
+        }
+
+        var seenLogicalPaths = excludingPaths
+        var count = 0
+        for item in items {
+            let values = try? item.resourceValues(forKeys: [.isSymbolicLinkKey])
+            if values?.isSymbolicLink == true { continue }
+            let name = item.lastPathComponent
+            if let logicalName = LeafspanCloudFileInspector.logicalFilename(forEvictedPlaceholderNamed: name),
+               logicalName.lowercased().hasSuffix(".md") {
+                let logicalURL = validatedFolder.appendingPathComponent(logicalName, isDirectory: false).standardizedFileURL
+                if seenLogicalPaths.insert(logicalURL.path).inserted {
+                    count += 1
+                }
+            } else if item.pathExtension.lowercased() == "md" {
+                let standardized = item.standardizedFileURL
+                if LeafspanCloudFileInspector.hasEvictedPlaceholder(at: standardized, fileManager: fileManager),
+                   seenLogicalPaths.insert(standardized.path).inserted {
+                    count += 1
+                }
+            }
+        }
+        return count
     }
 
     public static func createShortNote(
@@ -592,7 +665,12 @@ public enum LeafspanShortNoteStore {
         return nextPinned
     }
 
-    public static func promoteToLongNote(at url: URL, workspaceRoot: URL, fallbackName: String = "Note") throws -> URL {
+    public static func promoteToLongNote(
+        at url: URL,
+        workspaceRoot: URL,
+        fallbackName: String = "Note",
+        trashOriginal: ((URL) throws -> Void)? = nil
+    ) throws -> URL {
         let validatedURL = try LeafspanPathSecurity.validateContainedURL(
             url,
             in: workspaceRoot,
@@ -623,7 +701,15 @@ public enum LeafspanShortNoteStore {
         )
         try LeafspanCoordinatedFileIO.coordinatedWrite(encoded, to: destination)
         if destination.standardizedFileURL.resolvingSymlinksInPath() != validatedURL {
-            try? LeafspanCoordinatedFileIO.coordinatedRemove(at: validatedURL)
+            if let trashOriginal {
+                try? trashOriginal(validatedURL)
+            } else {
+                _ = try? LeafspanDocumentTrashManager.moveToTrash(
+                    itemURL: validatedURL,
+                    kind: .markdown,
+                    workspaceRoot: workspaceRoot
+                )
+            }
         }
         return destination
     }
@@ -632,7 +718,8 @@ public enum LeafspanShortNoteStore {
         urls: [URL],
         title: String,
         workspaceRoot: URL,
-        removeOriginals: Bool = false
+        removeOriginals: Bool = false,
+        trashOriginal: ((URL) throws -> Void)? = nil
     ) throws -> URL {
         var parsedNotes: [LeafspanShortNote] = []
         var mergedSourceURLs: [URL] = []
@@ -680,7 +767,15 @@ public enum LeafspanShortNoteStore {
         if removeOriginals {
             let canonicalDest = destination.standardizedFileURL.resolvingSymlinksInPath()
             for url in mergedSourceURLs where url != canonicalDest {
-                try? LeafspanCoordinatedFileIO.coordinatedRemove(at: url)
+                if let trashOriginal {
+                    try? trashOriginal(url)
+                } else {
+                    _ = try? LeafspanDocumentTrashManager.moveToTrash(
+                        itemURL: url,
+                        kind: .markdown,
+                        workspaceRoot: workspaceRoot
+                    )
+                }
             }
         }
         return destination

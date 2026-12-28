@@ -1260,4 +1260,37 @@ final class LeafspanIPadShortNotesTests: XCTestCase {
         )
         XCTAssertEqual(merged, ["focus", "Reading", "SwiftUI", "产品想法"])
     }
+
+    func testPromoteMovesOriginalToRecentlyDeletedAndCollectReportCountsEvictedPlaceholders() throws {
+        let shortDir = tempWorkspace.appendingPathComponent("Short Notes", isDirectory: true)
+        try FileManager.default.createDirectory(at: shortDir, withIntermediateDirectories: true)
+
+        let shortURL = try IPadShortNoteService.createShortNote(
+            body: "Safe iPad promote note",
+            title: "Safe Promote",
+            tags: ["safety"],
+            workspaceRoot: tempWorkspace
+        )
+        let evictedURL = shortDir.appendingPathComponent("2026-12-28 120000.md")
+        let placeholderURL = LeafspanCloudFileInspector.hiddenICloudPlaceholderURL(for: evictedURL)
+        try Data("icloud-stub".utf8).write(to: placeholderURL)
+
+        let localDoc = LeafspanDocument(url: shortURL, kind: .markdown, modifiedAt: Date())
+        let report = IPadShortNoteService.collectShortNotesReport(from: [localDoc], workspaceRoot: tempWorkspace)
+        XCTAssertEqual(report.notes.count, 1)
+        XCTAssertEqual(report.evictedCount, 1)
+
+        let promotedURL = try IPadShortNoteService.promoteToLongNote(at: shortURL, workspaceRoot: tempWorkspace)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: promotedURL.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: shortURL.path))
+
+        let trashed = LeafspanDocumentTrashManager.listTrashed(workspaceRoot: tempWorkspace)
+        XCTAssertEqual(trashed.count, 1)
+        XCTAssertEqual(trashed.first?.record.itemName, shortURL.lastPathComponent)
+
+        if let trashedEntry = trashed.first {
+            let restored = try LeafspanDocumentTrashManager.restore(trashedEntry.id, workspaceRoot: tempWorkspace)
+            XCTAssertTrue(FileManager.default.fileExists(atPath: restored.restoredURL.path))
+        }
+    }
 }

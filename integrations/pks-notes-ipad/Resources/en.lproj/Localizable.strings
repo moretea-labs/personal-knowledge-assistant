@@ -1007,3 +1007,8 @@
 "Close Search" = "Close Search";
 "Toggle Minimap" = "Toggle Minimap";
 "Minimap" = "Minimap";
+
+/* Short Notes Cloud Eviction */
+"%d short notes are in iCloud and not yet downloaded." = "%d short notes are in iCloud and not yet downloaded.";
+"Requested iCloud download for %d short notes." = "Requested iCloud download for %d short notes.";
+"No downloadable iCloud placeholders found." = "No downloadable iCloud placeholders found.";

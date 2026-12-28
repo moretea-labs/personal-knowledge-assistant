@@ -536,4 +536,58 @@ struct ShortNoteKitTests {
         let afterMigration = LeafspanShortNoteStore.scanShortNotes(in: tempRoot)
         #expect(afterMigration.contains(where: { $0.note.body.contains("Migrated UTF16") && $0.note.tags == ["inbox"] }))
     }
+
+    @Test("Promote and merge move originals to recoverable trash and scan reports evicted cloud placeholders")
+    func promoteAndMergeUseRecoverableTrashAndScanCountsEvictedCloudPlaceholders() throws {
+        let fm = FileManager.default
+        let tempRoot = fm.temporaryDirectory
+            .appendingPathComponent("leafspan-shortnote-safety-\(UUID().uuidString)", isDirectory: true)
+        let shortDir = tempRoot.appendingPathComponent("Short Notes", isDirectory: true)
+        try fm.createDirectory(at: shortDir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: tempRoot) }
+
+        let noteA = try LeafspanShortNoteStore.createShortNote(
+            body: "Alpha idea for promotion",
+            tags: ["safety"],
+            workspaceRoot: tempRoot
+        )
+        let noteB = try LeafspanShortNoteStore.createShortNote(
+            body: "Beta idea for merge",
+            tags: ["safety"],
+            workspaceRoot: tempRoot
+        )
+
+        let evictedURL = shortDir.appendingPathComponent("cloud-only.md")
+        let evictedPlaceholder = LeafspanCloudFileInspector.hiddenICloudPlaceholderURL(for: evictedURL)
+        try Data("icloud-placeholder".utf8).write(to: evictedPlaceholder)
+
+        let report = LeafspanShortNoteStore.scanShortNotesReport(in: tempRoot)
+        #expect(report.entries.count == 2)
+        #expect(report.evictedCount == 1)
+
+        // Promote moves original into LeafspanDocumentTrashManager rather than hard-deleting.
+        let promotedURL = try LeafspanShortNoteStore.promoteToLongNote(at: noteA, workspaceRoot: tempRoot)
+        #expect(fm.fileExists(atPath: promotedURL.path))
+        #expect(!fm.fileExists(atPath: noteA.path))
+        let trashedAfterPromote = LeafspanDocumentTrashManager.listTrashed(workspaceRoot: tempRoot)
+        #expect(trashedAfterPromote.count == 1)
+        #expect(trashedAfterPromote.first?.record.itemName == noteA.lastPathComponent)
+
+        // Merge with removeOriginals: true also moves merged source into recoverable trash.
+        let mergedURL = try LeafspanShortNoteStore.mergeToLongNote(
+            urls: [noteB],
+            title: "Recovered Merge",
+            workspaceRoot: tempRoot,
+            removeOriginals: true
+        )
+        #expect(fm.fileExists(atPath: mergedURL.path))
+        #expect(!fm.fileExists(atPath: noteB.path))
+        let trashedAfterMerge = LeafspanDocumentTrashManager.listTrashed(workspaceRoot: tempRoot)
+        #expect(trashedAfterMerge.count == 2)
+
+        if let firstTrash = trashedAfterPromote.first {
+            let restored = try LeafspanDocumentTrashManager.restore(firstTrash.id, workspaceRoot: tempRoot)
+            #expect(fm.fileExists(atPath: restored.restoredURL.path))
+        }
+    }
 }

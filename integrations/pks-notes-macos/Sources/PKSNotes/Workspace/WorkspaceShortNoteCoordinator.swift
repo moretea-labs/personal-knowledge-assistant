@@ -117,7 +117,13 @@ final class WorkspaceShortNoteCoordinator {
         let wasActive = model.selected?.standardizedFileURL == target
             || model.requestedNote?.standardizedFileURL == target
         let promoted = try await Task.detached(priority: .userInitiated) {
-            try LeafspanShortNoteStore.promoteToLongNote(at: target, workspaceRoot: root)
+            try LeafspanShortNoteStore.promoteToLongNote(
+                at: target,
+                workspaceRoot: root,
+                trashOriginal: { original in
+                    _ = try LeafspanCoordinatedFileIO.coordinatedTrash(at: original)
+                }
+            )
         }.value.standardizedFileURL
 
         LeafspanWorkspaceSearchCache.shared.invalidate(path: target.path)

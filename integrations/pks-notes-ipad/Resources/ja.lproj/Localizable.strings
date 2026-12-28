@@ -1007,3 +1007,8 @@
 "Close Search" = "検索を閉じる";
 "Toggle Minimap" = "ミニマップを切り替え";
 "Minimap" = "ミニマップ";
+
+/* Short Notes Cloud Eviction */
+"%d short notes are in iCloud and not yet downloaded." = "%d 件のショートノートが iCloud にあり、まだダウンロードされていません。";
+"Requested iCloud download for %d short notes." = "%d 件のショートノートの iCloud ダウンロードをリクエストしました。";
+"No downloadable iCloud placeholders found." = "ダウンロード可能な iCloud プレースホルダが見つかりません。";

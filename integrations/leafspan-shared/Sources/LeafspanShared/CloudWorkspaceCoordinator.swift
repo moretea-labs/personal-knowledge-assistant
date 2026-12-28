@@ -77,6 +77,15 @@ public enum LeafspanCloudFileInspector: Sendable {
             .appendingPathComponent(".\(target.lastPathComponent).icloud", isDirectory: false)
     }
 
+    public static func logicalFilename(forEvictedPlaceholderNamed name: String) -> String? {
+        guard name.hasPrefix("."),
+              name.hasSuffix(".icloud"),
+              name.count > ".icloud".count + 1 else {
+            return nil
+        }
+        return String(name.dropFirst().dropLast(".icloud".count))
+    }
+
     public static func hasEvictedPlaceholder(
         at url: URL,
         fileManager: FileManager = .default
@@ -479,6 +488,51 @@ public enum LeafspanCoordinatedFileIO: Sendable {
         if let coordinationError {
             throw coordinationError
         }
+    }
+
+    @discardableResult
+    public static func coordinatedTrash(
+        at url: URL,
+        filePresenter: NSFilePresenter? = nil,
+        forceCoordination: Bool = false,
+        fileManager: FileManager = .default
+    ) throws -> URL? {
+        let target = url.standardizedFileURL
+        let needsCoordination = forceCoordination
+            || LeafspanCloudFileInspector.isCloudBackedURL(target, fileManager: fileManager)
+        guard needsCoordination else {
+            var resulting: NSURL?
+            try fileManager.trashItem(at: target, resultingItemURL: &resulting)
+            return resulting as URL?
+        }
+
+        var coordinationError: NSError?
+        var trashError: Error?
+        var resultingURL: URL?
+        let coordinator = NSFileCoordinator(filePresenter: filePresenter)
+        coordinator.coordinate(
+            writingItemAt: target,
+            options: [.forDeleting],
+            error: &coordinationError
+        ) { coordinatedURL in
+            do {
+                if fileManager.fileExists(atPath: coordinatedURL.path) {
+                    var resulting: NSURL?
+                    try fileManager.trashItem(at: coordinatedURL, resultingItemURL: &resulting)
+                    resultingURL = resulting as URL?
+                }
+            } catch {
+                trashError = error
+            }
+        }
+
+        if let trashError {
+            throw trashError
+        }
+        if let coordinationError {
+            throw coordinationError
+        }
+        return resultingURL
     }
 }
 

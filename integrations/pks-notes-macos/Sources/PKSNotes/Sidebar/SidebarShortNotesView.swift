@@ -32,6 +32,7 @@ struct SidebarShortNotesView: View {
     @State private var isSelectingForMerge = false
     @State private var reloadNonce = 0
     @State private var showsLegacyMigrationBanner = false
+    @State private var evictedShortNotesCount = 0
     @State private var mutationGate = SidebarShortNotesMutationGate()
 
     private static let relativeDateFormatterChinese: RelativeDateTimeFormatter = {
@@ -83,6 +84,10 @@ struct SidebarShortNotesView: View {
 
             if showsLegacyMigrationBanner {
                 legacyMigrationBanner
+            }
+
+            if evictedShortNotesCount > 0 {
+                evictedCloudBanner
             }
 
             if isSelectingForMerge {
@@ -284,6 +289,47 @@ struct SidebarShortNotesView: View {
         .padding(.vertical, 7)
         .background(Color.primary.opacity(colorScheme == .dark ? 0.07 : 0.04), in: RoundedRectangle(cornerRadius: 8))
         .padding(.horizontal, 8)
+    }
+
+    private var evictedCloudBanner: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "icloud.and.arrow.down")
+                .font(.system(size: 11.5, weight: .semibold))
+                .foregroundStyle(.orange)
+            Text(evictedCloudBannerText)
+                .font(.caption)
+                .lineLimit(2)
+            Spacer(minLength: 4)
+            Button(downloadButtonLabel) {
+                downloadEvictedShortNotes()
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.mini)
+            .accessibilityIdentifier("leafspan.shortNotes.downloadEvicted")
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 7)
+        .background(Color.primary.opacity(colorScheme == .dark ? 0.07 : 0.04), in: RoundedRectangle(cornerRadius: 8))
+        .padding(.horizontal, 8)
+    }
+
+    private var evictedCloudBannerText: String {
+        switch language.resolved {
+        case .simplifiedChinese:
+            return "有 \(evictedShortNotesCount) 条短笔记仍在 iCloud 中未下载"
+        case .japanese:
+            return "\(evictedShortNotesCount) 件のショートノートが iCloud に未ダウンロードです"
+        case .english, .system:
+            return "\(evictedShortNotesCount) short notes in iCloud not downloaded"
+        }
+    }
+
+    private var downloadButtonLabel: String {
+        switch language.resolved {
+        case .simplifiedChinese: return "下载"
+        case .japanese: return "ダウンロード"
+        case .english, .system: return "Download"
+        }
     }
 
     private var tagFilterRow: some View {
@@ -564,18 +610,20 @@ struct SidebarShortNotesView: View {
             isSelectingForMerge = false
             activeFilter = .all
             showsLegacyMigrationBanner = false
+            evictedShortNotesCount = 0
             isLoading = false
             return
         }
         isLoading = true
         let result = await Task.detached(priority: .userInitiated) {
             (
-                LeafspanShortNoteStore.scanShortNotes(in: root),
+                LeafspanShortNoteStore.scanShortNotesReport(in: root),
                 LeafspanShortNoteStore.hasLegacyQuickCapture(in: root)
             )
         }.value
         guard !Task.isCancelled else { return }
-        entries = result.0
+        entries = result.0.entries
+        evictedShortNotesCount = result.0.evictedCount
         let validURLs = Set(entries.map { $0.url.standardizedFileURL })
         mergeSelection.formIntersection(validURLs)
         if isSelectingForMerge && validURLs.count < 2 {
@@ -648,7 +696,13 @@ struct SidebarShortNotesView: View {
                     newURL = try await onPromoteToLongNote(url)
                 } else {
                     newURL = try await Task.detached(priority: .userInitiated) {
-                        try LeafspanShortNoteStore.promoteToLongNote(at: url, workspaceRoot: root)
+                        try LeafspanShortNoteStore.promoteToLongNote(
+                            at: url,
+                            workspaceRoot: root,
+                            trashOriginal: { original in
+                                _ = try LeafspanCoordinatedFileIO.coordinatedTrash(at: original)
+                            }
+                        )
                     }.value
                 }
                 mergeSelection.remove(url.standardizedFileURL)
@@ -711,7 +765,7 @@ struct SidebarShortNotesView: View {
             }
             do {
                 try await Task.detached(priority: .userInitiated) {
-                    try FileManager.default.trashItem(at: url, resultingItemURL: nil)
+                    _ = try LeafspanCoordinatedFileIO.coordinatedTrash(at: url)
                 }.value
                 mergeSelection.remove(url.standardizedFileURL)
                 reloadNonce &+= 1
@@ -719,6 +773,20 @@ struct SidebarShortNotesView: View {
                 onShowMessage(isChinese ? "已移至废纸篓" : "Moved to Trash")
             } catch {
                 onShowMessage(error.localizedDescription)
+            }
+        }
+    }
+
+    private func downloadEvictedShortNotes() {
+        guard let root else { return }
+        let folder = root.appendingPathComponent(LeafspanShortNoteParser.folderName, isDirectory: true)
+        Task {
+            let result = await Task.detached(priority: .userInitiated) {
+                LeafspanCloudFileInspector.startDownloadingEvictedItemsDetailed(under: folder)
+            }.value
+            reloadNonce &+= 1
+            if let firstError = result.failedItems.first?.message {
+                onShowMessage(firstError)
             }
         }
     }
