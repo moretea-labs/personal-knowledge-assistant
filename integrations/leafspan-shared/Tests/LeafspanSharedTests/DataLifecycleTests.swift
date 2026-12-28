@@ -3200,6 +3200,48 @@ final class DataLifecycleTests: XCTestCase {
 
         let corruptReport = LeafspanAttachmentAuditor.audit(workspaceRoot: root)
         XCTAssertEqual(corruptReport.scannedSidecars, 1)
+        XCTAssertEqual(corruptReport.unreadableSourceCount, 1)
+        XCTAssertFalse(corruptReport.isCloudAuditIncomplete)
+        XCTAssertTrue(corruptReport.hasUnreadableSources)
+        XCTAssertTrue(corruptReport.isAuditIncomplete)
+        XCTAssertEqual(corruptReport.auditIncompleteReason, .unreadableSources)
         XCTAssertTrue(corruptReport.orphanedAttachments.isEmpty)
+
+        // Combined cloud placeholder + unreadable source reports both counts and combined reason.
+        try Data("icloud-placeholder".utf8).write(to: root.appendingPathComponent(".Pending.md.icloud"))
+        let combinedReport = LeafspanAttachmentAuditor.audit(workspaceRoot: root)
+        XCTAssertEqual(combinedReport.skippedCloudPlaceholderCount, 1)
+        XCTAssertEqual(combinedReport.unreadableSourceCount, 1)
+        XCTAssertTrue(combinedReport.isAuditIncomplete)
+        XCTAssertEqual(combinedReport.auditIncompleteReason, .cloudPlaceholdersAndUnreadableSources)
+        XCTAssertTrue(combinedReport.orphanedAttachments.isEmpty)
+    }
+
+    func testAttachmentTrashStreamsMultiChunkSHA256AndRestoresExactly() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("Leafspan-AttachStreamHash-\(UUID().uuidString)", isDirectory: true)
+        let attDir = root.appendingPathComponent("attachments", isDirectory: true)
+        try fm.createDirectory(at: attDir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+
+        // 200 KiB payload spans multiple 64 KiB streaming read chunks.
+        let payload = Data((0..<(200 * 1024)).map { UInt8($0 & 0xFF) })
+        let expectedDigest = LeafspanAttachmentTrashManager.sha256Hex(of: payload)
+        let streamedFile = attDir.appendingPathComponent("large-diagram.png")
+        try payload.write(to: streamedFile)
+
+        let orphan = LeafspanOrphanedAttachment(
+            url: streamedFile,
+            relativePath: "attachments/large-diagram.png",
+            byteSize: UInt64(payload.count)
+        )
+        let trashed = try LeafspanAttachmentTrashManager.moveToTrash(orphaned: orphan, workspaceRoot: root)
+        XCTAssertEqual(trashed.record.byteSize, UInt64(payload.count))
+        XCTAssertEqual(trashed.record.sha256, expectedDigest)
+        XCTAssertFalse(fm.fileExists(atPath: streamedFile.path))
+
+        let restored = try LeafspanAttachmentTrashManager.restore(trashed.id, workspaceRoot: root)
+        XCTAssertEqual(restored.restoredRelativePath, "attachments/large-diagram.png")
+        XCTAssertEqual(try Data(contentsOf: restored.restoredURL), payload)
     }
 }

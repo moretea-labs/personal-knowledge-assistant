@@ -257,6 +257,65 @@ final class EmbeddedPKSLibrarySettingsModelTests: XCTestCase {
     }
 
     @MainActor
+    func testAuditOrphanedAttachmentsPreservesIncompleteCountsAndAvoidsFalseCleanStatus() async throws {
+        let base = FileManager.default.temporaryDirectory
+            .appendingPathComponent("Leafspan-Library-Audit-Incomplete-\(UUID().uuidString)", isDirectory: true)
+        let cleanRoot = base.appendingPathComponent("CleanLibrary", isDirectory: true)
+        let cloudRoot = base.appendingPathComponent("CloudLibrary", isDirectory: true)
+        let cloudAssets = cloudRoot.appendingPathComponent("attachments", isDirectory: true)
+        let corruptBundle = cloudRoot.appendingPathComponent("Broken.leafnote", isDirectory: true)
+        try FileManager.default.createDirectory(at: cleanRoot, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: cloudAssets, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: corruptBundle, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: base) }
+
+        try "# Clean\n".write(to: cleanRoot.appendingPathComponent("Clean.md"), atomically: true, encoding: .utf8)
+        try Data([0x89, 0x50, 0x4E, 0x47]).write(to: cloudAssets.appendingPathComponent("maybe-used.png"))
+        try Data("icloud-placeholder".utf8).write(to: cloudRoot.appendingPathComponent(".Evicted.md.icloud"))
+        try Data("{corrupt-json".utf8).write(to: corruptBundle.appendingPathComponent("manifest.json"))
+
+        let suite = "Leafspan-Library-Audit-Incomplete-\(UUID().uuidString)"
+        defer { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
+        let registry = EmbeddedPKSLibrarySourceRegistry(suiteName: suite)
+        let core = try EmbeddedPKSCore(
+            databaseURL: base.appendingPathComponent("Index/knowledge.db")
+        )
+        let model = EmbeddedPKSLibrarySettingsModel(registry: registry, core: core)
+        _ = await model.add(folder: cleanRoot, excludingWorkspace: nil)
+        _ = await model.add(folder: cloudRoot, excludingWorkspace: nil)
+
+        await model.auditOrphanedAttachments()
+        XCTAssertFalse(model.statusIsError)
+        let report = try XCTUnwrap(model.lastAttachmentAuditReport)
+        XCTAssertEqual(report.skippedCloudPlaceholderCount, 1)
+        XCTAssertEqual(report.unreadableSourceCount, 1)
+        XCTAssertTrue(report.isCloudAuditIncomplete)
+        XCTAssertTrue(report.hasUnreadableSources)
+        XCTAssertTrue(report.isAuditIncomplete)
+        XCTAssertEqual(report.auditIncompleteReason, .cloudPlaceholdersAndUnreadableSources)
+        XCTAssertTrue(report.orphanedAttachments.isEmpty)
+
+        let status = try XCTUnwrap(model.statusMessage)
+        XCTAssertFalse(status.contains("no orphaned files found"))
+        XCTAssertFalse(status.contains("未发现孤立附件"))
+        XCTAssertFalse(status.contains("孤立した添付ファイルはありません"))
+
+        let jaStatus = EmbeddedPKSLibrarySettingsModel.attachmentAuditStatusMessage(report: report, language: .japanese)
+        XCTAssertTrue(jaStatus.contains("未完了"))
+        XCTAssertTrue(jaStatus.contains("1"))
+
+        let cloudOnlyReport = LeafspanAttachmentAuditReport(
+            scannedNotes: 1,
+            scannedAttachments: 1,
+            orphanedAttachments: [],
+            skippedCloudPlaceholderCount: 2
+        )
+        let enCloudOnly = EmbeddedPKSLibrarySettingsModel.attachmentAuditStatusMessage(report: cloudOnlyReport, language: .english)
+        XCTAssertTrue(enCloudOnly.contains("2 cloud item(s)"))
+        XCTAssertFalse(enCloudOnly.contains("no orphaned files found"))
+    }
+
+    @MainActor
     func testMaintenanceEntryDiagnosticsAndIntegrityCheck() async throws {
         let base = FileManager.default.temporaryDirectory
             .appendingPathComponent("Leafspan-Settings-DL12-\(UUID().uuidString)", isDirectory: true)

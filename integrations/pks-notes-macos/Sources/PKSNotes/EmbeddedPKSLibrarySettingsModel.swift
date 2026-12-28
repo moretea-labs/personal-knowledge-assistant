@@ -553,6 +553,8 @@ final class EmbeddedPKSLibrarySettingsModel: ObservableObject {
             var totalNotes = 0
             var totalSidecars = 0
             var totalAttachments = 0
+            var totalSkippedCloud = 0
+            var totalUnreadableSources = 0
             var orphans: [LeafspanOrphanedAttachment] = []
             var entries: [LeafspanOrphanedAttachmentEntry] = []
             var trashed: [LeafspanTrashedAttachmentEntry] = []
@@ -564,6 +566,8 @@ final class EmbeddedPKSLibrarySettingsModel: ObservableObject {
                 totalNotes += report.scannedNotes
                 totalSidecars += report.scannedSidecars
                 totalAttachments += report.scannedAttachments
+                totalSkippedCloud += report.skippedCloudPlaceholderCount
+                totalUnreadableSources += report.unreadableSourceCount
                 orphans.append(contentsOf: report.orphanedAttachments)
                 entries.append(contentsOf: report.orphanedAttachments.map {
                     LeafspanOrphanedAttachmentEntry(workspaceRoot: root, attachment: $0)
@@ -581,7 +585,9 @@ final class EmbeddedPKSLibrarySettingsModel: ObservableObject {
                 scannedSidecars: totalSidecars,
                 scannedAttachments: totalAttachments,
                 orphanedAttachments: orphans,
-                referenceGraph: LeafspanAttachmentReferenceGraph(edges: allEdges, attachmentNodes: allNodes)
+                referenceGraph: LeafspanAttachmentReferenceGraph(edges: allEdges, attachmentNodes: allNodes),
+                skippedCloudPlaceholderCount: totalSkippedCloud,
+                unreadableSourceCount: totalUnreadableSources
             )
             return (report, entries, trashed)
         }.value
@@ -590,18 +596,69 @@ final class EmbeddedPKSLibrarySettingsModel: ObservableObject {
         orphanedAttachmentEntries = orphanEntries
         trashedAttachmentEntries = trashedEntries
         statusIsError = false
-        if aggregated.orphanedAttachments.isEmpty {
-            statusMessage = AppLanguage.current.resolved == .simplifiedChinese
-                ? "已检查 \(aggregated.scannedNotes) 篇笔记与 \(aggregated.scannedAttachments) 个附件，未发现孤立附件。"
-                : "Checked \(aggregated.scannedNotes) notes and \(aggregated.scannedAttachments) attachments: no orphaned files found."
-        } else {
-            let sizeText = ByteCountFormatter.string(
-                fromByteCount: Int64(min(aggregated.reclaimableBytes, UInt64(Int64.max))),
-                countStyle: .file
-            )
-            statusMessage = AppLanguage.current.resolved == .simplifiedChinese
-                ? "在 \(aggregated.scannedNotes) 篇笔记中发现 \(aggregated.orphanedAttachments.count) 个孤立附件（约 \(sizeText)，仅只读巡检）。"
-                : "Found \(aggregated.orphanedAttachments.count) orphaned attachments (\(sizeText)) across \(aggregated.scannedNotes) notes (read-only audit)."
+        statusMessage = Self.attachmentAuditStatusMessage(
+            report: aggregated,
+            language: AppLanguage.current.resolved
+        )
+    }
+
+    static func attachmentAuditStatusMessage(
+        report: LeafspanAttachmentAuditReport,
+        language: AppLanguage
+    ) -> String {
+        if let reason = report.auditIncompleteReason {
+            return incompleteAuditMessage(report: report, reason: reason, language: language)
+        }
+        if report.orphanedAttachments.isEmpty {
+            switch language {
+            case .simplifiedChinese:
+                return "已检查 \(report.scannedNotes) 篇笔记与 \(report.scannedAttachments) 个附件，未发现孤立附件。"
+            case .japanese:
+                return "ノート \(report.scannedNotes) 件と添付ファイル \(report.scannedAttachments) 件を確認しました：孤立した添付ファイルはありません。"
+            case .english, .system:
+                return "Checked \(report.scannedNotes) notes and \(report.scannedAttachments) attachments: no orphaned files found."
+            }
+        }
+        let sizeText = ByteCountFormatter.string(
+            fromByteCount: Int64(min(report.reclaimableBytes, UInt64(Int64.max))),
+            countStyle: .file
+        )
+        switch language {
+        case .simplifiedChinese:
+            return "在 \(report.scannedNotes) 篇笔记中发现 \(report.orphanedAttachments.count) 个孤立附件（约 \(sizeText)，仅只读巡检）。"
+        case .japanese:
+            return "ノート \(report.scannedNotes) 件で \(report.orphanedAttachments.count) 件の孤立した添付ファイル（\(sizeText)）を検出しました（読み取り専用監査）。"
+        case .english, .system:
+            return "Found \(report.orphanedAttachments.count) orphaned attachments (\(sizeText)) across \(report.scannedNotes) notes (read-only audit)."
+        }
+    }
+
+    private static func incompleteAuditMessage(
+        report: LeafspanAttachmentAuditReport,
+        reason: LeafspanAttachmentAuditIncompleteReason,
+        language: AppLanguage
+    ) -> String {
+        let cloud = report.skippedCloudPlaceholderCount
+        let unreadable = report.unreadableSourceCount
+        switch (reason, language) {
+        case (.cloudPlaceholdersAndUnreadableSources, .simplifiedChinese):
+            return "附件巡检未完成：有 \(cloud) 个云端文件未下载且 \(unreadable) 个源文件不可读，已暂停孤立附件判定。"
+        case (.cloudPlaceholdersAndUnreadableSources, .japanese):
+            return "添付ファイルの監査が未完了です：未ダウンロードのクラウド項目 \(cloud) 件と読み取れないソース \(unreadable) 件があるため、孤立ファイルの判定を保留しました。"
+        case (.cloudPlaceholdersAndUnreadableSources, _):
+            return "Attachment audit incomplete: \(cloud) cloud item(s) not downloaded and \(unreadable) unreadable source file(s); orphan detection paused for safety."
+        case (.cloudPlaceholders, .simplifiedChinese):
+            return "附件巡检未完成：有 \(cloud) 个云端文件尚未下载到本地，已暂停孤立附件判定。"
+        case (.cloudPlaceholders, .japanese):
+            return "添付ファイルの監査が未完了です：未ダウンロードのクラウド項目が \(cloud) 件あるため、ダウンロード完了まで孤立ファイルの判定を保留しました。"
+        case (.cloudPlaceholders, _):
+            return "Attachment audit incomplete: \(cloud) cloud item(s) are not downloaded yet; orphan detection paused until they are downloaded."
+        case (.unreadableSources, .simplifiedChinese):
+            return "附件巡检未完成：有 \(unreadable) 个笔记或元数据文件无法读取，已暂停孤立附件判定。"
+        case (.unreadableSources, .japanese):
+            return "添付ファイルの監査が未完了です：読み取れないノートまたはメタデータが \(unreadable) 件あるため、安全のため孤立ファイルの判定を保留しました。"
+        case (.unreadableSources, _):
+            return "Attachment audit incomplete: \(unreadable) note or metadata file(s) could not be read; orphan detection paused for safety."
         }
     }
 

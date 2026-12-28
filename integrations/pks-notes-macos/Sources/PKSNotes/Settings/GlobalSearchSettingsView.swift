@@ -517,6 +517,24 @@ struct GlobalSearchSettingsView: View {
 
     @ViewBuilder
     private var orphanedAttachmentsBlock: some View {
+        if let report = librarySettings.lastAttachmentAuditReport, report.isAuditIncomplete {
+            HStack(alignment: .top, spacing: 6) {
+                Image(systemName: report.isCloudAuditIncomplete ? "icloud.and.arrow.down" : "exclamationmark.triangle.fill")
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+                Text(EmbeddedPKSLibrarySettingsModel.attachmentAuditStatusMessage(
+                    report: report,
+                    language: AppLanguage.current.resolved
+                ))
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(6)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color.orange.opacity(0.08), in: RoundedRectangle(cornerRadius: 6))
+            .accessibilityIdentifier("leafspan.search.audit.incompleteBanner")
+        }
         if !librarySettings.orphanedAttachmentEntries.isEmpty {
             VStack(alignment: .leading, spacing: 4) {
                 ForEach(librarySettings.orphanedAttachmentEntries.prefix(5)) { entry in

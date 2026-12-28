@@ -372,31 +372,32 @@ public enum LeafspanCoordinatedFileIO: Sendable {
         }
     }
 
-    public static func coordinatedRead(
-        from url: URL,
+    /// Executes a read-only closure against a coordinated URL, upgrading to
+    /// `NSFileCoordinator` when the item resides on a cloud-backed volume.
+    public static func withCoordinatedRead<T>(
+        at url: URL,
         filePresenter: NSFilePresenter? = nil,
         forceCoordination: Bool = false,
-        fileManager: FileManager = .default
-    ) throws -> Data {
+        fileManager: FileManager = .default,
+        body: (URL) throws -> T
+    ) throws -> T {
         let target = url.standardizedFileURL
         let needsCoordination = forceCoordination
             || LeafspanCloudFileInspector.isCloudBackedURL(target, fileManager: fileManager)
             || LeafspanCloudFileInspector.isDataless(target)
         guard needsCoordination else {
-            return try Data(contentsOf: target, options: [.mappedIfSafe])
+            return try body(target)
         }
 
         var coordinationError: NSError?
-        var readResult: Result<Data, Error>?
+        var readResult: Result<T, Error>?
         let coordinator = NSFileCoordinator(filePresenter: filePresenter)
         coordinator.coordinate(
             readingItemAt: target,
             options: [],
             error: &coordinationError
         ) { coordinatedURL in
-            readResult = Result {
-                try Data(contentsOf: coordinatedURL, options: [.mappedIfSafe])
-            }
+            readResult = Result { try body(coordinatedURL) }
         }
 
         if let readResult {
@@ -406,6 +407,22 @@ public enum LeafspanCoordinatedFileIO: Sendable {
             throw coordinationError
         }
         throw CocoaError(.fileReadUnknown)
+    }
+
+    public static func coordinatedRead(
+        from url: URL,
+        filePresenter: NSFilePresenter? = nil,
+        forceCoordination: Bool = false,
+        fileManager: FileManager = .default
+    ) throws -> Data {
+        try withCoordinatedRead(
+            at: url,
+            filePresenter: filePresenter,
+            forceCoordination: forceCoordination,
+            fileManager: fileManager
+        ) { coordinatedURL in
+            try Data(contentsOf: coordinatedURL, options: [.mappedIfSafe])
+        }
     }
 
     public static func coordinatedMove(

@@ -112,18 +112,17 @@ public enum LeafspanAttachmentTrashManager: Sendable {
         }
 
         let trashDir = try validatedTrashDirectory(for: root, fileManager: fileManager)
-        let data = try LeafspanCoordinatedFileIO.coordinatedRead(from: resolvedSource, fileManager: fileManager)
-        let digest = sha256Hex(of: data)
+        let (digest, byteSize) = try streamingSHA256AndByteSize(at: resolvedSource, fileManager: fileManager)
         let id = UUID().uuidString
         let fileName = resolvedSource.lastPathComponent
         let entryDir = trashDir.appendingPathComponent(id, isDirectory: true)
-        try fileManager.createDirectory(at: entryDir, withIntermediateDirectories: true)
+        try LeafspanCoordinatedFileIO.coordinatedCreateDirectory(at: entryDir, withIntermediateDirectories: true, fileManager: fileManager)
 
         let record = LeafspanTrashedAttachmentRecord(
             id: id,
             originalRelativePath: orphaned.relativePath,
             fileName: fileName,
-            byteSize: UInt64(data.count),
+            byteSize: byteSize,
             sha256: digest,
             trashedAt: Date(),
             noteContext: noteContext
@@ -467,6 +466,30 @@ public enum LeafspanAttachmentTrashManager: Sendable {
     static func sha256Hex(of data: Data) -> String {
         let digest = SHA256.hash(data: data)
         return digest.map { String(format: "%02x", $0) }.joined()
+    }
+
+    static func streamingSHA256AndByteSize(
+        at url: URL,
+        chunkSize: Int = 64 * 1024,
+        fileManager: FileManager = .default
+    ) throws -> (sha256: String, byteSize: UInt64) {
+        let effectiveChunkSize = max(1, chunkSize)
+        return try LeafspanCoordinatedFileIO.withCoordinatedRead(at: url, fileManager: fileManager) { readableURL in
+            let handle = try FileHandle(forReadingFrom: readableURL)
+            defer { try? handle.close() }
+            var hasher = SHA256()
+            var totalBytes: UInt64 = 0
+            while true {
+                let chunk = try autoreleasepool {
+                    try handle.read(upToCount: effectiveChunkSize)
+                }
+                guard let chunk, !chunk.isEmpty else { break }
+                hasher.update(data: chunk)
+                totalBytes += UInt64(chunk.count)
+            }
+            let digest = hasher.finalize().map { String(format: "%02x", $0) }.joined()
+            return (digest, totalBytes)
+        }
     }
 }
 
