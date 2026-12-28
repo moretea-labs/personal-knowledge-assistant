@@ -540,6 +540,22 @@ struct IPadSettingsView: View {
                 Label(String(localized: "Feature Guide & What's New"), systemImage: "book.pages")
             }
             .accessibilityIdentifier("leafspan.settings.featureGuide")
+
+            Button {
+                exportLocalDiagnostics()
+            } label: {
+                Label(String(localized: "Export Local Diagnostics"), systemImage: "doc.text.magnifyingglass")
+            }
+            .accessibilityIdentifier("leafspan.settings.exportDiagnostics")
+
+            HStack {
+                Text(String(localized: "Version"))
+                Spacer()
+                Text(appVersionLabel)
+                    .foregroundStyle(.secondary)
+                    .monospacedDigit()
+            }
+            .accessibilityIdentifier("leafspan.settings.version")
         }
     }
 
@@ -554,6 +570,14 @@ struct IPadSettingsView: View {
                     .fontWeight(.medium)
             }
 
+            HStack {
+                Text(String(localized: "Plan"))
+                Spacer()
+                Text(String(localized: "One-time purchase · No subscription"))
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.trailing)
+            }
+
             if !purchases.isLocalQA {
                 Button {
                     Task {
@@ -566,6 +590,60 @@ struct IPadSettingsView: View {
                 .disabled(purchases.busy)
                 .accessibilityIdentifier("leafspan.settings.restorePurchases")
             }
+        }
+    }
+
+    private var appVersionLabel: String {
+        let info = Bundle.main.infoDictionary
+        let short = (info?["CFBundleShortVersionString"] as? String) ?? "1.6"
+        let build = (info?["CFBundleVersion"] as? String) ?? "1"
+        return "\(short) (\(build))"
+    }
+
+    private func exportLocalDiagnostics() {
+        let platformName = UIDevice.current.userInterfaceIdiom == .pad ? "iPadOS" : "iOS"
+        let osVersion = ProcessInfo.processInfo.operatingSystemVersionString
+        let roots = workspace.root.map { [$0] } ?? []
+        let snapshot = LeafspanStorageInventorySnapshot(
+            canonicalDocumentsBytes: 0,
+            canonicalDocumentCount: 0,
+            indexBytes: 0,
+            cacheBytes: 0,
+            historyBytes: 0,
+            tempFilesBytes: 0
+        )
+        let report = LeafspanLocalDiagnosticsReport(
+            platform: platformName,
+            workspaceRoots: roots,
+            inventory: snapshot,
+            status: LeafspanMaintenanceStatus(
+                autoMaintenanceEnabled: true,
+                deferredCount: workspace.unresolvedCloudConflicts.count
+            )
+        )
+        let lines = [
+            "Leafspan Diagnostics (\(platformName))",
+            "App Version: \(appVersionLabel)",
+            "OS: \(osVersion)",
+            "Locale: \(locale.identifier)",
+            "Pro Active: \(isProActive)",
+            "Workspaces: \(report.workspaceCount)",
+            "Unresolved Conflicts: \(workspace.unresolvedCloudConflicts.count)",
+            "Recently Deleted Items: \(workspace.trashedDocuments().count)",
+            "Spotlight Enabled: \(spotlight.isEnabled)",
+            "Uploads Content: false",
+            "Includes Document Bodies: false",
+            "",
+            report.formattedSummary(chinese: chinese)
+        ]
+        let text = lines.joined(separator: "\n")
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("leafspan-diagnostics.txt")
+        do {
+            try text.write(to: url, atomically: true, encoding: .utf8)
+            exportedTemplateShare = IPadShareRequest(items: [url])
+        } catch {
+            errorMessage = String(localized: "Diagnostics export failed")
         }
     }
 

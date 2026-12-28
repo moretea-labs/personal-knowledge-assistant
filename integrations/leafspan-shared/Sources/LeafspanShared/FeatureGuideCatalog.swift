@@ -16,9 +16,31 @@ public struct LeafspanFeatureGuideCard: Identifiable, Equatable, Sendable {
     public func badge(chinese: Bool) -> String? { chinese ? badgeZH : badgeEN }
 }
 
-/// Shared v1.5 feature guide catalog rendered across macOS, iPadOS, and iPhone.
+/// Shared v1.6 feature guide & What's New catalog rendered across macOS, iPadOS, and iPhone.
 public enum LeafspanFeatureGuideCatalog {
     public static let cards: [LeafspanFeatureGuideCard] = [
+        LeafspanFeatureGuideCard(
+            id: "handwritingNotebooks",
+            icon: "pencil.and.outline",
+            titleEN: "Notebook Covers, Brush Presets & Audio Sync",
+            titleZH: "手写笔记本封面、笔刷预设与伴随录音",
+            summaryEN: "Customize notebook covers and paper templates, save up to 6 favorite brush presets, record portable .m4a audio timelines alongside your ink notes, and search handwritten .leafnote pages offline with Vision OCR.",
+            summaryZH: "支持精装封面与康奈尔等专业纸张模板、最多 6 组常用笔刷预设一键切换、便携 .m4a 伴随录音与时间戳书签回放，以及 .leafnote 离线 Vision OCR 全局检索。",
+            badgeEN: "v1.6 New",
+            badgeZH: "v1.6 新增",
+            isPro: false
+        ),
+        LeafspanFeatureGuideCard(
+            id: "privacyVersionExport",
+            icon: "lock.shield",
+            titleEN: "Biometric Lock, Version History & Export Center",
+            titleZH: "生物识别锁、版本历史与导出打印中心",
+            summaryEN: "Lock individual notes or the app with Face ID / Touch ID (automatically paused in Spotlight), browse non-destructive local version snapshots, resolve cloud conflicts visually, and export formatted PDFs, long images, or print via AirPrint.",
+            summaryZH: "支持 Face ID / Touch ID 应用锁与单篇笔记锁（自动暂停 Spotlight 索引）、本地历史版本时间线回滚、云盘冲突可视化解决，以及含底纹 PDF / 长图导出与 AirPrint 打印。",
+            badgeEN: "v1.6 New",
+            badgeZH: "v1.6 新增",
+            isPro: false
+        ),
         LeafspanFeatureGuideCard(
             id: "livePreview",
             icon: "sparkles.rectangle.stack",

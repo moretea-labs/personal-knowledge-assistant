@@ -987,3 +987,10 @@
 "Preset already saved" = "このプリセットは保存済みです";
 "Up to %d presets" = "プリセットは最大 %d 件まで保存できます";
 "Default presets restored" = "デフォルトプリセットを復元しました";
+
+/* Settings Info & Diagnostics */
+"Export Local Diagnostics" = "ローカル診断情報を書き出し";
+"Version" = "バージョン";
+"Plan" = "ライセンス";
+"One-time purchase · No subscription" = "買い切り · サブスクリプションなし";
+"Diagnostics export failed" = "診断情報の書き出しに失敗しました";

@@ -987,3 +987,10 @@
 "Preset already saved" = "Preset already saved";
 "Up to %d presets" = "Up to %d presets";
 "Default presets restored" = "Default presets restored";
+
+/* Settings Info & Diagnostics */
+"Export Local Diagnostics" = "Export Local Diagnostics";
+"Version" = "Version";
+"Plan" = "Plan";
+"One-time purchase · No subscription" = "One-time purchase · No subscription";
+"Diagnostics export failed" = "Diagnostics export failed";

@@ -148,4 +148,11 @@ final class MaintenanceDiagnosticsTests: XCTestCase {
         XCTAssertFalse(fm.fileExists(atPath: cacheFileURL.path))
         XCTAssertFalse(fm.fileExists(atPath: dbShadowURL.path))
     }
+
+    func testFeatureGuideCatalogIncludesV16Highlights() {
+        let v16Cards = LeafspanFeatureGuideCatalog.cards.filter { $0.badgeEN == "v1.6 New" }
+        XCTAssertGreaterThanOrEqual(v16Cards.count, 2)
+        XCTAssertTrue(v16Cards.allSatisfy { !$0.titleEN.isEmpty && !$0.titleZH.isEmpty && $0.badgeZH == "v1.6 新增" })
+        XCTAssertEqual(LeafspanFeatureGuideCatalog.cards.first?.badgeEN, "v1.6 New")
+    }
 }
