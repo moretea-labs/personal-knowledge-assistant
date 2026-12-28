@@ -472,4 +472,102 @@ final class LeafnoteExportTests: XCTestCase {
         XCTAssertEqual(movedURL.deletingLastPathComponent().standardizedFileURL, folderB.standardizedFileURL)
         XCTAssertEqual(model.previewLeafnote?.standardizedFileURL, movedURL.standardizedFileURL)
     }
+
+    @MainActor
+    func testNodeAppearanceTokensAndExtendedShapesExport() {
+        let page = LeafspanInkPageDescriptor(
+            id: LeafspanInkPageID(rawValue: "page-1"),
+            coordinateSpace: LeafspanInkCoordinateSpace(canvasSize: LeafspanInkCanvasSize(width: 1200, height: 800))
+        )
+        let nodes: [LeafspanCanvasNode] = [
+            LeafspanCanvasNode(
+                id: "db",
+                pageID: page.id,
+                shape: .database,
+                title: "Postgres",
+                x: 160,
+                y: 160,
+                width: 150,
+                height: 90,
+                fillColorHex: "#E3F2FD",
+                strokeColorHex: "#1565C0",
+                fillStyle: .hachure,
+                roughness: 0.0
+            ),
+            LeafspanCanvasNode(
+                id: "sub",
+                pageID: page.id,
+                shape: .subprocess,
+                title: "Worker",
+                x: 400,
+                y: 160,
+                width: 160,
+                height: 80,
+                fillStyle: .crossHatch,
+                roughness: 1.0
+            ),
+            LeafspanCanvasNode(
+                id: "doc",
+                pageID: page.id,
+                shape: .document,
+                title: "Spec",
+                x: 640,
+                y: 160,
+                width: 140,
+                height: 80,
+                fillStyle: .solid,
+                roughness: 1.0
+            ),
+            LeafspanCanvasNode(
+                id: "txt",
+                pageID: page.id,
+                shape: .text,
+                title: "Caption",
+                x: 860,
+                y: 160,
+                width: 120,
+                height: 48
+            ),
+        ]
+
+        let liveNormal = LeafnoteCanvasNodeAppearance.live(
+            node: nodes[0],
+            zoomScale: 1.5,
+            isSelected: false,
+            isSource: false,
+            isDropTarget: false,
+            isHovered: false
+        )
+        XCTAssertEqual(liveNormal.zoomScale, 1.5, accuracy: 0.001)
+        XCTAssertEqual(liveNormal.lineWidth, 1.45, accuracy: 0.001)
+        XCTAssertFalse(liveNormal.isSelected)
+
+        let liveSelected = LeafnoteCanvasNodeAppearance.live(
+            node: nodes[0],
+            zoomScale: 1.0,
+            isSelected: true,
+            isSource: false,
+            isDropTarget: false,
+            isHovered: false
+        )
+        XCTAssertEqual(liveSelected.lineWidth, 2.1, accuracy: 0.001)
+        XCTAssertTrue(liveSelected.isSelected)
+
+        let exportStyle = LeafnoteCanvasNodeAppearance.export(node: nodes[1])
+        XCTAssertEqual(exportStyle.zoomScale, 1.0, accuracy: 0.001)
+        XCTAssertFalse(exportStyle.isSelected)
+
+        let png = LeafnoteCanvasExporter.pngData(
+            page: page,
+            inkImage: nil,
+            nodes: nodes,
+            connectors: [
+                LeafspanCanvasConnector(id: "c1", pageID: page.id, fromNodeID: "db", toNodeID: "sub", style: .straight),
+                LeafspanCanvasConnector(id: "c2", pageID: page.id, fromNodeID: "sub", toNodeID: "doc", style: .dashed),
+            ]
+        )
+        XCTAssertNotNil(png)
+        XCTAssertGreaterThan(png?.count ?? 0, 500)
+        XCTAssertEqual(Array((png ?? Data()).prefix(4)), [0x89, 0x50, 0x4E, 0x47])
+    }
 }

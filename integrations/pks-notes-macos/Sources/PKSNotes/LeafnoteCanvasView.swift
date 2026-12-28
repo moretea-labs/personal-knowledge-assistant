@@ -2315,8 +2315,7 @@ struct LeafnoteCanvasView: View {
     }
 
     private func nodeLayer(for node: LeafspanCanvasNode) -> some View {
-        let isInMultiSelection = selectedNodeIDs.contains(node.id)
-        let isSelected = (selectedNodeID == node.id || isInMultiSelection) && isEditingVectors
+        let isSelected = (selectedNodeID == node.id || selectedNodeIDs.contains(node.id)) && isEditingVectors
         let isSingleSelected = selectedNodeID == node.id && selectedNodeIDs.count <= 1 && isEditingVectors
         let isHovered = hoveredNodeID == node.id && isEditingVectors
         let isDragging = draggingNodeID == node.id || (draggingNodeID != nil && dragOffsets[node.id] != nil)
@@ -2325,182 +2324,21 @@ struct LeafnoteCanvasView: View {
         let isInlineEditing = inlineEditingNodeID == node.id && isEditingVectors
         let pos = nodeScreenCenter(node)
         let logicalSize = nodeEffectiveSize(node)
-        let w = logicalSize.width * zoomScale
-        let h = logicalSize.height * zoomScale
-        let fill = LeafspanDiagramPalette.color(fromHex: node.fillColorHex)
-        let stroke = LeafspanDiagramPalette.color(fromHex: node.strokeColorHex)
-        let border: Color = isDropTarget
-            ? .green
-            : (isSource ? .orange : (isSelected ? .accentColor : (isHovered ? Color.accentColor.opacity(0.65) : (stroke ?? Color.primary.opacity(0.24)))))
-        let fillStyle = node.effectiveFillStyle
-        let roughness = CGFloat(node.effectiveRoughness)
+        let screenSize = CGSize(width: logicalSize.width * zoomScale, height: logicalSize.height * zoomScale)
+        let appearance = LeafnoteCanvasNodeAppearance.live(
+            node: node,
+            zoomScale: zoomScale,
+            isSelected: isSelected,
+            isSource: isSource,
+            isDropTarget: isDropTarget,
+            isHovered: isHovered
+        )
 
         return ZStack {
-            let lw: CGFloat = (isSelected || isDropTarget) ? 2.1 : 1.45
-            if node.shape == .text {
-                RoundedRectangle(cornerRadius: 6 * zoomScale)
-                    .fill(fill?.opacity(0.55) ?? .clear)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 6 * zoomScale)
-                            .strokeBorder(
-                                isSelected ? Color.accentColor : (isDropTarget ? Color.green : .clear),
-                                style: StrokeStyle(lineWidth: 1, dash: [4, 3])
-                            )
-                    )
-            } else {
-                let washFill = fill ?? (node.shape == .sticky ? Color.yellow.opacity(0.24) : (node.shape == .rounded ? Color.accentColor.opacity(0.10) : Color(nsColor: .windowBackgroundColor)))
-                Group {
-                    switch node.shape {
-                    case .rectangle, .sticky, .subprocess:
-                        RoundedRectangle(cornerRadius: 10 * zoomScale, style: .continuous)
-                            .fill(fillStyle == .solid ? washFill : washFill.opacity(0.45))
-                    case .rounded:
-                        Capsule()
-                            .fill(fillStyle == .solid ? washFill : washFill.opacity(0.45))
-                    case .ellipse:
-                        Ellipse()
-                            .fill(fillStyle == .solid ? washFill : washFill.opacity(0.45))
-                    case .diamond:
-                        LeafspanDiamondShape()
-                            .fill(fillStyle == .solid ? washFill : washFill.opacity(0.45))
-                    case .parallelogram:
-                        LeafspanParallelogramShape()
-                            .fill(fillStyle == .solid ? washFill : washFill.opacity(0.45))
-                    case .hexagon:
-                        LeafspanHexagonShape()
-                            .fill(fillStyle == .solid ? washFill : washFill.opacity(0.45))
-                    case .database:
-                        LeafspanDatabaseShape()
-                            .fill(fillStyle == .solid ? washFill : washFill.opacity(0.45))
-                    case .document:
-                        LeafspanDocumentShape()
-                            .fill(fillStyle == .solid ? washFill : washFill.opacity(0.45))
-                    case .text:
-                        Color.clear
-                    }
-                }
-                if fillStyle == .hachure || fillStyle == .crossHatch {
-                    let hachure = LeafspanSketchHachureShape(
-                        shape: node.shape,
-                        seed: node.id,
-                        crossHatch: fillStyle == .crossHatch,
-                        roughness: roughness
-                    )
-                    .stroke(
-                        (fill ?? Color.accentColor.opacity(0.25)).opacity(0.68),
-                        style: StrokeStyle(lineWidth: max(1.0, 1.3 * zoomScale), lineCap: .round)
-                    )
-                    if node.shape == .database {
-                        hachure.clipShape(LeafspanDatabaseShape())
-                    } else if node.shape == .document {
-                        hachure.clipShape(LeafspanDocumentShape())
-                    } else {
-                        hachure
-                    }
-                }
-                let outlineStroke = node.shape == .sticky && stroke == nil && !isSelected && !isSource && !isDropTarget
-                    ? Color.orange.opacity(0.55)
-                    : border
-                if node.shape == .database {
-                    let ry = min(11 * zoomScale, h * 0.16)
-                    // Subtle top cylinder cap highlight
-                    Ellipse()
-                        .fill(washFill.opacity(fillStyle == .solid ? 0.92 : 0.6))
-                        .frame(width: max(4, w - 1), height: max(4, ry * 2.1))
-                        .position(x: w * 0.5, y: ry)
-                        .allowsHitTesting(false)
-                    LeafspanDatabaseShape()
-                        .stroke(outlineStroke, style: StrokeStyle(lineWidth: lw, lineCap: .round, lineJoin: .round))
-                        .allowsHitTesting(false)
-                    if roughness > 0.05 {
-                        LeafspanDatabaseShape()
-                            .stroke(outlineStroke.opacity(0.55), style: StrokeStyle(lineWidth: max(0.9, lw * 0.78), lineCap: .round, lineJoin: .round))
-                            .offset(x: 0.7, y: 0.5)
-                            .allowsHitTesting(false)
-                    }
-                    // Cylinder top rim curve
-                    Path { p in
-                        p.move(to: CGPoint(x: 0.5, y: ry))
-                        p.addCurve(
-                            to: CGPoint(x: max(1, w - 0.5), y: ry),
-                            control1: CGPoint(x: 0.5, y: ry * 2.15),
-                            control2: CGPoint(x: max(1, w - 0.5), y: ry * 2.15)
-                        )
-                    }
-                    .stroke(outlineStroke.opacity(0.8), style: StrokeStyle(lineWidth: max(1.0, lw * 0.85), lineCap: .round))
-                    .frame(width: w, height: h)
-                    .allowsHitTesting(false)
-                } else if node.shape == .document {
-                    LeafspanDocumentShape()
-                        .stroke(outlineStroke, style: StrokeStyle(lineWidth: lw, lineCap: .round, lineJoin: .round))
-                        .allowsHitTesting(false)
-                    if roughness > 0.05 {
-                        LeafspanDocumentShape()
-                            .stroke(outlineStroke.opacity(0.55), style: StrokeStyle(lineWidth: max(0.9, lw * 0.78), lineCap: .round, lineJoin: .round))
-                            .offset(x: 0.7, y: 0.5)
-                            .allowsHitTesting(false)
-                    }
-                } else if roughness <= 0.05 {
-                    Group {
-                        switch node.shape {
-                        case .rectangle, .sticky, .subprocess:
-                            RoundedRectangle(cornerRadius: 10 * zoomScale, style: .continuous)
-                                .stroke(outlineStroke, lineWidth: lw)
-                        case .rounded:
-                            Capsule().stroke(outlineStroke, lineWidth: lw)
-                        case .ellipse:
-                            Ellipse().stroke(outlineStroke, lineWidth: lw)
-                        case .diamond:
-                            LeafspanDiamondShape().stroke(outlineStroke, lineWidth: lw)
-                        case .parallelogram:
-                            LeafspanParallelogramShape().stroke(outlineStroke, lineWidth: lw)
-                        case .hexagon:
-                            LeafspanHexagonShape().stroke(outlineStroke, lineWidth: lw)
-                        default:
-                            EmptyView()
-                        }
-                    }
-                } else {
-                    LeafspanSketchOutlineShape(shape: node.shape, seed: node.id, pass: 0, roughness: roughness)
-                        .stroke(outlineStroke, style: StrokeStyle(lineWidth: lw, lineCap: .round, lineJoin: .round))
-                    LeafspanSketchOutlineShape(shape: node.shape, seed: node.id, pass: 1, roughness: roughness)
-                        .stroke(outlineStroke.opacity(0.6), style: StrokeStyle(lineWidth: max(0.9, lw * 0.78), lineCap: .round, lineJoin: .round))
-                }
-                if node.shape == .subprocess {
-                    HStack {
-                        Rectangle().fill(outlineStroke.opacity(0.75)).frame(width: max(1.1, lw * 0.8))
-                        Spacer()
-                        Rectangle().fill(outlineStroke.opacity(0.75)).frame(width: max(1.1, lw * 0.8))
-                    }
-                    .padding(.horizontal, max(10, 12 * zoomScale))
-                    .padding(.vertical, 1)
-                }
-            }
-
-            if isInlineEditing {
-                TextField("", text: $inlineEditingText)
-                    .textFieldStyle(.plain)
-                    .font(LeafspanSketchFont.swiftUIFont(for: node.effectiveFontFamily, size: max(11, 14 * zoomScale), bold: node.shape != .text))
-                    .multilineTextAlignment(node.shape == .sticky ? .leading : .center)
-                    .focused($inlineFieldFocused)
-                    .onSubmit {
-                        commitInlineEdit()
-                    }
-                    .padding(.horizontal, (node.shape == .diamond ? 20 : 10) * zoomScale)
-                    .padding(.vertical, 6 * zoomScale)
-            } else {
-                Text(node.title)
-                    .font(LeafspanSketchFont.swiftUIFont(for: node.effectiveFontFamily, size: max(10, 14 * zoomScale), bold: node.shape != .text))
-                    .foregroundStyle(fillStyle == .solid && fill != nil ? Color(red: 0.14, green: 0.16, blue: 0.20) : Color.primary)
-                    .multilineTextAlignment(node.shape == .sticky ? .leading : .center)
-                    .lineLimit(nil)
-                    .minimumScaleFactor(0.72)
-                    .padding(.horizontal, (node.shape == .diamond ? 22 : 12) * zoomScale)
-                    .padding(.vertical, 8 * zoomScale)
-                    .allowsHitTesting(false)
-            }
+            LeafnoteCanvasNodeShapeBody(node: node, appearance: appearance, size: screenSize)
+            nodeContentText(for: node, isInlineEditing: isInlineEditing)
         }
-        .frame(width: w, height: h)
+        .frame(width: screenSize.width, height: screenSize.height)
         .contentShape(Rectangle())
         .shadow(
             color: isDragging ? Color.black.opacity(0.16) : (isHovered ? Color.black.opacity(0.06) : .clear),
@@ -2508,306 +2346,335 @@ struct LeafnoteCanvasView: View {
             y: isDragging ? 5 : 2
         )
         .onHover { hovering in
-            if hovering {
-                hoveredNodeID = node.id
-                if isEditingVectors && !isInlineEditing && draggingNodeID == nil {
-                    if isSpacePanning {
-                        NSCursor.openHand.set()
-                    } else if effectiveTool == .connect {
-                        NSCursor.crosshair.set()
-                    } else {
-                        NSCursor.openHand.set()
-                    }
-                }
-            } else {
-                if hoveredNodeID == node.id {
-                    hoveredNodeID = nil
-                    if draggingNodeID == nil {
-                        restoreToolCursor()
-                    }
-                }
-            }
+            nodeHoverChanged(hovering, node: node, isInlineEditing: isInlineEditing)
         }
-        .gesture(
-            DragGesture(minimumDistance: 0, coordinateSpace: .named("leafnote-canvas"))
-                .updating($isNodeDragGestureActive) { _, state, _ in
-                    state = true
-                }
-                .onChanged { val in
-                    guard isEditingVectors, !isInlineEditing else { return }
-                    let dist = hypot(val.translation.width, val.translation.height)
-                    // Only Hold-Space forces canvas pan over nodes; H (Move & Pan) and V (Box Select) BOTH drag nodes!
-                    if isInfiniteCanvas && isSpacePanning {
-                        guard dist >= 2 else { return }
-                        if canvasDragBaseOffset == nil {
-                            canvasDragBaseOffset = panOffset
-                            NSCursor.closedHand.set()
-                        }
-                        if let base = canvasDragBaseOffset {
-                            panOffset = CGSize(
-                                width: base.width + val.translation.width,
-                                height: base.height + val.translation.height
-                            )
-                        }
-                        return
-                    }
-                    // Connect Arrow tool (A): drag from any node to connect to another node or spawn a connected step
-                    if effectiveTool == .connect {
-                        guard dist >= 4 else { return }
-                        dragConnectSourceID = node.id
-                        let worldPt = worldPoint(forScreen: val.location)
-                        dragConnectWorldPoint = worldPt
-                        dragConnectHoveredTargetID = hitTestNodeID(atWorld: worldPt, excluding: node.id)
-                        return
-                    }
-                    guard dist >= 3 else { return }
-                    if draggingNodeID != node.id {
-                        draggingNodeID = node.id
-                        isOptionDuplicateDrag = NSEvent.modifierFlags.contains(.option)
-                        if !selectedNodeIDs.contains(node.id) {
-                            selectedNodeIDs = [node.id]
-                            selectedNodeID = node.id
-                        }
-                        selectedConnectorID = nil
-                        connectingFromNodeID = nil
-                        stylePopoverNodeID = nil
-                        connectorPopoverID = nil
-                        showingMoreShapesPopover = false
-                        NSCursor.closedHand.set()
-                    }
-
-                    let groupIDs: Set<String> = (!isOptionDuplicateDrag && selectedNodeIDs.count > 1 && selectedNodeIDs.contains(node.id))
-                        ? selectedNodeIDs
-                        : [node.id]
-
-                    if groupIDs.count > 1 {
-                        activeSnapGuideX = nil
-                        activeSnapGuideY = nil
-                        for id in groupIDs {
-                            dragOffsets[id] = val.translation
-                        }
-                    } else {
-                        let proposedWorld = CGPoint(
-                            x: CGFloat(node.x) + val.translation.width / max(0.25, zoomScale),
-                            y: CGFloat(node.y) + val.translation.height / max(0.25, zoomScale)
-                        )
-                        let snap = LeafnoteSnapGuideEngine.snap(
-                            point: proposedWorld,
-                            excluding: isOptionDuplicateDrag ? nil : node.id,
-                            against: activeNodes
-                        )
-                        activeSnapGuideX = snap.verticalGuideX
-                        activeSnapGuideY = snap.horizontalGuideY
-                        dragOffsets[node.id] = CGSize(
-                            width: (snap.snappedWorldPoint.x - CGFloat(node.x)) * zoomScale,
-                            height: (snap.snappedWorldPoint.y - CGFloat(node.y)) * zoomScale
-                        )
-                    }
-                }
-                .onEnded { val in
-                    guard isEditingVectors, !isInlineEditing else { return }
-                    if isInfiniteCanvas && isSpacePanning {
-                        canvasDragBaseOffset = nil
-                        NSCursor.openHand.set()
-                        return
-                    }
-                    if effectiveTool == .connect {
-                        let dist = hypot(val.translation.width, val.translation.height)
-                        let wasDragConnect = dragConnectSourceID == node.id
-                        dragConnectSourceID = nil
-                        dragConnectWorldPoint = nil
-                        dragConnectHoveredTargetID = nil
-                        if wasDragConnect || dist >= 4 {
-                            let worldPt = worldPoint(forScreen: val.location)
-                            if let targetID = hitTestNodeID(atWorld: worldPt, excluding: node.id) {
-                                connectNodes(from: node.id, to: targetID)
-                                selectedNodeID = targetID
-                                selectedNodeIDs = [targetID]
-                            } else {
-                                _ = addConnectedNode(from: node, at: worldPt)
-                            }
-                        } else {
-                            // Click-to-connect in Arrow tool mode
-                            if let src = connectingFromNodeID, src != node.id {
-                                connectNodes(from: src, to: node.id)
-                                connectingFromNodeID = nil
-                                selectedNodeID = node.id
-                                selectedNodeIDs = [node.id]
-                            } else {
-                                connectingFromNodeID = node.id
-                                selectedNodeID = node.id
-                                selectedNodeIDs = [node.id]
-                            }
-                        }
-                        return
-                    }
-                    let wasDragging = (draggingNodeID == node.id)
-                    let wasOptionDuplicate = isOptionDuplicateDrag
-                    let dist = hypot(val.translation.width, val.translation.height)
-                    let groupIDs: Set<String> = (!wasOptionDuplicate && selectedNodeIDs.count > 1 && selectedNodeIDs.contains(node.id))
-                        ? selectedNodeIDs
-                        : [node.id]
-                    draggingNodeID = nil
-                    isOptionDuplicateDrag = false
-                    activeSnapGuideX = nil
-                    activeSnapGuideY = nil
-                    dragOffsets.removeAll()
-                    if hoveredNodeID == node.id {
-                        NSCursor.openHand.set()
-                    } else {
-                        restoreToolCursor()
-                    }
-
-                    if wasDragging || dist >= 3 {
-                        if groupIDs.count > 1 {
-                            let dx = Double(val.translation.width / max(0.25, zoomScale))
-                            let dy = Double(val.translation.height / max(0.25, zoomScale))
-                            moveNodes(groupIDs, dx: dx, dy: dy)
-                        } else {
-                            let proposedWorld = CGPoint(
-                                x: CGFloat(node.x) + val.translation.width / max(0.25, zoomScale),
-                                y: CGFloat(node.y) + val.translation.height / max(0.25, zoomScale)
-                            )
-                            let snap = LeafnoteSnapGuideEngine.snap(
-                                point: proposedWorld,
-                                excluding: wasOptionDuplicate ? nil : node.id,
-                                against: activeNodes
-                            )
-                            if wasOptionDuplicate {
-                                duplicateNode(node, at: snap.snappedWorldPoint)
-                            } else {
-                                moveNode(node.id, to: snap.snappedWorldPoint)
-                            }
-                        }
-                    } else {
-                        let now = Date()
-                        if lastTappedNodeID == node.id,
-                           now.timeIntervalSince(lastTapTimestamp) < 0.35,
-                           connectingFromNodeID == nil {
-                            lastTappedNodeID = nil
-                            beginInlineEdit(for: node)
-                        } else {
-                            lastTappedNodeID = node.id
-                            lastTapTimestamp = now
-                            if inlineEditingNodeID != node.id {
-                                commitInlineEdit()
-                            }
-                            handleNodeTap(node.id)
-                        }
-                    }
-                }
-        )
+        .gesture(nodeDragGesture(for: node, isInlineEditing: isInlineEditing))
         .overlay {
-            // Quick drag-to-connect handles on all 4 edges + bottom-right resize handle
             if isSingleSelected && !isInlineEditing && !isDragging {
-                ForEach(LeafnoteConnectorHandleSide.allCases, id: \.self) { side in
-                    let unit = side.unitOffset()
-                    let offsetX = unit.x * (w + 16)
-                    let offsetY = unit.y * (h + 16)
-                    Circle()
-                        .fill(Color(nsColor: .windowBackgroundColor))
-                        .frame(width: 9, height: 9)
-                        .overlay(Circle().strokeBorder(Color.accentColor, lineWidth: 1.8))
-                        .padding(6)
-                        .contentShape(Circle())
-                        .offset(x: offsetX, y: offsetY)
-                        .help(language.text("Drag to connect to another shape, or click to add next step"))
-                        .highPriorityGesture(
-                            DragGesture(minimumDistance: 0, coordinateSpace: .named("leafnote-canvas"))
-                                .onChanged { val in
-                                    let dist = hypot(val.translation.width, val.translation.height)
-                                    guard dist >= 5 else { return }
-                                    dragConnectSourceID = node.id
-                                    let worldPt = worldPoint(forScreen: val.location)
-                                    dragConnectWorldPoint = worldPt
-                                    dragConnectHoveredTargetID = hitTestNodeID(atWorld: worldPt, excluding: node.id)
-                                }
-                                .onEnded { val in
-                                    let dist = hypot(val.translation.width, val.translation.height)
-                                    let wasConnecting = dragConnectSourceID == node.id
-                                    dragConnectSourceID = nil
-                                    dragConnectWorldPoint = nil
-                                    dragConnectHoveredTargetID = nil
-
-                                    if !wasConnecting && dist < 5 {
-                                        _ = addConnectedStep(from: node, toward: side)
-                                        return
-                                    }
-
-                                    let worldPt = worldPoint(forScreen: val.location)
-                                    let targetID = hitTestNodeID(atWorld: worldPt, excluding: node.id)
-                                    if let targetID {
-                                        connectNodes(from: node.id, to: targetID)
-                                        selectedNodeID = targetID
-                                    } else {
-                                        _ = addConnectedNode(from: node, at: worldPt)
-                                    }
-                                }
-                        )
-                }
-
-                // Bottom-right resize handle
-                RoundedRectangle(cornerRadius: 2.5, style: .continuous)
-                    .fill(Color(nsColor: .windowBackgroundColor))
-                    .frame(width: 9, height: 9)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 2.5, style: .continuous)
-                            .strokeBorder(Color.accentColor, lineWidth: 1.6)
-                    )
-                    .padding(6)
-                    .contentShape(Rectangle())
-                    .offset(x: w * 0.5, y: h * 0.5)
-                    .help(language.text("Drag to resize shape"))
-                    .highPriorityGesture(
-                        DragGesture(minimumDistance: 1, coordinateSpace: .named("leafnote-canvas"))
-                            .onChanged { val in
-                                let proposed = CGSize(
-                                    width: CGFloat(node.width) + val.translation.width / max(0.25, zoomScale),
-                                    height: CGFloat(node.height) + val.translation.height / max(0.25, zoomScale)
-                                )
-                                resizePreviewSizes[node.id] = LeafnoteSnapGuideEngine.clampedNodeSize(proposed)
-                            }
-                            .onEnded { val in
-                                let proposed = CGSize(
-                                    width: CGFloat(node.width) + val.translation.width / max(0.25, zoomScale),
-                                    height: CGFloat(node.height) + val.translation.height / max(0.25, zoomScale)
-                                )
-                                let finalSize = LeafnoteSnapGuideEngine.clampedNodeSize(proposed)
-                                resizePreviewSizes[node.id] = nil
-                                resizeNode(node.id, to: finalSize)
-                            }
-                    )
+                nodeHandlesOverlay(for: node, screenSize: screenSize)
             }
         }
         .overlay(alignment: .top) {
             if isSingleSelected && !isInlineEditing && !isDragging {
-                let hasAttachedArrows = activeConnectors.contains { $0.fromNodeID == node.id || $0.toNodeID == node.id }
-                let pdfLink = onOpenLink != nil ? LeafspanPDFStudyHelper.extractFirstPDFReference(from: node.title) : nil
-                LeafnoteCanvasNodeActionBar(
-                    language: language,
-                    hasAttachedArrows: hasAttachedArrows,
-                    pdfLinkPage: pdfLink?.page,
-                    onOpenPDFLink: pdfLink.map { link in
-                        { _ = onOpenLink?(link.url) }
-                    },
-                    isStylePopoverPresented: Binding(
-                        get: { stylePopoverNodeID == node.id },
-                        set: { if $0 { stylePopoverNodeID = node.id } else if stylePopoverNodeID == node.id { stylePopoverNodeID = nil } }
-                    ),
-                    onEditText: { beginInlineEdit(for: node) },
-                    onAddNextStep: { _ = addConnectedStep(from: node) },
-                    onDuplicate: { duplicateNode(node) },
-                    onConnect: { connectingFromNodeID = (connectingFromNodeID == node.id) ? nil : node.id },
-                    onDisconnect: { disconnectArrows(for: node.id) },
-                    onDelete: { deleteNode(node.id) }
-                ) {
-                    nodeStylePopover(for: node)
-                }
-                .offset(y: -38)
+                nodeActionBarOverlay(for: node)
             }
         }
         .position(x: pos.x, y: pos.y)
         .zIndex(isDragging ? 30 : (isSelected ? 10 : 1))
+    }
+
+    @ViewBuilder
+    private func nodeContentText(for node: LeafspanCanvasNode, isInlineEditing: Bool) -> some View {
+        let fill = LeafspanDiagramPalette.color(fromHex: node.fillColorHex)
+        let fillStyle = node.effectiveFillStyle
+        if isInlineEditing {
+            TextField("", text: $inlineEditingText)
+                .textFieldStyle(.plain)
+                .font(LeafspanSketchFont.swiftUIFont(for: node.effectiveFontFamily, size: max(11, 14 * zoomScale), bold: node.shape != .text))
+                .multilineTextAlignment(node.shape == .sticky ? .leading : .center)
+                .focused($inlineFieldFocused)
+                .onSubmit {
+                    commitInlineEdit()
+                }
+                .padding(.horizontal, (node.shape == .diamond ? 20 : 10) * zoomScale)
+                .padding(.vertical, 6 * zoomScale)
+        } else {
+            Text(node.title)
+                .font(LeafspanSketchFont.swiftUIFont(for: node.effectiveFontFamily, size: max(10, 14 * zoomScale), bold: node.shape != .text))
+                .foregroundStyle(fillStyle == .solid && fill != nil ? Color(red: 0.14, green: 0.16, blue: 0.20) : Color.primary)
+                .multilineTextAlignment(node.shape == .sticky ? .leading : .center)
+                .lineLimit(nil)
+                .minimumScaleFactor(0.72)
+                .padding(.horizontal, (node.shape == .diamond ? 22 : 12) * zoomScale)
+                .padding(.vertical, 8 * zoomScale)
+                .allowsHitTesting(false)
+        }
+    }
+
+    private func nodeHoverChanged(_ hovering: Bool, node: LeafspanCanvasNode, isInlineEditing: Bool) {
+        if hovering {
+            hoveredNodeID = node.id
+            if isEditingVectors && !isInlineEditing && draggingNodeID == nil {
+                if isSpacePanning {
+                    NSCursor.openHand.set()
+                } else if effectiveTool == .connect {
+                    NSCursor.crosshair.set()
+                } else {
+                    NSCursor.openHand.set()
+                }
+            }
+        } else if hoveredNodeID == node.id {
+            hoveredNodeID = nil
+            if draggingNodeID == nil {
+                restoreToolCursor()
+            }
+        }
+    }
+
+    private func nodeDragGesture(for node: LeafspanCanvasNode, isInlineEditing: Bool) -> some Gesture {
+        DragGesture(minimumDistance: 0, coordinateSpace: .named("leafnote-canvas"))
+            .updating($isNodeDragGestureActive) { _, state, _ in
+                state = true
+            }
+            .onChanged { val in
+                guard isEditingVectors, !isInlineEditing else { return }
+                handleNodeDragChanged(val, node: node)
+            }
+            .onEnded { val in
+                guard isEditingVectors, !isInlineEditing else { return }
+                handleNodeDragEnded(val, node: node)
+            }
+    }
+
+    private func handleNodeDragChanged(_ val: DragGesture.Value, node: LeafspanCanvasNode) {
+        let dist = hypot(val.translation.width, val.translation.height)
+        // Only Hold-Space forces canvas pan over nodes; H (Move & Pan) and V (Box Select) BOTH drag nodes!
+        if isInfiniteCanvas && isSpacePanning {
+            guard dist >= 2 else { return }
+            if canvasDragBaseOffset == nil {
+                canvasDragBaseOffset = panOffset
+                NSCursor.closedHand.set()
+            }
+            if let base = canvasDragBaseOffset {
+                panOffset = CGSize(
+                    width: base.width + val.translation.width,
+                    height: base.height + val.translation.height
+                )
+            }
+            return
+        }
+        // Connect Arrow tool (A): drag from any node to connect to another node or spawn a connected step
+        if effectiveTool == .connect {
+            guard dist >= 4 else { return }
+            dragConnectSourceID = node.id
+            let worldPt = worldPoint(forScreen: val.location)
+            dragConnectWorldPoint = worldPt
+            dragConnectHoveredTargetID = hitTestNodeID(atWorld: worldPt, excluding: node.id)
+            return
+        }
+        guard dist >= 3 else { return }
+        if draggingNodeID != node.id {
+            beginNodeMoveDrag(for: node)
+        }
+        updateNodeMoveDragOffsets(val.translation, node: node)
+    }
+
+    private func beginNodeMoveDrag(for node: LeafspanCanvasNode) {
+        draggingNodeID = node.id
+        isOptionDuplicateDrag = NSEvent.modifierFlags.contains(.option)
+        if !selectedNodeIDs.contains(node.id) {
+            selectedNodeIDs = [node.id]
+            selectedNodeID = node.id
+        }
+        selectedConnectorID = nil
+        connectingFromNodeID = nil
+        stylePopoverNodeID = nil
+        connectorPopoverID = nil
+        showingMoreShapesPopover = false
+        NSCursor.closedHand.set()
+    }
+
+    private func updateNodeMoveDragOffsets(_ translation: CGSize, node: LeafspanCanvasNode) {
+        let groupIDs: Set<String> = (!isOptionDuplicateDrag && selectedNodeIDs.count > 1 && selectedNodeIDs.contains(node.id))
+            ? selectedNodeIDs
+            : [node.id]
+        if groupIDs.count > 1 {
+            activeSnapGuideX = nil
+            activeSnapGuideY = nil
+            for id in groupIDs {
+                dragOffsets[id] = translation
+            }
+            return
+        }
+        let proposedWorld = CGPoint(
+            x: CGFloat(node.x) + translation.width / max(0.25, zoomScale),
+            y: CGFloat(node.y) + translation.height / max(0.25, zoomScale)
+        )
+        let snap = LeafnoteSnapGuideEngine.snap(
+            point: proposedWorld,
+            excluding: isOptionDuplicateDrag ? nil : node.id,
+            against: activeNodes
+        )
+        activeSnapGuideX = snap.verticalGuideX
+        activeSnapGuideY = snap.horizontalGuideY
+        dragOffsets[node.id] = CGSize(
+            width: (snap.snappedWorldPoint.x - CGFloat(node.x)) * zoomScale,
+            height: (snap.snappedWorldPoint.y - CGFloat(node.y)) * zoomScale
+        )
+    }
+
+    private func handleNodeDragEnded(_ val: DragGesture.Value, node: LeafspanCanvasNode) {
+        if isInfiniteCanvas && isSpacePanning {
+            canvasDragBaseOffset = nil
+            NSCursor.openHand.set()
+            return
+        }
+        if effectiveTool == .connect {
+            handleConnectToolEnded(val, node: node)
+            return
+        }
+        handleMoveToolEnded(val, node: node)
+    }
+
+    private func handleConnectToolEnded(_ val: DragGesture.Value, node: LeafspanCanvasNode) {
+        let dist = hypot(val.translation.width, val.translation.height)
+        let wasDragConnect = dragConnectSourceID == node.id
+        dragConnectSourceID = nil
+        dragConnectWorldPoint = nil
+        dragConnectHoveredTargetID = nil
+        if wasDragConnect || dist >= 4 {
+            let worldPt = worldPoint(forScreen: val.location)
+            if let targetID = hitTestNodeID(atWorld: worldPt, excluding: node.id) {
+                connectNodes(from: node.id, to: targetID)
+                selectedNodeID = targetID
+                selectedNodeIDs = [targetID]
+            } else {
+                _ = addConnectedNode(from: node, at: worldPt)
+            }
+            return
+        }
+        // Click-to-connect in Arrow tool mode
+        if let src = connectingFromNodeID, src != node.id {
+            connectNodes(from: src, to: node.id)
+            connectingFromNodeID = nil
+        } else {
+            connectingFromNodeID = node.id
+        }
+        selectedNodeID = node.id
+        selectedNodeIDs = [node.id]
+    }
+
+    private func handleMoveToolEnded(_ val: DragGesture.Value, node: LeafspanCanvasNode) {
+        let wasDragging = (draggingNodeID == node.id)
+        let wasOptionDuplicate = isOptionDuplicateDrag
+        let dist = hypot(val.translation.width, val.translation.height)
+        let groupIDs: Set<String> = (!wasOptionDuplicate && selectedNodeIDs.count > 1 && selectedNodeIDs.contains(node.id))
+            ? selectedNodeIDs
+            : [node.id]
+        draggingNodeID = nil
+        isOptionDuplicateDrag = false
+        activeSnapGuideX = nil
+        activeSnapGuideY = nil
+        dragOffsets.removeAll()
+        if hoveredNodeID == node.id {
+            NSCursor.openHand.set()
+        } else {
+            restoreToolCursor()
+        }
+
+        if wasDragging || dist >= 3 {
+            if groupIDs.count > 1 {
+                let dx = Double(val.translation.width / max(0.25, zoomScale))
+                let dy = Double(val.translation.height / max(0.25, zoomScale))
+                moveNodes(groupIDs, dx: dx, dy: dy)
+                return
+            }
+            let proposedWorld = CGPoint(
+                x: CGFloat(node.x) + val.translation.width / max(0.25, zoomScale),
+                y: CGFloat(node.y) + val.translation.height / max(0.25, zoomScale)
+            )
+            let snap = LeafnoteSnapGuideEngine.snap(
+                point: proposedWorld,
+                excluding: wasOptionDuplicate ? nil : node.id,
+                against: activeNodes
+            )
+            if wasOptionDuplicate {
+                duplicateNode(node, at: snap.snappedWorldPoint)
+            } else {
+                moveNode(node.id, to: snap.snappedWorldPoint)
+            }
+            return
+        }
+
+        let now = Date()
+        if lastTappedNodeID == node.id,
+           now.timeIntervalSince(lastTapTimestamp) < 0.35,
+           connectingFromNodeID == nil {
+            lastTappedNodeID = nil
+            beginInlineEdit(for: node)
+        } else {
+            lastTappedNodeID = node.id
+            lastTapTimestamp = now
+            if inlineEditingNodeID != node.id {
+                commitInlineEdit()
+            }
+            handleNodeTap(node.id)
+        }
+    }
+
+    private func nodeHandlesOverlay(for node: LeafspanCanvasNode, screenSize: CGSize) -> some View {
+        LeafnoteCanvasNodeHandlesOverlay(
+            language: language,
+            screenSize: screenSize,
+            onConnectChanged: { val in
+                let dist = hypot(val.translation.width, val.translation.height)
+                guard dist >= 5 else { return }
+                dragConnectSourceID = node.id
+                let worldPt = worldPoint(forScreen: val.location)
+                dragConnectWorldPoint = worldPt
+                dragConnectHoveredTargetID = hitTestNodeID(atWorld: worldPt, excluding: node.id)
+            },
+            onConnectEnded: { side, val in
+                let dist = hypot(val.translation.width, val.translation.height)
+                let wasConnecting = dragConnectSourceID == node.id
+                dragConnectSourceID = nil
+                dragConnectWorldPoint = nil
+                dragConnectHoveredTargetID = nil
+                if !wasConnecting && dist < 5 {
+                    _ = addConnectedStep(from: node, toward: side)
+                    return
+                }
+                let worldPt = worldPoint(forScreen: val.location)
+                if let targetID = hitTestNodeID(atWorld: worldPt, excluding: node.id) {
+                    connectNodes(from: node.id, to: targetID)
+                    selectedNodeID = targetID
+                } else {
+                    _ = addConnectedNode(from: node, at: worldPt)
+                }
+            },
+            onResizeChanged: { val in
+                let proposed = CGSize(
+                    width: CGFloat(node.width) + val.translation.width / max(0.25, zoomScale),
+                    height: CGFloat(node.height) + val.translation.height / max(0.25, zoomScale)
+                )
+                resizePreviewSizes[node.id] = LeafnoteSnapGuideEngine.clampedNodeSize(proposed)
+            },
+            onResizeEnded: { val in
+                let proposed = CGSize(
+                    width: CGFloat(node.width) + val.translation.width / max(0.25, zoomScale),
+                    height: CGFloat(node.height) + val.translation.height / max(0.25, zoomScale)
+                )
+                let finalSize = LeafnoteSnapGuideEngine.clampedNodeSize(proposed)
+                resizePreviewSizes[node.id] = nil
+                resizeNode(node.id, to: finalSize)
+            }
+        )
+    }
+
+    private func nodeActionBarOverlay(for node: LeafspanCanvasNode) -> some View {
+        let hasAttachedArrows = activeConnectors.contains { $0.fromNodeID == node.id || $0.toNodeID == node.id }
+        let pdfLink = onOpenLink != nil ? LeafspanPDFStudyHelper.extractFirstPDFReference(from: node.title) : nil
+        return LeafnoteCanvasNodeActionBar(
+            language: language,
+            hasAttachedArrows: hasAttachedArrows,
+            pdfLinkPage: pdfLink?.page,
+            onOpenPDFLink: pdfLink.map { link in
+                { _ = onOpenLink?(link.url) }
+            },
+            isStylePopoverPresented: Binding(
+                get: { stylePopoverNodeID == node.id },
+                set: { if $0 { stylePopoverNodeID = node.id } else if stylePopoverNodeID == node.id { stylePopoverNodeID = nil } }
+            ),
+            onEditText: { beginInlineEdit(for: node) },
+            onAddNextStep: { _ = addConnectedStep(from: node) },
+            onDuplicate: { duplicateNode(node) },
+            onConnect: { connectingFromNodeID = (connectingFromNodeID == node.id) ? nil : node.id },
+            onDisconnect: { disconnectArrows(for: node.id) },
+            onDelete: { deleteNode(node.id) }
+        ) {
+            nodeStylePopover(for: node)
+        }
+        .offset(y: -38)
     }
 
     private func nodeStylePopover(for node: LeafspanCanvasNode) -> some View {
@@ -3893,314 +3760,6 @@ struct LeafnoteCanvasView: View {
         } catch {
             flashStatus(error.localizedDescription)
         }
-    }
-}
-
-@MainActor
-enum LeafnoteCanvasExporter {
-    static func pngData(
-        page: LeafspanInkPageDescriptor,
-        inkImage: NSImage?,
-        nodes: [LeafspanCanvasNode],
-        connectors: [LeafspanCanvasConnector]
-    ) -> Data? {
-        let bounds = exportBounds(page: page, inkImage: inkImage, nodes: nodes)
-        let view = exportSurface(bounds: bounds, inkImage: inkImage, nodes: nodes, connectors: connectors)
-        let renderer = ImageRenderer(content: view)
-        renderer.scale = 2.0
-        guard let cgImage = renderer.cgImage else { return nil }
-        let rep = NSBitmapImageRep(cgImage: cgImage)
-        return rep.representation(using: .png, properties: [:])
-    }
-
-    static func pdfData(
-        pages: [(page: LeafspanInkPageDescriptor, inkImage: NSImage?, nodes: [LeafspanCanvasNode], connectors: [LeafspanCanvasConnector])]
-    ) -> Data? {
-        guard !pages.isEmpty else { return nil }
-        let data = NSMutableData()
-        guard let consumer = CGDataConsumer(data: data as CFMutableData) else { return nil }
-        let firstBounds = exportBounds(page: pages[0].page, inkImage: pages[0].inkImage, nodes: pages[0].nodes)
-        var initialBox = CGRect(origin: .zero, size: firstBounds.size)
-        guard let ctx = CGContext(consumer: consumer, mediaBox: &initialBox, nil) else { return nil }
-
-        for entry in pages {
-            let bounds = exportBounds(page: entry.page, inkImage: entry.inkImage, nodes: entry.nodes)
-            var mediaBox = CGRect(origin: .zero, size: bounds.size)
-            let boxData = Data(bytes: &mediaBox, count: MemoryLayout<CGRect>.size) as CFData
-            ctx.beginPDFPage([kCGPDFContextMediaBox: boxData] as CFDictionary)
-            let view = exportSurface(bounds: bounds, inkImage: entry.inkImage, nodes: entry.nodes, connectors: entry.connectors)
-            let renderer = ImageRenderer(content: view)
-            renderer.scale = 2.0
-            renderer.render { _, draw in
-                draw(ctx)
-            }
-            ctx.endPDFPage()
-        }
-        ctx.closePDF()
-        return data as Data
-    }
-
-    private static func exportBounds(
-        page: LeafspanInkPageDescriptor,
-        inkImage: NSImage?,
-        nodes: [LeafspanCanvasNode]
-    ) -> CGRect {
-        let pageW = max(320, page.coordinateSpace.canvasSize.width)
-        let pageH = max(320, page.coordinateSpace.canvasSize.height)
-        // For huge infinite canvases with vector nodes and no full-sheet ink, crop tightly around the diagram.
-        if pageW >= 3000, inkImage == nil, !nodes.isEmpty {
-            let padding: CGFloat = 72
-            var minX = CGFloat.greatestFiniteMagnitude
-            var maxX = -CGFloat.greatestFiniteMagnitude
-            var minY = CGFloat.greatestFiniteMagnitude
-            var maxY = -CGFloat.greatestFiniteMagnitude
-            for node in nodes {
-                minX = min(minX, CGFloat(node.x - node.width * 0.5))
-                maxX = max(maxX, CGFloat(node.x + node.width * 0.5))
-                minY = min(minY, CGFloat(node.y - node.height * 0.5))
-                maxY = max(maxY, CGFloat(node.y + node.height * 0.5))
-            }
-            return CGRect(
-                x: minX - padding,
-                y: minY - padding,
-                width: max(320, (maxX - minX) + padding * 2),
-                height: max(240, (maxY - minY) + padding * 2)
-            )
-        }
-        return CGRect(x: 0, y: 0, width: pageW, height: pageH)
-    }
-
-    @ViewBuilder
-    private static func exportSurface(
-        bounds: CGRect,
-        inkImage: NSImage?,
-        nodes: [LeafspanCanvasNode],
-        connectors: [LeafspanCanvasConnector]
-    ) -> some View {
-        let size = bounds.size
-        let origin = bounds.origin
-        ZStack(alignment: .topLeading) {
-            Color.white
-            if let inkImage {
-                Image(nsImage: inkImage)
-                    .resizable()
-                    .interpolation(.high)
-                    .scaledToFit()
-                    .frame(width: size.width, height: size.height)
-            }
-            Canvas { context, _ in
-                let nodesByID = Dictionary(nodes.map { ($0.id, $0) }, uniquingKeysWith: { existing, _ in existing })
-                for conn in connectors {
-                    guard let from = nodesByID[conn.fromNodeID],
-                          let to = nodesByID[conn.toNodeID] else { continue }
-                    let c1 = CGPoint(x: from.x - origin.x, y: from.y - origin.y)
-                    let c2 = CGPoint(x: to.x - origin.x, y: to.y - origin.y)
-                    let s1 = CGSize(width: from.width, height: from.height)
-                    let s2 = CGSize(width: to.width, height: to.height)
-                    let obstacles: [CGRect] = nodes.compactMap { other in
-                        guard other.id != from.id && other.id != to.id else { return nil }
-                        return CGRect(
-                            x: (other.x - origin.x) - other.width * 0.5,
-                            y: (other.y - origin.y) - other.height * 0.5,
-                            width: other.width,
-                            height: other.height
-                        )
-                    }
-                    let route = LeafspanDiagramLayoutEngine.routeConnector(
-                        fromCenter: c1,
-                        fromSize: s1,
-                        fromShape: from.shape,
-                        toCenter: c2,
-                        toSize: s2,
-                        toShape: to.shape,
-                        obstacleRects: obstacles,
-                        style: conn.style
-                    )
-                    let sketch = LeafspanSketchGeometry.routedConnectorSketch(
-                        waypoints: route.waypoints,
-                        style: conn.style,
-                        seed: conn.id,
-                        roughness: 1.0,
-                        arrowLength: 10
-                    )
-                    let strokeStyle: StrokeStyle = conn.style == .dashed
-                        ? StrokeStyle(lineWidth: 2, lineCap: .round, dash: [7, 5])
-                        : StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round)
-                    context.stroke(Path(sketch.curve.cgPath()), with: .color(.accentColor.opacity(0.85)), style: strokeStyle)
-                    context.stroke(Path(sketch.arrowhead.cgPath()), with: .color(.accentColor), style: StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
-                }
-            }
-            .frame(width: size.width, height: size.height)
-
-            ForEach(nodes) { node in
-                let fill = LeafspanDiagramPalette.color(fromHex: node.fillColorHex)
-                let stroke = LeafspanDiagramPalette.color(fromHex: node.strokeColorHex)
-                let fillStyle = node.effectiveFillStyle
-                let roughness = CGFloat(node.effectiveRoughness)
-                let washFill = fill ?? (node.shape == .sticky ? Color(red: 1.0, green: 0.96, blue: 0.72) : Color(red: 0.97, green: 0.97, blue: 0.98))
-                let outlineStroke = stroke ?? (node.shape == .sticky ? Color.orange.opacity(0.65) : Color(white: 0.22))
-                ZStack {
-                    if node.shape != .text {
-                        Group {
-                            switch node.shape {
-                            case .rectangle, .sticky, .subprocess:
-                                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                    .fill(fillStyle == .solid ? washFill : washFill.opacity(0.45))
-                            case .rounded:
-                                Capsule()
-                                    .fill(fillStyle == .solid ? washFill : washFill.opacity(0.45))
-                            case .ellipse:
-                                Ellipse()
-                                    .fill(fillStyle == .solid ? washFill : washFill.opacity(0.45))
-                            case .diamond:
-                                LeafspanDiamondShape()
-                                    .fill(fillStyle == .solid ? washFill : washFill.opacity(0.45))
-                            case .parallelogram:
-                                LeafspanParallelogramShape()
-                                    .fill(fillStyle == .solid ? washFill : washFill.opacity(0.45))
-                            case .hexagon:
-                                LeafspanHexagonShape()
-                                    .fill(fillStyle == .solid ? washFill : washFill.opacity(0.45))
-                            case .database:
-                                LeafspanDatabaseShape()
-                                    .fill(fillStyle == .solid ? washFill : washFill.opacity(0.45))
-                            case .document:
-                                LeafspanDocumentShape()
-                                    .fill(fillStyle == .solid ? washFill : washFill.opacity(0.45))
-                            case .text:
-                                Color.clear
-                            }
-                        }
-                        if fillStyle == .hachure || fillStyle == .crossHatch {
-                            LeafspanSketchHachureShape(
-                                shape: node.shape,
-                                seed: node.id,
-                                crossHatch: fillStyle == .crossHatch,
-                                roughness: roughness
-                            )
-                            .stroke(
-                                (fill ?? Color.accentColor.opacity(0.25)).opacity(0.68),
-                                style: StrokeStyle(lineWidth: 1.3, lineCap: .round)
-                            )
-                        }
-                        LeafspanSketchOutlineShape(shape: node.shape, seed: node.id, pass: 0, roughness: roughness)
-                            .stroke(outlineStroke, style: StrokeStyle(lineWidth: 1.6, lineCap: .round, lineJoin: .round))
-                        LeafspanSketchOutlineShape(shape: node.shape, seed: node.id, pass: 1, roughness: roughness)
-                            .stroke(outlineStroke.opacity(0.6), style: StrokeStyle(lineWidth: 1.2, lineCap: .round, lineJoin: .round))
-                    }
-                    Text(node.title.isEmpty ? "Node" : node.title)
-                        .font(LeafspanSketchFont.swiftUIFont(for: node.effectiveFontFamily, size: 13, bold: node.shape != .text))
-                        .foregroundStyle(Color(white: 0.12))
-                        .multilineTextAlignment(node.shape == .sticky ? .leading : .center)
-                        .padding(.horizontal, node.shape == .diamond ? 20 : 10)
-                        .padding(.vertical, 6)
-                }
-                .frame(width: node.width, height: node.height)
-                .position(x: node.x - origin.x, y: node.y - origin.y)
-            }
-        }
-        .frame(width: size.width, height: size.height)
-    }
-}
-
-enum LeafnotePageOperations {
-    @discardableResult
-    static func addPage(
-        to descriptor: inout LeafspanInkDocumentDescriptor,
-        store: LeafspanInkPackageStore
-    ) async throws -> Int {
-        let baseSize = descriptor.pages.last?.coordinateSpace.canvasSize
-            ?? descriptor.paperPreset.canvasSize(orientation: descriptor.orientation)
-        let newPageID = LeafspanInkPageID(rawValue: "page-\(descriptor.pages.count + 1)-\(UUID().uuidString.prefix(6))")
-        let newLayerID = LeafspanInkLayerID(rawValue: "layer-\(newPageID.rawValue)")
-        let newPage = LeafspanInkPageDescriptor(
-            id: newPageID,
-            coordinateSpace: LeafspanInkCoordinateSpace(canvasSize: baseSize)
-        )
-        let newLayer = LeafspanInkLayerDescriptor(id: newLayerID, pageID: newPageID)
-        descriptor.pages.append(newPage)
-        descriptor.layers.append(newLayer)
-        try await store.saveDocument(descriptor)
-        return descriptor.pages.count - 1
-    }
-
-    @discardableResult
-    static func duplicatePage(
-        at index: Int,
-        in descriptor: inout LeafspanInkDocumentDescriptor,
-        store: LeafspanInkPackageStore
-    ) async throws -> Int? {
-        guard let result = LeafspanDiagramMutator.duplicatePage(at: index, in: &descriptor) else {
-            return nil
-        }
-        if let sourceLayer = result.sourceLayer,
-           let payload = try await store.loadPayload(for: sourceLayer) {
-            try await store.savePayload(payload, for: result.newLayer)
-        }
-        try await store.saveDocument(descriptor)
-        return result.insertIndex
-    }
-
-    @discardableResult
-    static func deletePage(
-        at index: Int,
-        in descriptor: inout LeafspanInkDocumentDescriptor,
-        store: LeafspanInkPackageStore
-    ) async throws -> Int? {
-        guard descriptor.pages.count > 1, descriptor.pages.indices.contains(index) else {
-            return nil
-        }
-        let removedLayers = LeafspanDiagramMutator.deletePage(at: index, in: &descriptor)
-        try await store.saveDocument(descriptor)
-        for layer in removedLayers {
-            try? await store.deletePayload(for: layer)
-        }
-        return min(index, descriptor.pages.count - 1)
-    }
-
-    /// Re-applies a page that `updated` gained (added or duplicated) onto `latest`, a newer
-    /// copy of the document that may hold shape edits made while the page operation was
-    /// awaiting the store. The page goes right after `anchorPageID` (or at the end) and
-    /// brings its layers, nodes, connectors and recognized text along.
-    /// Returns the page's index in `latest`, or nil if `updated` has no such page.
-    @discardableResult
-    static func mergeInsertedPage(
-        _ pageID: LeafspanInkPageID,
-        from updated: LeafspanInkDocumentDescriptor,
-        into latest: inout LeafspanInkDocumentDescriptor,
-        after anchorPageID: LeafspanInkPageID?
-    ) -> Int? {
-        if let existing = latest.pages.firstIndex(where: { $0.id == pageID }) {
-            return existing
-        }
-        guard let page = updated.pages.first(where: { $0.id == pageID }) else { return nil }
-        let insertIndex: Int
-        if let anchorPageID,
-           let anchorIndex = latest.pages.firstIndex(where: { $0.id == anchorPageID }) {
-            insertIndex = anchorIndex + 1
-        } else {
-            insertIndex = latest.pages.count
-        }
-        latest.pages.insert(page, at: insertIndex)
-        latest.layers.append(contentsOf: updated.layers.filter { $0.pageID == pageID })
-        latest.nodes.append(contentsOf: updated.nodes.filter { $0.pageID == pageID })
-        latest.connectors.append(contentsOf: updated.connectors.filter { $0.pageID == pageID })
-        if let text = updated.recognizedTextByPage[pageID.rawValue] {
-            latest.recognizedTextByPage[pageID.rawValue] = text
-        }
-        return insertIndex
-    }
-
-    /// Removes `pageID` (and its layers, nodes and connectors) from `latest`.
-    /// Returns the index of the page to show next, or nil if `latest` has no such page.
-    @discardableResult
-    static func mergeDeletedPage(
-        _ pageID: LeafspanInkPageID,
-        into latest: inout LeafspanInkDocumentDescriptor
-    ) -> Int? {
-        guard let index = latest.pages.firstIndex(where: { $0.id == pageID }) else { return nil }
-        _ = LeafspanDiagramMutator.deletePage(at: index, in: &latest)
-        return max(0, min(index, latest.pages.count - 1))
     }
 }
 
