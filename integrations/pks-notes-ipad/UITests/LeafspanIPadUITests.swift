@@ -937,6 +937,16 @@ final class LeafspanIPadUITests: XCTestCase {
         XCTAssertTrue(penTool.isSelected)
         XCTAssertTrue(fineWidth.waitForExistence(timeout: 3))
 
+        let fingerDrawBtn = app.buttons["leafspan.imagePreview.ink.fingerDraw"]
+        if fingerDrawBtn.exists {
+            XCTAssertGreaterThanOrEqual(fingerDrawBtn.frame.width, 44, "Finger draw toggle width must be >= 44pt")
+            XCTAssertGreaterThanOrEqual(fingerDrawBtn.frame.height, 44, "Finger draw toggle height must be >= 44pt")
+            if !fingerDrawBtn.isSelected {
+                fingerDrawBtn.tap()
+                XCTAssertTrue(fingerDrawBtn.isSelected, "Tapping Finger Draw toggle should enable finger drawing on iPad")
+            }
+        }
+
         // Draw two strokes across the center of the image
         let s1Start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.35, dy: 0.42))
         let s1End = app.coordinate(withNormalizedOffset: CGVector(dx: 0.62, dy: 0.42))

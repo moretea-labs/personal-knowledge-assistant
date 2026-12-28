@@ -171,4 +171,27 @@ final class LeafspanIPadImagePreviewTests: XCTestCase {
         XCTAssertEqual(IPadImageAnnotationToolbarPolicy.zoomPercentageText(effectiveScale: 1.5), "150%")
         XCTAssertEqual(IPadImageAnnotationToolbarPolicy.zoomPercentageText(effectiveScale: 2.2), "220%")
     }
+
+    func testImageAnnotationToolbarPolicyControlsFingerDrawToggleAndDrawingPolicy() {
+        XCTAssertTrue(IPadImageAnnotationToolbarPolicy.showsFingerDrawToggle(isPhone: false))
+        XCTAssertFalse(IPadImageAnnotationToolbarPolicy.showsFingerDrawToggle(isPhone: true))
+
+        XCTAssertFalse(IPadImageAnnotationToolbarPolicy.isFingerDrawSelected(false))
+        XCTAssertTrue(IPadImageAnnotationToolbarPolicy.isFingerDrawSelected(true))
+
+        let disabledMsg = IPadImageAnnotationToolbarPolicy.fingerDrawStatusMessage(fingerDraws: false)
+        let enabledMsg = IPadImageAnnotationToolbarPolicy.fingerDrawStatusMessage(fingerDraws: true)
+        XCTAssertFalse(disabledMsg.isEmpty)
+        XCTAssertFalse(enabledMsg.isEmpty)
+        XCTAssertNotEqual(disabledMsg, enabledMsg)
+
+        XCTAssertEqual(
+            IPadPencilKitInkCanvas.effectiveImageAnnotationDrawingPolicy(isPhone: false, fingerDraws: false),
+            .pencilOnly
+        )
+        XCTAssertEqual(
+            IPadPencilKitInkCanvas.effectiveImageAnnotationDrawingPolicy(isPhone: false, fingerDraws: true),
+            .anyInput
+        )
+    }
 }

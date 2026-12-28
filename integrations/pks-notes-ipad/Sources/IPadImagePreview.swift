@@ -30,6 +30,20 @@ enum IPadImageAnnotationToolbarPolicy {
         tier == activeWidthTier
     }
 
+    static func showsFingerDrawToggle(isPhone: Bool) -> Bool {
+        !isPhone
+    }
+
+    static func isFingerDrawSelected(_ fingerDraws: Bool) -> Bool {
+        fingerDraws
+    }
+
+    static func fingerDrawStatusMessage(fingerDraws: Bool) -> String {
+        fingerDraws
+            ? String(localized: "Finger drawing enabled")
+            : String(localized: "Apple Pencil only · Finger scrolls")
+    }
+
     static func zoomPercentageText(effectiveScale: CGFloat) -> String {
         "\(Int(round(effectiveScale * 100)))%"
     }
@@ -207,6 +221,11 @@ struct LocalImagePreview: View {
                                         drawing = PKDrawing()
                                         drawingHistory.reset()
                                         isAnnotating = true
+                                    }
+                                    if IPadImageAnnotationToolbarPolicy.showsFingerDrawToggle(
+                                        isPhone: UIDevice.current.userInterfaceIdiom == .phone
+                                    ), !fingerDrawsPreference {
+                                        showToast(IPadImageAnnotationToolbarPolicy.fingerDrawStatusMessage(fingerDraws: false))
                                     }
                                 } label: {
                                     Label(String(localized: "Annotate"), systemImage: "pencil.tip.crop.circle")
@@ -414,6 +433,12 @@ struct LocalImagePreview: View {
 
                     Rectangle().fill(appearance.theme.hairline).frame(width: 1, height: 18)
 
+                    if IPadImageAnnotationToolbarPolicy.showsFingerDrawToggle(
+                        isPhone: UIDevice.current.userInterfaceIdiom == .phone
+                    ) {
+                        fingerDrawButton
+                    }
+
                     Button {
                         if let prev = drawingHistory.popUndo(from: drawing, emptyFallback: PKDrawing()) {
                             drawing = prev
@@ -517,6 +542,30 @@ struct LocalImagePreview: View {
         .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : [.isButton])
         .accessibilityRemoveTraits(isSelected ? [] : .isSelected)
         .accessibilityIdentifier("leafspan.imagePreview.ink.tool.\(index)")
+    }
+
+    private var fingerDrawButton: some View {
+        let isSelected = IPadImageAnnotationToolbarPolicy.isFingerDrawSelected(fingerDrawsPreference)
+        return Button {
+            fingerDrawsPreference.toggle()
+            showToast(IPadImageAnnotationToolbarPolicy.fingerDrawStatusMessage(fingerDraws: fingerDrawsPreference))
+        } label: {
+            Image(systemName: isSelected ? "hand.draw.fill" : "hand.draw")
+                .font(.system(size: 13.5, weight: .semibold))
+                .foregroundStyle(isSelected ? appearance.theme.accent : appearance.theme.secondaryInk)
+                .frame(width: 30, height: 30)
+                .background(Circle().fill(isSelected ? appearance.theme.selectionFill : Color.clear))
+                .frame(
+                    minWidth: IPadImageAnnotationToolbarPolicy.minimumInteractiveTarget,
+                    minHeight: IPadImageAnnotationToolbarPolicy.minimumInteractiveTarget
+                )
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(String(localized: "Draw with Finger"))
+        .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : [.isButton])
+        .accessibilityRemoveTraits(isSelected ? [] : .isSelected)
+        .accessibilityIdentifier("leafspan.imagePreview.ink.fingerDraw")
     }
 
     private func saveAnnotatedImage() {
