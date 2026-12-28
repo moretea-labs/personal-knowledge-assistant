@@ -795,7 +795,7 @@ final class LeafspanRichWebBlockController: ObservableObject {
 
         guard panel.runModal() == .OK, let url = panel.url else { return }
         do {
-            try data.write(to: url, options: .atomic)
+            try LeafspanCoordinatedFileIO.coordinatedWrite(data, to: url)
         } catch {
             errorMessage = error.localizedDescription
         }

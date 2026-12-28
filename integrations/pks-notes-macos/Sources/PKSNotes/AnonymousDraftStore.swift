@@ -1,4 +1,5 @@
 import Foundation
+import LeafspanShared
 
 struct AnonymousDraftSummary: Identifiable, Equatable {
     let id: UUID
@@ -55,7 +56,7 @@ struct AnonymousDraftStore {
         }
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let file = url(for: id)
-        try Data(markdown.utf8).write(to: file, options: .atomic)
+        try LeafspanCoordinatedFileIO.coordinatedWrite(Data(markdown.utf8), to: file)
         try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
         return true
     }
@@ -76,7 +77,7 @@ struct AnonymousDraftStore {
         state.generations[id, default: 0] &+= 1
         for file in [url(for: id), metadataURL(for: id)] {
             guard FileManager.default.fileExists(atPath: file.path) else { continue }
-            try FileManager.default.removeItem(at: file)
+            try LeafspanCoordinatedFileIO.coordinatedRemove(at: file)
         }
     }
 
@@ -103,7 +104,7 @@ struct AnonymousDraftStore {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let data = try JSONEncoder().encode(Metadata(displayName: name))
         let file = metadataURL(for: id)
-        try data.write(to: file, options: .atomic)
+        try LeafspanCoordinatedFileIO.coordinatedWrite(data, to: file)
         try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
         return name
     }

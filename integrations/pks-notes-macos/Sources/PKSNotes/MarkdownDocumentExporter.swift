@@ -51,7 +51,7 @@ final class MarkdownDocumentExporter: NSObject, WKNavigationDelegate {
             )
         )
         do {
-            try html.write(to: destination, atomically: true, encoding: .utf8)
+            try LeafspanCoordinatedFileIO.coordinatedWrite(Data(html.utf8), to: destination)
             return .success(destination)
         } catch {
             return .failure(error)
@@ -174,7 +174,7 @@ final class MarkdownDocumentExporter: NSObject, WKNavigationDelegate {
                     switch result {
                     case .success(let data):
                         do {
-                            try data.write(to: destinationURL, options: .atomic)
+                            try LeafspanCoordinatedFileIO.coordinatedWrite(data, to: destinationURL)
                             onComplete(.success(destinationURL))
                         } catch {
                             onComplete(.failure(error))

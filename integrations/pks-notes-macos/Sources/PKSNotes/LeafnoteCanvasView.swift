@@ -3888,7 +3888,7 @@ struct LeafnoteCanvasView: View {
         panel.canCreateDirectories = true
         guard panel.runModal() == .OK, let destination = panel.url else { return }
         do {
-            try data.write(to: destination, options: .atomic)
+            try LeafspanCoordinatedFileIO.coordinatedWrite(data, to: destination)
             flashStatus("\(language.text("Exported")) \(destination.lastPathComponent)")
         } catch {
             flashStatus(error.localizedDescription)

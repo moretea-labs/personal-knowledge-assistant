@@ -91,10 +91,10 @@ enum WorkspaceImportedNoteWriter {
                 if !WorkspaceFiles.isDataless(attachment.url),
                    !LeafspanCloudFileInspector.hasEvictedPlaceholder(at: attachment.url),
                    (try? Data(contentsOf: attachment.url)) == attachment.data {
-                    try? FileManager.default.removeItem(at: attachment.url)
+                    try? LeafspanCoordinatedFileIO.coordinatedRemove(at: attachment.url)
                 }
             }
-            try? FileManager.default.removeItem(at: noteURL)
+            try? LeafspanCoordinatedFileIO.coordinatedRemove(at: noteURL)
             throw error
         }
     }

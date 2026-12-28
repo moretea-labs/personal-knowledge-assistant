@@ -512,7 +512,7 @@ struct GlobalSearchSettingsView: View {
         panel.allowedContentTypes = [.plainText]
         panel.canCreateDirectories = true
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        try? text.write(to: url, atomically: true, encoding: .utf8)
+        try? LeafspanCoordinatedFileIO.coordinatedWrite(Data(text.utf8), to: url)
     }
 
     @ViewBuilder

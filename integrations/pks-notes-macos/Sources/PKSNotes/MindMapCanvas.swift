@@ -3072,7 +3072,7 @@ struct MindMapCanvas: View {
             panel.nameFieldStringValue = "Mind Map.opml"
             guard panel.runModal() == .OK, let url = panel.url else { return }
             try withSecurityScopedAccess(to: url) {
-                try data.write(to: url, options: .atomic)
+                try LeafspanCoordinatedFileIO.coordinatedWrite(data, to: url)
             }
         } catch {
             interchangeError = error.localizedDescription
@@ -3166,7 +3166,7 @@ struct MindMapCanvas: View {
                             url.stopAccessingSecurityScopedResource()
                         }
                     }
-                    try pngData.write(to: url, options: .atomic)
+                    try LeafspanCoordinatedFileIO.coordinatedWrite(pngData, to: url)
                 }.value
                 isExportingMap = false
                 exportStatusMessage = language.text("PNG exported")
@@ -3256,7 +3256,7 @@ struct MindMapCanvas: View {
                             url.stopAccessingSecurityScopedResource()
                         }
                     }
-                    try data.write(to: url, options: .atomic)
+                    try LeafspanCoordinatedFileIO.coordinatedWrite(data, to: url)
                 }.value
                 isExportingMap = false
                 exportStatusMessage = language.text("PDF exported")

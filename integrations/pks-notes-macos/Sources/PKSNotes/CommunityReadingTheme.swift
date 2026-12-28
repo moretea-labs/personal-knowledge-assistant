@@ -320,7 +320,7 @@ struct CommunityThemeStore {
         guard let target = file(for: theme.id) else { throw CommunityThemeError.invalidTheme }
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         guard !FileManager.default.fileExists(atPath: target.path) else { throw CommunityThemeError.duplicate }
-        try data.write(to: target, options: .atomic)
+        try LeafspanCoordinatedFileIO.coordinatedWrite(data, to: target)
         return theme
     }
 
@@ -329,12 +329,12 @@ struct CommunityThemeStore {
               let data = try? read(source),
               let verified = try? Self.decode(data),
               verified.id == theme.id else { throw CommunityThemeError.missing }
-        try data.write(to: url, options: .atomic)
+        try LeafspanCoordinatedFileIO.coordinatedWrite(data, to: url)
     }
 
     func delete(id: String) throws {
         guard let url = file(for: id),
               FileManager.default.fileExists(atPath: url.path) else { throw CommunityThemeError.missing }
-        try FileManager.default.removeItem(at: url)
+        try LeafspanCoordinatedFileIO.coordinatedRemove(at: url)
     }
 }

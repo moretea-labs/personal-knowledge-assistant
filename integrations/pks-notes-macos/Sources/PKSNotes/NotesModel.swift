@@ -3147,10 +3147,10 @@ final class NotesModel: ObservableObject {
                 if !WorkspaceFiles.isDataless(attachment.url),
                    !LeafspanCloudFileInspector.hasEvictedPlaceholder(at: attachment.url),
                    (try? Data(contentsOf: attachment.url)) == attachment.data {
-                    try? FileManager.default.removeItem(at: attachment.url)
+                    try? LeafspanCoordinatedFileIO.coordinatedRemove(at: attachment.url)
                 }
             }
-            try? FileManager.default.removeItem(at: url)
+            try? LeafspanCoordinatedFileIO.coordinatedRemove(at: url)
             message = AppLanguage.current.text("Cannot create note") + ": " + error.localizedDescription
             return false
         }
@@ -3311,7 +3311,7 @@ final class NotesModel: ObservableObject {
               let current = try? String(contentsOf: note, encoding: .utf8),
               current == expectedContent else { return false }
         do {
-            try FileManager.default.removeItem(at: note)
+            try LeafspanCoordinatedFileIO.coordinatedRemove(at: note)
             let indexPatched = patchGlobalFileIndex {
                 $0.removing(.init(url: note))
             }
@@ -3800,7 +3800,7 @@ final class NotesModel: ObservableObject {
         ) else { return nil }
 
         do {
-            try FileManager.default.moveItem(at: target, to: destination)
+            try LeafspanCoordinatedFileIO.coordinatedMove(from: target, to: destination)
             finalizeRelocation(
                 from: target,
                 to: destination,

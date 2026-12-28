@@ -118,7 +118,7 @@ struct WorkspaceImageImporter {
               (!requireSelectedMatch || host.selected()?.standardizedFileURL == expectedNote) else {
             let orphan = stored.fileURL
             await Task.detached(priority: .utility) {
-                try? FileManager.default.removeItem(at: orphan)
+                try? LeafspanCoordinatedFileIO.coordinatedRemove(at: orphan)
             }.value
             return nil
         }
