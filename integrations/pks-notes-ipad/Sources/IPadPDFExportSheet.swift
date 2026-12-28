@@ -355,7 +355,7 @@ struct IPadHandwrittenPDFExportSheet: View {
             if idx == currentIdx {
                 payload = currentPayload
             } else if let layer = snapshot.layers.first(where: { $0.pageID == page.id }) {
-                payload = (try? await packageStore.loadPayload(for: layer)) ?? Data()
+                payload = try await packageStore.loadPayload(for: layer) ?? Data()
             } else {
                 payload = Data()
             }

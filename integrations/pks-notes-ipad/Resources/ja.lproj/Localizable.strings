@@ -994,3 +994,9 @@
 "Plan" = "ライセンス";
 "One-time purchase · No subscription" = "買い切り · サブスクリプションなし";
 "Diagnostics export failed" = "診断情報の書き出しに失敗しました";
+
+/* Handwritten Page Load Failure Overlay */
+"Page Not Downloaded" = "ページは未ダウンロードです";
+"Unable to Load Page" = "ページを読み込めません";
+"Download" = "ダウンロード";
+"This page's ink is stored in iCloud and not yet downloaded." = "このページの手書きデータは iCloud に保存されており、まだダウンロードされていません。";

@@ -994,3 +994,9 @@
 "Plan" = "授权方式";
 "One-time purchase · No subscription" = "一次性买断 · 绝无订阅";
 "Diagnostics export failed" = "导出诊断信息失败";
+
+/* Handwritten Page Load Failure Overlay */
+"Page Not Downloaded" = "页面尚未下载";
+"Unable to Load Page" = "无法加载页面";
+"Download" = "下载";
+"This page's ink is stored in iCloud and not yet downloaded." = "此页手写内容存储在 iCloud 中，尚未下载到本地。";

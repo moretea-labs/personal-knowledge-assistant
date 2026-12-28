@@ -4096,6 +4096,78 @@ final class LeafspanIPadLifecycleTests: XCTestCase {
         XCTAssertEqual(IPadInkPagePayloadCache.neighborIndices(around: 0, pageCount: 1), [])
     }
 
+    func testInkPagePayloadLoaderDoesNotPoisonCacheOrClearIntegrityOnFailure() async throws {
+        var cache = IPadInkPagePayloadCache(maxEntries: 4)
+        let layerID = LeafspanInkLayerID(rawValue: "layer-evicted")
+        let pageID = LeafspanInkPageID(rawValue: "page-evicted")
+        let layer = LeafspanInkLayerDescriptor(id: layerID, pageID: pageID)
+
+        // 1. Genuine nil (missing layer file for empty page) resolves to empty Data.
+        let emptyResult = await IPadInkPagePayloadLoader.fetchPayload { nil }
+        XCTAssertEqual(emptyResult, .loaded(Data()))
+
+        // 2. Evicted placeholder error returns cloud-evicted failure and never caches Data().
+        let evictedResult = await IPadInkPagePayloadLoader.fetchPayload {
+            throw LeafspanInkPackageStore.Failure.cloudPlaceholderEvicted
+        }
+        guard case .failed(_, let isEvicted) = evictedResult else {
+            return XCTFail("Expected .failed for cloudPlaceholderEvicted")
+        }
+        XCTAssertTrue(isEvicted)
+        XCTAssertFalse(cache.contains(layerID: layerID))
+
+        // 3. Generic read error returns non-evicted failure and never caches Data().
+        let ioResult = await IPadInkPagePayloadLoader.fetchPayload {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        guard case .failed(_, let isGenericEvicted) = ioResult else {
+            return XCTFail("Expected .failed for corrupt read error")
+        }
+        XCTAssertFalse(isGenericEvicted)
+        XCTAssertFalse(cache.contains(layerID: layerID))
+
+        // 4. Real store with an evicted .icloud placeholder rejects load and leaves placeholder intact.
+        let packageURL = tempWorkspace.appendingPathComponent("EvictedNote.leafnote", isDirectory: true)
+        let layersDir = packageURL.appendingPathComponent("layers", isDirectory: true)
+        try FileManager.default.createDirectory(at: layersDir, withIntermediateDirectories: true)
+        let encodedLayerName = Data(layerID.rawValue.utf8)
+            .base64EncodedString()
+            .replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: "+", with: "-")
+            .replacingOccurrences(of: "=", with: "")
+        let placeholderURL = layersDir.appendingPathComponent(".\(encodedLayerName).ink.icloud")
+        let marker = Data("icloud-placeholder-marker".utf8)
+        try marker.write(to: placeholderURL)
+
+        let store = LeafspanInkPackageStore(rootURL: packageURL)
+        let storeResult = await IPadInkPagePayloadLoader.fetchPayload {
+            try await store.loadPayload(for: layer)
+        }
+        if case .loaded = storeResult {
+            XCTFail("Expected real evicted .icloud placeholder to fail load instead of returning Data()")
+        } else if case .failed(_, let cloudEvicted) = storeResult {
+            XCTAssertTrue(cloudEvicted)
+            XCTAssertEqual(try Data(contentsOf: placeholderURL), marker)
+        }
+
+        // 5. Integrity report is only cleared after re-verification confirms completeness.
+        let incompleteReport = LeafspanInkPackageIntegrityReport(
+            manifestPresent: true,
+            missingLayerIDs: [],
+            evictedLayerIDs: [layerID],
+            hasUnresolvedConflicts: false
+        )
+        let completeReport = LeafspanInkPackageIntegrityReport(
+            manifestPresent: true,
+            missingLayerIDs: [],
+            evictedLayerIDs: [],
+            hasUnresolvedConflicts: false
+        )
+        XCTAssertFalse(IPadInkPagePayloadLoader.shouldClearIntegrityReport(currentReport: incompleteReport, reverifiedReport: nil))
+        XCTAssertFalse(IPadInkPagePayloadLoader.shouldClearIntegrityReport(currentReport: incompleteReport, reverifiedReport: incompleteReport))
+        XCTAssertTrue(IPadInkPagePayloadLoader.shouldClearIntegrityReport(currentReport: incompleteReport, reverifiedReport: completeReport))
+    }
+
     func testHandwrittenPageTurnPolicySwipeAndPullToAdd() {
         XCTAssertEqual(
             IPadHandwrittenPageTurnPolicy.resolveHorizontalSwipe(

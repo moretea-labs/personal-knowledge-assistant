@@ -567,6 +567,10 @@ struct IPadHandwrittenLoadStatusOverlay: View {
     let loadErrorMessage: String?
     let integrityReport: LeafspanInkPackageIntegrityReport?
     let canvasColor: Color
+    var pageLoadErrorMessage: String? = nil
+    var pageLoadErrorIsCloudEvicted: Bool = false
+    var onRetryPage: (() -> Void)? = nil
+    var onDownloadPage: (() -> Void)? = nil
     let onRefresh: () -> Void
 
     var body: some View {
@@ -585,6 +589,33 @@ struct IPadHandwrittenLoadStatusOverlay: View {
                         Button(String(localized: "Refresh"), action: onRefresh)
                             .buttonStyle(.borderedProminent)
                             .accessibilityIdentifier("leafspan.handwritten.loadError.refresh")
+                    }
+                }
+            } else if descriptorPresent, let pageLoadErrorMessage {
+                ZStack {
+                    canvasColor.opacity(0.94)
+                    ContentUnavailableView {
+                        Label(
+                            pageLoadErrorIsCloudEvicted
+                                ? String(localized: "Page Not Downloaded")
+                                : String(localized: "Unable to Load Page"),
+                            systemImage: pageLoadErrorIsCloudEvicted
+                                ? "icloud.and.arrow.down"
+                                : "exclamationmark.triangle"
+                        )
+                    } description: {
+                        Text(pageLoadErrorMessage)
+                    } actions: {
+                        HStack(spacing: 10) {
+                            if pageLoadErrorIsCloudEvicted, let onDownloadPage {
+                                Button(String(localized: "Download"), action: onDownloadPage)
+                                    .buttonStyle(.borderedProminent)
+                                    .accessibilityIdentifier("leafspan.handwritten.pageLoadError.download")
+                            }
+                            Button(String(localized: "Retry"), action: onRetryPage ?? onRefresh)
+                                .buttonStyle(.bordered)
+                                .accessibilityIdentifier("leafspan.handwritten.pageLoadError.retry")
+                        }
                     }
                 }
             } else if let report = integrityReport, !report.isComplete {

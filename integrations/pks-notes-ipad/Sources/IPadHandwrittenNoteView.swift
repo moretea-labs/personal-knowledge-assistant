@@ -77,6 +77,40 @@ struct IPadInkPagePayloadCache {
     }
 }
 
+enum IPadInkPagePayloadLoadResult: Equatable {
+    case loaded(Data)
+    case failed(message: String, isCloudEvicted: Bool)
+}
+
+enum IPadInkPagePayloadLoader {
+    static func fetchPayload(
+        load: () async throws -> Data?
+    ) async -> IPadInkPagePayloadLoadResult {
+        do {
+            let payload = try await load() ?? Data()
+            return .loaded(payload)
+        } catch let failure as LeafspanInkPackageStore.Failure where failure == .cloudPlaceholderEvicted {
+            return .failed(
+                message: String(localized: "This page's ink is stored in iCloud and not yet downloaded."),
+                isCloudEvicted: true
+            )
+        } catch {
+            return .failed(
+                message: error.localizedDescription,
+                isCloudEvicted: false
+            )
+        }
+    }
+
+    static func shouldClearIntegrityReport(
+        currentReport: LeafspanInkPackageIntegrityReport?,
+        reverifiedReport: LeafspanInkPackageIntegrityReport?
+    ) -> Bool {
+        guard currentReport != nil, let reverifiedReport else { return false }
+        return reverifiedReport.isComplete
+    }
+}
+
 enum IPadHandwrittenPageTurnAction: Equatable {
     case none
     case previousPage(targetIndex: Int)
@@ -256,6 +290,8 @@ struct IPadHandwrittenNoteView: View {
     /// Bumped by `loadPackage` so a debounced save can tell the document was reloaded.
     @State private var packageGeneration = 0
     @State private var loadErrorMessage: String?
+    @State private var pageLoadErrorMessage: String?
+    @State private var pageLoadErrorIsCloudEvicted = false
     @State private var packageIntegrityReport: LeafspanInkPackageIntegrityReport?
     @State private var packageReloadToken = 0
     @State private var statusMessage: String?
@@ -432,7 +468,7 @@ struct IPadHandwrittenNoteView: View {
                 host: inkState,
                 canvasSize: activeCanvasSize,
                 isInfiniteCanvas: isInfiniteCanvas,
-                isReadOnly: isReadOnly || isShapeSelectMode || isLaserPointerMode,
+                isReadOnly: isReadOnly || pageLoadErrorMessage != nil || isShapeSelectMode || isLaserPointerMode,
                 hidesToolbars: hidesToolDocks
             )
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -652,7 +688,18 @@ struct IPadHandwrittenNoteView: View {
                 descriptorPresent: descriptor != nil,
                 loadErrorMessage: loadErrorMessage,
                 integrityReport: packageIntegrityReport,
-                canvasColor: appearance.theme.canvas
+                canvasColor: appearance.theme.canvas,
+                pageLoadErrorMessage: pageLoadErrorMessage,
+                pageLoadErrorIsCloudEvicted: pageLoadErrorIsCloudEvicted,
+                onRetryPage: {
+                    pageLoadTask?.cancel()
+                    pageLoadTask = Task { await loadPagePayload(at: currentPageIndex) }
+                },
+                onDownloadPage: {
+                    IPadCloudDownloadActions.triggerDownload(for: url)
+                    pageLoadTask?.cancel()
+                    pageLoadTask = Task { await loadPagePayload(at: currentPageIndex) }
+                }
             ) { packageReloadToken &+= 1 }
         }
         .toolbar {
@@ -3097,6 +3144,8 @@ struct IPadHandwrittenNoteView: View {
 
     private func loadPagePayload(at index: Int) async {
         loadedLayer = nil
+        pageLoadErrorMessage = nil
+        pageLoadErrorIsCloudEvicted = false
         guard let layer = layerForPage(at: index) else {
             guard !Task.isCancelled, currentPageIndex == index else { return }
             inkState.replaceDrawingPayload(Data())
@@ -3114,14 +3163,29 @@ struct IPadHandwrittenNoteView: View {
         // Let queued writes (e.g. the ink of the page just left, a duplicated
         // page's copy, or a just-closed view's flush) land before reading back.
         await IPadInkPackageSaveCoordinator.shared.waitForPendingWrites(at: url)
-        let payload = (try? await store.loadPayload(for: layer)) ?? Data()
+        let result = await IPadInkPagePayloadLoader.fetchPayload {
+            try await store.loadPayload(for: layer)
+        }
         guard !Task.isCancelled,
               layerForPage(at: currentPageIndex)?.pageID == layer.pageID else { return }
-        pagePayloadCache.set(payload, for: layer.id)
-        inkState.activeUndoScopeKey = layer.pageID.rawValue
-        inkState.replaceDrawingPayload(payload, clearsUndo: false)
-        loadedLayer = layer
-        scheduleNeighborPreload(around: index)
+        switch result {
+        case .loaded(let payload):
+            pagePayloadCache.set(payload, for: layer.id)
+            inkState.activeUndoScopeKey = layer.pageID.rawValue
+            inkState.replaceDrawingPayload(payload, clearsUndo: false)
+            loadedLayer = layer
+            scheduleNeighborPreload(around: index)
+        case .failed(let message, let isCloudEvicted):
+            // Never cache Data() or bind loadedLayer on read failure, so a
+            // subsequent save/page turn cannot overwrite intact ink on disk.
+            loadedLayer = nil
+            inkState.replaceDrawingPayload(Data())
+            pageLoadErrorMessage = message
+            pageLoadErrorIsCloudEvicted = isCloudEvicted
+            if isCloudEvicted {
+                IPadCloudDownloadActions.triggerDownload(for: url)
+            }
+        }
     }
 
     private func scheduleNeighborPreload(around index: Int) {
@@ -3145,9 +3209,13 @@ struct IPadHandwrittenNoteView: View {
             for layer in targets {
                 guard !Task.isCancelled, generation == packageGeneration else { return }
                 if pagePayloadCache.contains(layerID: layer.id) { continue }
-                let loaded = (try? await targetStore.loadPayload(for: layer)) ?? Data()
+                let result = await IPadInkPagePayloadLoader.fetchPayload {
+                    try await targetStore.loadPayload(for: layer)
+                }
                 guard !Task.isCancelled, generation == packageGeneration else { return }
-                pagePayloadCache.set(loaded, for: layer.id)
+                if case .loaded(let loaded) = result {
+                    pagePayloadCache.set(loaded, for: layer.id)
+                }
             }
         }
     }
@@ -3275,12 +3343,26 @@ struct IPadHandwrittenNoteView: View {
             // so shape/paper edits made in the meantime are not rolled back on disk.
             // If the package was reloaded meanwhile, fall back to the scheduled snapshot.
             let doc = (generation == packageGeneration ? descriptor : nil) ?? scheduledDoc
-            enqueueStoreWrite(invalidating: targetURL) { packageStore in
-                try await packageStore.savePayload(payload, for: layer)
-                try await packageStore.saveDocument(doc)
-            }
-            if packageIntegrityReport != nil {
-                packageIntegrityReport = nil
+            if let existingReport = packageIntegrityReport {
+                enqueueStoreWrite(invalidating: targetURL) { packageStore in
+                    try await packageStore.savePayload(payload, for: layer)
+                    try await packageStore.saveDocument(doc)
+                    let reverified = try? await packageStore.verifyPackageIntegrity()
+                    guard generation == packageGeneration else { return }
+                    if IPadInkPagePayloadLoader.shouldClearIntegrityReport(
+                        currentReport: existingReport,
+                        reverifiedReport: reverified
+                    ) {
+                        packageIntegrityReport = nil
+                    } else if let reverified {
+                        packageIntegrityReport = reverified
+                    }
+                }
+            } else {
+                enqueueStoreWrite(invalidating: targetURL) { packageStore in
+                    try await packageStore.savePayload(payload, for: layer)
+                    try await packageStore.saveDocument(doc)
+                }
             }
             scheduleBackgroundOCRIndex(
                 for: layer,
@@ -3314,6 +3396,8 @@ struct IPadHandwrittenNoteView: View {
             saveCurrentPageEditHistory(for: previousPageID)
         }
         loadedLayer = nil
+        pageLoadErrorMessage = nil
+        pageLoadErrorIsCloudEvicted = false
         selectedNodeID = nil
         connectingFromNodeID = nil
         IPadHandwrittenHaptics.pageTurn()
@@ -3727,7 +3811,7 @@ struct IPadHandwrittenNoteView: View {
             if let currentInk {
                 payloadToCopy = currentInk
             } else if let sourceLayer {
-                payloadToCopy = (try? await packageStore.loadPayload(for: sourceLayer)) ?? Data()
+                payloadToCopy = try await packageStore.loadPayload(for: sourceLayer) ?? Data()
             } else {
                 payloadToCopy = Data()
             }

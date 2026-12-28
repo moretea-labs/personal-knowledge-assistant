@@ -994,3 +994,9 @@
 "Plan" = "Plan";
 "One-time purchase · No subscription" = "One-time purchase · No subscription";
 "Diagnostics export failed" = "Diagnostics export failed";
+
+/* Handwritten Page Load Failure Overlay */
+"Page Not Downloaded" = "Page Not Downloaded";
+"Unable to Load Page" = "Unable to Load Page";
+"Download" = "Download";
+"This page's ink is stored in iCloud and not yet downloaded." = "This page's ink is stored in iCloud and not yet downloaded.";
