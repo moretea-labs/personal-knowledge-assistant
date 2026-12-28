@@ -379,6 +379,7 @@ public enum LeafspanCloudConflictDetector: Sendable {
     public static func resolveConflict(
         at url: URL,
         strategy: LeafspanCloudConflictResolutionStrategy,
+        workspaceRoot: URL? = nil,
         now: Date = Date(),
         fileManager: FileManager = .default
     ) throws -> URL? {
@@ -388,8 +389,21 @@ public enum LeafspanCloudConflictDetector: Sendable {
         }
 
         switch strategy {
-        case .keepCurrentAndPreserveConflictCopies, .keepBoth:
-            return try preserveConflictVersions(for: target, now: now, fileManager: fileManager)
+        case .keepCurrentAndPreserveConflictCopies:
+            let archiveBase = archiveBaseURL(for: target, workspaceRoot: workspaceRoot)
+            return try preserveConflictVersions(
+                for: target,
+                archiveIntoDirectory: archiveBase,
+                now: now,
+                fileManager: fileManager
+            )
+        case .keepBoth:
+            return try preserveConflictVersions(
+                for: target,
+                archiveIntoDirectory: nil,
+                now: now,
+                fileManager: fileManager
+            )
         case .keepConflictCopyAndArchiveCurrent(let conflictCopyURL):
             let cleanCopy = conflictCopyURL.standardizedFileURL
             guard !LeafspanPathSecurity.isSymbolicLink(at: cleanCopy, fileManager: fileManager) else {
@@ -407,15 +421,31 @@ public enum LeafspanCloudConflictDetector: Sendable {
             guard !isEvictedCloudPlaceholder(at: target, fileManager: fileManager) else {
                 throw CocoaError(.fileWriteNoPermission)
             }
+            let archiveBase = archiveBaseURL(for: target, workspaceRoot: workspaceRoot)
+            try LeafspanCoordinatedFileIO.coordinatedCreateDirectory(
+                at: archiveBase,
+                withIntermediateDirectories: true,
+                fileManager: fileManager
+            )
             var archivedURL: URL?
             if fileManager.fileExists(atPath: target.path) {
-                let backupURL = LeafspanSafeFileWriter.uniqueConflictURL(for: target, now: now, fileManager: fileManager)
+                let backupNameSource = LeafspanSafeFileWriter.uniqueConflictURL(for: target, now: now, fileManager: fileManager)
+                let backupURL = uniqueArchiveURL(in: archiveBase, for: backupNameSource, fileManager: fileManager)
                 let currentData = try LeafspanCoordinatedFileIO.coordinatedRead(from: target, fileManager: fileManager)
                 try LeafspanCoordinatedFileIO.coordinatedWrite(currentData, to: backupURL, fileManager: fileManager)
                 archivedURL = backupURL
             }
-            try LeafspanCoordinatedFileIO.coordinatedWrite(replacementData, to: target, fileManager: fileManager)
             let versions = NSFileVersion.unresolvedConflictVersionsOfItem(at: target) ?? []
+            for version in versions where version.url.standardizedFileURL != cleanCopy {
+                guard !isEvictedCloudPlaceholder(at: version.url, fileManager: fileManager) else {
+                    throw CocoaError(.fileReadUnknown)
+                }
+                let versionData = try LeafspanCoordinatedFileIO.coordinatedRead(from: version.url, fileManager: fileManager)
+                let versionNameSource = LeafspanSafeFileWriter.uniqueConflictURL(for: target, now: now, fileManager: fileManager)
+                let versionArchiveURL = uniqueArchiveURL(in: archiveBase, for: versionNameSource, fileManager: fileManager)
+                try LeafspanCoordinatedFileIO.coordinatedWrite(versionData, to: versionArchiveURL, fileManager: fileManager)
+            }
+            try LeafspanCoordinatedFileIO.coordinatedWrite(replacementData, to: target, fileManager: fileManager)
             for version in versions {
                 version.isResolved = true
             }
@@ -568,23 +598,7 @@ public enum LeafspanCloudConflictDetector: Sendable {
             throw CocoaError(.fileNoSuchFile)
         }
 
-        let archiveBase = (workspaceRoot.map { LeafspanWorkspaceIdentity.canonicalRoot($0) } ?? cleanCopy.deletingLastPathComponent())
-            .appendingPathComponent(resolvedArchiveDirectoryName, isDirectory: true)
-
-        func uniqueArchiveURL(for source: URL) -> URL {
-            let ext = source.pathExtension
-            let stem = source.deletingPathExtension().lastPathComponent
-            var idx = 0
-            while true {
-                let suffix = idx == 0 ? "" : "-\(idx)"
-                let name = ext.isEmpty ? "\(stem)\(suffix)" : "\(stem)\(suffix).\(ext)"
-                let candidate = archiveBase.appendingPathComponent(name, isDirectory: false)
-                if !fileManager.fileExists(atPath: candidate.path) {
-                    return candidate
-                }
-                idx += 1
-            }
-        }
+        let archiveBase = archiveBaseURL(for: cleanCopy, workspaceRoot: workspaceRoot)
 
         switch strategy {
         case .keepBoth:
@@ -614,7 +628,7 @@ public enum LeafspanCloudConflictDetector: Sendable {
 
         case .keepCurrentAndPreserveConflictCopies:
             try LeafspanCoordinatedFileIO.coordinatedCreateDirectory(at: archiveBase, withIntermediateDirectories: true, fileManager: fileManager)
-            let archivedCopyURL = uniqueArchiveURL(for: cleanCopy)
+            let archivedCopyURL = uniqueArchiveURL(in: archiveBase, for: cleanCopy, fileManager: fileManager)
             try LeafspanCoordinatedFileIO.coordinatedMove(from: cleanCopy, to: archivedCopyURL, fileManager: fileManager)
             return archivedCopyURL
 
@@ -636,14 +650,14 @@ public enum LeafspanCloudConflictDetector: Sendable {
             if fileManager.fileExists(atPath: originalURL.path) {
                 let currentData = try LeafspanCoordinatedFileIO.coordinatedRead(from: originalURL, fileManager: fileManager)
                 let backupNameSource = LeafspanSafeFileWriter.uniqueConflictURL(for: originalURL, now: now, fileManager: fileManager)
-                let archiveTarget = uniqueArchiveURL(for: backupNameSource)
+                let archiveTarget = uniqueArchiveURL(in: archiveBase, for: backupNameSource, fileManager: fileManager)
                 try LeafspanCoordinatedFileIO.coordinatedWrite(currentData, to: archiveTarget, fileManager: fileManager)
                 archivedOriginalURL = archiveTarget
             }
 
             try LeafspanCoordinatedFileIO.coordinatedWrite(replacementData, to: originalURL, fileManager: fileManager)
 
-            let archivedCopyURL = uniqueArchiveURL(for: cleanCopy)
+            let archivedCopyURL = uniqueArchiveURL(in: archiveBase, for: cleanCopy, fileManager: fileManager)
             try LeafspanCoordinatedFileIO.coordinatedMove(from: cleanCopy, to: archivedCopyURL, fileManager: fileManager)
 
             let versions = NSFileVersion.unresolvedConflictVersionsOfItem(at: originalURL) ?? []
@@ -656,22 +670,38 @@ public enum LeafspanCloudConflictDetector: Sendable {
 
     private static func preserveConflictVersions(
         for target: URL,
+        archiveIntoDirectory archiveBase: URL?,
         now: Date,
         fileManager: FileManager
     ) throws -> URL? {
-        var archivedURL: URL?
+        var preservedURL: URL?
         let versions = NSFileVersion.unresolvedConflictVersionsOfItem(at: target) ?? []
+        var createdArchiveDir = false
         for version in versions {
             guard !isEvictedCloudPlaceholder(at: version.url, fileManager: fileManager) else {
                 throw CocoaError(.fileReadUnknown)
             }
-            let copyURL = LeafspanSafeFileWriter.uniqueConflictURL(for: target, now: now, fileManager: fileManager)
-            let data = try Data(contentsOf: version.url)
-            try LeafspanCoordinatedFileIO.coordinatedWrite(data, to: copyURL, fileManager: fileManager)
-            archivedURL = archivedURL ?? copyURL
+            let data = try LeafspanCoordinatedFileIO.coordinatedRead(from: version.url, fileManager: fileManager)
+            let destinationURL: URL
+            if let archiveBase {
+                if !createdArchiveDir {
+                    try LeafspanCoordinatedFileIO.coordinatedCreateDirectory(
+                        at: archiveBase,
+                        withIntermediateDirectories: true,
+                        fileManager: fileManager
+                    )
+                    createdArchiveDir = true
+                }
+                let nameSource = LeafspanSafeFileWriter.uniqueConflictURL(for: target, now: now, fileManager: fileManager)
+                destinationURL = uniqueArchiveURL(in: archiveBase, for: nameSource, fileManager: fileManager)
+            } else {
+                destinationURL = uniqueKeptCopyURL(nextTo: target, now: now, fileManager: fileManager)
+            }
+            try LeafspanCoordinatedFileIO.coordinatedWrite(data, to: destinationURL, fileManager: fileManager)
+            preservedURL = preservedURL ?? destinationURL
             version.isResolved = true
         }
-        return archivedURL
+        return preservedURL
     }
 }
 

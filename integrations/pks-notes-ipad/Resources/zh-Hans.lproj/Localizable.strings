@@ -1016,3 +1016,14 @@
 /* Share Inbox & Widget Outbox */
 "Some shared items could not be imported and were moved to quarantine." = "部分共享内容导入失败，已移至隔离区。";
 "Some quick notes from the widget could not be imported." = "部分小组件闪记内容无法导入。";
+
+/* Cloud Conflict Resolver Diff & Download */
+"%lld unresolved cloud versions" = "共有 %lld 个未解决的云端版本";
+"iCloud download started for %@. Tap Rescan once syncing finishes." = "已开始从 iCloud 下载 %@，同步完成后请点击“重新扫描”。";
+"Download this file from iCloud Drive to compare versions and resolve it." = "从 iCloud 云盘下载此文件以对比版本并解决冲突。";
+"Download Requested" = "已请求下载";
+"Download from iCloud" = "从 iCloud 下载";
+"Use Cloud Version" = "使用云端版本";
+"Kept current version and archived cloud versions" = "已保留当前版本并归档云端版本";
+"Restored cloud version and archived previous version" = "已恢复云端版本并归档旧版本";
+"Downloaded file from iCloud" = "已从 iCloud 下载文件";

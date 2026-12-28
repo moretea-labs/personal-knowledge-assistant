@@ -59,8 +59,15 @@ enum IPadWorkspaceMaintenanceService {
             }
             return try LeafspanCloudConflictDetector.resolveConflict(
                 at: item.url,
-                strategy: strategy
+                strategy: strategy,
+                workspaceRoot: workspaceRoot
             )
+        }.value
+    }
+
+    static func requestCloudDownload(for url: URL) async throws -> URL {
+        try await Task.detached(priority: .userInitiated) {
+            try LeafspanCloudConflictDetector.requestDownloadForEvictedItem(at: url)
         }.value
     }
 

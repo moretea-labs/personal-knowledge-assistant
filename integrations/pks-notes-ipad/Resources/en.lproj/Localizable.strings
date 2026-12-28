@@ -1016,3 +1016,14 @@
 /* Share Inbox & Widget Outbox */
 "Some shared items could not be imported and were moved to quarantine." = "Some shared items could not be imported and were moved to quarantine.";
 "Some quick notes from the widget could not be imported." = "Some quick notes from the widget could not be imported.";
+
+/* Cloud Conflict Resolver Diff & Download */
+"%lld unresolved cloud versions" = "%lld unresolved cloud versions";
+"iCloud download started for %@. Tap Rescan once syncing finishes." = "iCloud download started for %@. Tap Rescan once syncing finishes.";
+"Download this file from iCloud Drive to compare versions and resolve it." = "Download this file from iCloud Drive to compare versions and resolve it.";
+"Download Requested" = "Download Requested";
+"Download from iCloud" = "Download from iCloud";
+"Use Cloud Version" = "Use Cloud Version";
+"Kept current version and archived cloud versions" = "Kept current version and archived cloud versions";
+"Restored cloud version and archived previous version" = "Restored cloud version and archived previous version";
+"Downloaded file from iCloud" = "Downloaded file from iCloud";

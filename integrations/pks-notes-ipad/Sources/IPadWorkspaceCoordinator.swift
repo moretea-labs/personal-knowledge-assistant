@@ -111,10 +111,31 @@ final class IPadWorkspaceCoordinator: ObservableObject {
             workspaceRoot: root
         )
         await refreshCloudConflicts()
+        if case .keepConflictCopyAndArchiveCurrent = strategy {
+            let restoredOriginal: URL?
+            switch item.kind {
+            case .conflictCopy:
+                restoredOriginal = LeafspanCloudConflictDetector.originalDocumentURL(forConflictCopy: item.url)
+            case .unresolvedFileProviderVersions:
+                restoredOriginal = item.url
+            case .evictedPlaceholder:
+                restoredOriginal = nil
+            }
+            if let restoredOriginal {
+                NotificationCenter.default.post(name: .leafspanDocumentDidRestore, object: restoredOriginal)
+            }
+        }
         if archivedURL != nil || strategy != .keepBoth {
             refresh()
         }
         return archivedURL
+    }
+
+    @discardableResult
+    func requestCloudDownload(for item: LeafspanCloudConflictItem) async throws -> URL {
+        let target = try await IPadWorkspaceMaintenanceService.requestCloudDownload(for: item.url)
+        await refreshCloudConflicts()
+        return target
     }
 
     func verifyWorkspaceIntegrity() async {

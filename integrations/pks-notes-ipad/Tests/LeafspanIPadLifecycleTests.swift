@@ -321,6 +321,43 @@ final class LeafspanIPadLifecycleTests: XCTestCase {
         XCTAssertNotNil(coordinator.storageInventory)
     }
 
+    func testResolveCloudConflictPostsDidRestoreAndClearsConflictList() async throws {
+        let orig = tempWorkspace.appendingPathComponent("Synced.md")
+        let copy = tempWorkspace.appendingPathComponent("Synced (Conflict 2026-12-28 12-00-00).md")
+        try "Local body".write(to: orig, atomically: true, encoding: .utf8)
+        try "Conflict body".write(to: copy, atomically: true, encoding: .utf8)
+
+        let coordinator = IPadWorkspaceCoordinator()
+        coordinator.openWorkspaceForUITest(tempWorkspace)
+        await waitUntilScanned(coordinator)
+        await coordinator.refreshCloudConflicts()
+        let item = try XCTUnwrap(coordinator.unresolvedCloudConflicts.first(where: { $0.kind == .conflictCopy }))
+
+        let expectation = XCTestExpectation(description: "DidRestore posted for conflict replacement")
+        let token = NotificationCenter.default.addObserver(
+            forName: .leafspanDocumentDidRestore,
+            object: nil,
+            queue: .main
+        ) { note in
+            if let restoredURL = note.object as? URL,
+               restoredURL.standardizedFileURL.resolvingSymlinksInPath().path
+                == orig.standardizedFileURL.resolvingSymlinksInPath().path {
+                expectation.fulfill()
+            }
+        }
+        defer { NotificationCenter.default.removeObserver(token) }
+
+        let archived = try await coordinator.resolveCloudConflict(
+            item,
+            strategy: .keepConflictCopyAndArchiveCurrent(conflictCopyURL: copy)
+        )
+        await fulfillment(of: [expectation], timeout: 2.0)
+
+        XCTAssertNotNil(archived)
+        XCTAssertEqual(try String(contentsOf: orig, encoding: .utf8), "Conflict body")
+        XCTAssertTrue(coordinator.unresolvedCloudConflicts.isEmpty)
+    }
+
     func testRichAssetSchemeHandlerResolvesBundledAssetsAndRejectsTraversal() throws {
         let assetsDir = try XCTUnwrap(
             LeafspanRichRenderAssets.directoryURL,

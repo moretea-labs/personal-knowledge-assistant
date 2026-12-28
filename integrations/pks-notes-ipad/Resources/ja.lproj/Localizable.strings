@@ -1016,3 +1016,14 @@
 /* Share Inbox & Widget Outbox */
 "Some shared items could not be imported and were moved to quarantine." = "一部の共有アイテムを読み込めず、隔離領域に移動しました。";
 "Some quick notes from the widget could not be imported." = "ウィジェットからの一部のクイックノートを読み込めませんでした。";
+
+/* Cloud Conflict Resolver Diff & Download */
+"%lld unresolved cloud versions" = "未解決のクラウドバージョンが %lld 件あります";
+"iCloud download started for %@. Tap Rescan once syncing finishes." = "%@ の iCloud ダウンロードを開始しました。同期完了後に「再スキャン」をタップしてください。";
+"Download this file from iCloud Drive to compare versions and resolve it." = "iCloud Drive からこのファイルをダウンロードして、バージョンを比較・解決してください。";
+"Download Requested" = "ダウンロードをリクエスト済み";
+"Download from iCloud" = "iCloud からダウンロード";
+"Use Cloud Version" = "クラウドバージョンを使用";
+"Kept current version and archived cloud versions" = "現在のバージョンを保持し、クラウドバージョンをアーカイブしました";
+"Restored cloud version and archived previous version" = "クラウドバージョンを復元し、以前のバージョンをアーカイブしました";
+"Downloaded file from iCloud" = "iCloud からファイルをダウンロードしました";

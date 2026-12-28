@@ -176,8 +176,13 @@ struct IPadCloudConflictDetailSheet: View {
 
     @State private var diffLines: [LeafspanCloudConflictDetector.DiffLine] = []
     @State private var isBinaryOrUnavailable = false
+    @State private var evictedDownloadTarget: URL?
+    @State private var selectedConflictVersionURL: URL?
+    @State private var unresolvedVersionCount: Int = 0
     @State private var isLoading = true
     @State private var isResolving = false
+    @State private var isDownloading = false
+    @State private var downloadRequested = false
     @State private var errorMessage: String?
 
     private var originalURL: URL? {
@@ -201,7 +206,7 @@ struct IPadCloudConflictDetailSheet: View {
                 headerCard
                 Divider()
                 contentBody
-                if item.kind != .evictedPlaceholder {
+                if !isLoading {
                     Divider()
                     actionFooter
                 }
@@ -263,7 +268,7 @@ struct IPadCloudConflictDetailSheet: View {
                     .foregroundStyle(appearance.theme.secondaryInk)
                     .lineLimit(1)
             }
-            if !isLoading && !isBinaryOrUnavailable {
+            if !isLoading && !isBinaryOrUnavailable && evictedDownloadTarget == nil {
                 HStack(spacing: 12) {
                     Text("+\(addedCount)")
                         .font(.caption.monospacedDigit().weight(.semibold))
@@ -276,6 +281,10 @@ struct IPadCloudConflictDetailSheet: View {
                         .font(.caption2)
                         .foregroundStyle(appearance.theme.mutedInk)
                 }
+            } else if !isLoading && item.kind == .unresolvedFileProviderVersions && unresolvedVersionCount > 1 {
+                Text(String(format: String(localized: "%lld unresolved cloud versions"), Int64(unresolvedVersionCount)))
+                    .font(.caption2)
+                    .foregroundStyle(appearance.theme.secondaryInk)
             }
         }
         .padding(.horizontal, 16)
@@ -285,19 +294,23 @@ struct IPadCloudConflictDetailSheet: View {
 
     @ViewBuilder
     private var contentBody: some View {
-        if item.kind == .evictedPlaceholder {
-            ContentUnavailableView(
-                String(localized: "File Not Downloaded"),
-                systemImage: "icloud.and.arrow.down",
-                description: Text(String(localized: "Wait for iCloud Drive to finish downloading this file, then tap Rescan."))
-            )
-        } else if isLoading {
+        if isLoading {
             VStack {
                 Spacer()
                 ProgressView()
                 Spacer()
             }
             .frame(maxWidth: .infinity)
+        } else if let evictedDownloadTarget {
+            let displayName = cleanDownloadDisplayName(for: evictedDownloadTarget)
+            let descriptionText = downloadRequested
+                ? String(format: String(localized: "iCloud download started for %@. Tap Rescan once syncing finishes."), displayName)
+                : String(localized: "Download this file from iCloud Drive to compare versions and resolve it.")
+            ContentUnavailableView(
+                String(localized: "File Not Downloaded"),
+                systemImage: "icloud.and.arrow.down",
+                description: Text(descriptionText)
+            )
         } else if isBinaryOrUnavailable {
             ContentUnavailableView(
                 String(localized: "Preview Unavailable"),
@@ -359,56 +372,18 @@ struct IPadCloudConflictDetailSheet: View {
 
     private var actionFooter: some View {
         VStack(spacing: 10) {
-            if item.kind == .unresolvedFileProviderVersions {
-                Button {
-                    applyResolution(
-                        .keepCurrentAndPreserveConflictCopies,
-                        message: String(localized: "Saved cloud versions as conflict copies")
-                    )
-                } label: {
-                    Text(String(localized: "Keep Current & Save Versions"))
-                        .font(.subheadline.weight(.semibold))
-                        .frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.borderedProminent)
-                .tint(appearance.theme.accent)
-                .disabled(isResolving)
-                .accessibilityIdentifier("leafspan.conflicts.keepCurrent")
+            if evictedDownloadTarget != nil {
+                evictedActionFooter
+            } else if item.kind == .unresolvedFileProviderVersions {
+                fileProviderActionFooter
             } else {
-                HStack(spacing: 10) {
-                    Button {
-                        applyResolution(.keepCurrentAndPreserveConflictCopies, message: String(localized: "Kept current version and archived conflict copy"))
-                    } label: {
-                        Text(String(localized: "Keep Current"))
-                            .font(.subheadline.weight(.semibold))
-                            .frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(.bordered)
-                    .disabled(isResolving)
-                    .accessibilityIdentifier("leafspan.conflicts.keepCurrent")
-
-                    Button {
-                        applyResolution(.keepConflictCopyAndArchiveCurrent(conflictCopyURL: item.url), message: String(localized: "Restored conflict copy and archived previous version"))
-                    } label: {
-                        Text(String(localized: "Use Conflict Copy"))
-                            .font(.subheadline.weight(.semibold))
-                            .frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .tint(appearance.theme.accent)
-                    .disabled(isResolving || originalURL == nil)
-                    .accessibilityIdentifier("leafspan.conflicts.useConflictCopy")
-                }
-
-                Button {
-                    applyResolution(.keepBoth, message: String(localized: "Kept both versions as separate notes"))
-                } label: {
-                    Text(String(localized: "Keep Both"))
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(appearance.theme.secondaryInk)
-                }
-                .disabled(isResolving)
-                .accessibilityIdentifier("leafspan.conflicts.keepBoth")
+                threeWayActionFooter(
+                    keepCurrentMessage: String(localized: "Kept current version and archived conflict copy"),
+                    useConflictLabel: String(localized: "Use Conflict Copy"),
+                    useConflictStrategy: .keepConflictCopyAndArchiveCurrent(conflictCopyURL: item.url),
+                    useConflictMessage: String(localized: "Restored conflict copy and archived previous version"),
+                    useConflictDisabled: originalURL == nil
+                )
             }
         }
         .padding(.horizontal, 16)
@@ -416,35 +391,174 @@ struct IPadCloudConflictDetailSheet: View {
         .background(appearance.theme.surface)
     }
 
-    private func loadDiff() async {
-        guard item.kind != .evictedPlaceholder else {
-            isLoading = false
-            return
+    @ViewBuilder
+    private var evictedActionFooter: some View {
+        HStack(spacing: 10) {
+            Button {
+                triggerDownload()
+            } label: {
+                HStack(spacing: 6) {
+                    if isDownloading {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Image(systemName: "icloud.and.arrow.down")
+                    }
+                    Text(downloadRequested ? String(localized: "Download Requested") : String(localized: "Download from iCloud"))
+                        .font(.subheadline.weight(.semibold))
+                }
+                .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(appearance.theme.accent)
+            .disabled(isDownloading || isResolving)
+            .accessibilityIdentifier("leafspan.conflicts.downloadFromICloud")
+
+            Button {
+                rescanAndReload()
+            } label: {
+                Text(String(localized: "Rescan"))
+                    .font(.subheadline.weight(.semibold))
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.bordered)
+            .disabled(isDownloading || isResolving)
+            .accessibilityIdentifier("leafspan.conflicts.detailRescan")
         }
+    }
+
+    @ViewBuilder
+    private var fileProviderActionFooter: some View {
+        if let selectedConflictVersionURL {
+            threeWayActionFooter(
+                keepCurrentMessage: String(localized: "Kept current version and archived cloud versions"),
+                useConflictLabel: String(localized: "Use Cloud Version"),
+                useConflictStrategy: .keepConflictCopyAndArchiveCurrent(conflictCopyURL: selectedConflictVersionURL),
+                useConflictMessage: String(localized: "Restored cloud version and archived previous version"),
+                useConflictDisabled: false
+            )
+        } else {
+            Button {
+                applyResolution(
+                    .keepCurrentAndPreserveConflictCopies,
+                    message: String(localized: "Saved cloud versions as conflict copies")
+                )
+            } label: {
+                Text(String(localized: "Keep Current & Save Versions"))
+                    .font(.subheadline.weight(.semibold))
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(appearance.theme.accent)
+            .disabled(isResolving)
+            .accessibilityIdentifier("leafspan.conflicts.keepCurrent")
+        }
+    }
+
+    @ViewBuilder
+    private func threeWayActionFooter(
+        keepCurrentMessage: String,
+        useConflictLabel: String,
+        useConflictStrategy: LeafspanCloudConflictResolutionStrategy,
+        useConflictMessage: String,
+        useConflictDisabled: Bool
+    ) -> some View {
+        HStack(spacing: 10) {
+            Button {
+                applyResolution(.keepCurrentAndPreserveConflictCopies, message: keepCurrentMessage)
+            } label: {
+                Text(String(localized: "Keep Current"))
+                    .font(.subheadline.weight(.semibold))
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.bordered)
+            .disabled(isResolving)
+            .accessibilityIdentifier("leafspan.conflicts.keepCurrent")
+
+            Button {
+                applyResolution(useConflictStrategy, message: useConflictMessage)
+            } label: {
+                Text(useConflictLabel)
+                    .font(.subheadline.weight(.semibold))
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(appearance.theme.accent)
+            .disabled(isResolving || useConflictDisabled)
+            .accessibilityIdentifier("leafspan.conflicts.useConflictCopy")
+        }
+
+        Button {
+            applyResolution(.keepBoth, message: String(localized: "Kept both versions as separate notes"))
+        } label: {
+            Text(String(localized: "Keep Both"))
+                .font(.caption.weight(.medium))
+                .foregroundStyle(appearance.theme.secondaryInk)
+        }
+        .disabled(isResolving)
+        .accessibilityIdentifier("leafspan.conflicts.keepBoth")
+    }
+
+    private func loadDiff() async {
+        isLoading = true
         let targetItem = item
-        let targetOriginal = originalURL
-        let result = await Task.detached(priority: .userInitiated) { () -> ([LeafspanCloudConflictDetector.DiffLine], Bool) in
-            guard targetItem.kind == .conflictCopy else {
-                return ([], true)
-            }
-            guard let conflictData = try? Data(contentsOf: targetItem.url),
-                  let conflictText = String(data: conflictData, encoding: .utf8) else {
-                return ([], true)
-            }
-            let currentText: String
-            if let orig = targetOriginal,
-               let origData = try? Data(contentsOf: orig),
-               let decoded = String(data: origData, encoding: .utf8) {
-                currentText = decoded
-            } else {
-                currentText = ""
-            }
-            let lines = LeafspanCloudConflictDetector.computeLineDiff(current: currentText, conflict: conflictText)
-            return (lines, false)
+        let payload = await Task.detached(priority: .userInitiated) {
+            LeafspanCloudConflictDetector.loadDiff(for: targetItem)
         }.value
-        diffLines = result.0
-        isBinaryOrUnavailable = result.1
+        diffLines = payload.lines
+        selectedConflictVersionURL = payload.selectedConflictVersionURL
+        unresolvedVersionCount = payload.unresolvedVersionCount
+        switch payload.status {
+        case .available:
+            isBinaryOrUnavailable = false
+            evictedDownloadTarget = nil
+        case .binaryOrUnavailable:
+            isBinaryOrUnavailable = true
+            evictedDownloadTarget = nil
+        case .evictedPlaceholder(let downloadTarget):
+            isBinaryOrUnavailable = false
+            evictedDownloadTarget = downloadTarget
+        }
         isLoading = false
+    }
+
+    private func triggerDownload() {
+        isDownloading = true
+        Task {
+            do {
+                _ = try await workspace.requestCloudDownload(for: item)
+                downloadRequested = true
+                if !workspace.unresolvedCloudConflicts.contains(where: { $0.id == item.id }) {
+                    onResolved?(String(localized: "Downloaded file from iCloud"))
+                    dismiss()
+                    return
+                }
+                await loadDiff()
+            } catch {
+                errorMessage = error.localizedDescription
+            }
+            isDownloading = false
+        }
+    }
+
+    private func rescanAndReload() {
+        isLoading = true
+        Task {
+            await workspace.refreshCloudConflicts()
+            if !workspace.unresolvedCloudConflicts.contains(where: { $0.id == item.id }) {
+                onResolved?(String(localized: "Downloaded file from iCloud"))
+                dismiss()
+                return
+            }
+            await loadDiff()
+        }
+    }
+
+    private func cleanDownloadDisplayName(for url: URL) -> String {
+        let name = url.lastPathComponent
+        if name.hasPrefix(".") && name.hasSuffix(".icloud") && name.count > ".icloud".count + 1 {
+            return String(name.dropFirst().dropLast(".icloud".count))
+        }
+        return name
     }
 
     private func applyResolution(_ strategy: LeafspanCloudConflictResolutionStrategy, message: String) {
