@@ -3510,7 +3510,7 @@ final class NotesModel: ObservableObject {
             message = AppLanguage.current.text("The new name is outside the notes folder."); return nil
         }
         if destination == target { return target }
-        guard !LeafspanCoordinatedFileIO.hasExistingItemOrPlaceholder(at: destination) else {
+        guard !LeafspanCoordinatedFileIO.hasConflictingItemOrPlaceholder(at: destination, replacing: target) else {
             message = AppLanguage.current.text("A file or folder with this name already exists."); return nil
         }
         return await relocateItem(

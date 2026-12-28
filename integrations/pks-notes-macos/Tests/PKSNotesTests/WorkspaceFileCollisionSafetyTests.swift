@@ -146,4 +146,72 @@ final class WorkspaceFileCollisionSafetyTests: XCTestCase {
             "Book · p.4 2.md"
         )
     }
+
+    func testCaseOnlyRenameSucceedsForOpenNoteAndFolderWhileBlockingDistinctCollisions() async throws {
+        let base = FileManager.default.temporaryDirectory
+            .appendingPathComponent("Leafspan-Case-Rename-\(UUID().uuidString)", isDirectory: true)
+        let root = base.appendingPathComponent("Vault", isDirectory: true)
+        let folder = root.appendingPathComponent("notes", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: base) }
+
+        let readme = root.appendingPathComponent("readme.md")
+        let index = root.appendingPathComponent("Index.md")
+        let other = root.appendingPathComponent("other.md")
+        let child = folder.appendingPathComponent("child.md")
+        try "# Readme\n".write(to: readme, atomically: true, encoding: .utf8)
+        try "See [Readme](readme.md)\n".write(to: index, atomically: true, encoding: .utf8)
+        try "# Other\n".write(to: other, atomically: true, encoding: .utf8)
+        try "# Child\n".write(to: child, atomically: true, encoding: .utf8)
+
+        let defaults = UserDefaults.standard
+        let keys = ["PKSNotesWorkspace", "PKSNotesWorkspaceBookmark", "PKSNotesLastOpenedMarkdown"]
+        let previous = keys.map { defaults.object(forKey: $0) }
+        defer {
+            for (key, value) in zip(keys, previous) {
+                if let value { defaults.set(value, forKey: key) }
+                else { defaults.removeObject(forKey: key) }
+            }
+        }
+
+        let model = NotesModel(
+            anonymousDraftStore: AnonymousDraftStore(
+                directory: base.appendingPathComponent("Drafts", isDirectory: true)
+            )
+        )
+        XCTAssertTrue(model.openWorkspace(root))
+        model.openNote(readme)
+        for _ in 0..<100 where model.selected == nil || model.loadingNote {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        XCTAssertEqual(model.selected?.standardizedFileURL, readme.standardizedFileURL)
+
+        let renamedNote = await model.renameItem(readme, to: "README")
+        let expectedReadme = root.appendingPathComponent("README.md")
+        XCTAssertEqual(renamedNote, expectedReadme)
+        XCTAssertEqual(model.message, AppLanguage.current.text("Path changed and related links were updated."))
+        for _ in 0..<100 where model.loadingNote || model.selected?.standardizedFileURL != expectedReadme.standardizedFileURL {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        XCTAssertEqual(model.selected?.standardizedFileURL, expectedReadme.standardizedFileURL)
+        XCTAssertEqual(try String(contentsOf: expectedReadme, encoding: .utf8), "# Readme\n")
+        XCTAssertEqual(try String(contentsOf: index, encoding: .utf8), "See [Readme](/README)\n")
+        XCTAssertTrue(try FileManager.default.contentsOfDirectory(atPath: root.path).contains("README.md"))
+
+        let renamedFolder = await model.renameItem(folder, to: "Notes")
+        let expectedFolder = root.appendingPathComponent("Notes", isDirectory: true)
+        XCTAssertEqual(renamedFolder, expectedFolder)
+        XCTAssertTrue(try FileManager.default.contentsOfDirectory(atPath: root.path).contains("Notes"))
+        XCTAssertEqual(
+            try String(contentsOf: expectedFolder.appendingPathComponent("child.md"), encoding: .utf8),
+            "# Child\n"
+        )
+
+        // Genuine collision with a distinct file must still be rejected.
+        let blocked = await model.renameItem(other, to: "README")
+        XCTAssertNil(blocked)
+        XCTAssertEqual(model.message, AppLanguage.current.text("A file or folder with this name already exists."))
+        XCTAssertEqual(try String(contentsOf: other, encoding: .utf8), "# Other\n")
+        XCTAssertEqual(try String(contentsOf: expectedReadme, encoding: .utf8), "# Readme\n")
+    }
 }

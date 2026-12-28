@@ -634,6 +634,58 @@ public enum LeafspanCoordinatedFileIO: Sendable {
             || LeafspanPathSecurity.isSymbolicLink(at: target, fileManager: fileManager)
     }
 
+    /// Returns true if `lhs` and `rhs` refer to the exact same non-symlink
+    /// filesystem entry (`st_dev` and `st_ino` match via `lstat`).
+    public static func isSameFilesystemEntry(_ lhs: URL, _ rhs: URL) -> Bool {
+        let lhsPath = lhs.standardizedFileURL.path
+        let rhsPath = rhs.standardizedFileURL.path
+        var lhsStat = Darwin.stat()
+        var rhsStat = Darwin.stat()
+        guard lhsPath.withCString({ Darwin.lstat($0, &lhsStat) }) == 0,
+              rhsPath.withCString({ Darwin.lstat($0, &rhsStat) }) == 0 else {
+            return false
+        }
+        guard (lhsStat.st_mode & mode_t(S_IFMT)) != mode_t(S_IFLNK),
+              (rhsStat.st_mode & mode_t(S_IFMT)) != mode_t(S_IFLNK) else {
+            return false
+        }
+        return lhsStat.st_dev == rhsStat.st_dev && lhsStat.st_ino == rhsStat.st_ino
+    }
+
+    /// Returns true when `destinationURL` is a case-only rename of `sourceURL`
+    /// in the same parent directory and resolves to the same filesystem entry.
+    public static func isCaseOnlyRename(
+        from sourceURL: URL,
+        to destinationURL: URL
+    ) -> Bool {
+        let source = sourceURL.standardizedFileURL
+        let destination = destinationURL.standardizedFileURL
+        guard source != destination,
+              source.deletingLastPathComponent() == destination.deletingLastPathComponent(),
+              source.lastPathComponent.caseInsensitiveCompare(destination.lastPathComponent) == .orderedSame else {
+            return false
+        }
+        return isSameFilesystemEntry(source, destination)
+    }
+
+    /// Returns true if `destinationURL` is occupied by a conflicting item,
+    /// symlink, or evicted iCloud placeholder, while allowing case-only renames
+    /// of `sourceURL` to the same filesystem entry on case-insensitive volumes.
+    public static func hasConflictingItemOrPlaceholder(
+        at destinationURL: URL,
+        replacing sourceURL: URL,
+        fileManager: FileManager = .default
+    ) -> Bool {
+        let destination = destinationURL.standardizedFileURL
+        if LeafspanPathSecurity.isSymbolicLink(at: destination, fileManager: fileManager) {
+            return true
+        }
+        if !fileManager.fileExists(atPath: destination.path) {
+            return LeafspanCloudFileInspector.hasEvictedPlaceholder(at: destination, fileManager: fileManager)
+        }
+        return !isCaseOnlyRename(from: sourceURL, to: destination)
+    }
+
     /// Exclusively writes `data` to a unique filename in `directory` without
     /// overwriting existing files, evicted iCloud placeholders, or symlinks.
     public static func writeUniqueExclusive(

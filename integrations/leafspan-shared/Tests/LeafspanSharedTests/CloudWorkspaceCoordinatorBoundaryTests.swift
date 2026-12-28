@@ -332,4 +332,38 @@ final class CloudWorkspaceCoordinatorBoundaryTests: XCTestCase {
         XCTAssertEqual(report.evictedLayerIDs, [layer.id])
         XCTAssertFalse(report.isComplete)
     }
+
+    func testCaseOnlyRenameAndConflictGuardsDistinguishSameEntryFromCollisionsAndSymlinks() throws {
+        let dir = try makeTempDir()
+        let readme = dir.appendingPathComponent("readme.md")
+        let readmeUpper = dir.appendingPathComponent("README.md")
+        try Data("# Hello\n".utf8).write(to: readme)
+
+        // Hard link shares the same inode under a different filename and must still count as a conflict.
+        let hardLink = dir.appendingPathComponent("alias.md")
+        try FileManager.default.linkItem(at: readme, to: hardLink)
+        XCTAssertTrue(LeafspanCoordinatedFileIO.isSameFilesystemEntry(readme, hardLink))
+        XCTAssertFalse(LeafspanCoordinatedFileIO.isCaseOnlyRename(from: readme, to: hardLink))
+        XCTAssertTrue(LeafspanCoordinatedFileIO.hasConflictingItemOrPlaceholder(at: hardLink, replacing: readme))
+
+        // Symlinks must always be rejected, even when case-differing.
+        let symlink = dir.appendingPathComponent("symlink.md")
+        let symlinkUpper = dir.appendingPathComponent("Symlink.md")
+        try FileManager.default.createSymbolicLink(at: symlink, withDestinationURL: readme)
+        XCTAssertFalse(LeafspanCoordinatedFileIO.isSameFilesystemEntry(readme, symlink))
+        XCTAssertTrue(LeafspanCoordinatedFileIO.hasConflictingItemOrPlaceholder(at: symlink, replacing: readme))
+        XCTAssertTrue(LeafspanCoordinatedFileIO.hasConflictingItemOrPlaceholder(at: symlinkUpper, replacing: symlink))
+
+        // Evicted placeholder at destination must still block.
+        let evicted = dir.appendingPathComponent("Ghost.md")
+        try Data().write(to: LeafspanCloudFileInspector.hiddenICloudPlaceholderURL(for: evicted))
+        XCTAssertTrue(LeafspanCoordinatedFileIO.hasConflictingItemOrPlaceholder(at: evicted, replacing: readme))
+
+        // Case-only rename target is never reported as a conflict when it either aliases source or does not exist.
+        XCTAssertFalse(LeafspanCoordinatedFileIO.hasConflictingItemOrPlaceholder(at: readmeUpper, replacing: readme))
+        try LeafspanCoordinatedFileIO.coordinatedMove(from: readme, to: readmeUpper, forceCoordination: true)
+        XCTAssertEqual(try Data(contentsOf: readmeUpper), Data("# Hello\n".utf8))
+        let entries = try FileManager.default.contentsOfDirectory(atPath: dir.path)
+        XCTAssertTrue(entries.contains("README.md"))
+    }
 }
