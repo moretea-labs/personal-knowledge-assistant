@@ -704,9 +704,13 @@ struct NotesWindow: View {
         }
         .background(WindowCloseGuard(
             model: model,
+            secondarySession: secondarySession,
             chromeColor: NSColor(theme.chromeToolbarSurface(for: colorScheme)),
             representedURL: activeDocumentFileURL,
-            isDocumentEdited: model.isDirty,
+            isDocumentEdited: DualPaneCloseGuard.isWindowDocumentEdited(
+                primaryDirty: model.isDirty,
+                secondarySession: secondarySession
+            ),
             onSwipeBack: {
                 guard !showingMindMap, model.previewLeafnote == nil, !editorFocused else { return }
                 model.navigateBack()
@@ -757,6 +761,7 @@ struct NotesWindow: View {
         }
         .onChange(of: model.root) { _, _ in
             multiSelectedSidebarURLs.removeAll()
+            if let session = secondarySession, session.isDirty { _ = DocumentSessionPersistence.flushSync(session) }
             closeSecondaryNote()
         }
         .onReceive(NotificationCenter.default.publisher(for: NotesMenuEvent.commandPalette)) { _ in
@@ -2868,7 +2873,7 @@ struct NotesWindow: View {
 
     private func closeActiveSplit() {
         if secondaryPane != nil {
-            closeSecondaryNote()
+            guard closeSecondaryNoteIfConfirmed() else { return }
         }
         if model.previewPDF != nil && model.selected != nil {
             model.closeStudyNote()
@@ -4907,8 +4912,8 @@ struct NotesWindow: View {
                             Section(language.text("Same Document Split")) {
                                 if !isLivePreviewEngine {
                                     Button {
+                                        if secondaryPane != nil, !closeSecondaryNoteIfConfirmed() { return }
                                         if showingMindMap { showingMindMap = false }
-                                        if secondaryPane != nil { closeSecondaryNote() }
                                         switchReadingMode(to: mode == .split ? .read : .split)
                                     } label: {
                                         Label(
@@ -4918,7 +4923,7 @@ struct NotesWindow: View {
                                     }
                                 }
                                 Button {
-                                    if secondaryPane != nil { closeSecondaryNote() }
+                                    if secondaryPane != nil, !closeSecondaryNoteIfConfirmed() { return }
                                     if !showingMindMap {
                                         showingMindMap = true
                                         showingMindMapSourcePane = true
@@ -7172,7 +7177,7 @@ struct NotesWindow: View {
                                 showModeToggle: !isLivePreviewEngine && model.hasActiveMarkdownDocument && !showingMindMap && model.previewPDF == nil && model.previewLeafnote == nil && model.previewImage == nil,
                                 showCloseLeftPane: !trailingContent.isEmptyPicker,
                                 onToggleMode: { setReadingMode(mode == .read ? .edit : .read) },
-                                onCloseLeftPane: promoteSecondaryNote
+                                onCloseLeftPane: { Task { await promoteSecondaryNote() } }
                             )
                         }
                         .opacity(activePane == .primary ? 1.0 : 0.72)
@@ -7237,7 +7242,7 @@ struct NotesWindow: View {
                         },
                         onSwitchFile: { openQuickPickerForSecondaryPane() },
                         onSwapWithPrimary: { await swapPrimaryAndSecondaryNote() },
-                        onPromoteToPrimary: { promoteSecondaryNote() },
+                        onPromoteToPrimary: { Task { await promoteSecondaryNote() } },
                         onClose: { closeSecondaryNote() },
                         leafnoteInsertionRequest: secondaryLeafnoteInsertion?.url == trailingContent.fileURL?.standardizedFileURL
                             ? secondaryLeafnoteInsertion.map { (text: $0.text, sequence: $0.sequence) }
@@ -7593,6 +7598,13 @@ struct NotesWindow: View {
         }
     }
 
+    @discardableResult
+    private func closeSecondaryNoteIfConfirmed() -> Bool {
+        guard DualPaneCloseGuard.confirmClosingSecondarySession(secondarySession, language: language) else { return false }
+        closeSecondaryNote()
+        return true
+    }
+
     private func closeSecondaryNote() {
         secondaryPane = nil
         activePane = .primary
@@ -7606,52 +7618,37 @@ struct NotesWindow: View {
         syncSplitScrollEnabled()
     }
 
-    private func promoteSecondaryNote() {
-        guard let targetURL = secondaryPane?.fileURL else {
-            closeSecondaryNote()
-            return
-        }
-        closeSecondaryNote()
-        model.openFile(targetURL)
+    @MainActor
+    private func promoteSecondaryNote() async {
+        await DualPaneTransitionCoordinator.promoteSecondary(
+            model: model,
+            currentPrimaryURL: currentPrimaryURL,
+            secondaryPane: secondaryPane,
+            language: language,
+            closeSecondary: closeSecondaryNote
+        )
     }
 
     @MainActor
     private func swapPrimaryAndSecondaryNote() async {
-        guard let oldPrimaryURL = currentPrimaryURL,
-              let oldSecondaryURL = secondaryPane?.fileURL,
-              oldPrimaryURL.standardizedFileURL != oldSecondaryURL.standardizedFileURL else { return }
-
-        if model.isDirty && model.selected?.standardizedFileURL == oldPrimaryURL.standardizedFileURL {
-            guard await model.saveAsync(), !model.isDirty else {
-                return
-            }
-        }
-        if let existingSession = secondarySession, existingSession.isDirty {
-            switch await DocumentSessionPersistence.flush(existingSession) {
-            case .saved:
-                break
-            case .unavailable, .failed:
-                return
-            }
-        }
-
-        let oldPrimaryExt = oldPrimaryURL.pathExtension.lowercased()
-        if ["md", "markdown", "txt"].contains(oldPrimaryExt),
-           model.selected?.standardizedFileURL == oldPrimaryURL.standardizedFileURL {
-            let swappedSecondary = DocumentSession(
-                fileURL: oldPrimaryURL,
-                draft: model.draft,
-                textEncoding: model.savedTextEncoding,
-                lineEnding: model.savedLineEnding,
-                readingMode: mode == .edit ? .edit : .read
+        await DualPaneTransitionCoordinator.swapPrimaryAndSecondary(
+            model: model,
+            currentPrimaryURL: currentPrimaryURL,
+            secondaryPane: secondaryPane,
+            primaryReadingMode: mode,
+            language: language
+        ) { newSecondary, oldPrimaryURL in
+            secondaryPDFNavigation = DualPaneTransitionCoordinator.resolvedSecondaryPDFNavigation(
+                newSecondary: newSecondary,
+                oldPrimaryURL: oldPrimaryURL,
+                primaryPDFPage: model.previewPDFPage,
+                primaryPDFAnchor: model.previewPDFAnchor,
+                existingNavigation: secondaryPDFNavigation
             )
-            secondaryPane = .markdown(swappedSecondary)
+            secondaryPDFNavigationSequence = secondaryPDFNavigation?.sequence ?? secondaryPDFNavigationSequence
+            secondaryPane = newSecondary
             workbenchState.swapPanes()
             syncSplitScrollEnabled()
-            model.openFile(oldSecondaryURL)
-        } else {
-            model.openFile(oldSecondaryURL)
-            openSecondaryFile(oldPrimaryURL)
         }
     }
 

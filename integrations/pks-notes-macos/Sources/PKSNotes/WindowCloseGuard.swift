@@ -117,6 +117,7 @@ final class SidebarQuickLookPresenter: NSObject, NSWindowDelegate {
 /// without replacing SwiftUI's existing window delegate behavior.
 struct WindowCloseGuard: NSViewRepresentable {
     let model: NotesModel
+    var secondarySession: DocumentSession? = nil
     let chromeColor: NSColor
     var representedURL: URL? = nil
     var isDocumentEdited: Bool = false
@@ -126,6 +127,7 @@ struct WindowCloseGuard: NSViewRepresentable {
     func makeCoordinator() -> Coordinator {
         Coordinator(
             model: model,
+            secondarySession: secondarySession,
             chromeColor: chromeColor,
             representedURL: representedURL,
             isDocumentEdited: isDocumentEdited,
@@ -144,6 +146,7 @@ struct WindowCloseGuard: NSViewRepresentable {
 
     func updateNSView(_ view: NSView, context: Context) {
         context.coordinator.model = model
+        context.coordinator.secondarySession = secondarySession
         context.coordinator.chromeColor = chromeColor
         context.coordinator.representedURL = representedURL
         context.coordinator.isDocumentEdited = isDocumentEdited
@@ -159,6 +162,7 @@ struct WindowCloseGuard: NSViewRepresentable {
     @MainActor
     final class Coordinator: NSObject, NSWindowDelegate {
         weak var model: NotesModel?
+        weak var secondarySession: DocumentSession?
         weak var window: NSWindow?
         var chromeColor: NSColor
         var representedURL: URL?
@@ -174,6 +178,7 @@ struct WindowCloseGuard: NSViewRepresentable {
 
         init(
             model: NotesModel,
+            secondarySession: DocumentSession? = nil,
             chromeColor: NSColor,
             representedURL: URL?,
             isDocumentEdited: Bool,
@@ -181,6 +186,7 @@ struct WindowCloseGuard: NSViewRepresentable {
             onSwipeForward: (() -> Void)?
         ) {
             self.model = model
+            self.secondarySession = secondarySession
             self.chromeColor = chromeColor
             self.representedURL = representedURL
             self.isDocumentEdited = isDocumentEdited
@@ -212,6 +218,10 @@ struct WindowCloseGuard: NSViewRepresentable {
             if window.isDocumentEdited != isDocumentEdited {
                 window.isDocumentEdited = isDocumentEdited
             }
+            (NSApp?.delegate as? PKSNotesAppDelegate)?.registerSecondarySession(
+                secondarySession,
+                for: ObjectIdentifier(self)
+            )
             installMonitorsIfNeeded()
 
             if !isNewWindow, window.delegate === self { return }
@@ -229,6 +239,10 @@ struct WindowCloseGuard: NSViewRepresentable {
         }
 
         func detach() {
+            (NSApp?.delegate as? PKSNotesAppDelegate)?.registerSecondarySession(
+                nil,
+                for: ObjectIdentifier(self)
+            )
             if let mouseDownMonitor {
                 NSEvent.removeMonitor(mouseDownMonitor)
                 self.mouseDownMonitor = nil
@@ -376,7 +390,10 @@ struct WindowCloseGuard: NSViewRepresentable {
             if downstreamDelegate?.windowShouldClose?(sender) == false {
                 return false
             }
-            return model?.confirmClosingNote() ?? true
+            return DualPaneCloseGuard.confirmClosing(
+                model: model,
+                secondarySessions: secondarySession.map { [$0] } ?? []
+            )
         }
 
         override func responds(to selector: Selector!) -> Bool {

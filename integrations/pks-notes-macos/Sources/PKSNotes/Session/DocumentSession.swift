@@ -17,6 +17,7 @@ enum WorkbenchSlot: String, Hashable, Sendable {
 final class DocumentSession: Identifiable {
     let id: UUID
     private var documentState: LeafspanMarkdownDocumentState
+    private(set) var isDirty: Bool = false
     var textEncoding: LeafspanTextEncodingKind
     var lineEnding: LeafspanLineEnding
     var readingMode: ReadingMode
@@ -52,14 +53,21 @@ final class DocumentSession: Identifiable {
         self.lineEnding = lineEnding
         self.readingMode = readingMode
         self.showingMindMap = showingMindMap
+        self.isDirty = self.documentState.isDirty
     }
-
-    var isDirty: Bool { documentState.isDirty }
 
     var displayTitle: String { documentState.displayTitle }
 
+    private func syncDirtyState() {
+        let dirty = documentState.isDirty
+        if isDirty != dirty {
+            isDirty = dirty
+        }
+    }
+
     func updateDraft(_ newValue: String) {
         documentState.updateDraft(newValue)
+        syncDirtyState()
     }
 
     func replacePath(_ old: URL, with new: URL) {
@@ -72,6 +80,7 @@ final class DocumentSession: Identifiable {
 
     func markSaved(to url: URL? = nil) {
         documentState.markSaved(to: url)
+        syncDirtyState()
     }
 
     func reset(
@@ -84,6 +93,7 @@ final class DocumentSession: Identifiable {
         self.textEncoding = textEncoding
         self.lineEnding = lineEnding
         documentState.reset(to: url, content: content, anonymousDraftID: anonymousDraftID)
+        syncDirtyState()
     }
 }
 

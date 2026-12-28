@@ -13,9 +13,49 @@ enum LeafspanMainWindowReopenPolicy {
 
 @MainActor
 final class PKSNotesAppDelegate: NSObject, NSApplicationDelegate {
+    private final class WeakSecondarySession {
+        weak var session: DocumentSession?
+        init(_ session: DocumentSession) {
+            self.session = session
+        }
+    }
+
     weak var notesModel: NotesModel?
     var openMainWindowAction: (() -> Void)?
     private var markdownKeyMonitor: Any?
+    private var secondarySessions: [ObjectIdentifier: WeakSecondarySession] = [:]
+
+    func registerSecondarySession(_ session: DocumentSession?, for ownerKey: ObjectIdentifier) {
+        if let session {
+            secondarySessions[ownerKey] = WeakSecondarySession(session)
+        } else {
+            secondarySessions.removeValue(forKey: ownerKey)
+        }
+    }
+
+    func activeSecondarySessions() -> [DocumentSession] {
+        var staleKeys: [ObjectIdentifier] = []
+        var active: [DocumentSession] = []
+        for (key, box) in secondarySessions {
+            if let session = box.session {
+                active.append(session)
+            } else {
+                staleKeys.append(key)
+            }
+        }
+        for key in staleKeys {
+            secondarySessions.removeValue(forKey: key)
+        }
+        return active
+    }
+
+    func confirmApplicationTermination(decision: NotesModel.UnsavedNoteDecision? = nil) -> Bool {
+        DualPaneCloseGuard.confirmClosing(
+            model: notesModel,
+            secondarySessions: activeSecondarySessions(),
+            decision: decision
+        )
+    }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         GlobalSearchController.shared.install()
@@ -39,8 +79,7 @@ final class PKSNotesAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        guard let model = notesModel else { return .terminateNow }
-        return model.confirmClosingNote() ? .terminateNow : .terminateCancel
+        return confirmApplicationTermination() ? .terminateNow : .terminateCancel
     }
 
     @discardableResult
