@@ -422,7 +422,8 @@
         {
           "file": "integrations/pks-notes-ipad/Sources/IPadPDFExportService.swift",
           "must_contain": [
-            "CGContext(outputURL as CFURL"
+            "CGContext(stagingURL as CFURL",
+            "commitStagedExport(from: stagingURL, to: outputURL)"
           ],
           "must_not_contain": []
         }
