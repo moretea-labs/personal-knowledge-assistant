@@ -316,4 +316,26 @@ final class LeafspanIPadMarkdownExportTests: XCTestCase {
         XCTAssertNil(controller.shareRequest)
         XCTAssertFalse(controller.isWorking)
     }
+
+    func testRenderWebViewHTMLInlinesLocalAttachmentImagesForPDFAndPNGExport() throws {
+        let dir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let attachmentsDir = dir.appendingPathComponent("attachments", isDirectory: true)
+        try FileManager.default.createDirectory(at: attachmentsDir, withIntermediateDirectories: true)
+        let pngData = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])
+        try pngData.write(to: attachmentsDir.appendingPathComponent("sketch.png"))
+
+        let sourceURL = dir.appendingPathComponent("Illustrated Note.md")
+        let html = IPadMarkdownExportService.renderWebViewHTML(
+            markdown: "# Visual Note\n\n![Sketch](attachments/sketch.png)",
+            title: "Illustrated Note",
+            sourceURL: sourceURL,
+            theme: nil,
+            isDark: false
+        )
+
+        XCTAssertTrue(html.contains("data:image/png;base64,\(pngData.base64EncodedString())"))
+        XCTAssertFalse(html.contains("file://"))
+    }
 }

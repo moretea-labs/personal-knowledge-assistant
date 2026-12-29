@@ -27,4 +27,26 @@ final class MarkdownDocumentExporterTests: XCTestCase {
             "runModal(for:delegate:nil,didRun:nil) immediately drops WKWebView while print sheet is open."
         )
     }
+
+    func testRenderWebViewHTMLInlinesLocalAttachmentImages() throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("leafspan-mac-md-export-\(UUID().uuidString)", isDirectory: true)
+        let attachmentsDir = dir.appendingPathComponent("attachments", isDirectory: true)
+        try FileManager.default.createDirectory(at: attachmentsDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let pngData = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])
+        try pngData.write(to: attachmentsDir.appendingPathComponent("chart.png"))
+        let sourceURL = dir.appendingPathComponent("MacNote.md")
+
+        let html = MarkdownDocumentExporter.renderWebViewHTML(
+            markdown: "# Mac Note\n\n![Chart](attachments/chart.png)",
+            title: "Mac Note",
+            sourceURL: sourceURL,
+            theme: nil
+        )
+
+        XCTAssertTrue(html.contains("data:image/png;base64,\(pngData.base64EncodedString())"))
+        XCTAssertFalse(html.contains("file://"))
+    }
 }

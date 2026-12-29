@@ -8,6 +8,7 @@ public struct LeafspanMarkdownExportOptions: Sendable {
     public let documentBaseURL: URL?
     public let richAssetsDirectory: URL?
     public let inlineRichAssets: Bool
+    public let inlineLocalImages: Bool
 
     public init(
         title: String,
@@ -15,7 +16,8 @@ public struct LeafspanMarkdownExportOptions: Sendable {
         isDark: Bool = false,
         documentBaseURL: URL? = nil,
         richAssetsDirectory: URL? = LeafspanRichRenderAssets.directoryURL,
-        inlineRichAssets: Bool = false
+        inlineRichAssets: Bool = false,
+        inlineLocalImages: Bool? = nil
     ) {
         self.title = title
         self.theme = theme
@@ -23,6 +25,7 @@ public struct LeafspanMarkdownExportOptions: Sendable {
         self.documentBaseURL = documentBaseURL
         self.richAssetsDirectory = richAssetsDirectory
         self.inlineRichAssets = inlineRichAssets
+        self.inlineLocalImages = inlineLocalImages ?? inlineRichAssets
     }
 }
 
@@ -38,7 +41,7 @@ public enum LeafspanMarkdownHTMLExporter {
 
         let (frontmatter, bodyWithoutFM) = LeafspanTagAndFrontmatterParser.extractFrontmatterAndBody(from: normalized)
         let (referenceMap, bodyClean) = extractReferenceDefinitions(from: bodyWithoutFM)
-        let assetInliner = options.inlineRichAssets ? LeafspanMarkdownHTMLAssetInliner() : nil
+        let assetInliner = options.inlineLocalImages ? LeafspanMarkdownHTMLAssetInliner() : nil
         let rendered = renderBlocks(
             bodyClean,
             references: referenceMap,

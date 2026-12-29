@@ -118,7 +118,23 @@ final class MarkdownDocumentExporter: NSObject, WKNavigationDelegate {
         view.navigationDelegate = self
         self.webView = view
 
-        let html = LeafspanMarkdownHTMLExporter.renderHTML(
+        let html = Self.renderWebViewHTML(
+            markdown: markdown,
+            title: title,
+            sourceURL: sourceURL,
+            theme: theme
+        )
+        view.loadHTMLString(html, baseURL: LeafspanRichRenderAssets.directoryURL ?? sourceURL?.deletingLastPathComponent())
+    }
+
+    static func renderWebViewHTML(
+        markdown: String,
+        title: String,
+        sourceURL: URL?,
+        theme: LeafspanCommunityTheme? = nil
+    ) -> String {
+        // Keep bundled KaTeX/Mermaid external via baseURL while inlining local note images.
+        LeafspanMarkdownHTMLExporter.renderHTML(
             markdown: markdown,
             options: LeafspanMarkdownExportOptions(
                 title: title,
@@ -126,10 +142,10 @@ final class MarkdownDocumentExporter: NSObject, WKNavigationDelegate {
                 isDark: false,
                 documentBaseURL: sourceURL,
                 richAssetsDirectory: LeafspanRichRenderAssets.directoryURL,
-                inlineRichAssets: false
+                inlineRichAssets: false,
+                inlineLocalImages: true
             )
         )
-        view.loadHTMLString(html, baseURL: LeafspanRichRenderAssets.directoryURL ?? sourceURL?.deletingLastPathComponent())
     }
 
     nonisolated func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {

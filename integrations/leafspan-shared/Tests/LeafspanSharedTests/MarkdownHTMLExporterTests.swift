@@ -493,4 +493,41 @@ final class MarkdownHTMLExporterTests: XCTestCase {
         XCTAssertNotNil(inliner.inlineDataURIIfSafe(for: "attachments/photo.JPG", baseURL: noteURL)) // cached hit
         XCTAssertNil(inliner.inlineDataURIIfSafe(for: "attachments/banner.webp", baseURL: noteURL)) // exceeds remaining 2 bytes
     }
+
+    func testInlineLocalImagesWithoutInliningRichAssetsKeepsExternalScriptsAndEmbedsLocalImages() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("leafspan-html-split-inline-\(UUID().uuidString)", isDirectory: true)
+        let richDir = root.appendingPathComponent("rich-assets", isDirectory: true)
+        let noteDir = root.appendingPathComponent("note", isDirectory: true)
+        let attachDir = noteDir.appendingPathComponent("attachments", isDirectory: true)
+        try FileManager.default.createDirectory(at: richDir, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: attachDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        try Data("/* katex css */".utf8).write(to: richDir.appendingPathComponent("katex.min.css"))
+        try Data("/* katex js */".utf8).write(to: richDir.appendingPathComponent("katex.min.js"))
+        try Data("/* mermaid js */".utf8).write(to: richDir.appendingPathComponent("mermaid.min.js"))
+
+        let pngBytes = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])
+        try pngBytes.write(to: attachDir.appendingPathComponent("diagram.png"))
+        let noteURL = noteDir.appendingPathComponent("Note.md")
+
+        let html = LeafspanMarkdownHTMLExporter.renderHTML(
+            markdown: "Math $x^2$\n\n```mermaid\ngraph TD;\nA-->B;\n```\n\n![Diagram](attachments/diagram.png)",
+            options: LeafspanMarkdownExportOptions(
+                title: "WebView PDF",
+                documentBaseURL: noteURL,
+                richAssetsDirectory: richDir,
+                inlineRichAssets: false,
+                inlineLocalImages: true
+            )
+        )
+
+        XCTAssertTrue(html.contains("data:image/png;base64,\(pngBytes.base64EncodedString())"))
+        XCTAssertFalse(html.contains("file://"))
+        XCTAssertTrue(html.contains("<link rel=\"stylesheet\" href=\"katex.min.css\">"))
+        XCTAssertTrue(html.contains("<script src=\"katex.min.js\"></script>"))
+        XCTAssertTrue(html.contains("<script src=\"mermaid.min.js\"></script>"))
+        XCTAssertFalse(html.contains("/* katex js */"))
+    }
 }

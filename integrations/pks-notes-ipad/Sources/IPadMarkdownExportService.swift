@@ -151,6 +151,29 @@ final class IPadMarkdownExportService: NSObject, WKNavigationDelegate {
         )
     }
 
+    nonisolated static func renderWebViewHTML(
+        markdown: String,
+        title: String,
+        sourceURL: URL?,
+        theme: LeafspanCommunityTheme? = nil,
+        isDark: Bool = false
+    ) -> String {
+        // WKWebView PDF/PNG rendering loads KaTeX/Mermaid from `baseURL` in the app bundle,
+        // so local note images must still be inlined to avoid cross-directory file:// sandbox blocks.
+        LeafspanMarkdownHTMLExporter.renderHTML(
+            markdown: markdown,
+            options: LeafspanMarkdownExportOptions(
+                title: title,
+                theme: theme,
+                isDark: isDark,
+                documentBaseURL: sourceURL,
+                richAssetsDirectory: LeafspanRichRenderAssets.directoryURL,
+                inlineRichAssets: false,
+                inlineLocalImages: true
+            )
+        )
+    }
+
     nonisolated static func exportHTML(
         markdown: String,
         title: String,
@@ -346,16 +369,12 @@ final class IPadMarkdownExportService: NSObject, WKNavigationDelegate {
             cancelWorkIfCurrent(generation: generation)
         }
 
-        let html = LeafspanMarkdownHTMLExporter.renderHTML(
+        let html = Self.renderWebViewHTML(
             markdown: markdown,
-            options: LeafspanMarkdownExportOptions(
-                title: title,
-                theme: theme,
-                isDark: isDark,
-                documentBaseURL: sourceURL,
-                richAssetsDirectory: LeafspanRichRenderAssets.directoryURL,
-                inlineRichAssets: false
-            )
+            title: title,
+            sourceURL: sourceURL,
+            theme: theme,
+            isDark: isDark
         )
         let baseURL = LeafspanRichRenderAssets.directoryURL ?? sourceURL?.deletingLastPathComponent()
 
