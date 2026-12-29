@@ -105,8 +105,11 @@ final class GlobalSearchFeatureTests: XCTestCase {
 
         XCTAssertEqual(file.accessibilityDetails(chinese: false), "File · /Users/test/Notes · Page 2: selected passage")
         XCTAssertEqual(file.accessibilityDetails(chinese: true), "文件 · /Users/test/Notes · Page 2: selected passage")
+        XCTAssertEqual(file.accessibilityDetails(language: .japanese), "ファイル · /Users/test/Notes · Page 2: selected passage")
         XCTAssertEqual(folder.accessibilityDetails(chinese: false), "Folder · /Users/test/Notes")
+        XCTAssertEqual(folder.accessibilityDetails(language: .japanese), "フォルダ · /Users/test/Notes")
         XCTAssertEqual(app.accessibilityDetails(chinese: false), "Application · /Applications")
+        XCTAssertEqual(app.accessibilityDetails(language: .japanese), "アプリ · /Applications")
     }
 
     func testGlobalSearchQuickLookIsLimitedToFileResults() {
@@ -144,6 +147,26 @@ final class GlobalSearchFeatureTests: XCTestCase {
             GlobalSearchResults.unavailableItemMessage(chinese: true),
             "此项目已被移动或删除"
         )
+        XCTAssertEqual(
+            GlobalSearchResults.unavailableItemMessage(language: .japanese),
+            "この項目は移動または削除されました。"
+        )
+    }
+
+    func testGlobalSearchScopesAndTypeFiltersLocalizeAcrossLanguages() {
+        XCTAssertEqual(GlobalSearchScope.global.title(language: .english), "Global")
+        XCTAssertEqual(GlobalSearchScope.global.title(language: .simplifiedChinese), "全局")
+        XCTAssertEqual(GlobalSearchScope.global.title(language: .japanese), "グローバル")
+        XCTAssertEqual(GlobalSearchScope.workspace.title(language: .english), "This Workspace")
+        XCTAssertEqual(GlobalSearchScope.workspace.title(language: .simplifiedChinese), "当前工作区")
+        XCTAssertEqual(GlobalSearchScope.workspace.title(language: .japanese), "このワークスペース")
+
+        XCTAssertEqual(GlobalSearchTypeFilter.all.title(language: .japanese), "すべての種類")
+        XCTAssertEqual(GlobalSearchTypeFilter.notes.title(language: .japanese), "ノート")
+        XCTAssertEqual(GlobalSearchTypeFilter.pdf.title(language: .japanese), "PDF")
+        XCTAssertEqual(GlobalSearchTypeFilter.folders.title(language: .japanese), "フォルダ")
+        XCTAssertEqual(GlobalSearchTypeFilter.applications.title(language: .japanese), "アプリ")
+        XCTAssertEqual(GlobalSearchTypeFilter.otherFiles.title(language: .japanese), "その他のファイル")
     }
 
     func testGlobalSearchCopyNameUsesExactFilesystemLeafName() {
@@ -470,19 +493,34 @@ final class GlobalSearchFeatureTests: XCTestCase {
         let enabled = GlobalSearchShortcutFeedback.enabled("⌃⌥P")
         XCTAssertEqual(enabled.message(chinese: true), "已启用 ⌃⌥P")
         XCTAssertEqual(enabled.message(chinese: false), "Enabled ⌃⌥P")
+        XCTAssertEqual(enabled.message(language: .japanese), "有効: ⌃⌥P")
         XCTAssertFalse(enabled.isError)
 
-        let cases: [(GlobalSearchShortcutFeedback, String, String)] = [
-            (.handlerUnavailable, "无法启用全局快捷键", "Unable to enable global shortcut."),
-            (.registrationConflict, "无法注册快捷键，请检查是否被其他应用占用",
-             "Shortcut unavailable. Another app may be using it."),
-            (.recordingRejected, "该快捷键不可用，请换一个组合",
-             "Shortcut unavailable. Choose another combination.")
+        let cases: [(GlobalSearchShortcutFeedback, String, String, String)] = [
+            (
+                .handlerUnavailable,
+                "无法启用全局快捷键",
+                "Unable to enable global shortcut.",
+                "グローバルショートカットを有効にできませんでした。"
+            ),
+            (
+                .registrationConflict,
+                "无法注册快捷键，请检查是否被其他应用占用",
+                "Shortcut unavailable. Another app may be using it.",
+                "ショートカットを登録できません。他のアプリが使用中の可能性があります。"
+            ),
+            (
+                .recordingRejected,
+                "该快捷键不可用，请换一个组合",
+                "Shortcut unavailable. Choose another combination.",
+                "このショートカットは使用できません。別の組み合わせをお試しください。"
+            )
         ]
-        for (feedback, chinese, english) in cases {
+        for (feedback, chinese, english, japanese) in cases {
             XCTAssertTrue(feedback.isError)
             XCTAssertEqual(feedback.message(chinese: true), chinese)
             XCTAssertEqual(feedback.message(chinese: false), english)
+            XCTAssertEqual(feedback.message(language: .japanese), japanese)
         }
     }
 

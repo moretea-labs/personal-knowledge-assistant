@@ -94,7 +94,7 @@ struct GlobalSearchCompactEscBadge: View {
 }
 
 struct GlobalSearchCloseCircleButton: View {
-    let chinese: Bool
+    let language: AppLanguage
     let action: () -> Void
 
     var body: some View {
@@ -107,8 +107,8 @@ struct GlobalSearchCloseCircleButton: View {
                 .contentShape(Circle())
         }
         .buttonStyle(.plain)
-        .help(chinese ? "关闭 (Esc)" : "Close (Esc)")
-        .accessibilityLabel(chinese ? "关闭全局搜索" : "Close global search")
+        .help(language.localized(en: "Close (Esc)", zh: "关闭 (Esc)", ja: "閉じる (Esc)"))
+        .accessibilityLabel(language.localized(en: "Close global search", zh: "关闭全局搜索", ja: "グローバル検索を閉じる"))
         .accessibilityIdentifier("leafspan-global-search-cancel")
     }
 }

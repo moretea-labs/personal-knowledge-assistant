@@ -7,7 +7,7 @@ struct GlobalSearchResultRow: View {
     let item: GlobalSearchItem
     let index: Int
     let trimmedQuery: String
-    let chinese: Bool
+    let language: AppLanguage
     let selected: Bool
     let isHovered: Bool
     let badge: String?
@@ -30,15 +30,20 @@ struct GlobalSearchResultRow: View {
         .buttonStyle(.plain)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(item.title)
-        .accessibilityValue(item.accessibilityDetails(chinese: chinese))
+        .accessibilityValue(item.accessibilityDetails(language: language))
         .accessibilityHint(
-            chinese
-                ? "选择此结果；使用「打开」操作或双击打开"
-                : "Selects this result; use the Open action or double-click to open"
+            language.localized(
+                en: "Selects this result; use the Open action or double-click to open",
+                zh: "选择此结果；使用「打开」操作或双击打开",
+                ja: "この結果を選択します。「開く」アクションまたはダブルクリックで開きます"
+            )
         )
         .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityRemoveTraits(selected ? [] : .isSelected)
-        .accessibilityAction(named: Text(chinese ? "打开" : "Open"), onOpen)
+        .accessibilityAction(
+            named: Text(language.localized(en: "Open", zh: "打开", ja: "開く")),
+            onOpen
+        )
         .simultaneousGesture(TapGesture(count: 2).onEnded(onOpen))
         .onHover(perform: onHoverChanged)
         .contextMenu { contextMenuItems }
@@ -96,7 +101,7 @@ struct GlobalSearchResultRow: View {
                     .lineLimit(2)
                     .foregroundStyle(.secondary.opacity(0.85))
                 } else if item.spotlightContentMatch {
-                    Text(chinese ? "正文匹配" : "Content match")
+                    Text(language.localized(en: "Content match", zh: "正文匹配", ja: "本文一致"))
                         .lineLimit(1)
                         .font(.system(size: 10.5))
                         .foregroundStyle(.tertiary)
@@ -118,20 +123,29 @@ struct GlobalSearchResultRow: View {
     @ViewBuilder
     private var contextMenuItems: some View {
         if case .folder = item.kind, canSearchInFolder {
-            Button(chinese ? "在此文件夹中搜索" : "Search in This Folder", action: onSearchInFolder)
-                .accessibilityIdentifier("leafspan-global-search-folder-scope")
+            Button(
+                language.localized(en: "Search in This Folder", zh: "在此文件夹中搜索", ja: "このフォルダ内を検索"),
+                action: onSearchInFolder
+            )
+            .accessibilityIdentifier("leafspan-global-search-folder-scope")
         }
         if canLocateInLeafspan {
-            Button(chinese ? "在 Leafspan 文件树中定位" : "Reveal in Leafspan", action: onLocateInLeafspan)
-                .accessibilityIdentifier("leafspan-global-search-locate-in-tree")
+            Button(
+                language.localized(en: "Reveal in Leafspan", zh: "在 Leafspan 文件树中定位", ja: "Leafspan のツリーで表示"),
+                action: onLocateInLeafspan
+            )
+            .accessibilityIdentifier("leafspan-global-search-locate-in-tree")
         }
-        Button(chinese ? "打开" : "Open", action: onOpen)
+        Button(language.localized(en: "Open", zh: "打开", ja: "開く"), action: onOpen)
         if item.supportsQuickLook {
-            Button(chinese ? "快速查看" : "Quick Look", action: onPreview)
-                .accessibilityIdentifier("leafspan-global-search-preview")
+            Button(
+                language.localized(en: "Quick Look", zh: "快速查看", ja: "クイックルック"),
+                action: onPreview
+            )
+            .accessibilityIdentifier("leafspan-global-search-preview")
         }
-        Button(chinese ? "在 Finder 中显示" : "Show in Finder", action: onReveal)
-        Button(chinese ? "复制路径" : "Copy Path", action: onCopyPath)
-        Button(chinese ? "复制名称" : "Copy Name", action: onCopyName)
+        Button(language.localized(en: "Show in Finder", zh: "在 Finder 中显示", ja: "Finder で表示"), action: onReveal)
+        Button(language.localized(en: "Copy Path", zh: "复制路径", ja: "パスをコピー"), action: onCopyPath)
+        Button(language.localized(en: "Copy Name", zh: "复制名称", ja: "名前をコピー"), action: onCopyName)
     }
 }

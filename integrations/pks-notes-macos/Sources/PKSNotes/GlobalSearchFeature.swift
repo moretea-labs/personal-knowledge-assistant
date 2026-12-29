@@ -66,11 +66,15 @@ enum GlobalSearchScope: String, CaseIterable, Identifiable, Equatable, Sendable 
 
     var id: String { rawValue }
 
-    func title(chinese: Bool) -> String {
+    func title(language: AppLanguage) -> String {
         switch self {
-        case .global: chinese ? "全局" : "Global"
-        case .workspace: chinese ? "当前工作区" : "This Workspace"
+        case .global: language.localized(en: "Global", zh: "全局", ja: "グローバル")
+        case .workspace: language.localized(en: "This Workspace", zh: "当前工作区", ja: "このワークスペース")
         }
+    }
+
+    func title(chinese: Bool) -> String {
+        title(language: chinese ? .simplifiedChinese : .english)
     }
 }
 
@@ -84,15 +88,19 @@ enum GlobalSearchTypeFilter: String, CaseIterable, Identifiable, Equatable, Send
 
     var id: String { rawValue }
 
-    func title(chinese: Bool) -> String {
+    func title(language: AppLanguage) -> String {
         switch self {
-        case .all: chinese ? "全部类型" : "All Types"
-        case .notes: chinese ? "笔记" : "Notes"
+        case .all: language.localized(en: "All Types", zh: "全部类型", ja: "すべての種類")
+        case .notes: language.localized(en: "Notes", zh: "笔记", ja: "ノート")
         case .pdf: "PDF"
-        case .folders: chinese ? "文件夹" : "Folders"
-        case .applications: chinese ? "应用" : "Applications"
-        case .otherFiles: chinese ? "其他文件" : "Other Files"
+        case .folders: language.localized(en: "Folders", zh: "文件夹", ja: "フォルダ")
+        case .applications: language.localized(en: "Applications", zh: "应用", ja: "アプリ")
+        case .otherFiles: language.localized(en: "Other Files", zh: "其他文件", ja: "その他のファイル")
         }
+    }
+
+    func title(chinese: Bool) -> String {
+        title(language: chinese ? .simplifiedChinese : .english)
     }
 
     func includes(_ item: GlobalSearchItem) -> Bool {
@@ -280,21 +288,25 @@ struct GlobalSearchItem: Identifiable, Sendable {
 
     var fileName: String { url.lastPathComponent }
 
-    func accessibilityDetails(chinese: Bool) -> String {
+    func accessibilityDetails(language: AppLanguage) -> String {
         let kindTitle: String
         switch kind {
-        case .application: kindTitle = chinese ? "应用" : "Application"
-        case .file: kindTitle = chinese ? "文件" : "File"
-        case .folder: kindTitle = chinese ? "文件夹" : "Folder"
+        case .application: kindTitle = language.localized(en: "Application", zh: "应用", ja: "アプリ")
+        case .file: kindTitle = language.localized(en: "File", zh: "文件", ja: "ファイル")
+        case .folder: kindTitle = language.localized(en: "Folder", zh: "文件夹", ja: "フォルダ")
         }
         var details = [kindTitle, subtitle]
         if let snippet, !snippet.isEmpty, snippet != subtitle {
             details.append(snippet)
         } else if spotlightContentMatch {
-            details.append(chinese ? "正文匹配" : "Content match")
+            details.append(language.localized(en: "Content match", zh: "正文匹配", ja: "本文一致"))
         }
-        if isRelated { details.append(chinese ? "可能相关" : "Possibly related") }
+        if isRelated { details.append(language.localized(en: "Possibly related", zh: "可能相关", ja: "関連候補")) }
         return details.joined(separator: " · ")
+    }
+
+    func accessibilityDetails(chinese: Bool) -> String {
+        accessibilityDetails(language: chinese ? .simplifiedChinese : .english)
     }
 
     var supportsQuickLook: Bool {
@@ -954,17 +966,23 @@ final class GlobalSearchResults: ObservableObject {
         }
     }
 
+    static func unavailableItemMessage(language: AppLanguage) -> String {
+        language.localized(
+            en: "This item was moved or deleted.",
+            zh: "此项目已被移动或删除",
+            ja: "この項目は移動または削除されました。"
+        )
+    }
+
     static func unavailableItemMessage(chinese: Bool) -> String {
-        chinese ? "此项目已被移动或删除" : "This item was moved or deleted."
+        unavailableItemMessage(language: chinese ? .simplifiedChinese : .english)
     }
 
     func discardUnavailable(_ item: GlobalSearchItem) {
         unavailablePaths.insert(item.url.standardizedFileURL.path)
         items.removeAll { $0.id == item.id }
         selectedIndex = max(0, min(selectedIndex, max(0, items.count - 1)))
-        statusMessage = Self.unavailableItemMessage(
-            chinese: AppLanguage.current.resolved == .simplifiedChinese
-        )
+        statusMessage = Self.unavailableItemMessage(language: AppLanguage.current)
     }
 
     @Published private(set) var keyboardNavigationSequence: UInt64 = 0
@@ -1009,19 +1027,33 @@ enum GlobalSearchShortcutFeedback: Equatable {
         return true
     }
 
-    func message(chinese: Bool) -> String {
+    func message(language: AppLanguage) -> String {
         switch self {
         case .enabled(let label):
-            return (chinese ? "已启用 " : "Enabled ") + label
+            return language.localized(en: "Enabled ", zh: "已启用 ", ja: "有効: ") + label
         case .handlerUnavailable:
-            return chinese ? "无法启用全局快捷键" : "Unable to enable global shortcut."
+            return language.localized(
+                en: "Unable to enable global shortcut.",
+                zh: "无法启用全局快捷键",
+                ja: "グローバルショートカットを有効にできませんでした。"
+            )
         case .registrationConflict:
-            return chinese ? "无法注册快捷键，请检查是否被其他应用占用"
-                           : "Shortcut unavailable. Another app may be using it."
+            return language.localized(
+                en: "Shortcut unavailable. Another app may be using it.",
+                zh: "无法注册快捷键，请检查是否被其他应用占用",
+                ja: "ショートカットを登録できません。他のアプリが使用中の可能性があります。"
+            )
         case .recordingRejected:
-            return chinese ? "该快捷键不可用，请换一个组合"
-                           : "Shortcut unavailable. Choose another combination."
+            return language.localized(
+                en: "Shortcut unavailable. Choose another combination.",
+                zh: "该快捷键不可用，请换一个组合",
+                ja: "このショートカットは使用できません。別の組み合わせをお試しください。"
+            )
         }
+    }
+
+    func message(chinese: Bool) -> String {
+        message(language: chinese ? .simplifiedChinese : .english)
     }
 }
 
@@ -1134,7 +1166,7 @@ final class GlobalSearchController: NSObject, ObservableObject, NSWindowDelegate
     }
 
     private func report(_ feedback: GlobalSearchShortcutFeedback) {
-        shortcutStatus = feedback.message(chinese: AppLanguage.current.resolved == .simplifiedChinese)
+        shortcutStatus = feedback.message(language: AppLanguage.current)
         shortcutStatusIsError = feedback.isError
     }
 
@@ -1536,13 +1568,14 @@ enum GlobalSearchPreviewText {
 
 private struct GlobalSearchPalette: View {
     @ObservedObject var results: GlobalSearchResults
+    @AppStorage(AppLanguage.defaultsKey) private var appLanguageRaw = AppLanguage.system.rawValue
     @FocusState private var searchFocused: Bool
     @State private var hoveredID: String?
     @State private var previewExcerpt: String?
     @State private var previewItemID: String?
 
-    private var chinese: Bool {
-        AppLanguage.current.resolved == .simplifiedChinese
+    private var language: AppLanguage {
+        AppLanguage.restored(appLanguageRaw)
     }
 
     private var trimmedQuery: String {
@@ -1550,7 +1583,11 @@ private struct GlobalSearchPalette: View {
     }
 
     private var resultCountText: String {
-        chinese ? "\(results.items.count) 个结果" : "\(results.items.count) results"
+        language.localized(
+            en: "\(results.items.count) results",
+            zh: "\(results.items.count) 个结果",
+            ja: "\(results.items.count) 件の結果"
+        )
     }
 
     private var workspaceRoot: URL? {
@@ -1595,7 +1632,11 @@ private struct GlobalSearchPalette: View {
                 .accessibilityHidden(true)
 
             TextField(
-                chinese ? "搜索笔记正文、文件名、PDF 或应用…" : "Search note content, files, PDFs, or apps…",
+                language.localized(
+                    en: "Search note content, files, PDFs, or apps…",
+                    zh: "搜索笔记正文、文件名、PDF 或应用…",
+                    ja: "ノート本文、ファイル名、PDF、アプリを検索…"
+                ),
                 text: $results.query
             )
             .textFieldStyle(.plain)
@@ -1606,14 +1647,18 @@ private struct GlobalSearchPalette: View {
                     GlobalSearchController.shared.open(item)
                 }
             }
-            .accessibilityLabel(chinese ? "搜索应用、文件和文档内容" : "Search apps, files and document contents")
+            .accessibilityLabel(language.localized(
+                en: "Search apps, files and document contents",
+                zh: "搜索应用、文件和文档内容",
+                ja: "アプリ、ファイル、ドキュメント本文を検索"
+            ))
             .accessibilityIdentifier("leafspan-global-search-input")
 
             if results.loading {
                 ProgressView()
                     .controlSize(.small)
                     .scaleEffect(0.85)
-                    .accessibilityLabel(chinese ? "正在搜索" : "Searching")
+                    .accessibilityLabel(language.localized(en: "Searching", zh: "正在搜索", ja: "検索中"))
             }
 
             if !results.query.isEmpty {
@@ -1626,14 +1671,14 @@ private struct GlobalSearchPalette: View {
                         .foregroundStyle(.secondary)
                 }
                 .buttonStyle(.plain)
-                .help(chinese ? "清除搜索" : "Clear Search")
-                .accessibilityLabel(chinese ? "清除搜索" : "Clear search")
+                .help(language.localized(en: "Clear Search", zh: "清除搜索", ja: "検索をクリア"))
+                .accessibilityLabel(language.localized(en: "Clear search", zh: "清除搜索", ja: "検索をクリア"))
                 .accessibilityIdentifier("leafspan-global-search-clear-query")
             }
 
             if isExpanded {
                 scopeSegmentedControl
-                GlobalSearchCloseCircleButton(chinese: chinese) { GlobalSearchController.shared.dismiss() }
+                GlobalSearchCloseCircleButton(language: language) { GlobalSearchController.shared.dismiss() }
             } else {
                 GlobalSearchCompactEscBadge()
             }
@@ -1645,7 +1690,7 @@ private struct GlobalSearchPalette: View {
     private var scopeSegmentedControl: some View {
         HStack(spacing: 2) {
             scopeSegmentButton(
-                title: chinese ? "全局" : "Global",
+                title: language.localized(en: "Global", zh: "全局", ja: "グローバル"),
                 isActive: results.scope == .global && results.directoryScope == nil,
                 disabled: false
             ) {
@@ -1653,7 +1698,7 @@ private struct GlobalSearchPalette: View {
                 searchFocused = true
             }
             scopeSegmentButton(
-                title: chinese ? "工作区" : "Workspace",
+                title: language.localized(en: "Workspace", zh: "工作区", ja: "ワークスペース"),
                 isActive: results.scope == .workspace && results.directoryScope == nil,
                 disabled: !results.hasActiveWorkspace
             ) {
@@ -1664,8 +1709,8 @@ private struct GlobalSearchPalette: View {
         .padding(2)
         .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
         .accessibilityElement(children: .contain)
-        .accessibilityLabel(chinese ? "搜索范围" : "Search scope")
-        .accessibilityValue(results.directoryScope?.lastPathComponent ?? results.scope.title(chinese: chinese))
+        .accessibilityLabel(language.localized(en: "Search scope", zh: "搜索范围", ja: "検索範囲"))
+        .accessibilityValue(results.directoryScope?.lastPathComponent ?? results.scope.title(language: language))
         .accessibilityIdentifier("leafspan-global-search-scope-filter")
     }
 
@@ -1702,7 +1747,7 @@ private struct GlobalSearchPalette: View {
                             results.setTypeFilter(filter)
                             searchFocused = true
                         } label: {
-                            Text(filter.title(chinese: chinese))
+                            Text(filter.title(language: language))
                                 .font(.system(size: 11.5, weight: .medium))
                                 .foregroundStyle(selected ? Color.accentColor : Color.secondary)
                                 .padding(.horizontal, 9)
@@ -1719,8 +1764,8 @@ private struct GlobalSearchPalette: View {
                 }
             }
             .accessibilityElement(children: .contain)
-            .accessibilityLabel(chinese ? "结果类型" : "Result type")
-            .accessibilityValue(results.typeFilter.title(chinese: chinese))
+            .accessibilityLabel(language.localized(en: "Result type", zh: "结果类型", ja: "結果の種類"))
+            .accessibilityValue(results.typeFilter.title(language: language))
             .accessibilityIdentifier("leafspan-global-search-type-filter")
 
             if let folder = results.directoryScope {
@@ -1738,7 +1783,7 @@ private struct GlobalSearchPalette: View {
                             .font(.system(size: 9, weight: .bold))
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel(chinese ? "清除文件夹范围" : "Clear folder scope")
+                    .accessibilityLabel(language.localized(en: "Clear folder scope", zh: "清除文件夹范围", ja: "フォルダ範囲を解除"))
                     .accessibilityIdentifier("leafspan-global-search-clear-folder-scope")
                 }
                 .font(.system(size: 11, weight: .medium))
@@ -1778,7 +1823,7 @@ private struct GlobalSearchPalette: View {
                         let canLocateInLeafspan = GlobalSearchItem.isLeafspanWorkspaceItem(item, in: root)
 
                         if item.isRelated && (index == 0 || !results.items[index - 1].isRelated) {
-                            Text(chinese ? "可能相关" : "Possibly related")
+                            Text(language.localized(en: "Possibly related", zh: "可能相关", ja: "関連候補"))
                                 .font(.system(size: 10.5, weight: .semibold))
                                 .foregroundStyle(.tertiary)
                                 .padding(.horizontal, 10)
@@ -1841,7 +1886,7 @@ private struct GlobalSearchPalette: View {
                                     .background(Color.accentColor.opacity(0.12), in: Capsule())
                             }
                             if item.snippet != nil || item.spotlightContentMatch {
-                                Text(chinese ? "正文命中" : "Body match")
+                                Text(language.localized(en: "Body match", zh: "正文命中", ja: "本文一致"))
                                     .font(.system(size: 10, weight: .medium))
                                     .foregroundStyle(.secondary)
                                     .padding(.horizontal, 6)
@@ -1864,7 +1909,7 @@ private struct GlobalSearchPalette: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 8) {
                         if let snippet = item.snippet, !snippet.isEmpty {
-                            Text(chinese ? "匹配片段" : "Matched Excerpt")
+                            Text(language.localized(en: "Matched Excerpt", zh: "匹配片段", ja: "一致した抜粋"))
                                 .font(.system(size: 10.5, weight: .semibold))
                                 .foregroundStyle(.tertiary)
                             Text(GlobalSearchHighlight.attributed(
@@ -1877,7 +1922,7 @@ private struct GlobalSearchPalette: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .textSelection(.enabled)
                         } else if previewItemID == item.id, let excerpt = previewExcerpt, !excerpt.isEmpty {
-                            Text(chinese ? "内容预览" : "Note Preview")
+                            Text(language.localized(en: "Note Preview", zh: "内容预览", ja: "ノートプレビュー"))
                                 .font(.system(size: 10.5, weight: .semibold))
                                 .foregroundStyle(.tertiary)
                             Text(GlobalSearchHighlight.attributed(
@@ -1905,7 +1950,7 @@ private struct GlobalSearchPalette: View {
 
                 HStack(spacing: 6) {
                     compactTextActionButton(
-                        title: chinese ? "打开" : "Open",
+                        title: language.localized(en: "Open", zh: "打开", ja: "開く"),
                         icon: "arrow.up.forward.app",
                         shortcut: "↵"
                     ) {
@@ -1915,14 +1960,14 @@ private struct GlobalSearchPalette: View {
                     if canLocateInLeafspan {
                         compactIconActionButton(
                             icon: "sidebar.left",
-                            help: chinese ? "在文件树中定位" : "Reveal in Tree"
+                            help: language.localized(en: "Reveal in Tree", zh: "在文件树中定位", ja: "ツリーで表示")
                         ) {
                             GlobalSearchController.shared.locateInLeafspan(item)
                         }
                     } else if case .folder = item.kind, results.canSearch(in: item.url) {
                         compactIconActionButton(
                             icon: "folder.badge.magnifyingglass",
-                            help: chinese ? "在此文件夹中搜索" : "Search This Folder"
+                            help: language.localized(en: "Search This Folder", zh: "在此文件夹中搜索", ja: "このフォルダ内を検索")
                         ) {
                             results.search(in: item.url)
                         }
@@ -1933,7 +1978,7 @@ private struct GlobalSearchPalette: View {
                     if item.supportsQuickLook {
                         compactIconActionButton(
                             icon: "eye",
-                            help: chinese ? "快速查看 (⌘Y)" : "Quick Look (⌘Y)"
+                            help: language.localized(en: "Quick Look (⌘Y)", zh: "快速查看 (⌘Y)", ja: "クイックルック (⌘Y)")
                         ) {
                             GlobalSearchController.shared.preview(item)
                         }
@@ -1941,14 +1986,14 @@ private struct GlobalSearchPalette: View {
 
                     compactIconActionButton(
                         icon: "folder",
-                        help: chinese ? "在 Finder 中显示 (⌘↵)" : "Show in Finder (⌘↵)"
+                        help: language.localized(en: "Show in Finder (⌘↵)", zh: "在 Finder 中显示 (⌘↵)", ja: "Finder で表示 (⌘↵)")
                     ) {
                         GlobalSearchController.shared.reveal(item)
                     }
 
                     compactIconActionButton(
                         icon: "doc.on.doc",
-                        help: chinese ? "复制路径" : "Copy Path"
+                        help: language.localized(en: "Copy Path", zh: "复制路径", ja: "パスをコピー")
                     ) {
                         GlobalSearchController.shared.copyPath(item)
                     }
@@ -2001,13 +2046,15 @@ private struct GlobalSearchPalette: View {
 
     private func itemBadge(for item: GlobalSearchItem, inWorkspace: Bool) -> String? {
         if case .application = item.kind {
-            return chinese ? "应用" : "App"
+            return language.localized(en: "App", zh: "应用", ja: "アプリ")
         }
         if case .folder = item.kind {
-            return inWorkspace ? (chinese ? "工作区文件夹" : "Workspace Folder") : (chinese ? "文件夹" : "Folder")
+            return inWorkspace
+                ? language.localized(en: "Workspace Folder", zh: "工作区文件夹", ja: "ワークスペースフォルダ")
+                : language.localized(en: "Folder", zh: "文件夹", ja: "フォルダ")
         }
         if inWorkspace {
-            return chinese ? "当前工作区" : "Workspace"
+            return language.localized(en: "Workspace", zh: "当前工作区", ja: "ワークスペース")
         }
         let ext = item.url.pathExtension.uppercased()
         return ext.isEmpty ? nil : ext
@@ -2025,14 +2072,30 @@ private struct GlobalSearchPalette: View {
     private func previewFallbackHint(for item: GlobalSearchItem) -> String {
         switch item.kind {
         case .application:
-            return chinese ? "按 ↵ 启动此应用程序，或按 ⌘↵ 在 Finder 中查看。" : "Press ↵ to launch this app, or ⌘↵ to reveal in Finder."
+            return language.localized(
+                en: "Press ↵ to launch this app, or ⌘↵ to reveal in Finder.",
+                zh: "按 ↵ 启动此应用程序，或按 ⌘↵ 在 Finder 中查看。",
+                ja: "↵ でアプリを起動、⌘↵ で Finder に表示します。"
+            )
         case .folder:
-            return chinese ? "按 ↵ 打开文件夹，右键可限定在此文件夹内搜索。" : "Press ↵ to open folder, or right-click to search inside."
+            return language.localized(
+                en: "Press ↵ to open folder, or right-click to search inside.",
+                zh: "按 ↵ 打开文件夹，右键可限定在此文件夹内搜索。",
+                ja: "↵ でフォルダを開くか、右クリックでフォルダ内を検索します。"
+            )
         case .file:
             if item.spotlightContentMatch {
-                return chinese ? "Spotlight 索引命中正文内容，按 ↵ 打开定位。" : "Matched indexed content. Press ↵ to open."
+                return language.localized(
+                    en: "Matched indexed content. Press ↵ to open.",
+                    zh: "Spotlight 索引命中正文内容，按 ↵ 打开定位。",
+                    ja: "インデックス済み本文に一致しました。↵ で開きます。"
+                )
             }
-            return chinese ? "按 ↵ 打开文档，或按 ⌘Y 快速查看。" : "Press ↵ to open, or ⌘Y for Quick Look."
+            return language.localized(
+                en: "Press ↵ to open, or ⌘Y for Quick Look.",
+                zh: "按 ↵ 打开文档，或按 ⌘Y 快速查看。",
+                ja: "↵ で開くか、⌘Y でクイックルックを表示します。"
+            )
         }
     }
 
@@ -2080,14 +2143,22 @@ private struct GlobalSearchPalette: View {
                 Image(systemName: "magnifyingglass")
                     .font(.system(size: 26, weight: .light))
                     .foregroundStyle(.tertiary)
-                Text(chinese ? "输入关键词开始搜索" : "Type to search")
+                Text(language.localized(en: "Type to search", zh: "输入关键词开始搜索", ja: "キーワードを入力して検索"))
                     .font(.system(size: 13.5, weight: .medium))
                     .foregroundStyle(.secondary)
-                Text(chinese ? "实时搜索当前工作区笔记正文、文件名、PDF 与本机应用" : "Search active workspace note bodies, files, PDFs, and apps")
+                Text(language.localized(
+                    en: "Search active workspace note bodies, files, PDFs, and apps",
+                    zh: "实时搜索当前工作区笔记正文、文件名、PDF 与本机应用",
+                    ja: "ワークスペース内のノート本文、ファイル名、PDF、アプリを検索"
+                ))
                     .font(.system(size: 11.5))
                     .foregroundStyle(.tertiary)
                 if results.hasActiveWorkspace {
-                    Text(chinese ? "按 ⌘1 / ⌘2 切换「全局 / 工作区」范围" : "Press ⌘1 / ⌘2 to switch Global / Workspace scope")
+                    Text(language.localized(
+                        en: "Press ⌘1 / ⌘2 to switch Global / Workspace scope",
+                        zh: "按 ⌘1 / ⌘2 切换「全局 / 工作区」范围",
+                        ja: "⌘1 / ⌘2 で「グローバル / ワークスペース」範囲を切り替え"
+                    ))
                         .font(.system(size: 11))
                         .foregroundStyle(.tertiary)
                         .padding(.top, 2)
@@ -2099,7 +2170,7 @@ private struct GlobalSearchPalette: View {
         } else if results.loading && results.items.isEmpty {
             HStack(spacing: 9) {
                 ProgressView().controlSize(.small)
-                Text(chinese ? "正在搜索…" : "Searching…")
+                Text(language.localized(en: "Searching…", zh: "正在搜索…", ja: "検索中…"))
                     .font(.system(size: 12.5))
                     .foregroundStyle(.secondary)
             }
@@ -2110,7 +2181,11 @@ private struct GlobalSearchPalette: View {
                 Image(systemName: "exclamationmark.magnifyingglass")
                     .font(.system(size: 24, weight: .light))
                     .foregroundStyle(.tertiary)
-                Text(chinese ? "搜索未完全可用" : "Search is partially unavailable")
+                Text(language.localized(
+                    en: "Search is partially unavailable",
+                    zh: "搜索未完全可用",
+                    ja: "一部の検索が利用できません"
+                ))
                     .font(.system(size: 13.5, weight: .medium))
                     .foregroundStyle(.secondary)
                 Text(status)
@@ -2128,21 +2203,25 @@ private struct GlobalSearchPalette: View {
                 Image(systemName: "line.3.horizontal.decrease.circle")
                     .font(.system(size: 24, weight: .light))
                     .foregroundStyle(.tertiary)
-                Text(chinese
-                     ? "「\(results.typeFilter.title(chinese: true))」中无匹配"
-                     : "No matches in \(results.typeFilter.title(chinese: false))")
+                Text(language.localized(
+                    en: "No matches in \(results.typeFilter.title(language: .english))",
+                    zh: "「\(results.typeFilter.title(language: .simplifiedChinese))」中无匹配",
+                    ja: "「\(results.typeFilter.title(language: .japanese))」に一致する結果はありません"
+                ))
                     .font(.system(size: 13.5, weight: .medium))
                     .foregroundStyle(.secondary)
-                Text(chinese
-                     ? "全部类型下共有 \(results.unfilteredMatchCount) 个相关结果"
-                     : "\(results.unfilteredMatchCount) matches available in All Types")
+                Text(language.localized(
+                    en: "\(results.unfilteredMatchCount) matches available in All Types",
+                    zh: "全部类型下共有 \(results.unfilteredMatchCount) 个相关结果",
+                    ja: "すべての種類に \(results.unfilteredMatchCount) 件の一致があります"
+                ))
                     .font(.system(size: 11.5))
                     .foregroundStyle(.tertiary)
                 Button {
                     results.setTypeFilter(.all)
                     searchFocused = true
                 } label: {
-                    Text(chinese ? "显示全部类型" : "Show All Types")
+                    Text(language.localized(en: "Show All Types", zh: "显示全部类型", ja: "すべての種類を表示"))
                         .font(.system(size: 12, weight: .medium))
                 }
                 .buttonStyle(.borderedProminent)
@@ -2156,10 +2235,14 @@ private struct GlobalSearchPalette: View {
                 Image(systemName: "doc.text.magnifyingglass")
                     .font(.system(size: 24, weight: .light))
                     .foregroundStyle(.tertiary)
-                Text(AppLanguage.current.text("No matches"))
+                Text(language.text("No matches"))
                     .font(.system(size: 13.5, weight: .medium))
                     .foregroundStyle(.secondary)
-                Text(chinese ? "尝试更短的关键词，或按 ⌘1 / ⌘2 切换搜索范围" : "Try a shorter query or press ⌘1 / ⌘2 to switch scope")
+                Text(language.localized(
+                    en: "Try a shorter query or press ⌘1 / ⌘2 to switch scope",
+                    zh: "尝试更短的关键词，或按 ⌘1 / ⌘2 切换搜索范围",
+                    ja: "短いキーワードを試すか、⌘1 / ⌘2 で検索範囲を切り替えてください"
+                ))
                     .font(.system(size: 11.5))
                     .foregroundStyle(.tertiary)
                 if results.hasActiveWorkspace, GlobalSearchController.shouldOfferCreateNote(for: trimmedQuery) {
@@ -2167,7 +2250,11 @@ private struct GlobalSearchPalette: View {
                         GlobalSearchController.shared.createNote(named: trimmedQuery)
                     } label: {
                         Label(
-                            chinese ? "新建笔记「\(trimmedQuery)」" : "Create Note “\(trimmedQuery)”",
+                            language.localized(
+                                en: "Create Note “\(trimmedQuery)”",
+                                zh: "新建笔记「\(trimmedQuery)」",
+                                ja: "ノート「\(trimmedQuery)」を作成"
+                            ),
                             systemImage: "doc.badge.plus"
                         )
                         .font(.system(size: 12, weight: .medium))
@@ -2193,7 +2280,7 @@ private struct GlobalSearchPalette: View {
             item: item,
             index: index,
             trimmedQuery: trimmedQuery,
-            chinese: chinese,
+            language: language,
             selected: selected,
             isHovered: hovered,
             badge: itemBadge(for: item, inWorkspace: canLocateInLeafspan),
@@ -2224,7 +2311,7 @@ private struct GlobalSearchPalette: View {
                     .lineLimit(1)
 
                 if results.canRetrySearch {
-                    Button(AppLanguage.current.text("Retry")) {
+                    Button(language.text("Retry")) {
                         results.retrySearch()
                     }
                     .buttonStyle(.plain)
@@ -2237,7 +2324,9 @@ private struct GlobalSearchPalette: View {
                     .font(.system(size: 10.5))
                     .foregroundStyle(.secondary)
             } else {
-                Text(results.scope == .workspace ? (chinese ? "当前工作区" : "This Workspace") : (chinese ? "全局搜索" : "Global Search"))
+                Text(results.scope == .workspace
+                     ? language.localized(en: "This Workspace", zh: "当前工作区", ja: "このワークスペース")
+                     : language.localized(en: "Global Search", zh: "全局搜索", ja: "グローバル検索"))
                     .font(.system(size: 10.5))
                     .foregroundStyle(.tertiary)
             }
@@ -2245,11 +2334,11 @@ private struct GlobalSearchPalette: View {
             Spacer(minLength: 0)
 
             HStack(spacing: 10) {
-                Text(chinese ? "↑↓ 选择" : "↑↓ Select")
-                Text(chinese ? "↵ 打开" : "↵ Open")
-                Text(chinese ? "⌘↵ Finder" : "⌘↵ Finder")
+                Text(language.localized(en: "↑↓ Select", zh: "↑↓ 选择", ja: "↑↓ 選択"))
+                Text(language.localized(en: "↵ Open", zh: "↵ 打开", ja: "↵ 開く"))
+                Text(language.localized(en: "⌘↵ Finder", zh: "⌘↵ Finder", ja: "⌘↵ Finder"))
                 if results.hasActiveWorkspace {
-                    Text(chinese ? "⌘1/⌘2 范围" : "⌘1/⌘2 Scope")
+                    Text(language.localized(en: "⌘1/⌘2 Scope", zh: "⌘1/⌘2 范围", ja: "⌘1/⌘2 範囲"))
                 }
                 Text("Esc")
             }
