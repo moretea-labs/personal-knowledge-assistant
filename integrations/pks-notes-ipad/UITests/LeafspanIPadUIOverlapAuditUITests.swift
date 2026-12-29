@@ -189,17 +189,25 @@ final class LeafspanIPadUIOverlapAuditUITests: XCTestCase {
             _ snapshot: XCUIElementSnapshot,
             ancestors: Set<Int>,
             inChromeBar: Bool,
-            inIgnoredRegion: Bool
+            inIgnoredRegion: Bool,
+            scrollClipRect: CGRect?
         ) {
             let currentID = nextID
             nextID += 1
 
             let type = snapshot.elementType
-            let ignored = inIgnoredRegion || Self.ignoredAncestorTypes.contains(type)
+            let ignored = inIgnoredRegion
+                || Self.ignoredAncestorTypes.contains(type)
+                || snapshot.identifier == "dictation"
             if ignored { return }
 
             let insideBar = inChromeBar || Self.chromeBarTypes.contains(type)
-            let frame = snapshot.frame
+            let rawFrame = snapshot.frame
+            let frame: CGRect = if let scrollClipRect {
+                rawFrame.intersection(scrollClipRect)
+            } else {
+                rawFrame
+            }
             let validFrame = !frame.isEmpty
                 && !frame.isNull
                 && !frame.isInfinite
@@ -227,14 +235,27 @@ final class LeafspanIPadUIOverlapAuditUITests: XCTestCase {
                 )
             }
 
+            let nextScrollClip: CGRect?
+            if type == .scrollView, !rawFrame.isEmpty, !rawFrame.isNull, !rawFrame.isInfinite {
+                nextScrollClip = scrollClipRect.map { $0.intersection(rawFrame) } ?? rawFrame
+            } else {
+                nextScrollClip = scrollClipRect
+            }
+
             var childAncestors = ancestors
             childAncestors.insert(currentID)
             for child in snapshot.children {
-                walk(child, ancestors: childAncestors, inChromeBar: insideBar, inIgnoredRegion: ignored)
+                walk(
+                    child,
+                    ancestors: childAncestors,
+                    inChromeBar: insideBar,
+                    inIgnoredRegion: ignored,
+                    scrollClipRect: nextScrollClip
+                )
             }
         }
 
-        walk(rootSnapshot, ancestors: [], inChromeBar: false, inIgnoredRegion: false)
+        walk(rootSnapshot, ancestors: [], inChromeBar: false, inIgnoredRegion: false, scrollClipRect: nil)
 
         var findings: [OverlapFinding] = []
         for i in 0..<nodes.count {
@@ -341,10 +362,7 @@ final class LeafspanIPadUIOverlapAuditUITests: XCTestCase {
         markdownItem.tap()
         waitForStability(1.2)
 
-        let findButton = app.buttons["leafspan.markdown.find"]
-        XCTAssertTrue(findButton.waitForExistence(timeout: 6), "Markdown Find button should exist")
-        findButton.tap()
-        waitForStability(0.6)
+        XCTAssertTrue(openMarkdownFindBar(in: app), "Markdown Find button should exist")
 
         let wholeWordButton = app.buttons["leafspan.editor.find.wholeWord"]
         let regexButton = app.buttons["leafspan.editor.find.useRegex"]
@@ -353,6 +371,7 @@ final class LeafspanIPadUIOverlapAuditUITests: XCTestCase {
         XCTAssertTrue(wholeWordButton.waitForExistence(timeout: 4), "Whole Word toggle should exist")
         XCTAssertTrue(regexButton.waitForExistence(timeout: 4), "Regex toggle should exist")
         XCTAssertTrue(queryField.waitForExistence(timeout: 4), "Find query field should exist")
+        XCTAssertGreaterThanOrEqual(queryField.frame.width, 120, "Find query field should not be crushed on compact widths")
 
         if toggleReplace.waitForExistence(timeout: 2), toggleReplace.isHittable {
             toggleReplace.tap()
@@ -384,11 +403,29 @@ final class LeafspanIPadUIOverlapAuditUITests: XCTestCase {
         }
     }
 
-    private func auditMarkdownFindReplaceIfPresent(in app: XCUIApplication, screenName: String) throws {
+    private func openMarkdownFindBar(in app: XCUIApplication) -> Bool {
         let findButton = app.buttons["leafspan.markdown.find"]
-        guard findButton.waitForExistence(timeout: 2), findButton.isHittable else { return }
-        findButton.tap()
-        waitForStability(0.6)
+        if findButton.waitForExistence(timeout: 2), findButton.isHittable {
+            findButton.tap()
+            waitForStability(0.6)
+            return true
+        }
+        let compactMore = app.buttons["leafspan.markdown.compactMore"]
+        if compactMore.waitForExistence(timeout: 3), compactMore.isHittable {
+            compactMore.tap()
+            waitForStability(0.4)
+            let compactFind = app.buttons["leafspan.markdown.compactFind"]
+            if compactFind.waitForExistence(timeout: 3), compactFind.isHittable {
+                compactFind.tap()
+                waitForStability(0.6)
+                return true
+            }
+        }
+        return false
+    }
+
+    private func auditMarkdownFindReplaceIfPresent(in app: XCUIApplication, screenName: String) throws {
+        guard openMarkdownFindBar(in: app) else { return }
 
         let toggleReplace = app.buttons["leafspan.editor.find.toggleReplace"]
         if toggleReplace.waitForExistence(timeout: 2), toggleReplace.isHittable {

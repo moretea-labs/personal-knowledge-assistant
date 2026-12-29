@@ -653,6 +653,7 @@ struct IPadMarkdownCompactMoreMenu<OutlinePopover: View, GraphPopover: View>: Vi
                 Button(action: onFind) {
                     Label(String(localized: "Find in Document"), systemImage: "magnifyingglass")
                 }
+                .accessibilityIdentifier("leafspan.markdown.compactFind")
             }
             if let onToggleFocusMode {
                 Button(action: onToggleFocusMode) {

@@ -205,6 +205,30 @@ enum IPadEditorFindReplaceEngine {
     }
 }
 
+enum IPadEditorFindBarLayoutPolicy {
+    static let compactWidthThreshold: CGFloat = 540
+
+    static func usesCompactLayout(
+        containerWidth: CGFloat?,
+        isCompactSizeClass: Bool
+    ) -> Bool {
+        if let containerWidth, containerWidth > 0 {
+            return containerWidth < compactWidthThreshold
+        }
+        return isCompactSizeClass
+    }
+}
+
+private struct IPadFindBarWidthPreferenceKey: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        let next = nextValue()
+        if next > 0 {
+            value = next
+        }
+    }
+}
+
 struct IPadEditorFindBar: View {
     @Binding var query: String
     @Binding var replacement: String
@@ -223,7 +247,10 @@ struct IPadEditorFindBar: View {
     let onReplaceAll: () -> Void
     let onDismiss: () -> Void
 
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @FocusState private var findFieldFocused: Bool
+    @FocusState private var replaceFieldFocused: Bool
+    @State private var containerWidth: CGFloat = 0
 
     private var counterLabel: String {
         guard !query.isEmpty else { return "" }
@@ -237,144 +264,42 @@ struct IPadEditorFindBar: View {
         return regexError
     }
 
+    private var usesCompactLayout: Bool {
+        IPadEditorFindBarLayoutPolicy.usesCompactLayout(
+            containerWidth: containerWidth > 0 ? containerWidth : nil,
+            isCompactSizeClass: horizontalSizeClass == .compact
+        )
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 8) {
-                Button {
-                    withAnimation(.easeInOut(duration: 0.16)) {
-                        showsReplace.toggle()
-                    }
-                } label: {
-                    Image(systemName: showsReplace ? "chevron.down" : "chevron.right")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(theme.mutedInk)
-                        .frame(width: 28, height: 32)
-                        .contentShape(Rectangle())
+            if usesCompactLayout {
+                HStack(spacing: 8) {
+                    replaceDisclosureButton
+                    findInputBox
+                    doneButton
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel(showsReplace ? String(localized: "Hide Replace") : String(localized: "Show Replace"))
-                .accessibilityIdentifier("leafspan.editor.find.toggleReplace")
-
-                HStack(spacing: 6) {
-                    Image(systemName: "magnifyingglass")
-                        .font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(theme.mutedInk)
-
-                    TextField(String(localized: "Find in Document"), text: $query)
-                        .textFieldStyle(.plain)
-                        .font(.system(size: 14))
-                        .foregroundStyle(theme.ink)
-                        .autocorrectionDisabled()
-                        .textInputAutocapitalization(.never)
-                        .focused($findFieldFocused)
-                        .submitLabel(.search)
-                        .onSubmit {
-                            if matchCount > 0 { onNext() }
-                        }
-                        .accessibilityIdentifier("leafspan.editor.find.query")
-
-                    if activeRegexError != nil {
-                        Image(systemName: "exclamationmark.triangle.fill")
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(Color.red.opacity(0.85))
-                            .accessibilityLabel(String(localized: "Invalid regular expression"))
-                            .accessibilityIdentifier("leafspan.editor.find.regexError")
-                    } else if !query.isEmpty {
-                        Text(counterLabel)
-                            .font(.system(size: 12, weight: .medium).monospacedDigit())
-                            .foregroundStyle(matchCount == 0 ? Color.red.opacity(0.85) : theme.mutedInk)
-                            .accessibilityIdentifier("leafspan.editor.find.counter")
-                    }
-
-                    if !query.isEmpty {
-                        Button {
-                            query = ""
-                            findFieldFocused = true
-                        } label: {
-                            Image(systemName: "xmark.circle.fill")
-                                .font(.system(size: 14))
-                                .foregroundStyle(theme.mutedInk)
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(String(localized: "Clear"))
-                        .accessibilityIdentifier("leafspan.editor.find.clear")
-                    }
+                HStack(spacing: 8) {
+                    optionTogglesGroup
+                    Spacer(minLength: 8)
+                    navigationButtonsGroup
                 }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
-                .background(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .fill(theme.surface)
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .strokeBorder(
-                            activeRegexError != nil
-                                ? Color.red.opacity(0.55)
-                                : (findFieldFocused ? theme.accent.opacity(0.55) : theme.hairline),
-                            lineWidth: 1
-                        )
-                )
-
-                HStack(spacing: 4) {
-                    optionToggle(
-                        label: "Aa",
-                        isOn: $caseSensitive,
-                        accessibilityLabel: String(localized: "Match Case"),
-                        identifier: "leafspan.editor.find.caseSensitive"
-                    )
-                    optionToggle(
-                        label: "ab",
-                        isOn: $wholeWord,
-                        accessibilityLabel: String(localized: "Whole Word"),
-                        identifier: "leafspan.editor.find.wholeWord"
-                    )
-                    optionToggle(
-                        label: ".*",
-                        isOn: $useRegex,
-                        accessibilityLabel: String(localized: "Regular Expression"),
-                        identifier: "leafspan.editor.find.useRegex"
-                    )
+            } else {
+                HStack(spacing: 8) {
+                    replaceDisclosureButton
+                    findInputBox
+                    optionTogglesGroup
+                    navigationButtonsGroup
+                    doneButton
                 }
-
-                HStack(spacing: 2) {
-                    Button(action: onPrevious) {
-                        Image(systemName: "chevron.up")
-                            .font(.system(size: 13, weight: .semibold))
-                            .frame(width: 32, height: 32)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(matchCount > 0 ? theme.ink : theme.mutedInk.opacity(0.45))
-                    .disabled(matchCount == 0)
-                    .accessibilityLabel(String(localized: "Previous Match"))
-                    .accessibilityIdentifier("leafspan.editor.find.previous")
-
-                    Button(action: onNext) {
-                        Image(systemName: "chevron.down")
-                            .font(.system(size: 13, weight: .semibold))
-                            .frame(width: 32, height: 32)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(matchCount > 0 ? theme.ink : theme.mutedInk.opacity(0.45))
-                    .disabled(matchCount == 0)
-                    .accessibilityLabel(String(localized: "Next Match"))
-                    .accessibilityIdentifier("leafspan.editor.find.next")
-                }
-
-                Button(String(localized: "Done"), action: onDismiss)
-                    .buttonStyle(.plain)
-                    .font(.system(size: 14, weight: .medium))
-                    .foregroundStyle(theme.accent)
-                    .keyboardShortcut(.cancelAction)
-                    .accessibilityIdentifier("leafspan.editor.find.done")
             }
 
             if let activeRegexError {
                 HStack(spacing: 6) {
-                    Color.clear
-                        .frame(width: 28, height: 1)
+                    if !usesCompactLayout {
+                        Color.clear
+                            .frame(width: 28, height: 1)
+                    }
                     Image(systemName: "exclamationmark.triangle.fill")
                         .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(Color.red.opacity(0.85))
@@ -389,8 +314,10 @@ struct IPadEditorFindBar: View {
 
             if showsReplace {
                 HStack(spacing: 8) {
-                    Color.clear
-                        .frame(width: 28, height: 1)
+                    if !usesCompactLayout {
+                        Color.clear
+                            .frame(width: 28, height: 1)
+                    }
 
                     HStack(spacing: 6) {
                         Image(systemName: "arrow.triangle.2.circlepath")
@@ -403,12 +330,14 @@ struct IPadEditorFindBar: View {
                             .foregroundStyle(theme.ink)
                             .autocorrectionDisabled()
                             .textInputAutocapitalization(.never)
+                            .focused($replaceFieldFocused)
                             .submitLabel(.done)
                             .onSubmit {
                                 if matchCount > 0 { onReplaceCurrent() }
                             }
                             .accessibilityIdentifier("leafspan.editor.find.replacement")
                     }
+                    .frame(minWidth: 80, maxWidth: .infinity)
                     .padding(.horizontal, 10)
                     .padding(.vertical, 6)
                     .background(
@@ -417,12 +346,17 @@ struct IPadEditorFindBar: View {
                     )
                     .overlay(
                         RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .strokeBorder(theme.hairline, lineWidth: 1)
+                            .strokeBorder(
+                                replaceFieldFocused ? theme.accent.opacity(0.55) : theme.hairline,
+                                lineWidth: 1
+                            )
                     )
 
                     Button(String(localized: "Replace"), action: onReplaceCurrent)
                         .buttonStyle(.plain)
                         .font(.system(size: 13, weight: .medium))
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
                         .foregroundStyle(matchCount > 0 ? theme.ink : theme.mutedInk.opacity(0.45))
                         .padding(.horizontal, 10)
                         .padding(.vertical, 6)
@@ -440,6 +374,8 @@ struct IPadEditorFindBar: View {
                     Button(String(localized: "Replace All"), action: onReplaceAll)
                         .buttonStyle(.plain)
                         .font(.system(size: 13, weight: .medium))
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
                         .foregroundStyle(matchCount > 0 ? theme.accent : theme.mutedInk.opacity(0.45))
                         .padding(.horizontal, 10)
                         .padding(.vertical, 6)
@@ -459,6 +395,16 @@ struct IPadEditorFindBar: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
+        .background(
+            GeometryReader { proxy in
+                Color.clear.preference(key: IPadFindBarWidthPreferenceKey.self, value: proxy.size.width)
+            }
+        )
+        .onPreferenceChange(IPadFindBarWidthPreferenceKey.self) { width in
+            if width > 0, abs(containerWidth - width) > 0.5 {
+                containerWidth = width
+            }
+        }
         .background(theme.sidebarCanvas)
         .overlay(alignment: .bottom) {
             Rectangle()
@@ -471,6 +417,154 @@ struct IPadEditorFindBar: View {
         .onChange(of: focusTrigger) { _, _ in
             DispatchQueue.main.async { findFieldFocused = true }
         }
+    }
+
+    private var replaceDisclosureButton: some View {
+        Button {
+            withAnimation(.easeInOut(duration: 0.16)) {
+                showsReplace.toggle()
+            }
+            if showsReplace {
+                DispatchQueue.main.async { replaceFieldFocused = true }
+            }
+        } label: {
+            Image(systemName: showsReplace ? "chevron.down" : "chevron.right")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(theme.mutedInk)
+                .frame(width: 28, height: 32)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(showsReplace ? String(localized: "Hide Replace") : String(localized: "Show Replace"))
+        .accessibilityIdentifier("leafspan.editor.find.toggleReplace")
+    }
+
+    private var findInputBox: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(theme.mutedInk)
+
+            TextField(String(localized: "Find in Document"), text: $query)
+                .textFieldStyle(.plain)
+                .font(.system(size: 14))
+                .foregroundStyle(theme.ink)
+                .autocorrectionDisabled()
+                .textInputAutocapitalization(.never)
+                .focused($findFieldFocused)
+                .submitLabel(.search)
+                .onSubmit {
+                    if matchCount > 0 { onNext() }
+                }
+                .accessibilityIdentifier("leafspan.editor.find.query")
+
+            if activeRegexError != nil {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(Color.red.opacity(0.85))
+                    .accessibilityLabel(String(localized: "Invalid regular expression"))
+                    .accessibilityIdentifier("leafspan.editor.find.regexError")
+            } else if !query.isEmpty {
+                Text(counterLabel)
+                    .font(.system(size: 12, weight: .medium).monospacedDigit())
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .foregroundStyle(matchCount == 0 ? Color.red.opacity(0.85) : theme.mutedInk)
+                    .accessibilityIdentifier("leafspan.editor.find.counter")
+            }
+
+            if !query.isEmpty {
+                Button {
+                    query = ""
+                    findFieldFocused = true
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 14))
+                        .foregroundStyle(theme.mutedInk)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(String(localized: "Clear"))
+                .accessibilityIdentifier("leafspan.editor.find.clear")
+            }
+        }
+        .frame(minWidth: 100, maxWidth: .infinity)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .background(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(theme.surface)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .strokeBorder(
+                    activeRegexError != nil
+                        ? Color.red.opacity(0.55)
+                        : (findFieldFocused ? theme.accent.opacity(0.55) : theme.hairline),
+                    lineWidth: 1
+                )
+        )
+    }
+
+    private var optionTogglesGroup: some View {
+        HStack(spacing: 4) {
+            optionToggle(
+                label: "Aa",
+                isOn: $caseSensitive,
+                accessibilityLabel: String(localized: "Match Case"),
+                identifier: "leafspan.editor.find.caseSensitive"
+            )
+            optionToggle(
+                label: "ab",
+                isOn: $wholeWord,
+                accessibilityLabel: String(localized: "Whole Word"),
+                identifier: "leafspan.editor.find.wholeWord"
+            )
+            optionToggle(
+                label: ".*",
+                isOn: $useRegex,
+                accessibilityLabel: String(localized: "Regular Expression"),
+                identifier: "leafspan.editor.find.useRegex"
+            )
+        }
+    }
+
+    private var navigationButtonsGroup: some View {
+        HStack(spacing: 2) {
+            Button(action: onPrevious) {
+                Image(systemName: "chevron.up")
+                    .font(.system(size: 13, weight: .semibold))
+                    .frame(width: 32, height: 32)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(matchCount > 0 ? theme.ink : theme.mutedInk.opacity(0.45))
+            .disabled(matchCount == 0)
+            .accessibilityLabel(String(localized: "Previous Match"))
+            .accessibilityIdentifier("leafspan.editor.find.previous")
+
+            Button(action: onNext) {
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 13, weight: .semibold))
+                    .frame(width: 32, height: 32)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(matchCount > 0 ? theme.ink : theme.mutedInk.opacity(0.45))
+            .disabled(matchCount == 0)
+            .accessibilityLabel(String(localized: "Next Match"))
+            .accessibilityIdentifier("leafspan.editor.find.next")
+        }
+    }
+
+    private var doneButton: some View {
+        Button(String(localized: "Done"), action: onDismiss)
+            .buttonStyle(.plain)
+            .font(.system(size: 14, weight: .medium))
+            .lineLimit(1)
+            .fixedSize(horizontal: true, vertical: false)
+            .foregroundStyle(theme.accent)
+            .keyboardShortcut(.cancelAction)
+            .accessibilityIdentifier("leafspan.editor.find.done")
     }
 
     private func optionToggle(

@@ -225,4 +225,45 @@ final class LeafspanIPadEditorFindReplaceTests: XCTestCase {
         session.dismiss()
         XCTAssertNil(session.regexError)
     }
+
+    func testFindBarLayoutPolicyAdaptsForCompactAndNarrowSplitContainers() {
+        XCTAssertTrue(
+            IPadEditorFindBarLayoutPolicy.usesCompactLayout(
+                containerWidth: nil,
+                isCompactSizeClass: true
+            )
+        )
+        XCTAssertFalse(
+            IPadEditorFindBarLayoutPolicy.usesCompactLayout(
+                containerWidth: nil,
+                isCompactSizeClass: false
+            )
+        )
+        // iPhone portrait (~375-430pt) and iPad split-editor pane (~400-510pt) use compact layout.
+        XCTAssertTrue(
+            IPadEditorFindBarLayoutPolicy.usesCompactLayout(
+                containerWidth: 393,
+                isCompactSizeClass: true
+            )
+        )
+        XCTAssertTrue(
+            IPadEditorFindBarLayoutPolicy.usesCompactLayout(
+                containerWidth: 440,
+                isCompactSizeClass: false
+            )
+        )
+        // iPhone landscape (~667+pt) and full-width iPad (~768+pt) use single-row layout.
+        XCTAssertFalse(
+            IPadEditorFindBarLayoutPolicy.usesCompactLayout(
+                containerWidth: 667,
+                isCompactSizeClass: true
+            )
+        )
+        XCTAssertFalse(
+            IPadEditorFindBarLayoutPolicy.usesCompactLayout(
+                containerWidth: IPadEditorFindBarLayoutPolicy.compactWidthThreshold,
+                isCompactSizeClass: false
+            )
+        )
+    }
 }
