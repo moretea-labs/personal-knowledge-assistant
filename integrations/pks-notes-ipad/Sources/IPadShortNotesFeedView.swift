@@ -212,15 +212,22 @@ struct IPadShortNotesFeedView: View {
                 showsLegacyMigrationBanner = hasLegacy
             }
         }
+        .onAppear {
+            reconcileActiveFilter()
+        }
+        .onChange(of: appLock.contentProtectedNotePaths) { _, _ in
+            reconcileActiveFilter()
+        }
         .onChange(of: workspace.shortNotes) { _, notes in
-            activeFilter = IPadShortNotesFeedFilterPolicy.reconciledFilter(activeFilter, for: notes)
-            guard isSelectingForMerge else { return }
-            let validURLs = Set(notes.compactMap { documentForNote($0)?.url.standardizedFileURL })
-            mergeSelection.formIntersection(validURLs)
-            if validURLs.count < 2 {
-                isSelectingForMerge = false
-                mergeSelection.removeAll()
+            if isSelectingForMerge {
+                let validURLs = Set(notes.compactMap { documentForNote($0)?.url.standardizedFileURL })
+                mergeSelection.formIntersection(validURLs)
+                if validURLs.count < 2 {
+                    isSelectingForMerge = false
+                    mergeSelection.removeAll()
+                }
             }
+            reconcileActiveFilter()
         }
     }
 
@@ -264,9 +271,11 @@ struct IPadShortNotesFeedView: View {
             if workspace.shortNotes.count >= 2 {
                 Button {
                     withAnimation(.easeInOut(duration: 0.15)) {
-                        activeFilter = IPadShortNotesFeedFilterPolicy.filterForEnteringMerge(
+                        activeFilter = IPadLockedNotePrivacyPolicy.shortNoteFilterForEnteringMerge(
                             current: activeFilter,
-                            notes: workspace.shortNotes
+                            notes: workspace.shortNotes,
+                            workspaceRoot: workspace.root,
+                            protectedPaths: appLock.contentProtectedNotePaths
                         )
                         isSelectingForMerge = true
                         mergeSelection.removeAll()
@@ -722,9 +731,11 @@ struct IPadShortNotesFeedView: View {
         ) {
             Button {
                 withAnimation(.easeInOut(duration: 0.15)) {
-                    activeFilter = IPadShortNotesFeedFilterPolicy.filterForEnteringMerge(
+                    activeFilter = IPadLockedNotePrivacyPolicy.shortNoteFilterForEnteringMerge(
                         current: activeFilter,
-                        notes: workspace.shortNotes
+                        notes: workspace.shortNotes,
+                        workspaceRoot: workspace.root,
+                        protectedPaths: appLock.contentProtectedNotePaths
                     )
                     isSelectingForMerge = true
                     toggleMergeSelection(doc.url)
@@ -796,6 +807,24 @@ struct IPadShortNotesFeedView: View {
                     workspace.errorMessage = error.localizedDescription
                 }
             }
+        }
+    }
+
+    private func reconcileActiveFilter() {
+        if isSelectingForMerge {
+            activeFilter = IPadLockedNotePrivacyPolicy.shortNoteFilterForEnteringMerge(
+                current: activeFilter,
+                notes: workspace.shortNotes,
+                workspaceRoot: workspace.root,
+                protectedPaths: appLock.contentProtectedNotePaths
+            )
+        } else {
+            activeFilter = IPadLockedNotePrivacyPolicy.reconciledShortNoteFilter(
+                activeFilter,
+                for: workspace.shortNotes,
+                workspaceRoot: workspace.root,
+                protectedPaths: appLock.contentProtectedNotePaths
+            )
         }
     }
 

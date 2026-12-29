@@ -180,6 +180,38 @@ enum IPadLockedNotePrivacyPolicy {
         return LeafspanShortNotesFilter.filter(base, by: filter)
     }
 
+    static func reconciledShortNoteFilter(
+        _ current: LeafspanShortNotesFilter,
+        for notes: [LeafspanShortNote],
+        workspaceRoot: URL?,
+        protectedPaths: Set<String>
+    ) -> LeafspanShortNotesFilter {
+        let visibleNotes = visibleShortNotesForMetadata(
+            notes,
+            workspaceRoot: workspaceRoot,
+            protectedPaths: protectedPaths
+        )
+        return LeafspanShortNotesFilter.reconciled(current, for: visibleNotes)
+    }
+
+    static func shortNoteFilterForEnteringMerge(
+        current: LeafspanShortNotesFilter,
+        notes: [LeafspanShortNote],
+        workspaceRoot: URL?,
+        protectedPaths: Set<String>
+    ) -> LeafspanShortNotesFilter {
+        guard LeafspanShortNotesFilter.canEnterMerge(itemCount: notes.count) else {
+            return current
+        }
+        let visibleFiltered = filterShortNotes(
+            notes,
+            by: current,
+            workspaceRoot: workspaceRoot,
+            protectedPaths: protectedPaths
+        )
+        return visibleFiltered.count >= 2 ? current : .all
+    }
+
     static func widgetVisibleShortNotes(
         _ notes: [LeafspanShortNote],
         workspaceRoot: URL,

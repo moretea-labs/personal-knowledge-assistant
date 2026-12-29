@@ -612,6 +612,154 @@ final class LeafspanIPadAppLockTests: XCTestCase {
         )
     }
 
+    func testShortNoteFilterReconciliationAndMergeEntryRespectLockedNotes() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("leafspan-shortnote-lock-filter-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let shortFolder = root.appendingPathComponent(LeafspanShortNoteParser.folderName, isDirectory: true)
+        try FileManager.default.createDirectory(at: shortFolder, withIntermediateDirectories: true)
+
+        let secretWorkURL = shortFolder.appendingPathComponent("2026-12-29-090000.md")
+        let publicWorkURL = shortFolder.appendingPathComponent("2026-12-29-090500.md")
+        let publicExtraWorkURL = shortFolder.appendingPathComponent("2026-12-29-091000.md")
+        try "Secret work note".write(to: secretWorkURL, atomically: true, encoding: .utf8)
+        try "Public work note".write(to: publicWorkURL, atomically: true, encoding: .utf8)
+        try "Second public work note".write(to: publicExtraWorkURL, atomically: true, encoding: .utf8)
+
+        let now = Date()
+        let secretNote = LeafspanShortNote(
+            id: "s-secret",
+            relativePath: "\(LeafspanShortNoteParser.folderName)/\(secretWorkURL.lastPathComponent)",
+            title: "Secret",
+            body: "Secret work note",
+            previewText: "Secret work note",
+            tags: ["secret", "work"],
+            isPinned: true,
+            createdAt: now,
+            modifiedAt: now,
+            source: "voice"
+        )
+        let publicNote = LeafspanShortNote(
+            id: "s-public-1",
+            relativePath: "\(LeafspanShortNoteParser.folderName)/\(publicWorkURL.lastPathComponent)",
+            title: "Public 1",
+            body: "Public work note",
+            previewText: "Public work note",
+            tags: ["work"],
+            isPinned: false,
+            createdAt: now,
+            modifiedAt: now,
+            source: "quick-capture"
+        )
+        let publicExtraNote = LeafspanShortNote(
+            id: "s-public-2",
+            relativePath: "\(LeafspanShortNoteParser.folderName)/\(publicExtraWorkURL.lastPathComponent)",
+            title: "Public 2",
+            body: "Second public work note",
+            previewText: "Second public work note",
+            tags: ["work"],
+            isPinned: false,
+            createdAt: now,
+            modifiedAt: now,
+            source: "quick-capture"
+        )
+
+        let controller = makeController()
+        evaluator.nextResult = .authenticated
+        let lockedSecret = await controller.setNoteLocked(true, for: secretWorkURL, title: "Secret")
+        XCTAssertTrue(lockedSecret)
+
+        let twoNotes = [secretNote, publicNote]
+        let protected = controller.contentProtectedNotePaths
+
+        // Filters matching only locked notes must reconcile back to .all instead of stranding an empty list.
+        XCTAssertEqual(
+            IPadLockedNotePrivacyPolicy.reconciledShortNoteFilter(
+                .tag("secret"),
+                for: twoNotes,
+                workspaceRoot: root,
+                protectedPaths: protected
+            ),
+            .all
+        )
+        XCTAssertEqual(
+            IPadLockedNotePrivacyPolicy.reconciledShortNoteFilter(
+                .pinned,
+                for: twoNotes,
+                workspaceRoot: root,
+                protectedPaths: protected
+            ),
+            .all
+        )
+        XCTAssertEqual(
+            IPadLockedNotePrivacyPolicy.reconciledShortNoteFilter(
+                .voice,
+                for: twoNotes,
+                workspaceRoot: root,
+                protectedPaths: protected
+            ),
+            .all
+        )
+        // Filters still backed by at least one unlocked note remain active outside merge mode.
+        XCTAssertEqual(
+            IPadLockedNotePrivacyPolicy.reconciledShortNoteFilter(
+                .tag("work"),
+                for: twoNotes,
+                workspaceRoot: root,
+                protectedPaths: protected
+            ),
+            .tag("work")
+        )
+
+        // Entering merge when only 1 unlocked note matches .tag("work") must reset to .all
+        // so both cards (including the locked card) are visible and selectable.
+        XCTAssertEqual(
+            IPadLockedNotePrivacyPolicy.shortNoteFilterForEnteringMerge(
+                current: .tag("work"),
+                notes: twoNotes,
+                workspaceRoot: root,
+                protectedPaths: protected
+            ),
+            .all
+        )
+
+        // When >= 2 unlocked notes match the active tag, merge entry preserves the filter.
+        let threeNotes = [secretNote, publicNote, publicExtraNote]
+        XCTAssertEqual(
+            IPadLockedNotePrivacyPolicy.shortNoteFilterForEnteringMerge(
+                current: .tag("work"),
+                notes: threeNotes,
+                workspaceRoot: root,
+                protectedPaths: protected
+            ),
+            .tag("work")
+        )
+
+        // Unlocking the protected note in-session restores tag/pinned/voice filter retention.
+        let unlocked = await controller.unlockNote(at: secretWorkURL, title: "Secret")
+        XCTAssertTrue(unlocked)
+        XCTAssertEqual(
+            IPadLockedNotePrivacyPolicy.reconciledShortNoteFilter(
+                .pinned,
+                for: twoNotes,
+                workspaceRoot: root,
+                protectedPaths: controller.contentProtectedNotePaths
+            ),
+            .pinned
+        )
+        XCTAssertEqual(
+            IPadLockedNotePrivacyPolicy.shortNoteFilterForEnteringMerge(
+                current: .tag("work"),
+                notes: twoNotes,
+                workspaceRoot: root,
+                protectedPaths: controller.contentProtectedNotePaths
+            ),
+            .tag("work")
+        )
+    }
+
     func testLocalGraphIndexBuilderAndBacklinksRespectLockedNotes() async throws {
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent("leafspan-lock-graph-\(UUID().uuidString)", isDirectory: true)
