@@ -1108,3 +1108,4 @@
 "Synced %lld new highlights to Mind Map" = "Synced %lld new highlights to Mind Map";
 "No new PDF highlights to sync." = "No new PDF highlights to sync.";
 "Version history could not be moved with this item." = "Version history could not be moved with this item.";
+"Unable to create note." = "Unable to create note.";

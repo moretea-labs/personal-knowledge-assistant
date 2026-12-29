@@ -1108,3 +1108,4 @@
 "Synced %lld new highlights to Mind Map" = "%lld 件の新しいハイライトをマインドマップに同期しました";
 "No new PDF highlights to sync." = "同期する新しい PDF ハイライトはありません。";
 "Version history could not be moved with this item." = "この項目と一緒にバージョン履歴を移動できませんでした。";
+"Unable to create note." = "ノートを作成できませんでした。";

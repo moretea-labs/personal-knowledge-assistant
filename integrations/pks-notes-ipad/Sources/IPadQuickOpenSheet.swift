@@ -129,6 +129,18 @@ enum IPadQuickOpenSearchPolicy {
         return !LeafspanTagIndex.isMetadataQuery(trimmed)
     }
 
+    static func shouldApplySearchResult(
+        capturedRootURL: URL,
+        currentRootURL: URL?,
+        capturedQuery: String,
+        currentQuery: String
+    ) -> Bool {
+        guard let currentRootURL else { return false }
+        let sameRoot = LeafspanWorkspaceIdentity.canonicalRoot(currentRootURL)
+            == LeafspanWorkspaceIdentity.canonicalRoot(capturedRootURL)
+        return sameRoot && currentQuery.trimmingCharacters(in: .whitespacesAndNewlines) == capturedQuery
+    }
+
     static func mergeHits(
         metadataHits: [LeafspanSearchHit] = [],
         searchHits: [LeafspanSearchHit],
@@ -182,6 +194,7 @@ struct IPadQuickOpenSheet: View {
     @State private var visibleLimit = 20
     @State private var isSearching = false
     @State private var searchTask: Task<Void, Never>?
+    @State private var createNoteError: String?
     @FocusState private var isQueryFocused: Bool
 
     private var trimmedQuery: String {
@@ -292,8 +305,10 @@ struct IPadQuickOpenSheet: View {
                             Button {
                                 if let created = workspace.createNewNote(title: trimmedQuery) {
                                     foundation.updateSession(document: created) { $0.presentationMode = .edit }
+                                    dismiss()
+                                } else {
+                                    createNoteError = workspace.errorMessage ?? String(localized: "Unable to create note.")
                                 }
-                                dismiss()
                             } label: {
                                 Label(
                                     String(format: String(localized: "Create “%@”"), trimmedQuery),
@@ -331,6 +346,37 @@ struct IPadQuickOpenSheet: View {
         }
         .onChange(of: query) { _, newValue in
             runSearch(newValue)
+        }
+        .onChange(of: appLock.contentProtectedNotePaths) { _, liveProtected in
+            results = IPadLockedNotePrivacyPolicy.sanitizedHits(
+                results,
+                protectedPaths: liveProtected,
+                resolveURL: { hit in
+                    (workspace.document(withID: hit.uri) ?? hit.localFileURL.flatMap { workspace.document(at: $0) })?.url
+                }
+            )
+        }
+        .onChange(of: workspace.root?.standardizedFileURL) { _, _ in
+            searchTask?.cancel()
+            results = []
+            isSearching = false
+            createNoteError = nil
+            if !trimmedQuery.isEmpty {
+                runSearch(query)
+            }
+        }
+        .alert(
+            String(localized: "Action Failed"),
+            isPresented: Binding(
+                get: { createNoteError != nil },
+                set: { if !$0 { createNoteError = nil } }
+            )
+        ) {
+            Button(String(localized: "OK"), role: .cancel) {
+                createNoteError = nil
+            }
+        } message: {
+            Text(createNoteError ?? "")
         }
         .onDisappear {
             searchTask?.cancel()
@@ -579,7 +625,13 @@ struct IPadQuickOpenSheet: View {
                     ).hits
                 return (hits, Set(searchableEntries.map(\.id)))
             }.value
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled,
+                  IPadQuickOpenSearchPolicy.shouldApplySearchResult(
+                      capturedRootURL: root,
+                      currentRootURL: workspace.root,
+                      capturedQuery: cleaned,
+                      currentQuery: query
+                  ) else { return }
             let liveProtected = appLock.contentProtectedNotePaths
             let rawMerged = IPadQuickOpenSearchPolicy.mergeHits(
                 metadataHits: metadataHits,

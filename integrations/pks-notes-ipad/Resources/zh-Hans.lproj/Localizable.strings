@@ -1108,3 +1108,4 @@
 "Synced %lld new highlights to Mind Map" = "已增量同步 %lld 条新批注到思维导图";
 "No new PDF highlights to sync." = "没有可同步的新 PDF 批注。";
 "Version history could not be moved with this item." = "无法随此项一起移动版本历史。";
+"Unable to create note." = "无法创建笔记。";

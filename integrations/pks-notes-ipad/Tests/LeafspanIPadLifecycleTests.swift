@@ -4799,4 +4799,124 @@ final class LeafspanIPadLifecycleTests: XCTestCase {
         XCTAssertEqual(finalWrites.map(\.standardizedFileURL), [newPDF.standardizedFileURL])
         XCTAssertFalse(session.hasPendingSave)
     }
+
+    func testLocalGraphActiveSourceAndContainmentGuards() throws {
+        let root = tempWorkspace.appendingPathComponent("GraphRoot", isDirectory: true)
+        let otherRoot = tempWorkspace.appendingPathComponent("OtherGraphRoot", isDirectory: true)
+        let subfolder = root.appendingPathComponent("Sub", isDirectory: true)
+        try FileManager.default.createDirectory(at: subfolder, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: otherRoot, withIntermediateDirectories: true)
+
+        let centerURL = root.appendingPathComponent("RootNote.md")
+        let focusedURL = subfolder.appendingPathComponent("Focused.md")
+        let escapedURL = otherRoot.appendingPathComponent("Secret.md")
+        try Data("# Root\n".utf8).write(to: centerURL)
+        try Data("# Focused\n".utf8).write(to: focusedURL)
+        try Data("# Secret\n".utf8).write(to: escapedURL)
+
+        let symlinkURL = root.appendingPathComponent("EscapeLink.md")
+        try FileManager.default.createSymbolicLink(at: symlinkURL, withDestinationURL: escapedURL)
+
+        // When unfocused, activeSourceURL keeps centerURL.
+        XCTAssertEqual(
+            IPadLocalGraphIndexBuilder.activeSourceURL(
+                centerURL: centerURL,
+                focusedRelativePath: nil,
+                workspaceRoot: root
+            ).standardizedFileURL,
+            centerURL.standardizedFileURL
+        )
+
+        // When focused on a nested note, broken-link creation resolves relative to that subfolder.
+        let activeFocused = IPadLocalGraphIndexBuilder.activeSourceURL(
+            centerURL: centerURL,
+            focusedRelativePath: "Sub/Focused.md",
+            workspaceRoot: root
+        )
+        XCTAssertEqual(
+            LeafspanWorkspaceIdentity.canonicalRoot(activeFocused),
+            LeafspanWorkspaceIdentity.canonicalRoot(focusedURL)
+        )
+
+        // Traversal and escaping symlinks are rejected and fall back safely.
+        XCTAssertNil(
+            IPadLocalGraphIndexBuilder.containedDocumentURL(
+                forRelativePath: "../OtherGraphRoot/Secret.md",
+                in: root
+            )
+        )
+        XCTAssertNil(
+            IPadLocalGraphIndexBuilder.containedDocumentURL(
+                forRelativePath: "EscapeLink.md",
+                in: root
+            )
+        )
+        XCTAssertEqual(
+            IPadLocalGraphIndexBuilder.activeSourceURL(
+                centerURL: centerURL,
+                focusedRelativePath: "../OtherGraphRoot/Secret.md",
+                workspaceRoot: root
+            ).standardizedFileURL,
+            centerURL.standardizedFileURL
+        )
+
+        XCTAssertTrue(
+            IPadLocalGraphIndexBuilder.shouldApplyRebuiltIndex(
+                capturedRootURL: root,
+                currentWorkspaceRoot: root
+            )
+        )
+        XCTAssertFalse(
+            IPadLocalGraphIndexBuilder.shouldApplyRebuiltIndex(
+                capturedRootURL: root,
+                currentWorkspaceRoot: otherRoot
+            )
+        )
+        XCTAssertFalse(
+            IPadLocalGraphIndexBuilder.shouldApplyRebuiltIndex(
+                capturedRootURL: root,
+                currentWorkspaceRoot: nil
+            )
+        )
+    }
+
+    func testQuickOpenSearchResultGuardRejectsStaleWorkspaceAndQuery() throws {
+        let rootA = tempWorkspace.appendingPathComponent("QuickOpenA", isDirectory: true)
+        let rootB = tempWorkspace.appendingPathComponent("QuickOpenB", isDirectory: true)
+        try FileManager.default.createDirectory(at: rootA, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: rootB, withIntermediateDirectories: true)
+
+        XCTAssertTrue(
+            IPadQuickOpenSearchPolicy.shouldApplySearchResult(
+                capturedRootURL: rootA,
+                currentRootURL: rootA,
+                capturedQuery: "design",
+                currentQuery: "  design  "
+            )
+        )
+        XCTAssertFalse(
+            IPadQuickOpenSearchPolicy.shouldApplySearchResult(
+                capturedRootURL: rootA,
+                currentRootURL: rootB,
+                capturedQuery: "design",
+                currentQuery: "design"
+            )
+        )
+        XCTAssertFalse(
+            IPadQuickOpenSearchPolicy.shouldApplySearchResult(
+                capturedRootURL: rootA,
+                currentRootURL: nil,
+                capturedQuery: "design",
+                currentQuery: "design"
+            )
+        )
+        XCTAssertFalse(
+            IPadQuickOpenSearchPolicy.shouldApplySearchResult(
+                capturedRootURL: rootA,
+                currentRootURL: rootA,
+                capturedQuery: "design",
+                currentQuery: "designs"
+            )
+        )
+    }
 }

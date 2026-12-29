@@ -93,6 +93,23 @@ enum IPadLocalGraphIndexBuilder {
         updated.upsert(liveDoc)
         return updated
     }
+
+    static func activeSourceURL(centerURL: URL, focusedRelativePath: String?, workspaceRoot: URL?) -> URL {
+        guard let workspaceRoot, let focusedRelativePath else { return centerURL }
+        return containedDocumentURL(forRelativePath: focusedRelativePath, in: workspaceRoot) ?? centerURL
+    }
+
+    static func containedDocumentURL(forRelativePath relativePath: String, in workspaceRoot: URL) -> URL? {
+        let canonicalRoot = LeafspanWorkspaceIdentity.canonicalRoot(workspaceRoot)
+        let candidate = canonicalRoot.appendingPathComponent(relativePath).standardizedFileURL
+        guard case .success = LeafspanPathSecurity.validateContainedURL(candidate, in: canonicalRoot, allowSymlinks: false) else { return nil }
+        return candidate
+    }
+
+    static func shouldApplyRebuiltIndex(capturedRootURL: URL, currentWorkspaceRoot: URL?) -> Bool {
+        guard let currentWorkspaceRoot else { return false }
+        return LeafspanWorkspaceIdentity.canonicalRoot(currentWorkspaceRoot) == LeafspanWorkspaceIdentity.canonicalRoot(capturedRootURL)
+    }
 }
 
 enum IPadLocalGraphDisplayState: Equatable {
@@ -187,6 +204,10 @@ struct IPadLocalGraphPopover: View {
         }
         guard let workspaceRoot else { return nil }
         return Self.relativePath(of: centerURL, in: workspaceRoot)
+    }
+
+    private var activeCenterURL: URL {
+        IPadLocalGraphIndexBuilder.activeSourceURL(centerURL: centerURL, focusedRelativePath: activeCenterRelativePath, workspaceRoot: workspaceRoot)
     }
 
     private var documentGraph: LeafspanDocumentLinkGraph? {
@@ -311,6 +332,7 @@ struct IPadLocalGraphPopover: View {
         .onChange(of: centerURL) { _, newURL in
             focusedRelativePath = nil
             expandedPaths.removeAll()
+            brokenLinkCreationError = nil
             if let workspaceRoot, let existing = workspaceIndex {
                 workspaceIndex = IPadLocalGraphIndexBuilder.overlayCenterDraft(
                     into: existing,
@@ -320,6 +342,13 @@ struct IPadLocalGraphPopover: View {
                     protectedPaths: protectedPaths
                 )
             }
+        }
+        .onChange(of: workspaceRoot?.standardizedFileURL) { _, _ in
+            focusedRelativePath = nil
+            expandedPaths.removeAll()
+            locateQuery = ""
+            brokenLinkCreationError = nil
+            workspaceIndex = nil
         }
         .onChange(of: markdown) { _, newMarkdown in
             guard let workspaceRoot, let existing = workspaceIndex else { return }
@@ -369,7 +398,7 @@ struct IPadLocalGraphPopover: View {
                     protectedPaths: currentProtected
                 )
             }.value
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, IPadLocalGraphIndexBuilder.shouldApplyRebuiltIndex(capturedRootURL: rootURL, currentWorkspaceRoot: workspaceRoot) else { return }
             workspaceIndex = IPadLocalGraphIndexBuilder.overlayCenterDraft(
                 into: rebuilt,
                 workspaceRoot: rootURL,
@@ -482,7 +511,7 @@ struct IPadLocalGraphPopover: View {
                                         .font(.subheadline.weight(.medium))
                                         .foregroundStyle(.primary)
                                         .lineLimit(1)
-                                    if protectedRelativePaths.contains(node.relativePath) {
+                                    if protectedRelativePaths.contains(LeafspanWorkspaceIndex.normalizeRelativePath(node.relativePath)) {
                                         Image(systemName: "lock.fill")
                                             .font(.system(size: 10, weight: .semibold))
                                             .foregroundStyle(accentColor)
@@ -507,8 +536,8 @@ struct IPadLocalGraphPopover: View {
 
                     if horizontalSizeClass != .compact, let onOpenSideBySide, let workspaceRoot {
                         Button {
-                            let target = workspaceRoot.appendingPathComponent(node.relativePath).standardizedFileURL.path
-                            onOpenSideBySide(target)
+                            guard let target = IPadLocalGraphIndexBuilder.containedDocumentURL(forRelativePath: node.relativePath, in: workspaceRoot) else { return }
+                            onOpenSideBySide(target.path)
                         } label: {
                             Image(systemName: "rectangle.split.2x1")
                                 .font(.subheadline)
@@ -553,17 +582,18 @@ struct IPadLocalGraphPopover: View {
                 .foregroundStyle(.orange)
                 .padding(.horizontal, 14)
             ForEach(broken.prefix(5)) { item in
+                let sourceURL = activeCenterURL
                 if let workspaceRoot,
                    LeafspanBrokenLinkNoteCreator.proposedNoteURL(
                        for: item.link.rawTarget,
-                       relativeTo: centerURL,
+                       relativeTo: sourceURL,
                        workspaceRoot: workspaceRoot
                    ) != nil {
                     Button {
                         do {
                             let created = try LeafspanBrokenLinkNoteCreator.createMissingNote(
                                 for: item.link.rawTarget,
-                                relativeTo: centerURL,
+                                relativeTo: sourceURL,
                                 workspaceRoot: workspaceRoot
                             )
                             onSelectPath(created.path)
@@ -638,11 +668,9 @@ struct IPadLocalGraphPopover: View {
                         .padding(.horizontal, 14)
 
                     ForEach(item.ambiguousCandidates, id: \.self) { candidate in
-                        if let workspaceRoot {
+                        if let workspaceRoot, let candidateURL = IPadLocalGraphIndexBuilder.containedDocumentURL(forRelativePath: candidate, in: workspaceRoot) {
                             Button {
-                                onSelectPath(
-                                    workspaceRoot.standardizedFileURL.appendingPathComponent(candidate).path
-                                )
+                                onSelectPath(candidateURL.path)
                             } label: {
                                 HStack(spacing: 6) {
                                     Image(systemName: "doc.text")
@@ -755,9 +783,8 @@ struct IPadLocalGraphPopover: View {
     }
 
     private func openNode(_ node: LeafspanDocumentLinkNode) {
-        guard let workspaceRoot else { return }
-        let fullPath = workspaceRoot.standardizedFileURL.appendingPathComponent(node.relativePath).path
-        onSelectPath(fullPath)
+        guard let workspaceRoot, let fullURL = IPadLocalGraphIndexBuilder.containedDocumentURL(forRelativePath: node.relativePath, in: workspaceRoot) else { return }
+        onSelectPath(fullURL.path)
     }
 
     private func iconName(for kind: LeafspanIndexedDocumentKind) -> String {
