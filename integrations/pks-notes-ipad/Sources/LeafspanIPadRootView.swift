@@ -322,7 +322,16 @@ struct LeafspanIPadRootView: View {
         }
         .onChange(of: platform.shareCurrentDocumentTrigger) { _, _ in
             if let doc = workspace.selectedDocument {
-                appLock.performAfterUnlock(for: doc) { platform.share(url: doc.url) }
+                appLock.performAfterUnlock(
+                    forDocuments: [doc],
+                    batchReason: String(localized: "Unlock Leafspan to view your notes.")
+                ) {
+                    Task { @MainActor in
+                        await IPadWorkspaceSaveLifecycle.flushPendingEditsAndWait(for: doc)
+                        guard FileManager.default.fileExists(atPath: doc.url.path) else { return }
+                        platform.share(url: doc.url)
+                    }
+                }
             }
         }
         .userActivity("com.greyson.leafspan.viewDocument", element: workspace.selectedDocument?.url) { url, activity in

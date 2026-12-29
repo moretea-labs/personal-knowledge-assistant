@@ -926,10 +926,16 @@ final class IPadWorkspaceCoordinator: ObservableObject {
     }
 
     @discardableResult
-    func promoteShortNote(_ document: LeafspanDocument, selectImmediately: Bool = true) async -> LeafspanDocument? {
+    func promoteShortNote(
+        _ document: LeafspanDocument,
+        selectImmediately: Bool = true,
+        appLock: IPadAppLockController? = nil
+    ) async -> LeafspanDocument? {
         guard let currentRoot = root else { return nil }
+        let expectedRoot = currentRoot.standardizedFileURL
         do {
-            await IPadWorkspaceSaveLifecycle.waitForPendingSaves(at: document.url)
+            await IPadWorkspaceSaveLifecycle.flushPendingEditsAndWait(for: document)
+            guard root?.standardizedFileURL == expectedRoot else { return nil }
             let isSourceLocked = !IPadLockedNotePrivacyPolicy.trashedLockedRelativePaths(
                 for: document.url,
                 isFolder: false,
@@ -937,15 +943,24 @@ final class IPadWorkspaceCoordinator: ObservableObject {
             ).isEmpty
             let newURL = try await IPadShortNoteService.promoteToLongNoteAsync(
                 at: document.url,
-                workspaceRoot: currentRoot,
+                workspaceRoot: expectedRoot,
                 isSourceLocked: isSourceLocked
             )
-            guard root == currentRoot else { return nil }
+            guard root?.standardizedFileURL == expectedRoot else {
+                IPadShortNoteService.reconcileStalePromoteLocation(
+                    from: document.url,
+                    to: newURL,
+                    appLock: appLock
+                )
+                return nil
+            }
             let promoted = applyRelocationState(of: document, to: newURL, selectImmediately: selectImmediately)
+            appLock?.reconcileLocationChange(from: document.url, to: newURL)
+            refreshTrashedItemCount()
             AppReviewPromptPolicy.shared.recordPositiveMilestone()
             return promoted
         } catch {
-            setErrorMessage(error)
+            if root?.standardizedFileURL == expectedRoot { setErrorMessage(error) }
             return nil
         }
     }

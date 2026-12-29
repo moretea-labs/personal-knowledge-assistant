@@ -112,6 +112,44 @@ enum IPadWorkspaceDocumentFactory {
         return LeafspanDocument(url: destination, kind: kind, modifiedAt: Date())
     }
 
+    @MainActor
+    @discardableResult
+    static func performDuplicateDocument(
+        _ document: LeafspanDocument,
+        workspace: IPadWorkspaceCoordinator,
+        appLock: IPadAppLockController? = nil
+    ) async -> LeafspanDocument? {
+        guard document.kind != .folder else { return nil }
+        let expectedRoot = workspace.root?.standardizedFileURL
+        await IPadWorkspaceSaveLifecycle.flushPendingEditsAndWait(for: document)
+        guard workspace.root?.standardizedFileURL == expectedRoot else { return nil }
+        let sourceURL = document.url
+        let destination = LeafspanWorkspacePathUtilities.uniqueDuplicateURL(
+            for: sourceURL,
+            copySuffix: "Copy"
+        )
+        do {
+            IPadWorkspaceSaveLifecycle.clearDeletionFences(at: destination)
+            try await Task.detached(priority: .userInitiated) {
+                try LeafspanSafeFileCopier.copyItemSafely(
+                    from: sourceURL,
+                    to: destination,
+                    workspaceRoot: expectedRoot
+                )
+            }.value
+            appLock?.inheritLockIfSourceLocked(sourceURL: sourceURL, destinationURL: destination)
+            guard workspace.root?.standardizedFileURL == expectedRoot else { return nil }
+            workspace.registerCreatedDocument(at: destination, kind: document.kind, selectImmediately: false)
+            return workspace.document(at: destination)
+                ?? LeafspanDocument(url: destination, kind: document.kind, modifiedAt: Date())
+        } catch {
+            if workspace.root?.standardizedFileURL == expectedRoot {
+                workspace.errorMessage = error.localizedDescription
+            }
+            return nil
+        }
+    }
+
     static func createHandwrittenNote(
         title: String,
         canvasMode: LeafspanInkCanvasMode,

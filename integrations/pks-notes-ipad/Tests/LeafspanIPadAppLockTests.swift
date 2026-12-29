@@ -1845,4 +1845,161 @@ final class LeafspanIPadAppLockTests: XCTestCase {
             XCTAssertNil(workspace.document(at: expectedStaleURL))
         }
     }
+
+    func testPerformDuplicateDocumentInheritsLockFlushesPendingEditsAndStaysProtected() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("leafspan-dup-lock-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let controller = makeController()
+        let workspace = IPadWorkspaceCoordinator()
+        workspace.lockedNotePathsProvider = { [weak controller] in controller?.lockedNotePaths ?? [] }
+        workspace.contentProtectedNotePathsProvider = { [weak controller] in controller?.contentProtectedNotePaths ?? [] }
+
+        let secretURL = root.appendingPathComponent("Secret Note.md").standardizedFileURL
+        let initialText = "# Secret Note\nInitial body"
+        try Data(initialText.utf8).write(to: secretURL)
+        workspace.openWorkspaceForUITest(root)
+
+        evaluator.nextResult = .authenticated
+        let didLock = await controller.setNoteLocked(true, for: secretURL, title: "Secret Note")
+        XCTAssertTrue(didLock)
+        XCTAssertTrue(controller.isNoteContentProtected(secretURL))
+
+        let secretDoc = workspace.document(at: secretURL) ?? LeafspanDocument(url: secretURL, kind: .markdown)
+
+        // Enqueue an in-flight Markdown save so performDuplicateDocument must flush it before copying.
+        let updatedDraft = "# Secret Note\nUpdated secret body"
+        let snapshot = LeafspanMarkdownDocumentState(
+            fileURL: secretURL,
+            draft: updatedDraft,
+            diskModifiedAt: nil
+        )
+        IPadMarkdownSaveCoordinator.shared.enqueueSave(snapshot, for: secretURL)
+
+        var duplicatedDoc: LeafspanDocument?
+        let callsBefore = evaluator.evaluateCallCount
+        evaluator.nextResult = .authenticated
+        let authorized = await withCheckedContinuation { continuation in
+            controller.performAfterUnlock(
+                forDocuments: [secretDoc],
+                batchReason: "Unlock Leafspan to view your notes."
+            ) {
+                Task { @MainActor in
+                    duplicatedDoc = await IPadWorkspaceDocumentFactory.performDuplicateDocument(
+                        secretDoc,
+                        workspace: workspace,
+                        appLock: controller
+                    )
+                    continuation.resume(returning: true)
+                }
+            }
+        }
+        XCTAssertTrue(authorized)
+        XCTAssertEqual(evaluator.evaluateCallCount, callsBefore + 1)
+
+        let copy = try XCTUnwrap(duplicatedDoc)
+        let copyContent = try String(contentsOf: copy.url, encoding: .utf8)
+        XCTAssertEqual(copyContent, updatedDraft)
+
+        // One-shot duplication must keep BOTH source and copy locked & content-protected.
+        XCTAssertTrue(controller.isNoteLocked(secretURL))
+        XCTAssertTrue(controller.isNoteContentProtected(secretURL))
+        XCTAssertTrue(controller.isNoteLocked(copy.url))
+        XCTAssertTrue(controller.isNoteContentProtected(copy.url))
+        XCTAssertTrue(controller.unlockedNotePaths.isEmpty)
+    }
+
+    func testPromoteLockedShortNoteUsesOneShotProtectionAndPreservesLockAcrossWorkspaceSwitch() async throws {
+        let rootA = FileManager.default.temporaryDirectory
+            .appendingPathComponent("leafspan-promote-lock-a-\(UUID().uuidString)", isDirectory: true)
+        let rootB = FileManager.default.temporaryDirectory
+            .appendingPathComponent("leafspan-promote-lock-b-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: rootA, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: rootB, withIntermediateDirectories: true)
+        defer {
+            try? FileManager.default.removeItem(at: rootA)
+            try? FileManager.default.removeItem(at: rootB)
+        }
+
+        let controller = makeController()
+        let workspace = IPadWorkspaceCoordinator()
+        workspace.lockedNotePathsProvider = { [weak controller] in controller?.lockedNotePaths ?? [] }
+        workspace.contentProtectedNotePathsProvider = { [weak controller] in controller?.contentProtectedNotePaths ?? [] }
+
+        let shortA = try IPadShortNoteService.createShortNote(
+            body: "Confidential short note alpha",
+            title: "Alpha Secret",
+            tags: ["private"],
+            createdAt: Date(timeIntervalSince1970: 1_700_000_000),
+            workspaceRoot: rootA
+        )
+        let shortB = try IPadShortNoteService.createShortNote(
+            body: "Confidential short note beta",
+            title: "Beta Secret",
+            tags: ["private"],
+            createdAt: Date(timeIntervalSince1970: 1_700_000_100),
+            workspaceRoot: rootA
+        )
+
+        workspace.openWorkspaceForUITest(rootA)
+
+        evaluator.nextResult = .authenticated
+        let lockedA = await controller.setNoteLocked(true, for: shortA, title: "Alpha Secret")
+        let lockedB = await controller.setNoteLocked(true, for: shortB, title: "Beta Secret")
+        XCTAssertTrue(lockedA)
+        XCTAssertTrue(lockedB)
+        XCTAssertTrue(controller.isNoteContentProtected(shortA))
+        XCTAssertTrue(controller.isNoteContentProtected(shortB))
+
+        // 1. One-shot promotion keeps promoted long note locked & content-protected and updates trash count.
+        let docA = LeafspanDocument(url: shortA, kind: .markdown)
+        evaluator.nextResult = .authenticated
+        let promotedDoc = await withCheckedContinuation { (continuation: CheckedContinuation<LeafspanDocument?, Never>) in
+            controller.performAfterUnlock(
+                forDocuments: [docA],
+                batchReason: "Unlock Leafspan to view your notes."
+            ) {
+                Task { @MainActor in
+                    let result = await workspace.promoteShortNote(
+                        docA,
+                        selectImmediately: false,
+                        appLock: controller
+                    )
+                    continuation.resume(returning: result)
+                }
+            }
+        }
+        let promoted = try XCTUnwrap(promotedDoc)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: promoted.url.path))
+        XCTAssertTrue(controller.isNoteLocked(promoted.url))
+        XCTAssertTrue(controller.isNoteContentProtected(promoted.url))
+        XCTAssertFalse(controller.isNoteLocked(shortA))
+        XCTAssertTrue(controller.unlockedNotePaths.isEmpty)
+        XCTAssertEqual(workspace.trashedItemCount, 1)
+        let trashed = workspace.trashedDocuments()
+        XCTAssertEqual(trashed.count, 1)
+        XCTAssertTrue(trashed[0].record.hasLockedContent)
+
+        // 2. Switching workspace mid-promotion does not mutate rootB and preserves AppLock if rootA wrote the promoted note.
+        let docB = LeafspanDocument(url: shortB, kind: .markdown)
+        let promoteTask = Task { @MainActor in
+            await workspace.promoteShortNote(docB, selectImmediately: false, appLock: controller)
+        }
+        await Task.yield()
+        workspace.openWorkspaceForUITest(rootB)
+        let staleResult = await promoteTask.value
+        XCTAssertNil(staleResult)
+        let expectedBetaLongURL = rootA.appendingPathComponent("Beta Secret.md").standardizedFileURL
+        if FileManager.default.fileExists(atPath: expectedBetaLongURL.path) {
+            XCTAssertTrue(controller.isNoteLocked(expectedBetaLongURL))
+            XCTAssertTrue(controller.isNoteContentProtected(expectedBetaLongURL))
+            XCTAssertFalse(controller.isNoteLocked(shortB))
+        } else {
+            XCTAssertTrue(controller.isNoteLocked(shortB))
+            XCTAssertTrue(controller.isNoteContentProtected(shortB))
+        }
+        XCTAssertNil(workspace.document(at: expectedBetaLongURL))
+    }
 }

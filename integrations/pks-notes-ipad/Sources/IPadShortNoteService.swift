@@ -279,6 +279,25 @@ enum IPadShortNoteService {
         return nextPinned
     }
 
+    @MainActor
+    static func reconcileStalePromoteLocation(
+        from oldURL: URL,
+        to newURL: URL,
+        appLock: IPadAppLockController?
+    ) {
+        let oldStd = oldURL.standardizedFileURL
+        let newStd = newURL.standardizedFileURL
+        IPadWorkspaceSaveLifecycle.invalidateAllCachesSubtree(at: oldStd)
+        IPadWorkspaceSaveLifecycle.clearDeletionFences(at: newStd)
+        IPadWorkspaceSaveLifecycle.invalidateAllCachesSubtree(at: newStd)
+        appLock?.reconcileLocationChange(from: oldStd, to: newStd)
+        NotificationCenter.default.post(
+            name: .leafspanDocumentLocationDidChange,
+            object: nil,
+            userInfo: ["oldURL": oldStd, "newURL": newStd]
+        )
+    }
+
     static func promoteToLongNoteAsync(
         at url: URL,
         workspaceRoot: URL,

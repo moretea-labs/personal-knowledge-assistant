@@ -516,7 +516,10 @@ struct IPadShortNotesFeedView: View {
     }
 
     private func performTogglePin(for doc: LeafspanDocument) {
-        appLock.performAfterUnlock(for: doc) {
+        appLock.performAfterUnlock(
+            forDocuments: [doc],
+            batchReason: String(localized: "Unlock Leafspan to view your notes.")
+        ) {
             let url = doc.url
             guard mutationGate.beginItemMutation(url) else { return }
             Task {
@@ -533,17 +536,26 @@ struct IPadShortNotesFeedView: View {
     }
 
     private func performPromote(for doc: LeafspanDocument) {
-        appLock.performAfterUnlock(for: doc) {
+        appLock.performAfterUnlock(
+            forDocuments: [doc],
+            batchReason: String(localized: "Unlock Leafspan to view your notes.")
+        ) {
             let url = doc.url
             guard mutationGate.beginItemMutation(url) else { return }
             Task {
                 defer { mutationGate.endItemMutation(url) }
-                guard let promotedDoc = await workspace.promoteShortNote(doc, selectImmediately: false) else {
+                guard let promotedDoc = await workspace.promoteShortNote(
+                    doc,
+                    selectImmediately: false,
+                    appLock: appLock
+                ) else {
                     return
                 }
                 mergeSelection.remove(url.standardizedFileURL)
                 onShowToast(String(localized: "Promoted to Long Note"))
-                onOpenDocument(promotedDoc)
+                if !appLock.isNoteContentProtected(promotedDoc.url) {
+                    onOpenDocument(promotedDoc)
+                }
             }
         }
     }

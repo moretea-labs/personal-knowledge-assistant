@@ -56,9 +56,16 @@ struct IPadLibraryDocumentContextMenu: View {
             }
             Button { onRenameDocument(item) } label: { Label(String(localized: "Rename"), systemImage: "pencil") }
             Button {
-                appLock.performAfterUnlock(for: item) {
-                    if let duplicated = workspace.duplicateDocument(item) {
-                        appLock.inheritLockIfSourceLocked(sourceURL: item.url, destinationURL: duplicated.url)
+                appLock.performAfterUnlock(
+                    forDocuments: [item],
+                    batchReason: String(localized: "Unlock Leafspan to view your notes.")
+                ) {
+                    Task {
+                        _ = await IPadWorkspaceDocumentFactory.performDuplicateDocument(
+                            item,
+                            workspace: workspace,
+                            appLock: appLock
+                        )
                     }
                 }
             } label: { Label(String(localized: "Duplicate"), systemImage: "doc.on.doc") }
@@ -98,7 +105,16 @@ struct IPadLibraryDocumentContextMenu: View {
                 }
             }
             Button {
-                appLock.performAfterUnlock(for: item) { platform.share(url: item.url) }
+                appLock.performAfterUnlock(
+                    forDocuments: [item],
+                    batchReason: String(localized: "Unlock Leafspan to view your notes.")
+                ) {
+                    Task { @MainActor in
+                        await IPadWorkspaceSaveLifecycle.flushPendingEditsAndWait(for: item)
+                        guard FileManager.default.fileExists(atPath: item.url.path) else { return }
+                        platform.share(url: item.url)
+                    }
+                }
             } label: { Label(String(localized: "Share"), systemImage: "square.and.arrow.up") }
             Divider()
             Button(role: .destructive) { onDeleteDocument(item) } label: { Label(String(localized: "Delete"), systemImage: "trash") }
