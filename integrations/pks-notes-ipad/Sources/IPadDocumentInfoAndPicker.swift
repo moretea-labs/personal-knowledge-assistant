@@ -30,7 +30,70 @@ struct IPadDocumentInfoView: View {
         IPadDocumentInfoMetadataLoader.relativePath(of: document.url, in: workspaceRoot)
     }
 
+    private var isContentProtected: Bool {
+        appLock.isNoteContentProtected(document.url)
+    }
+
     var body: some View {
+        Group {
+            if isContentProtected {
+                IPadLockedNoteGateView(document: document)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                infoContent
+            }
+        }
+        .background(appearance.theme.canvas)
+        .sheet(isPresented: $showVersionHistory) {
+            if let root = workspaceRoot {
+                IPadVersionHistorySheet(
+                    document: document,
+                    workspaceRoot: root,
+                    onRestored: { message in
+                        versionHistoryBanner = message
+                        metadataReloadToken &+= 1
+                    }
+                )
+                .environmentObject(appearance)
+                .environmentObject(appLock)
+            }
+        }
+        .task(id: "\(document.id)#\(metadataReloadToken)#\(isContentProtected)") {
+            guard IPadDocumentInfoProtectionPolicy.shouldLoadDetails(isContentProtected: isContentProtected) else {
+                sizeText = "—"
+                modifiedText = "—"
+                extraMetrics = []
+                backlinks = []
+                outlinks = LeafspanOutlinkScanResult()
+                isLoadingBacklinks = false
+                isLoadingOutlinks = false
+                showVersionHistory = false
+                return
+            }
+            isLoadingBacklinks = true
+            let targetURL = document.url
+            let targetKind = document.kind
+            let meta = await IPadDocumentInfoMetadataLoader.loadMetadata(
+                for: targetURL,
+                kind: targetKind
+            )
+            sizeText = meta.0
+            modifiedText = meta.1
+            extraMetrics = meta.2
+            isLoadingOutlinks = true
+            async let loadedBacklinks = workspace.backlinks(for: document)
+            async let loadedOutlinks = workspace.outlinks(for: document)
+            backlinks = await loadedBacklinks
+            outlinks = await loadedOutlinks
+            isLoadingBacklinks = false
+            isLoadingOutlinks = false
+        }
+        .onChange(of: appLock.contentProtectedNotePaths) { _, _ in
+            metadataReloadToken &+= 1
+        }
+    }
+
+    private var infoContent: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 HStack(spacing: 12) {
@@ -300,43 +363,6 @@ struct IPadDocumentInfoView: View {
             }
             .padding(20)
         }
-        .background(appearance.theme.canvas)
-        .sheet(isPresented: $showVersionHistory) {
-            if let root = workspaceRoot {
-                IPadVersionHistorySheet(
-                    document: document,
-                    workspaceRoot: root,
-                    onRestored: { message in
-                        versionHistoryBanner = message
-                        metadataReloadToken &+= 1
-                    }
-                )
-                .environmentObject(appearance)
-                .environmentObject(appLock)
-            }
-        }
-        .task(id: "\(document.id)#\(metadataReloadToken)") {
-            isLoadingBacklinks = true
-            let targetURL = document.url
-            let targetKind = document.kind
-            let meta = await IPadDocumentInfoMetadataLoader.loadMetadata(
-                for: targetURL,
-                kind: targetKind
-            )
-            sizeText = meta.0
-            modifiedText = meta.1
-            extraMetrics = meta.2
-            isLoadingOutlinks = true
-            async let loadedBacklinks = workspace.backlinks(for: document)
-            async let loadedOutlinks = workspace.outlinks(for: document)
-            backlinks = await loadedBacklinks
-            outlinks = await loadedOutlinks
-            isLoadingBacklinks = false
-            isLoadingOutlinks = false
-        }
-        .onChange(of: appLock.contentProtectedNotePaths) { _, _ in
-            metadataReloadToken &+= 1
-        }
     }
 
     private func infoRow(label: String, value: String) -> some View {
@@ -474,6 +500,12 @@ struct IPadCompanionDocumentPicker: View {
     }
 }
 
+
+enum IPadDocumentInfoProtectionPolicy {
+    static func shouldLoadDetails(isContentProtected: Bool) -> Bool {
+        !isContentProtected
+    }
+}
 
 enum IPadDocumentInfoMetadataLoader {
     static func relativePath(of documentURL: URL, in workspaceRoot: URL?) -> String {

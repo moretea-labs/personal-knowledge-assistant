@@ -36,11 +36,7 @@ struct LeafspanIPadApp: App {
                 .environmentObject(spotlight)
                 .environmentObject(purchases)
                 .tint(appearance.theme.accent)
-                .overlay {
-                    IPadAppLockOverlayView()
-                        .environmentObject(appLock)
-                        .environmentObject(appearance)
-                }
+                .modifier(IPadAppLockWindowModifier(appLock: appLock, appearance: appearance))
                 .task {
                     LeafspanResourceGovernor.shared.start()
                     syncThumbnailCacheLockState()
@@ -109,11 +105,7 @@ struct LeafspanIPadApp: App {
                 .environmentObject(spotlight)
                 .environmentObject(purchases)
                 .tint(appearance.theme.accent)
-                .overlay {
-                    IPadAppLockOverlayView()
-                        .environmentObject(appLock)
-                        .environmentObject(appearance)
-                }
+                .modifier(IPadAppLockWindowModifier(appLock: appLock, appearance: appearance))
                 .onContinueUserActivity(CSSearchableItemActionType) { activity in
                     guard let url = IPadSpotlightIdentifierCodec.documentURL(from: activity) else { return }
                     platform.requestOpenSpotlightDocument(at: url)

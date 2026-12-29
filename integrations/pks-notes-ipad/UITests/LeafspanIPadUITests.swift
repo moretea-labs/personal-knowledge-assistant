@@ -3639,4 +3639,33 @@ final class LeafspanIPadUITests: XCTestCase {
         XCTAssertTrue(doneSettings.waitForExistence(timeout: 5))
         doneSettings.tap()
     }
+
+    @MainActor
+    func testAppLockCoversRootAndShowsAccessibleUnlockOverlay() throws {
+        let app = XCUIApplication()
+        app.launchArguments += [
+            "-LEAFSPAN_UITEST_WORKSPACE", vaultURL.path,
+            "-LEAFSPAN_UITEST_APP_LOCK",
+            "-ApplePersistenceIgnoreState", "YES"
+        ]
+        app.launch()
+
+        let lockedOverlay = app.otherElements["leafspan.appLock.lockedOverlay"]
+        let unlockButton = app.buttons["leafspan.appLock.unlockButton"]
+        XCTAssertTrue(unlockButton.waitForExistence(timeout: 10), "Window-level App Lock unlock button must appear on cold start when App Lock is enabled")
+        XCTAssertTrue(unlockButton.isHittable, "Unlock button in top-level overlay window must be hittable")
+        XCTAssertGreaterThanOrEqual(unlockButton.frame.height, 44, "Unlock button must meet 44pt minimum hit target")
+        XCTAssertTrue(lockedOverlay.exists || app.staticTexts["Leafspan is Locked"].exists, "Locked screen copy must be visible")
+
+        // Underlying workspace controls must not be hittable through the top-level overlay window.
+        let newMenu = app.buttons["leafspan.library.newMenu"]
+        XCTAssertFalse(newMenu.isHittable, "Library controls must not be hittable beneath App Lock window")
+
+        if let shotDir = ProcessInfo.processInfo.environment["LEAFSPAN_UI_SHOT_DIR"], !shotDir.isEmpty {
+            let dirURL = URL(fileURLWithPath: shotDir, isDirectory: true)
+            try FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
+            try XCUIScreen.main.screenshot().pngRepresentation
+                .write(to: dirURL.appendingPathComponent("app_lock_overlay_window.png"), options: .atomic)
+        }
+    }
 }

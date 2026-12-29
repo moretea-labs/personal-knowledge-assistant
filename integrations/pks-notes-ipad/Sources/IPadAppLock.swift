@@ -169,13 +169,15 @@ final class IPadAppLockController: ObservableObject {
         self.evaluator = evaluator
         self.nowProvider = nowProvider
 
-        let storedEnabled = defaults.bool(forKey: Self.enabledKey)
+        let launchArgs = ProcessInfo.processInfo.arguments
+        let uiTestForceAppLock = launchArgs.contains("-LEAFSPAN_UITEST_WORKSPACE")
+            && launchArgs.contains("-LEAFSPAN_UITEST_APP_LOCK")
+        let storedEnabled = defaults.bool(forKey: Self.enabledKey) || uiTestForceAppLock
         let storedBlur = defaults.bool(forKey: Self.privacyBlurKey)
         let storedDelay = defaults.string(forKey: Self.autoLockDelayKey)
             .flatMap(IPadAppLockAutoLockDelay.init(rawValue:)) ?? .immediately
 
         var storedLockedNotes = Set(defaults.stringArray(forKey: Self.lockedNotePathsKey) ?? [])
-        let launchArgs = ProcessInfo.processInfo.arguments
         if launchArgs.contains("-LEAFSPAN_UITEST_WORKSPACE"),
            let idx = launchArgs.firstIndex(of: "-LEAFSPAN_UITEST_LOCKED_PATHS"),
            launchArgs.indices.contains(idx + 1) {
@@ -719,6 +721,7 @@ struct IPadAppLockOverlayView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .contentShape(Rectangle())
+            .accessibilityElement(children: .contain)
             .accessibilityIdentifier(appLock.isLocked ? "leafspan.appLock.lockedOverlay" : "leafspan.appLock.privacyShield")
             .transition(.opacity)
             .animation(.easeInOut(duration: 0.16), value: appLock.isPrivacyShieldVisible)

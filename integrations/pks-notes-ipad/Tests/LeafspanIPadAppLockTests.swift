@@ -1,3 +1,5 @@
+import SwiftUI
+import UIKit
 import XCTest
 @testable import Leafspan
 @testable import LeafspanShared
@@ -1240,5 +1242,101 @@ final class LeafspanIPadAppLockTests: XCTestCase {
             protectedPaths: protectedPaths
         )
         XCTAssertEqual(filteredSources.map(\.title), ["Public - Notes"])
+    }
+
+    func testOverlayWindowPolicyMapsStatesAndWindowLevelAboveAlerts() {
+        XCTAssertEqual(
+            IPadAppLockOverlayWindowPolicy.overlayMode(isLocked: false, isPrivacyShieldVisible: false),
+            .hidden
+        )
+        XCTAssertEqual(
+            IPadAppLockOverlayWindowPolicy.overlayMode(isLocked: false, isPrivacyShieldVisible: true),
+            .privacyShield
+        )
+        XCTAssertEqual(
+            IPadAppLockOverlayWindowPolicy.overlayMode(isLocked: true, isPrivacyShieldVisible: false),
+            .locked
+        )
+        XCTAssertEqual(
+            IPadAppLockOverlayWindowPolicy.overlayMode(isLocked: true, isPrivacyShieldVisible: true),
+            .locked
+        )
+
+        XCTAssertFalse(IPadAppLockOverlayWindowPolicy.shouldPresentOverlayWindow(for: .hidden))
+        XCTAssertTrue(IPadAppLockOverlayWindowPolicy.shouldPresentOverlayWindow(for: .privacyShield))
+        XCTAssertTrue(IPadAppLockOverlayWindowPolicy.shouldPresentOverlayWindow(for: .locked))
+
+        XCTAssertFalse(IPadAppLockOverlayWindowPolicy.shouldBecomeKeyWindow(for: .hidden))
+        XCTAssertFalse(IPadAppLockOverlayWindowPolicy.shouldBecomeKeyWindow(for: .privacyShield))
+        XCTAssertTrue(IPadAppLockOverlayWindowPolicy.shouldBecomeKeyWindow(for: .locked))
+
+        XCTAssertGreaterThan(IPadAppLockOverlayWindowPolicy.overlayWindowLevel, .alert)
+        XCTAssertFalse(IPadAppLockOverlayWindowPolicy.canReuseOverlayWindow(existingScene: nil, hostScene: nil))
+    }
+
+    func testDocumentInfoProtectionPolicyBlocksDetailsWhileContentProtected() {
+        XCTAssertFalse(IPadDocumentInfoProtectionPolicy.shouldLoadDetails(isContentProtected: true))
+        XCTAssertTrue(IPadDocumentInfoProtectionPolicy.shouldLoadDetails(isContentProtected: false))
+    }
+
+    func testAppLockWindowModifierMountsOverlayWindowAbovePresentedSheetsInLiveWindowScene() async {
+        guard let windowScene = UIApplication.shared.connectedScenes
+            .compactMap({ $0 as? UIWindowScene })
+            .first else {
+            return
+        }
+
+        defaults.set(true, forKey: IPadAppLockController.enabledKey)
+        let controller = makeController()
+        let appearance = IPadAppearanceStore()
+
+        let hostWindow = UIWindow(windowScene: windowScene)
+        let rootContent = Color.clear
+            .modifier(IPadAppLockWindowModifier(appLock: controller, appearance: appearance))
+        let rootVC = UIHostingController(rootView: rootContent)
+        hostWindow.rootViewController = rootVC
+        hostWindow.makeKeyAndVisible()
+        defer {
+            hostWindow.isHidden = true
+            hostWindow.rootViewController = nil
+        }
+
+        let modalVC = UIViewController()
+        modalVC.view.backgroundColor = .systemBackground
+        rootVC.present(modalVC, animated: false)
+
+        var overlayWindow: UIWindow?
+        for _ in 0..<40 {
+            await Task.yield()
+            overlayWindow = windowScene.windows.first {
+                $0.windowLevel == IPadAppLockOverlayWindowPolicy.overlayWindowLevel && !$0.isHidden
+            }
+            if overlayWindow != nil { break }
+            try? await Task.sleep(for: .milliseconds(25))
+        }
+
+        guard let mountedOverlay = overlayWindow else {
+            XCTFail("Expected window-level App Lock overlay UIWindow to appear above presented modals")
+            return
+        }
+        let modalWindowLevel = modalVC.view.window?.windowLevel ?? .normal
+        XCTAssertGreaterThan(mountedOverlay.windowLevel, modalWindowLevel)
+        XCTAssertTrue(mountedOverlay.isKeyWindow)
+
+        let unlocked = await controller.unlock()
+        XCTAssertTrue(unlocked)
+
+        var didHideOverlay = false
+        for _ in 0..<40 {
+            await Task.yield()
+            if mountedOverlay.isHidden {
+                didHideOverlay = true
+                break
+            }
+            try? await Task.sleep(for: .milliseconds(25))
+        }
+        XCTAssertTrue(didHideOverlay, "Overlay window must hide once App Lock unlocks")
+
+        modalVC.dismiss(animated: false)
     }
 }
