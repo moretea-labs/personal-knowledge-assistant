@@ -371,7 +371,7 @@ enum WorkspaceLinkRelocation {
         guard WorkspaceFiles.isRegularFile(source),
               let currentStamp = WorkspaceFiles.fileStamp(source),
               currentStamp.size <= maxRelocationFileBytes,
-              let data = try? Data(contentsOf: source),
+              let data = try? LeafspanCoordinatedFileIO.coordinatedRead(from: source),
               case .success(let decoded) = LeafspanTextEncodingPolicy.decode(data),
               WorkspaceFiles.fileStamp(source) == currentStamp else {
             return .skippedUnavailable

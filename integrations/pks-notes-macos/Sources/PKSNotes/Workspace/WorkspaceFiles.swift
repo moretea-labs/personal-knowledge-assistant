@@ -203,7 +203,7 @@ enum WorkspaceFiles {
               (info.st_mode & mode_t(S_IFMT)) == mode_t(S_IFREG),
               (info.st_flags & UInt32(SF_DATALESS)) == 0,
               !LeafspanCloudFileInspector.hasEvictedPlaceholder(at: url),
-              let data = try? Data(contentsOf: url),
+              let data = try? LeafspanCoordinatedFileIO.coordinatedRead(from: url),
               case .success(let decoded) = LeafspanTextEncodingPolicy.decode(data) else {
             return nil
         }
@@ -227,7 +227,7 @@ enum WorkspaceFiles {
             try Task.checkCancellation()
             guard isRegularFile(url) else { throw CocoaError(.fileReadNoPermission) }
             guard let before = fileStamp(url) else { throw CocoaError(.fileReadNoSuchFile) }
-            let data = try Data(contentsOf: url)
+            let data = try LeafspanCoordinatedFileIO.coordinatedRead(from: url)
             guard let after = fileStamp(url) else { throw CocoaError(.fileReadNoSuchFile) }
             if before == after { return (data, after) }
             if attempt < 3 {

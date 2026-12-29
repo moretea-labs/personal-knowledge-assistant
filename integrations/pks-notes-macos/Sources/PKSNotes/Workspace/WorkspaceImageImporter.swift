@@ -76,7 +76,7 @@ struct WorkspaceImageImporter {
         let stored = await Task.detached(priority: .userInitiated) {
             () -> StoredWorkspaceImageAttachment? in
             guard Self.isReadableRegularImageSource(sourceURL),
-                  let sourceData = try? Data(contentsOf: sourceURL) else { return nil }
+                  let sourceData = try? LeafspanCoordinatedFileIO.coordinatedRead(from: sourceURL) else { return nil }
             return WorkspaceFiles.storePNGImageAttachment(
                 sourceData,
                 for: expectedNote,
@@ -113,7 +113,7 @@ struct WorkspaceImageImporter {
             if acquiredScope { sourceURL.stopAccessingSecurityScopedResource() }
         }
         guard Self.isReadableRegularImageSource(sourceURL),
-              let data = try? Data(contentsOf: sourceURL),
+              let data = try? LeafspanCoordinatedFileIO.coordinatedRead(from: sourceURL),
               let image = NSImage(data: data) else { return nil }
         return importImage(image, stem: "image", altText: "Image", host: host)
     }
