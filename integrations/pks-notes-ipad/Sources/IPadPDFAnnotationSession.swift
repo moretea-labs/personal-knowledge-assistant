@@ -42,6 +42,15 @@ final class IPadPDFAnnotationSession: ObservableObject {
         self.saveErrorMessage = nil
     }
 
+    func invalidateForPageMutation() {
+        undoStack.removeAll()
+        redoStack.removeAll()
+        if selectedAnnotation != nil {
+            selectedAnnotation = nil
+            selectionRevision &+= 1
+        }
+    }
+
     func cancelTasks() {
         statusTask?.cancel()
         statusTask = nil

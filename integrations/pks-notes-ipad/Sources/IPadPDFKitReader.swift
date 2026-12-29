@@ -121,6 +121,7 @@ struct PDFKitReader: UIViewRepresentable {
     var pencilOnly: Bool = false
     var isRegionExcerptMode: Bool = false
     var citedRegionsRevision: UInt64 = 0
+    var documentMutationRevision: UInt64 = 0
     var onSelectAnnotation: ((IPadSelectedPDFAnnotation?) -> Void)? = nil
     var onTapCitedRegion: ((String) -> Void)? = nil
     var onDidAnnotate: ((IPadPDFAnnotationUndoEntry?, String?) -> Void)? = nil
@@ -190,7 +191,18 @@ struct PDFKitReader: UIViewRepresentable {
             coordinator.lastPublishedPage = nil
             coordinator.pendingTargetPage = currentPage
             coordinator.lastCitedRegionsRevision = citedRegionsRevision
+            coordinator.lastDocumentMutationRevision = documentMutationRevision
             return
+        }
+
+        if coordinator.lastDocumentMutationRevision != documentMutationRevision {
+            coordinator.lastDocumentMutationRevision = documentMutationRevision
+            coordinator.refreshAfterDocumentMutation(
+                in: view,
+                document: document,
+                targetPageNumber: currentPage,
+                selectionBounds: selectedAnnotationBounds
+            )
         }
 
         let layoutChanged = view.displayMode != displayMode

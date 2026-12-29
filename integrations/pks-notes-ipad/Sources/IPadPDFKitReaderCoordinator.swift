@@ -40,6 +40,7 @@ final class IPadPDFKitReaderCoordinator: NSObject, UIGestureRecognizerDelegate, 
     var lastPublishedPage: Int?
     var pendingTargetPage: Int?
     var lastCitedRegionsRevision: UInt64 = 0
+    var lastDocumentMutationRevision: UInt64 = 0
     private var isSuppressingPagePublish = false
     private var deferredNavGeneration: UInt64 = 0
 
@@ -563,6 +564,29 @@ final class IPadPDFKitReaderCoordinator: NSObject, UIGestureRecognizerDelegate, 
         isSuppressingPagePublish = false
         pendingTargetPage = nil
         lastPublishedPage = expectedPage
+    }
+
+    func refreshAfterDocumentMutation(
+        in view: PDFView,
+        document: PDFDocument,
+        targetPageNumber: Int,
+        selectionBounds: (PDFPage, CGRect)?
+    ) {
+        flushPendingInkIfNeeded()
+        let clampedPage = min(max(1, targetPageNumber), max(1, document.pageCount))
+        let anchorPageIndex = clampedPage - 1
+        pendingTargetPage = clampedPage
+        if view.window != nil && view.bounds.width > 1 && view.bounds.height > 1 {
+            isSuppressingPagePublish = true
+            view.layoutDocumentView()
+            if let anchorPage = document.page(at: anchorPageIndex) {
+                view.go(to: anchorPage)
+            }
+            isSuppressingPagePublish = false
+            updateSelectionHighlight(selectionBounds)
+            view.setNeedsDisplay()
+            view.documentView?.setNeedsDisplay()
+        }
     }
 
     func publishPage(from view: PDFView) {

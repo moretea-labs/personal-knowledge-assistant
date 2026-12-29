@@ -3602,7 +3602,14 @@ final class LeafspanIPadUITests: XCTestCase {
         if !pageManagerButton.waitForExistence(timeout: 3) && !moreButton.waitForExistence(timeout: 1) {
             app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45)).tap()
         }
-        if pageManagerButton.waitForExistence(timeout: 6), pageManagerButton.isHittable {
+        let pageManagerHittable = pageManagerButton.waitForExistence(timeout: 6) && (
+            pageManagerButton.isHittable
+                || XCTWaiter.wait(
+                    for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "isHittable == true"), object: pageManagerButton)],
+                    timeout: 4
+                ) == .completed
+        )
+        if pageManagerHittable {
             XCTAssertGreaterThanOrEqual(pageManagerButton.frame.width, 43.5, "Page Manager button must meet 44pt width target")
             XCTAssertGreaterThanOrEqual(pageManagerButton.frame.height, 43.5, "Page Manager button must meet 44pt height target")
             pageManagerButton.tap()

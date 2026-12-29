@@ -337,4 +337,40 @@ public final class LeafspanPDFBookmarkStore: @unchecked Sendable {
             defaults.set(encoded, forKey: storageKey)
         }
     }
+
+    public func migrateBookmarks(fromPath oldPath: String, toPath newPath: String?) {
+        for key in defaults.dictionaryRepresentation().keys where key.hasPrefix(keyPrefix) {
+            let pdfPath = String(key.dropFirst(keyPrefix.count))
+            let nextPDFPath = LeafspanWorkspacePathUtilities.rebasedPath(
+                pdfPath,
+                oldRootPath: oldPath,
+                newRootPath: newPath
+            )
+            guard nextPDFPath != pdfPath else { continue }
+            let data = defaults.data(forKey: key)
+            defaults.removeObject(forKey: key)
+            if let nextPDFPath, let data {
+                defaults.set(data, forKey: keyPrefix + nextPDFPath)
+            }
+        }
+    }
+
+    @discardableResult
+    public func pruneStaleBookmarks(
+        workspaceRoot: URL,
+        validDocumentPaths: Set<String>
+    ) -> Int {
+        let rootPath = workspaceRoot.standardizedFileURL.path
+        let prefix = rootPath.hasSuffix("/") ? rootPath : rootPath + "/"
+        var removed = 0
+        for key in defaults.dictionaryRepresentation().keys where key.hasPrefix(keyPrefix) {
+            let docPath = String(key.dropFirst(keyPrefix.count))
+            guard docPath.hasPrefix(prefix), !validDocumentPaths.contains(docPath) else {
+                continue
+            }
+            defaults.removeObject(forKey: key)
+            removed += 1
+        }
+        return removed
+    }
 }

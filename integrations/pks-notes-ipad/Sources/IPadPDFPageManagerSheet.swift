@@ -489,6 +489,7 @@ struct IPadPDFPageManagerSheet: View {
         bookmarks = LeafspanPDFPageOperations.bookmarksAfterInsert(in: bookmarks, afterOneBasedPage: pageNumber)
         LeafspanPDFBookmarkStore.shared.saveBookmarks(bookmarks, for: pdfURL)
         pageCount = max(1, document.pageCount)
+        selectedPages.removeAll()
         invalidateThumbnails()
         currentPage = insertedPage
         onDocumentMutated(insertedPage, String(format: String(localized: "Inserted blank page at %lld"), Int64(insertedPage)))
@@ -505,6 +506,7 @@ struct IPadPDFPageManagerSheet: View {
             toOneBasedPage: targetPage
         )
         LeafspanPDFBookmarkStore.shared.saveBookmarks(bookmarks, for: pdfURL)
+        selectedPages.removeAll()
         invalidateThumbnails()
         let nextCurrent = currentPage == sourcePage ? targetPage : currentPage
         currentPage = nextCurrent
@@ -517,7 +519,7 @@ struct IPadPDFPageManagerSheet: View {
         bookmarks = LeafspanPDFPageOperations.bookmarksAfterDelete(in: bookmarks, deletedOneBasedPage: pageNumber)
         LeafspanPDFBookmarkStore.shared.saveBookmarks(bookmarks, for: pdfURL)
         pageCount = max(1, document.pageCount)
-        selectedPages.remove(pageNumber)
+        selectedPages.removeAll()
         invalidateThumbnails()
         let nextCurrent = min(currentPage, pageCount)
         currentPage = nextCurrent

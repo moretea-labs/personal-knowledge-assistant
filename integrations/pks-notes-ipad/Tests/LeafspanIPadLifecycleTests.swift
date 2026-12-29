@@ -4506,4 +4506,52 @@ final class LeafspanIPadLifecycleTests: XCTestCase {
         XCTAssertEqual(nextCenterDocX, previousCenterDocX, accuracy: 0.5)
         XCTAssertEqual(nextCenterDocY, previousCenterDocY, accuracy: 0.5)
     }
+
+    @MainActor
+    func testPDFAnnotationSessionInvalidateForPageMutationClearsUndoRedoAndSelection() throws {
+        let renderer = UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 300, height: 400))
+        let pdfData = renderer.pdfData { ctx in
+            ctx.beginPage()
+            ctx.beginPage()
+        }
+        let doc = try XCTUnwrap(PDFDocument(data: pdfData))
+        let page = try XCTUnwrap(doc.page(at: 0))
+        let annotation = PDFAnnotation(bounds: CGRect(x: 20, y: 20, width: 60, height: 20), forType: .highlight, withProperties: nil)
+        page.addAnnotation(annotation)
+
+        let session = IPadPDFAnnotationSession()
+        session.pushUndo(.added([(page, annotation)]))
+        session.undo(in: doc, onSave: { _ in })
+        XCTAssertTrue(session.canRedo)
+        session.pushUndo(.added([(page, annotation)]))
+        session.selectedAnnotation = IPadSelectedPDFAnnotation(page: page, annotation: annotation, excerpt: "Quote")
+        let initialSelectionRevision = session.selectionRevision
+
+        session.invalidateForPageMutation()
+
+        XCTAssertFalse(session.canUndo)
+        XCTAssertFalse(session.canRedo)
+        XCTAssertNil(session.selectedAnnotation)
+        XCTAssertEqual(session.selectionRevision, initialSelectionRevision &+ 1)
+    }
+
+    func testWorkspacePreferenceMigrationRebasesAndDeletesPDFBookmarks() {
+        let pdfURL = tempWorkspace.appendingPathComponent("Books/Guide.pdf").standardizedFileURL
+        let renamedURL = tempWorkspace.appendingPathComponent("Books/Guide-Renamed.pdf").standardizedFileURL
+        let bookmarks = [LeafspanPDFBookmark(pageNumber: 5, label: "Chapter 2", createdAt: 42)]
+
+        LeafspanPDFBookmarkStore.shared.saveBookmarks(bookmarks, for: pdfURL)
+        defer {
+            LeafspanPDFBookmarkStore.shared.saveBookmarks([], for: pdfURL)
+            LeafspanPDFBookmarkStore.shared.saveBookmarks([], for: renamedURL)
+        }
+
+        IPadWorkspaceSaveLifecycle.migrateStudyNotePreferences(fromPath: pdfURL.path, toPath: renamedURL.path)
+        XCTAssertTrue(LeafspanPDFBookmarkStore.shared.loadBookmarks(for: pdfURL).isEmpty)
+        XCTAssertEqual(LeafspanPDFBookmarkStore.shared.loadBookmarks(for: renamedURL).map(\.pageNumber), [5])
+        XCTAssertEqual(LeafspanPDFBookmarkStore.shared.loadBookmarks(for: renamedURL).first?.label, "Chapter 2")
+
+        IPadWorkspaceSaveLifecycle.migrateStudyNotePreferences(fromPath: renamedURL.path, toPath: nil)
+        XCTAssertTrue(LeafspanPDFBookmarkStore.shared.loadBookmarks(for: renamedURL).isEmpty)
+    }
 }

@@ -77,6 +77,10 @@ final class IPadWorkspaceFoundationState: ObservableObject {
                 workspaceRoot: root,
                 validDocumentPaths: validPaths
             )
+            _ = LeafspanPDFBookmarkStore.shared.pruneStaleBookmarks(
+                workspaceRoot: root,
+                validDocumentPaths: validPaths
+            )
         }
 
         guard let pendingRestoration else {

@@ -90,6 +90,8 @@ struct IPadPDFReaderSurfaceView<HighlightsPopover: View>: View {
     let formatCitation: (String?, Int, LeafspanPDFSourceAnchor?) -> String
     @ViewBuilder let highlightsPopover: (PDFDocument) -> HighlightsPopover
 
+    @State private var documentMutationRevision: UInt64 = 0
+
     var body: some View {
         if let document {
             ZStack(alignment: .bottom) {
@@ -109,6 +111,7 @@ struct IPadPDFReaderSurfaceView<HighlightsPopover: View>: View {
                     pencilOnly: effectivePDFInkPencilOnly,
                     isRegionExcerptMode: isRegionExcerptMode,
                     citedRegionsRevision: annotations.citedRegionsRevision,
+                    documentMutationRevision: documentMutationRevision,
                     onSelectAnnotation: { tapped in
                         onActivatePDFPane()
                         withAnimation(.easeInOut(duration: 0.16)) {
@@ -330,6 +333,13 @@ struct IPadPDFReaderSurfaceView<HighlightsPopover: View>: View {
                     theme: theme,
                     onDocumentMutated: { newCurrentPage, status in
                         currentPage = min(max(1, newCurrentPage), max(1, document.pageCount))
+                        annotations.invalidateForPageMutation()
+                        annotations.citedPageCounts = IPadPDFCitedOverlayRenderer.sync(
+                            citedRegions: annotations.citedRegions,
+                            in: document
+                        )
+                        annotations.citedRegionsRevision &+= 1
+                        documentMutationRevision &+= 1
                         pdfOutlineItemsForMutation(document)
                         annotations.highlights = IPadPDFHighlightItem.extract(from: document)
                         annotations.scheduleSave(document, to: loadedDocumentURL ?? url, debounceMilliseconds: 0)

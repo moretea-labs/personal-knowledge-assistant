@@ -887,5 +887,6 @@ enum IPadWorkspaceSaveLifecycle {
                 }
             }
         }
+        LeafspanPDFBookmarkStore.shared.migrateBookmarks(fromPath: oldPath, toPath: newPath)
     }
 }

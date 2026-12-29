@@ -205,4 +205,56 @@ final class PDFPageManagementTests: XCTestCase {
         XCTAssertFalse(LeafspanPDFPageOperations.extractPages(from: doc, oneBasedPages: [1], to: symlinkTarget))
         XCTAssertFalse(FileManager.default.fileExists(atPath: realTarget.path))
     }
+
+    func testBookmarkStoreMigrateAndPruneAcrossRenameMoveAndDelete() {
+        let suiteName = "leafspan.pdf.bookmarks.migrate.\(UUID().uuidString)"
+        guard let defaults = UserDefaults(suiteName: suiteName) else {
+            return XCTFail("Failed to create isolated UserDefaults suite")
+        }
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let store = LeafspanPDFBookmarkStore(defaults: defaults)
+        let workspaceRoot = URL(fileURLWithPath: "/tmp/WorkspaceA")
+        let otherRoot = URL(fileURLWithPath: "/tmp/WorkspaceB")
+
+        let fileA = workspaceRoot.appendingPathComponent("Papers/Lecture1.pdf")
+        let folderPDF = workspaceRoot.appendingPathComponent("Course/Week1/Slides.pdf")
+        let otherPDF = otherRoot.appendingPathComponent("Papers/Lecture1.pdf")
+
+        store.saveBookmarks([LeafspanPDFBookmark(pageNumber: 3, label: "Intro", createdAt: 1)], for: fileA)
+        store.saveBookmarks([LeafspanPDFBookmark(pageNumber: 9, label: "Summary", createdAt: 2)], for: folderPDF)
+        store.saveBookmarks([LeafspanPDFBookmark(pageNumber: 4, label: "Other", createdAt: 3)], for: otherPDF)
+
+        // Single-file rename
+        let renamedFileA = workspaceRoot.appendingPathComponent("Papers/Lecture1-v2.pdf")
+        store.migrateBookmarks(fromPath: fileA.path, toPath: renamedFileA.path)
+        XCTAssertTrue(store.loadBookmarks(for: fileA).isEmpty)
+        XCTAssertEqual(store.loadBookmarks(for: renamedFileA).map(\.pageNumber), [3])
+        XCTAssertEqual(store.loadBookmarks(for: renamedFileA).first?.label, "Intro")
+
+        // Folder move rebases nested PDFs without touching sibling workspace
+        let oldFolder = workspaceRoot.appendingPathComponent("Course")
+        let newFolder = workspaceRoot.appendingPathComponent("Archive/Course")
+        let movedFolderPDF = newFolder.appendingPathComponent("Week1/Slides.pdf")
+        store.migrateBookmarks(fromPath: oldFolder.path, toPath: newFolder.path)
+        XCTAssertTrue(store.loadBookmarks(for: folderPDF).isEmpty)
+        XCTAssertEqual(store.loadBookmarks(for: movedFolderPDF).map(\.pageNumber), [9])
+        XCTAssertEqual(store.loadBookmarks(for: otherPDF).map(\.pageNumber), [4])
+
+        // Delete removes matching bookmarks
+        store.migrateBookmarks(fromPath: renamedFileA.path, toPath: nil)
+        XCTAssertTrue(store.loadBookmarks(for: renamedFileA).isEmpty)
+
+        // Stale pruning scopes strictly to workspaceRoot
+        let stalePDF = workspaceRoot.appendingPathComponent("Deleted.pdf")
+        store.saveBookmarks([LeafspanPDFBookmark(pageNumber: 2, label: "Stale", createdAt: 4)], for: stalePDF)
+        let removed = store.pruneStaleBookmarks(
+            workspaceRoot: workspaceRoot,
+            validDocumentPaths: [movedFolderPDF.standardizedFileURL.path]
+        )
+        XCTAssertEqual(removed, 1)
+        XCTAssertTrue(store.loadBookmarks(for: stalePDF).isEmpty)
+        XCTAssertEqual(store.loadBookmarks(for: movedFolderPDF).map(\.pageNumber), [9])
+        XCTAssertEqual(store.loadBookmarks(for: otherPDF).map(\.pageNumber), [4])
+    }
 }

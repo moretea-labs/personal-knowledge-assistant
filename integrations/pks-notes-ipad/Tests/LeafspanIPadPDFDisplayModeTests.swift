@@ -1,3 +1,4 @@
+import LeafspanShared
 import PDFKit
 import SwiftUI
 import UIKit
@@ -153,5 +154,46 @@ final class LeafspanIPadPDFDisplayModeTests: XCTestCase {
 
         coordinator.detach()
         XCTAssertEqual(page, 1)
+    }
+
+    @MainActor
+    func testRefreshAfterDocumentMutationReanchorsPageAndUpdatesWindowedPDFView() {
+        let doc = makePDF(pageCount: 3)
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 800, height: 1000))
+        let pdfView = PDFView(frame: window.bounds)
+        window.addSubview(pdfView)
+        window.makeKeyAndVisible()
+
+        pdfView.document = doc
+        pdfView.displayMode = .singlePageContinuous
+        pdfView.autoScales = true
+        pdfView.layoutDocumentView()
+
+        var page = 1
+        let binding = Binding(get: { page }, set: { page = $0 })
+        let coordinator = IPadPDFKitReaderCoordinator(
+            currentPage: binding,
+            onSelectAnnotation: nil,
+            onDidAnnotate: nil
+        )
+        coordinator.attach(to: pdfView)
+        defer { coordinator.detach() }
+
+        XCTAssertTrue(LeafspanPDFPageOperations.rotatePage(doc, at: 0, clockwise: true))
+        let insertedPage = LeafspanPDFPageOperations.insertBlankPage(in: doc, after: 0)
+        XCTAssertEqual(insertedPage, 2)
+
+        page = 2
+        coordinator.refreshAfterDocumentMutation(
+            in: pdfView,
+            document: doc,
+            targetPageNumber: 2,
+            selectionBounds: nil
+        )
+
+        XCTAssertEqual(doc.page(at: 0)?.rotation, 90)
+        XCTAssertEqual(doc.pageCount, 4)
+        XCTAssertEqual(pdfView.currentPage, doc.page(at: 1))
+        XCTAssertEqual(coordinator.pendingTargetPage, 2)
     }
 }
