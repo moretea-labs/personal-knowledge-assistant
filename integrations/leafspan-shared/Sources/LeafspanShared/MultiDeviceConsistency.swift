@@ -366,6 +366,35 @@ public enum LeafspanCloudConflictDetector: Sendable {
                 if isDirectory { enumerator.skipDescendants() }
                 continue
             }
+            if isDirectory && url.pathExtension.lowercased() == "leafnote" {
+                enumerator.skipDescendants()
+                if let item = inspectFile(at: url, workspaceRoot: canonicalRoot, fileManager: fileManager) {
+                    results.append(item)
+                } else if !LeafspanCloudFileInspector.evictedItemURLs(
+                    under: url,
+                    maxEntries: 128,
+                    fileManager: fileManager
+                ).isEmpty,
+                case .success(let validatedURL) = LeafspanPathSecurity.validateContainedURL(
+                    url,
+                    in: canonicalRoot,
+                    allowSymlinks: false,
+                    fileManager: fileManager
+                ),
+                let relativePath = LeafspanWorkspaceIdentity.relativePath(of: validatedURL, under: canonicalRoot),
+                !relativePath.isEmpty {
+                    results.append(
+                        LeafspanCloudConflictItem(
+                            url: validatedURL,
+                            relativePath: relativePath,
+                            kind: .evictedPlaceholder,
+                            unresolvedVersionCount: 0,
+                            conflictCopyURLs: []
+                        )
+                    )
+                }
+                continue
+            }
             if let item = inspectFile(at: url, workspaceRoot: canonicalRoot, fileManager: fileManager) {
                 results.append(item)
             }

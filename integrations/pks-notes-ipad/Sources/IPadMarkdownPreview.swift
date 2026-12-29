@@ -363,6 +363,17 @@ struct MarkdownFilePreview: View {
                 Text(String(format: String(localized: "This file changed on disk, so your edits were saved as a conflict copy: %@."), conflictCopyURL.lastPathComponent))
             }
         }
+        .onReceive(NotificationCenter.default.publisher(for: .leafspanDocumentFlushPendingEdits)) { notification in
+            guard let targetURL = notification.object as? URL,
+                  targetURL.standardizedFileURL.path == url.standardizedFileURL.path else {
+                return
+            }
+            autosaveTask?.cancel()
+            autosaveTask = nil
+            if document.isDirty && !loadFailed {
+                save()
+            }
+        }
         .onReceive(NotificationCenter.default.publisher(for: .leafspanDocumentDidRestore)) { notification in
             guard let restoredURL = notification.object as? URL,
                   restoredURL.standardizedFileURL.path == url.standardizedFileURL.path else {

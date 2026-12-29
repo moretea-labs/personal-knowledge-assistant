@@ -1410,6 +1410,28 @@ final class DataLifecycleTests: XCTestCase {
         XCTAssertTrue(LeafspanCloudConflictDetector.scanWorkspaceConflicts(root: root).isEmpty)
     }
 
+    func testCloudConflictScanTreatsLeafnotePackageAtomicallyAndSkipsInternalFiles() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("Leafspan-LeafnoteConflict-\(UUID().uuidString)", isDirectory: true)
+        let notebook = root.appendingPathComponent("Study.leafnote", isDirectory: true)
+        let pagesDir = notebook.appendingPathComponent("pages", isDirectory: true)
+        try fm.createDirectory(at: pagesDir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+
+        try Data("{}".utf8).write(to: notebook.appendingPathComponent("manifest.json"))
+        // Internal conflict-named file must never be surfaced as a standalone conflict copy.
+        try Data("conflict".utf8).write(to: pagesDir.appendingPathComponent("page1 (Conflict 2026-12-29 09-00-00).data"))
+        let onlyConflictCopy = LeafspanCloudConflictDetector.scanWorkspaceConflicts(root: root)
+        XCTAssertTrue(onlyConflictCopy.isEmpty, "Internal .leafnote conflict-named files must not be surfaced as standalone conflicts")
+
+        // Internal evicted placeholder must report the .leafnote package itself, not the inner file.
+        try Data("bplist00".utf8).write(to: pagesDir.appendingPathComponent(".page2.data.icloud"))
+        let evictedItems = LeafspanCloudConflictDetector.scanWorkspaceConflicts(root: root)
+        XCTAssertEqual(evictedItems.count, 1)
+        XCTAssertEqual(evictedItems.first?.relativePath, "Study.leafnote")
+        XCTAssertEqual(evictedItems.first?.kind, .evictedPlaceholder)
+    }
+
     func testCloudConflictResolveGuardsSymlinksPlaceholdersAndMissingCopyWithoutOrphanBackup() throws {
         let fm = FileManager.default
         let base = fm.temporaryDirectory.appendingPathComponent("Leafspan-ResolveGuards-\(UUID().uuidString)", isDirectory: true)

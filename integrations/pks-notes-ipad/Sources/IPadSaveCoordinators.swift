@@ -4,6 +4,7 @@ import UIKit
 
 extension Notification.Name {
     static let leafspanMarkdownDidSave = Notification.Name("leafspan.ipad.markdownDidSave")
+    static let leafspanDocumentFlushPendingEdits = Notification.Name("leafspan.ipad.documentFlushPendingEdits")
     static let leafspanDocumentDidRestore = Notification.Name("leafspan.ipad.documentDidRestore")
 }
 
@@ -836,6 +837,9 @@ enum IPadWorkspaceSaveLifecycle {
         let rootURL = workspaceRoot.standardizedFileURL
         let result: LeafspanVersionRestoreResult
         if document.kind == .markdown {
+            await MainActor.run {
+                NotificationCenter.default.post(name: .leafspanDocumentFlushPendingEdits, object: docURL)
+            }
             result = try await IPadMarkdownSaveCoordinator.shared.performSerializedMutation(at: docURL) { targetURL in
                 try LeafspanDocumentVersionHistory.restoreVersion(
                     entry,

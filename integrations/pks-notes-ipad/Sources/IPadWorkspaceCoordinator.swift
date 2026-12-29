@@ -827,6 +827,14 @@ final class IPadWorkspaceCoordinator: ObservableObject {
 
     private func commitRelocation(of document: LeafspanDocument, to destination: URL) throws {
         try IPadWorkspaceSaveLifecycle.performRelocation(from: document.url, to: destination)
+        if let currentRoot = root {
+            _ = try? LeafspanDocumentVersionHistory.relocateHistory(
+                from: document.url,
+                to: destination,
+                workspaceRoot: currentRoot,
+                isDirectory: document.kind == .folder
+            )
+        }
         _ = applyRelocationState(of: document, to: destination)
     }
 
