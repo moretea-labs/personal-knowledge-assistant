@@ -601,7 +601,7 @@ struct MarkdownFilePreview: View {
     private func insertLinkedSketch(template: LeafspanHandwrittenStarterTemplate = .flowchart) {
         IPadMarkdownPreviewActionRouter.insertLinkedSketch(
             template: template, sourceURL: url, language: LeafspanStudyLanguage.resolve(locale: locale),
-            workspace: workspace, foundation: foundation, appendSnippet: { appendMarkdownSnippet($0) }
+            workspace: workspace, foundation: foundation, appLock: appLock, appendSnippet: { appendMarkdownSnippet($0) }
         )
     }
 
@@ -610,7 +610,7 @@ struct MarkdownFilePreview: View {
             mermaidSource, sourceURL: url, currentMarkdown: { document.draft },
             language: LeafspanStudyLanguage.resolve(locale: locale),
             isCompact: horizontalSizeClass == .compact,
-            workspace: workspace, foundation: foundation, purchases: purchases,
+            workspace: workspace, foundation: foundation, purchases: purchases, appLock: appLock,
             showProPaywall: { showsProPaywall = true },
             commitEdit: { before, after in commitProgrammaticDraftEdit(before: before, after: after) },
             onError: { mermaidConversionError = $0 }

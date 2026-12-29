@@ -126,14 +126,17 @@ enum IPadMarkdownPreviewActionRouter {
         }
     }
 
+    @discardableResult
     static func insertLinkedSketch(
         template: LeafspanHandwrittenStarterTemplate,
         sourceURL: URL,
         language: LeafspanStudyLanguage = IPadPDFDocumentHelpers.resolvedDigestLanguage(),
         workspace: IPadWorkspaceCoordinator,
         foundation: IPadWorkspaceFoundationState,
+        appLock: IPadAppLockController? = nil,
         appendSnippet: @escaping (String) -> Void
-    ) {
+    ) -> Task<Void, Never>? {
+        guard !(appLock?.isNoteContentProtected(sourceURL) ?? false) else { return nil }
         let suffix: String
         switch (template, language) {
         case (.flowchart, .english): suffix = " Flowchart"
@@ -145,7 +148,8 @@ enum IPadMarkdownPreviewActionRouter {
         }
         let baseTitle = sourceURL.deletingPathExtension().lastPathComponent + suffix
         let folder = sourceURL.deletingLastPathComponent()
-        Task {
+        let expectedRoot = workspace.root?.standardizedFileURL
+        return Task { @MainActor in
             if let created = await workspace.createNewHandwrittenNote(
                 title: baseTitle,
                 canvasMode: .infinite,
@@ -155,6 +159,12 @@ enum IPadMarkdownPreviewActionRouter {
                 inDirectory: folder,
                 selectImmediately: false
             ) {
+                appLock?.inheritLockIfSourceLocked(sourceURL: sourceURL, destinationURL: created.url)
+                guard !Task.isCancelled,
+                      workspace.root?.standardizedFileURL == expectedRoot,
+                      !(appLock?.isNoteContentProtected(sourceURL) ?? false) else {
+                    return
+                }
                 let embedLine = "\n![[\(created.url.lastPathComponent)]]\n"
                 appendSnippet(embedLine)
                 foundation.activateCompanion(created)
@@ -162,6 +172,49 @@ enum IPadMarkdownPreviewActionRouter {
         }
     }
 
+    @discardableResult
+    static func createLinkedSketchFromEmbed(
+        target: String,
+        sourceURL: URL?,
+        workspace: IPadWorkspaceCoordinator,
+        appLock: IPadAppLockController? = nil,
+        onOpen: ((LeafspanDocument) -> Void)?,
+        onSplit: ((LeafspanDocument) -> Void)?
+    ) -> Task<Void, Never>? {
+        if let sourceURL, appLock?.isNoteContentProtected(sourceURL) == true {
+            return nil
+        }
+        let baseTitle = URL(fileURLWithPath: target).deletingPathExtension().lastPathComponent
+        let parentDir = sourceURL?.deletingLastPathComponent()
+        let expectedRoot = workspace.root?.standardizedFileURL
+        return Task { @MainActor in
+            if let created = await workspace.createNewHandwrittenNote(
+                title: baseTitle,
+                canvasMode: .infinite,
+                paperPreset: .infinite,
+                orientation: .landscape,
+                starterTemplate: .flowchart,
+                inDirectory: parentDir,
+                selectImmediately: false
+            ) {
+                if let sourceURL {
+                    appLock?.inheritLockIfSourceLocked(sourceURL: sourceURL, destinationURL: created.url)
+                }
+                guard !Task.isCancelled,
+                      workspace.root?.standardizedFileURL == expectedRoot,
+                      sourceURL.map({ appLock?.isNoteContentProtected($0) != true }) ?? true else {
+                    return
+                }
+                if let onSplit {
+                    onSplit(created)
+                } else {
+                    onOpen?(created)
+                }
+            }
+        }
+    }
+
+    @discardableResult
     static func convertMermaidToInteractiveCanvas(
         _ mermaidSource: String,
         sourceURL: URL,
@@ -171,17 +224,19 @@ enum IPadMarkdownPreviewActionRouter {
         workspace: IPadWorkspaceCoordinator,
         foundation: IPadWorkspaceFoundationState,
         purchases: LeafspanProPurchases,
+        appLock: IPadAppLockController? = nil,
         showProPaywall: () -> Void,
         commitEdit: @escaping (_ before: String, _ after: String) -> Void,
         onError: @escaping (String) -> Void
-    ) {
+    ) -> Task<Void, Never>? {
+        guard !(appLock?.isNoteContentProtected(sourceURL) ?? false) else { return nil }
         guard purchases.allows(.whiteboardStudio) else {
             showProPaywall()
-            return
+            return nil
         }
         let initialMarkdown = currentMarkdown()
         let expectedRoot = workspace.root?.standardizedFileURL
-        Task { @MainActor in
+        return Task { @MainActor in
             do {
                 let result = try await IPadMermaidCanvasBridge.convert(
                     mermaidSource: mermaidSource,
@@ -189,6 +244,9 @@ enum IPadMarkdownPreviewActionRouter {
                     currentMarkdown: initialMarkdown,
                     language: language
                 )
+                if result.createdNew {
+                    appLock?.inheritLockIfSourceLocked(sourceURL: sourceURL, destinationURL: result.document.url)
+                }
                 guard !Task.isCancelled,
                       workspace.root?.standardizedFileURL == expectedRoot else {
                     return
@@ -197,9 +255,13 @@ enum IPadMarkdownPreviewActionRouter {
                     workspace.registerCreatedDocument(
                         at: result.document.url,
                         kind: .handwritten,
-                        selectImmediately: isCompact
+                        selectImmediately: false
                     )
-                } else if isCompact {
+                }
+                guard !(appLock?.isNoteContentProtected(sourceURL) ?? false) else {
+                    return
+                }
+                if isCompact {
                     workspace.selectedDocument = result.document
                 }
                 if result.createdNew, let embed = result.embedWikilink {
@@ -218,7 +280,8 @@ enum IPadMarkdownPreviewActionRouter {
                 }
             } catch {
                 guard !Task.isCancelled,
-                      workspace.root?.standardizedFileURL == expectedRoot else {
+                      workspace.root?.standardizedFileURL == expectedRoot,
+                      !(appLock?.isNoteContentProtected(sourceURL) ?? false) else {
                     return
                 }
                 onError(error.localizedDescription)

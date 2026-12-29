@@ -1384,4 +1384,180 @@ final class LeafspanIPadPDFStudyNoteTests: XCTestCase {
         XCTAssertFalse(evictedWritten)
         XCTAssertFalse(FileManager.default.fileExists(atPath: evictedDigest.path))
     }
+
+    func testPerformCreateOrOpenStudyNoteInheritsAppLockPreservesExistingLockAndGuardsMidFlightLock() async throws {
+        let dirA = try makeTempDir()
+        let dirB = try makeTempDir()
+        let pdfURL = dirA.appendingPathComponent("Confidential.pdf").standardizedFileURL
+        try Data("%PDF-1.4\n".utf8).write(to: pdfURL)
+
+        let suiteName = "leafspan.tests.pdfstudy.applock.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let evaluator = StubStudyNoteLockEvaluator()
+        let appLock = IPadAppLockController(defaults: defaults, evaluator: evaluator)
+        let lockedPDF = await appLock.setNoteLocked(true, for: pdfURL, title: "Confidential")
+        XCTAssertTrue(lockedPDF)
+
+        let workspace = IPadWorkspaceCoordinator()
+        workspace.openWorkspaceForUITest(dirA)
+        let foundation = IPadWorkspaceFoundationState()
+
+        // Blocked when PDF is content-protected.
+        let blocked = await IPadPDFStudyNoteActionSupport.performCreateOrOpenStudyNote(
+            pdfURL: pdfURL,
+            kind: .markdown,
+            existingTargetURL: IPadPDFStudyNoteActionSupport.defaultMarkdownStudyNoteURL(for: pdfURL),
+            workspace: workspace,
+            foundation: foundation,
+            appLock: appLock,
+            onChooseStudyNote: { _ in XCTFail("Should not open study note while PDF is protected") },
+            onError: { XCTFail("Unexpected error: \($0)") },
+            create: {
+                XCTFail("Should not create study note while PDF is protected")
+                return pdfURL
+            }
+        )
+        XCTAssertNil(blocked)
+
+        // Unlocked-for-session PDF: newly created study note inherits AppLock.
+        let unlockedPDF = await appLock.unlockNote(at: pdfURL, title: "Confidential")
+        XCTAssertTrue(unlockedPDF)
+        var chosenURLs: [URL] = []
+        let createdMD = await IPadPDFStudyNoteActionSupport.performCreateOrOpenStudyNote(
+            pdfURL: pdfURL,
+            kind: .markdown,
+            existingTargetURL: IPadPDFStudyNoteActionSupport.defaultMarkdownStudyNoteURL(for: pdfURL),
+            workspace: workspace,
+            foundation: foundation,
+            appLock: appLock,
+            onChooseStudyNote: { chosenURLs.append($0) },
+            onError: { XCTFail("Unexpected error: \($0)") },
+            create: { try await IPadPDFDocumentHelpers.createStudyNoteAsync(for: pdfURL) }
+        )
+        let createdStudyURL = try XCTUnwrap(createdMD?.standardizedFileURL)
+        XCTAssertEqual(chosenURLs.map(\.standardizedFileURL), [createdStudyURL])
+        XCTAssertTrue(appLock.isNoteLocked(createdStudyURL))
+        XCTAssertFalse(appLock.isNoteContentProtected(createdStudyURL))
+
+        // Mid-flight lock during Mind Map creation: derived file still inherits lock & stays protected, UI does not open it.
+        let createdMidFlight = await IPadPDFStudyNoteActionSupport.performCreateOrOpenStudyNote(
+            pdfURL: pdfURL,
+            kind: .markdown,
+            initialMode: .mindMap,
+            existingTargetURL: nil,
+            workspace: workspace,
+            foundation: foundation,
+            appLock: appLock,
+            onChooseStudyNote: { _ in XCTFail("Should not choose study note after mid-flight lock") },
+            onError: { XCTFail("Unexpected error: \($0)") },
+            create: {
+                let target = dirA.appendingPathComponent("Confidential - Mind Map.md")
+                try "# Mind Map\n".write(to: target, atomically: true, encoding: .utf8)
+                appLock.lockNoteNow(pdfURL)
+                return target
+            }
+        )
+        XCTAssertNil(createdMidFlight)
+        let mindMapURL = dirA.appendingPathComponent("Confidential - Mind Map.md").standardizedFileURL
+        XCTAssertTrue(appLock.isNoteLocked(mindMapURL))
+        XCTAssertTrue(appLock.isNoteContentProtected(mindMapURL))
+
+        // Pre-existing locked handwritten study note stays locked even when PDF is unlocked.
+        let existingInkURL = IPadPDFStudyNoteActionSupport.defaultHandwrittenStudyNoteURL(for: pdfURL).standardizedFileURL
+        _ = try await IPadPDFDocumentHelpers.createHandwrittenStudyNote(for: pdfURL)
+        let lockedInk = await appLock.setNoteLocked(true, for: existingInkURL, title: "Confidential - Notes")
+        XCTAssertTrue(lockedInk)
+        XCTAssertTrue(appLock.isNoteContentProtected(existingInkURL))
+        let reunlockedPDF = await appLock.unlockNote(at: pdfURL, title: "Confidential")
+        XCTAssertTrue(reunlockedPDF)
+
+        var openedExisting: [URL] = []
+        let reopened = await IPadPDFStudyNoteActionSupport.performCreateOrOpenStudyNote(
+            pdfURL: pdfURL,
+            kind: .handwritten,
+            existingTargetURL: existingInkURL,
+            workspace: workspace,
+            foundation: foundation,
+            appLock: appLock,
+            onChooseStudyNote: { openedExisting.append($0) },
+            onError: { XCTFail("Unexpected error: \($0)") },
+            create: { try await IPadPDFDocumentHelpers.createHandwrittenStudyNote(for: pdfURL) }
+        )
+        XCTAssertEqual(reopened?.standardizedFileURL.path, existingInkURL.path)
+        XCTAssertEqual(openedExisting.map(\.standardizedFileURL.path), [existingInkURL.path])
+        XCTAssertTrue(appLock.isNoteContentProtected(existingInkURL))
+
+        // Workspace switch mid-flight aborts study note presentation.
+        let staleSwitched = await IPadPDFStudyNoteActionSupport.performCreateOrOpenStudyNote(
+            pdfURL: pdfURL,
+            kind: .markdown,
+            existingTargetURL: nil,
+            workspace: workspace,
+            foundation: foundation,
+            appLock: appLock,
+            onChooseStudyNote: { _ in XCTFail("Should not open study note after workspace switch") },
+            onError: { XCTFail("Unexpected error: \($0)") },
+            create: {
+                let target = dirA.appendingPathComponent("Confidential - Switched.md")
+                try "# Switched\n".write(to: target, atomically: true, encoding: .utf8)
+                workspace.openWorkspaceForUITest(dirB)
+                return target
+            }
+        )
+        XCTAssertNil(staleSwitched)
+        XCTAssertTrue(appLock.isNoteLocked(dirA.appendingPathComponent("Confidential - Switched.md").standardizedFileURL))
+    }
+
+    func testExportDigestMarkdownInheritsAppLockFromSourcePDFAndGuardsProtectedSource() async throws {
+        let dir = try makeTempDir()
+        let pdfURL = dir.appendingPathComponent("Paper.pdf").standardizedFileURL
+        try Data("%PDF-1.4\n".utf8).write(to: pdfURL)
+        let digestURL = dir.appendingPathComponent("Paper - Highlights.md").standardizedFileURL
+
+        let suiteName = "leafspan.tests.pdfdigest.applock.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let evaluator = StubStudyNoteLockEvaluator()
+        let appLock = IPadAppLockController(defaults: defaults, evaluator: evaluator)
+        let lockedPaper = await appLock.setNoteLocked(true, for: pdfURL, title: "Paper")
+        XCTAssertTrue(lockedPaper)
+
+        let workspace = IPadWorkspaceCoordinator()
+        workspace.openWorkspaceForUITest(dir)
+        let annotations = IPadPDFAnnotationSession()
+
+        // Blocked while source PDF is content-protected.
+        let blockedTask = IPadPDFStudyNoteActionSupport.exportDigestMarkdown(
+            "# Highlights\n",
+            to: digestURL,
+            sourcePDFURL: pdfURL,
+            appLock: appLock,
+            workspace: workspace,
+            annotations: annotations
+        )
+        XCTAssertNil(blockedTask)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: digestURL.path))
+
+        // Unlocked-for-session PDF: exported digest inherits AppLock.
+        let unlockedPaper = await appLock.unlockNote(at: pdfURL, title: "Paper")
+        XCTAssertTrue(unlockedPaper)
+        let exportTask = IPadPDFStudyNoteActionSupport.exportDigestMarkdown(
+            "# Highlights\n",
+            to: digestURL,
+            sourcePDFURL: pdfURL,
+            appLock: appLock,
+            workspace: workspace,
+            annotations: annotations
+        )
+        await exportTask?.value
+        XCTAssertTrue(FileManager.default.fileExists(atPath: digestURL.path))
+        XCTAssertTrue(appLock.isNoteLocked(digestURL))
+        XCTAssertFalse(appLock.isNoteContentProtected(digestURL))
+
+        appLock.lockAllNotesNow()
+        XCTAssertTrue(appLock.isNoteContentProtected(digestURL))
+    }
 }

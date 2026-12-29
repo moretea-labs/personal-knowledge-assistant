@@ -247,9 +247,8 @@ extension IPadPDFDocumentHelpers {
         for pdfURL: URL,
         isEvicted: (URL) -> Bool = isEvictedOrDataless
     ) throws -> URL {
-        let directory = pdfURL.deletingLastPathComponent()
+        let note = IPadPDFStudyNoteActionSupport.defaultMarkdownStudyNoteURL(for: pdfURL)
         let title = pdfURL.deletingPathExtension().lastPathComponent
-        let note = directory.appendingPathComponent(title + " - Notes.md")
         guard !LeafspanPathSecurity.isSymbolicLink(at: note) else {
             throw LeafspanPathSecurityError.symlinkDetected(note.path)
         }
@@ -428,9 +427,7 @@ extension IPadPDFDocumentHelpers {
         for pdfURL: URL,
         isEvicted: @Sendable (URL) -> Bool = isEvictedOrDataless
     ) async throws -> URL {
-        let directory = pdfURL.deletingLastPathComponent()
-        let title = pdfURL.deletingPathExtension().lastPathComponent
-        let noteURL = directory.appendingPathComponent(title + " - Notes.leafnote")
+        let noteURL = IPadPDFStudyNoteActionSupport.defaultHandwrittenStudyNoteURL(for: pdfURL)
         guard !LeafspanPathSecurity.isSymbolicLink(at: noteURL) else {
             throw LeafspanPathSecurityError.symlinkDetected(noteURL.path)
         }
@@ -725,6 +722,18 @@ enum IPadPDFTransientUIResetPolicy {
 }
 
 enum IPadPDFStudyNoteActionSupport {
+    static func defaultMarkdownStudyNoteURL(for pdfURL: URL) -> URL {
+        let directory = pdfURL.deletingLastPathComponent()
+        let title = pdfURL.deletingPathExtension().lastPathComponent
+        return directory.appendingPathComponent(title + " - Notes.md")
+    }
+
+    static func defaultHandwrittenStudyNoteURL(for pdfURL: URL) -> URL {
+        let directory = pdfURL.deletingLastPathComponent()
+        let title = pdfURL.deletingPathExtension().lastPathComponent
+        return directory.appendingPathComponent(title + " - Notes.leafnote")
+    }
+
     static func studyNoteDocument(for noteURL: URL) -> LeafspanDocument {
         LeafspanDocument(
             url: noteURL,
@@ -766,30 +775,87 @@ enum IPadPDFStudyNoteActionSupport {
     }
 
     @MainActor
+    @discardableResult
     static func exportDigestMarkdown(
         _ markdown: String,
         to digestURL: URL,
+        sourcePDFURL: URL? = nil,
         appLock: IPadAppLockController,
         workspace: IPadWorkspaceCoordinator,
         annotations: IPadPDFAnnotationSession
-    ) {
+    ) -> Task<Void, Never>? {
+        if let sourcePDFURL, appLock.isNoteContentProtected(sourcePDFURL) {
+            return nil
+        }
         let expectedRoot = workspace.root?.standardizedFileURL
+        var spawnedTask: Task<Void, Never>?
         performWithUnlockedNote(at: digestURL, appLock: appLock) {
-            guard workspace.root?.standardizedFileURL == expectedRoot else { return }
-            Task {
+            guard workspace.root?.standardizedFileURL == expectedRoot,
+                  sourcePDFURL.map({ !appLock.isNoteContentProtected($0) }) ?? true else { return }
+            spawnedTask = Task { @MainActor in
                 guard await writeDigestMarkdownSafely(markdown, to: digestURL) else {
-                    if workspace.root?.standardizedFileURL == expectedRoot {
+                    if !Task.isCancelled,
+                       workspace.root?.standardizedFileURL == expectedRoot,
+                       sourcePDFURL.map({ !appLock.isNoteContentProtected($0) }) ?? true {
                         annotations.showStatus(String(localized: "Unable to export study digest."))
                     }
                     return
                 }
-                guard workspace.root?.standardizedFileURL == expectedRoot else { return }
+                if let sourcePDFURL {
+                    appLock.inheritLockIfSourceLocked(sourceURL: sourcePDFURL, destinationURL: digestURL)
+                }
+                guard !Task.isCancelled, workspace.root?.standardizedFileURL == expectedRoot else { return }
                 workspace.refresh()
+                guard sourcePDFURL.map({ !appLock.isNoteContentProtected($0) }) ?? true,
+                      !appLock.isNoteContentProtected(digestURL) else { return }
                 workspace.selectDocument(at: digestURL)
                 annotations.showStatus(
                     String(format: String(localized: "Exported digest to %@"), digestURL.lastPathComponent)
                 )
             }
+        }
+        return spawnedTask
+    }
+
+    @MainActor
+    static func performCreateOrOpenStudyNote(
+        pdfURL: URL,
+        kind: LeafspanDocumentKind,
+        initialMode: LeafspanDocumentPresentationMode? = nil,
+        existingTargetURL: URL? = nil,
+        workspace: IPadWorkspaceCoordinator,
+        foundation: IPadWorkspaceFoundationState,
+        appLock: IPadAppLockController,
+        onChooseStudyNote: (URL) -> Void,
+        onError: (String) -> Void,
+        create: () async throws -> URL
+    ) async -> URL? {
+        guard !appLock.isNoteContentProtected(pdfURL) else { return nil }
+        let expectedRoot = workspace.root?.standardizedFileURL
+        let existedBefore = existingTargetURL.map { FileManager.default.fileExists(atPath: $0.path) } ?? false
+        do {
+            let noteURL = try await create()
+            if !existedBefore {
+                appLock.inheritLockIfSourceLocked(sourceURL: pdfURL, destinationURL: noteURL)
+            }
+            guard !Task.isCancelled, workspace.root?.standardizedFileURL == expectedRoot else { return nil }
+            if workspace.document(at: noteURL) == nil {
+                workspace.registerCreatedDocument(at: noteURL, kind: kind, selectImmediately: false)
+            }
+            guard !appLock.isNoteContentProtected(pdfURL) else { return nil }
+            if let initialMode, !appLock.isNoteContentProtected(noteURL) {
+                let targetDoc = workspace.document(at: noteURL) ?? LeafspanDocument(url: noteURL, kind: kind)
+                foundation.updateSession(document: targetDoc) { $0.presentationMode = initialMode }
+            }
+            onChooseStudyNote(noteURL)
+            return noteURL
+        } catch {
+            if !Task.isCancelled,
+               workspace.root?.standardizedFileURL == expectedRoot,
+               !appLock.isNoteContentProtected(pdfURL) {
+                onError(error.localizedDescription)
+            }
+            return nil
         }
     }
 

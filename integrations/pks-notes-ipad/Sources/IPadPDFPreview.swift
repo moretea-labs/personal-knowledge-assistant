@@ -650,38 +650,30 @@ struct PDFFilePreview: View {
             return existing
         }
         studyNoteURL = nil
-        return await openStudyNote(kind: .markdown) {
+        return await openStudyNote(kind: .markdown, existingTargetURL: IPadPDFStudyNoteActionSupport.defaultMarkdownStudyNoteURL(for: url)) {
             try await IPadPDFDocumentHelpers.createStudyNoteAsync(for: url)
         }
     }
 
     @discardableResult
-    private func openStudyNote(kind: LeafspanDocumentKind, initialMode: LeafspanDocumentPresentationMode? = nil, _ create: () async throws -> URL) async -> URL? {
-        let expectedRoot = workspace.root?.standardizedFileURL
-        do {
-            let noteURL = try await create()
-            guard workspace.root?.standardizedFileURL == expectedRoot else { return nil }
-            if workspace.document(at: noteURL) == nil { workspace.registerCreatedDocument(at: noteURL, kind: kind, selectImmediately: false) }
-            if let initialMode { foundation.updateSession(document: workspace.document(at: noteURL) ?? LeafspanDocument(url: noteURL, kind: kind)) { $0.presentationMode = initialMode } }
-            chooseStudyNote(noteURL)
-            studyNoteError = nil
-            return noteURL
-        } catch {
-            if workspace.root?.standardizedFileURL == expectedRoot {
-                studyNoteError = error.localizedDescription
-            }
-            return nil
-        }
+    private func openStudyNote(kind: LeafspanDocumentKind, initialMode: LeafspanDocumentPresentationMode? = nil, existingTargetURL: URL? = nil, _ create: () async throws -> URL) async -> URL? {
+        await IPadPDFStudyNoteActionSupport.performCreateOrOpenStudyNote(
+            pdfURL: url, kind: kind, initialMode: initialMode, existingTargetURL: existingTargetURL,
+            workspace: workspace, foundation: foundation, appLock: appLock,
+            onChooseStudyNote: { chooseStudyNote($0); studyNoteError = nil },
+            onError: { studyNoteError = $0 },
+            create: create
+        )
     }
 
     private func createStudyNote() {
-        Task { _ = await openStudyNote(kind: .markdown) { try await IPadPDFDocumentHelpers.createStudyNoteAsync(for: url) } }
+        Task { _ = await openStudyNote(kind: .markdown, existingTargetURL: IPadPDFStudyNoteActionSupport.defaultMarkdownStudyNoteURL(for: url)) { try await IPadPDFDocumentHelpers.createStudyNoteAsync(for: url) } }
     }
 
     private func performCreateMindMapFromPDF(options: LeafspanPDFMindMapProjectionOptions) { let doc = document, pdfURL = url, root = workspaceRoot, lang = IPadPDFDocumentHelpers.resolvedDigestLanguage(); Task { _ = await openStudyNote(kind: .markdown, initialMode: .mindMap) { try await IPadPDFDocumentHelpers.createMindMapFromPDFAsync(document: doc, pdfURL: pdfURL, workspaceRoot: root, options: options, language: lang) } } }
 
     private func createHandwrittenStudyNote() {
-        Task { _ = await openStudyNote(kind: .handwritten) { try await IPadPDFDocumentHelpers.createHandwrittenStudyNote(for: url) } }
+        Task { _ = await openStudyNote(kind: .handwritten, existingTargetURL: IPadPDFStudyNoteActionSupport.defaultHandwrittenStudyNoteURL(for: url)) { try await IPadPDFDocumentHelpers.createHandwrittenStudyNote(for: url) } }
     }
 
     private var pageReference: String? {
@@ -787,6 +779,7 @@ struct PDFFilePreview: View {
         IPadPDFStudyNoteActionSupport.exportDigestMarkdown(
             markdown,
             to: digestURL,
+            sourcePDFURL: url,
             appLock: appLock,
             workspace: workspace,
             annotations: annotations

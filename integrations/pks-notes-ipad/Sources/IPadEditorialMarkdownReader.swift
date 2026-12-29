@@ -732,25 +732,14 @@ struct IPadInlineLeafnoteCard: View {
                     }
                 } else {
                     Button {
-                        Task {
-                            let baseTitle = URL(fileURLWithPath: target).deletingPathExtension().lastPathComponent
-                            let parentDir = sourceURL?.deletingLastPathComponent()
-                            if let created = await workspace.createNewHandwrittenNote(
-                                title: baseTitle,
-                                canvasMode: .infinite,
-                                paperPreset: .infinite,
-                                orientation: .landscape,
-                                starterTemplate: .flowchart,
-                                inDirectory: parentDir,
-                                selectImmediately: onSplit == nil
-                            ) {
-                                if let onSplit {
-                                    onSplit(created)
-                                } else {
-                                    onOpen?(created)
-                                }
-                            }
-                        }
+                        IPadMarkdownPreviewActionRouter.createLinkedSketchFromEmbed(
+                            target: target,
+                            sourceURL: sourceURL,
+                            workspace: workspace,
+                            appLock: appLock,
+                            onOpen: onOpen,
+                            onSplit: onSplit
+                        )
                     } label: {
                         Label(String(localized: "Create Sketch"), systemImage: "plus")
                             .font(.caption.weight(.semibold))

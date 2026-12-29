@@ -1097,4 +1097,167 @@ final class LeafspanIPadEditorialReaderTests: XCTestCase {
             .count
         XCTAssertEqual(leafnoteCount, 1)
     }
+
+    func testLinkedSketchEmbedAndMermaidConvertInheritAppLockAndGuardSwitches() async throws {
+        let fm = FileManager.default
+        let rootA = fm.temporaryDirectory.appendingPathComponent("LeafspanIPadMarkdownAppLockA-\(UUID().uuidString)", isDirectory: true)
+        let rootB = fm.temporaryDirectory.appendingPathComponent("LeafspanIPadMarkdownAppLockB-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: rootA, withIntermediateDirectories: true)
+        try fm.createDirectory(at: rootB, withIntermediateDirectories: true)
+        defer {
+            try? fm.removeItem(at: rootA)
+            try? fm.removeItem(at: rootB)
+        }
+
+        let noteURL = rootA.appendingPathComponent("Secret.md").standardizedFileURL
+        let mermaid = "flowchart LR\n    A[Start] --> B[End]"
+        let initialMarkdown = """
+        # Secret
+
+        ```mermaid
+        \(mermaid)
+        ```
+        """
+        try Data(initialMarkdown.utf8).write(to: noteURL)
+
+        let suiteName = "leafspan.tests.editorial.applock.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let evaluator = StubEditorialLockEvaluator()
+        let appLock = IPadAppLockController(defaults: defaults, evaluator: evaluator)
+        let locked = await appLock.setNoteLocked(true, for: noteURL, title: "Secret")
+        XCTAssertTrue(locked)
+        XCTAssertTrue(appLock.isNoteContentProtected(noteURL))
+
+        let workspace = IPadWorkspaceCoordinator()
+        workspace.openWorkspaceForUITest(rootA)
+        let foundation = IPadWorkspaceFoundationState()
+        let purchases = LeafspanProPurchases(isLocalQA: true)
+
+        // Blocked while source note is content-protected.
+        XCTAssertNil(
+            IPadMarkdownPreviewActionRouter.insertLinkedSketch(
+                template: .flowchart,
+                sourceURL: noteURL,
+                language: .english,
+                workspace: workspace,
+                foundation: foundation,
+                appLock: appLock,
+                appendSnippet: { _ in XCTFail("Should not append when source note is protected") }
+            )
+        )
+        XCTAssertNil(
+            IPadMarkdownPreviewActionRouter.convertMermaidToInteractiveCanvas(
+                mermaid,
+                sourceURL: noteURL,
+                currentMarkdown: { initialMarkdown },
+                language: .english,
+                isCompact: false,
+                workspace: workspace,
+                foundation: foundation,
+                purchases: purchases,
+                appLock: appLock,
+                showProPaywall: { XCTFail("LocalQA should allow whiteboardStudio") },
+                commitEdit: { _, _ in XCTFail("Should not edit when source note is protected") },
+                onError: { XCTFail("Unexpected error: \($0)") }
+            )
+        )
+
+        // Unlock source note for session, then test inheritance across all three creation paths.
+        let unlocked = await appLock.unlockNote(at: noteURL, title: "Secret")
+        XCTAssertTrue(unlocked)
+
+        var appendedSnippets: [String] = []
+        let sketchTask = IPadMarkdownPreviewActionRouter.insertLinkedSketch(
+            template: .flowchart,
+            sourceURL: noteURL,
+            language: .english,
+            workspace: workspace,
+            foundation: foundation,
+            appLock: appLock,
+            appendSnippet: { appendedSnippets.append($0) }
+        )
+        await sketchTask?.value
+        XCTAssertEqual(appSnippetsCount(appendedSnippets), 1)
+        let sketchID = try XCTUnwrap(foundation.interaction.companionDocumentID)
+        let sketchURL = URL(fileURLWithPath: sketchID).standardizedFileURL
+        XCTAssertTrue(appLock.isNoteLocked(sketchURL))
+        XCTAssertFalse(appLock.isNoteContentProtected(sketchURL))
+
+        var updatedMarkdown = initialMarkdown
+        let mermaidTask = IPadMarkdownPreviewActionRouter.convertMermaidToInteractiveCanvas(
+            mermaid,
+            sourceURL: noteURL,
+            currentMarkdown: { updatedMarkdown },
+            language: .english,
+            isCompact: false,
+            workspace: workspace,
+            foundation: foundation,
+            purchases: purchases,
+            appLock: appLock,
+            showProPaywall: { XCTFail("LocalQA should allow whiteboardStudio") },
+            commitEdit: { _, after in updatedMarkdown = after },
+            onError: { XCTFail("Unexpected error: \($0)") }
+        )
+        await mermaidTask?.value
+        XCTAssertTrue(updatedMarkdown.contains("![["))
+        let diagramID = try XCTUnwrap(foundation.interaction.companionDocumentID)
+        let diagramURL = URL(fileURLWithPath: diagramID).standardizedFileURL
+        XCTAssertNotEqual(diagramURL, sketchURL)
+        XCTAssertTrue(appLock.isNoteLocked(diagramURL))
+
+        var openedFromEmbed: [LeafspanDocument] = []
+        let embedTask = IPadMarkdownPreviewActionRouter.createLinkedSketchFromEmbed(
+            target: "EmbedDiagram.leafnote",
+            sourceURL: noteURL,
+            workspace: workspace,
+            appLock: appLock,
+            onOpen: { openedFromEmbed.append($0) },
+            onSplit: nil
+        )
+        await embedTask?.value
+        XCTAssertEqual(openedFromEmbed.count, 1)
+        let embedURL = try XCTUnwrap(openedFromEmbed.first?.url.standardizedFileURL)
+        XCTAssertTrue(appLock.isNoteLocked(embedURL))
+
+        // Locking all notes immediately protects every derived sketch/diagram.
+        appLock.lockAllNotesNow()
+        XCTAssertTrue(appLock.isNoteContentProtected(sketchURL))
+        XCTAssertTrue(appLock.isNoteContentProtected(diagramURL))
+        XCTAssertTrue(appLock.isNoteContentProtected(embedURL))
+
+        // Workspace switch mid-flight must still inherit lock on created file without mutating new workspace UI.
+        _ = await appLock.unlockNote(at: noteURL, title: "Secret")
+        var staleCallbacks = 0
+        let staleTask = IPadMarkdownPreviewActionRouter.createLinkedSketchFromEmbed(
+            target: "StaleSwitch.leafnote",
+            sourceURL: noteURL,
+            workspace: workspace,
+            appLock: appLock,
+            onOpen: { _ in staleCallbacks += 1 },
+            onSplit: { _ in staleCallbacks += 1 }
+        )
+        workspace.openWorkspaceForUITest(rootB)
+        await staleTask?.value
+        XCTAssertEqual(staleCallbacks, 0)
+        XCTAssertTrue(appLock.isNoteLocked(rootA.appendingPathComponent("StaleSwitch.leafnote").standardizedFileURL))
+    }
+
+    private func appSnippetsCount(_ snippets: [String]) -> Int {
+        snippets.count
+    }
+}
+
+private final class StubEditorialLockEvaluator: IPadAppLockAuthEvaluating {
+    var biometryKind: IPadBiometryKind { .faceID }
+    var nextResult: IPadAppLockAuthResult = .authenticated
+
+    func canAuthenticate() -> (available: Bool, errorMessage: String?) {
+        (true, nil)
+    }
+
+    func evaluate(reason: String) async -> IPadAppLockAuthResult {
+        nextResult
+    }
 }
