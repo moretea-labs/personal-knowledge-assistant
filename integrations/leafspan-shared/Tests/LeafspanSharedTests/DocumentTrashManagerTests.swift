@@ -192,4 +192,83 @@ final class DocumentTrashManagerTests: XCTestCase {
         XCTAssertEqual(decodedLegacy.lockedRelativePaths, [])
         XCTAssertFalse(decodedLegacy.hasLockedContent)
     }
+
+    func testRejectsNestedEvictedPlaceholdersAndSymlinksOnMoveAndRestore() throws {
+        // 1. Folder containing an evicted .icloud placeholder cannot be moved to trash.
+        let folderWithEvicted = tempRoot.appendingPathComponent("CloudFolder", isDirectory: true)
+        try FileManager.default.createDirectory(at: folderWithEvicted, withIntermediateDirectories: true)
+        try Data("ok".utf8).write(to: folderWithEvicted.appendingPathComponent("Ready.md"))
+        try Data("stub".utf8).write(to: folderWithEvicted.appendingPathComponent(".Pending.md.icloud"))
+
+        XCTAssertThrowsError(
+            try LeafspanDocumentTrashManager.moveToTrash(
+                itemURL: folderWithEvicted,
+                kind: .folder,
+                workspaceRoot: tempRoot
+            )
+        ) { error in
+            XCTAssertEqual(error as? LeafspanDocumentTrashError, .cloudPlaceholderNotDownloaded)
+        }
+        XCTAssertTrue(FileManager.default.fileExists(atPath: folderWithEvicted.path))
+        XCTAssertTrue(LeafspanDocumentTrashManager.listTrashed(workspaceRoot: tempRoot).isEmpty)
+
+        // 2. .leafnote package containing a nested dangling symlink cannot be moved to trash.
+        let pkgWithSymlink = tempRoot.appendingPathComponent("BadSketch.leafnote", isDirectory: true)
+        let layersDir = pkgWithSymlink.appendingPathComponent("layers", isDirectory: true)
+        try FileManager.default.createDirectory(at: layersDir, withIntermediateDirectories: true)
+        try Data("{\"pages\":[]}".utf8).write(to: pkgWithSymlink.appendingPathComponent("document.json"))
+        try FileManager.default.createSymbolicLink(
+            at: layersDir.appendingPathComponent("escape.bin"),
+            withDestinationURL: tempRoot.appendingPathComponent("nonexistent-target.bin")
+        )
+
+        XCTAssertThrowsError(
+            try LeafspanDocumentTrashManager.moveToTrash(
+                itemURL: pkgWithSymlink,
+                kind: .handwritten,
+                workspaceRoot: tempRoot
+            )
+        ) { error in
+            XCTAssertEqual(error as? LeafspanDocumentTrashError, .symbolicLinkNotAllowed)
+        }
+        XCTAssertTrue(FileManager.default.fileExists(atPath: pkgWithSymlink.path))
+        XCTAssertTrue(LeafspanDocumentTrashManager.listTrashed(workspaceRoot: tempRoot).isEmpty)
+
+        // 3. Clean .leafnote package measures non-zero byteSize and rejects restore if nested file becomes evicted or symlinked in trash.
+        let cleanPkg = tempRoot.appendingPathComponent("ValidSketch.leafnote", isDirectory: true)
+        try FileManager.default.createDirectory(at: cleanPkg, withIntermediateDirectories: true)
+        try Data("{\"pages\":[{\"id\":\"p1\"}]}".utf8).write(to: cleanPkg.appendingPathComponent("document.json"))
+        let trashedPkg = try LeafspanDocumentTrashManager.moveToTrash(
+            itemURL: cleanPkg,
+            kind: .handwritten,
+            workspaceRoot: tempRoot
+        )
+        XCTAssertGreaterThan(trashedPkg.record.byteSize, 0)
+
+        let trashedPlaceholder = trashedPkg.trashedItemURL.appendingPathComponent(".layer1.bin.icloud")
+        try Data("evicted".utf8).write(to: trashedPlaceholder)
+        XCTAssertThrowsError(
+            try LeafspanDocumentTrashManager.restore(trashedPkg.id, workspaceRoot: tempRoot)
+        ) { error in
+            XCTAssertEqual(error as? LeafspanDocumentTrashError, .cloudPlaceholderNotDownloaded)
+        }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: cleanPkg.path))
+
+        try FileManager.default.removeItem(at: trashedPlaceholder)
+        let trashedSymlink = trashedPkg.trashedItemURL.appendingPathComponent("nested-link")
+        try FileManager.default.createSymbolicLink(
+            at: trashedSymlink,
+            withDestinationURL: tempRoot.appendingPathComponent("outside")
+        )
+        XCTAssertThrowsError(
+            try LeafspanDocumentTrashManager.restore(trashedPkg.id, workspaceRoot: tempRoot)
+        ) { error in
+            XCTAssertEqual(error as? LeafspanDocumentTrashError, .symbolicLinkNotAllowed)
+        }
+
+        try FileManager.default.removeItem(at: trashedSymlink)
+        let restored = try LeafspanDocumentTrashManager.restore(trashedPkg.id, workspaceRoot: tempRoot)
+        XCTAssertEqual(restored.restoredRelativePath, "ValidSketch.leafnote")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: cleanPkg.appendingPathComponent("document.json").path))
+    }
 }

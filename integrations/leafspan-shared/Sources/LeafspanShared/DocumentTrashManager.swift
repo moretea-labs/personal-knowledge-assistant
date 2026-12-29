@@ -178,6 +178,9 @@ public enum LeafspanDocumentTrashManager: Sendable {
         if LeafspanCloudFileInspector.hasEvictedPlaceholder(at: resolvedSource, fileManager: fileManager) {
             throw LeafspanDocumentTrashError.cloudPlaceholderNotDownloaded
         }
+        if isDirectory {
+            try validateDirectoryTree(at: resolvedSource, fileManager: fileManager)
+        }
 
         let rootPrefix = root.path.hasSuffix("/") ? root.path : root.path + "/"
         guard resolvedSource.path.hasPrefix(rootPrefix) else {
@@ -335,6 +338,9 @@ public enum LeafspanDocumentTrashManager: Sendable {
               ) else {
             throw LeafspanDocumentTrashError.missingTrashedItem
         }
+        if record.isDirectory {
+            try validateDirectoryTree(at: validatedPayloadURL, fileManager: fileManager)
+        }
 
         let intendedDestination = try validateRestoreDestination(
             relativePath: record.originalRelativePath,
@@ -407,14 +413,15 @@ public enum LeafspanDocumentTrashManager: Sendable {
         }
         guard let enumerator = fileManager.enumerator(
             at: url,
-            includingPropertiesForKeys: [.isRegularFileKey, .fileSizeKey],
-            options: [.skipsPackageDescendants]
+            includingPropertiesForKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey],
+            options: []
         ) else {
             return 0
         }
         var total: UInt64 = 0
         for case let fileURL as URL in enumerator {
-            guard let values = try? fileURL.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]),
+            guard let values = try? fileURL.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]),
+                  values.isSymbolicLink != true,
                   values.isRegularFile == true,
                   let size = values.fileSize,
                   size > 0 else {
@@ -423,6 +430,31 @@ public enum LeafspanDocumentTrashManager: Sendable {
             total &+= UInt64(size)
         }
         return total
+    }
+
+    private static func validateDirectoryTree(
+        at directoryURL: URL,
+        fileManager: FileManager
+    ) throws {
+        guard let enumerator = fileManager.enumerator(
+            at: directoryURL,
+            includingPropertiesForKeys: [.isSymbolicLinkKey],
+            options: []
+        ) else {
+            return
+        }
+        for case let entryURL as URL in enumerator {
+            if let mode = lstatMode(at: entryURL),
+               (mode & mode_t(S_IFMT)) == mode_t(S_IFLNK) {
+                throw LeafspanDocumentTrashError.symbolicLinkNotAllowed
+            }
+            if LeafspanPathSecurity.isSymbolicLink(at: entryURL, fileManager: fileManager) {
+                throw LeafspanDocumentTrashError.symbolicLinkNotAllowed
+            }
+            if LeafspanCloudFileInspector.hasEvictedPlaceholder(at: entryURL, fileManager: fileManager) {
+                throw LeafspanDocumentTrashError.cloudPlaceholderNotDownloaded
+            }
+        }
     }
 
     private static func validateSourceForTrash(
