@@ -1096,3 +1096,10 @@
 "Max quote length" = "引用の最大文字数";
 "Tags (comma-separated)" = "タグ（カンマ区切り）";
 "Sync New Highlights" = "新規ハイライトを同期";
+"Only Markdown notes can be synced as a Mind Map." = "マインドマップとして同期できるのは Markdown ノートのみです。";
+"Symbolic link targets cannot be modified." = "シンボリックリンク先は変更できません。";
+"This note is in iCloud Drive and not downloaded yet." = "このノートは iCloud Drive にあり、まだダウンロードされていません。";
+"The target study note could not be found." = "対象の学習ノートが見つかりませんでした。";
+"Could not read the target study note." = "対象の学習ノートを読み込めませんでした。";
+"Synced %lld new highlights to Mind Map" = "%lld 件の新しいハイライトをマインドマップに同期しました";
+"No new PDF highlights to sync." = "同期する新しい PDF ハイライトはありません。";

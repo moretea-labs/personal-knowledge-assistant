@@ -1096,3 +1096,10 @@
 "Max quote length" = "Max quote length";
 "Tags (comma-separated)" = "Tags (comma-separated)";
 "Sync New Highlights" = "Sync New Highlights";
+"Only Markdown notes can be synced as a Mind Map." = "Only Markdown notes can be synced as a Mind Map.";
+"Symbolic link targets cannot be modified." = "Symbolic link targets cannot be modified.";
+"This note is in iCloud Drive and not downloaded yet." = "This note is in iCloud Drive and not downloaded yet.";
+"The target study note could not be found." = "The target study note could not be found.";
+"Could not read the target study note." = "Could not read the target study note.";
+"Synced %lld new highlights to Mind Map" = "Synced %lld new highlights to Mind Map";
+"No new PDF highlights to sync." = "No new PDF highlights to sync.";

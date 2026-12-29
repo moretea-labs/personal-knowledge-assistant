@@ -407,9 +407,49 @@ struct IPadPDFHighlightMenu<HighlightsPopover: View>: View {
     }
 }
 
-extension IPadPDFDocumentHelpers {
+enum IPadPDFMindMapSyncError: LocalizedError, Equatable {
+    case nonMarkdownTarget
+    case symbolicLinkNotAllowed
+    case cloudPlaceholderNotDownloaded
+    case missingTargetFile
+    case unreadableTargetFile
 
-    static func syncMindMapAnnotations(
+    init(_ shared: LeafspanPDFMindMapSyncError) {
+        switch shared {
+        case .nonMarkdownTarget: self = .nonMarkdownTarget
+        case .symbolicLinkNotAllowed: self = .symbolicLinkNotAllowed
+        case .cloudPlaceholderNotDownloaded: self = .cloudPlaceholderNotDownloaded
+        case .missingTargetFile: self = .missingTargetFile
+        case .unreadableTargetFile: self = .unreadableTargetFile
+        }
+    }
+
+    var errorDescription: String? {
+        switch self {
+        case .nonMarkdownTarget:
+            return String(localized: "Only Markdown notes can be synced as a Mind Map.")
+        case .symbolicLinkNotAllowed:
+            return String(localized: "Symbolic link targets cannot be modified.")
+        case .cloudPlaceholderNotDownloaded:
+            return String(localized: "This note is in iCloud Drive and not downloaded yet.")
+        case .missingTargetFile:
+            return String(localized: "The target study note could not be found.")
+        case .unreadableTargetFile:
+            return String(localized: "Could not read the target study note.")
+        }
+    }
+}
+
+enum IPadPDFMindMapSyncCoordinator {
+    static func eligibleMarkdownStudyNoteURL(from studyNoteURL: URL?) -> URL? {
+        guard LeafspanPDFMindMapProjector.isEligibleMarkdownMindMapTarget(studyNoteURL) else {
+            return nil
+        }
+        return studyNoteURL
+    }
+
+    @MainActor
+    static func syncMindMapAnnotationsSafely(
         mindMapURL: URL,
         pdfURL: URL,
         workspaceRoot: URL?,
@@ -417,8 +457,9 @@ extension IPadPDFDocumentHelpers {
         sidecarRecords: [LeafspanPDFStudyRecord]? = nil,
         options: LeafspanPDFMindMapProjectionOptions = .init(),
         language: LeafspanStudyLanguage = .english
-    ) throws -> LeafspanPDFMindMapSyncResult {
-        let existing = try String(contentsOf: mindMapURL, encoding: .utf8)
+    ) async throws -> LeafspanPDFMindMapSyncResult {
+        let targetDoc = LeafspanDocument(url: mindMapURL, kind: .markdown)
+        await IPadWorkspaceSaveLifecycle.flushPendingEditsAndWait(for: targetDoc)
         let resolvedSidecar = sidecarRecords ?? LeafspanPDFAnnotationInterop.loadSidecarRecords(
             for: pdfURL,
             in: workspaceRoot
@@ -436,26 +477,69 @@ extension IPadPDFDocumentHelpers {
         for item in embedded where !existingIDs.contains(item.id) {
             merged.append(item)
         }
-        let linkPath = LeafspanPDFMindMapProjector.relativePDFLinkPath(
-            for: pdfURL,
-            relativeTo: mindMapURL.deletingLastPathComponent(),
-            workspaceRoot: workspaceRoot
-        )
-        let syncResult = LeafspanPDFMindMapProjector.mergeIncrementalAnnotations(
-            existingMarkdown: existing,
-            pdfLinkPath: linkPath,
-            annotations: merged,
-            options: options,
-            language: language
-        )
-        if syncResult.addedCount > 0 {
-            _ = try LeafspanSafeFileWriter.writeTextAtomically(
-                syncResult.markdown,
-                to: mindMapURL,
-                expectedModifiedAt: nil
-            )
+        let result = try await IPadMarkdownSaveCoordinator.shared.performSerializedMutation(
+            at: mindMapURL.standardizedFileURL
+        ) { serializedURL in
+            do {
+                return try LeafspanPDFMindMapProjector.syncAnnotationsToFile(
+                    mindMapURL: serializedURL,
+                    pdfURL: pdfURL,
+                    workspaceRoot: workspaceRoot,
+                    annotations: merged,
+                    options: options,
+                    language: language
+                )
+            } catch let sharedError as LeafspanPDFMindMapSyncError {
+                throw IPadPDFMindMapSyncError(sharedError)
+            }
         }
-        return syncResult
+        if result.addedCount > 0 {
+            IPadMarkdownMemoryCache.shared.invalidate(url: mindMapURL)
+        }
+        return result
+    }
+}
+
+extension IPadPDFDocumentHelpers {
+
+    static func syncMindMapAnnotations(
+        mindMapURL: URL,
+        pdfURL: URL,
+        workspaceRoot: URL?,
+        document: PDFDocument?,
+        sidecarRecords: [LeafspanPDFStudyRecord]? = nil,
+        options: LeafspanPDFMindMapProjectionOptions = .init(),
+        language: LeafspanStudyLanguage = .english
+    ) throws -> LeafspanPDFMindMapSyncResult {
+        let resolvedSidecar = sidecarRecords ?? LeafspanPDFAnnotationInterop.loadSidecarRecords(
+            for: pdfURL,
+            in: workspaceRoot
+        )
+        let embedded = document.map {
+            LeafspanPDFMindMapProjector.extractProjectionInputs(
+                from: $0,
+                pdfURL: pdfURL,
+                workspaceRoot: workspaceRoot,
+                options: options
+            ).embeddedAnnotations
+        } ?? []
+        var merged = resolvedSidecar
+        let existingIDs = Set(merged.map(\.id))
+        for item in embedded where !existingIDs.contains(item.id) {
+            merged.append(item)
+        }
+        do {
+            return try LeafspanPDFMindMapProjector.syncAnnotationsToFile(
+                mindMapURL: mindMapURL,
+                pdfURL: pdfURL,
+                workspaceRoot: workspaceRoot,
+                annotations: merged,
+                options: options,
+                language: language
+            )
+        } catch let sharedError as LeafspanPDFMindMapSyncError {
+            throw IPadPDFMindMapSyncError(sharedError)
+        }
     }
 }
 
@@ -465,13 +549,15 @@ struct IPadPDFMindMapProjectionModifier: ViewModifier {
     let studyNoteURL: URL?
     let document: PDFDocument?
     let workspaceRoot: URL?
+    let appLock: IPadAppLockController
     @Binding var studyNoteError: String?
     let onOpenCreated: (LeafspanPDFMindMapProjectionOptions) -> Void
     let onSynced: (URL) -> Void
+    let onShowStatus: (String) -> Void
 
     func body(content: Content) -> some View {
         content.sheet(isPresented: $isPresented) {
-            let markdownNote: URL? = (studyNoteURL?.pathExtension.lowercased() == "leafnote") ? nil : studyNoteURL
+            let markdownNote = IPadPDFMindMapSyncCoordinator.eligibleMarkdownStudyNoteURL(from: studyNoteURL)
             IPadPDFMindMapProjectionSheet(
                 pdfTitle: pdfURL.deletingPathExtension().lastPathComponent,
                 activeStudyNoteTitle: markdownNote?.lastPathComponent,
@@ -484,23 +570,36 @@ struct IPadPDFMindMapProjectionModifier: ViewModifier {
                         isPresented = false
                         let doc = document, targetPDF = pdfURL, root = workspaceRoot
                         let lang = IPadPDFDocumentHelpers.resolvedDigestLanguage()
-                        Task {
-                            do {
-                                let result = try IPadPDFDocumentHelpers.syncMindMapAnnotations(
-                                    mindMapURL: noteURL,
-                                    pdfURL: targetPDF,
-                                    workspaceRoot: root,
-                                    document: doc,
-                                    options: options,
-                                    language: lang
-                                )
-                                if result.addedCount > 0 {
-                                    NotificationCenter.default.post(name: .leafspanDocumentDidRestore, object: noteURL)
-                                    onSynced(noteURL)
+                        IPadPDFStudyNoteActionSupport.performWithUnlockedNote(at: noteURL, appLock: appLock) {
+                            Task { @MainActor in
+                                do {
+                                    let result = try await IPadPDFMindMapSyncCoordinator.syncMindMapAnnotationsSafely(
+                                        mindMapURL: noteURL,
+                                        pdfURL: targetPDF,
+                                        workspaceRoot: root,
+                                        document: doc,
+                                        options: options,
+                                        language: lang
+                                    )
                                     studyNoteError = nil
+                                    if result.addedCount > 0 {
+                                        NotificationCenter.default.post(
+                                            name: .leafspanDocumentDidRestore,
+                                            object: noteURL.standardizedFileURL
+                                        )
+                                        onSynced(noteURL)
+                                        onShowStatus(
+                                            String.localizedStringWithFormat(
+                                                String(localized: "Synced %lld new highlights to Mind Map"),
+                                                Int64(result.addedCount)
+                                            )
+                                        )
+                                    } else {
+                                        onShowStatus(String(localized: "No new PDF highlights to sync."))
+                                    }
+                                } catch {
+                                    studyNoteError = error.localizedDescription
                                 }
-                            } catch {
-                                studyNoteError = error.localizedDescription
                             }
                         }
                     }

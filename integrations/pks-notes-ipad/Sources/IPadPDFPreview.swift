@@ -288,7 +288,7 @@ struct PDFFilePreview: View {
             onStudyModeChange?(false)
             onCompactHUDVisibilityChange?(false)
         }
-        .modifier(IPadPDFMindMapProjectionModifier(isPresented: $showsMindMapProjectionSheet, pdfURL: url, studyNoteURL: studyNoteURL, document: document, workspaceRoot: workspaceRoot, studyNoteError: $studyNoteError, onOpenCreated: { performCreateMindMapFromPDF(options: $0) }, onSynced: { chooseStudyNote($0) }))
+        .modifier(IPadPDFMindMapProjectionModifier(isPresented: $showsMindMapProjectionSheet, pdfURL: url, studyNoteURL: studyNoteURL, document: document, workspaceRoot: workspaceRoot, appLock: appLock, studyNoteError: $studyNoteError, onOpenCreated: { performCreateMindMapFromPDF(options: $0) }, onSynced: { syncedURL in foundation.updateSession(document: workspace.document(at: syncedURL) ?? LeafspanDocument(url: syncedURL, kind: .markdown)) { $0.presentationMode = .mindMap }; chooseStudyNote(syncedURL) }, onShowStatus: { annotations.showStatus($0) }))
         .onChange(of: scenePhase) { _, phase in
             if phase == .background || phase == .inactive {
                 flushPendingPagePersistIfNeeded()

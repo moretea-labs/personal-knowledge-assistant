@@ -1221,7 +1221,8 @@ struct NotesWindow: View {
         }
         .sheet(isPresented: $showingPDFMindMapProjection) {
             let targetPDF = pendingPDFMindMapTarget ?? inspectedPDFURL ?? model.previewPDF
-            let activeNote = (model.previewPDF?.standardizedFileURL == targetPDF?.standardizedFileURL)
+            let activeNote: URL? = (model.previewPDF?.standardizedFileURL == targetPDF?.standardizedFileURL
+                && LeafspanPDFMindMapProjector.isEligibleMarkdownMindMapTarget(model.selected))
                 ? model.selected
                 : nil
             PDFMindMapProjectionOptionsSheet(
@@ -8062,19 +8063,47 @@ struct NotesWindow: View {
     ) {
         guard ProAccess.allows(.pdfStudyExport, unlocked: purchases.unlocked) else { presentProPaywall(.pdfStudyExport); return }
         guard let pdf = targetPDF, let root = model.root else { return }
-        let existing = (model.selected?.standardizedFileURL == noteURL.standardizedFileURL)
-            ? model.draft
-            : ((try? String(contentsOf: noteURL, encoding: .utf8)) ?? "")
+        guard LeafspanPDFMindMapProjector.isEligibleMarkdownMindMapTarget(noteURL) else { return }
         let annotations = pdfAnnotationStore.sidecarRecords(for: pdf, in: root)
-        let syncResult = PDFStudyExportHelper.syncPDFAnnotationsToMindMap(
-            existingMarkdown: existing,
-            mindMapURL: noteURL,
-            pdfURL: pdf,
-            workspaceRoot: root,
-            annotations: annotations,
-            options: options,
-            language: language.studyLanguage
-        )
+        let isSelectedNote = model.selected?.standardizedFileURL == noteURL.standardizedFileURL
+        let syncResult: LeafspanPDFMindMapSyncResult
+        if isSelectedNote {
+            syncResult = PDFStudyExportHelper.syncPDFAnnotationsToMindMap(
+                existingMarkdown: model.draft,
+                mindMapURL: noteURL,
+                pdfURL: pdf,
+                workspaceRoot: root,
+                annotations: annotations,
+                options: options,
+                language: language.studyLanguage
+            )
+            if syncResult.addedCount > 0 {
+                model.draft = syncResult.markdown
+                showingMindMap = true
+            }
+        } else {
+            do {
+                syncResult = try LeafspanPDFMindMapProjector.syncAnnotationsToFile(
+                    mindMapURL: noteURL,
+                    pdfURL: pdf,
+                    workspaceRoot: root,
+                    annotations: annotations,
+                    options: options,
+                    language: language.studyLanguage,
+                    isEvicted: { LeafspanCloudFileInspector.hasEvictedPlaceholder(at: $0) || WorkspaceFiles.isDataless($0) }
+                )
+                if syncResult.addedCount > 0 {
+                    model.openStudyNote(noteURL)
+                    showingMindMap = true
+                }
+            } catch let syncError as LeafspanPDFMindMapSyncError {
+                model.message = syncErrorMessage(syncError)
+                return
+            } catch {
+                model.message = error.localizedDescription
+                return
+            }
+        }
         guard syncResult.addedCount > 0 else {
             model.message = language.localized(
                 en: "No new PDF highlights to sync.",
@@ -8083,19 +8112,46 @@ struct NotesWindow: View {
             )
             return
         }
-        if model.selected?.standardizedFileURL == noteURL.standardizedFileURL {
-            model.draft = syncResult.markdown
-            showingMindMap = true
-        } else {
-            try? LeafspanSafeFileWriter.writeTextAtomically(syncResult.markdown, to: noteURL, expectedModifiedAt: nil)
-            model.openStudyNote(noteURL)
-            showingMindMap = true
-        }
         model.message = language.localized(
             en: "Synced \(syncResult.addedCount) new highlight(s) to Mind Map.",
             zh: "已增量同步 \(syncResult.addedCount) 条新批注到思维导图。",
             ja: "\(syncResult.addedCount) 件の新しいハイライトをマインドマップに同期しました。"
         )
+    }
+
+    private func syncErrorMessage(_ error: LeafspanPDFMindMapSyncError) -> String {
+        switch error {
+        case .nonMarkdownTarget:
+            return language.localized(
+                en: "Only Markdown notes can be synced as a Mind Map.",
+                zh: "仅 Markdown 笔记可增量同步为思维导图。",
+                ja: "マインドマップとして同期できるのは Markdown ノートのみです。"
+            )
+        case .symbolicLinkNotAllowed:
+            return language.localized(
+                en: "Symbolic link targets cannot be modified.",
+                zh: "不能修改符号链接目标文件。",
+                ja: "シンボリックリンク先は変更できません。"
+            )
+        case .cloudPlaceholderNotDownloaded:
+            return language.localized(
+                en: "This note is in iCloud Drive and not downloaded yet.",
+                zh: "该笔记位于 iCloud 云盘且尚未下载到本地。",
+                ja: "このノートは iCloud Drive にあり、まだダウンロードされていません。"
+            )
+        case .missingTargetFile:
+            return language.localized(
+                en: "The target study note could not be found.",
+                zh: "未找到目标学习笔记。",
+                ja: "対象の学習ノートが見つかりませんでした。"
+            )
+        case .unreadableTargetFile:
+            return language.localized(
+                en: "Could not read the target study note.",
+                zh: "无法读取目标学习笔记。",
+                ja: "対象の学習ノートを読み込めませんでした。"
+            )
+        }
     }
 
     @ViewBuilder

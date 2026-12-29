@@ -549,4 +549,106 @@ final class PDFMindMapProjectorTests: XCTestCase {
         XCTAssertEqual(skipped.addedCount, 0)
         XCTAssertEqual(skipped.markdown, existing)
     }
+
+    func testIsEligibleMarkdownMindMapTargetAcceptsOnlyMarkdownExtensions() {
+        XCTAssertTrue(LeafspanPDFMindMapProjector.isEligibleMarkdownMindMapTarget(URL(fileURLWithPath: "/tmp/note.md")))
+        XCTAssertTrue(LeafspanPDFMindMapProjector.isEligibleMarkdownMindMapTarget(URL(fileURLWithPath: "/tmp/note.MARKDOWN")))
+        XCTAssertFalse(LeafspanPDFMindMapProjector.isEligibleMarkdownMindMapTarget(URL(fileURLWithPath: "/tmp/board.leafnote")))
+        XCTAssertFalse(LeafspanPDFMindMapProjector.isEligibleMarkdownMindMapTarget(URL(fileURLWithPath: "/tmp/map.xmind")))
+        XCTAssertFalse(LeafspanPDFMindMapProjector.isEligibleMarkdownMindMapTarget(URL(fileURLWithPath: "/tmp/paper.pdf")))
+        XCTAssertFalse(LeafspanPDFMindMapProjector.isEligibleMarkdownMindMapTarget(nil))
+    }
+
+    func testSyncAnnotationsToFileRejectsUnsafeTargetsWithoutClobberingExistingContent() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("shared-mm-sync-guard-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let pdfURL = root.appendingPathComponent("Paper.pdf")
+        let record = LeafspanPDFStudyRecord(
+            id: UUID(),
+            pdfKey: "Paper.pdf",
+            page: 1,
+            quote: "Guarded highlight",
+            note: "",
+            color: .yellow,
+            createdAt: Date(timeIntervalSince1970: 1_798_538_400)
+        )
+
+        // 1. Non-Markdown target (.leafnote package)
+        let leafnoteURL = root.appendingPathComponent("Board.leafnote", isDirectory: true)
+        try FileManager.default.createDirectory(at: leafnoteURL, withIntermediateDirectories: true)
+        XCTAssertThrowsError(
+            try LeafspanPDFMindMapProjector.syncAnnotationsToFile(
+                mindMapURL: leafnoteURL,
+                pdfURL: pdfURL,
+                workspaceRoot: root,
+                annotations: [record]
+            )
+        ) { error in
+            XCTAssertEqual(error as? LeafspanPDFMindMapSyncError, .nonMarkdownTarget)
+        }
+
+        // 2. Missing target does not fabricate a file
+        let missingURL = root.appendingPathComponent("Missing.md")
+        XCTAssertThrowsError(
+            try LeafspanPDFMindMapProjector.syncAnnotationsToFile(
+                mindMapURL: missingURL,
+                pdfURL: pdfURL,
+                workspaceRoot: root,
+                annotations: [record]
+            )
+        ) { error in
+            XCTAssertEqual(error as? LeafspanPDFMindMapSyncError, .missingTargetFile)
+        }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: missingURL.path))
+
+        // 3. Evicted cloud placeholder preserves on-disk content
+        let realMapURL = root.appendingPathComponent("Study.md")
+        try "- Keep Me Intact\n".write(to: realMapURL, atomically: true, encoding: .utf8)
+        XCTAssertThrowsError(
+            try LeafspanPDFMindMapProjector.syncAnnotationsToFile(
+                mindMapURL: realMapURL,
+                pdfURL: pdfURL,
+                workspaceRoot: root,
+                annotations: [record],
+                isEvicted: { _ in true }
+            )
+        ) { error in
+            XCTAssertEqual(error as? LeafspanPDFMindMapSyncError, .cloudPlaceholderNotDownloaded)
+        }
+        XCTAssertEqual(try String(contentsOf: realMapURL, encoding: .utf8), "- Keep Me Intact\n")
+
+        // 4. Symlink target is rejected without modifying target
+        let linkURL = root.appendingPathComponent("Alias.md")
+        try FileManager.default.createSymbolicLink(at: linkURL, withDestinationURL: realMapURL)
+        XCTAssertThrowsError(
+            try LeafspanPDFMindMapProjector.syncAnnotationsToFile(
+                mindMapURL: linkURL,
+                pdfURL: pdfURL,
+                workspaceRoot: root,
+                annotations: [record]
+            )
+        ) { error in
+            XCTAssertEqual(error as? LeafspanPDFMindMapSyncError, .symbolicLinkNotAllowed)
+        }
+        XCTAssertEqual(try String(contentsOf: realMapURL, encoding: .utf8), "- Keep Me Intact\n")
+
+        // 5. Invalid UTF-8 content is rejected without clobbering
+        let binaryURL = root.appendingPathComponent("Corrupt.md")
+        let badBytes = Data([0xFF, 0xFE, 0x80, 0x81])
+        try badBytes.write(to: binaryURL)
+        XCTAssertThrowsError(
+            try LeafspanPDFMindMapProjector.syncAnnotationsToFile(
+                mindMapURL: binaryURL,
+                pdfURL: pdfURL,
+                workspaceRoot: root,
+                annotations: [record]
+            )
+        ) { error in
+            XCTAssertEqual(error as? LeafspanPDFMindMapSyncError, .unreadableTargetFile)
+        }
+        XCTAssertEqual(try Data(contentsOf: binaryURL), badBytes)
+    }
 }

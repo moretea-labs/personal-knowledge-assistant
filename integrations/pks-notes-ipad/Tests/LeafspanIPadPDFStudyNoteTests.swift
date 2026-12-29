@@ -1155,4 +1155,55 @@ final class LeafspanIPadPDFStudyNoteTests: XCTestCase {
         )
         XCTAssertEqual(secondSync.addedCount, 0)
     }
+
+    @MainActor
+    func testSyncMindMapEligibilityAndSafeFlushPreservesPendingEdits() async throws {
+        XCTAssertNil(IPadPDFMindMapSyncCoordinator.eligibleMarkdownStudyNoteURL(from: URL(fileURLWithPath: "/tmp/Sketch.leafnote")))
+        XCTAssertNil(IPadPDFMindMapSyncCoordinator.eligibleMarkdownStudyNoteURL(from: URL(fileURLWithPath: "/tmp/Doc.pdf")))
+        XCTAssertNotNil(IPadPDFMindMapSyncCoordinator.eligibleMarkdownStudyNoteURL(from: URL(fileURLWithPath: "/tmp/Notes.md")))
+        XCTAssertNotNil(IPadPDFMindMapSyncCoordinator.eligibleMarkdownStudyNoteURL(from: URL(fileURLWithPath: "/tmp/Notes.markdown")))
+
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ipad-mm-safe-sync-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let pdfURL = root.appendingPathComponent("Guide.pdf")
+        let mapURL = root.appendingPathComponent("Guide Notes.md")
+        try "- Initial Node\n".write(to: mapURL, atomically: true, encoding: .utf8)
+
+        let observer = NotificationCenter.default.addObserver(
+            forName: .leafspanDocumentFlushPendingEdits,
+            object: nil,
+            queue: .main
+        ) { notification in
+            guard let target = notification.object as? URL,
+                  target.standardizedFileURL == mapURL.standardizedFileURL else { return }
+            try? "- Initial Node\n- Unsaved Typed Branch\n".write(to: mapURL, atomically: true, encoding: .utf8)
+        }
+        defer { NotificationCenter.default.removeObserver(observer) }
+
+        let rec = LeafspanPDFStudyRecord(
+            id: UUID(),
+            pdfKey: "Guide.pdf",
+            page: 2,
+            quote: "Synced quote",
+            note: "",
+            color: .yellow,
+            createdAt: Date(timeIntervalSince1970: 1_798_538_400)
+        )
+        let result = try await IPadPDFMindMapSyncCoordinator.syncMindMapAnnotationsSafely(
+            mindMapURL: mapURL,
+            pdfURL: pdfURL,
+            workspaceRoot: root,
+            document: nil,
+            sidecarRecords: [rec],
+            language: .english
+        )
+        XCTAssertEqual(result.addedCount, 1)
+        let disk = try String(contentsOf: mapURL, encoding: .utf8)
+        XCTAssertTrue(disk.contains("- Unsaved Typed Branch"))
+        XCTAssertTrue(disk.contains("Synced quote"))
+        XCTAssertTrue(disk.contains("Guide.pdf#page=2"))
+    }
 }

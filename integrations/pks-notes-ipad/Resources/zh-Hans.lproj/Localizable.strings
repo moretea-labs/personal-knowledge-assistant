@@ -1096,3 +1096,10 @@
 "Max quote length" = "摘录最大长度";
 "Tags (comma-separated)" = "标签（逗号分隔）";
 "Sync New Highlights" = "增量同步新批注";
+"Only Markdown notes can be synced as a Mind Map." = "仅 Markdown 笔记可增量同步为思维导图。";
+"Symbolic link targets cannot be modified." = "不能修改符号链接目标文件。";
+"This note is in iCloud Drive and not downloaded yet." = "该笔记位于 iCloud 云盘且尚未下载到本地。";
+"The target study note could not be found." = "未找到目标学习笔记。";
+"Could not read the target study note." = "无法读取目标学习笔记。";
+"Synced %lld new highlights to Mind Map" = "已增量同步 %lld 条新批注到思维导图";
+"No new PDF highlights to sync." = "没有可同步的新 PDF 批注。";

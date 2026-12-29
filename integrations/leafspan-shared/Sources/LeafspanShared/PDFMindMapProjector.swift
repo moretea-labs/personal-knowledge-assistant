@@ -91,6 +91,15 @@ public struct LeafspanPDFMindMapSyncResult: Equatable, Sendable {
     }
 }
 
+/// Errors raised when incrementally syncing PDF annotations to an on-disk Markdown Mind Map.
+public enum LeafspanPDFMindMapSyncError: Error, Equatable, Sendable {
+    case nonMarkdownTarget
+    case symbolicLinkNotAllowed
+    case cloudPlaceholderNotDownloaded
+    case missingTargetFile
+    case unreadableTargetFile
+}
+
 /// Output of projecting a PDF into Leafspan's canonical Markdown Mind Map outline.
 public struct LeafspanPDFMindMapResult: Equatable, Sendable {
     public let title: String
@@ -369,6 +378,70 @@ public enum LeafspanPDFMindMapProjector {
             outlineNodeCount: outlineCount,
             annotationCount: activeAnnotations.count
         )
+    }
+
+    /// Returns true only when `url` refers to a Markdown note (`.md` or `.markdown`).
+    public static func isEligibleMarkdownMindMapTarget(_ url: URL?) -> Bool {
+        guard let url else { return false }
+        let ext = url.pathExtension.lowercased()
+        return ext == "md" || ext == "markdown"
+    }
+
+    /// Safely reads an existing on-disk Markdown Mind Map, merges incremental PDF annotations,
+    /// and writes atomically only when new annotations are added. Rejects non-Markdown files,
+    /// symlinks, cloud-evicted placeholders, and unreadable targets without overwriting disk state.
+    public static func syncAnnotationsToFile(
+        mindMapURL: URL,
+        pdfURL: URL,
+        workspaceRoot: URL?,
+        annotations: [LeafspanPDFStudyRecord],
+        options: LeafspanPDFMindMapProjectionOptions = .init(),
+        language: LeafspanStudyLanguage = .english,
+        fileManager: FileManager = .default,
+        isEvicted: ((URL) -> Bool)? = nil
+    ) throws -> LeafspanPDFMindMapSyncResult {
+        let targetURL = mindMapURL.standardizedFileURL
+        guard isEligibleMarkdownMindMapTarget(targetURL) else {
+            throw LeafspanPDFMindMapSyncError.nonMarkdownTarget
+        }
+        guard !LeafspanPathSecurity.isSymbolicLink(at: targetURL, fileManager: fileManager) else {
+            throw LeafspanPDFMindMapSyncError.symbolicLinkNotAllowed
+        }
+        let evictedCheck = isEvicted ?? { candidate in
+            LeafspanCloudFileInspector.hasEvictedPlaceholder(at: candidate, fileManager: fileManager)
+                || LeafspanCloudFileInspector.isDataless(candidate)
+        }
+        if evictedCheck(targetURL) {
+            throw LeafspanPDFMindMapSyncError.cloudPlaceholderNotDownloaded
+        }
+        var isDir: ObjCBool = false
+        guard fileManager.fileExists(atPath: targetURL.path, isDirectory: &isDir), !isDir.boolValue else {
+            throw LeafspanPDFMindMapSyncError.missingTargetFile
+        }
+        let data = try LeafspanCoordinatedFileIO.coordinatedRead(from: targetURL, fileManager: fileManager)
+        guard let existing = String(data: data, encoding: .utf8) else {
+            throw LeafspanPDFMindMapSyncError.unreadableTargetFile
+        }
+        let linkPath = relativePDFLinkPath(
+            for: pdfURL,
+            relativeTo: targetURL.deletingLastPathComponent(),
+            workspaceRoot: workspaceRoot
+        )
+        let syncResult = mergeIncrementalAnnotations(
+            existingMarkdown: existing,
+            pdfLinkPath: linkPath,
+            annotations: annotations,
+            options: options,
+            language: language
+        )
+        if syncResult.addedCount > 0 {
+            _ = try LeafspanSafeFileWriter.writeTextAtomically(
+                syncResult.markdown,
+                to: targetURL,
+                expectedModifiedAt: nil
+            )
+        }
+        return syncResult
     }
 
     /// Incrementally appends newly added annotations into an existing Mind Map Markdown file

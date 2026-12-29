@@ -324,4 +324,40 @@ final class PDFReaderOpeningTests: XCTestCase {
         )
         XCTAssertEqual(sync2.addedCount, 0)
     }
+
+    func testEligibleMarkdownMindMapTargetAndFileSyncGuardPreserveNonEmptyNote() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("macos-mm-sync-guard-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let pdfURL = root.appendingPathComponent("Guide.pdf")
+        let leafnoteURL = root.appendingPathComponent("Board.leafnote")
+        XCTAssertFalse(LeafspanPDFMindMapProjector.isEligibleMarkdownMindMapTarget(leafnoteURL))
+
+        let noteURL = root.appendingPathComponent("Study.md")
+        try "- User Notes\n".write(to: noteURL, atomically: true, encoding: .utf8)
+        let rec = LeafspanPDFStudyRecord(
+            id: UUID(),
+            pdfKey: "Guide.pdf",
+            page: 4,
+            quote: "Key finding",
+            note: "",
+            color: .yellow,
+            createdAt: Date(timeIntervalSince1970: 1_798_538_400)
+        )
+
+        XCTAssertThrowsError(
+            try LeafspanPDFMindMapProjector.syncAnnotationsToFile(
+                mindMapURL: noteURL,
+                pdfURL: pdfURL,
+                workspaceRoot: root,
+                annotations: [rec],
+                isEvicted: { _ in true }
+            )
+        ) { error in
+            XCTAssertEqual(error as? LeafspanPDFMindMapSyncError, .cloudPlaceholderNotDownloaded)
+        }
+        XCTAssertEqual(try String(contentsOf: noteURL, encoding: .utf8), "- User Notes\n")
+    }
 }
