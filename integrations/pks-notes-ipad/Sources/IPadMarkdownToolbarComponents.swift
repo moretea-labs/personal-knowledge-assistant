@@ -415,8 +415,16 @@ enum IPadMarkdownLinkResolver {
     static func splitLeafnote(
         _ doc: LeafspanDocument,
         pageIndex: Int? = nil,
-        foundation: IPadWorkspaceFoundationState
+        foundation: IPadWorkspaceFoundationState,
+        appLock: IPadAppLockController? = nil
     ) {
+        guard IPadLockedNotePrivacyPolicy.canOpenCompanion(
+            targetURL: doc.url,
+            isAppLocked: appLock?.isLocked ?? false,
+            protectedPaths: appLock?.contentProtectedNotePaths ?? []
+        ) else {
+            return
+        }
         if let pageIndex, pageIndex >= 0 {
             foundation.updateSession(document: doc) { session in
                 session.viewport.page = pageIndex + 1

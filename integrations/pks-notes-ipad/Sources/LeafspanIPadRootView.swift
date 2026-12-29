@@ -591,6 +591,13 @@ struct LeafspanIPadRootView: View {
     }
 
     private func handleQuickOpenSplitRequest(_ target: LeafspanDocument) {
+        guard IPadLockedNotePrivacyPolicy.canOpenCompanion(
+            targetURL: target.url,
+            isAppLocked: appLock.isLocked,
+            protectedPaths: appLock.contentProtectedNotePaths
+        ) else {
+            return
+        }
         let plan = IPadQuickOpenFollowUpPolicy.planRequest(
             .openSplit(target),
             isCompact: horizontalSizeClass == .compact
@@ -599,13 +606,23 @@ struct LeafspanIPadRootView: View {
         if plan.shouldDismissSheet {
             platform.isQuickOpenPresented = false
         }
-        if case .openSplit(let immediate) = plan.immediateFollowUp {
+        if case .openSplit(let immediate) = plan.immediateFollowUp,
+           IPadLockedNotePrivacyPolicy.canOpenCompanion(
+               targetURL: immediate.url,
+               isAppLocked: appLock.isLocked,
+               protectedPaths: appLock.contentProtectedNotePaths
+           ) {
             foundation.activateCompanion(immediate)
         }
     }
 
     private func handleQuickOpenDismiss() {
-        if case .openSplit(let target) = IPadQuickOpenFollowUpPolicy.consumePending(&pendingQuickOpenFollowUp) {
+        if case .openSplit(let target) = IPadQuickOpenFollowUpPolicy.consumePending(&pendingQuickOpenFollowUp),
+           IPadLockedNotePrivacyPolicy.canOpenCompanion(
+               targetURL: target.url,
+               isAppLocked: appLock.isLocked,
+               protectedPaths: appLock.contentProtectedNotePaths
+           ) {
             foundation.activateCompanion(target)
         }
     }

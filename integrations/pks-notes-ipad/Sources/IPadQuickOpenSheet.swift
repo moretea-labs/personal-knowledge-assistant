@@ -43,10 +43,17 @@ enum IPadQuickOpenSplitPolicy {
 
     static func canOpenInSplitView(
         selectedPrimary: LeafspanDocument?,
-        candidate: LeafspanDocument?
+        candidate: LeafspanDocument?,
+        isAppLocked: Bool = false,
+        protectedPaths: Set<String> = []
     ) -> Bool {
         guard let selectedPrimary, let candidate else { return false }
-        return selectedPrimary.id != candidate.id
+        guard selectedPrimary.id != candidate.id else { return false }
+        return IPadLockedNotePrivacyPolicy.canOpenCompanion(
+            targetURL: candidate.url,
+            isAppLocked: isAppLocked,
+            protectedPaths: protectedPaths
+        )
     }
 
     static func matchedPDFPage(for hit: LeafspanSearchHit, resolvedKind: LeafspanDocumentKind) -> Int? {
@@ -408,10 +415,18 @@ struct IPadQuickOpenSheet: View {
                                     .frame(width: 24)
 
                                 VStack(alignment: .leading, spacing: 2) {
-                                    Text(doc.name)
-                                        .font(.subheadline.weight(.medium))
-                                        .foregroundStyle(appearance.theme.ink)
-                                        .lineLimit(1)
+                                    HStack(spacing: 5) {
+                                        Text(doc.name)
+                                            .font(.subheadline.weight(.medium))
+                                            .foregroundStyle(appearance.theme.ink)
+                                            .lineLimit(1)
+                                        if appLock.isNoteLocked(doc.url) {
+                                            Image(systemName: "lock.fill")
+                                                .font(.system(size: 10, weight: .semibold))
+                                                .foregroundStyle(appearance.theme.accent)
+                                                .accessibilityLabel(String(localized: "Locked"))
+                                        }
+                                    }
                                     Text(doc.url.deletingLastPathComponent().lastPathComponent)
                                         .font(.caption2)
                                         .foregroundStyle(appearance.theme.mutedInk)
@@ -425,7 +440,9 @@ struct IPadQuickOpenSheet: View {
 
                         if IPadQuickOpenSplitPolicy.canOpenInSplitView(
                             selectedPrimary: workspace.selectedDocument,
-                            candidate: doc
+                            candidate: doc,
+                            isAppLocked: appLock.isLocked,
+                            protectedPaths: appLock.contentProtectedNotePaths
                         ) {
                             splitViewButton(for: doc)
                         }
@@ -524,7 +541,9 @@ struct IPadQuickOpenSheet: View {
                         if let resolvedDoc,
                            IPadQuickOpenSplitPolicy.canOpenInSplitView(
                             selectedPrimary: workspace.selectedDocument,
-                            candidate: resolvedDoc
+                            candidate: resolvedDoc,
+                            isAppLocked: appLock.isLocked,
+                            protectedPaths: appLock.contentProtectedNotePaths
                            ) {
                             let matchedPage = IPadQuickOpenSplitPolicy.matchedPDFPage(
                                 for: hit,
@@ -660,6 +679,11 @@ struct IPadQuickOpenSheet: View {
             if let onRequestSplitView {
                 onRequestSplitView(doc)
             } else {
+                guard IPadLockedNotePrivacyPolicy.canOpenCompanion(
+                    targetURL: doc.url,
+                    isAppLocked: appLock.isLocked,
+                    protectedPaths: appLock.contentProtectedNotePaths
+                ) else { return }
                 foundation.activateCompanion(doc)
                 dismiss()
             }

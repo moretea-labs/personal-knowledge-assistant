@@ -88,6 +88,7 @@ enum IPadMarkdownPreviewActionRouter {
         _ followUp: IPadMarkdownModalFollowUp,
         workspace: IPadWorkspaceCoordinator,
         foundation: IPadWorkspaceFoundationState,
+        appLock: IPadAppLockController? = nil,
         mode: IPadMarkdownMode,
         isLivePreviewEngine: Bool,
         setMode: (IPadMarkdownMode) -> Void,
@@ -97,7 +98,12 @@ enum IPadMarkdownPreviewActionRouter {
         case .selectGraphDocument(let path):
             workspace.selectDocument(at: URL(fileURLWithPath: path))
         case .openGraphSideBySide(let path):
-            if let doc = workspace.document(at: URL(fileURLWithPath: path)) {
+            if let doc = workspace.document(at: URL(fileURLWithPath: path)),
+               IPadLockedNotePrivacyPolicy.canOpenCompanion(
+                   targetURL: doc.url,
+                   isAppLocked: appLock?.isLocked ?? false,
+                   protectedPaths: appLock?.contentProtectedNotePaths ?? []
+               ) {
                 foundation.activateCompanion(doc)
             }
         case .selectOutlineHeading(let idx):

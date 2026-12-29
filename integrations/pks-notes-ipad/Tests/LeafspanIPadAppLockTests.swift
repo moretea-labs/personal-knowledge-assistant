@@ -3024,4 +3024,220 @@ final class LeafspanIPadAppLockTests: XCTestCase {
         XCTAssertEqual(insertedSnippets, ["\n![[SecretSketch.leafnote]]\n"])
         XCTAssertEqual(foundation.interaction.companionDocumentID, secretSketch.id)
     }
+
+    func testQuickOpenAndDocumentSwitcherHideAndGuardLockedCompanionSplitActions() async throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("leafspan-split-guard-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+
+        let publicURL = root.appendingPathComponent("Public.md")
+        let unlockedOtherURL = root.appendingPathComponent("Other.md")
+        let secretURL = root.appendingPathComponent("Secret.md")
+        try "# Public\n".write(to: publicURL, atomically: true, encoding: .utf8)
+        try "# Other\n".write(to: unlockedOtherURL, atomically: true, encoding: .utf8)
+        try "# Secret\n".write(to: secretURL, atomically: true, encoding: .utf8)
+
+        let publicDoc = LeafspanDocument(url: publicURL, kind: .markdown, modifiedAt: Date())
+        let otherDoc = LeafspanDocument(url: unlockedOtherURL, kind: .markdown, modifiedAt: Date())
+        let secretDoc = LeafspanDocument(url: secretURL, kind: .markdown, modifiedAt: Date())
+
+        let controller = makeController()
+        evaluator.nextResult = .authenticated
+        let lockedSecret = await controller.setNoteLocked(true, for: secretURL, title: "Secret")
+        XCTAssertTrue(lockedSecret)
+
+        // 1. Quick Open hides Split View for locked candidate, allows unlocked candidate, blocks primary self-split.
+        XCTAssertFalse(
+            IPadQuickOpenSplitPolicy.canOpenInSplitView(
+                selectedPrimary: publicDoc,
+                candidate: secretDoc,
+                isAppLocked: controller.isLocked,
+                protectedPaths: controller.contentProtectedNotePaths
+            )
+        )
+        XCTAssertTrue(
+            IPadQuickOpenSplitPolicy.canOpenInSplitView(
+                selectedPrimary: publicDoc,
+                candidate: otherDoc,
+                isAppLocked: controller.isLocked,
+                protectedPaths: controller.contentProtectedNotePaths
+            )
+        )
+        XCTAssertFalse(
+            IPadQuickOpenSplitPolicy.canOpenInSplitView(
+                selectedPrimary: publicDoc,
+                candidate: publicDoc,
+                isAppLocked: controller.isLocked,
+                protectedPaths: controller.contentProtectedNotePaths
+            )
+        )
+
+        // 2. Document Switcher hides Set as Companion for locked rows, but keeps Close Companion when already active.
+        XCTAssertFalse(
+            IPadDocumentSwitcherControlPolicy.canShowCompanionToggle(
+                isPrimary: false,
+                isCompanion: false,
+                candidateURL: secretURL,
+                isAppLocked: controller.isLocked,
+                protectedPaths: controller.contentProtectedNotePaths
+            )
+        )
+        XCTAssertTrue(
+            IPadDocumentSwitcherControlPolicy.canShowCompanionToggle(
+                isPrimary: false,
+                isCompanion: true,
+                candidateURL: secretURL,
+                isAppLocked: controller.isLocked,
+                protectedPaths: controller.contentProtectedNotePaths
+            )
+        )
+        XCTAssertTrue(
+            IPadDocumentSwitcherControlPolicy.canShowCompanionToggle(
+                isPrimary: false,
+                isCompanion: false,
+                candidateURL: unlockedOtherURL,
+                isAppLocked: controller.isLocked,
+                protectedPaths: controller.contentProtectedNotePaths
+            )
+        )
+        XCTAssertFalse(
+            IPadDocumentSwitcherControlPolicy.canShowCompanionToggle(
+                isPrimary: true,
+                isCompanion: false,
+                candidateURL: unlockedOtherURL,
+                isAppLocked: controller.isLocked,
+                protectedPaths: controller.contentProtectedNotePaths
+            )
+        )
+
+        // 3. Open Tabs Strip hides "Open in Split View" for locked tabs and active primary tab.
+        XCTAssertFalse(
+            IPadDocumentSwitcherControlPolicy.canShowOpenInSplitMenuAction(
+                tabID: secretDoc.id,
+                activeDocumentID: publicDoc.id,
+                tabURL: secretURL,
+                isAppLocked: controller.isLocked,
+                protectedPaths: controller.contentProtectedNotePaths
+            )
+        )
+        XCTAssertTrue(
+            IPadDocumentSwitcherControlPolicy.canShowOpenInSplitMenuAction(
+                tabID: otherDoc.id,
+                activeDocumentID: publicDoc.id,
+                tabURL: unlockedOtherURL,
+                isAppLocked: controller.isLocked,
+                protectedPaths: controller.contentProtectedNotePaths
+            )
+        )
+        XCTAssertFalse(
+            IPadDocumentSwitcherControlPolicy.canShowOpenInSplitMenuAction(
+                tabID: publicDoc.id,
+                activeDocumentID: publicDoc.id,
+                tabURL: publicURL,
+                isAppLocked: controller.isLocked,
+                protectedPaths: controller.contentProtectedNotePaths
+            )
+        )
+
+        // 4. Global App Lock hides split actions even for unlocked notes, and unlocking both restores eligibility.
+        let enabledAppLock = await controller.setAppLockEnabled(true)
+        XCTAssertTrue(enabledAppLock)
+        controller.lockNow()
+        XCTAssertFalse(
+            IPadQuickOpenSplitPolicy.canOpenInSplitView(
+                selectedPrimary: publicDoc,
+                candidate: otherDoc,
+                isAppLocked: controller.isLocked,
+                protectedPaths: controller.contentProtectedNotePaths
+            )
+        )
+        XCTAssertFalse(
+            IPadDocumentSwitcherControlPolicy.canShowCompanionToggle(
+                isPrimary: false,
+                isCompanion: false,
+                candidateURL: unlockedOtherURL,
+                isAppLocked: controller.isLocked,
+                protectedPaths: controller.contentProtectedNotePaths
+            )
+        )
+        XCTAssertFalse(
+            IPadDocumentSwitcherControlPolicy.canShowOpenInSplitMenuAction(
+                tabID: otherDoc.id,
+                activeDocumentID: publicDoc.id,
+                tabURL: unlockedOtherURL,
+                isAppLocked: controller.isLocked,
+                protectedPaths: controller.contentProtectedNotePaths
+            )
+        )
+
+        let unlockedApp = await controller.unlock()
+        let unlockedSecret = await controller.unlockNote(at: secretURL, title: "Secret")
+        XCTAssertTrue(unlockedApp && unlockedSecret)
+        XCTAssertTrue(
+            IPadQuickOpenSplitPolicy.canOpenInSplitView(
+                selectedPrimary: publicDoc,
+                candidate: secretDoc,
+                isAppLocked: controller.isLocked,
+                protectedPaths: controller.contentProtectedNotePaths
+            )
+        )
+        XCTAssertTrue(
+            IPadDocumentSwitcherControlPolicy.canShowCompanionToggle(
+                isPrimary: false,
+                isCompanion: false,
+                candidateURL: secretURL,
+                isAppLocked: controller.isLocked,
+                protectedPaths: controller.contentProtectedNotePaths
+            )
+        )
+        XCTAssertTrue(
+            IPadDocumentSwitcherControlPolicy.canShowOpenInSplitMenuAction(
+                tabID: secretDoc.id,
+                activeDocumentID: publicDoc.id,
+                tabURL: secretURL,
+                isAppLocked: controller.isLocked,
+                protectedPaths: controller.contentProtectedNotePaths
+            )
+        )
+
+        // 5. Local Graph side-by-side and Leafnote split resolver refuse locked notes and global lock.
+        let workspace = IPadWorkspaceCoordinator()
+        workspace.openWorkspaceForUITest(root)
+        let foundation = IPadWorkspaceFoundationState()
+        controller.lockNoteNow(secretURL)
+        IPadMarkdownPreviewActionRouter.handleFollowUp(
+            .openGraphSideBySide(path: secretURL.path),
+            workspace: workspace,
+            foundation: foundation,
+            appLock: controller,
+            mode: .read,
+            isLivePreviewEngine: false,
+            setMode: { _ in },
+            setScrollToHeadingID: { _ in }
+        )
+        XCTAssertNil(foundation.interaction.companionDocumentID)
+        IPadMarkdownLinkResolver.splitLeafnote(secretDoc, foundation: foundation, appLock: controller)
+        XCTAssertNil(foundation.interaction.companionDocumentID)
+
+        controller.lockNow()
+        IPadMarkdownPreviewActionRouter.handleFollowUp(
+            .openGraphSideBySide(path: unlockedOtherURL.path),
+            workspace: workspace,
+            foundation: foundation,
+            appLock: controller,
+            mode: .read,
+            isLivePreviewEngine: false,
+            setMode: { _ in },
+            setScrollToHeadingID: { _ in }
+        )
+        XCTAssertNil(foundation.interaction.companionDocumentID)
+        IPadMarkdownLinkResolver.splitLeafnote(otherDoc, foundation: foundation, appLock: controller)
+        XCTAssertNil(foundation.interaction.companionDocumentID)
+
+        let unlockedAppAgain = await controller.unlock()
+        XCTAssertTrue(unlockedAppAgain)
+        IPadMarkdownLinkResolver.splitLeafnote(otherDoc, foundation: foundation, appLock: controller)
+        XCTAssertEqual(foundation.interaction.companionDocumentID, otherDoc.id)
+    }
 }

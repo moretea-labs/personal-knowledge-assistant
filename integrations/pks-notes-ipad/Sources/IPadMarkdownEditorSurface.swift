@@ -169,7 +169,7 @@ struct IPadMarkdownEditorSurface: View {
             onCommitProgrammaticEdit: onCommitProgrammaticEdit,
             isFocusMode: isFocusMode,
             onOpenLeafnote: { IPadMarkdownLinkResolver.openLeafnote($0, pageIndex: $1, workspace: workspace, foundation: foundation) },
-            onSplitLeafnote: { IPadMarkdownLinkResolver.splitLeafnote($0, pageIndex: $1, foundation: foundation) },
+            onSplitLeafnote: { IPadMarkdownLinkResolver.splitLeafnote($0, pageIndex: $1, foundation: foundation, appLock: appLock) },
             onCreateInteractiveCanvas: { onInsertSketch(.flowchart) }
         )
     }

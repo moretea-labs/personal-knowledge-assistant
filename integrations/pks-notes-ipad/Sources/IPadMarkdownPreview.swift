@@ -641,7 +641,7 @@ struct MarkdownFilePreview: View {
 
     private func performMarkdownModalFollowUp(_ followUp: IPadMarkdownModalFollowUp) {
         IPadMarkdownPreviewActionRouter.handleFollowUp(
-            followUp, workspace: workspace, foundation: foundation,
+            followUp, workspace: workspace, foundation: foundation, appLock: appLock,
             mode: mode, isLivePreviewEngine: isLivePreviewEngine,
             setMode: setMode, setScrollToHeadingID: { scrollToHeadingID = $0 }
         )
@@ -660,7 +660,7 @@ struct MarkdownFilePreview: View {
                 }
             },
             onOpenLeafnote: { IPadMarkdownLinkResolver.openLeafnote($0, pageIndex: $1, workspace: workspace, foundation: foundation) },
-            onSplitLeafnote: { IPadMarkdownLinkResolver.splitLeafnote($0, pageIndex: $1, foundation: foundation) },
+            onSplitLeafnote: { IPadMarkdownLinkResolver.splitLeafnote($0, pageIndex: $1, foundation: foundation, appLock: appLock) },
             onConvertMermaidToCanvas: { mermaidSource in
                 convertMermaidToInteractiveCanvas(mermaidSource)
             },

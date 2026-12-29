@@ -200,9 +200,7 @@ struct IPadDocumentHost: View {
                     hidesCompactPDFChrome: hidesCompactPDFChrome
                 ) {
                     IPadOpenTabsStrip(activeDocumentID: document?.id) { tab in
-                        isPDFStudyNoteActive = false
-                        foundation.activateCompanion(tab)
-                        activeCompanionPane = .companion
+                        performHostModalFollowUp(.openSplit(tab))
                     }
                 }
             }
@@ -683,6 +681,7 @@ struct IPadDocumentHost: View {
         .environmentObject(workspace)
         .environmentObject(foundation)
         .environmentObject(appearance)
+        .environmentObject(appLock)
     }
 
     private func requestSwitcherFollowUp(_ followUp: IPadDocumentSwitcherFollowUp) {

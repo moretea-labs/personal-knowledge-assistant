@@ -95,6 +95,37 @@ enum IPadDocumentSwitcherControlPolicy {
     static func isTabActive(_ tabID: String, activeDocumentID: String?) -> Bool {
         tabID == activeDocumentID
     }
+
+    static func canShowCompanionToggle(
+        isPrimary: Bool,
+        isCompanion: Bool,
+        candidateURL: URL,
+        isAppLocked: Bool,
+        protectedPaths: Set<String>
+    ) -> Bool {
+        guard !isPrimary else { return false }
+        if isCompanion { return true }
+        return IPadLockedNotePrivacyPolicy.canOpenCompanion(
+            targetURL: candidateURL,
+            isAppLocked: isAppLocked,
+            protectedPaths: protectedPaths
+        )
+    }
+
+    static func canShowOpenInSplitMenuAction(
+        tabID: String,
+        activeDocumentID: String?,
+        tabURL: URL,
+        isAppLocked: Bool,
+        protectedPaths: Set<String>
+    ) -> Bool {
+        guard tabID != activeDocumentID else { return false }
+        return IPadLockedNotePrivacyPolicy.canOpenCompanion(
+            targetURL: tabURL,
+            isAppLocked: isAppLocked,
+            protectedPaths: protectedPaths
+        )
+    }
 }
 
 struct IPadDocumentSwitcherPopoverView: View {
@@ -106,6 +137,7 @@ struct IPadDocumentSwitcherPopoverView: View {
     @EnvironmentObject private var workspace: IPadWorkspaceCoordinator
     @EnvironmentObject private var foundation: IPadWorkspaceFoundationState
     @EnvironmentObject private var appearance: IPadAppearanceStore
+    @EnvironmentObject private var appLock: IPadAppLockController
 
     var body: some View {
         let openList = workspace.openTabs
@@ -207,10 +239,18 @@ struct IPadDocumentSwitcherPopoverView: View {
                         .foregroundStyle(doc.kind.iPadTint(theme: appearance.theme))
                         .frame(width: 20)
                     VStack(alignment: .leading, spacing: 1) {
-                        Text(doc.name)
-                            .font(.subheadline.weight(isPrimary ? .semibold : .regular))
-                            .foregroundStyle(appearance.theme.ink)
-                            .lineLimit(1)
+                        HStack(spacing: 4) {
+                            Text(doc.name)
+                                .font(.subheadline.weight(isPrimary ? .semibold : .regular))
+                                .foregroundStyle(appearance.theme.ink)
+                                .lineLimit(1)
+                            if appLock.isNoteLocked(doc.url) {
+                                Image(systemName: "lock.fill")
+                                    .font(.system(size: 9.5, weight: .semibold))
+                                    .foregroundStyle(appearance.theme.accent)
+                                    .accessibilityLabel(String(localized: "Locked"))
+                            }
+                        }
                         Text(doc.url.deletingLastPathComponent().lastPathComponent)
                             .font(.caption2)
                             .foregroundStyle(appearance.theme.mutedInk)
@@ -234,7 +274,13 @@ struct IPadDocumentSwitcherPopoverView: View {
             .accessibilityAddTraits(isPrimary ? [.isButton, .isSelected] : [.isButton])
             .accessibilityRemoveTraits(isPrimary ? [] : .isSelected)
 
-            if !isPrimary {
+            if IPadDocumentSwitcherControlPolicy.canShowCompanionToggle(
+                isPrimary: isPrimary,
+                isCompanion: isCompanion,
+                candidateURL: doc.url,
+                isAppLocked: appLock.isLocked,
+                protectedPaths: appLock.contentProtectedNotePaths
+            ) {
                 Button {
                     onFollowUp(isCompanion ? .clearCompanion : .setCompanion(doc))
                 } label: {
@@ -279,6 +325,7 @@ struct IPadOpenTabsStrip: View {
     @EnvironmentObject private var workspace: IPadWorkspaceCoordinator
     @EnvironmentObject private var foundation: IPadWorkspaceFoundationState
     @EnvironmentObject private var appearance: IPadAppearanceStore
+    @EnvironmentObject private var appLock: IPadAppLockController
 
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
@@ -315,6 +362,12 @@ struct IPadOpenTabsStrip: View {
                         .foregroundStyle(isActive ? appearance.theme.ink : appearance.theme.secondaryInk)
                         .lineLimit(1)
                         .frame(maxWidth: 160, alignment: .leading)
+                    if appLock.isNoteLocked(tab.url) {
+                        Image(systemName: "lock.fill")
+                            .font(.system(size: 9.5, weight: .semibold))
+                            .foregroundStyle(appearance.theme.accent)
+                            .accessibilityLabel(String(localized: "Locked"))
+                    }
                 }
                 .padding(.leading, 12)
                 .padding(.trailing, 4)
@@ -363,7 +416,13 @@ struct IPadOpenTabsStrip: View {
 
     @ViewBuilder
     private func openTabChipContextMenu(for tab: LeafspanDocument) -> some View {
-        if tab.id != activeDocumentID {
+        if IPadDocumentSwitcherControlPolicy.canShowOpenInSplitMenuAction(
+            tabID: tab.id,
+            activeDocumentID: activeDocumentID,
+            tabURL: tab.url,
+            isAppLocked: appLock.isLocked,
+            protectedPaths: appLock.contentProtectedNotePaths
+        ) {
             Button {
                 onOpenInSplit(tab)
             } label: {
