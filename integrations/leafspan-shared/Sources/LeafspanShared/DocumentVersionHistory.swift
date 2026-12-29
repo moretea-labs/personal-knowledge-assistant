@@ -544,7 +544,163 @@ public enum LeafspanDocumentVersionHistory: Sendable {
         try saveManifest(manifest, at: bucket, workspaceRoot: canonicalRoot, fileManager: fileManager)
     }
 
+    /// Migrates local version history bucket(s) after a document or folder is renamed/moved.
+    /// Returns the number of document history buckets relocated.
+    @discardableResult
+    public static func relocateHistory(
+        from oldURL: URL,
+        to newURL: URL,
+        workspaceRoot: URL,
+        isDirectory: Bool = false,
+        fileManager: FileManager = .default
+    ) throws -> Int {
+        let canonicalRoot = LeafspanWorkspaceIdentity.canonicalRoot(workspaceRoot)
+        guard !LeafspanPathSecurity.isSymbolicLink(at: oldURL.standardizedFileURL, fileManager: fileManager),
+              !LeafspanPathSecurity.isSymbolicLink(at: newURL.standardizedFileURL, fileManager: fileManager) else {
+            throw LeafspanDocumentVersionHistoryError.symbolicLinkNotAllowed
+        }
+        guard case .success(let validatedOld) = LeafspanPathSecurity.validateContainedURL(
+            oldURL.standardizedFileURL,
+            in: canonicalRoot,
+            allowSymlinks: false,
+            fileManager: fileManager
+        ),
+              case .success(let validatedNew) = LeafspanPathSecurity.validateContainedURL(
+            newURL.standardizedFileURL,
+            in: canonicalRoot,
+            allowSymlinks: false,
+            fileManager: fileManager
+        ),
+              let oldRel = LeafspanWorkspaceIdentity.relativePath(of: validatedOld, under: canonicalRoot),
+              let newRel = LeafspanWorkspaceIdentity.relativePath(of: validatedNew, under: canonicalRoot),
+              !oldRel.isEmpty,
+              !newRel.isEmpty else {
+            throw LeafspanDocumentVersionHistoryError.outsideWorkspace
+        }
+
+        guard oldRel != newRel else { return 0 }
+
+        if !isDirectory {
+            return try relocateSingleHistoryBucket(
+                fromRelativePath: oldRel,
+                toRelativePath: newRel,
+                workspaceRoot: canonicalRoot,
+                fileManager: fileManager
+            ) ? 1 : 0
+        }
+
+        let historyRoot = historyRootURL(for: canonicalRoot)
+        guard !LeafspanPathSecurity.isSymbolicLink(at: historyRoot, fileManager: fileManager),
+              fileManager.fileExists(atPath: historyRoot.path),
+              let entries = try? fileManager.contentsOfDirectory(
+                at: historyRoot,
+                includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey],
+                options: [.skipsHiddenFiles]
+              ) else {
+            return 0
+        }
+
+        let oldPrefix = oldRel.hasSuffix("/") ? oldRel : oldRel + "/"
+        let newPrefix = newRel.hasSuffix("/") ? newRel : newRel + "/"
+        var pendingMoves: [(oldPath: String, newPath: String)] = []
+
+        for entry in entries {
+            let values = try? entry.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+            guard values?.isDirectory == true, values?.isSymbolicLink != true else { continue }
+            let manifestURL = entry.appendingPathComponent(manifestFilename, isDirectory: false)
+            guard !LeafspanPathSecurity.isSymbolicLink(at: manifestURL, fileManager: fileManager),
+                  !LeafspanCloudConflictDetector.isEvictedCloudPlaceholder(at: manifestURL, fileManager: fileManager),
+                  isRegularNonSymlinkFile(at: manifestURL, fileManager: fileManager),
+                  let data = try? LeafspanCoordinatedFileIO.coordinatedRead(from: manifestURL, fileManager: fileManager) else {
+                continue
+            }
+            let decoder = JSONDecoder()
+            decoder.dateDecodingStrategy = .iso8601
+            guard let manifest = try? decoder.decode(LeafspanVersionManifest.self, from: data) else { continue }
+            if manifest.relativePath.hasPrefix(oldPrefix) {
+                let suffix = String(manifest.relativePath.dropFirst(oldPrefix.count))
+                pendingMoves.append((manifest.relativePath, newPrefix + suffix))
+            }
+        }
+
+        var movedCount = 0
+        for move in pendingMoves {
+            if try relocateSingleHistoryBucket(
+                fromRelativePath: move.oldPath,
+                toRelativePath: move.newPath,
+                workspaceRoot: canonicalRoot,
+                fileManager: fileManager
+            ) {
+                movedCount += 1
+            }
+        }
+        return movedCount
+    }
+
     // MARK: - Helpers
+
+    private static func relocateSingleHistoryBucket(
+        fromRelativePath oldRel: String,
+        toRelativePath newRel: String,
+        workspaceRoot canonicalRoot: URL,
+        fileManager: FileManager
+    ) throws -> Bool {
+        let oldBucket = try validatedBucketURL(for: oldRel, workspaceRoot: canonicalRoot, createIfMissing: false, fileManager: fileManager)
+        guard fileManager.fileExists(atPath: oldBucket.path) else {
+            return false
+        }
+        try ensureManifestMaterialized(in: oldBucket, fileManager: fileManager)
+        var oldManifest = loadManifest(at: oldBucket, relativePath: oldRel, fileManager: fileManager)
+        guard !oldManifest.snapshots.isEmpty || fileManager.fileExists(atPath: oldBucket.appendingPathComponent(manifestFilename).path) else {
+            return false
+        }
+
+        let newBucket = try validatedBucketURL(for: newRel, workspaceRoot: canonicalRoot, createIfMissing: false, fileManager: fileManager)
+        if oldBucket.standardizedFileURL == newBucket.standardizedFileURL {
+            oldManifest.relativePath = newRel
+            try saveManifest(oldManifest, at: oldBucket, workspaceRoot: canonicalRoot, fileManager: fileManager)
+            return true
+        }
+
+        if !fileManager.fileExists(atPath: newBucket.path) {
+            _ = try validatedDirectoryChain(
+                to: newBucket.deletingLastPathComponent(),
+                under: canonicalRoot,
+                createIfMissing: true,
+                fileManager: fileManager
+            )
+            try LeafspanCoordinatedFileIO.coordinatedMove(from: oldBucket, to: newBucket, fileManager: fileManager)
+            oldManifest.relativePath = newRel
+            try saveManifest(oldManifest, at: newBucket, workspaceRoot: canonicalRoot, fileManager: fileManager)
+            return true
+        }
+
+        // Destination bucket already exists: merge snapshots without overwriting newer entries.
+        try ensureManifestMaterialized(in: newBucket, fileManager: fileManager)
+        var destManifest = loadManifest(at: newBucket, relativePath: newRel, fileManager: fileManager)
+        var existingIDs = Set(destManifest.snapshots.map(\.id))
+        var existingFilenames = Set(destManifest.snapshots.map(\.filename))
+
+        for record in oldManifest.snapshots where !existingIDs.contains(record.id) && !existingFilenames.contains(record.filename) {
+            guard let sourceFile = validatedSnapshotFileURL(filename: record.filename, in: oldBucket, fileManager: fileManager),
+                  let destFile = validatedSnapshotFileURL(filename: record.filename, in: newBucket, fileManager: fileManager),
+                  isSafeReadableRegularFile(at: sourceFile, fileManager: fileManager) else {
+                continue
+            }
+            if !fileManager.fileExists(atPath: destFile.path) {
+                try LeafspanCoordinatedFileIO.coordinatedMove(from: sourceFile, to: destFile, fileManager: fileManager)
+            }
+            destManifest.snapshots.append(record)
+            existingIDs.insert(record.id)
+            existingFilenames.insert(record.filename)
+        }
+
+        destManifest.relativePath = newRel
+        destManifest.snapshots.sort { $0.createdAt > $1.createdAt }
+        try saveManifest(destManifest, at: newBucket, workspaceRoot: canonicalRoot, fileManager: fileManager)
+        try? LeafspanCoordinatedFileIO.coordinatedRemove(at: oldBucket, fileManager: fileManager)
+        return true
+    }
 
     private static func scanConflictCopies(
         in directory: URL,

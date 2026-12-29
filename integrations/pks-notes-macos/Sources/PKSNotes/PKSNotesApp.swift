@@ -1201,8 +1201,18 @@ struct NotesWindow: View {
                     documentURL: selected,
                     workspaceRoot: root,
                     language: language,
+                    onPrepareForMutation: {
+                        guard model.selected?.standardizedFileURL == selected.standardizedFileURL else {
+                            return true
+                        }
+                        if model.isDirty {
+                            let saved = await model.saveAsync()
+                            return saved && !model.isDirty
+                        }
+                        return true
+                    },
                     onRestored: { url in
-                        model.reloadUnmodifiedNoteIfOpen(at: url, forceIfDirty: true)
+                        model.reloadUnmodifiedNoteIfOpen(at: url, forceIfDirty: false)
                     }
                 )
             }

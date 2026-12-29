@@ -3828,6 +3828,14 @@ final class NotesModel: ObservableObject {
             relatedRepaired: relatedRepaired
         )
         rebaseRelocatedSurfaces(snapshot: snapshot, from: target, to: destination)
+        if let root {
+            _ = try? LeafspanDocumentVersionHistory.relocateHistory(
+                from: target,
+                to: destination,
+                workspaceRoot: root,
+                isDirectory: isDirectory
+            )
+        }
         LeafspanWorkspaceSearchCache.shared.invalidate(path: target.standardizedFileURL.path)
         LeafspanWorkspaceSearchCache.shared.invalidate(path: destination.standardizedFileURL.path)
         let indexPatched = applyPathMutation(.init(oldURL: target, newURL: destination))

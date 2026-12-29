@@ -6,6 +6,7 @@ struct VersionHistorySheet: View {
     let documentURL: URL
     let workspaceRoot: URL
     let language: AppLanguage
+    var onPrepareForMutation: (() async -> Bool)? = nil
     var onRestored: ((URL) -> Void)? = nil
 
     @Environment(\.dismiss) private var dismiss
@@ -19,6 +20,8 @@ struct VersionHistorySheet: View {
     @State private var confirmingRestore = false
     @State private var statusBanner: String?
     @State private var errorMessage: String?
+    @State private var reloadGeneration = 0
+    @State private var diffTask: Task<Void, Never>?
 
     private var selectedEntry: LeafspanDocumentVersionEntry? {
         guard let selectedID else { return nil }
@@ -44,6 +47,10 @@ struct VersionHistorySheet: View {
         }
         .onChange(of: selectedID) { _, _ in
             loadSelectedDiff()
+        }
+        .onDisappear {
+            diffTask?.cancel()
+            diffTask = nil
         }
         .confirmationDialog(
             language.text("Restore Selected Version?"),
@@ -348,64 +355,119 @@ struct VersionHistorySheet: View {
     }
 
     private func reloadVersions() {
+        reloadGeneration += 1
+        let generation = reloadGeneration
+        let docURL = documentURL
+        let rootURL = workspaceRoot
         isLoading = true
-        let list = LeafspanDocumentVersionHistory.listVersions(
-            for: documentURL,
-            workspaceRoot: workspaceRoot
-        )
-        versions = list
-        if let current = selectedID, list.contains(where: { $0.id == current }) {
-            loadSelectedDiff()
-        } else {
-            selectedID = list.first?.id
-            loadSelectedDiff()
+        Task { @MainActor in
+            let list = await Task.detached(priority: .userInitiated) {
+                LeafspanDocumentVersionHistory.listVersions(
+                    for: docURL,
+                    workspaceRoot: rootURL
+                )
+            }.value
+            guard generation == reloadGeneration else { return }
+            versions = list
+            if let current = selectedID, list.contains(where: { $0.id == current }) {
+                loadSelectedDiff()
+            } else {
+                selectedID = list.first?.id
+                loadSelectedDiff()
+            }
+            isLoading = false
         }
-        isLoading = false
     }
 
     private func loadSelectedDiff() {
+        diffTask?.cancel()
+        diffTask = nil
         guard let entry = selectedEntry else {
             diffResult = nil
             return
         }
-        diffResult = LeafspanDocumentVersionHistory.loadDiff(
-            currentURL: documentURL,
-            versionEntry: entry
-        )
+        diffResult = nil
+        let docURL = documentURL
+        diffTask = Task { @MainActor in
+            let computed = await Task.detached(priority: .userInitiated) {
+                LeafspanDocumentVersionHistory.loadDiff(
+                    currentURL: docURL,
+                    versionEntry: entry
+                )
+            }.value
+            guard !Task.isCancelled, selectedID == entry.id else { return }
+            diffResult = computed
+        }
     }
 
     private func saveManualSnapshot() {
+        guard !isSavingSnapshot else { return }
         isSavingSnapshot = true
-        defer { isSavingSnapshot = false }
-        do {
-            let saved = try LeafspanDocumentVersionHistory.recordSnapshot(
-                for: documentURL,
-                workspaceRoot: workspaceRoot,
-                label: "Manual Snapshot",
-                force: false
-            )
-            reloadVersions()
-            if saved != nil {
-                showStatus(language.text("Snapshot saved."))
-            } else {
-                showStatus(language.text("Content matches the latest snapshot."))
+        let docURL = documentURL
+        let rootURL = workspaceRoot
+        Task { @MainActor in
+            defer { isSavingSnapshot = false }
+            if let onPrepareForMutation, await !onPrepareForMutation() {
+                errorMessage = language.text("Could not save unsaved edits before capturing a snapshot.")
+                return
             }
-        } catch {
-            errorMessage = error.localizedDescription
+            do {
+                let outcome = try await Task.detached(priority: .userInitiated) { () -> (LeafspanDocumentVersionEntry?, [LeafspanDocumentVersionEntry]) in
+                    let saved = try LeafspanDocumentVersionHistory.recordSnapshot(
+                        for: docURL,
+                        workspaceRoot: rootURL,
+                        label: "Manual Snapshot",
+                        force: false
+                    )
+                    let updated = LeafspanDocumentVersionHistory.listVersions(
+                        for: docURL,
+                        workspaceRoot: rootURL
+                    )
+                    return (saved, updated)
+                }.value
+                reloadGeneration += 1
+                versions = outcome.1
+                if selectedID == nil || !outcome.1.contains(where: { $0.id == selectedID }) {
+                    selectedID = outcome.1.first?.id
+                }
+                loadSelectedDiff()
+                if outcome.0 != nil {
+                    showStatus(language.text("Snapshot saved."))
+                } else {
+                    showStatus(language.text("Content matches the latest snapshot."))
+                }
+            } catch {
+                errorMessage = error.localizedDescription
+            }
         }
     }
 
     private func deleteSnapshot(_ entry: LeafspanDocumentVersionEntry) {
-        do {
-            try LeafspanDocumentVersionHistory.deleteSnapshot(
-                entry,
-                for: documentURL,
-                workspaceRoot: workspaceRoot
-            )
-            reloadVersions()
-            showStatus(language.text("Snapshot deleted."))
-        } catch {
-            errorMessage = error.localizedDescription
+        let docURL = documentURL
+        let rootURL = workspaceRoot
+        Task { @MainActor in
+            do {
+                let updated = try await Task.detached(priority: .userInitiated) { () -> [LeafspanDocumentVersionEntry] in
+                    try LeafspanDocumentVersionHistory.deleteSnapshot(
+                        entry,
+                        for: docURL,
+                        workspaceRoot: rootURL
+                    )
+                    return LeafspanDocumentVersionHistory.listVersions(
+                        for: docURL,
+                        workspaceRoot: rootURL
+                    )
+                }.value
+                reloadGeneration += 1
+                versions = updated
+                if !updated.contains(where: { $0.id == selectedID }) {
+                    selectedID = updated.first?.id
+                }
+                loadSelectedDiff()
+                showStatus(language.text("Snapshot deleted."))
+            } catch {
+                errorMessage = error.localizedDescription
+            }
         }
     }
 
@@ -418,35 +480,60 @@ struct VersionHistorySheet: View {
             : "\(stem) (Restored).\(ext)"
         panel.directoryURL = documentURL.deletingLastPathComponent()
         guard panel.runModal() == .OK, let destURL = panel.url else { return }
-        do {
-            guard !LeafspanPathSecurity.isSymbolicLink(at: destURL) else {
-                throw LeafspanDocumentVersionHistoryError.symbolicLinkNotAllowed
+        let rootURL = workspaceRoot
+        Task { @MainActor in
+            do {
+                try await Task.detached(priority: .userInitiated) {
+                    guard !LeafspanPathSecurity.isSymbolicLink(at: destURL) else {
+                        throw LeafspanDocumentVersionHistoryError.symbolicLinkNotAllowed
+                    }
+                    let data = try LeafspanDocumentVersionHistory.readVersionData(
+                        entry,
+                        workspaceRoot: rootURL
+                    )
+                    try LeafspanCoordinatedFileIO.coordinatedWrite(data, to: destURL)
+                }.value
+                showStatus(language.text("Saved as copy."))
+            } catch {
+                errorMessage = error.localizedDescription
             }
-            let data = try LeafspanDocumentVersionHistory.readVersionData(
-                entry,
-                workspaceRoot: workspaceRoot
-            )
-            try LeafspanCoordinatedFileIO.coordinatedWrite(data, to: destURL)
-            showStatus(language.text("Saved as copy."))
-        } catch {
-            errorMessage = error.localizedDescription
         }
     }
 
     private func restore(_ entry: LeafspanDocumentVersionEntry) {
+        guard !isRestoring else { return }
         isRestoring = true
-        defer { isRestoring = false }
-        do {
-            _ = try LeafspanDocumentVersionHistory.restoreVersion(
-                entry,
-                to: documentURL,
-                workspaceRoot: workspaceRoot
-            )
-            reloadVersions()
-            showStatus(language.text("Version restored. A safety snapshot of the previous state was saved."))
-            onRestored?(documentURL)
-        } catch {
-            errorMessage = error.localizedDescription
+        let docURL = documentURL
+        let rootURL = workspaceRoot
+        Task { @MainActor in
+            defer { isRestoring = false }
+            if let onPrepareForMutation, await !onPrepareForMutation() {
+                errorMessage = language.text("Could not save unsaved edits before restoring. Restore cancelled to protect your changes.")
+                return
+            }
+            do {
+                let updated = try await Task.detached(priority: .userInitiated) { () -> [LeafspanDocumentVersionEntry] in
+                    _ = try LeafspanDocumentVersionHistory.restoreVersion(
+                        entry,
+                        to: docURL,
+                        workspaceRoot: rootURL
+                    )
+                    return LeafspanDocumentVersionHistory.listVersions(
+                        for: docURL,
+                        workspaceRoot: rootURL
+                    )
+                }.value
+                reloadGeneration += 1
+                versions = updated
+                if !updated.contains(where: { $0.id == selectedID }) {
+                    selectedID = updated.first?.id
+                }
+                loadSelectedDiff()
+                showStatus(language.text("Version restored. A safety snapshot of the previous state was saved."))
+                onRestored?(docURL)
+            } catch {
+                errorMessage = error.localizedDescription
+            }
         }
     }
 }

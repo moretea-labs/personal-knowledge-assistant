@@ -367,4 +367,62 @@ final class DocumentVersionHistoryTests: XCTestCase {
             XCTAssertEqual(error as? LeafspanDocumentVersionHistoryError, .outsideWorkspace)
         }
     }
+
+    func testRelocateHistoryPreservesFileAndFolderSnapshots() throws {
+        // Single file rename
+        let oldDoc = tempRoot.appendingPathComponent("Original.md")
+        let newDoc = tempRoot.appendingPathComponent("Renamed.md")
+        try "alpha".write(to: oldDoc, atomically: true, encoding: .utf8)
+        let snap1 = try XCTUnwrap(
+            LeafspanDocumentVersionHistory.recordSnapshot(for: oldDoc, workspaceRoot: tempRoot, label: "Before rename")
+        )
+        try FileManager.default.moveItem(at: oldDoc, to: newDoc)
+
+        let fileMoved = try LeafspanDocumentVersionHistory.relocateHistory(
+            from: oldDoc,
+            to: newDoc,
+            workspaceRoot: tempRoot,
+            isDirectory: false
+        )
+        XCTAssertEqual(fileMoved, 1)
+        let relocatedVersions = LeafspanDocumentVersionHistory.listVersions(for: newDoc, workspaceRoot: tempRoot)
+        XCTAssertEqual(relocatedVersions.count, 1)
+        XCTAssertEqual(relocatedVersions.first?.id, snap1.id)
+        XCTAssertEqual(LeafspanDocumentVersionHistory.listVersions(for: oldDoc, workspaceRoot: tempRoot).count, 0)
+
+        // Missing bucket returns 0
+        let ghostOld = tempRoot.appendingPathComponent("NoHistory.md")
+        let ghostNew = tempRoot.appendingPathComponent("NoHistoryRenamed.md")
+        let noneMoved = try LeafspanDocumentVersionHistory.relocateHistory(
+            from: ghostOld,
+            to: ghostNew,
+            workspaceRoot: tempRoot,
+            isDirectory: false
+        )
+        XCTAssertEqual(noneMoved, 0)
+
+        // Directory rename migrates nested note histories
+        let oldFolder = tempRoot.appendingPathComponent("FolderA", isDirectory: true)
+        let newFolder = tempRoot.appendingPathComponent("FolderB", isDirectory: true)
+        try FileManager.default.createDirectory(at: oldFolder, withIntermediateDirectories: true)
+        let nestedOld = oldFolder.appendingPathComponent("Nested.md")
+        let nestedNew = newFolder.appendingPathComponent("Nested.md")
+        try "nested content".write(to: nestedOld, atomically: true, encoding: .utf8)
+        let nestedSnap = try XCTUnwrap(
+            LeafspanDocumentVersionHistory.recordSnapshot(for: nestedOld, workspaceRoot: tempRoot, label: "Nested")
+        )
+        try FileManager.default.moveItem(at: oldFolder, to: newFolder)
+
+        let folderMoved = try LeafspanDocumentVersionHistory.relocateHistory(
+            from: oldFolder,
+            to: newFolder,
+            workspaceRoot: tempRoot,
+            isDirectory: true
+        )
+        XCTAssertEqual(folderMoved, 1)
+        let nestedVersions = LeafspanDocumentVersionHistory.listVersions(for: nestedNew, workspaceRoot: tempRoot)
+        XCTAssertEqual(nestedVersions.count, 1)
+        XCTAssertEqual(nestedVersions.first?.id, nestedSnap.id)
+        XCTAssertEqual(LeafspanDocumentVersionHistory.listVersions(for: nestedOld, workspaceRoot: tempRoot).count, 0)
+    }
 }
