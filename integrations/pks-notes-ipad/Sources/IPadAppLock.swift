@@ -672,6 +672,7 @@ final class IPadAppLockController: ObservableObject {
             let stdURL = url.standardizedFileURL
             IPadMarkdownMemoryCache.shared.invalidate(url: stdURL)
             IPadNotebookCoverCache.shared.invalidate(forPath: stdURL.path)
+            IPadExternalMindMapImportDraftCache.shared.clear(for: stdURL)
             if includeDiskThumbnails {
                 IPadShelfThumbnailCache.shared.invalidate(url: stdURL)
             } else {

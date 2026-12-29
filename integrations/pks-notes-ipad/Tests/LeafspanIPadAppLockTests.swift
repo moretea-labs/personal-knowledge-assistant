@@ -1620,4 +1620,109 @@ final class LeafspanIPadAppLockTests: XCTestCase {
         )
         XCTAssertFalse(controller.isNoteLocked(extractedFromOpen))
     }
+
+    func testExternalMindMapImportInheritsAppLockGuardsProtectionAndPurgesCaches() async throws {
+        let fm = FileManager.default
+        let controller = makeController()
+        let workspace = IPadWorkspaceCoordinator()
+        let tempRoot = fm.temporaryDirectory
+            .appendingPathComponent("leafspan-mindmap-import-lock-\(UUID().uuidString)", isDirectory: true)
+        let folderURL = tempRoot.appendingPathComponent("Plans", isDirectory: true)
+        try fm.createDirectory(at: folderURL, withIntermediateDirectories: true)
+        defer {
+            IPadExternalMindMapImportDraftCache.shared.invalidateSubtree(url: tempRoot)
+            try? fm.removeItem(at: tempRoot)
+        }
+
+        let lockedOPML = folderURL.appendingPathComponent("SecretPlan.opml")
+        let openOPML = folderURL.appendingPathComponent("PublicPlan.opml")
+        try Data("<opml version=\"2.0\"><head><title>Secret</title></head><body><outline text=\"Secret\"/></body></opml>".utf8)
+            .write(to: lockedOPML)
+        try Data("<opml version=\"2.0\"><head><title>Public</title></head><body><outline text=\"Public\"/></body></opml>".utf8)
+            .write(to: openOPML)
+
+        workspace.openWorkspaceForUITest(tempRoot)
+
+        evaluator.nextResult = .authenticated
+        let didLock = await controller.setNoteLocked(true, for: lockedOPML, title: "SecretPlan")
+        XCTAssertTrue(didLock)
+        XCTAssertTrue(controller.isNoteContentProtected(lockedOPML))
+
+        // 1. Content-protected source refuses Markdown import before writing anything.
+        do {
+            _ = try await IPadExternalMindMapImportPolicy.performImportAsMarkdown(
+                sourceURL: lockedOPML,
+                markdown: "# Secret\n- Private\n",
+                images: [],
+                workspace: workspace,
+                appLock: controller
+            )
+            XCTFail("Expected protected mind map import to fail")
+        } catch let error as CocoaError {
+            XCTAssertEqual(error.code, .fileReadNoPermission)
+        }
+        XCTAssertFalse(fm.fileExists(atPath: folderURL.appendingPathComponent("SecretPlan.md").path))
+
+        // 2. Unlock source for session, edit preview draft, then verify re-locking purges draft cache.
+        evaluator.nextResult = .authenticated
+        let didUnlock = await controller.unlockNote(at: lockedOPML, title: "SecretPlan")
+        XCTAssertTrue(didUnlock)
+        IPadExternalMindMapImportDraftCache.shared.save(
+            markdown: "# Secret\n- Unsaved draft\n",
+            baselineMarkdown: "# Secret\n",
+            images: [],
+            for: lockedOPML
+        )
+        XCTAssertNotNil(IPadExternalMindMapImportDraftCache.shared.draft(for: lockedOPML))
+
+        controller.lockNoteNow(lockedOPML)
+        XCTAssertNil(IPadExternalMindMapImportDraftCache.shared.draft(for: lockedOPML))
+
+        // 3. Re-unlock and import as Markdown: inherits lock, clears draft cache, and registers document.
+        evaluator.nextResult = .authenticated
+        let didReunlock = await controller.unlockNote(at: lockedOPML, title: "SecretPlan")
+        XCTAssertTrue(didReunlock)
+        IPadExternalMindMapImportDraftCache.shared.save(
+            markdown: "# Secret\n- Imported bullet\n",
+            baselineMarkdown: "# Secret\n",
+            images: [],
+            for: lockedOPML
+        )
+        let lockedDest = try await IPadExternalMindMapImportPolicy.performImportAsMarkdown(
+            sourceURL: lockedOPML,
+            markdown: "# Secret\n- Imported bullet\n",
+            images: [],
+            workspace: workspace,
+            appLock: controller
+        )
+        XCTAssertEqual(lockedDest.lastPathComponent, "SecretPlan.md")
+        XCTAssertNil(IPadExternalMindMapImportDraftCache.shared.draft(for: lockedOPML))
+        XCTAssertTrue(controller.isNoteLocked(lockedDest))
+        XCTAssertFalse(controller.isNoteContentProtected(lockedDest))
+        XCTAssertEqual(workspace.selectedDocument?.url.standardizedFileURL, lockedDest.standardizedFileURL)
+
+        controller.lockAllNotesNow()
+        XCTAssertTrue(controller.isNoteContentProtected(lockedDest))
+
+        // 4. Unlocked source remains unlocked on import, and subtree cache invalidation clears folder drafts.
+        IPadExternalMindMapImportDraftCache.shared.save(
+            markdown: "# Public\n- Edited\n",
+            baselineMarkdown: "# Public\n",
+            images: [],
+            for: openOPML
+        )
+        XCTAssertNotNil(IPadExternalMindMapImportDraftCache.shared.draft(for: openOPML))
+        IPadWorkspaceSaveLifecycle.invalidateAllCachesSubtree(at: folderURL)
+        XCTAssertNil(IPadExternalMindMapImportDraftCache.shared.draft(for: openOPML))
+
+        let openDest = try await IPadExternalMindMapImportPolicy.performImportAsMarkdown(
+            sourceURL: openOPML,
+            markdown: "# Public\n",
+            images: [],
+            workspace: workspace,
+            appLock: controller
+        )
+        XCTAssertEqual(openDest.lastPathComponent, "PublicPlan.md")
+        XCTAssertFalse(controller.isNoteLocked(openDest))
+    }
 }

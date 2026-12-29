@@ -267,6 +267,63 @@ final class IPadExternalMindMapImportDraftCache {
     func clear(for url: URL) {
         draftsByURL.removeValue(forKey: url.standardizedFileURL)
     }
+
+    func invalidateSubtree(url: URL) {
+        let stdURL = url.standardizedFileURL
+        let stdPath = stdURL.path
+        let canonicalPath = stdURL.resolvingSymlinksInPath().standardizedFileURL.path
+        let candidates = Set([stdPath, canonicalPath])
+        let prefixes = candidates.map { $0 == "/" ? "/" : ($0.hasSuffix("/") ? $0 : $0 + "/") }
+
+        let keysToRemove = draftsByURL.keys.filter { key in
+            let keyPath = key.standardizedFileURL.path
+            let keyCanonicalPath = key.standardizedFileURL.resolvingSymlinksInPath().standardizedFileURL.path
+            return candidates.contains(keyPath)
+                || candidates.contains(keyCanonicalPath)
+                || prefixes.contains(where: { keyPath.hasPrefix($0) || keyCanonicalPath.hasPrefix($0) })
+        }
+        for key in keysToRemove {
+            draftsByURL.removeValue(forKey: key)
+        }
+    }
+}
+
+enum IPadExternalMindMapImportPolicy {
+    @MainActor
+    static func performImportAsMarkdown(
+        sourceURL: URL,
+        markdown: String,
+        images: [LeafspanImportedXMindImage],
+        workspace: IPadWorkspaceCoordinator,
+        appLock: IPadAppLockController
+    ) async throws -> URL {
+        guard !appLock.isNoteContentProtected(sourceURL) else {
+            throw CocoaError(.fileReadNoPermission)
+        }
+        let destination = IPadExternalMindMapImportLoader.availableMarkdownDestination(nextTo: sourceURL)
+        let workspaceRoot = workspace.root
+        IPadWorkspaceSaveLifecycle.clearDeletionFences(at: destination)
+        IPadWorkspaceSaveLifecycle.invalidateAllCachesSubtree(at: destination)
+
+        try await Task.detached(priority: .userInitiated) {
+            try IPadExternalMindMapImportLoader.importMarkdownToWorkspace(
+                markdown: markdown,
+                images: images,
+                destination: destination,
+                workspaceRoot: workspaceRoot
+            )
+        }.value
+
+        IPadExternalMindMapImportDraftCache.shared.clear(for: sourceURL)
+        appLock.inheritLockIfSourceLocked(sourceURL: sourceURL, destinationURL: destination)
+        guard !Task.isCancelled else {
+            workspace.registerCreatedDocument(at: destination, kind: .markdown, selectImmediately: false)
+            throw CancellationError()
+        }
+        let shouldSelect = !appLock.isNoteContentProtected(destination)
+        workspace.registerCreatedDocument(at: destination, kind: .markdown, selectImmediately: shouldSelect)
+        return destination
+    }
 }
 
 struct ExternalMindMapImportView: View {
@@ -280,12 +337,14 @@ struct ExternalMindMapImportView: View {
     let url: URL
 
     @EnvironmentObject private var workspace: IPadWorkspaceCoordinator
+    @EnvironmentObject private var appLock: IPadAppLockController
     @State private var markdown = ""
     @State private var loadedBaselineMarkdown = ""
     @State private var importedImages: [LeafspanImportedXMindImage] = []
     @State private var selectionRequest: Int?
     @State private var isLoaded = false
     @State private var isImporting = false
+    @State private var importTask: Task<Void, Never>?
     @State private var loadError: String?
     @State private var importError: String?
     @State private var showsDiscardChangesDialog = false
@@ -398,7 +457,7 @@ struct ExternalMindMapImportView: View {
             }
         }
         .task(id: "\(url.standardizedFileURL.path)#\(reloadToken)") {
-            guard isImportable else { return }
+            guard isImportable, !appLock.isNoteContentProtected(url) else { return }
             isLoaded = false
             loadError = nil
             isDownloadingCloud = false
@@ -497,6 +556,21 @@ struct ExternalMindMapImportView: View {
         } message: {
             Text(String(localized: "Unsaved changes to this mind map preview have not been imported as Markdown yet."))
         }
+        .onChange(of: appLock.contentProtectedNotePaths) { _, _ in
+            if appLock.isNoteContentProtected(url) {
+                importTask?.cancel()
+                importTask = nil
+                isImporting = false
+                showsDiscardChangesDialog = false
+                pendingDiscardAction = nil
+                importError = nil
+            }
+        }
+        .onDisappear {
+            importTask?.cancel()
+            importTask = nil
+            isImporting = false
+        }
         .alert(
             String(localized: "Unable to Import Mind Map"),
             isPresented: Binding(
@@ -554,41 +628,39 @@ struct ExternalMindMapImportView: View {
     }
 
     private func importAsMarkdown() {
-        guard !isImporting else { return }
+        guard !isImporting, !appLock.isNoteContentProtected(url) else { return }
         isImporting = true
-        let destination = availableMarkdownDestination()
         let content = markdown
         let images = importedImages
-        let workspaceRoot = workspace.root
         let sourceURL = url
-        Task {
-            defer { isImporting = false }
+        importTask?.cancel()
+        importTask = Task {
+            defer {
+                isImporting = false
+                importTask = nil
+            }
             do {
-                try await Task.detached(priority: .userInitiated) {
-                    try IPadExternalMindMapImportLoader.importMarkdownToWorkspace(
-                        markdown: content,
-                        images: images,
-                        destination: destination,
-                        workspaceRoot: workspaceRoot
-                    )
-                }.value
+                let destination = try await IPadExternalMindMapImportPolicy.performImportAsMarkdown(
+                    sourceURL: sourceURL,
+                    markdown: content,
+                    images: images,
+                    workspace: workspace,
+                    appLock: appLock
+                )
                 guard !Task.isCancelled else { return }
-                IPadExternalMindMapImportDraftCache.shared.clear(for: sourceURL)
-                workspace.registerCreatedDocument(at: destination, kind: .markdown, selectImmediately: true)
-                guard workspace.selectedDocument?.url.standardizedFileURL.path
-                        == destination.standardizedFileURL.path else {
+                if !appLock.isNoteContentProtected(destination),
+                   workspace.selectedDocument?.url.standardizedFileURL.path
+                        != destination.standardizedFileURL.path {
                     throw CocoaError(.fileReadUnknown)
                 }
                 importError = nil
+            } catch is CancellationError {
+                return
             } catch {
                 guard !Task.isCancelled else { return }
                 importError = error.localizedDescription
             }
         }
-    }
-
-    private func availableMarkdownDestination() -> URL {
-        IPadExternalMindMapImportLoader.availableMarkdownDestination(nextTo: url)
     }
 }
 

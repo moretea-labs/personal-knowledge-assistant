@@ -820,6 +820,7 @@ enum IPadWorkspaceSaveLifecycle {
         LeafspanWorkspaceSearchCache.shared.invalidateSubtree(path: std.path)
         IPadMarkdownMemoryCache.shared.invalidateSubtree(url: std)
         IPadPDFDocumentMemoryCache.shared.invalidateSubtree(url: std)
+        IPadExternalMindMapImportDraftCache.shared.invalidateSubtree(url: std)
     }
 
     static func performRelocation(from oldURL: URL, to newURL: URL) throws {
