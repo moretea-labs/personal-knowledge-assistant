@@ -162,6 +162,151 @@ enum PDFStudyExportHelper {
         }
         return .success(dest)
     }
+
+    static func syncPDFAnnotationsToMindMap(
+        existingMarkdown: String,
+        mindMapURL: URL,
+        pdfURL: URL,
+        workspaceRoot: URL,
+        annotations: [LeafspanPDFStudyRecord],
+        options: LeafspanPDFMindMapProjectionOptions = .init(),
+        language: LeafspanStudyLanguage = .english
+    ) -> LeafspanPDFMindMapSyncResult {
+        let linkPath = LeafspanPDFMindMapProjector.relativePDFLinkPath(
+            for: pdfURL,
+            relativeTo: mindMapURL.deletingLastPathComponent(),
+            workspaceRoot: workspaceRoot
+        )
+        return LeafspanPDFMindMapProjector.mergeIncrementalAnnotations(
+            existingMarkdown: existingMarkdown,
+            pdfLinkPath: linkPath,
+            annotations: annotations,
+            options: options,
+            language: language
+        )
+    }
+}
+
+struct PDFMindMapProjectionOptionsSheet: View {
+    let language: AppLanguage
+    let pdfTitle: String
+    let activeStudyNoteTitle: String?
+    let onProject: (LeafspanPDFMindMapProjectionOptions) -> Void
+    let onSyncExisting: ((LeafspanPDFMindMapProjectionOptions) -> Void)?
+    let onCancel: () -> Void
+
+    @State private var includeOutline = true
+    @State private var includeAnnotations = true
+    @State private var includeFrontmatter = true
+    @State private var maxQuoteLength = 140
+    @State private var tagsText = "pdf-mindmap"
+
+    private var options: LeafspanPDFMindMapProjectionOptions {
+        LeafspanPDFMindMapProjectionOptions(
+            includeOutline: includeOutline,
+            includeAnnotations: includeAnnotations,
+            maxQuoteLength: maxQuoteLength,
+            includeFrontmatter: includeFrontmatter,
+            tags: LeafspanPDFMindMapProjectionOptions.parseTags(tagsText)
+        )
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(language.localized(
+                    en: "Project to Mind Map",
+                    zh: "投影为思维导图",
+                    ja: "マインドマップに変換"
+                ))
+                .font(.title3.weight(.semibold))
+                Text(pdfTitle)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+
+            Form {
+                Toggle(language.localized(
+                    en: "Include PDF outline",
+                    zh: "包含 PDF 目录大纲",
+                    ja: "PDF の目次を含める"
+                ), isOn: $includeOutline)
+
+                Toggle(language.localized(
+                    en: "Include highlights & notes",
+                    zh: "包含高亮与批注",
+                    ja: "ハイライトとメモを含める"
+                ), isOn: $includeAnnotations)
+
+                Toggle(language.localized(
+                    en: "Include YAML frontmatter",
+                    zh: "包含 YAML Frontmatter",
+                    ja: "YAML フロントマターを含める"
+                ), isOn: $includeFrontmatter)
+
+                Picker(language.localized(
+                    en: "Max quote length",
+                    zh: "摘录最大长度",
+                    ja: "引用の最大文字数"
+                ), selection: $maxQuoteLength) {
+                    ForEach(LeafspanPDFMindMapProjectionOptions.maxQuoteLengthPresets, id: \.self) { preset in
+                        Text("\(preset)").tag(preset)
+                    }
+                }
+                .disabled(!includeAnnotations)
+
+                TextField(
+                    language.localized(
+                        en: "Tags (comma-separated)",
+                        zh: "标签（逗号分隔）",
+                        ja: "タグ（カンマ区切り）"
+                    ),
+                    text: $tagsText
+                )
+                .disabled(!includeFrontmatter)
+            }
+            .formStyle(.grouped)
+
+            HStack(spacing: 10) {
+                if let onSyncExisting, let activeStudyNoteTitle {
+                    Button {
+                        onSyncExisting(options)
+                    } label: {
+                        Label(
+                            language.localized(
+                                en: "Sync New Highlights",
+                                zh: "增量同步新批注",
+                                ja: "新規ハイライトを同期"
+                            ),
+                            systemImage: "arrow.triangle.2.circlepath"
+                        )
+                    }
+                    .disabled(!includeAnnotations)
+                    .help(activeStudyNoteTitle)
+                }
+
+                Spacer()
+
+                Button(language.localized(en: "Cancel", zh: "取消", ja: "キャンセル"), role: .cancel) {
+                    onCancel()
+                }
+                .keyboardShortcut(.cancelAction)
+
+                Button(language.localized(
+                    en: "Create Mind Map",
+                    zh: "创建思维导图",
+                    ja: "マインドマップを作成"
+                )) {
+                    onProject(options)
+                }
+                .buttonStyle(.borderedProminent)
+                .keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(20)
+        .frame(width: 440)
+    }
 }
 
 enum PDFCitationPasteboard {

@@ -35,6 +35,28 @@ public struct LeafspanPDFMindMapProjectionOptions: Equatable, Sendable {
         self.includeFrontmatter = includeFrontmatter
         self.tags = tags
     }
+
+    public static let maxQuoteLengthPresets: [Int] = [80, 140, 240, 400]
+
+    /// Parses comma-, Chinese-comma-, or newline-separated tags, stripping leading `#` and deduplicating case-insensitively.
+    public static func parseTags(_ raw: String) -> [String] {
+        let separators = CharacterSet(charactersIn: ",，\n\r")
+        var seen = Set<String>()
+        var result: [String] = []
+        for token in raw.components(separatedBy: separators) {
+            var cleaned = token.trimmingCharacters(in: .whitespacesAndNewlines)
+            while cleaned.hasPrefix("#") {
+                cleaned.removeFirst()
+                cleaned = cleaned.trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+            guard !cleaned.isEmpty else { continue }
+            let key = cleaned.lowercased()
+            if seen.insert(key).inserted {
+                result.append(cleaned)
+            }
+        }
+        return result
+    }
 }
 
 /// Sendable snapshot of outline and embedded annotations extracted from a `PDFDocument`

@@ -1088,3 +1088,11 @@
 "This mind map is too large for a single PNG. Try PDF or OPML." = "マップが大きすぎて 1 枚の PNG に収まりません。PDF または OPML をお試しください。";
 "Could not render this mind map for export." = "書き出し用にマインドマップをレンダリングできませんでした。";
 "Could not create export file." = "書き出しファイルを作成できませんでした。";
+
+/* PDF to Mind Map Options */
+"Include PDF outline" = "PDF の目次を含める";
+"Include highlights & notes" = "ハイライトとメモを含める";
+"Include YAML frontmatter" = "YAML フロントマターを含める";
+"Max quote length" = "引用の最大文字数";
+"Tags (comma-separated)" = "タグ（カンマ区切り）";
+"Sync New Highlights" = "新規ハイライトを同期";

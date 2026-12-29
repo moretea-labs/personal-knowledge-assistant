@@ -1088,3 +1088,11 @@
 "This mind map is too large for a single PNG. Try PDF or OPML." = "This mind map is too large for a single PNG. Try PDF or OPML.";
 "Could not render this mind map for export." = "Could not render this mind map for export.";
 "Could not create export file." = "Could not create export file.";
+
+/* PDF to Mind Map Options */
+"Include PDF outline" = "Include PDF outline";
+"Include highlights & notes" = "Include highlights & notes";
+"Include YAML frontmatter" = "Include YAML frontmatter";
+"Max quote length" = "Max quote length";
+"Tags (comma-separated)" = "Tags (comma-separated)";
+"Sync New Highlights" = "Sync New Highlights";

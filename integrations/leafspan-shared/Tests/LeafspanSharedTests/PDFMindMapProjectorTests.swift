@@ -520,4 +520,33 @@ final class PDFMindMapProjectorTests: XCTestCase {
         XCTAssertEqual(secondSync.addedCount, 0)
         XCTAssertEqual(secondSync.markdown, firstSync.markdown)
     }
+
+    func testParseTagsStripsHashesDeduplicatesAndSplitsMultilingualSeparators() {
+        let parsed = LeafspanPDFMindMapProjectionOptions.parseTags("  #pdf-mindmap, Study，#study\n  reading , #  , PAPER  ")
+        XCTAssertEqual(parsed, ["pdf-mindmap", "Study", "reading", "PAPER"])
+        XCTAssertEqual(LeafspanPDFMindMapProjectionOptions.parseTags("   , ，\n "), [])
+        XCTAssertEqual(LeafspanPDFMindMapProjectionOptions.maxQuoteLengthPresets, [80, 140, 240, 400])
+    }
+
+    func testMergeIncrementalAnnotationsRespectsIncludeAnnotationsDisabled() {
+        let existing = "- Existing\n"
+        let ann = LeafspanPDFStudyRecord(
+            id: UUID(),
+            pdfKey: "book.pdf",
+            page: 2,
+            quote: "Important quote",
+            note: "",
+            color: .yellow,
+            createdAt: Date(timeIntervalSince1970: 1_798_538_400)
+        )
+        let skipped = LeafspanPDFMindMapProjector.mergeIncrementalAnnotations(
+            existingMarkdown: existing,
+            pdfLinkPath: "book.pdf",
+            annotations: [ann],
+            options: LeafspanPDFMindMapProjectionOptions(includeAnnotations: false),
+            language: .english
+        )
+        XCTAssertEqual(skipped.addedCount, 0)
+        XCTAssertEqual(skipped.markdown, existing)
+    }
 }

@@ -40,6 +40,7 @@ struct PDFFilePreview: View {
     @State private var pdfBookmarks: [LeafspanPDFBookmark] = []
     @State private var showsPageManager = false
     @State private var showsExportSheet = false
+    @State private var showsMindMapProjectionSheet = false
     @State private var showsHighlightReview = false
     @State private var highlightReviewSession: LeafspanPDFHighlightReviewSession?
     @State private var pendingDigestConflict: IPadPendingDigestConflict?
@@ -287,6 +288,7 @@ struct PDFFilePreview: View {
             onStudyModeChange?(false)
             onCompactHUDVisibilityChange?(false)
         }
+        .modifier(IPadPDFMindMapProjectionModifier(isPresented: $showsMindMapProjectionSheet, pdfURL: url, studyNoteURL: studyNoteURL, document: document, workspaceRoot: workspaceRoot, studyNoteError: $studyNoteError, onOpenCreated: { performCreateMindMapFromPDF(options: $0) }, onSynced: { chooseStudyNote($0) }))
         .onChange(of: scenePhase) { _, phase in
             if phase == .background || phase == .inactive {
                 flushPendingPagePersistIfNeeded()
@@ -467,7 +469,7 @@ struct PDFFilePreview: View {
             onChooseStudyNote: { isChoosingStudyNote = true },
             onCreateStudyNote: createStudyNote,
             onCreateHandwrittenStudyNote: createHandwrittenStudyNote,
-            onCreateMindMapFromPDF: createMindMapFromPDF,
+            onCreateMindMapFromPDF: { showsMindMapProjectionSheet = true },
             onInsertPageReference: insertCurrentPageReference,
             onDictateSummary: { summary in
                 dictationFollowUp.request(
@@ -673,10 +675,7 @@ struct PDFFilePreview: View {
         Task { _ = await openStudyNote(kind: .markdown) { try await IPadPDFDocumentHelpers.createStudyNoteAsync(for: url) } }
     }
 
-    private func createMindMapFromPDF() {
-        let doc = document, pdfURL = url, root = workspaceRoot, lang = IPadPDFDocumentHelpers.resolvedDigestLanguage()
-        Task { _ = await openStudyNote(kind: .markdown, initialMode: .mindMap) { try await IPadPDFDocumentHelpers.createMindMapFromPDFAsync(document: doc, pdfURL: pdfURL, workspaceRoot: root, language: lang) } }
-    }
+    private func performCreateMindMapFromPDF(options: LeafspanPDFMindMapProjectionOptions) { let doc = document, pdfURL = url, root = workspaceRoot, lang = IPadPDFDocumentHelpers.resolvedDigestLanguage(); Task { _ = await openStudyNote(kind: .markdown, initialMode: .mindMap) { try await IPadPDFDocumentHelpers.createMindMapFromPDFAsync(document: doc, pdfURL: pdfURL, workspaceRoot: root, options: options, language: lang) } } }
 
     private func createHandwrittenStudyNote() {
         Task { _ = await openStudyNote(kind: .handwritten) { try await IPadPDFDocumentHelpers.createHandwrittenStudyNote(for: url) } }

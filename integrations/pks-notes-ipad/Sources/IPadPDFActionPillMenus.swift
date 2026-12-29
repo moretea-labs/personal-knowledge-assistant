@@ -406,3 +406,191 @@ struct IPadPDFHighlightMenu<HighlightsPopover: View>: View {
         }
     }
 }
+
+extension IPadPDFDocumentHelpers {
+
+    static func syncMindMapAnnotations(
+        mindMapURL: URL,
+        pdfURL: URL,
+        workspaceRoot: URL?,
+        document: PDFDocument?,
+        sidecarRecords: [LeafspanPDFStudyRecord]? = nil,
+        options: LeafspanPDFMindMapProjectionOptions = .init(),
+        language: LeafspanStudyLanguage = .english
+    ) throws -> LeafspanPDFMindMapSyncResult {
+        let existing = try String(contentsOf: mindMapURL, encoding: .utf8)
+        let resolvedSidecar = sidecarRecords ?? LeafspanPDFAnnotationInterop.loadSidecarRecords(
+            for: pdfURL,
+            in: workspaceRoot
+        )
+        let embedded = document.map {
+            LeafspanPDFMindMapProjector.extractProjectionInputs(
+                from: $0,
+                pdfURL: pdfURL,
+                workspaceRoot: workspaceRoot,
+                options: options
+            ).embeddedAnnotations
+        } ?? []
+        var merged = resolvedSidecar
+        let existingIDs = Set(merged.map(\.id))
+        for item in embedded where !existingIDs.contains(item.id) {
+            merged.append(item)
+        }
+        let linkPath = LeafspanPDFMindMapProjector.relativePDFLinkPath(
+            for: pdfURL,
+            relativeTo: mindMapURL.deletingLastPathComponent(),
+            workspaceRoot: workspaceRoot
+        )
+        let syncResult = LeafspanPDFMindMapProjector.mergeIncrementalAnnotations(
+            existingMarkdown: existing,
+            pdfLinkPath: linkPath,
+            annotations: merged,
+            options: options,
+            language: language
+        )
+        if syncResult.addedCount > 0 {
+            _ = try LeafspanSafeFileWriter.writeTextAtomically(
+                syncResult.markdown,
+                to: mindMapURL,
+                expectedModifiedAt: nil
+            )
+        }
+        return syncResult
+    }
+}
+
+struct IPadPDFMindMapProjectionModifier: ViewModifier {
+    @Binding var isPresented: Bool
+    let pdfURL: URL
+    let studyNoteURL: URL?
+    let document: PDFDocument?
+    let workspaceRoot: URL?
+    @Binding var studyNoteError: String?
+    let onOpenCreated: (LeafspanPDFMindMapProjectionOptions) -> Void
+    let onSynced: (URL) -> Void
+
+    func body(content: Content) -> some View {
+        content.sheet(isPresented: $isPresented) {
+            let markdownNote: URL? = (studyNoteURL?.pathExtension.lowercased() == "leafnote") ? nil : studyNoteURL
+            IPadPDFMindMapProjectionSheet(
+                pdfTitle: pdfURL.deletingPathExtension().lastPathComponent,
+                activeStudyNoteTitle: markdownNote?.lastPathComponent,
+                onCreate: { options in
+                    isPresented = false
+                    onOpenCreated(options)
+                },
+                onSyncExisting: markdownNote.map { noteURL in
+                    { options in
+                        isPresented = false
+                        let doc = document, targetPDF = pdfURL, root = workspaceRoot
+                        let lang = IPadPDFDocumentHelpers.resolvedDigestLanguage()
+                        Task {
+                            do {
+                                let result = try IPadPDFDocumentHelpers.syncMindMapAnnotations(
+                                    mindMapURL: noteURL,
+                                    pdfURL: targetPDF,
+                                    workspaceRoot: root,
+                                    document: doc,
+                                    options: options,
+                                    language: lang
+                                )
+                                if result.addedCount > 0 {
+                                    NotificationCenter.default.post(name: .leafspanDocumentDidRestore, object: noteURL)
+                                    onSynced(noteURL)
+                                    studyNoteError = nil
+                                }
+                            } catch {
+                                studyNoteError = error.localizedDescription
+                            }
+                        }
+                    }
+                },
+                onCancel: { isPresented = false }
+            )
+        }
+    }
+}
+
+struct IPadPDFMindMapProjectionSheet: View {
+    let pdfTitle: String
+    let activeStudyNoteTitle: String?
+    let onCreate: (LeafspanPDFMindMapProjectionOptions) -> Void
+    let onSyncExisting: ((LeafspanPDFMindMapProjectionOptions) -> Void)?
+    let onCancel: () -> Void
+
+    @State private var includeOutline = true
+    @State private var includeAnnotations = true
+    @State private var includeFrontmatter = true
+    @State private var maxQuoteLength = 140
+    @State private var tagsText = "pdf-mindmap"
+
+    private var options: LeafspanPDFMindMapProjectionOptions {
+        LeafspanPDFMindMapProjectionOptions(
+            includeOutline: includeOutline,
+            includeAnnotations: includeAnnotations,
+            maxQuoteLength: maxQuoteLength,
+            includeFrontmatter: includeFrontmatter,
+            tags: LeafspanPDFMindMapProjectionOptions.parseTags(tagsText)
+        )
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    Toggle(String(localized: "Include PDF outline"), isOn: $includeOutline)
+                    Toggle(String(localized: "Include highlights & notes"), isOn: $includeAnnotations)
+                    Toggle(String(localized: "Include YAML frontmatter"), isOn: $includeFrontmatter)
+                } header: {
+                    Text(pdfTitle)
+                        .lineLimit(1)
+                }
+
+                Section {
+                    Picker(String(localized: "Max quote length"), selection: $maxQuoteLength) {
+                        ForEach(LeafspanPDFMindMapProjectionOptions.maxQuoteLengthPresets, id: \.self) { preset in
+                            Text("\(preset)").tag(preset)
+                        }
+                    }
+                    .disabled(!includeAnnotations)
+
+                    TextField(String(localized: "Tags (comma-separated)"), text: $tagsText)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .disabled(!includeFrontmatter)
+                }
+
+                if let onSyncExisting, let activeStudyNoteTitle {
+                    Section {
+                        Button {
+                            onSyncExisting(options)
+                        } label: {
+                            Label(
+                                String(localized: "Sync New Highlights"),
+                                systemImage: "arrow.triangle.2.circlepath"
+                            )
+                        }
+                        .disabled(!includeAnnotations)
+                    } footer: {
+                        Text(activeStudyNoteTitle)
+                    }
+                }
+            }
+            .navigationTitle(String(localized: "Project to Mind Map"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(String(localized: "Cancel"), role: .cancel) {
+                        onCancel()
+                    }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(String(localized: "Create Mind Map")) {
+                        onCreate(options)
+                    }
+                }
+            }
+        }
+        .presentationDetents([.medium, .large])
+    }
+}

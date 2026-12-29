@@ -525,6 +525,8 @@ struct NotesWindow: View {
     @State private var showingCommandPalette = false
     @State private var showingHelpCenter = false
     @State private var showingVersionHistory = false
+    @State private var showingPDFMindMapProjection = false
+    @State private var pendingPDFMindMapTarget: URL? = nil
     @State private var showingBacklinks = false
     @State private var showingOutline = false
     @State private var liveEditorJumpRequest: LiveMarkdownJumpRequest? = nil
@@ -1216,6 +1218,28 @@ struct NotesWindow: View {
                     }
                 )
             }
+        }
+        .sheet(isPresented: $showingPDFMindMapProjection) {
+            let targetPDF = pendingPDFMindMapTarget ?? inspectedPDFURL ?? model.previewPDF
+            let activeNote = (model.previewPDF?.standardizedFileURL == targetPDF?.standardizedFileURL)
+                ? model.selected
+                : nil
+            PDFMindMapProjectionOptionsSheet(
+                language: language,
+                pdfTitle: targetPDF?.deletingPathExtension().lastPathComponent ?? "",
+                activeStudyNoteTitle: activeNote?.lastPathComponent,
+                onProject: { options in
+                    showingPDFMindMapProjection = false
+                    projectCurrentPDFToMindMap(for: targetPDF, options: options)
+                },
+                onSyncExisting: activeNote.map { noteURL in
+                    { options in
+                        showingPDFMindMapProjection = false
+                        syncCurrentPDFHighlightsToMindMap(pdf: targetPDF, noteURL: noteURL, options: options)
+                    }
+                },
+                onCancel: { showingPDFMindMapProjection = false }
+            )
         }
         .modifier(MacPDFStudyDigestModals(
             state: pdfStudyState,
@@ -6931,7 +6955,9 @@ struct NotesWindow: View {
                 exportCurrentPDFAnnotationsToNote()
             },
             onProjectPDFToMindMap: {
-                projectCurrentPDFToMindMap()
+                guard ProAccess.allows(.pdfStudyExport, unlocked: purchases.unlocked) else { presentProPaywall(.pdfStudyExport); return }
+                pendingPDFMindMapTarget = inspectedPDFURL ?? model.previewPDF
+                showingPDFMindMapProjection = true
             },
             onStartPDFStudyReview: {
                 let pdf = inspectedPDFURL ?? model.previewPDF
@@ -7998,7 +8024,10 @@ struct NotesWindow: View {
         if let message { model.message = message }
     }
 
-    private func projectCurrentPDFToMindMap(for targetPDF: URL? = nil) {
+    private func projectCurrentPDFToMindMap(
+        for targetPDF: URL? = nil,
+        options: LeafspanPDFMindMapProjectionOptions = .init()
+    ) {
         guard ProAccess.allows(.pdfStudyExport, unlocked: purchases.unlocked) else { presentProPaywall(.pdfStudyExport); return }
         guard let pdf = targetPDF ?? inspectedPDFURL ?? model.previewPDF, let root = model.root else { return }
         let pdfStem = pdf.deletingPathExtension().lastPathComponent
@@ -8012,6 +8041,7 @@ struct NotesWindow: View {
                     workspaceRoot: root,
                     baseName: baseName,
                     sidecarRecords: liveSidecar,
+                    options: options,
                     language: studyLanguage
                 )
             }.value
@@ -8023,6 +8053,49 @@ struct NotesWindow: View {
             }
             await openExportedPDFStudyMarkdown(candidate, for: pdf, showMindMap: true)
         }
+    }
+
+    private func syncCurrentPDFHighlightsToMindMap(
+        pdf targetPDF: URL?,
+        noteURL: URL,
+        options: LeafspanPDFMindMapProjectionOptions
+    ) {
+        guard ProAccess.allows(.pdfStudyExport, unlocked: purchases.unlocked) else { presentProPaywall(.pdfStudyExport); return }
+        guard let pdf = targetPDF, let root = model.root else { return }
+        let existing = (model.selected?.standardizedFileURL == noteURL.standardizedFileURL)
+            ? model.draft
+            : ((try? String(contentsOf: noteURL, encoding: .utf8)) ?? "")
+        let annotations = pdfAnnotationStore.sidecarRecords(for: pdf, in: root)
+        let syncResult = PDFStudyExportHelper.syncPDFAnnotationsToMindMap(
+            existingMarkdown: existing,
+            mindMapURL: noteURL,
+            pdfURL: pdf,
+            workspaceRoot: root,
+            annotations: annotations,
+            options: options,
+            language: language.studyLanguage
+        )
+        guard syncResult.addedCount > 0 else {
+            model.message = language.localized(
+                en: "No new PDF highlights to sync.",
+                zh: "没有可同步的新 PDF 批注。",
+                ja: "同期する新しい PDF ハイライトはありません。"
+            )
+            return
+        }
+        if model.selected?.standardizedFileURL == noteURL.standardizedFileURL {
+            model.draft = syncResult.markdown
+            showingMindMap = true
+        } else {
+            try? LeafspanSafeFileWriter.writeTextAtomically(syncResult.markdown, to: noteURL, expectedModifiedAt: nil)
+            model.openStudyNote(noteURL)
+            showingMindMap = true
+        }
+        model.message = language.localized(
+            en: "Synced \(syncResult.addedCount) new highlight(s) to Mind Map.",
+            zh: "已增量同步 \(syncResult.addedCount) 条新批注到思维导图。",
+            ja: "\(syncResult.addedCount) 件の新しいハイライトをマインドマップに同期しました。"
+        )
     }
 
     @ViewBuilder

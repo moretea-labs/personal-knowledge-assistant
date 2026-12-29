@@ -1108,4 +1108,51 @@ final class LeafspanIPadPDFStudyNoteTests: XCTestCase {
         let annotations = reloaded.page(at: 0)?.annotations ?? []
         XCTAssertTrue(annotations.contains { $0.contents == "Flushed note" })
     }
+
+    func testSyncMindMapAnnotationsPreservesCustomOutlineAndDeduplicates() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ipad-mm-sync-\(UUID().uuidString)", isDirectory: true)
+        let pdfDir = root.appendingPathComponent("papers", isDirectory: true)
+        let mapDir = root.appendingPathComponent("notes", isDirectory: true)
+        try FileManager.default.createDirectory(at: pdfDir, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: mapDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let pdfURL = pdfDir.appendingPathComponent("Study.pdf")
+        let mapURL = mapDir.appendingPathComponent("Study Mind Map.md")
+        try "- My Custom Branch\n".write(to: mapURL, atomically: true, encoding: .utf8)
+
+        let rec = LeafspanPDFStudyRecord(
+            id: UUID(),
+            pdfKey: "papers/Study.pdf",
+            page: 3,
+            quote: "Key definition",
+            note: "Review before exam",
+            color: .yellow,
+            createdAt: Date(timeIntervalSince1970: 1_798_538_400)
+        )
+        let firstSync = try IPadPDFDocumentHelpers.syncMindMapAnnotations(
+            mindMapURL: mapURL,
+            pdfURL: pdfURL,
+            workspaceRoot: root,
+            document: nil,
+            sidecarRecords: [rec],
+            language: .english
+        )
+        XCTAssertEqual(firstSync.addedCount, 1)
+        let updated = try String(contentsOf: mapURL, encoding: .utf8)
+        XCTAssertTrue(updated.contains("- My Custom Branch"))
+        XCTAssertTrue(updated.contains("../papers/Study.pdf#page=3"))
+        XCTAssertTrue(updated.contains("Review before exam"))
+
+        let secondSync = try IPadPDFDocumentHelpers.syncMindMapAnnotations(
+            mindMapURL: mapURL,
+            pdfURL: pdfURL,
+            workspaceRoot: root,
+            document: nil,
+            sidecarRecords: [rec],
+            language: .english
+        )
+        XCTAssertEqual(secondSync.addedCount, 0)
+    }
 }

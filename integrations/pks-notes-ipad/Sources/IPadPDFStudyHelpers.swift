@@ -396,11 +396,15 @@ extension IPadPDFDocumentHelpers {
             guard let inputs else {
                 throw IPadPDFMindMapCreationError.unreadable
             }
+            let resolvedSidecar = sidecarRecords ?? LeafspanPDFAnnotationInterop.loadSidecarRecords(
+                for: pdfURL,
+                in: workspaceRoot
+            )
             return try createMindMapFromPDFInputs(
                 inputs,
                 pdfURL: pdfURL,
                 workspaceRoot: workspaceRoot,
-                sidecarRecords: sidecarRecords,
+                sidecarRecords: resolvedSidecar,
                 options: options,
                 language: language
             )

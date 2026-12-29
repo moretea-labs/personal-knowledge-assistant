@@ -269,4 +269,59 @@ final class PDFReaderOpeningTests: XCTestCase {
         XCTAssertTrue(jaContent.contains("- 出典（[1 ページ](Guide.pdf#page=1)）"))
         XCTAssertTrue(jaContent.contains("- 重要なポイント"))
     }
+
+    func testProjectAndSyncPDFMindMapOptionsAndCrossFolderRelativeLink() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("pdf-mm-sync-\(UUID().uuidString)", isDirectory: true)
+        let pdfDir = root.appendingPathComponent("papers", isDirectory: true)
+        let mapDir = root.appendingPathComponent("maps", isDirectory: true)
+        try FileManager.default.createDirectory(at: pdfDir, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: mapDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let pdfURL = pdfDir.appendingPathComponent("Guide.pdf")
+        let mapURL = mapDir.appendingPathComponent("Guide Mind Map.md")
+        let first = LeafspanPDFStudyRecord(
+            id: UUID(),
+            pdfKey: "papers/Guide.pdf",
+            page: 1,
+            quote: "First highlight",
+            note: "",
+            color: .yellow,
+            createdAt: Date(timeIntervalSince1970: 1_798_538_400)
+        )
+        let second = LeafspanPDFStudyRecord(
+            id: UUID(),
+            pdfKey: "papers/Guide.pdf",
+            page: 2,
+            quote: "Second highlight",
+            note: "Added later",
+            color: .green,
+            createdAt: Date(timeIntervalSince1970: 1_798_538_700)
+        )
+        let existing = "- Custom Outline\n"
+        let sync1 = PDFStudyExportHelper.syncPDFAnnotationsToMindMap(
+            existingMarkdown: existing,
+            mindMapURL: mapURL,
+            pdfURL: pdfURL,
+            workspaceRoot: root,
+            annotations: [first, second],
+            options: LeafspanPDFMindMapProjectionOptions(maxQuoteLength: 80),
+            language: .english
+        )
+        XCTAssertEqual(sync1.addedCount, 2)
+        XCTAssertTrue(sync1.markdown.contains("../papers/Guide.pdf#page=1"))
+        XCTAssertTrue(sync1.markdown.contains("../papers/Guide.pdf#page=2"))
+        XCTAssertTrue(sync1.markdown.contains("Added later"))
+
+        let sync2 = PDFStudyExportHelper.syncPDFAnnotationsToMindMap(
+            existingMarkdown: sync1.markdown,
+            mindMapURL: mapURL,
+            pdfURL: pdfURL,
+            workspaceRoot: root,
+            annotations: [first, second],
+            language: .english
+        )
+        XCTAssertEqual(sync2.addedCount, 0)
+    }
 }

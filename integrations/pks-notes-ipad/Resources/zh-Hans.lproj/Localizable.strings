@@ -1088,3 +1088,11 @@
 "This mind map is too large for a single PNG. Try PDF or OPML." = "当前思维导图过大，无法导出为单张 PNG，请改用 PDF 或 OPML。";
 "Could not render this mind map for export." = "无法渲染此思维导图用于导出。";
 "Could not create export file." = "无法创建导出文件。";
+
+/* PDF to Mind Map Options */
+"Include PDF outline" = "包含 PDF 目录大纲";
+"Include highlights & notes" = "包含高亮与批注";
+"Include YAML frontmatter" = "包含 YAML Frontmatter";
+"Max quote length" = "摘录最大长度";
+"Tags (comma-separated)" = "标签（逗号分隔）";
+"Sync New Highlights" = "增量同步新批注";
