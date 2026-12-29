@@ -90,6 +90,7 @@ private final class FocusAwareSecondaryPDFView: PDFView {
 /// users can view PDF + PDF, PDF + Whiteboard, or PDF + Image independently.
 struct StandaloneSecondaryPDFView: NSViewRepresentable {
     let url: URL
+    var document: PDFDocument? = nil
     var controller: PDFReaderController? = nil
     var requestedPage: Int? = nil
     var requestedAnchor: PDFSourceAnchor? = nil
@@ -98,6 +99,7 @@ struct StandaloneSecondaryPDFView: NSViewRepresentable {
 
     final class Coordinator {
         var loadedURL: URL?
+        weak var loadedDocument: PDFDocument?
         weak var controller: PDFReaderController?
         var loadTask: Task<Void, Never>?
         var lastNavigationSequence: Int = 0
@@ -144,22 +146,58 @@ struct StandaloneSecondaryPDFView: NSViewRepresentable {
         }
     }
 
+    private func applyDocument(_ document: PDFDocument, to view: PDFView, url: URL, coordinator: Coordinator) {
+        coordinator.loadedDocument = document
+        if let activeController = coordinator.controller {
+            activeController.attach(
+                view: view,
+                document: document,
+                url: url,
+                requestedPage: coordinator.pendingRequestedPage,
+                requestedAnchor: coordinator.pendingRequestedAnchor
+            )
+        } else {
+            view.document = document
+        }
+    }
+
+    private func syncNavigationIfNeeded(into view: PDFView, coordinator: Coordinator) {
+        guard coordinator.lastNavigationSequence != navigationSequence else { return }
+        coordinator.recordNavigation(
+            sequence: navigationSequence,
+            page: requestedPage,
+            anchor: requestedAnchor
+        )
+        if view.document != nil, requestedAnchor != nil || requestedPage != nil {
+            coordinator.controller?.applyRequestedSource(page: requestedPage, anchor: requestedAnchor)
+        }
+    }
+
     private func loadIfNeeded(into view: PDFView, coordinator: Coordinator) {
         let standardized = url.standardizedFileURL
-        if coordinator.loadedURL == standardized {
-            if coordinator.lastNavigationSequence != navigationSequence {
-                coordinator.recordNavigation(
-                    sequence: navigationSequence,
-                    page: requestedPage,
-                    anchor: requestedAnchor
-                )
-                if view.document != nil, requestedAnchor != nil || requestedPage != nil {
-                    coordinator.controller?.applyRequestedSource(page: requestedPage, anchor: requestedAnchor)
-                }
+        if let document {
+            if coordinator.loadedURL == standardized, coordinator.loadedDocument === document {
+                syncNavigationIfNeeded(into: view, coordinator: coordinator)
+                return
             }
+            coordinator.loadedURL = standardized
+            coordinator.recordNavigation(
+                sequence: navigationSequence,
+                page: requestedPage,
+                anchor: requestedAnchor
+            )
+            coordinator.loadTask?.cancel()
+            coordinator.loadTask = nil
+            applyDocument(document, to: view, url: standardized, coordinator: coordinator)
+            return
+        }
+
+        if coordinator.loadedURL == standardized {
+            syncNavigationIfNeeded(into: view, coordinator: coordinator)
             return
         }
         coordinator.loadedURL = standardized
+        coordinator.loadedDocument = nil
         coordinator.recordNavigation(
             sequence: navigationSequence,
             page: requestedPage,
@@ -171,17 +209,7 @@ struct StandaloneSecondaryPDFView: NSViewRepresentable {
             let result = await PDFDocumentLoading.load(standardized)
             guard !Task.isCancelled, coordinator.loadedURL == standardized else { return }
             if case .success(let document) = result {
-                if let activeController = coordinator.controller {
-                    activeController.attach(
-                        view: view,
-                        document: document,
-                        url: standardized,
-                        requestedPage: coordinator.pendingRequestedPage,
-                        requestedAnchor: coordinator.pendingRequestedAnchor
-                    )
-                } else {
-                    view.document = document
-                }
+                applyDocument(document, to: view, url: standardized, coordinator: coordinator)
             } else {
                 view.document = nil
             }
@@ -355,25 +383,14 @@ struct SecondaryWorkspacePaneView: View {
         case .emptyPicker:
             emptyPickerView
         case .pdf(let url):
-            StandaloneSecondaryPDFView(
+            SecondaryPDFPaneView(
                 url: url,
+                language: language,
                 controller: pdfReaderController,
                 requestedPage: pdfRequestedPage,
                 requestedAnchor: pdfRequestedAnchor,
                 navigationSequence: pdfNavigationSequence,
                 onActivate: onActivate
-            )
-            .modifier(
-                MacPDFJumpFeedbackModifier(
-                    url: url,
-                    navigationSequence: UInt64(max(0, pdfNavigationSequence)),
-                    requestedPage: pdfRequestedPage,
-                    requestedAnchor: pdfRequestedAnchor,
-                    invalidRequestedSelection: pdfReaderController?.invalidRequestedSelection ?? false,
-                    invalidRequestedPage: pdfReaderController?.invalidRequestedPage,
-                    citedPageCounts: pdfReaderController?.citedPageCounts ?? [:],
-                    language: language
-                )
             )
             .id(url.standardizedFileURL)
         case .image(let url):
@@ -458,8 +475,8 @@ struct SecondaryWorkspacePaneView: View {
                             .foregroundStyle(.secondary)
                     }
                     .buttonStyle(.plain)
-                    .help(language.resolved == .simplifiedChinese ? "清除搜索" : "Clear search")
-                    .accessibilityLabel(language.resolved == .simplifiedChinese ? "清除搜索" : "Clear search")
+                    .help(language.text("Clear search"))
+                    .accessibilityLabel(language.text("Clear search"))
                     .accessibilityIdentifier("pks-secondary-picker-clear")
                 }
             }

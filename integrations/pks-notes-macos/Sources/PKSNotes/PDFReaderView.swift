@@ -1238,7 +1238,13 @@ struct NativePDFPreview: View {
                     .animation(.easeOut(duration: 0.16), value: controller.hasSelectedText || showingQuickNotePopover)
                 }
             } else if attemptedURL == url {
-                MacPDFUnavailableView(url: url, loadFailureMessage: loadFailure?.message, language: language, onReload: onReload)
+                MacPDFUnavailableView(
+                    url: url,
+                    loadFailureMessage: loadFailure?.message,
+                    isCloudUnavailable: loadFailure == .cloudUnavailable,
+                    language: language,
+                    onReload: onReload
+                )
             } else {
                 ProgressView(language.text(isDownloading ? "Downloading PDF…" : "Opening PDF…"))
                     .frame(maxWidth: .infinity, maxHeight: .infinity)

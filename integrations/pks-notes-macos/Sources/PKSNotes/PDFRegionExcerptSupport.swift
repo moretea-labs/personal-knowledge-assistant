@@ -196,20 +196,24 @@ struct MacPDFRegionExcerptToast: View {
 struct MacPDFUnavailableView: View {
     let url: URL
     let loadFailureMessage: String?
+    var isCloudUnavailable: Bool = false
     let language: AppLanguage
     let onReload: () -> Void
 
     var body: some View {
         VStack(spacing: 12) {
-            Image(systemName: "doc.richtext")
+            Image(systemName: isCloudUnavailable ? "icloud.and.arrow.down" : "doc.richtext")
                 .font(.system(size: 27, weight: .ultraLight))
                 .foregroundStyle(.tertiary)
             Text(language.text("Cannot preview this PDF"))
                 .font(.title3.weight(.medium))
+                .multilineTextAlignment(.center)
             Text(language.text(loadFailureMessage ?? "The original file may be unavailable or damaged."))
                 .accessibilityIdentifier("pks-pdf-load-failure")
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: 460)
             Button(language.text("Reload PDF"), action: onReload)
                 .padding(.top, 6)
             Button(language.text("Open with Default App")) {
@@ -217,6 +221,7 @@ struct MacPDFUnavailableView: View {
             }
             .padding(.top, 6)
         }
+        .padding(24)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
