@@ -111,13 +111,16 @@ struct IPadMindMapNodeCardView: View {
     let isCollapsed: Bool
     var isSearchMatch: Bool = false
     var isActiveSearchMatch: Bool = false
+    var presentation: LeafspanMindMapNodePresentation? = nil
     let branchColor: Color
     let theme: IPadActiveTheme
     let onSelect: () -> Void
     let onToggleCollapse: () -> Void
+    var onOpenLink: ((URL) -> Void)? = nil
 
     var body: some View {
         let isRoot = node.depth == 0
+        let resolved = presentation ?? LeafspanMindMapNodePresentation.parse(node.title)
         HStack(spacing: 8) {
             if !isRoot {
                 RoundedRectangle(cornerRadius: 2, style: .continuous)
@@ -127,7 +130,7 @@ struct IPadMindMapNodeCardView: View {
             }
 
             Button(action: onSelect) {
-                Text(node.title)
+                Text(resolved.title)
                     .font(isRoot ? .headline.weight(.semibold) : .subheadline.weight(.medium))
                     .foregroundStyle(isRoot ? Color.white : theme.ink)
                     .multilineTextAlignment(.leading)
@@ -137,6 +140,10 @@ struct IPadMindMapNodeCardView: View {
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier("leafspan.mindmap.node.select.\(node.id)")
+
+            if !resolved.links.isEmpty, onOpenLink != nil {
+                linkAccessory(for: resolved, isRoot: isRoot)
+            }
 
             if isParent {
                 Button(action: onToggleCollapse) {
@@ -183,5 +190,56 @@ struct IPadMindMapNodeCardView: View {
                     lineWidth: (isActiveSearchMatch || isSelected || isDropTarget) ? 2.25 : (isSearchMatch ? 1.5 : 0.75)
                 )
         )
+    }
+
+    @ViewBuilder
+    private func linkAccessory(for resolved: LeafspanMindMapNodePresentation, isRoot: Bool) -> some View {
+        let foreground = isRoot ? Color.white.opacity(0.92) : theme.accent
+        if resolved.links.count == 1, let link = resolved.links.first, let url = link.url {
+            Button {
+                onOpenLink?(url)
+            } label: {
+                Image(systemName: "link")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(foreground)
+                    .frame(
+                        minWidth: 32,
+                        minHeight: LeafspanDesignMetrics.minimumInteractiveTarget
+                    )
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("\(String(localized: "Open Linked Source")) \(link.label)")
+            .accessibilityIdentifier("leafspan.mindmap.node.link.\(node.id)")
+        } else {
+            let entries = resolved.links.compactMap { link -> (link: LeafspanMindMapNodeLink, url: URL)? in
+                guard let url = link.url else { return nil }
+                return (link, url)
+            }
+            if !entries.isEmpty {
+                Menu {
+                    ForEach(Array(entries.enumerated()), id: \.offset) { _, entry in
+                        Button {
+                            onOpenLink?(entry.url)
+                        } label: {
+                            Label(entry.link.label, systemImage: "link")
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 3) {
+                        Image(systemName: "link")
+                        Text("\(entries.count)")
+                            .font(.caption2.monospacedDigit())
+                    }
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(foreground)
+                    .padding(.horizontal, 6)
+                    .frame(minHeight: LeafspanDesignMetrics.minimumInteractiveTarget)
+                    .contentShape(Rectangle())
+                }
+                .accessibilityLabel("\(String(localized: "Open Linked Source")) \(entries.count)")
+                .accessibilityIdentifier("leafspan.mindmap.node.link.\(node.id)")
+            }
+        }
     }
 }

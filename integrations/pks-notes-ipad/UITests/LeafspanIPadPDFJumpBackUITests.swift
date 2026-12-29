@@ -243,4 +243,79 @@ final class LeafspanIPadPDFJumpBackUITests: XCTestCase {
         XCTAssertTrue(doneButton.waitForExistence(timeout: 4))
         doneButton.tap()
     }
+
+    @MainActor
+    func testProjectedMindMapNodeLinkJumpsCompanionPDFToTargetPage() throws {
+        // Seed a highlight on page 2 so Project to Mind Map generates a linked node targeting page 2.
+        let pdfURL = vaultURL.appendingPathComponent("Sample Paper.pdf")
+        let pdfDoc = try XCTUnwrap(PDFDocument(url: pdfURL))
+        let page2 = try XCTUnwrap(pdfDoc.page(at: 1))
+        let highlight = PDFAnnotation(
+            bounds: CGRect(x: 64, y: 650, width: 260, height: 26),
+            forType: .highlight,
+            withProperties: nil
+        )
+        highlight.color = UIColor.systemYellow.withAlphaComponent(0.45)
+        highlight.contents = "Conservation theorem"
+        page2.addAnnotation(highlight)
+        XCTAssertTrue(pdfDoc.write(to: pdfURL))
+
+        let app = XCUIApplication()
+        app.launchArguments += [
+            "-LEAFSPAN_UITEST_WORKSPACE", vaultURL.path,
+            "-ApplePersistenceIgnoreState", "YES"
+        ]
+        app.launch()
+
+        let pdfCard = libraryItem(app, filename: "Sample Paper.pdf")
+        XCTAssertTrue(pdfCard.waitForExistence(timeout: 10), "Seeded PDF should appear in Library")
+        pdfCard.tap()
+
+        let pdfSearch = app.buttons["leafspan.pdf.search"]
+        if !pdfSearch.waitForExistence(timeout: 2) {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45)).tap()
+        }
+        XCTAssertTrue(pdfSearch.waitForExistence(timeout: 8))
+        XCTAssertTrue(app.staticTexts["1 / 2"].waitForExistence(timeout: 5), "PDF should start on page 1")
+
+        let studyNoteMenuButton = app.buttons["leafspan.pdf.studyNote"]
+        let moreMenuButton = app.buttons["leafspan.pdf.more"]
+        if studyNoteMenuButton.exists {
+            studyNoteMenuButton.press(forDuration: 0.6)
+        } else {
+            XCTAssertTrue(moreMenuButton.waitForExistence(timeout: 4))
+            moreMenuButton.tap()
+        }
+
+        let projectItem = app.buttons["leafspan.pdf.projectMindMap"]
+        XCTAssertTrue(projectItem.waitForExistence(timeout: 5))
+        projectItem.tap()
+
+        let canvasLink = app.buttons.matching(
+            NSPredicate(format: "identifier BEGINSWITH %@", "leafspan.mindmap.node.link.")
+        ).firstMatch
+        let outlineLink = app.buttons.matching(
+            NSPredicate(format: "identifier BEGINSWITH %@", "leafspan.mindmap.outline.link.")
+        ).firstMatch
+
+        let foundLink = canvasLink.waitForExistence(timeout: 10) || outlineLink.waitForExistence(timeout: 2)
+        XCTAssertTrue(foundLink, "Projected Mind Map node should expose a tappable link button")
+
+        let linkButton = canvasLink.exists ? canvasLink : outlineLink
+        linkButton.tap()
+
+        XCTAssertTrue(app.staticTexts["2 / 2"].waitForExistence(timeout: 5), "Tapping projected Mind Map node link should jump PDF to page 2")
+
+        if let shotDir = ProcessInfo.processInfo.environment["LEAFSPAN_UI_SHOT_DIR"], !shotDir.isEmpty {
+            let dirURL = URL(fileURLWithPath: shotDir, isDirectory: true)
+            try FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
+            try XCUIScreen.main.screenshot().pngRepresentation
+                .write(to: dirURL.appendingPathComponent("ipad_projected_mindmap_link_jump.png"), options: .atomic)
+        }
+
+        let backButton = app.buttons["leafspan.host.backToLibrary"]
+        XCTAssertTrue(backButton.waitForExistence(timeout: 5))
+        backButton.tap()
+        XCTAssertTrue(pdfCard.waitForExistence(timeout: 8))
+    }
 }

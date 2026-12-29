@@ -117,6 +117,10 @@ struct MarkdownFilePreview: View {
                     ),
                     selectionRequest: $mindMapSelectionRequest,
                     onCommit: commitMindMapTransaction,
+                    onOpenLink: { link in
+                        if onOpenLink?(link) == true { return true }
+                        return openInternalNoteLink(link)
+                    },
                     isActive: isActive,
                     canUndo: mindMapUndoTarget.canUndo,
                     canRedo: mindMapUndoTarget.canRedo,
@@ -687,7 +691,12 @@ struct MarkdownFilePreview: View {
     private func openInternalNoteLink(_ link: URL) -> Bool {
         IPadMarkdownLinkResolver.openOrScrollToAnchor(
             link: link, sourceURL: url, draft: document.draft, cachedHeadings: cachedHeadings,
-            workspace: workspace, foundation: foundation, scrollToHeading: { scrollToHeadingID = $0 }
+            workspace: workspace, foundation: foundation, scrollToHeading: { headingID in
+                if mode == .mindMap {
+                    setMode(isLivePreviewEngine ? .edit : .read)
+                }
+                scrollToHeadingID = headingID
+            }
         )
     }
 

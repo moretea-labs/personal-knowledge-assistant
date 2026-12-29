@@ -133,4 +133,42 @@ final class LeafspanIPadMindMapSessionTests: XCTestCase {
         let addedNode = session.nodes.first { $0.id == session.selectedID }
         XCTAssertEqual(addedNode?.title, "First quoted line Second quoted line")
     }
+
+    func testProjectedLinksPopulatePresentationsPreserveDestinationOnRenameAndSizeByCleanTitle() throws {
+        let markdown = """
+        # Paper Map
+        - [Abstract](Very%20Long%20Directory%20Name/Sample%20Paper.pdf#page=2&leafspan=test)
+        - Bell inequality ([p. 1](Sample%20Paper.pdf#page=1))
+        """
+        let session = IPadMindMapSession(dragSessionID: "test-session")
+        session.applyProjection(
+            LeafspanMindMapProjection.nodes(in: markdown),
+            markdown: markdown,
+            requestedSelectionID: nil,
+            clearSelectionRequest: {}
+        )
+
+        let abstractNode = try XCTUnwrap(session.nodes.first { $0.title.contains("Abstract") })
+        let abstractPresentation = session.presentation(for: abstractNode)
+        XCTAssertEqual(abstractPresentation.title, "Abstract")
+        XCTAssertEqual(abstractPresentation.links.count, 1)
+        XCTAssertEqual(abstractPresentation.links.first?.url?.fragment, "page=2&leafspan=test")
+
+        let compactPlacement = try XCTUnwrap(session.layout.placements.first { $0.id == abstractNode.id })
+        XCTAssertLessThan(compactPlacement.size.height, 80)
+
+        session.selectNode(abstractNode.id, markdown: markdown)
+        XCTAssertEqual(session.selectedNodeRenameSeed(), "Abstract")
+
+        var updatedMarkdown = markdown
+        session.renameSelectedNode(to: "Executive Summary", markdown: updatedMarkdown) { tx in
+            updatedMarkdown = tx.afterSource
+        }
+        XCTAssertTrue(
+            updatedMarkdown.contains("[Executive Summary](Very%20Long%20Directory%20Name/Sample%20Paper.pdf#page=2&leafspan=test)"),
+            "Renaming a projected link node must preserve its PDF page/anchor destination"
+        )
+        let renamedNode = try XCTUnwrap(session.nodes.first { $0.id == abstractNode.id })
+        XCTAssertEqual(session.presentation(for: renamedNode).title, "Executive Summary")
+    }
 }

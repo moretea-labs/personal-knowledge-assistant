@@ -117,6 +117,7 @@ struct IPadCompactMindMapUndoControls: View {
 /// 6.1"/6.7" screen never requires precision pan/zoom.
 struct IPadCompactMindMapOutlineView: View {
     let nodes: [LeafspanMindMapNode]
+    var presentationsByID: [Int: LeafspanMindMapNodePresentation] = [:]
     @Binding var selectedID: Int?
     @Binding var collapsed: Set<Int>
     let theme: IPadActiveTheme
@@ -124,6 +125,7 @@ struct IPadCompactMindMapOutlineView: View {
     let canDeleteSelectedBranch: Bool
     let onSelectNode: (Int) -> Void
     let onToggleCollapse: (Int) -> Void
+    var onOpenLink: ((URL) -> Void)? = nil
     let onAddChild: () -> Void
     let onAddSibling: () -> Void
     let onBeginRename: () -> Void
@@ -145,6 +147,7 @@ struct IPadCompactMindMapOutlineView: View {
                 let isSelected = selectedID == node.id
                 let hasChildren = parentIDs.contains(node.id)
                 let isCollapsed = collapsed.contains(node.id)
+                let presentation = presentationsByID[node.id] ?? LeafspanMindMapNodePresentation.parse(node.title)
                 HStack(spacing: 6) {
                     if hasChildren {
                         Button {
@@ -172,7 +175,7 @@ struct IPadCompactMindMapOutlineView: View {
                     Button {
                         onSelectNode(node.id)
                     } label: {
-                        Text(node.title)
+                        Text(presentation.title)
                             .font(node.depth == 0 ? .headline : .body)
                             .foregroundStyle(isSelected ? theme.accent : theme.ink)
                             .frame(
@@ -184,6 +187,10 @@ struct IPadCompactMindMapOutlineView: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityIdentifier("leafspan.mindmap.outline.node.\(node.id)")
+
+                    if !presentation.links.isEmpty, onOpenLink != nil {
+                        outlineLinkAccessory(for: presentation, nodeID: node.id)
+                    }
 
                     if isSelected {
                         Menu {
@@ -263,5 +270,55 @@ struct IPadCompactMindMapOutlineView: View {
         }
         .listStyle(.plain)
         .accessibilityIdentifier("leafspan.mindmap.compactOutline")
+    }
+
+    @ViewBuilder
+    private func outlineLinkAccessory(for presentation: LeafspanMindMapNodePresentation, nodeID: Int) -> some View {
+        let entries = presentation.links.compactMap { link -> (link: LeafspanMindMapNodeLink, url: URL)? in
+            guard let url = link.url else { return nil }
+            return (link, url)
+        }
+        if entries.count == 1, let entry = entries.first {
+            Button {
+                onOpenLink?(entry.url)
+            } label: {
+                Image(systemName: "link")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(theme.accent)
+                    .frame(
+                        width: IPadCompactMindMapHeaderPolicy.minimumControlTarget,
+                        height: IPadCompactMindMapHeaderPolicy.minimumControlTarget
+                    )
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("\(String(localized: "Open Linked Source")) \(entry.link.label)")
+            .accessibilityIdentifier("leafspan.mindmap.outline.link.\(nodeID)")
+        } else if !entries.isEmpty {
+            Menu {
+                ForEach(Array(entries.enumerated()), id: \.offset) { _, entry in
+                    Button {
+                        onOpenLink?(entry.url)
+                    } label: {
+                        Label(entry.link.label, systemImage: "link")
+                    }
+                }
+            } label: {
+                HStack(spacing: 3) {
+                    Image(systemName: "link")
+                    Text("\(entries.count)")
+                        .font(.caption2.monospacedDigit())
+                }
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(theme.accent)
+                .frame(
+                    minWidth: IPadCompactMindMapHeaderPolicy.minimumControlTarget,
+                    minHeight: IPadCompactMindMapHeaderPolicy.minimumControlTarget
+                )
+                .contentShape(Rectangle())
+            }
+            .accessibilityLabel("\(String(localized: "Open Linked Source")) \(entries.count)")
+            .accessibilityIdentifier("leafspan.mindmap.outline.link.\(nodeID)")
+        }
     }
 }

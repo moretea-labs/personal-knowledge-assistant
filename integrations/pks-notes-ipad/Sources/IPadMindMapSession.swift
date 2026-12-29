@@ -34,6 +34,7 @@ final class IPadMindMapSession: ObservableObject {
     @Published var activeSearchMatchIndex: Int?
     @Published var showsMinimap = false
     @Published var pendingBranchDeletion: String?
+    @Published private(set) var presentationsByID: [Int: LeafspanMindMapNodePresentation] = [:]
 
     let dragSessionID: String
 
@@ -73,6 +74,7 @@ final class IPadMindMapSession: ObservableObject {
         }
 
         nodes = projected
+        rebuildPresentations(for: projected)
         reconcileSearchState()
         refreshSelectedActions(markdown: markdown)
         rebuildLayout(autoFit: true)
@@ -326,6 +328,24 @@ final class IPadMindMapSession: ObservableObject {
         return nodes.first(where: { $0.id == selectedID })?.title
     }
 
+    func selectedNodeRenameSeed() -> String? {
+        guard let raw = selectedNodeTitle() else { return nil }
+        return LeafspanMindMapNodePresentation.renamePrefill(for: raw)
+    }
+
+    func presentation(for node: LeafspanMindMapNode) -> LeafspanMindMapNodePresentation {
+        presentationsByID[node.id] ?? LeafspanMindMapNodePresentation.parse(node.title)
+    }
+
+    private func rebuildPresentations(for nodes: [LeafspanMindMapNode]) {
+        var result: [Int: LeafspanMindMapNodePresentation] = [:]
+        result.reserveCapacity(nodes.count)
+        for node in nodes {
+            result[node.id] = LeafspanMindMapNodePresentation.parse(node.title)
+        }
+        presentationsByID = result
+    }
+
     func createMindMap(
         title rawTitle: String,
         markdown: String,
@@ -377,8 +397,17 @@ final class IPadMindMapSession: ObservableObject {
         markdown: String,
         onCommit: (LeafspanMindMapEditTransaction) -> Void
     ) {
-        guard let selectedID,
-              let source = LeafspanMindMapEditing.rename(in: markdown, nodeID: selectedID, to: title) else {
+        guard let selectedID else { return }
+        let effectiveTitle: String
+        if let existingRaw = nodes.first(where: { $0.id == selectedID })?.title {
+            effectiveTitle = LeafspanMindMapNodePresentation.applyingRename(
+                to: title,
+                existingRawTitle: existingRaw
+            )
+        } else {
+            effectiveTitle = title
+        }
+        guard let source = LeafspanMindMapEditing.rename(in: markdown, nodeID: selectedID, to: effectiveTitle) else {
             return
         }
         commitEditedMarkdown(
@@ -505,6 +534,7 @@ final class IPadMindMapSession: ObservableObject {
         onCommit(transaction)
         AppReviewPromptPolicy.shared.recordPositiveMilestone()
         nodes = projected
+        rebuildPresentations(for: projected)
         collapsed = Set(oldCollapsed.compactMap {
             mapping[$0] ?? (projectedIDs.contains($0) ? $0 : nil)
         })
@@ -521,12 +551,14 @@ final class IPadMindMapSession: ObservableObject {
         var sizes: [Int: CGSize] = [:]
         sizes.reserveCapacity(visible.count)
         for node in visible {
+            let presentation = self.presentation(for: node)
             let width: CGFloat = node.depth == 0 ? 220 : 236
+            let trailingReserve: CGFloat = presentation.links.isEmpty ? 68 : 98
             let font = node.depth == 0
                 ? UIFont.preferredFont(forTextStyle: .headline)
                 : UIFont.preferredFont(forTextStyle: .body)
-            let bounds = (node.title as NSString).boundingRect(
-                with: CGSize(width: width - 68, height: 1_000),
+            let bounds = (presentation.title as NSString).boundingRect(
+                with: CGSize(width: width - trailingReserve, height: 1_000),
                 options: [.usesLineFragmentOrigin, .usesFontLeading],
                 attributes: [.font: font],
                 context: nil

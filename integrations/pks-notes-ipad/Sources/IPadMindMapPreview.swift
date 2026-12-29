@@ -5,6 +5,7 @@ struct IPadMindMapPreview: View {
     @Binding var markdown: String
     @Binding var selectionRequest: Int?
     let onCommit: (LeafspanMindMapEditTransaction) -> Void
+    var onOpenLink: ((URL) -> Bool)? = nil
     var isActive: Bool = true
     var canUndo: Bool? = nil
     var canRedo: Bool? = nil
@@ -12,6 +13,7 @@ struct IPadMindMapPreview: View {
     var onRedo: (() -> Void)? = nil
 
     @Environment(\.undoManager) private var undoManager
+    @Environment(\.openURL) private var openURL
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @EnvironmentObject private var appearance: IPadAppearanceStore
     @StateObject private var session = IPadMindMapSession()
@@ -105,6 +107,7 @@ struct IPadMindMapPreview: View {
             if compactDisplayMode == .outline {
                 IPadCompactMindMapOutlineView(
                     nodes: session.nodes,
+                    presentationsByID: session.presentationsByID,
                     selectedID: $session.selectedID,
                     collapsed: $session.collapsed,
                     theme: appearance.theme,
@@ -112,6 +115,7 @@ struct IPadMindMapPreview: View {
                     canDeleteSelectedBranch: session.canDeleteSelectedBranch,
                     onSelectNode: { session.selectNode($0, markdown: markdown) },
                     onToggleCollapse: { session.toggleCollapse($0) },
+                    onOpenLink: { openNodeLink($0) },
                     onAddChild: { session.addChildToSelected(markdown: markdown, onCommit: onCommit) },
                     onAddSibling: { session.addSiblingToSelected(markdown: markdown, onCommit: onCommit) },
                     onBeginRename: { beginRenameSelectedNode() },
@@ -343,10 +347,12 @@ struct IPadMindMapPreview: View {
                     isCollapsed: session.collapsed.contains(node.id),
                     isSearchMatch: searchSummary.matchSet.contains(node.id),
                     isActiveSearchMatch: searchSummary.activeMatchID == node.id,
+                    presentation: session.presentation(for: node),
                     branchColor: branchColorByID[node.id] ?? appearance.theme.accent,
                     theme: appearance.theme,
                     onSelect: { session.selectedID = node.id },
-                    onToggleCollapse: { session.toggleCollapse(node.id) }
+                    onToggleCollapse: { session.toggleCollapse(node.id) },
+                    onOpenLink: { openNodeLink($0) }
                 )
                 .frame(width: placement.size.width, height: placement.size.height)
                 .draggable(session.dragPayload(for: node.id))
@@ -379,8 +385,15 @@ struct IPadMindMapPreview: View {
         }
     }
 
+    private func openNodeLink(_ link: URL) {
+        if onOpenLink?(link) == true { return }
+        if LeafspanLinkKind.classify(url: link, rawString: link.absoluteString) == .externalWeb {
+            openURL(link)
+        }
+    }
+
     private func beginRenameSelectedNode() {
-        guard let title = session.selectedNodeTitle() else { return }
+        guard let title = session.selectedNodeRenameSeed() else { return }
         renameText = title
         showsRenamePrompt = true
     }

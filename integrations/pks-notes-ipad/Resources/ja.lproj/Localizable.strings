@@ -1067,3 +1067,6 @@
 /* Document Link Graph */
 "Ambiguous Links (%d)" = "曖昧なリンク (%d)";
 "Multiple notes match this link. Open a candidate or use a folder path." = "複数のノートがこのリンクに一致しています。候補を開くかフォルダパスを指定してください。";
+
+/* Mind Map Links */
+"Open Linked Source" = "リンク先を開く";

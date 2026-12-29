@@ -1067,3 +1067,6 @@
 /* Document Link Graph */
 "Ambiguous Links (%d)" = "歧义链接（%d）";
 "Multiple notes match this link. Open a candidate or use a folder path." = "多个笔记匹配此链接，请打开候选笔记或补全文件夹路径。";
+
+/* Mind Map Links */
+"Open Linked Source" = "打开关联来源";
