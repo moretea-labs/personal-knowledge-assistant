@@ -1487,4 +1487,93 @@ final class LeafspanIPadAppLockTests: XCTestCase {
 
         modalVC.dismiss(animated: false)
     }
+
+    func testProtectedURLsAndUnlockHandleSymlinkedFolderAndNotePaths() async throws {
+        let tempRoot = FileManager.default.temporaryDirectory
+            .appendingPathComponent("leafspan-lock-symlink-\(UUID().uuidString)", isDirectory: true)
+        let realFolder = tempRoot.appendingPathComponent("RealFolder", isDirectory: true)
+        let symlinkFolder = tempRoot.appendingPathComponent("LinkFolder", isDirectory: true)
+        try FileManager.default.createDirectory(at: realFolder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempRoot) }
+
+        let realNote = realFolder.appendingPathComponent("Secret.md")
+        try "# Secret\n".write(to: realNote, atomically: true, encoding: .utf8)
+        try FileManager.default.createSymbolicLink(at: symlinkFolder, withDestinationURL: realFolder)
+        let symlinkNote = symlinkFolder.appendingPathComponent("Secret.md")
+
+        let controller = makeController()
+        let locked = await controller.setNoteLocked(true, for: realNote.resolvingSymlinksInPath(), title: "Secret")
+        XCTAssertTrue(locked)
+        XCTAssertTrue(controller.isNoteLocked(symlinkNote))
+
+        let protectedInFolder = controller.protectedURLs(inFolder: symlinkFolder)
+        XCTAssertEqual(protectedInFolder.count, 1)
+
+        let folderDoc = LeafspanDocument(url: symlinkFolder, kind: .folder)
+        let noteDoc = LeafspanDocument(url: realNote.resolvingSymlinksInPath(), kind: .markdown)
+        let combined = controller.protectedDocumentURLs(in: [folderDoc, noteDoc])
+        XCTAssertEqual(combined.count, 1)
+
+        let unlocked = await controller.setNoteLocked(false, for: symlinkNote, title: "Secret")
+        XCTAssertTrue(unlocked)
+        XCTAssertFalse(controller.isNoteLocked(realNote))
+        XCTAssertFalse(controller.isNoteLocked(symlinkNote))
+    }
+
+    func testReconcileLocationChangeRebasesSymlinkedFolderAndNotePaths() async throws {
+        let tempRoot = FileManager.default.temporaryDirectory
+            .appendingPathComponent("leafspan-lock-rebase-\(UUID().uuidString)", isDirectory: true)
+        let realOldFolder = tempRoot.appendingPathComponent("OldReal", isDirectory: true)
+        let symlinkOldFolder = tempRoot.appendingPathComponent("OldLink", isDirectory: true)
+        let newFolder = tempRoot.appendingPathComponent("RenamedFolder", isDirectory: true)
+        try FileManager.default.createDirectory(at: realOldFolder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempRoot) }
+
+        let realNote = realOldFolder.appendingPathComponent("Diary.md")
+        try "# Diary\n".write(to: realNote, atomically: true, encoding: .utf8)
+        try FileManager.default.createSymbolicLink(at: symlinkOldFolder, withDestinationURL: realOldFolder)
+
+        let controller = makeController()
+        _ = await controller.setNoteLocked(true, for: realNote.resolvingSymlinksInPath(), title: "Diary")
+        _ = await controller.unlockNote(at: realNote.resolvingSymlinksInPath(), title: "Diary")
+        XCTAssertTrue(controller.isNoteUnlockedForSession(realNote))
+
+        controller.reconcileLocationChange(from: symlinkOldFolder, to: newFolder)
+        let rebasedNote = newFolder.appendingPathComponent("Diary.md")
+        XCTAssertFalse(controller.isNoteLocked(realNote))
+        XCTAssertTrue(controller.isNoteLocked(rebasedNote))
+        XCTAssertTrue(controller.isNoteUnlockedForSession(rebasedNote))
+    }
+
+    func testPerformAfterUnlockGatesMixedProtectedDocumentsAndDeduplicatesFolders() async {
+        let controller = makeController()
+        let folderURL = makeTestNoteURL("Vault").standardizedFileURL
+        let lockedURL = folderURL.appendingPathComponent("Locked.md").standardizedFileURL
+        let openURL = makeTestNoteURL("Public").standardizedFileURL
+        let lockedDoc = LeafspanDocument(url: lockedURL, kind: .markdown)
+        let folderDoc = LeafspanDocument(url: folderURL, kind: .folder, children: [lockedDoc])
+        let openDoc = LeafspanDocument(url: openURL, kind: .markdown)
+
+        _ = await controller.setNoteLocked(true, for: lockedURL, title: lockedDoc.name)
+        let callsBefore = evaluator.evaluateCallCount
+
+        XCTAssertEqual(controller.protectedDocumentURLs(in: [openDoc, folderDoc, lockedDoc]), [lockedURL])
+
+        var didRunMove = false
+        evaluator.nextResult = .cancelled
+        controller.performAfterUnlock(forDocuments: [openDoc, folderDoc, lockedDoc], batchReason: "Unlock") {
+            didRunMove = true
+        }
+        try? await Task.sleep(for: .milliseconds(40))
+        XCTAssertFalse(didRunMove)
+        XCTAssertEqual(evaluator.evaluateCallCount, callsBefore + 1)
+
+        evaluator.nextResult = .authenticated
+        controller.performAfterUnlock(forDocuments: [openDoc, folderDoc, lockedDoc], batchReason: "Unlock") {
+            didRunMove = true
+        }
+        try? await Task.sleep(for: .milliseconds(40))
+        XCTAssertTrue(didRunMove)
+        XCTAssertEqual(evaluator.evaluateCallCount, callsBefore + 2)
+    }
 }

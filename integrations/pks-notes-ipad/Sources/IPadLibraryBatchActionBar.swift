@@ -4,6 +4,7 @@ import SwiftUI
 struct IPadLibraryBatchActionBar: View {
     @EnvironmentObject private var workspace: IPadWorkspaceCoordinator
     @EnvironmentObject private var appearance: IPadAppearanceStore
+    @EnvironmentObject private var appLock: IPadAppLockController
 
     let cachedDisplayedItems: [LeafspanDocument]
     @Binding var selectedDocumentIDs: Set<String>
@@ -144,13 +145,18 @@ struct IPadLibraryBatchActionBar: View {
     }
 
     private func moveItems(_ items: [LeafspanDocument], to destinationURL: URL) {
-        var moved = 0
-        for item in items where workspace.moveDocument(item, toFolder: destinationURL) {
-            moved += 1
-        }
-        onExitSelectionMode()
-        if moved > 0 {
-            onShowToast(String(format: String(localized: "Moved %d items"), moved))
+        appLock.performAfterUnlock(
+            forDocuments: items,
+            batchReason: String(localized: "Unlock Leafspan to view your notes.")
+        ) {
+            var moved = 0
+            for item in items where workspace.moveDocument(item, toFolder: destinationURL) {
+                moved += 1
+            }
+            onExitSelectionMode()
+            if moved > 0 {
+                onShowToast(String(format: String(localized: "Moved %d items"), moved))
+            }
         }
     }
 }

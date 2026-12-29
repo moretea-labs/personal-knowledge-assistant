@@ -595,7 +595,7 @@ struct IPadLibraryHubView: View {
         guard let root = workspace.root else { return false }
         let destination = targetFolderURL ?? root
         let uniqueURLs = IPadLibraryDropPolicy.deduplicatedURLs(urls)
-        var movedCount = 0
+        var moveDocs: [LeafspanDocument] = []
         var importedCount = 0
 
         for url in uniqueURLs {
@@ -607,9 +607,7 @@ struct IPadLibraryHubView: View {
             case .move(let sourceURL):
                 let doc = workspace.document(at: sourceURL)
                     ?? IPadLibraryDropPolicy.fallbackDocument(for: sourceURL)
-                if workspace.moveDocument(doc, toFolder: destination) {
-                    movedCount += 1
-                }
+                moveDocs.append(doc)
             case .importExternal(let sourceURL):
                 if workspace.importDocument(from: sourceURL, inDirectory: destination, selectImmediately: false) != nil {
                     importedCount += 1
@@ -619,14 +617,45 @@ struct IPadLibraryHubView: View {
             }
         }
 
-        if let toast = IPadLibraryDropPolicy.summaryToast(
-            movedCount: movedCount,
+        if appLock.protectedDocumentURLs(in: moveDocs).isEmpty {
+            var movedCount = 0
+            for doc in moveDocs where workspace.moveDocument(doc, toFolder: destination) {
+                movedCount += 1
+            }
+            if let toast = IPadLibraryDropPolicy.summaryToast(
+                movedCount: movedCount,
+                importedCount: importedCount,
+                destinationName: destinationName
+            ) {
+                showShelfToast(toast)
+            }
+            return movedCount > 0 || importedCount > 0
+        }
+
+        if let importToast = IPadLibraryDropPolicy.summaryToast(
+            movedCount: 0,
             importedCount: importedCount,
             destinationName: destinationName
         ) {
-            showShelfToast(toast)
+            showShelfToast(importToast)
         }
-        return movedCount > 0 || importedCount > 0
+        appLock.performAfterUnlock(
+            forDocuments: moveDocs,
+            batchReason: String(localized: "Unlock Leafspan to view your notes.")
+        ) {
+            var movedCount = 0
+            for doc in moveDocs where workspace.moveDocument(doc, toFolder: destination) {
+                movedCount += 1
+            }
+            if let moveToast = IPadLibraryDropPolicy.summaryToast(
+                movedCount: movedCount,
+                importedCount: 0,
+                destinationName: destinationName
+            ) {
+                showShelfToast(moveToast)
+            }
+        }
+        return true
     }
 
     private var compactSectionStrip: some View {

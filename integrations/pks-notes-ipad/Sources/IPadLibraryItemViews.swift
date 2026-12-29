@@ -72,14 +72,14 @@ struct IPadLibraryDocumentContextMenu: View {
                     Menu {
                         if rootPath != currentParentPath {
                             Button {
-                                workspace.moveDocument(item, toFolder: rootURL)
+                                moveItem(item, to: rootURL)
                             } label: {
                                 Label(String(localized: "Workspace Root"), systemImage: "house")
                             }
                         }
                         ForEach(folders) { folder in
                             Button {
-                                workspace.moveDocument(item, toFolder: folder.url)
+                                moveItem(item, to: folder.url)
                             } label: {
                                 Label(folder.name, systemImage: "folder")
                             }
@@ -127,14 +127,14 @@ struct IPadLibraryDocumentContextMenu: View {
                     Menu {
                         if rootPath != currentParentPath {
                             Button {
-                                workspace.moveDocument(item, toFolder: rootURL)
+                                moveItem(item, to: rootURL)
                             } label: {
                                 Label(String(localized: "Workspace Root"), systemImage: "house")
                             }
                         }
                         ForEach(folders) { folder in
                             Button {
-                                workspace.moveDocument(item, toFolder: folder.url)
+                                moveItem(item, to: folder.url)
                             } label: {
                                 Label(folder.name, systemImage: "folder")
                             }
@@ -146,6 +146,15 @@ struct IPadLibraryDocumentContextMenu: View {
             }
             Divider()
             Button(role: .destructive) { onDeleteDocument(item) } label: { Label(String(localized: "Delete"), systemImage: "trash") }
+        }
+    }
+
+    private func moveItem(_ item: LeafspanDocument, to folderURL: URL) {
+        appLock.performAfterUnlock(
+            forDocuments: [item],
+            batchReason: String(localized: "Unlock Leafspan to view your notes.")
+        ) {
+            _ = workspace.moveDocument(item, toFolder: folderURL)
         }
     }
 }

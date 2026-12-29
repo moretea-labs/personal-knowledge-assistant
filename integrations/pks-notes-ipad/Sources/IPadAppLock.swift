@@ -276,12 +276,35 @@ final class IPadAppLockController: ObservableObject {
     }
 
     func protectedURLs(inFolder folderURL: URL) -> [URL] {
-        let folderPath = folderURL.standardizedFileURL.path
-        let prefix = folderPath.hasSuffix("/") ? folderPath : folderPath + "/"
+        var prefixes: [String] = []
+        for candidate in [folderURL.standardizedFileURL, folderURL.standardizedFileURL.resolvingSymlinksInPath().standardizedFileURL] {
+            let folderPath = candidate.path
+            let prefix = folderPath.hasSuffix("/") ? folderPath : folderPath + "/"
+            if !prefixes.contains(prefix) {
+                prefixes.append(prefix)
+            }
+        }
         return contentProtectedNotePaths
-            .filter { $0.hasPrefix(prefix) }
+            .filter { path in prefixes.contains { path.hasPrefix($0) } }
             .sorted()
             .map { URL(fileURLWithPath: $0) }
+    }
+
+    func protectedDocumentURLs(in documents: [LeafspanDocument]) -> [URL] {
+        var seen = Set<String>()
+        var result: [URL] = []
+        for doc in documents {
+            let urls = doc.kind == .folder
+                ? protectedURLs(inFolder: doc.url)
+                : (isNoteContentProtected(doc.url) ? [doc.url] : [])
+            for url in urls {
+                let key = url.standardizedFileURL.path
+                if seen.insert(key).inserted {
+                    result.append(url)
+                }
+            }
+        }
+        return result
     }
 
     @discardableResult
@@ -300,7 +323,7 @@ final class IPadAppLockController: ObservableObject {
         lastErrorMessage = nil
 
         if locked {
-            guard !lockedNotePaths.contains(path) else { return true }
+            guard resolvedLockedPath(for: url) == nil else { return true }
             let capability = evaluator.canAuthenticate()
             guard capability.available else {
                 lastErrorMessage = capability.errorMessage
@@ -317,12 +340,14 @@ final class IPadAppLockController: ObservableObject {
             purgeCachesForProtectedNotes([url], includeDiskThumbnails: true)
             return true
         } else {
-            guard lockedNotePaths.contains(path) else { return true }
+            guard let matchedPath = resolvedLockedPath(for: url) else { return true }
             let result = await authenticateInternal(
                 reason: String(format: String(localized: "Verify your identity to remove the lock from “%@”."), title)
             )
             guard result == .authenticated else { return false }
+            lockedNotePaths.remove(matchedPath)
             lockedNotePaths.remove(path)
+            unlockedNotePaths.remove(matchedPath)
             unlockedNotePaths.remove(path)
             persistLockedNotePaths()
             return true
@@ -404,11 +429,7 @@ final class IPadAppLockController: ObservableObject {
         batchReason: String,
         action: @escaping @MainActor () -> Void
     ) {
-        let protected = documents.flatMap { doc in
-            doc.kind == .folder
-                ? protectedURLs(inFolder: doc.url)
-                : (isNoteContentProtected(doc.url) ? [doc.url] : [])
-        }
+        let protected = protectedDocumentURLs(in: documents)
         guard !protected.isEmpty else {
             action()
             return
@@ -502,16 +523,32 @@ final class IPadAppLockController: ObservableObject {
     }
 
     func reconcileLocationChange(from oldURL: URL, to newURL: URL?) {
-        let oldPath = oldURL.standardizedFileURL.path
-        let newPath = newURL?.standardizedFileURL.path
+        let oldStd = oldURL.standardizedFileURL
+        let oldPath = oldStd.path
+        let oldResolvedPath = oldStd.resolvingSymlinksInPath().standardizedFileURL.path
+        let newStd = newURL?.standardizedFileURL
+        let newPath = newStd?.path
+        let newResolvedPath = newStd?.resolvingSymlinksInPath().standardizedFileURL.path
 
-        var updatedLocked = Set<String>()
-        for path in lockedNotePaths {
-            if let resolved = LeafspanWorkspacePathUtilities.rebasedPath(
+        func rebase(_ path: String) -> String? {
+            let rebasedStd = LeafspanWorkspacePathUtilities.rebasedPath(
                 path,
                 oldRootPath: oldPath,
                 newRootPath: newPath
-            ) {
+            )
+            if rebasedStd != path || oldResolvedPath == oldPath {
+                return rebasedStd
+            }
+            return LeafspanWorkspacePathUtilities.rebasedPath(
+                path,
+                oldRootPath: oldResolvedPath,
+                newRootPath: newResolvedPath
+            )
+        }
+
+        var updatedLocked = Set<String>()
+        for path in lockedNotePaths {
+            if let resolved = rebase(path) {
                 updatedLocked.insert(resolved)
             }
         }
@@ -522,11 +559,7 @@ final class IPadAppLockController: ObservableObject {
 
         var updatedUnlocked = Set<String>()
         for path in unlockedNotePaths {
-            if let resolved = LeafspanWorkspacePathUtilities.rebasedPath(
-                path,
-                oldRootPath: oldPath,
-                newRootPath: newPath
-            ), updatedLocked.contains(resolved) {
+            if let resolved = rebase(path), updatedLocked.contains(resolved) {
                 updatedUnlocked.insert(resolved)
             }
         }

@@ -233,8 +233,13 @@ struct LeafspanIPadRootView: View {
                         platform.requestDocumentImporter()
                     },
                     onRenameDocument: { doc in
-                        textPromptInput = doc.name
-                        activeTextPrompt = .rename(doc)
+                        appLock.performAfterUnlock(
+                            forDocuments: [doc],
+                            batchReason: String(localized: "Unlock Leafspan to view your notes.")
+                        ) {
+                            textPromptInput = doc.name
+                            activeTextPrompt = .rename(doc)
+                        }
                     },
                     onDeleteDocument: { doc in
                         deletingDocument = doc
