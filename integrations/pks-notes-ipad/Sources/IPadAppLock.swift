@@ -307,6 +307,21 @@ final class IPadAppLockController: ObservableObject {
         return result
     }
 
+    func partitionDocumentsByProtection(
+        _ documents: [LeafspanDocument]
+    ) -> (unlocked: [LeafspanDocument], protected: [LeafspanDocument]) {
+        var unlocked: [LeafspanDocument] = []
+        var protected: [LeafspanDocument] = []
+        for doc in documents {
+            if protectedDocumentURLs(in: [doc]).isEmpty {
+                unlocked.append(doc)
+            } else {
+                protected.append(doc)
+            }
+        }
+        return (unlocked, protected)
+    }
+
     @discardableResult
     func toggleNoteLock(for url: URL, title: String) async -> Bool {
         if isNoteLocked(url) {
@@ -419,6 +434,7 @@ final class IPadAppLockController: ObservableObject {
 
     func performAfterUnlock(
         for document: LeafspanDocument,
+        onDenied: (@MainActor (String?) -> Void)? = nil,
         action: @escaping @MainActor () -> Void
     ) {
         guard isNoteContentProtected(document.url) else {
@@ -428,6 +444,8 @@ final class IPadAppLockController: ObservableObject {
         Task { @MainActor in
             if await unlockNote(at: document.url, title: document.name) {
                 action()
+            } else {
+                onDenied?(lastErrorMessage)
             }
         }
     }
@@ -435,6 +453,7 @@ final class IPadAppLockController: ObservableObject {
     func performAfterUnlock(
         forDocuments documents: [LeafspanDocument],
         batchReason: String,
+        onDenied: (@MainActor (String?) -> Void)? = nil,
         action: @escaping @MainActor () -> Void
     ) {
         let protected = protectedDocumentURLs(in: documents)
@@ -452,6 +471,8 @@ final class IPadAppLockController: ObservableObject {
         Task { @MainActor in
             if await unlockNotesForProtectedAction(protected, reason: reason) {
                 action()
+            } else {
+                onDenied?(lastErrorMessage)
             }
         }
     }

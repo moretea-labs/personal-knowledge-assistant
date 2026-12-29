@@ -2002,4 +2002,236 @@ final class LeafspanIPadAppLockTests: XCTestCase {
         }
         XCTAssertNil(workspace.document(at: expectedBetaLongURL))
     }
+
+    func testPartitionDocumentsByProtectionDetectsLockedNotesAndFoldersWithLockedChildren() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("leafspan-partition-\(UUID().uuidString)", isDirectory: true)
+        let folder = root.appendingPathComponent("Projects", isDirectory: true)
+        let emptyFolder = root.appendingPathComponent("EmptyFolder", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: emptyFolder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let openURL = root.appendingPathComponent("Open.md")
+        let secretInFolderURL = folder.appendingPathComponent("Secret.md")
+        try "# Open".write(to: openURL, atomically: true, encoding: .utf8)
+        try "# Secret".write(to: secretInFolderURL, atomically: true, encoding: .utf8)
+
+        let controller = makeController()
+        evaluator.nextResult = .authenticated
+        let locked = await controller.setNoteLocked(true, for: secretInFolderURL, title: "Secret")
+        XCTAssertTrue(locked)
+
+        let openDoc = LeafspanDocument(url: openURL, kind: .markdown)
+        let folderDoc = LeafspanDocument(url: folder, kind: .folder)
+        let emptyFolderDoc = LeafspanDocument(url: emptyFolder, kind: .folder)
+
+        let partitioned = controller.partitionDocumentsByProtection([openDoc, folderDoc, emptyFolderDoc])
+        XCTAssertEqual(partitioned.unlocked.map(\.id), [openDoc.id, emptyFolderDoc.id])
+        XCTAssertEqual(partitioned.protected.map(\.id), [folderDoc.id])
+    }
+
+    func testMixedDropCancelPreservesUnlockedMovesAndGuardsWorkspaceSwitch() async throws {
+        let rootA = FileManager.default.temporaryDirectory
+            .appendingPathComponent("leafspan-mixed-drop-a-\(UUID().uuidString)", isDirectory: true)
+        let rootB = FileManager.default.temporaryDirectory
+            .appendingPathComponent("leafspan-mixed-drop-b-\(UUID().uuidString)", isDirectory: true)
+        let inboxA = rootA.appendingPathComponent("Inbox", isDirectory: true)
+        let inboxB = rootB.appendingPathComponent("Inbox", isDirectory: true)
+        try FileManager.default.createDirectory(at: inboxA, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: inboxB, withIntermediateDirectories: true)
+        defer {
+            try? FileManager.default.removeItem(at: rootA)
+            try? FileManager.default.removeItem(at: rootB)
+        }
+
+        let openURL = rootA.appendingPathComponent("Open.md")
+        let secretURL = rootA.appendingPathComponent("Secret.md")
+        let secondSecretURL = rootA.appendingPathComponent("SecondSecret.md")
+        try "# Open".write(to: openURL, atomically: true, encoding: .utf8)
+        try "# Secret".write(to: secretURL, atomically: true, encoding: .utf8)
+        try "# Second".write(to: secondSecretURL, atomically: true, encoding: .utf8)
+
+        let controller = makeController()
+        let workspace = IPadWorkspaceCoordinator()
+        workspace.lockedNotePathsProvider = { [weak controller] in controller?.lockedNotePaths ?? [] }
+        workspace.contentProtectedNotePathsProvider = { [weak controller] in controller?.contentProtectedNotePaths ?? [] }
+        workspace.openWorkspaceForUITest(rootA)
+
+        evaluator.nextResult = .authenticated
+        let locked1 = await controller.setNoteLocked(true, for: secretURL, title: "Secret")
+        let locked2 = await controller.setNoteLocked(true, for: secondSecretURL, title: "SecondSecret")
+        XCTAssertTrue(locked1)
+        XCTAssertTrue(locked2)
+
+        let openDoc = try XCTUnwrap(workspace.document(at: openURL))
+        let secretDoc = try XCTUnwrap(workspace.document(at: secretURL))
+        let secondSecretDoc = try XCTUnwrap(workspace.document(at: secondSecretURL))
+
+        let callsBefore1 = evaluator.evaluateCallCount
+        // 1. Cancelling auth during mixed drop still moves unlocked note & reports toast.
+        evaluator.nextResult = .cancelled
+        var toasts: [String] = []
+        let accepted = IPadLibraryBatchPolicy.performPartitionedDropMoves(
+            moveDocs: [openDoc, secretDoc],
+            importedCount: 0,
+            destination: inboxA,
+            destinationName: "Inbox",
+            expectedRoot: rootA,
+            workspace: workspace,
+            appLock: controller,
+            onShowToast: { toasts.append($0) }
+        )
+        XCTAssertTrue(accepted)
+        await waitForAuthEvaluations(atLeast: callsBefore1 + 1, controller: controller)
+
+        XCTAssertFalse(FileManager.default.fileExists(atPath: openURL.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: inboxA.appendingPathComponent("Open.md").path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: secretURL.path))
+        XCTAssertTrue(controller.isNoteContentProtected(secretURL))
+        XCTAssertEqual(toasts, ["Moved 1 item to Inbox"])
+
+        // 2. Auth failure surfaces error message via toast.
+        let callsBefore2 = evaluator.evaluateCallCount
+        evaluator.nextResult = .failed("Biometry not recognized")
+        toasts.removeAll()
+        _ = IPadLibraryBatchPolicy.performPartitionedDropMoves(
+            moveDocs: [secretDoc],
+            importedCount: 0,
+            destination: inboxA,
+            destinationName: "Inbox",
+            expectedRoot: rootA,
+            workspace: workspace,
+            appLock: controller,
+            onShowToast: { toasts.append($0) }
+        )
+        await waitForAuthEvaluations(atLeast: callsBefore2 + 1, controller: controller)
+        XCTAssertEqual(toasts, ["Biometry not recognized"])
+        XCTAssertTrue(FileManager.default.fileExists(atPath: secretURL.path))
+
+        // 3. Workspace switch during async auth aborts the pending protected drop move.
+        let callsBefore3 = evaluator.evaluateCallCount
+        evaluator.nextResult = .authenticated
+        _ = IPadLibraryBatchPolicy.performPartitionedDropMoves(
+            moveDocs: [secondSecretDoc],
+            importedCount: 0,
+            destination: inboxA,
+            destinationName: "Inbox",
+            expectedRoot: rootA,
+            workspace: workspace,
+            appLock: controller,
+            onShowToast: { _ in }
+        )
+        workspace.openWorkspaceForUITest(rootB)
+        await waitForAuthEvaluations(atLeast: callsBefore3 + 1, controller: controller)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: secondSecretURL.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: inboxA.appendingPathComponent("SecondSecret.md").path))
+    }
+
+    private func waitForAuthEvaluations(
+        atLeast expectedCount: Int,
+        controller: IPadAppLockController
+    ) async {
+        for _ in 0..<100 {
+            if evaluator.evaluateCallCount >= expectedCount && !controller.isAuthenticating {
+                break
+            }
+            await Task.yield()
+        }
+        await Task.yield()
+        await Task.yield()
+    }
+
+    func testMixedBatchMoveAndDeletePreserveUnlockedOperationsAndOneShotProtection() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("leafspan-mixed-batch-\(UUID().uuidString)", isDirectory: true)
+        let folder = root.appendingPathComponent("Archive", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let openMoveURL = root.appendingPathComponent("OpenMove.md")
+        let openDeleteURL = root.appendingPathComponent("OpenDelete.md")
+        let secretURL = root.appendingPathComponent("Secret.md")
+        try "# OpenMove".write(to: openMoveURL, atomically: true, encoding: .utf8)
+        try "# OpenDelete".write(to: openDeleteURL, atomically: true, encoding: .utf8)
+        try "# Secret".write(to: secretURL, atomically: true, encoding: .utf8)
+
+        let controller = makeController()
+        let workspace = IPadWorkspaceCoordinator()
+        workspace.lockedNotePathsProvider = { [weak controller] in controller?.lockedNotePaths ?? [] }
+        workspace.contentProtectedNotePathsProvider = { [weak controller] in controller?.contentProtectedNotePaths ?? [] }
+        workspace.openWorkspaceForUITest(root)
+
+        evaluator.nextResult = .authenticated
+        let locked = await controller.setNoteLocked(true, for: secretURL, title: "Secret")
+        XCTAssertTrue(locked)
+
+        let openMoveDoc = try XCTUnwrap(workspace.document(at: openMoveURL))
+        let openDeleteDoc = try XCTUnwrap(workspace.document(at: openDeleteURL))
+        let secretDoc = try XCTUnwrap(workspace.document(at: secretURL))
+
+        // 1. Mixed batch move cancelled -> unlocked moves & deselects, locked remains selected & unmoved.
+        var selectedIDs: Set<String> = [openMoveDoc.id, secretDoc.id]
+        var exitedSelection = false
+        var moveToasts: [String] = []
+        let callsBeforeMove = evaluator.evaluateCallCount
+        evaluator.nextResult = .cancelled
+        IPadLibraryBatchPolicy.performPartitionedBatchMove(
+            [openMoveDoc, secretDoc],
+            to: folder,
+            workspace: workspace,
+            appLock: controller,
+            onProcessedDocumentIDs: { selectedIDs.subtract($0) },
+            onExitSelectionMode: { exitedSelection = true },
+            onShowToast: { moveToasts.append($0) }
+        )
+        await waitForAuthEvaluations(atLeast: callsBeforeMove + 1, controller: controller)
+
+        XCTAssertTrue(FileManager.default.fileExists(atPath: folder.appendingPathComponent("OpenMove.md").path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: secretURL.path))
+        XCTAssertEqual(selectedIDs, [secretDoc.id])
+        XCTAssertFalse(exitedSelection)
+        XCTAssertEqual(moveToasts, ["Moved 1 items"])
+
+        // 2. Mixed batch delete cancelled -> unlocked deletes & deselects, locked remains untouched.
+        selectedIDs = [openDeleteDoc.id, secretDoc.id]
+        exitedSelection = false
+        var deleteToasts: [String] = []
+        let callsBeforeDelete1 = evaluator.evaluateCallCount
+        evaluator.nextResult = .cancelled
+        IPadLibraryBatchPolicy.performPartitionedBatchDelete(
+            [openDeleteDoc, secretDoc],
+            workspace: workspace,
+            appLock: controller,
+            onProcessedDocumentIDs: { selectedIDs.subtract($0) },
+            onExitSelectionMode: { exitedSelection = true },
+            onShowToast: { deleteToasts.append($0) }
+        )
+        await waitForAuthEvaluations(atLeast: callsBeforeDelete1 + 1, controller: controller)
+
+        XCTAssertFalse(FileManager.default.fileExists(atPath: openDeleteURL.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: secretURL.path))
+        XCTAssertEqual(selectedIDs, [secretDoc.id])
+        XCTAssertFalse(exitedSelection)
+        XCTAssertEqual(workspace.trashedItemCount, 1)
+        XCTAssertEqual(deleteToasts, ["Moved 1 items to Recently Deleted"])
+
+        // 3. Authorizing remaining locked note completes batch delete and keeps one-shot lock hygiene.
+        let callsBeforeDelete2 = evaluator.evaluateCallCount
+        evaluator.nextResult = .authenticated
+        IPadLibraryBatchPolicy.performPartitionedBatchDelete(
+            [secretDoc],
+            workspace: workspace,
+            appLock: controller,
+            onProcessedDocumentIDs: { selectedIDs.subtract($0) },
+            onExitSelectionMode: { exitedSelection = true },
+            onShowToast: { deleteToasts.append($0) }
+        )
+        await waitForAuthEvaluations(atLeast: callsBeforeDelete2 + 1, controller: controller)
+
+        XCTAssertFalse(FileManager.default.fileExists(atPath: secretURL.path))
+        XCTAssertTrue(exitedSelection)
+        XCTAssertEqual(workspace.trashedItemCount, 2)
+        XCTAssertTrue(controller.unlockedNotePaths.isEmpty)
+    }
 }

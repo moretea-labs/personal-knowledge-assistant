@@ -145,18 +145,14 @@ struct IPadLibraryBatchActionBar: View {
     }
 
     private func moveItems(_ items: [LeafspanDocument], to destinationURL: URL) {
-        appLock.performAfterUnlock(
-            forDocuments: items,
-            batchReason: String(localized: "Unlock Leafspan to view your notes.")
-        ) {
-            var moved = 0
-            for item in items where workspace.moveDocument(item, toFolder: destinationURL) {
-                moved += 1
-            }
-            onExitSelectionMode()
-            if moved > 0 {
-                onShowToast(String(format: String(localized: "Moved %d items"), moved))
-            }
-        }
+        IPadLibraryBatchPolicy.performPartitionedBatchMove(
+            items,
+            to: destinationURL,
+            workspace: workspace,
+            appLock: appLock,
+            onProcessedDocumentIDs: { selectedDocumentIDs.subtract($0) },
+            onExitSelectionMode: onExitSelectionMode,
+            onShowToast: onShowToast
+        )
     }
 }

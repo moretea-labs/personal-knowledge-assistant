@@ -55,20 +55,7 @@ struct IPadLibraryDocumentContextMenu: View {
                 }
             }
             Button { onRenameDocument(item) } label: { Label(String(localized: "Rename"), systemImage: "pencil") }
-            Button {
-                appLock.performAfterUnlock(
-                    forDocuments: [item],
-                    batchReason: String(localized: "Unlock Leafspan to view your notes.")
-                ) {
-                    Task {
-                        _ = await IPadWorkspaceDocumentFactory.performDuplicateDocument(
-                            item,
-                            workspace: workspace,
-                            appLock: appLock
-                        )
-                    }
-                }
-            } label: { Label(String(localized: "Duplicate"), systemImage: "doc.on.doc") }
+            Button { duplicateItem(item) } label: { Label(String(localized: "Duplicate"), systemImage: "doc.on.doc") }
             if let rootURL = workspace.root {
                 let rootPath = rootURL.standardized.path
                 let currentParentPath = (item.id as NSString).deletingLastPathComponent
@@ -104,18 +91,7 @@ struct IPadLibraryDocumentContextMenu: View {
                     Label(String(localized: "Download Locally"), systemImage: "icloud.and.arrow.down")
                 }
             }
-            Button {
-                appLock.performAfterUnlock(
-                    forDocuments: [item],
-                    batchReason: String(localized: "Unlock Leafspan to view your notes.")
-                ) {
-                    Task { @MainActor in
-                        await IPadWorkspaceSaveLifecycle.flushPendingEditsAndWait(for: item)
-                        guard FileManager.default.fileExists(atPath: item.url.path) else { return }
-                        platform.share(url: item.url)
-                    }
-                }
-            } label: { Label(String(localized: "Share"), systemImage: "square.and.arrow.up") }
+            Button { shareItem(item) } label: { Label(String(localized: "Share"), systemImage: "square.and.arrow.up") }
             Divider()
             Button(role: .destructive) { onDeleteDocument(item) } label: { Label(String(localized: "Delete"), systemImage: "trash") }
         } else if item.kind == .folder {
@@ -165,12 +141,51 @@ struct IPadLibraryDocumentContextMenu: View {
         }
     }
 
+    private func duplicateItem(_ item: LeafspanDocument) {
+        performProtectedSingleAction(for: item) { _ in
+            Task {
+                _ = await IPadWorkspaceDocumentFactory.performDuplicateDocument(
+                    item,
+                    workspace: workspace,
+                    appLock: appLock
+                )
+            }
+        }
+    }
+
+    private func shareItem(_ item: LeafspanDocument) {
+        performProtectedSingleAction(for: item) { expectedRoot in
+            Task { @MainActor in
+                await IPadWorkspaceSaveLifecycle.flushPendingEditsAndWait(for: item)
+                guard workspace.root?.standardizedFileURL == expectedRoot,
+                      FileManager.default.fileExists(atPath: item.url.path) else { return }
+                platform.share(url: item.url)
+            }
+        }
+    }
+
     private func moveItem(_ item: LeafspanDocument, to folderURL: URL) {
+        performProtectedSingleAction(for: item) { _ in
+            _ = workspace.moveDocument(item, toFolder: folderURL)
+        }
+    }
+
+    private func performProtectedSingleAction(
+        for item: LeafspanDocument,
+        action: @escaping @MainActor (URL?) -> Void
+    ) {
+        let expectedRoot = workspace.root?.standardizedFileURL
         appLock.performAfterUnlock(
             forDocuments: [item],
-            batchReason: String(localized: "Unlock Leafspan to view your notes.")
+            batchReason: String(localized: "Unlock Leafspan to view your notes."),
+            onDenied: { errorMessage in
+                if let errorMessage, !errorMessage.isEmpty {
+                    workspace.errorMessage = errorMessage
+                }
+            }
         ) {
-            _ = workspace.moveDocument(item, toFolder: folderURL)
+            guard workspace.root?.standardizedFileURL == expectedRoot else { return }
+            action(expectedRoot)
         }
     }
 }

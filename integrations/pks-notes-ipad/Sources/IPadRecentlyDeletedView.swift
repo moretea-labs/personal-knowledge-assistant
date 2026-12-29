@@ -180,6 +180,7 @@ struct IPadRecentlyDeletedView: View {
     }
 
     private func restore(_ entry: LeafspanTrashedDocument) {
+        let expectedRoot = workspace.root?.standardizedFileURL
         Task {
             if entry.record.hasLockedContent {
                 let reason = String(format: String(localized: "Verify your identity to restore “%@”."), entry.record.itemName)
@@ -190,6 +191,7 @@ struct IPadRecentlyDeletedView: View {
                     return
                 }
             }
+            guard workspace.root?.standardizedFileURL == expectedRoot else { return }
             do {
                 let result = try workspace.restoreTrashedDocumentOrThrow(entry)
                 reload()
@@ -205,6 +207,7 @@ struct IPadRecentlyDeletedView: View {
     }
 
     private func deletePermanently(_ entry: LeafspanTrashedDocument) {
+        let expectedRoot = workspace.root?.standardizedFileURL
         Task {
             if entry.record.hasLockedContent {
                 let reason = String(format: String(localized: "Verify your identity to permanently delete “%@”."), entry.record.itemName)
@@ -215,6 +218,7 @@ struct IPadRecentlyDeletedView: View {
                     return
                 }
             }
+            guard workspace.root?.standardizedFileURL == expectedRoot else { return }
             do {
                 try workspace.permanentlyDeleteTrashedDocumentOrThrow(entry)
                 reload()
@@ -227,6 +231,7 @@ struct IPadRecentlyDeletedView: View {
     }
 
     private func emptyAllItems() {
+        let expectedRoot = workspace.root?.standardizedFileURL
         let hasLockedItems = items.contains(where: \.record.hasLockedContent)
             || workspace.trashedDocuments().contains(where: \.record.hasLockedContent)
         Task {
@@ -239,6 +244,7 @@ struct IPadRecentlyDeletedView: View {
                     return
                 }
             }
+            guard workspace.root?.standardizedFileURL == expectedRoot else { return }
             do {
                 let count = try workspace.emptyRecentlyDeletedOrThrow()
                 reload()

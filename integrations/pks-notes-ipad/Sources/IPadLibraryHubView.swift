@@ -406,20 +406,14 @@ struct IPadLibraryHubView: View {
         ) {
             Button(String(localized: "Cancel"), role: .cancel) {}
             Button(String(localized: "Delete"), role: .destructive) {
-                let targets = selectedDocuments
-                appLock.performAfterUnlock(
-                    forDocuments: targets,
-                    batchReason: String(localized: "Unlock Leafspan to view your notes.")
-                ) {
-                    var deletedCount = 0
-                    for item in targets where workspace.deleteDocument(item) {
-                        deletedCount += 1
-                    }
-                    exitSelectionMode()
-                    if deletedCount > 0 {
-                        showShelfToast(String(format: String(localized: "Moved %d items to Recently Deleted"), deletedCount))
-                    }
-                }
+                IPadLibraryBatchPolicy.performPartitionedBatchDelete(
+                    selectedDocuments,
+                    workspace: workspace,
+                    appLock: appLock,
+                    onProcessedDocumentIDs: { selectedDocumentIDs.subtract($0) },
+                    onExitSelectionMode: exitSelectionMode,
+                    onShowToast: showShelfToast
+                )
             }
         } message: {
             Text(String(format: String(localized: "Move %d selected items to Recently Deleted? You can restore them from Settings."), selectedDocumentIDs.count))
@@ -618,45 +612,16 @@ struct IPadLibraryHubView: View {
             }
         }
 
-        if appLock.protectedDocumentURLs(in: moveDocs).isEmpty {
-            var movedCount = 0
-            for doc in moveDocs where workspace.moveDocument(doc, toFolder: destination) {
-                movedCount += 1
-            }
-            if let toast = IPadLibraryDropPolicy.summaryToast(
-                movedCount: movedCount,
-                importedCount: importedCount,
-                destinationName: destinationName
-            ) {
-                showShelfToast(toast)
-            }
-            return movedCount > 0 || importedCount > 0
-        }
-
-        if let importToast = IPadLibraryDropPolicy.summaryToast(
-            movedCount: 0,
+        return IPadLibraryBatchPolicy.performPartitionedDropMoves(
+            moveDocs: moveDocs,
             importedCount: importedCount,
-            destinationName: destinationName
-        ) {
-            showShelfToast(importToast)
-        }
-        appLock.performAfterUnlock(
-            forDocuments: moveDocs,
-            batchReason: String(localized: "Unlock Leafspan to view your notes.")
-        ) {
-            var movedCount = 0
-            for doc in moveDocs where workspace.moveDocument(doc, toFolder: destination) {
-                movedCount += 1
-            }
-            if let moveToast = IPadLibraryDropPolicy.summaryToast(
-                movedCount: movedCount,
-                importedCount: 0,
-                destinationName: destinationName
-            ) {
-                showShelfToast(moveToast)
-            }
-        }
-        return true
+            destination: destination,
+            destinationName: destinationName,
+            expectedRoot: root,
+            workspace: workspace,
+            appLock: appLock,
+            onShowToast: showShelfToast
+        )
     }
 
     private var compactSectionStrip: some View {

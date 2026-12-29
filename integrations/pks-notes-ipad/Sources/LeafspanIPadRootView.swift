@@ -233,10 +233,17 @@ struct LeafspanIPadRootView: View {
                         platform.requestDocumentImporter()
                     },
                     onRenameDocument: { doc in
+                        let expectedRoot = workspace.root?.standardizedFileURL
                         appLock.performAfterUnlock(
                             forDocuments: [doc],
-                            batchReason: String(localized: "Unlock Leafspan to view your notes.")
+                            batchReason: String(localized: "Unlock Leafspan to view your notes."),
+                            onDenied: { errorMessage in
+                                if let errorMessage, !errorMessage.isEmpty {
+                                    workspace.errorMessage = errorMessage
+                                }
+                            }
                         ) {
+                            guard workspace.root?.standardizedFileURL == expectedRoot else { return }
                             textPromptInput = doc.name
                             activeTextPrompt = .rename(doc)
                         }
@@ -322,13 +329,21 @@ struct LeafspanIPadRootView: View {
         }
         .onChange(of: platform.shareCurrentDocumentTrigger) { _, _ in
             if let doc = workspace.selectedDocument {
+                let expectedRoot = workspace.root?.standardizedFileURL
                 appLock.performAfterUnlock(
                     forDocuments: [doc],
-                    batchReason: String(localized: "Unlock Leafspan to view your notes.")
+                    batchReason: String(localized: "Unlock Leafspan to view your notes."),
+                    onDenied: { errorMessage in
+                        if let errorMessage, !errorMessage.isEmpty {
+                            workspace.errorMessage = errorMessage
+                        }
+                    }
                 ) {
+                    guard workspace.root?.standardizedFileURL == expectedRoot else { return }
                     Task { @MainActor in
                         await IPadWorkspaceSaveLifecycle.flushPendingEditsAndWait(for: doc)
-                        guard FileManager.default.fileExists(atPath: doc.url.path) else { return }
+                        guard workspace.root?.standardizedFileURL == expectedRoot,
+                              FileManager.default.fileExists(atPath: doc.url.path) else { return }
                         platform.share(url: doc.url)
                     }
                 }
@@ -538,10 +553,17 @@ struct LeafspanIPadRootView: View {
     private func deleteDialogActions() -> some View {
         Button(String(localized: "Move to Trash"), role: .destructive) {
             if let doc = deletingDocument {
+                let expectedRoot = workspace.root?.standardizedFileURL
                 appLock.performAfterUnlock(
                     forDocuments: [doc],
-                    batchReason: String(localized: "Unlock Leafspan to view your notes.")
+                    batchReason: String(localized: "Unlock Leafspan to view your notes."),
+                    onDenied: { errorMessage in
+                        if let errorMessage, !errorMessage.isEmpty {
+                            workspace.errorMessage = errorMessage
+                        }
+                    }
                 ) {
+                    guard workspace.root?.standardizedFileURL == expectedRoot else { return }
                     workspace.deleteDocument(doc)
                 }
             }

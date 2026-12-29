@@ -515,17 +515,31 @@ struct IPadShortNotesFeedView: View {
         }
     }
 
-    private func performTogglePin(for doc: LeafspanDocument) {
+    private func performGuardedItemUnlock(
+        for doc: LeafspanDocument,
+        action: @escaping @MainActor (URL?) -> Void
+    ) {
+        let expectedRoot = workspace.root?.standardizedFileURL
         appLock.performAfterUnlock(
             forDocuments: [doc],
-            batchReason: String(localized: "Unlock Leafspan to view your notes.")
+            batchReason: String(localized: "Unlock Leafspan to view your notes."),
+            onDenied: { errorMessage in
+                if let errorMessage, !errorMessage.isEmpty { onShowToast(errorMessage) }
+            }
         ) {
-            let url = doc.url
-            guard mutationGate.beginItemMutation(url) else { return }
+            guard workspace.root?.standardizedFileURL == expectedRoot,
+                  mutationGate.beginItemMutation(doc.url) else { return }
+            action(expectedRoot)
+        }
+    }
+
+    private func performTogglePin(for doc: LeafspanDocument) {
+        performGuardedItemUnlock(for: doc) { expectedRoot in
             Task {
-                defer { mutationGate.endItemMutation(url) }
+                defer { mutationGate.endItemMutation(doc.url) }
                 do {
-                    let pinned = try await IPadShortNoteService.togglePinSerialized(at: url)
+                    let pinned = try await IPadShortNoteService.togglePinSerialized(at: doc.url)
+                    guard workspace.root?.standardizedFileURL == expectedRoot else { return }
                     workspace.refreshShortNotes()
                     onShowToast(pinned ? String(localized: "Pinned to Widget") : String(localized: "Unpinned"))
                 } catch {
@@ -536,26 +550,15 @@ struct IPadShortNotesFeedView: View {
     }
 
     private func performPromote(for doc: LeafspanDocument) {
-        appLock.performAfterUnlock(
-            forDocuments: [doc],
-            batchReason: String(localized: "Unlock Leafspan to view your notes.")
-        ) {
-            let url = doc.url
-            guard mutationGate.beginItemMutation(url) else { return }
+        performGuardedItemUnlock(for: doc) { expectedRoot in
             Task {
-                defer { mutationGate.endItemMutation(url) }
+                defer { mutationGate.endItemMutation(doc.url) }
                 guard let promotedDoc = await workspace.promoteShortNote(
-                    doc,
-                    selectImmediately: false,
-                    appLock: appLock
-                ) else {
-                    return
-                }
-                mergeSelection.remove(url.standardizedFileURL)
+                    doc, selectImmediately: false, appLock: appLock
+                ), workspace.root?.standardizedFileURL == expectedRoot else { return }
+                mergeSelection.remove(doc.url.standardizedFileURL)
                 onShowToast(String(localized: "Promoted to Long Note"))
-                if !appLock.isNoteContentProtected(promotedDoc.url) {
-                    onOpenDocument(promotedDoc)
-                }
+                if !appLock.isNoteContentProtected(promotedDoc.url) { onOpenDocument(promotedDoc) }
             }
         }
     }
@@ -760,15 +763,10 @@ struct IPadShortNotesFeedView: View {
         Divider()
 
         Button(role: .destructive) {
-            appLock.performAfterUnlock(
-                forDocuments: [doc],
-                batchReason: String(localized: "Unlock Leafspan to view your notes.")
-            ) {
-                let url = doc.url
-                guard mutationGate.beginItemMutation(url) else { return }
-                defer { mutationGate.endItemMutation(url) }
+            performGuardedItemUnlock(for: doc) { _ in
+                defer { mutationGate.endItemMutation(doc.url) }
                 if workspace.deleteDocument(doc) {
-                    mergeSelection.remove(url.standardizedFileURL)
+                    mergeSelection.remove(doc.url.standardizedFileURL)
                     onShowToast(String(localized: "Moved to Recently Deleted"))
                 }
             }
