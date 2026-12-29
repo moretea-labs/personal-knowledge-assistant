@@ -25,8 +25,12 @@ struct IPadCompactMindMapHeaderBar: View {
     let theme: IPadActiveTheme
     let canUndo: Bool
     let canRedo: Bool
+    var showsExportButton: Bool = false
+    var isExporting: Bool = false
+    var isExportDisabled: Bool = false
     let onUndo: () -> Void
     let onRedo: () -> Void
+    var onExport: ((IPadMindMapExportFormat) -> Void)? = nil
 
     var body: some View {
         HStack(spacing: 10) {
@@ -48,6 +52,24 @@ struct IPadCompactMindMapHeaderBar: View {
                     canRedo: canRedo,
                     onUndo: onUndo,
                     onRedo: onRedo
+                )
+            }
+
+            if showsExportButton, let onExport {
+                IPadMindMapExportMenuButton(
+                    isExporting: isExporting,
+                    isDisabled: isExportDisabled,
+                    accessibilityID: "leafspan.mindmap.outline.export",
+                    minimumTargetSize: IPadCompactMindMapHeaderPolicy.minimumControlTarget,
+                    onExport: onExport
+                )
+                .background(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(theme.surface)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .strokeBorder(theme.hairline, lineWidth: 0.75)
                 )
             }
         }

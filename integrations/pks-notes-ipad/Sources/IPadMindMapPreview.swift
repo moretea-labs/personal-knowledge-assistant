@@ -6,6 +6,8 @@ struct IPadMindMapPreview: View {
     @Binding var selectionRequest: Int?
     let onCommit: (LeafspanMindMapEditTransaction) -> Void
     var onOpenLink: ((URL) -> Bool)? = nil
+    var documentTitle: String = "Mind Map"
+    var allowsExport: Bool = true
     var isActive: Bool = true
     var canUndo: Bool? = nil
     var canRedo: Bool? = nil
@@ -22,6 +24,10 @@ struct IPadMindMapPreview: View {
     @State private var showsRenamePrompt = false
     @State private var newMapTitle = ""
     @State private var showsCreateMapPrompt = false
+    @State private var isExporting = false
+    @State private var exportErrorMessage: String?
+    @State private var shareRequest: IPadShareRequest?
+    @State private var exportTask: Task<Void, Never>?
 
     @GestureState private var dragTranslation: CGSize = .zero
     @GestureState private var liveMagnification: CGFloat = 1
@@ -92,6 +98,27 @@ struct IPadMindMapPreview: View {
         } message: {
             Text(String(localized: "This removes the selected node and its Markdown subtree."))
         }
+        .alert(
+            String(localized: "Mind Map Export Failed"),
+            isPresented: Binding(
+                get: { exportErrorMessage != nil },
+                set: { if !$0 { exportErrorMessage = nil } }
+            )
+        ) {
+            Button(String(localized: "OK"), role: .cancel) {
+                exportErrorMessage = nil
+            }
+        } message: {
+            Text(exportErrorMessage ?? "")
+        }
+        .sheet(item: $shareRequest) { request in
+            IPadActivityView(items: request.items)
+        }
+        .onDisappear {
+            exportTask?.cancel()
+            exportTask = nil
+            isExporting = false
+        }
     }
 
     private var compactContent: some View {
@@ -101,8 +128,12 @@ struct IPadMindMapPreview: View {
                 theme: appearance.theme,
                 canUndo: canUndo ?? (undoManager?.canUndo == true),
                 canRedo: canRedo ?? (undoManager?.canRedo == true),
+                showsExportButton: allowsExport,
+                isExporting: isExporting,
+                isExportDisabled: session.nodes.isEmpty,
                 onUndo: { if let onUndo { onUndo() } else { undoManager?.undo() } },
-                onRedo: { if let onRedo { onRedo() } else { undoManager?.redo() } }
+                onRedo: { if let onRedo { onRedo() } else { undoManager?.redo() } },
+                onExport: { format in exportMindMap(format: format) }
             )
             if compactDisplayMode == .outline {
                 IPadCompactMindMapOutlineView(
@@ -257,6 +288,8 @@ struct IPadMindMapPreview: View {
             hasSelection: session.selectedID != nil,
             showsSearchBar: session.showsSearchBar,
             showsMinimap: session.showsMinimap,
+            showsExportButton: allowsExport && horizontalSizeClass != .compact,
+            isExporting: isExporting,
             searchBar: AnyView(
                 IPadMindMapSearchBar(
                     query: $session.searchQuery,
@@ -314,6 +347,7 @@ struct IPadMindMapPreview: View {
             onZoomOut: { session.adjustZoom(by: 0.84, viewport: viewport) },
             onFit: { session.fit(viewport: viewport) },
             onZoomIn: { session.adjustZoom(by: 1.18, viewport: viewport) },
+            onExport: { format in exportMindMap(format: format) },
             onAddChild: { session.addChildToSelected(markdown: markdown, onCommit: onCommit) },
             onAddSibling: { session.addSiblingToSelected(markdown: markdown, onCommit: onCommit) },
             onBeginRename: { beginRenameSelectedNode() },
@@ -396,6 +430,42 @@ struct IPadMindMapPreview: View {
         guard let title = session.selectedNodeRenameSeed() else { return }
         renameText = title
         showsRenamePrompt = true
+    }
+
+    private func exportMindMap(format: IPadMindMapExportFormat) {
+        guard allowsExport, !isExporting, !session.nodes.isEmpty else { return }
+        exportTask?.cancel()
+        exportErrorMessage = nil
+        isExporting = true
+        let snapshot = IPadMindMapExportSnapshot(
+            markdown: markdown,
+            title: documentTitle,
+            nodes: session.nodes,
+            layout: session.layout,
+            presentationsByID: session.presentationsByID,
+            collapsed: session.collapsed
+        )
+        let theme = appearance.theme
+        exportTask = Task { @MainActor in
+            defer {
+                isExporting = false
+                exportTask = nil
+            }
+            do {
+                let outputURL = try await IPadMindMapExportService.export(
+                    format: format,
+                    snapshot: snapshot,
+                    theme: theme
+                )
+                guard !Task.isCancelled else { return }
+                shareRequest = IPadShareRequest(items: [outputURL])
+            } catch is CancellationError {
+                return
+            } catch {
+                guard !Task.isCancelled else { return }
+                exportErrorMessage = error.localizedDescription
+            }
+        }
     }
 }
 

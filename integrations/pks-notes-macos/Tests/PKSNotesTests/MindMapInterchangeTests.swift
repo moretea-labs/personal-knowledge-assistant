@@ -388,4 +388,27 @@ final class MindMapInterchangeTests: XCTestCase {
         }
     }
 
+    func testAsyncOPMLDiskWritePreservesContentAndRejectsEmptyMap() async throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("LeafspanAsyncOPML-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let destination = dir.appendingPathComponent("AsyncMap.opml")
+        let markdown = "# Async Root\n- Branch A\n  - Leaf A1\n"
+        try await MindMapInterchange.writeOPML(markdown, to: destination)
+
+        let written = try Data(contentsOf: destination)
+        XCTAssertEqual(try MindMapInterchange.importOPML(written), markdown)
+
+        let emptyDest = dir.appendingPathComponent("Empty.opml")
+        do {
+            try await MindMapInterchange.writeOPML("No nodes", to: emptyDest)
+            XCTFail("Expected empty error")
+        } catch let error as MindMapInterchange.Failure {
+            XCTAssertEqual(error, .empty)
+        }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: emptyDest.path))
+    }
+
 }

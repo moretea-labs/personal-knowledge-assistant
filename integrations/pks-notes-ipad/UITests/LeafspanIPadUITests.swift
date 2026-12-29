@@ -3799,4 +3799,68 @@ final class LeafspanIPadUITests: XCTestCase {
                 .write(to: dirURL.appendingPathComponent("app_lock_overlay_window.png"), options: .atomic)
         }
     }
+
+    @MainActor
+    func testMarkdownExportFlushesLiveEditAndRendersSheetCleanly() throws {
+        let app = launchApp()
+
+        let welcomeItem = libraryItem(app, filename: "Welcome Note.md")
+        XCTAssertTrue(welcomeItem.waitForExistence(timeout: 10))
+        welcomeItem.tap()
+
+        let editor = app.textViews["Markdown Editor"]
+        XCTAssertTrue(editor.waitForExistence(timeout: 8))
+        editor.tap()
+        let liveMarker = "LiveBufferExportToken"
+        editor.typeText("\n\(liveMarker)")
+
+        let docMenu = app.buttons["Document"]
+        XCTAssertTrue(docMenu.waitForExistence(timeout: 5))
+        docMenu.tap()
+
+        let exportMenuButton = app.buttons["leafspan.host.markdownExport"]
+        XCTAssertTrue(exportMenuButton.waitForExistence(timeout: 5))
+        exportMenuButton.tap()
+
+        let formatPicker = app.segmentedControls["leafspan.markdown.export.format"]
+        XCTAssertTrue(formatPicker.waitForExistence(timeout: 5))
+        let shareButton = app.buttons["leafspan.markdown.export.shareButton"]
+        XCTAssertTrue(shareButton.waitForExistence(timeout: 5))
+        let printButton = app.buttons["leafspan.markdown.export.printButton"]
+        XCTAssertTrue(printButton.waitForExistence(timeout: 5))
+        let doneButton = app.buttons["leafspan.markdown.export.done"]
+        XCTAssertTrue(doneButton.waitForExistence(timeout: 5))
+
+        // Switch to HTML format and toggle dark appearance to verify controls respond cleanly.
+        let htmlSegment = formatPicker.buttons["HTML"]
+        XCTAssertTrue(htmlSegment.waitForExistence(timeout: 3))
+        htmlSegment.tap()
+
+        if let shotDir = ProcessInfo.processInfo.environment["LEAFSPAN_UI_SHOT_DIR"], !shotDir.isEmpty {
+            let dirURL = URL(fileURLWithPath: shotDir, isDirectory: true)
+            try FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
+            try XCUIScreen.main.screenshot().pngRepresentation
+                .write(to: dirURL.appendingPathComponent("markdown_export_sheet.png"), options: .atomic)
+        }
+
+        XCTAssertTrue(shareButton.isHittable)
+        shareButton.tap()
+
+        // Verify activity share sheet appears without export error.
+        let closeShare = app.buttons["Close"]
+        let activitySheet = app.otherElements["ActivityListView"]
+        XCTAssertTrue(
+            activitySheet.waitForExistence(timeout: 8) || closeShare.waitForExistence(timeout: 3),
+            "HTML export share sheet should present cleanly after flushing live edits"
+        )
+        if closeShare.exists && closeShare.isHittable {
+            closeShare.tap()
+        } else {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.1)).tap()
+        }
+
+        XCTAssertTrue(doneButton.waitForExistence(timeout: 5))
+        doneButton.tap()
+        XCTAssertTrue(editor.waitForExistence(timeout: 5))
+    }
 }

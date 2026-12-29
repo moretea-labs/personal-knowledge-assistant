@@ -122,6 +122,7 @@ struct MarkdownFilePreview: View {
                         if onOpenLink?(link) == true { return true }
                         return openInternalNoteLink(link)
                     },
+                    documentTitle: url.deletingPathExtension().lastPathComponent,
                     isActive: isActive,
                     canUndo: mindMapUndoTarget.canUndo,
                     canRedo: mindMapUndoTarget.canRedo,

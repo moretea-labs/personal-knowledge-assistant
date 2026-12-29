@@ -1076,3 +1076,15 @@
 "Discard Edits" = "放弃修改";
 "Discard Preview Edits?" = "放弃预览修改？";
 "Unsaved changes to this mind map preview have not been imported as Markdown yet." = "对当前脑图预览的修改尚未导入为 Markdown。";
+
+/* Mind Map Export */
+"Export Mind Map" = "导出思维导图";
+"Export OPML…" = "导出 OPML…";
+"Export PNG Image…" = "导出 PNG 图片…";
+"Export PDF…" = "导出 PDF…";
+"Mind Map Export Failed" = "思维导图导出失败";
+"This mind map has no nodes to export." = "当前思维导图没有可导出的节点。";
+"This mind map is nested too deeply to export as OPML." = "当前思维导图层级过深，无法导出为 OPML。";
+"This mind map is too large for a single PNG. Try PDF or OPML." = "当前思维导图过大，无法导出为单张 PNG，请改用 PDF 或 OPML。";
+"Could not render this mind map for export." = "无法渲染此思维导图用于导出。";
+"Could not create export file." = "无法创建导出文件。";

@@ -11,11 +11,7 @@ struct IPadMarkdownExportSheet: View {
 
     @State private var format: IPadMarkdownExportFormat = .pdf
     @State private var useDarkAppearance = false
-    @State private var isWorking = false
-    @State private var statusMessage: String?
-    @State private var errorMessage: String?
-    @State private var shareRequest: IPadShareRequest?
-    @State private var activeTask: Task<Void, Never>?
+    @StateObject private var controller = IPadPDFExportSheetController()
 
     private var documentTitle: String {
         document.url.deletingPathExtension().lastPathComponent
@@ -31,6 +27,9 @@ struct IPadMarkdownExportSheet: View {
                         }
                     }
                     .pickerStyle(.segmented)
+                    .onChange(of: format) { _, _ in
+                        controller.clearError()
+                    }
                     .accessibilityIdentifier("leafspan.markdown.export.format")
 
                     Text(format.subtitle)
@@ -38,18 +37,21 @@ struct IPadMarkdownExportSheet: View {
                         .foregroundStyle(theme.mutedInk)
 
                     Toggle(String(localized: "Dark Appearance"), isOn: $useDarkAppearance)
+                        .onChange(of: useDarkAppearance) { _, _ in
+                            controller.clearError()
+                        }
                         .accessibilityIdentifier("leafspan.markdown.export.darkAppearance")
                 } header: {
                     Text(String(localized: "Export Format"))
                 }
 
-                if let errorMessage {
+                if let errorMessage = controller.errorMessage {
                     Section {
                         Text(errorMessage)
                             .font(.footnote)
                             .foregroundStyle(.red)
                     }
-                } else if let statusMessage {
+                } else if let statusMessage = controller.statusMessage {
                     Section {
                         Text(statusMessage)
                             .font(.footnote)
@@ -66,13 +68,13 @@ struct IPadMarkdownExportSheet: View {
                                 format.shareActionTitle,
                                 systemImage: "square.and.arrow.up"
                             )
-                            if isWorking {
+                            if controller.isWorking {
                                 Spacer()
                                 ProgressView()
                             }
                         }
                     }
-                    .disabled(isWorking)
+                    .disabled(controller.isWorking)
                     .accessibilityIdentifier("leafspan.markdown.export.shareButton")
 
                     Button {
@@ -80,7 +82,7 @@ struct IPadMarkdownExportSheet: View {
                     } label: {
                         Label(String(localized: "Print with AirPrint"), systemImage: "printer")
                     }
-                    .disabled(isWorking)
+                    .disabled(controller.isWorking)
                     .accessibilityIdentifier("leafspan.markdown.export.printButton")
                 }
             }
@@ -94,137 +96,77 @@ struct IPadMarkdownExportSheet: View {
                     .accessibilityIdentifier("leafspan.markdown.export.done")
                 }
             }
-            .sheet(item: $shareRequest) { request in
+            .sheet(item: $controller.shareRequest) { request in
                 IPadActivityView(items: request.items)
             }
-            .onDisappear {
-                activeTask?.cancel()
-                activeTask = nil
-            }
-        }
-    }
-
-    private nonisolated static func loadMarkdownText(from url: URL) throws -> String {
-        let state = try IPadCoordinatedFileReader.loadMarkdown(from: url)
-        return state.draft
-    }
-
-    private func runExportAndShare() {
-        activeTask?.cancel()
-        errorMessage = nil
-        statusMessage = nil
-        isWorking = true
-        let selectedFormat = format
-        let isDark = useDarkAppearance
-        let activeCommunityTheme = communityTheme
-        let sourceURL = document.url
-        let title = documentTitle
-
-        activeTask = Task {
-            defer { activeTask = nil }
-            do {
-                let markdown = try await Task.detached(priority: .userInitiated) {
-                    try Self.loadMarkdownText(from: sourceURL)
-                }.value
-                try Task.checkCancellation()
-                let outputURL: URL
-                switch selectedFormat {
-                case .html:
-                    outputURL = try await Task.detached(priority: .userInitiated) {
-                        try IPadMarkdownExportService.exportHTML(
-                            markdown: markdown,
-                            title: title,
-                            sourceURL: sourceURL,
-                            theme: activeCommunityTheme,
-                            isDark: isDark
-                        )
-                    }.value
-                case .pdf:
-                    outputURL = try await IPadMarkdownExportService.shared.exportPDF(
-                        markdown: markdown,
-                        title: title,
-                        sourceURL: sourceURL,
-                        theme: activeCommunityTheme,
-                        isDark: isDark
-                    )
-                case .png:
-                    outputURL = try await IPadMarkdownExportService.shared.exportLongImagePNG(
-                        markdown: markdown,
-                        title: title,
-                        sourceURL: sourceURL,
-                        theme: activeCommunityTheme,
-                        isDark: isDark
-                    )
-                }
-                guard !Task.isCancelled else { return }
-                guard !appLock.isNoteContentProtected(sourceURL) else {
-                    isWorking = false
+            .onChange(of: appLock.contentProtectedNotePaths) { _, _ in
+                if appLock.isNoteContentProtected(document.url) {
+                    controller.cancelActiveWork()
                     dismiss()
-                    return
                 }
-                isWorking = false
-                shareRequest = IPadShareRequest(items: [outputURL])
-            } catch is CancellationError {
-                isWorking = false
-            } catch {
-                guard !Task.isCancelled else { return }
-                isWorking = false
-                errorMessage = error.localizedDescription
+            }
+            .onDisappear {
+                controller.cancelActiveWork()
             }
         }
     }
 
-    private func runPrint() {
-        activeTask?.cancel()
-        errorMessage = nil
-        statusMessage = nil
-        isWorking = true
+    private func buildExportURL(for selectedFormat: IPadMarkdownExportFormat) async throws -> URL {
+        let targetDocument = document
+        let sourceURL = targetDocument.url
         let isDark = useDarkAppearance
         let activeCommunityTheme = communityTheme
-        let sourceURL = document.url
         let title = documentTitle
-
-        activeTask = Task {
-            defer { activeTask = nil }
-            do {
-                let markdown = try await Task.detached(priority: .userInitiated) {
-                    try Self.loadMarkdownText(from: sourceURL)
-                }.value
-                try Task.checkCancellation()
-                let outputURL = try await IPadMarkdownExportService.shared.exportPDF(
+        let markdown = try await IPadMarkdownExportService.loadFreshMarkdownForExport(document: targetDocument)
+        try Task.checkCancellation()
+        switch selectedFormat {
+        case .html:
+            return try await Task.detached(priority: .userInitiated) {
+                try IPadMarkdownExportService.exportHTML(
                     markdown: markdown,
                     title: title,
                     sourceURL: sourceURL,
                     theme: activeCommunityTheme,
                     isDark: isDark
                 )
-                guard !Task.isCancelled else { return }
-                guard !appLock.isNoteContentProtected(sourceURL) else {
-                    isWorking = false
-                    dismiss()
-                    return
-                }
-                isWorking = false
-                let presented = IPadPDFExportService.presentPrint(
-                    url: outputURL,
-                    jobName: title
-                ) { completed, error in
-                    if let error {
-                        errorMessage = error.localizedDescription
-                    } else if completed {
-                        statusMessage = String(localized: "Print job sent.")
-                    }
-                }
-                if !presented {
-                    errorMessage = String(localized: "Printing is unavailable on this device.")
-                }
-            } catch is CancellationError {
-                isWorking = false
-            } catch {
-                guard !Task.isCancelled else { return }
-                isWorking = false
-                errorMessage = error.localizedDescription
-            }
+            }.value
+        case .pdf:
+            return try await IPadMarkdownExportService.shared.exportPDF(
+                markdown: markdown,
+                title: title,
+                sourceURL: sourceURL,
+                theme: activeCommunityTheme,
+                isDark: isDark
+            )
+        case .png:
+            return try await IPadMarkdownExportService.shared.exportLongImagePNG(
+                markdown: markdown,
+                title: title,
+                sourceURL: sourceURL,
+                theme: activeCommunityTheme,
+                isDark: isDark
+            )
         }
+    }
+
+    private func runExportAndShare() {
+        let sourceURL = document.url
+        let selectedFormat = format
+        controller.runShare(
+            isProtected: { appLock.isNoteContentProtected(sourceURL) },
+            onProtected: { dismiss() },
+            export: { try await buildExportURL(for: selectedFormat) }
+        )
+    }
+
+    private func runPrint() {
+        let sourceURL = document.url
+        let title = documentTitle
+        controller.runPrint(
+            jobName: title,
+            isProtected: { appLock.isNoteContentProtected(sourceURL) },
+            onProtected: { dismiss() },
+            export: { try await buildExportURL(for: .pdf) }
+        )
     }
 }

@@ -46,6 +46,7 @@ enum IPadMarkdownExportFormat: String, CaseIterable, Identifiable, Sendable {
 
 enum IPadMarkdownExportError: LocalizedError, Equatable {
     case unreadableDocument
+    case cloudUnavailable
     case emptyPDFOutput
     case emptyPNGOutput
     case writeFailed
@@ -54,6 +55,8 @@ enum IPadMarkdownExportError: LocalizedError, Equatable {
         switch self {
         case .unreadableDocument:
             return String(localized: "Could not read this Markdown document.")
+        case .cloudUnavailable:
+            return String(localized: "This file is stored in iCloud and has not finished downloading.")
         case .emptyPDFOutput:
             return String(localized: "Could not render PDF output for this document.")
         case .emptyPNGOutput:
@@ -87,6 +90,45 @@ final class IPadMarkdownExportService: NSObject, WKNavigationDelegate {
             .replacingOccurrences(of: ":", with: "-")
             .trimmingCharacters(in: .whitespacesAndNewlines)
         return cleaned.isEmpty ? "Leafspan-Document" : cleaned
+    }
+
+    nonisolated static func readExportableMarkdown(
+        at url: URL,
+        isEvicted: (URL) -> Bool = { IPadCoordinatedFileReader.isEvictedPlaceholder(at: $0) },
+        triggerDownload: (URL) -> Void = {
+            let target = LeafspanCloudFileInspector.downloadTargetURL(for: $0)
+            try? FileManager.default.startDownloadingUbiquitousItem(at: target)
+        }
+    ) throws -> String {
+        let standardized = url.standardizedFileURL
+        guard !LeafspanPathSecurity.isSymbolicLink(at: standardized) else {
+            throw IPadMarkdownExportError.unreadableDocument
+        }
+        if isEvicted(standardized) {
+            triggerDownload(standardized)
+            throw IPadMarkdownExportError.cloudUnavailable
+        }
+        return try IPadCoordinatedFileReader.loadMarkdown(from: standardized).draft
+    }
+
+    static func loadFreshMarkdownForExport(
+        document: LeafspanDocument,
+        flushPendingEdits: @MainActor (LeafspanDocument) async -> Void = {
+            await IPadWorkspaceSaveLifecycle.flushPendingEditsAndWait(for: $0)
+        },
+        serializedRead: @MainActor (URL, @escaping @Sendable (URL) throws -> String) async throws -> String = { url, operation in
+            try await IPadMarkdownSaveCoordinator.shared.performSerializedMutation(
+                at: url,
+                mutatesDocument: false,
+                operation: operation
+            )
+        }
+    ) async throws -> String {
+        await flushPendingEdits(document)
+        try Task.checkCancellation()
+        return try await serializedRead(document.url.standardizedFileURL) { targetURL in
+            try Self.readExportableMarkdown(at: targetURL)
+        }
     }
 
     nonisolated static func renderStandaloneHTML(

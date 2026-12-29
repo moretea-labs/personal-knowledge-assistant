@@ -1076,3 +1076,15 @@
 "Discard Edits" = "Discard Edits";
 "Discard Preview Edits?" = "Discard Preview Edits?";
 "Unsaved changes to this mind map preview have not been imported as Markdown yet." = "Unsaved changes to this mind map preview have not been imported as Markdown yet.";
+
+/* Mind Map Export */
+"Export Mind Map" = "Export Mind Map";
+"Export OPML…" = "Export OPML…";
+"Export PNG Image…" = "Export PNG Image…";
+"Export PDF…" = "Export PDF…";
+"Mind Map Export Failed" = "Mind Map Export Failed";
+"This mind map has no nodes to export." = "This mind map has no nodes to export.";
+"This mind map is nested too deeply to export as OPML." = "This mind map is nested too deeply to export as OPML.";
+"This mind map is too large for a single PNG. Try PDF or OPML." = "This mind map is too large for a single PNG. Try PDF or OPML.";
+"Could not render this mind map for export." = "Could not render this mind map for export.";
+"Could not create export file." = "Could not create export file.";

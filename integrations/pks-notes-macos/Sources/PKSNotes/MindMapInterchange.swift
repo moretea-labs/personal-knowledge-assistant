@@ -112,36 +112,64 @@ enum MindMapInterchange {
     }
 
     static func exportOPML(_ markdown: String) throws -> Data {
-        let nodes = MindMapOutline.nodes(in: markdown)
-        guard !nodes.isEmpty else { throw Failure.empty }
-        guard nodes.allSatisfy({ $0.depth < 64 }) else { throw Failure.tooDeep }
-        var output = """
-        <?xml version="1.0" encoding="UTF-8"?>
-        <opml version="2.0">
-          <head><title>Leafspan Mind Map</title></head>
-          <body>
-        """
-        output += "\n"
-        var depthStack: [Int] = []
-        for node in nodes {
-            while let last = depthStack.last, last >= node.depth {
-                depthStack.removeLast()
-                output += String(repeating: "  ", count: depthStack.count + 2) + "</outline>\n"
+        do {
+            return try LeafspanOPMLMindMapExport.exportOPML(markdown)
+        } catch let shared as LeafspanOPMLMindMapExport.Failure {
+            throw mapSharedExportFailure(shared)
+        }
+    }
+
+    static func writeOPML(_ markdown: String, to destination: URL) async throws {
+        try await Task.detached(priority: .userInitiated) {
+            let data = try exportOPML(markdown)
+            let accessed = destination.startAccessingSecurityScopedResource()
+            defer {
+                if accessed {
+                    destination.stopAccessingSecurityScopedResource()
+                }
             }
-            let escapedTitle = MindMapOutline.escapeInlineText(node.title)
-            let title = escapedTitle == node.title
-                ? node.title
-                : String(try AttributedString(markdown: escapedTitle).characters)
-            output += String(repeating: "  ", count: depthStack.count + 2)
-                + "<outline text=\"\(xmlAttribute(title))\">\n"
-            depthStack.append(node.depth)
+            try LeafspanCoordinatedFileIO.coordinatedWrite(data, to: destination)
+        }.value
+    }
+
+    static func exportStatusLabel(forKind kind: String, language: AppLanguage) -> String {
+        switch kind {
+        case "mindnode":
+            return language.localized(en: "Exporting MindNode…", zh: "正在导出 MindNode…", ja: "MindNode を書き出し中…")
+        default:
+            return language.localized(en: "Exporting OPML…", zh: "正在导出 OPML…", ja: "OPML を書き出し中…")
         }
-        while !depthStack.isEmpty {
-            depthStack.removeLast()
-            output += String(repeating: "  ", count: depthStack.count + 2) + "</outline>\n"
+    }
+
+    static func exportCompletedLabel(forKind kind: String, language: AppLanguage) -> String {
+        switch kind {
+        case "mindnode":
+            return language.localized(en: "MindNode exported", zh: "MindNode 已导出", ja: "MindNode を書き出しました")
+        default:
+            return language.localized(en: "OPML exported", zh: "OPML 已导出", ja: "OPML を書き出しました")
         }
-        output += "  </body>\n</opml>\n"
-        return Data(output.utf8)
+    }
+
+    static func writeMindNodePackage(
+        _ markdown: String,
+        usingTemplate template: URL,
+        to destination: URL
+    ) async throws {
+        try await Task.detached(priority: .userInitiated) {
+            let accessedTemplate = template.startAccessingSecurityScopedResource()
+            defer {
+                if accessedTemplate {
+                    template.stopAccessingSecurityScopedResource()
+                }
+            }
+            let accessedDestination = destination.startAccessingSecurityScopedResource()
+            defer {
+                if accessedDestination {
+                    destination.stopAccessingSecurityScopedResource()
+                }
+            }
+            try MindNodePackage.exportOutline(markdown, usingTemplate: template, to: destination)
+        }.value
     }
 
     static func importOPML(from url: URL) throws -> String {
@@ -160,6 +188,13 @@ enum MindMapInterchange {
         }
     }
 
+    private static func mapSharedExportFailure(_ failure: LeafspanOPMLMindMapExport.Failure) -> Failure {
+        switch failure {
+        case .empty: .empty
+        case .tooDeep: .tooDeep
+        }
+    }
+
     private static func mapSharedFailure(_ failure: LeafspanOPMLMindMapImport.Failure) -> Failure {
         switch failure {
         case .empty: .emptyOutline
@@ -167,35 +202,5 @@ enum MindMapInterchange {
         case .tooLarge: .tooLarge
         case .tooDeep: .tooDeep
         }
-    }
-
-    private static func xmlAttribute(_ text: String) -> String {
-        var output = ""
-        output.reserveCapacity(text.utf8.count)
-        for scalar in text.unicodeScalars {
-            switch scalar.value {
-            case 0x00...0x08, 0x0B, 0x0C, 0x0E...0x1F:
-                continue
-            case 0x09:
-                output += "&#9;"
-            case 0x0A:
-                output += "&#10;"
-            case 0x0D:
-                output += "&#13;"
-            case 0x26:
-                output += "&amp;"
-            case 0x3C:
-                output += "&lt;"
-            case 0x3E:
-                output += "&gt;"
-            case 0x22:
-                output += "&quot;"
-            case 0x27:
-                output += "&apos;"
-            default:
-                output.unicodeScalars.append(scalar)
-            }
-        }
-        return output
     }
 }

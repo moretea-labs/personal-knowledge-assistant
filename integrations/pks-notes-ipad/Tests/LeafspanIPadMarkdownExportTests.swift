@@ -229,4 +229,91 @@ final class LeafspanIPadMarkdownExportTests: XCTestCase {
         XCTAssertTrue(html.contains("data:image/png;base64,\(pngData.base64EncodedString())"))
         XCTAssertFalse(html.contains("file://"))
     }
+
+    func testLoadFreshMarkdownForExportFlushesPendingEditsBeforeReading() async throws {
+        let dir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let noteURL = dir.appendingPathComponent("DraftNote.md").standardizedFileURL
+        try Data("# Stale Disk Copy".utf8).write(to: noteURL)
+        let doc = LeafspanDocument(url: noteURL, kind: .markdown, modifiedAt: Date())
+
+        let observer = NotificationCenter.default.addObserver(
+            forName: .leafspanDocumentFlushPendingEdits,
+            object: nil,
+            queue: .main
+        ) { notification in
+            let targetPath = (notification.object as? URL)?.standardizedFileURL.path
+            guard targetPath == noteURL.path else {
+                return
+            }
+            MainActor.assumeIsolated {
+                let snapshot = LeafspanMarkdownDocumentState(
+                    fileURL: noteURL,
+                    draft: "# Latest Live Draft\n\nUnsaved edits flushed.",
+                    diskModifiedAt: nil,
+                    textEncoding: .utf8,
+                    lineEnding: .lf
+                )
+                IPadMarkdownSaveCoordinator.shared.enqueueSave(snapshot, for: noteURL)
+            }
+        }
+        defer { NotificationCenter.default.removeObserver(observer) }
+
+        let exportedMarkdown = try await IPadMarkdownExportService.loadFreshMarkdownForExport(document: doc)
+        XCTAssertEqual(exportedMarkdown, "# Latest Live Draft\n\nUnsaved edits flushed.")
+    }
+
+    func testReadExportableMarkdownRejectsSymlinkAndEvictedCloudPlaceholder() throws {
+        let dir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let targetURL = dir.appendingPathComponent("RealNote.md")
+        try Data("# Real".utf8).write(to: targetURL)
+        let symlinkURL = dir.appendingPathComponent("LinkNote.md")
+        try FileManager.default.createSymbolicLink(at: symlinkURL, withDestinationURL: targetURL)
+
+        XCTAssertThrowsError(try IPadMarkdownExportService.readExportableMarkdown(at: symlinkURL)) { error in
+            XCTAssertEqual(error as? IPadMarkdownExportError, .unreadableDocument)
+        }
+
+        let evictedURL = dir.appendingPathComponent("CloudNote.md")
+        var downloadTriggeredCount = 0
+        XCTAssertThrowsError(
+            try IPadMarkdownExportService.readExportableMarkdown(
+                at: evictedURL,
+                isEvicted: { $0.standardizedFileURL == evictedURL.standardizedFileURL },
+                triggerDownload: { url in
+                    XCTAssertEqual(url.standardizedFileURL, evictedURL.standardizedFileURL)
+                    downloadTriggeredCount += 1
+                }
+            )
+        ) { error in
+            XCTAssertEqual(error as? IPadMarkdownExportError, .cloudUnavailable)
+        }
+        XCTAssertEqual(downloadTriggeredCount, 1)
+    }
+
+    func testExportControllerCancelsShareWhenNoteBecomesProtectedMidExport() async throws {
+        let dir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let controller = IPadPDFExportSheetController()
+        var isProtected = false
+        var protectedTriggered = false
+
+        controller.runShare(
+            isProtected: { isProtected },
+            onProtected: { protectedTriggered = true },
+            export: {
+                isProtected = true
+                return dir.appendingPathComponent("Exported.pdf")
+            }
+        )
+
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertTrue(protectedTriggered)
+        XCTAssertNil(controller.shareRequest)
+        XCTAssertFalse(controller.isWorking)
+    }
 }

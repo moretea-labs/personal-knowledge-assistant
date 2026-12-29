@@ -389,41 +389,7 @@ enum MindMapTitleEmphasis {
     }
 }
 
-enum MindMapExportBudget {
-    static let pngScale: CGFloat = 2
-    static let minimumPNGScale: CGFloat = 0.75
-    static let maxRasterPixels: CGFloat = 20_000_000
-
-    /// Keep normal exports at 2×, but automatically reduce scale for large maps
-    /// instead of failing after the user has already opened the export flow.
-    static func recommendedPNGScale(size: CGSize) -> CGFloat? {
-        guard size.width > 0, size.height > 0,
-              size.width.isFinite, size.height.isFinite else {
-            return nil
-        }
-        let area = size.width * size.height
-        guard area.isFinite, area > 0 else { return nil }
-        let budgetScale = sqrt(maxRasterPixels / area)
-        var scale = min(pngScale, budgetScale)
-        guard scale.isFinite else { return nil }
-        while scale >= minimumPNGScale, !allowsPNG(size: size, scale: scale) {
-            scale = scale.nextDown
-        }
-        guard scale.isFinite, scale >= minimumPNGScale else { return nil }
-        return scale
-    }
-
-    static func allowsPNG(size: CGSize, scale: CGFloat = pngScale) -> Bool {
-        guard size.width > 0, size.height > 0, scale > 0,
-              size.width.isFinite, size.height.isFinite, scale.isFinite else {
-            return false
-        }
-        let area = size.width * size.height
-        guard area.isFinite, area > 0 else { return false }
-        let pixels = area * scale * scale
-        return pixels.isFinite && pixels <= maxRasterPixels
-    }
-}
+typealias MindMapExportBudget = LeafspanMindMapExportBudget
 
 struct MindMapBranchDeleteCandidate: Equatable {
     let nodeID: Int

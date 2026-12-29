@@ -2726,6 +2726,7 @@ struct MindMapCanvas: View {
     }
 
     private func exportMindNode() {
+        guard !nodes.isEmpty, projectionIsCurrent, !isLayoutRebuilding, !isExportingMap else { return }
         let sourcePanel = NSOpenPanel()
         sourcePanel.title = language.text("Choose a MindNode Template")
         sourcePanel.message = language.text("A real MindNode document is needed to preserve native package structure. Verified package versions 7 and 9 are supported; the template remains unchanged.")
@@ -2734,37 +2735,71 @@ struct MindMapCanvas: View {
         sourcePanel.allowsMultipleSelection = false
         guard sourcePanel.runModal() == .OK, let template = sourcePanel.url else { return }
 
-        do {
-            try withSecurityScopedAccess(to: template) {
-                let savePanel = NSSavePanel()
-                savePanel.title = language.text("Export Native MindNode")
-                savePanel.directoryURL = template.deletingLastPathComponent()
-                savePanel.nameFieldStringValue = "Mind Map.mindnode"
-                savePanel.allowedContentTypes = [UTType(filenameExtension: "mindnode", conformingTo: .package) ?? .package]
-                guard savePanel.runModal() == .OK, let destination = savePanel.url else { return }
-                try withSecurityScopedAccess(to: destination) {
-                    try MindNodePackage.exportOutline(source, usingTemplate: template, to: destination)
-                }
-                interchangeError = language.text("New MindNode package exported. The original template and Markdown were not changed.")
-            }
-        } catch {
-            interchangeError = error.localizedDescription
+        let savePanel = NSSavePanel()
+        savePanel.title = language.text("Export Native MindNode")
+        savePanel.directoryURL = template.deletingLastPathComponent()
+        savePanel.nameFieldStringValue = "Mind Map.mindnode"
+        savePanel.allowedContentTypes = [UTType(filenameExtension: "mindnode", conformingTo: .package) ?? .package]
+        guard savePanel.runModal() == .OK, let destination = savePanel.url else { return }
+
+        let snapshot = source
+        runAsyncFileExport(
+            statusLabel: MindMapInterchange.exportStatusLabel(forKind: "mindnode", language: language),
+            completedMessage: MindMapInterchange.exportCompletedLabel(forKind: "mindnode", language: language)
+        ) {
+            try await MindMapInterchange.writeMindNodePackage(snapshot, usingTemplate: template, to: destination)
+            interchangeError = language.text("New MindNode package exported. The original template and Markdown were not changed.")
         }
     }
 
     private func exportOPML() {
-        do {
-            let data = try MindMapInterchange.exportOPML(source)
-            let panel = NSSavePanel()
-            panel.title = language.text("Export for MindNode (OPML)")
-            panel.allowedContentTypes = [UTType(filenameExtension: "opml") ?? .xml]
-            panel.nameFieldStringValue = "Mind Map.opml"
-            guard panel.runModal() == .OK, let url = panel.url else { return }
-            try withSecurityScopedAccess(to: url) {
-                try LeafspanCoordinatedFileIO.coordinatedWrite(data, to: url)
+        guard !nodes.isEmpty, projectionIsCurrent, !isLayoutRebuilding, !isExportingMap else { return }
+        let panel = NSSavePanel()
+        panel.title = language.text("Export for MindNode (OPML)")
+        panel.allowedContentTypes = [UTType(filenameExtension: "opml") ?? .xml]
+        panel.nameFieldStringValue = "Mind Map.opml"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+
+        let snapshot = source
+        runAsyncFileExport(
+            statusLabel: MindMapInterchange.exportStatusLabel(forKind: "opml", language: language),
+            completedMessage: MindMapInterchange.exportCompletedLabel(forKind: "opml", language: language)
+        ) {
+            try await MindMapInterchange.writeOPML(snapshot, to: url)
+        }
+    }
+
+    private func runAsyncFileExport(
+        statusLabel: String,
+        completedMessage: String,
+        operation: @escaping @MainActor () async throws -> Void
+    ) {
+        exportStatusDismissTask?.cancel()
+        isExportingMap = true
+        exportStatusMessage = statusLabel
+        exportTask = Task { @MainActor in
+            do {
+                try await operation()
+                guard !Task.isCancelled else {
+                    isExportingMap = false
+                    exportStatusMessage = nil
+                    return
+                }
+                isExportingMap = false
+                exportStatusMessage = completedMessage
+                exportStatusDismissTask = Task { @MainActor in
+                    try? await Task.sleep(for: .seconds(2))
+                    guard !Task.isCancelled else { return }
+                    exportStatusMessage = nil
+                }
+            } catch is CancellationError {
+                isExportingMap = false
+                exportStatusMessage = nil
+            } catch {
+                isExportingMap = false
+                exportStatusMessage = nil
+                interchangeError = error.localizedDescription
             }
-        } catch {
-            interchangeError = error.localizedDescription
         }
     }
 
@@ -2997,19 +3032,6 @@ struct MindMapCanvas: View {
             .padding(14)
             .accessibilityIdentifier("pks-mind-map-export-status")
         }
-    }
-
-    private func withSecurityScopedAccess<T>(
-        to url: URL,
-        perform operation: () throws -> T
-    ) rethrows -> T {
-        let didStartAccess = url.startAccessingSecurityScopedResource()
-        defer {
-            if didStartAccess {
-                url.stopAccessingSecurityScopedResource()
-            }
-        }
-        return try operation()
     }
 
     private func clampedZoom(_ value: CGFloat) -> CGFloat {

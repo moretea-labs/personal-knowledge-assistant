@@ -1076,3 +1076,15 @@
 "Discard Edits" = "変更を破棄";
 "Discard Preview Edits?" = "プレビューの変更を破棄しますか？";
 "Unsaved changes to this mind map preview have not been imported as Markdown yet." = "このマインドマッププレビューへの未保存の変更はまだ Markdown として読み込まれていません。";
+
+/* Mind Map Export */
+"Export Mind Map" = "マインドマップを書き出す";
+"Export OPML…" = "OPML を書き出す…";
+"Export PNG Image…" = "PNG 画像を書き出す…";
+"Export PDF…" = "PDF を書き出す…";
+"Mind Map Export Failed" = "マインドマップの書き出しに失敗しました";
+"This mind map has no nodes to export." = "書き出すノードがありません。";
+"This mind map is nested too deeply to export as OPML." = "階層が深すぎるため OPML として書き出せません。";
+"This mind map is too large for a single PNG. Try PDF or OPML." = "マップが大きすぎて 1 枚の PNG に収まりません。PDF または OPML をお試しください。";
+"Could not render this mind map for export." = "書き出し用にマインドマップをレンダリングできませんでした。";
+"Could not create export file." = "書き出しファイルを作成できませんでした。";

@@ -14,6 +14,8 @@ struct IPadMindMapCanvasOverlay: View {
     let hasSelection: Bool
     let showsSearchBar: Bool
     let showsMinimap: Bool
+    var showsExportButton: Bool = false
+    var isExporting: Bool = false
     let searchBar: AnyView?
     let minimap: AnyView?
     let selectedAvailability: LeafspanMindMapActionAvailability
@@ -24,6 +26,7 @@ struct IPadMindMapCanvasOverlay: View {
     let onZoomOut: () -> Void
     let onFit: () -> Void
     let onZoomIn: () -> Void
+    var onExport: ((IPadMindMapExportFormat) -> Void)? = nil
     let onAddChild: () -> Void
     let onAddSibling: () -> Void
     let onBeginRename: () -> Void
@@ -175,6 +178,16 @@ struct IPadMindMapCanvasOverlay: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel(String(localized: "Zoom In"))
                 .accessibilityIdentifier("leafspan.mindmap.canvas.zoomIn")
+
+                if showsExportButton, let onExport {
+                    IPadMindMapExportMenuButton(
+                        isExporting: isExporting,
+                        isDisabled: false,
+                        accessibilityID: "leafspan.mindmap.canvas.export",
+                        minimumTargetSize: LeafspanDesignMetrics.minimumInteractiveTarget,
+                        onExport: onExport
+                    )
+                }
             }
             .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
             .overlay(

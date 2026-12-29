@@ -380,7 +380,8 @@ struct ExternalMindMapImportView: View {
                         onCommit: { transaction in
                             markdown = transaction.afterSource
                             selectionRequest = transaction.afterSelectionID
-                        }
+                        },
+                        allowsExport: false
                     )
                 } else {
                     ProgressView()
