@@ -213,7 +213,6 @@ struct WorkspaceCloudStatusBadgeView: View {
 
     @ViewBuilder
     private func cloudPopoverContent(badge: BadgeDescriptor) -> some View {
-        let zh = language.resolved == .simplifiedChinese
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
                 Image(systemName: badge.symbol)
@@ -247,21 +246,21 @@ struct WorkspaceCloudStatusBadgeView: View {
 
             HStack(spacing: 8) {
                 if badge.canDownload {
-                    Button(zh ? "下载到本地" : "Download") {
+                    Button(language.localized(en: "Download", zh: "下载到本地", ja: "ローカルにダウンロード")) {
                         observer.requestDownload()
                     }
                     .controlSize(.small)
                     .buttonStyle(.borderedProminent)
                 }
 
-                Button(zh ? "刷新状态" : "Refresh") {
+                Button(language.localized(en: "Refresh", zh: "刷新状态", ja: "更新")) {
                     observer.refreshNow()
                 }
                 .controlSize(.small)
                 .disabled(observer.isRefreshing)
 
                 if let url {
-                    Button(zh ? "在访达显示" : "Show in Finder") {
+                    Button(language.localized(en: "Show in Finder", zh: "在访达显示", ja: "Finder で表示")) {
                         NSWorkspace.shared.activateFileViewerSelecting([url])
                         showingPopover = false
                     }
@@ -290,98 +289,101 @@ struct WorkspaceCloudStatusBadgeView: View {
         let canDownload: Bool
     }
 
+    private func makeBadge(
+        symbol: String,
+        color: Color,
+        title: (en: String, zh: String, ja: String),
+        detail: (en: String, zh: String, ja: String),
+        tooltip: (en: String, zh: String, ja: String),
+        canDownload: Bool,
+        overrideDetail: String? = nil
+    ) -> BadgeDescriptor {
+        BadgeDescriptor(
+            symbol: symbol,
+            color: color,
+            title: language.localized(en: title.en, zh: title.zh, ja: title.ja),
+            detail: overrideDetail ?? language.localized(en: detail.en, zh: detail.zh, ja: detail.ja),
+            tooltip: language.localized(en: tooltip.en, zh: tooltip.zh, ja: tooltip.ja),
+            canDownload: canDownload
+        )
+    }
+
     private func descriptor(for status: LeafspanCloudFileStatus) -> BadgeDescriptor? {
-        let zh = language.resolved == .simplifiedChinese
         switch status {
         case .local:
             return nil
         case .downloaded:
             if observer.hasRemoteChange {
-                return BadgeDescriptor(
+                return makeBadge(
                     symbol: "icloud.and.arrow.down",
                     color: .accentColor,
-                    title: zh ? "检测到云端更新" : "Cloud update detected",
-                    detail: zh
-                        ? "当前文件位于云盘同步目录，系统报告远端内容有变更。点击下方可刷新状态或触发下载。"
-                        : "This file is in a cloud-synced folder and the provider reported remote changes.",
-                    tooltip: zh ? "检测到云端更新（点击查看详情）" : "Cloud update detected (click for details)",
+                    title: ("Cloud update detected", "检测到云端更新", "クラウド更新を検出"),
+                    detail: ("This file is in a cloud-synced folder and the provider reported remote changes.", "当前文件位于云盘同步目录，系统报告远端内容有变更。点击下方可刷新状态或触发下载。", "このファイルはクラウド同期フォルダ内にあり、リモートの変更が報告されています。"),
+                    tooltip: ("Cloud update detected (click for details)", "检测到云端更新（点击查看详情）", "クラウド更新を検出（クリックして詳細表示）"),
                     canDownload: true
                 )
             }
-            return BadgeDescriptor(
+            return makeBadge(
                 symbol: "icloud",
                 color: .secondary,
-                title: zh ? "云盘已同步" : "Cloud synced",
-                detail: zh
-                    ? "当前文件已缓存在本地，由 iCloud / 云盘自动保持同步。"
-                    : "This file is stored locally and kept in sync by your cloud provider.",
-                tooltip: zh ? "云盘已同步（点击查看详情）" : "Cloud synced (click for details)",
+                title: ("Cloud synced", "云盘已同步", "クラウド同期済み"),
+                detail: ("This file is stored locally and kept in sync by your cloud provider.", "当前文件已缓存在本地，由 iCloud / 云盘自动保持同步。", "このファイルはローカルに保存され、クラウドプロバイダによって自動同期されます。"),
+                tooltip: ("Cloud synced (click for details)", "云盘已同步（点击查看详情）", "クラウド同期済み（クリックして詳細表示）"),
                 canDownload: false
             )
         case .metadataOnly:
-            return BadgeDescriptor(
+            return makeBadge(
                 symbol: "icloud.and.arrow.down",
                 color: .orange,
-                title: zh ? "云端占位文件" : "Cloud placeholder",
-                detail: zh
-                    ? "文件内容尚未下载到本地磁盘，打开或切换时可能需要等待云盘下载。"
-                    : "File content is not yet downloaded locally. Opening it waits for the cloud provider.",
-                tooltip: zh ? "云端占位文件（点击查看详情）" : "Cloud placeholder (click for details)",
+                title: ("Cloud placeholder", "云端占位文件", "クラウド未ダウンロード"),
+                detail: ("File content is not yet downloaded locally. Opening it waits for the cloud provider.", "文件内容尚未下载到本地磁盘，打开或切换时可能需要等待云盘下载。", "ファイル内容はまだローカルにダウンロードされていません。開くにはダウンロード完了が必要です。"),
+                tooltip: ("Cloud placeholder (click for details)", "云端占位文件（点击查看详情）", "クラウド未ダウンロード（クリックして詳細表示）"),
                 canDownload: true
             )
         case .downloading:
-            return BadgeDescriptor(
+            return makeBadge(
                 symbol: "arrow.triangle.2.circlepath.icloud",
                 color: .accentColor,
-                title: zh ? "正在从云端下载…" : "Downloading from cloud…",
-                detail: zh
-                    ? "系统正在从云端拉取最新内容，下载完成后将自动刷新。"
-                    : "The system is downloading this file from the cloud.",
-                tooltip: zh ? "正在从云端下载…（点击查看详情）" : "Downloading from cloud… (click for details)",
+                title: ("Downloading from cloud…", "正在从云端下载…", "クラウドからダウンロード中…"),
+                detail: ("The system is downloading this file from the cloud.", "系统正在从云端拉取最新内容，下载完成后将自动刷新。", "クラウドから最新の内容をダウンロードしています。完了すると自動更新されます。"),
+                tooltip: ("Downloading from cloud… (click for details)", "正在从云端下载…（点击查看详情）", "クラウドからダウンロード中…（クリックして詳細表示）"),
                 canDownload: false
             )
         case .downloadFailed(let message):
-            return BadgeDescriptor(
+            return makeBadge(
                 symbol: "exclamationmark.icloud.fill",
                 color: .red,
-                title: zh ? "云端下载失败" : "Cloud download failed",
-                detail: message.isEmpty
-                    ? (zh ? "未能从云端下载该文件，请检查网络后重试。" : "Could not download this file from the cloud. Check your connection and retry.")
-                    : message,
-                tooltip: zh ? "云端下载失败（点击重试）" : "Cloud download failed (click to retry)",
-                canDownload: true
+                title: ("Cloud download failed", "云端下载失败", "クラウドダウンロード失敗"),
+                detail: ("Could not download this file from the cloud. Check your connection and retry.", "未能从云端下载该文件，请检查网络后重试。", "クラウドからダウンロードできませんでした。接続を確認して再試行してください。"),
+                tooltip: ("Cloud download failed (click to retry)", "云端下载失败（点击重试）", "クラウドダウンロード失敗（クリックして再試行）"),
+                canDownload: true,
+                overrideDetail: message.isEmpty ? nil : message
             )
         case .conflict(let count):
-            return BadgeDescriptor(
+            return makeBadge(
                 symbol: "exclamationmark.icloud",
                 color: .red,
-                title: zh ? "检测到 \(count) 个云端冲突" : "\(count) cloud conflict(s)",
-                detail: zh
-                    ? "云端存在多个冲突版本，建议在访达中核对并合并后再继续编辑。"
-                    : "Multiple cloud conflict versions exist. Review them in Finder before editing.",
-                tooltip: zh ? "检测到 \(count) 个云端冲突版本（点击查看详情）" : "\(count) cloud conflict(s) (click for details)",
+                title: ("\(count) cloud conflict(s)", "检测到 \(count) 个云端冲突", "クラウド競合 \(count) 件"),
+                detail: ("Multiple cloud conflict versions exist. Review them in Finder before editing.", "云端存在多个冲突版本，建议在访达中核对并合并后再继续编辑。", "複数の競合バージョンがあります。編集する前に Finder で確認して統合してください。"),
+                tooltip: ("\(count) cloud conflict(s) (click for details)", "检测到 \(count) 个云端冲突版本（点击查看详情）", "クラウド競合 \(count) 件（クリックして詳細表示）"),
                 canDownload: false
             )
         case .permissionRevoked:
-            return BadgeDescriptor(
+            return makeBadge(
                 symbol: "lock.icloud",
                 color: .red,
-                title: zh ? "云盘目录权限失效" : "Cloud folder permission needed",
-                detail: zh
-                    ? "Leafspan 暂时无法访问该云盘目录，请重新选择笔记库目录以恢复读写。"
-                    : "Leafspan can no longer access this cloud folder. Re-select the vault to restore access.",
-                tooltip: zh ? "云盘目录访问权限失效（点击查看详情）" : "Cloud folder permission needed (click for details)",
+                title: ("Cloud folder permission needed", "云盘目录权限失效", "クラウドフォルダの権限が必要"),
+                detail: ("Leafspan can no longer access this cloud folder. Re-select the vault to restore access.", "Leafspan 暂时无法访问该云盘目录，请重新选择笔记库目录以恢复读写。", "このクラウドフォルダにアクセスできません。フォルダを再選択してアクセス権を復元してください。"),
+                tooltip: ("Cloud folder permission needed (click for details)", "云盘目录访问权限失效（点击查看详情）", "クラウドフォルダの権限が必要（クリックして詳細表示）"),
                 canDownload: false
             )
         case .providerSyncUnknown:
-            return BadgeDescriptor(
+            return makeBadge(
                 symbol: "externaldrive.badge.icloud",
                 color: .secondary,
-                title: zh ? "第三方云盘同步中" : "Third-party cloud sync",
-                detail: zh
-                    ? "文件已保存在本地，同步状态由第三方云盘客户端后台管理。"
-                    : "Saved locally and managed in the background by a third-party cloud provider.",
-                tooltip: zh ? "已本地保存（由第三方云盘后台同步，点击查看）" : "Saved locally (third-party cloud sync)",
+                title: ("Third-party cloud sync", "第三方云盘同步中", "サードパーティクラウド同期"),
+                detail: ("Saved locally and managed in the background by a third-party cloud provider.", "文件已保存在本地，同步状态由第三方云盘客户端后台管理。", "ローカルに保存されており、サードパーティ製クラウドアプリがバックグラウンドで同期を管理しています。"),
+                tooltip: ("Saved locally (third-party cloud sync)", "已本地保存（由第三方云盘后台同步，点击查看）", "ローカル保存済み（サードパーティ同期）"),
                 canDownload: false
             )
         }
@@ -448,16 +450,15 @@ enum WorkspaceCloudDownloadActions {
         for plan: FolderCloudDownloadPlan,
         language: AppLanguage
     ) -> String? {
-        let zh = language.resolved == .simplifiedChinese
         switch plan {
         case .hidden:
             return nil
         case .knownCount(let count):
-            return zh ? "下载此文件夹到本地 (\(count))" : "Download Folder Locally (\(count))"
+            return language.localized(en: "Download Folder Locally (\(count))", zh: "下载此文件夹到本地 (\(count))", ja: "このフォルダをローカルにダウンロード (\(count))")
         case .atLeastCount(let count):
-            return zh ? "下载此文件夹到本地 (\(count)+)" : "Download Folder Locally (\(count)+)"
+            return language.localized(en: "Download Folder Locally (\(count)+)", zh: "下载此文件夹到本地 (\(count)+)", ja: "このフォルダをローカルにダウンロード (\(count)+)")
         case .unscanned:
-            return zh ? "下载此文件夹到本地" : "Download Folder Locally"
+            return language.localized(en: "Download Folder Locally", zh: "下载此文件夹到本地", ja: "このフォルダをローカルにダウンロード")
         }
     }
 
@@ -471,26 +472,24 @@ enum WorkspaceCloudDownloadActions {
     }
 
     static func downloadFile(_ url: URL, model: NotesModel, language: AppLanguage) {
-        let zh = language.resolved == .simplifiedChinese
         let name = url.deletingPathExtension().lastPathComponent
-        model.message = zh ? "正在从云端下载：\(name)…" : "Downloading from cloud: \(name)…"
+        model.message = language.localized(en: "Downloading from cloud: \(name)…", zh: "正在从云端下载：\(name)…", ja: "クラウドからダウンロード中：\(name)…")
         Task { [weak model] in
             do {
                 try await Task.detached(priority: .userInitiated) {
                     try await WorkspaceFiles.hydrateUbiquitousItemIfNeeded(url, timeout: .seconds(30))
                 }.value
                 model?.markFilesDownloaded([url])
-                model?.message = zh ? "已下载到本地：\(name)" : "Downloaded locally: \(name)"
+                model?.message = language.localized(en: "Downloaded locally: \(name)", zh: "已下载到本地：\(name)", ja: "ローカルにダウンロード済み：\(name)")
             } catch {
-                model?.message = zh ? "云端下载失败：\(name)" : "Cloud download failed: \(name)"
+                model?.message = language.localized(en: "Cloud download failed: \(name)", zh: "云端下载失败：\(name)", ja: "クラウドダウンロード失敗：\(name)")
             }
         }
     }
 
     static func downloadFolder(_ folder: URL, model: NotesModel, language: AppLanguage) {
-        let zh = language.resolved == .simplifiedChinese
         let folderName = folder.lastPathComponent
-        model.message = zh ? "正在扫描云端文件：\(folderName)…" : "Scanning cloud files: \(folderName)…"
+        model.message = language.localized(en: "Scanning cloud files: \(folderName)…", zh: "正在扫描云端文件：\(folderName)…", ja: "クラウドファイルをスキャン中：\(folderName)…")
         let onBatchDownloaded: @MainActor @Sendable ([URL]) -> Void = { [weak model] batch in
             model?.markFilesDownloaded(batch)
         }
@@ -505,13 +504,15 @@ enum WorkspaceCloudDownloadActions {
                 return found
             }.value
             guard !pending.isEmpty else {
-                model?.message = zh ? "文件夹已全部在本地：\(folderName)" : "Folder already local: \(folderName)"
+                model?.message = language.localized(en: "Folder already local: \(folderName)", zh: "文件夹已全部在本地：\(folderName)", ja: "フォルダはすべてローカルに保存済み：\(folderName)")
                 return
             }
             let totalCount = pending.count
-            model?.message = zh
-                ? "正在从云端下载 \(totalCount) 个文件（\(folderName)）…"
-                : "Downloading \(totalCount) cloud file(s) from \(folderName)…"
+            model?.message = language.localized(
+                en: "Downloading \(totalCount) cloud file(s) from \(folderName)…",
+                zh: "正在从云端下载 \(totalCount) 个文件（\(folderName)）…",
+                ja: "\(folderName) から \(totalCount) 個のクラウドファイルをダウンロード中…"
+            )
             let result = await Task.detached(priority: .utility) { () -> (completedCount: Int, remainingCount: Int, failedCount: Int) in
                 let fm = FileManager.default
                 var failedCount = 0
@@ -549,17 +550,23 @@ enum WorkspaceCloudDownloadActions {
                 return (completedCount, remaining.count, failedCount)
             }.value
             if result.remainingCount == 0 && result.failedCount == 0 {
-                model?.message = zh
-                    ? "已下载 \(result.completedCount) 个文件到本地（\(folderName)）"
-                    : "Downloaded \(result.completedCount) file(s) locally (\(folderName))"
+                model?.message = language.localized(
+                    en: "Downloaded \(result.completedCount) file(s) locally (\(folderName))",
+                    zh: "已下载 \(result.completedCount) 个文件到本地（\(folderName)）",
+                    ja: "\(result.completedCount) 個のファイルをローカルにダウンロード済み（\(folderName)）"
+                )
             } else if result.failedCount > 0 {
-                model?.message = zh
-                    ? "已完成 \(result.completedCount)/\(totalCount) 个文件，\(result.failedCount) 个触发下载失败，请检查网络或重试"
-                    : "Downloaded \(result.completedCount)/\(totalCount); \(result.failedCount) failed to start downloading"
+                model?.message = language.localized(
+                    en: "Downloaded \(result.completedCount)/\(totalCount); \(result.failedCount) failed to start downloading",
+                    zh: "已完成 \(result.completedCount)/\(totalCount) 个文件，\(result.failedCount) 个触发下载失败，请检查网络或重试",
+                    ja: "\(result.completedCount)/\(totalCount) 完了、\(result.failedCount) 件のダウンロード開始に失敗しました"
+                )
             } else {
-                model?.message = zh
-                    ? "已完成 \(result.completedCount)/\(totalCount) 个文件，其余仍在后台下载"
-                    : "Downloaded \(result.completedCount)/\(totalCount); remaining files continue in background"
+                model?.message = language.localized(
+                    en: "Downloaded \(result.completedCount)/\(totalCount); remaining files continue in background",
+                    zh: "已完成 \(result.completedCount)/\(totalCount) 个文件，其余仍在后台下载",
+                    ja: "\(result.completedCount)/\(totalCount) 完了、残りはバックグラウンドで継続中"
+                )
             }
         }
     }
@@ -594,7 +601,7 @@ struct WorkspaceCloudFileDownloadMenuItem: View {
     var body: some View {
         if isCloudOnly {
             Button(
-                language.resolved == .simplifiedChinese ? "下载到本地" : "Download Locally",
+                language.localized(en: "Download Locally", zh: "下载到本地", ja: "ローカルにダウンロード"),
                 systemImage: "icloud.and.arrow.down"
             ) {
                 WorkspaceCloudDownloadActions.downloadFile(url, model: model, language: language)

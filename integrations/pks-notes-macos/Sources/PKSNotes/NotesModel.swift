@@ -1607,9 +1607,11 @@ final class NotesModel: ObservableObject {
             let alert = NSAlert()
             let language = AppLanguage.current
             alert.messageText = language.text("Unsaved Markdown changes")
-            alert.informativeText = language.resolved == .simplifiedChinese
-                ? "离开此笔记前保存对「\(title)」的更改？"
-                : "Save changes to \(title) before leaving this note?"
+            alert.informativeText = language.localized(
+                en: "Save changes to \(title) before leaving this note?",
+                zh: "离开此笔记前保存对「\(title)」的更改？",
+                ja: "このノートを閉じる前に「\(title)」への変更を保存しますか？"
+            )
             alert.addButton(withTitle: language.text("Save"))
             alert.addButton(withTitle: language.text("Cancel"))
             alert.addButton(withTitle: language.text("Discard Changes"))
@@ -1723,9 +1725,11 @@ final class NotesModel: ObservableObject {
             let alert = NSAlert()
             let language = AppLanguage.current
             alert.messageText = language.text("Unsaved Markdown changes")
-            alert.informativeText = language.resolved == .simplifiedChinese
-                ? "保存这个未命名草稿，还是丢弃它？"
-                : "Save this unnamed draft to the selected directory, or discard it?"
+            alert.informativeText = language.localized(
+                en: "Save this unnamed draft to the selected directory, or discard it?",
+                zh: "保存这个未命名草稿，还是丢弃它？",
+                ja: "この無題の下書きを選択したフォルダに保存しますか、それとも破棄しますか？"
+            )
             alert.addButton(withTitle: language.text("Save"))
             alert.addButton(withTitle: language.text("Discard Changes"))
             alert.addButton(withTitle: language.text("Cancel"))
@@ -2047,9 +2051,11 @@ final class NotesModel: ObservableObject {
                   (info.st_mode & mode_t(S_IFMT)) == mode_t(S_IFREG),
                   scope != nil || FileManager.default.isReadableFile(atPath: file.path) else {
                 scope?.stopAccessingSecurityScopedResource()
-                self.message = AppLanguage.current.resolved == .simplifiedChinese
-                    ? "无法读取这个临时文件。请重新选择其所在文件夹以授权访问。"
-                    : "This temporary file is not readable. Choose its folder again to grant access."
+                self.message = AppLanguage.current.localized(
+                    en: "This temporary file is not readable. Choose its folder again to grant access.",
+                    zh: "无法读取这个临时文件。请重新选择其所在文件夹以授权访问。",
+                    ja: "この一時ファイルを読み込めません。アクセス権を許可するためフォルダを再選択してください。"
+                )
                 return
             }
 
@@ -2066,9 +2072,11 @@ final class NotesModel: ObservableObject {
                     self.presentTransientExternalFile(file, body: loaded.decoded.textNormalizedLF, source: source, matchedQuery: resolvedQuery, securityScope: scope)
                 } catch {
                     scope?.stopAccessingSecurityScopedResource()
-                    self.message = AppLanguage.current.resolved == .simplifiedChinese
-                        ? "无法打开这个临时 Markdown 文件。"
-                        : "Could not open this temporary Markdown file."
+                    self.message = AppLanguage.current.localized(
+                        en: "Could not open this temporary Markdown file.",
+                        zh: "无法打开这个临时 Markdown 文件。",
+                        ja: "この一時 Markdown ファイルを開けませんでした。"
+                    )
                 }
             } else {
                 self.presentTransientExternalFile(file, body: "", source: source, matchedQuery: resolvedQuery, securityScope: scope)
@@ -4095,9 +4103,11 @@ final class NotesModel: ObservableObject {
             return
         }
         cancelPendingLibraryWorkspaceOpen()
-        message = AppLanguage.current.resolved == .simplifiedChinese
-            ? "该搜索结果没有可离线访问的本地文件"
-            : "This search result has no local file available offline."
+        message = AppLanguage.current.localized(
+            en: "This search result has no local file available offline.",
+            zh: "该搜索结果没有可离线访问的本地文件",
+            ja: "この検索結果にはオフラインで利用できるローカルファイルがありません。"
+        )
     }
 
     private func openWorkspaceSearchResult(_ file: URL, hit: SearchHit, query resolvedQuery: String) {

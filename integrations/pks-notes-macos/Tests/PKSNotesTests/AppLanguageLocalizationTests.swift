@@ -49,4 +49,24 @@ final class AppLanguageLocalizationTests: XCTestCase {
         XCTAssertEqual(AppLanguage.simplifiedChinese.text("Refresh"), "刷新")
         XCTAssertEqual(AppLanguage.japanese.text("Refresh"), "更新")
     }
+
+    func testLocalizedInlineHelperAndCloudDownloadMenuTitle() {
+        XCTAssertEqual(AppLanguage.english.localized(en: "Download", zh: "下载", ja: "ダウンロード"), "Download")
+        XCTAssertEqual(AppLanguage.simplifiedChinese.localized(en: "Download", zh: "下载", ja: "ダウンロード"), "下载")
+        XCTAssertEqual(AppLanguage.japanese.localized(en: "Download", zh: "下载", ja: "ダウンロード"), "ダウンロード")
+
+        XCTAssertEqual(
+            WorkspaceCloudDownloadActions.folderMenuTitle(for: .knownCount(3), language: .english),
+            "Download Folder Locally (3)"
+        )
+        XCTAssertEqual(
+            WorkspaceCloudDownloadActions.folderMenuTitle(for: .knownCount(3), language: .simplifiedChinese),
+            "下载此文件夹到本地 (3)"
+        )
+        XCTAssertEqual(
+            WorkspaceCloudDownloadActions.folderMenuTitle(for: .knownCount(3), language: .japanese),
+            "このフォルダをローカルにダウンロード (3)"
+        )
+        XCTAssertNil(WorkspaceCloudDownloadActions.folderMenuTitle(for: .hidden, language: .japanese))
+    }
 }

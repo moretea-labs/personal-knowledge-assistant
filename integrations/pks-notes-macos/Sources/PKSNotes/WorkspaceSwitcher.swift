@@ -105,7 +105,7 @@ struct WorkspaceSwitcher: View {
 
             if let onOpenCloudDrive, !cloudDrives.isEmpty {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(language.resolved == .simplifiedChinese ? "云盘工作区" : "Cloud Drives")
+                    Text(language.localized(en: "Cloud Drives", zh: "云盘工作区", ja: "クラウドドライブ"))
                         .font(.system(size: 10.5, weight: .semibold))
                         .foregroundStyle(.secondary)
                         .padding(.horizontal, 10)

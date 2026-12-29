@@ -146,7 +146,7 @@ struct PKSNotesApp: App {
                     NotificationCenter.default.post(name: NotesMenuEvent.newWhiteboard, object: nil)
                 }
                 .keyboardShortcut("w", modifiers: [.command, .option])
-                Button(language.resolved == .simplifiedChinese ? "语音听写 / 闪记" : "Voice Dictation & Capture") { NotificationCenter.default.post(name: NotesMenuEvent.voiceQuickCapture, object: nil) }.keyboardShortcut("v", modifiers: [.command, .option])
+                Button(language.localized(en: "Voice Dictation & Capture", zh: "语音听写 / 闪记", ja: "音声入力・クイックメモ")) { NotificationCenter.default.post(name: NotesMenuEvent.voiceQuickCapture, object: nil) }.keyboardShortcut("v", modifiers: [.command, .option])
                 Menu(language.text("Import Mind Map")) {
                     Button(language.text("Import XMind File…")) {
                         NotificationCenter.default.post(name: NotesMenuEvent.importXMind, object: nil)
@@ -1320,8 +1320,8 @@ struct NotesWindow: View {
                 if model.loadingNote, let requested = model.requestedNote {
                     ProgressView()
                         .controlSize(.small)
-                        .help("\(model.loadingNoteFromCloud ? (language.resolved == .simplifiedChinese ? "正在从云端下载…" : "Downloading from cloud…") : language.text("Opening note…")) \(requested.deletingPathExtension().lastPathComponent)")
-                        .accessibilityLabel(model.loadingNoteFromCloud ? (language.resolved == .simplifiedChinese ? "正在从云端下载…" : "Downloading from cloud…") : language.text("Opening note…"))
+                        .help("\(model.loadingNoteFromCloud ? language.localized(en: "Downloading from cloud…", zh: "正在从云端下载…", ja: "クラウドからダウンロード中…") : language.text("Opening note…")) \(requested.deletingPathExtension().lastPathComponent)")
+                        .accessibilityLabel(model.loadingNoteFromCloud ? language.localized(en: "Downloading from cloud…", zh: "正在从云端下载…", ja: "クラウドからダウンロード中…") : language.text("Opening note…"))
                         .accessibilityIdentifier("pks-note-open-progress")
                 } else if let path = model.fileOperationInProgress {
                     ProgressView()
@@ -1500,9 +1500,11 @@ struct NotesWindow: View {
                                 Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.06),
                                 in: RoundedRectangle(cornerRadius: 4, style: .continuous)
                             )
-                            .help(language.resolved == .simplifiedChinese
-                                  ? "仅本次打开，不会加入工作区或在下次启动恢复。"
-                                  : "Open for this session only. It is not added to the Workspace or restored next launch.")
+                            .help(language.localized(
+                                en: "Open for this session only. It is not added to the Workspace or restored next launch.",
+                                zh: "仅本次打开，不会加入工作区或在下次启动恢复。",
+                                ja: "今回のセッションのみで開いています。ワークスペースには追加されず、次回起動時には復元されません。"
+                            ))
 
                         Button {
                             model.closeTransientExternalDocument()
@@ -3039,9 +3041,11 @@ struct NotesWindow: View {
         pdfCaptureCommentary = ""
         let pdfBaseName = pdf.deletingPathExtension().lastPathComponent
         pdfCaptureCreatesNewNote = (model.selected == nil || model.externalBody != nil) && model.backlinks.isEmpty
-        pdfCaptureNewNoteTitle = language.resolved == .simplifiedChinese
-            ? "\(pdfBaseName) · 笔记"
-            : "\(pdfBaseName) Notes"
+        pdfCaptureNewNoteTitle = language.localized(
+            en: "\(pdfBaseName) Notes",
+            zh: "\(pdfBaseName) · 笔记",
+            ja: "\(pdfBaseName) ノート"
+        )
         if model.root != nil && !model.isTransientExternalDocument {
             model.loadRelationships()
         }
@@ -4413,8 +4417,8 @@ struct NotesWindow: View {
                     .frame(width: 20, height: 20)
                     .padding(.trailing, 4)
                     .allowsHitTesting(false)
-                    .help(language.resolved == .simplifiedChinese ? "尚未下载到本地，点击后将先从云端下载。" : "Not downloaded locally yet. Clicking will download from cloud first.")
-                    .accessibilityLabel(language.resolved == .simplifiedChinese ? "尚未下载到本地，点击后将先从云端下载。" : "Not downloaded locally yet. Clicking will download from cloud first.")
+                    .help(language.localized(en: "Not downloaded locally yet. Clicking will download from cloud first.", zh: "尚未下载到本地，点击后将先从云端下载。", ja: "まだローカルにダウンロードされていません。クリックするとクラウドからダウンロードします。"))
+                    .accessibilityLabel(language.localized(en: "Not downloaded locally yet. Clicking will download from cloud first.", zh: "尚未下载到本地，点击后将先从云端下载。", ja: "まだローカルにダウンロードされていません。クリックするとクラウドからダウンロードします。"))
                     .accessibilityIdentifier("pks-note-cloud-only-\(row.item.name)")
             }
         }
@@ -5540,7 +5544,7 @@ struct NotesWindow: View {
                         }
                         let templates = workspaceTemplates
                         if !templates.isEmpty {
-                            Menu(language.resolved == .simplifiedChinese ? "从模板新建" : "New from Template", systemImage: "doc.on.doc") {
+                            Menu(language.localized(en: "New from Template", zh: "从模板新建", ja: "テンプレートから新規作成"), systemImage: "doc.on.doc") {
                                 ForEach(templates) { template in
                                     Button(template.name) {
                                         createNoteFromTemplateInWorkspace(template)
@@ -6269,34 +6273,44 @@ struct NotesWindow: View {
     @MainActor
     private func openDroppedDocumentFiles(_ urls: [URL]) -> Bool {
         guard urls.count == 1, let dropped = urls.first?.standardizedFileURL else {
-            model.message = language.resolved == .simplifiedChinese
-                ? "一次只能拖入一个文件。"
-                : "Drop one file at a time."
+            model.message = language.localized(
+                en: "Drop one file at a time.",
+                zh: "一次只能拖入一个文件。",
+                ja: "一度にドロップできるファイルは 1 つだけです。"
+            )
             return false
         }
         guard !model.loadingNote, model.fileOperationInProgress == nil else {
-            model.message = language.resolved == .simplifiedChinese
-                ? "当前文件操作完成后再打开拖入的文件。"
-                : "Finish the current file operation before opening a dropped file."
+            model.message = language.localized(
+                en: "Finish the current file operation before opening a dropped file.",
+                zh: "当前文件操作完成后再打开拖入的文件。",
+                ja: "現在のファイル操作が完了してからドロップしたファイルを開いてください。"
+            )
             return false
         }
         var isDirectory: ObjCBool = false
         guard FileManager.default.fileExists(atPath: dropped.path, isDirectory: &isDirectory) else {
-            model.message = language.resolved == .simplifiedChinese
-                ? "拖入的文件已不存在。"
-                : "The dropped file is no longer available."
+            model.message = language.localized(
+                en: "The dropped file is no longer available.",
+                zh: "拖入的文件已不存在。",
+                ja: "ドロップされたファイルはもう存在しません。"
+            )
             return false
         }
         guard !isDirectory.boolValue else {
-            model.message = language.resolved == .simplifiedChinese
-                ? "这里不能打开文件夹；请拖入 Markdown、PDF 或图片文件。"
-                : "Folders cannot be opened here. Drop a Markdown, PDF, or image file."
+            model.message = language.localized(
+                en: "Folders cannot be opened here. Drop a Markdown, PDF, or image file.",
+                zh: "这里不能打开文件夹；请拖入 Markdown、PDF 或图片文件。",
+                ja: "ここではフォルダを開けません。Markdown、PDF、または画像ファイルをドロップしてください。"
+            )
             return false
         }
         guard WorkspaceFiles.opensInsideLeafspan(dropped) else {
-            model.message = language.resolved == .simplifiedChinese
-                ? "此文件类型需由默认 App 打开；请使用文件右键菜单。"
-                : "This file type opens with its default app; use the file context menu instead."
+            model.message = language.localized(
+                en: "This file type opens with its default app; use the file context menu instead.",
+                zh: "此文件类型需由默认 App 打开；请使用文件右键菜单。",
+                ja: "このファイル形式はデフォルトアプリで開きます。コンテキストメニューを使用してください。"
+            )
             return false
         }
         // Outside-Workspace files are session-only overlays. They do not replace
@@ -6977,7 +6991,7 @@ struct NotesWindow: View {
                 && model.externalBody == nil {
                 VStack(spacing: 12) {
                     ProgressView().controlSize(.small)
-                    Text(model.loadingNoteFromCloud ? (language.resolved == .simplifiedChinese ? "正在从云端下载…" : "Downloading from cloud…") : language.text("Opening note…"))
+                    Text(model.loadingNoteFromCloud ? language.localized(en: "Downloading from cloud…", zh: "正在从云端下载…", ja: "クラウドからダウンロード中…") : language.text("Opening note…"))
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                 }
@@ -7083,9 +7097,9 @@ struct NotesWindow: View {
         .overlay(alignment: .top) {
             if documentFileDropTargeted {
                 Label(
-                    language.resolved == .simplifiedChinese
-                        ? (model.isDirty ? "请先保存当前笔记" : "在 Leafspan 中打开")
-                        : (model.isDirty ? "Save the current note first" : "Open in Leafspan"),
+                    model.isDirty
+                        ? language.localized(en: "Save the current note first", zh: "请先保存当前笔记", ja: "先に現在のノートを保存してください")
+                        : language.localized(en: "Open in Leafspan", zh: "在 Leafspan 中打开", ja: "Leafspan で開く"),
                     systemImage: model.isDirty ? "exclamationmark.circle" : "arrow.down.doc"
                 )
                 .font(.system(size: 11.5, weight: .medium))
@@ -7102,7 +7116,7 @@ struct NotesWindow: View {
             if let opening = model.openingNoteName, model.selected != nil {
                 HStack(spacing: 7) {
                     ProgressView().controlSize(.mini)
-                    Text("\(model.loadingNoteFromCloud ? (language.resolved == .simplifiedChinese ? "正在从云端下载…" : "Downloading from cloud…") : language.text("Opening note…")) \(opening)")
+                    Text("\(model.loadingNoteFromCloud ? language.localized(en: "Downloading from cloud…", zh: "正在从云端下载…", ja: "クラウドからダウンロード中…") : language.text("Opening note…")) \(opening)")
                         .font(.caption)
                         .lineLimit(1)
                 }

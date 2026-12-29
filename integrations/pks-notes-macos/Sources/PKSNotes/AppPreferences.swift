@@ -85,6 +85,18 @@ enum AppLanguage: String, CaseIterable, Identifiable {
         }
     }
 
+    /// Selects an inline localized string across English, Simplified Chinese, and Japanese.
+    func localized(en: String, zh: String, ja: String) -> String {
+        switch resolved {
+        case .simplifiedChinese:
+            return zh
+        case .japanese:
+            return ja
+        case .english, .system:
+            return en
+        }
+    }
+
     static let zhHans: [String: String] = AppLanguageSimplifiedChineseCore.entries
         .merging(AppLanguageSimplifiedChineseFeatures.entries) { _, rhs in rhs }
 

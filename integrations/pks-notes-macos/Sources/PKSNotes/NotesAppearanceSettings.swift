@@ -73,18 +73,20 @@ struct NotesAppearanceSettings: View {
 
             settingsGroup(title: language.text("Markdown Editor")) {
                 Picker(language.text("Editor Engine"), selection: $editorEngineModeRaw) {
-                    Text(language.resolved == .simplifiedChinese ? "所见即所得（默认）" : "Live Preview (Default)")
+                    Text(language.localized(en: "Live Preview (Default)", zh: "所见即所得（默认）", ja: "ライブプレビュー（デフォルト）"))
                         .tag(LeafspanMarkdownEditorEngineMode.livePreview.rawValue)
-                    Text(language.resolved == .simplifiedChinese ? "经典源码与分栏" : "Classic Source & Split")
+                    Text(language.localized(en: "Classic Source & Split", zh: "经典源码与分栏", ja: "クラシックソース＆分割"))
                         .tag(LeafspanMarkdownEditorEngineMode.classicSource.rawValue)
                 }
                 .pickerStyle(.segmented)
                 .accessibilityIdentifier("pks-editor-engine-setting")
 
                 Text(
-                    language.resolved == .simplifiedChinese
-                        ? "所见即所得直接以 Typora 风格阅读与编辑，并隐藏顶部编辑/分栏/阅读切换栏；切换为经典模式可恢复源码与分栏视图。"
-                        : "Live Preview uses a single Typora-style surface for reading and writing and hides the toolbar Edit / Split / Read bar. Switch to Classic to restore Source & Split views."
+                    language.localized(
+                        en: "Live Preview uses a single Typora-style surface for reading and writing and hides the toolbar Edit / Split / Read bar. Switch to Classic to restore Source & Split views.",
+                        zh: "所见即所得直接以 Typora 风格阅读与编辑，并隐藏顶部编辑/分栏/阅读切换栏；切换为经典模式可恢复源码与分栏视图。",
+                        ja: "ライブプレビューは Typora スタイルの単一画面で閲覧と編集を行い、ツールバーの編集／分割／閲覧切替を非表示にします。クラシックに切り替えるとソースと分割表示が戻ります。"
+                    )
                 )
                 .font(.caption)
                 .foregroundStyle(.secondary)
@@ -279,19 +281,7 @@ struct NotesAppearanceSettings: View {
                     .buttonStyle(.plain)
             }
             ScrollView {
-                Markdown(language.resolved == .simplifiedChinese ? """
-                # 第一章：课程笔记
-
-                ## 重点与例证
-
-                阅读时可以标记**关键概念**，并保留[参考资料](https://example.org)。
-
-                > 将重要原文和自己的理解放在一起。
-
-                - 整理本章的核心观点
-                - 记录需要复习的内容
-
-                """ : """
+                Markdown(language.localized(en: """
                 # Chapter Notes
 
                 ## Ideas and evidence
@@ -303,7 +293,31 @@ struct NotesAppearanceSettings: View {
                 - Summarize the main ideas
                 - Review the open questions
 
-                """)
+                """, zh: """
+                # 第一章：课程笔记
+
+                ## 重点与例证
+
+                阅读时可以标记**关键概念**，并保留[参考资料](https://example.org)。
+
+                > 将重要原文和自己的理解放在一起。
+
+                - 整理本章的核心观点
+                - 记录需要复习的内容
+
+                """, ja: """
+                # 第1章：講義ノート
+
+                ## 要点と例証
+
+                読みながら**重要な概念**をマークし、[参考資料](https://example.org)を残せます。
+
+                > 重要な引用と自分の解釈を並べて記録しましょう。
+
+                - この章の核心となる考えをまとめる
+                - 復習が必要な項目を書き留める
+
+                """))
                     .markdownTheme(.pksReading(candidate, fontAdjustment: 0, lineAdjustment: 0))
                     .font(.system(size: candidate.typography.bodySize, design: candidate.typography.design))
                     .frame(maxWidth: .infinity, alignment: .leading)

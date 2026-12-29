@@ -92,10 +92,6 @@ struct LeafspanExpandableTableBlock: View {
     @Environment(\.leafspanInsideExpandedRichBlock) private var insideExpandedRichBlock
     @State private var isHovering = false
 
-    private var isChinese: Bool {
-        language.resolved == .simplifiedChinese
-    }
-
     var body: some View {
         ZStack(alignment: .topTrailing) {
             ScrollView(.horizontal) {
@@ -123,8 +119,8 @@ struct LeafspanExpandableTableBlock: View {
                 .padding(.top, 5)
                 .padding(.trailing, 5)
                 .opacity(isHovering ? 1 : 0.45)
-                .help(isChinese ? "展开查看宽表格" : "Expand table")
-                .accessibilityLabel(isChinese ? "展开查看宽表格" : "Expand table")
+                .help(language.localized(en: "Expand table", zh: "展开查看宽表格", ja: "ワイドテーブルを展開"))
+                .accessibilityLabel(language.localized(en: "Expand table", zh: "展开查看宽表格", ja: "ワイドテーブルを展開"))
                 .accessibilityIdentifier("leafspan.table.expand")
             }
         }
@@ -143,6 +139,7 @@ struct LiveRichBlockExpandButton: View {
     let theme: NotesTheme
     let isChinese: Bool
 
+    @Environment(\.notesLanguage) private var language
     @Environment(\.leafspanRichBlockExpand) private var expandRichBlock
 
     private var payload: LeafspanExpandedRichBlock? {
@@ -175,8 +172,8 @@ struct LiveRichBlockExpandButton: View {
                     .background(Capsule(style: .continuous).fill(theme.codeBackground.opacity(0.9)))
             }
             .buttonStyle(.plain)
-            .help(isChinese ? "在内容区展开" : "Expand in content area")
-            .accessibilityLabel(isChinese ? "在内容区展开" : "Expand in content area")
+            .help(language.localized(en: "Expand in content area", zh: "在内容区展开", ja: "コンテンツエリアで展開"))
+            .accessibilityLabel(language.localized(en: "Expand in content area", zh: "在内容区展开", ja: "コンテンツエリアで展開"))
             .accessibilityIdentifier("leafspan.liveRichBlock.expand")
         }
     }
@@ -280,6 +277,7 @@ private struct LeafspanMathExpandedView: View {
     let source: String
     let theme: NotesTheme
     let isChinese: Bool
+    @Environment(\.notesLanguage) private var language
     let onClose: () -> Void
 
     @StateObject private var rendererController = LeafspanRichWebBlockController()
@@ -315,21 +313,21 @@ private struct LeafspanMathExpandedView: View {
                         }
                         .buttonStyle(.plain)
                         .keyboardShortcut("-", modifiers: [])
-                        .help(isChinese ? "缩小 (-)" : "Zoom out (-)")
+                        .help(language.localized(en: "Zoom out (-)", zh: "缩小 (-)", ja: "縮小 (-)"))
 
                         Button { rendererController.fitDiagramToViewport() } label: {
                             ExpandedToolbarIcon(systemName: "arrow.down.right.and.arrow.up.left", theme: theme)
                         }
                         .buttonStyle(.plain)
                         .keyboardShortcut("0", modifiers: [])
-                        .help(isChinese ? "居中适配窗口 (0)" : "Fit to window (0)")
+                        .help(language.localized(en: "Fit to window (0)", zh: "居中适配窗口 (0)", ja: "ウィンドウに合わせる (0)"))
 
                         Button { rendererController.zoomIn() } label: {
                             ExpandedToolbarIcon(systemName: "plus.magnifyingglass", theme: theme)
                         }
                         .buttonStyle(.plain)
                         .keyboardShortcut("=", modifiers: [])
-                        .help(isChinese ? "放大 (+)" : "Zoom in (+)")
+                        .help(language.localized(en: "Zoom in (+)", zh: "放大 (+)", ja: "拡大 (+)"))
                     }
                     .padding(.trailing, 4)
                 }
@@ -342,8 +340,8 @@ private struct LeafspanMathExpandedView: View {
                     } label: {
                         Label(
                             showingSource
-                                ? (isChinese ? "显示公式" : "Show formula")
-                                : (isChinese ? "显示 LaTeX 源码" : "Show LaTeX source"),
+                                ? (language.localized(en: "Show formula", zh: "显示公式", ja: "数式を表示"))
+                                : (language.localized(en: "Show LaTeX source", zh: "显示 LaTeX 源码", ja: "LaTeX ソースを表示")),
                             systemImage: showingSource ? "function" : "chevron.left.forwardslash.chevron.right"
                         )
                     }
@@ -355,8 +353,8 @@ private struct LeafspanMathExpandedView: View {
                     } label: {
                         Label(
                             copiedSource
-                                ? (isChinese ? "已复制源码" : "Source copied")
-                                : (isChinese ? "复制 LaTeX" : "Copy LaTeX"),
+                                ? (language.localized(en: "Source copied", zh: "已复制源码", ja: "ソースをコピーしました"))
+                                : (language.localized(en: "Copy LaTeX", zh: "复制 LaTeX", ja: "LaTeX をコピー")),
                             systemImage: copiedSource ? "checkmark" : "doc.on.doc"
                         )
                     }
@@ -364,16 +362,16 @@ private struct LeafspanMathExpandedView: View {
                     if !showingSource {
                         Divider()
                         Button { rendererController.copyRenderedImage() } label: {
-                            Label(isChinese ? "复制图片" : "Copy image", systemImage: "photo.on.rectangle")
+                            Label(language.localized(en: "Copy image", zh: "复制图片", ja: "画像をコピー"), systemImage: "photo.on.rectangle")
                         }
                         Button { rendererController.exportPNG() } label: {
-                            Label(isChinese ? "导出 PNG" : "Export PNG", systemImage: "square.and.arrow.down")
+                            Label(language.localized(en: "Export PNG", zh: "导出 PNG", ja: "PNG を書き出す"), systemImage: "square.and.arrow.down")
                         }
                         Button { rendererController.exportPDF() } label: {
-                            Label(isChinese ? "导出 PDF" : "Export PDF", systemImage: "doc")
+                            Label(language.localized(en: "Export PDF", zh: "导出 PDF", ja: "PDF を書き出す"), systemImage: "doc")
                         }
                         Button { rendererController.resetZoom() } label: {
-                            Label(isChinese ? "实际大小" : "Actual size", systemImage: "1.magnifyingglass")
+                            Label(language.localized(en: "Actual size", zh: "实际大小", ja: "実際のサイズ"), systemImage: "1.magnifyingglass")
                         }
                     }
                 } label: {
@@ -388,7 +386,7 @@ private struct LeafspanMathExpandedView: View {
                 }
                 .buttonStyle(.plain)
                 .keyboardShortcut(.cancelAction)
-                .help(isChinese ? "关闭" : "Close")
+                .help(language.localized(en: "Close", zh: "关闭", ja: "閉じる"))
             }
             .padding(.top, 12)
             .padding(.trailing, 12)
@@ -407,13 +405,13 @@ private struct LeafspanMathExpandedView: View {
             onClose: onClose
         ))
         .alert(
-            isChinese ? "操作失败" : "Action failed",
+            language.localized(en: "Action failed", zh: "操作失败", ja: "操作に失敗しました"),
             isPresented: Binding(
                 get: { rendererController.errorMessage != nil },
                 set: { if !$0 { rendererController.errorMessage = nil } }
             )
         ) {
-            Button(isChinese ? "好" : "OK", role: .cancel) {
+            Button(language.localized(en: "OK", zh: "好", ja: "OK"), role: .cancel) {
                 rendererController.errorMessage = nil
             }
         } message: {
@@ -428,6 +426,7 @@ private struct LeafspanTableExpandedView: View {
     let markdown: String
     let theme: NotesTheme
     let isChinese: Bool
+    @Environment(\.notesLanguage) private var language
     let onClose: () -> Void
 
     @State private var zoomScale: CGFloat = 1.0
@@ -490,7 +489,7 @@ private struct LeafspanTableExpandedView: View {
                     }
                     .buttonStyle(.plain)
                     .keyboardShortcut("-", modifiers: [])
-                    .help(isChinese ? "缩小 (-)" : "Zoom out (-)")
+                    .help(language.localized(en: "Zoom out (-)", zh: "缩小 (-)", ja: "縮小 (-)"))
 
                     Button { resetView() } label: {
                         Text("\(zoomPercent)%")
@@ -501,7 +500,7 @@ private struct LeafspanTableExpandedView: View {
                     }
                     .buttonStyle(.plain)
                     .keyboardShortcut("0", modifiers: [])
-                    .help(isChinese ? "重置缩放与居中 (0)" : "Reset zoom & center (0)")
+                    .help(language.localized(en: "Reset zoom & center (0)", zh: "重置缩放与居中 (0)", ja: "ズームをリセットして中央揃え (0)"))
 
                     Button {
                         zoomScale = LeafspanRichBlockZoomPolicy.zoomIn(
@@ -513,7 +512,7 @@ private struct LeafspanTableExpandedView: View {
                     }
                     .buttonStyle(.plain)
                     .keyboardShortcut("=", modifiers: [])
-                    .help(isChinese ? "放大 (+)" : "Zoom in (+)")
+                    .help(language.localized(en: "Zoom in (+)", zh: "放大 (+)", ja: "拡大 (+)"))
                 }
                 .padding(.trailing, 4)
 
@@ -528,14 +527,14 @@ private struct LeafspanTableExpandedView: View {
                     )
                 }
                 .buttonStyle(.plain)
-                .help(isChinese ? "复制 Markdown 表格" : "Copy Markdown table")
+                .help(language.localized(en: "Copy Markdown table", zh: "复制 Markdown 表格", ja: "Markdown テーブルをコピー"))
 
                 Button(action: onClose) {
                     ExpandedToolbarIcon(systemName: "xmark", theme: theme)
                 }
                 .buttonStyle(.plain)
                 .keyboardShortcut(.cancelAction)
-                .help(isChinese ? "关闭" : "Close")
+                .help(language.localized(en: "Close", zh: "关闭", ja: "閉じる"))
             }
             .padding(.top, 12)
             .padding(.trailing, 12)
@@ -567,6 +566,7 @@ private struct LeafspanImageExpandedView: View {
     let title: String
     let theme: NotesTheme
     let isChinese: Bool
+    @Environment(\.notesLanguage) private var language
     let onClose: () -> Void
 
     @State private var image: NSImage?
@@ -641,7 +641,7 @@ private struct LeafspanImageExpandedView: View {
                             Image(systemName: "photo.badge.exclamationmark")
                                 .font(.system(size: 28, weight: .light))
                                 .foregroundStyle(.secondary)
-                            Text(isChinese ? "无法加载原图" : "Could not load full-resolution image")
+                            Text(language.localized(en: "Could not load full-resolution image", zh: "无法加载原图", ja: "高解像度画像を読み込めませんでした"))
                                 .font(.subheadline)
                                 .foregroundStyle(.secondary)
                         }
@@ -703,14 +703,14 @@ private struct LeafspanImageExpandedView: View {
                     }
                     .buttonStyle(.plain)
                     .keyboardShortcut("-", modifiers: [])
-                    .help(isChinese ? "缩小 (-)" : "Zoom out (-)")
+                    .help(language.localized(en: "Zoom out (-)", zh: "缩小 (-)", ja: "縮小 (-)"))
 
                     Button { fitToWindow() } label: {
                         ExpandedToolbarIcon(systemName: "arrow.down.right.and.arrow.up.left", theme: theme)
                     }
                     .buttonStyle(.plain)
                     .keyboardShortcut("0", modifiers: [])
-                    .help(isChinese ? "居中适配窗口 (0)" : "Fit to window (0)")
+                    .help(language.localized(en: "Fit to window (0)", zh: "居中适配窗口 (0)", ja: "ウィンドウに合わせる (0)"))
 
                     Button {
                         zoomScale = LeafspanRichBlockZoomPolicy.zoomIn(
@@ -723,7 +723,7 @@ private struct LeafspanImageExpandedView: View {
                     }
                     .buttonStyle(.plain)
                     .keyboardShortcut("=", modifiers: [])
-                    .help(isChinese ? "放大 (+)" : "Zoom in (+)")
+                    .help(language.localized(en: "Zoom in (+)", zh: "放大 (+)", ja: "拡大 (+)"))
                 }
                 .padding(.trailing, 4)
 
@@ -740,7 +740,7 @@ private struct LeafspanImageExpandedView: View {
                     )
                 }
                 .buttonStyle(.plain)
-                .help(isChinese ? "复制图片" : "Copy image")
+                .help(language.localized(en: "Copy image", zh: "复制图片", ja: "画像をコピー"))
             }
 
             Button(action: onClose) {
@@ -748,7 +748,7 @@ private struct LeafspanImageExpandedView: View {
             }
             .buttonStyle(.plain)
             .keyboardShortcut(.cancelAction)
-            .help(isChinese ? "关闭" : "Close")
+            .help(language.localized(en: "Close", zh: "关闭", ja: "閉じる"))
         }
     }
 
