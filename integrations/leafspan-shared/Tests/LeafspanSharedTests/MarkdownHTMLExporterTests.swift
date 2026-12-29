@@ -1,5 +1,5 @@
 import Foundation
-import LeafspanShared
+@testable import LeafspanShared
 import XCTest
 
 final class MarkdownHTMLExporterTests: XCTestCase {
@@ -395,5 +395,102 @@ final class MarkdownHTMLExporterTests: XCTestCase {
             )
         )
         XCTAssertTrue(darkHTML.contains("--bg: #11223344;"))
+    }
+
+    func testInlineRichAssetsEmbedsLocalRasterImagesAndEnforcesSecurityAndBudgetGuards() throws {
+        let rootDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("leafspan-html-inline-img-\(UUID().uuidString)", isDirectory: true)
+        let noteDir = rootDir.appendingPathComponent("Vault/Notes", isDirectory: true)
+        let attachDir = noteDir.appendingPathComponent("attachments", isDirectory: true)
+        let outsideDir = rootDir.appendingPathComponent("Outside", isDirectory: true)
+        try FileManager.default.createDirectory(at: attachDir, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: outsideDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: rootDir) }
+
+        let pngBytes = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])
+        let jpgBytes = Data([0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10])
+        let webpBytes = Data("RIFF\u{00}\u{00}\u{00}\u{00}WEBP".utf8)
+        let outsideBytes = Data([0x89, 0x50, 0x4E, 0x47, 0x01, 0x02, 0x03])
+
+        let pngFile = attachDir.appendingPathComponent("Screen Shot.png")
+        let jpgFile = attachDir.appendingPathComponent("photo.JPG")
+        let webpFile = attachDir.appendingPathComponent("banner.webp")
+        let svgFile = attachDir.appendingPathComponent("icon.svg")
+        let outsideFile = outsideDir.appendingPathComponent("secret.png")
+        let symlinkFile = attachDir.appendingPathComponent("escape.png")
+        let cloudPlaceholder = attachDir.appendingPathComponent(".evicted.png.icloud")
+
+        try pngBytes.write(to: pngFile)
+        try jpgBytes.write(to: jpgFile)
+        try webpBytes.write(to: webpFile)
+        try Data("<svg onload=alert(1)></svg>".utf8).write(to: svgFile)
+        try outsideBytes.write(to: outsideFile)
+        try FileManager.default.createSymbolicLink(at: symlinkFile, withDestinationURL: outsideFile)
+        try Data().write(to: cloudPlaceholder)
+
+        let noteURL = noteDir.appendingPathComponent("Study.md")
+        let md = """
+        Inline encoded: ![Chart](attachments/Screen%20Shot.png)
+        Repeated encoded: ![Chart Again](attachments/Screen%20Shot.png)
+        Reference JPEG: ![Photo][ref-jpg]
+        Angle WebP: ![Banner](<attachments/banner.webp>)
+        Unsupported SVG: ![Vector](attachments/icon.svg)
+        Traversal outside: ![Escape](../../Outside/secret.png)
+        Symlink outside: ![Link](attachments/escape.png)
+        Evicted cloud: ![Cloud](attachments/evicted.png)
+        Remote stays remote: ![Remote](https://example.com/a.png)
+
+        [ref-jpg]: attachments/photo.JPG
+        """
+
+        let standaloneHTML = LeafspanMarkdownHTMLExporter.renderHTML(
+            markdown: md,
+            options: LeafspanMarkdownExportOptions(
+                title: "Standalone Images",
+                documentBaseURL: noteURL,
+                richAssetsDirectory: nil,
+                inlineRichAssets: true
+            )
+        )
+
+        XCTAssertTrue(standaloneHTML.contains("data:image/png;base64,\(pngBytes.base64EncodedString())"))
+        XCTAssertTrue(standaloneHTML.contains("data:image/jpeg;base64,\(jpgBytes.base64EncodedString())"))
+        XCTAssertTrue(standaloneHTML.contains("data:image/webp;base64,\(webpBytes.base64EncodedString())"))
+        XCTAssertFalse(standaloneHTML.contains("data:image/svg+xml"))
+        XCTAssertFalse(standaloneHTML.contains(outsideBytes.base64EncodedString()))
+        XCTAssertFalse(standaloneHTML.contains("file://\(pngFile.path)"))
+        XCTAssertTrue(standaloneHTML.contains("src=\"https://example.com/a.png\""))
+
+        // Non-inline render mode keeps file:// URLs intact for local WKWebView rendering.
+        let renderHTML = LeafspanMarkdownHTMLExporter.renderHTML(
+            markdown: md,
+            options: LeafspanMarkdownExportOptions(
+                title: "WebView Images",
+                documentBaseURL: noteURL,
+                richAssetsDirectory: nil,
+                inlineRichAssets: false
+            )
+        )
+        XCTAssertFalse(renderHTML.contains("data:image/png;base64,\(pngBytes.base64EncodedString())"))
+        XCTAssertTrue(renderHTML.contains("Screen%20Shot.png"))
+
+        // Without documentBaseURL, file:// URLs are never read from disk.
+        let noBaseHTML = LeafspanMarkdownHTMLExporter.renderHTML(
+            markdown: "![Abs](\(pngFile.absoluteString))",
+            options: LeafspanMarkdownExportOptions(
+                title: "No Base URL",
+                documentBaseURL: nil,
+                richAssetsDirectory: nil,
+                inlineRichAssets: true
+            )
+        )
+        XCTAssertFalse(noBaseHTML.contains("data:image/png;base64"))
+
+        // Budget enforcement caches repeated images and rejects oversized assets.
+        let inliner = LeafspanMarkdownHTMLAssetInliner(maxSingleImageBytes: 7, maxTotalBytes: 8)
+        XCTAssertNil(inliner.inlineDataURIIfSafe(for: "attachments/Screen%20Shot.png", baseURL: noteURL)) // 8 bytes > maxSingle 7
+        XCTAssertNotNil(inliner.inlineDataURIIfSafe(for: "attachments/photo.JPG", baseURL: noteURL)) // 6 bytes <= 7, remaining 2
+        XCTAssertNotNil(inliner.inlineDataURIIfSafe(for: "attachments/photo.JPG", baseURL: noteURL)) // cached hit
+        XCTAssertNil(inliner.inlineDataURIIfSafe(for: "attachments/banner.webp", baseURL: noteURL)) // exceeds remaining 2 bytes
     }
 }

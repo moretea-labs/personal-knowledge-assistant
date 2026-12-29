@@ -38,7 +38,13 @@ public enum LeafspanMarkdownHTMLExporter {
 
         let (frontmatter, bodyWithoutFM) = LeafspanTagAndFrontmatterParser.extractFrontmatterAndBody(from: normalized)
         let (referenceMap, bodyClean) = extractReferenceDefinitions(from: bodyWithoutFM)
-        let rendered = renderBlocks(bodyClean, references: referenceMap, baseURL: options.documentBaseURL)
+        let assetInliner = options.inlineRichAssets ? LeafspanMarkdownHTMLAssetInliner() : nil
+        let rendered = renderBlocks(
+            bodyClean,
+            references: referenceMap,
+            baseURL: options.documentBaseURL,
+            assetInliner: assetInliner
+        )
 
         let bgHex = resolveColor(options.theme?.colors.canvas, isDark: options.isDark, fallback: options.isDark ? "#111318" : "#FFFFFF")
         let surfaceHex = resolveColor(options.theme?.colors.codeBackground, isDark: options.isDark, fallback: options.isDark ? "#1B1F27" : "#F6F8FA")
@@ -316,7 +322,8 @@ public enum LeafspanMarkdownHTMLExporter {
     private static func renderBlocks(
         _ markdown: String,
         references: [String: String],
-        baseURL: URL?
+        baseURL: URL?,
+        assetInliner: LeafspanMarkdownHTMLAssetInliner?
     ) -> BlockRenderResult {
         let lines = markdown.components(separatedBy: "\n")
         var out: [String] = []
@@ -337,7 +344,7 @@ public enum LeafspanMarkdownHTMLExporter {
                 hasMath = true
                 out.append(consumeDisplayMathBlock(lines: lines, index: &i, trimmed: trimmed))
             } else if let heading = parseHeading(trimmed) {
-                let inline = renderInline(heading.text, references: references, baseURL: baseURL)
+                let inline = renderInline(heading.text, references: references, baseURL: baseURL, assetInliner: assetInliner)
                 if inline.hasMath { hasMath = true }
                 out.append("<h\(heading.level)>\(inline.html)</h\(heading.level)>")
                 i += 1
@@ -345,15 +352,15 @@ public enum LeafspanMarkdownHTMLExporter {
                 out.append("<hr>")
                 i += 1
             } else if trimmed.hasPrefix(">") {
-                out.append(consumeBlockquote(lines: lines, index: &i, references: references, baseURL: baseURL, hasMath: &hasMath, hasMermaid: &hasMermaid))
+                out.append(consumeBlockquote(lines: lines, index: &i, references: references, baseURL: baseURL, assetInliner: assetInliner, hasMath: &hasMath, hasMermaid: &hasMermaid))
             } else if trimmed.contains("|"), i + 1 < lines.count, isTableSeparator(lines[i + 1]) {
-                out.append(consumeGFMTable(lines: lines, index: &i, headerLine: trimmed, references: references, baseURL: baseURL, hasMath: &hasMath))
+                out.append(consumeGFMTable(lines: lines, index: &i, headerLine: trimmed, references: references, baseURL: baseURL, assetInliner: assetInliner, hasMath: &hasMath))
             } else if isUnorderedListLine(trimmed) {
-                out.append(consumeUnorderedList(lines: lines, index: &i, references: references, baseURL: baseURL, hasMath: &hasMath))
+                out.append(consumeUnorderedList(lines: lines, index: &i, references: references, baseURL: baseURL, assetInliner: assetInliner, hasMath: &hasMath))
             } else if isOrderedListLine(trimmed) {
-                out.append(consumeOrderedList(lines: lines, index: &i, references: references, baseURL: baseURL, hasMath: &hasMath))
+                out.append(consumeOrderedList(lines: lines, index: &i, references: references, baseURL: baseURL, assetInliner: assetInliner, hasMath: &hasMath))
             } else {
-                out.append(consumeParagraph(lines: lines, index: &i, references: references, baseURL: baseURL, hasMath: &hasMath))
+                out.append(consumeParagraph(lines: lines, index: &i, references: references, baseURL: baseURL, assetInliner: assetInliner, hasMath: &hasMath))
             }
         }
 
@@ -460,6 +467,7 @@ public enum LeafspanMarkdownHTMLExporter {
         index i: inout Int,
         references: [String: String],
         baseURL: URL?,
+        assetInliner: LeafspanMarkdownHTMLAssetInliner?,
         hasMath: inout Bool,
         hasMermaid: inout Bool
     ) -> String {
@@ -471,7 +479,7 @@ public enum LeafspanMarkdownHTMLExporter {
             quoteLines.append(content)
             i += 1
         }
-        let inner = renderBlocks(quoteLines.joined(separator: "\n"), references: references, baseURL: baseURL)
+        let inner = renderBlocks(quoteLines.joined(separator: "\n"), references: references, baseURL: baseURL, assetInliner: assetInliner)
         if inner.hasMath { hasMath = true }
         if inner.hasMermaid { hasMermaid = true }
         return "<blockquote>\(inner.html)</blockquote>"
@@ -483,6 +491,7 @@ public enum LeafspanMarkdownHTMLExporter {
         headerLine: String,
         references: [String: String],
         baseURL: URL?,
+        assetInliner: LeafspanMarkdownHTMLAssetInliner?,
         hasMath: inout Bool
     ) -> String {
         let headerCells = splitTableRow(headerLine)
@@ -496,7 +505,7 @@ public enum LeafspanMarkdownHTMLExporter {
         }
         var tableHTML = "<table><thead><tr>"
         for cell in headerCells {
-            let r = renderInline(cell, references: references, baseURL: baseURL)
+            let r = renderInline(cell, references: references, baseURL: baseURL, assetInliner: assetInliner)
             if r.hasMath { hasMath = true }
             tableHTML += "<th>\(r.html)</th>"
         }
@@ -505,7 +514,7 @@ public enum LeafspanMarkdownHTMLExporter {
             tableHTML += "<tr>"
             for colIdx in 0..<max(headerCells.count, row.count) {
                 let cell = colIdx < row.count ? row[colIdx] : ""
-                let r = renderInline(cell, references: references, baseURL: baseURL)
+                let r = renderInline(cell, references: references, baseURL: baseURL, assetInliner: assetInliner)
                 if r.hasMath { hasMath = true }
                 tableHTML += "<td>\(r.html)</td>"
             }
@@ -520,6 +529,7 @@ public enum LeafspanMarkdownHTMLExporter {
         index i: inout Int,
         references: [String: String],
         baseURL: URL?,
+        assetInliner: LeafspanMarkdownHTMLAssetInliner?,
         hasMath: inout Bool
     ) -> String {
         var itemsHTML: [String] = []
@@ -528,11 +538,11 @@ public enum LeafspanMarkdownHTMLExporter {
             if itemText.hasPrefix("[ ] ") || itemText.hasPrefix("[x] ") || itemText.hasPrefix("[X] ") {
                 let checked = itemText.hasPrefix("[x] ") || itemText.hasPrefix("[X] ")
                 let body = String(itemText.dropFirst(4))
-                let r = renderInline(body, references: references, baseURL: baseURL)
+                let r = renderInline(body, references: references, baseURL: baseURL, assetInliner: assetInliner)
                 if r.hasMath { hasMath = true }
                 itemsHTML.append("<li class=\"task-item\"><input type=\"checkbox\" disabled\(checked ? " checked" : "")>\(r.html)</li>")
             } else {
-                let r = renderInline(itemText, references: references, baseURL: baseURL)
+                let r = renderInline(itemText, references: references, baseURL: baseURL, assetInliner: assetInliner)
                 if r.hasMath { hasMath = true }
                 itemsHTML.append("<li>\(r.html)</li>")
             }
@@ -546,6 +556,7 @@ public enum LeafspanMarkdownHTMLExporter {
         index i: inout Int,
         references: [String: String],
         baseURL: URL?,
+        assetInliner: LeafspanMarkdownHTMLAssetInliner?,
         hasMath: inout Bool
     ) -> String {
         var itemsHTML: [String] = []
@@ -561,7 +572,7 @@ public enum LeafspanMarkdownHTMLExporter {
                 startNumber = parsed.number
                 activeDelimiter = parsed.delimiter
             }
-            let r = renderInline(parsed.body, references: references, baseURL: baseURL)
+            let r = renderInline(parsed.body, references: references, baseURL: baseURL, assetInliner: assetInliner)
             if r.hasMath { hasMath = true }
             itemsHTML.append("<li>\(r.html)</li>")
             i += 1
@@ -577,6 +588,7 @@ public enum LeafspanMarkdownHTMLExporter {
         index i: inout Int,
         references: [String: String],
         baseURL: URL?,
+        assetInliner: LeafspanMarkdownHTMLAssetInliner?,
         hasMath: inout Bool
     ) -> String {
         var paraLines: [String] = []
@@ -592,7 +604,7 @@ public enum LeafspanMarkdownHTMLExporter {
             paraLines.append(cur)
             i += 1
         }
-        let r = renderInline(paraLines.joined(separator: " "), references: references, baseURL: baseURL)
+        let r = renderInline(paraLines.joined(separator: " "), references: references, baseURL: baseURL, assetInliner: assetInliner)
         if r.hasMath { hasMath = true }
         return "<p>\(r.html)</p>"
     }
@@ -602,9 +614,15 @@ public enum LeafspanMarkdownHTMLExporter {
     private static func renderInline(
         _ raw: String,
         references: [String: String],
-        baseURL: URL?
+        baseURL: URL?,
+        assetInliner: LeafspanMarkdownHTMLAssetInliner?
     ) -> (html: String, hasMath: Bool) {
-        LeafspanMarkdownHTMLInlineRenderer.renderInline(raw, references: references, baseURL: baseURL)
+        LeafspanMarkdownHTMLInlineRenderer.renderInline(
+            raw,
+            references: references,
+            baseURL: baseURL,
+            assetInliner: assetInliner
+        )
     }
 
     private static func escapeHTML(_ text: String) -> String {

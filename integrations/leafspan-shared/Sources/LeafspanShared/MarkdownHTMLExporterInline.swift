@@ -1,10 +1,92 @@
 import Foundation
 
+/// Per-export context that caches and budget-caps local raster images inlined as `data:` URIs.
+final class LeafspanMarkdownHTMLAssetInliner {
+    static let defaultMaxSingleImageBytes = 10 * 1024 * 1024
+    static let defaultMaxTotalBytes = 25 * 1024 * 1024
+
+    private let maxSingleImageBytes: Int
+    private var remainingBudgetBytes: Int
+    private var cache: [String: String] = [:]
+
+    init(
+        maxSingleImageBytes: Int = defaultMaxSingleImageBytes,
+        maxTotalBytes: Int = defaultMaxTotalBytes
+    ) {
+        self.maxSingleImageBytes = max(1, maxSingleImageBytes)
+        self.remainingBudgetBytes = max(0, maxTotalBytes)
+    }
+
+    func inlineDataURIIfSafe(for rawTarget: String, baseURL: URL?) -> String? {
+        guard let baseURL else { return nil }
+        let baseDir = baseURL.deletingLastPathComponent().standardizedFileURL
+        guard let candidateURL = resolvedLocalCandidateURL(rawTarget, baseDir: baseDir),
+              let mimeType = Self.mimeType(forExtension: candidateURL.pathExtension.lowercased()),
+              case .success(let validatedURL) = LeafspanPathSecurity.validateContainedURL(
+                candidateURL,
+                in: baseDir,
+                allowSymlinks: false
+              ) else {
+            return nil
+        }
+
+        if let cached = cache[validatedURL.path] {
+            return cached
+        }
+        guard !LeafspanCloudFileInspector.hasEvictedPlaceholder(at: validatedURL),
+              !LeafspanCloudFileInspector.isDataless(validatedURL),
+              let values = try? validatedURL.resourceValues(
+                forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey]
+              ),
+              values.isRegularFile == true,
+              values.isSymbolicLink != true else {
+            return nil
+        }
+        if let fileSize = values.fileSize,
+           (fileSize <= 0 || fileSize > maxSingleImageBytes || fileSize > remainingBudgetBytes) {
+            return nil
+        }
+        guard let data = try? LeafspanCoordinatedFileIO.coordinatedRead(from: validatedURL),
+              !data.isEmpty,
+              data.count <= maxSingleImageBytes,
+              data.count <= remainingBudgetBytes else {
+            return nil
+        }
+        remainingBudgetBytes -= data.count
+        let dataURI = "data:\(mimeType);base64,\(data.base64EncodedString())"
+        cache[validatedURL.path] = dataURI
+        return dataURI
+    }
+
+    private func resolvedLocalCandidateURL(_ rawTarget: String, baseDir: URL) -> URL? {
+        let lower = rawTarget.lowercased()
+        if lower.hasPrefix("file://") {
+            guard let parsed = URL(string: rawTarget), parsed.isFileURL else { return nil }
+            return parsed
+        }
+        if let relative = URL(string: rawTarget, relativeTo: baseDir)?.absoluteURL, relative.isFileURL {
+            return relative
+        }
+        return baseDir.appendingPathComponent(rawTarget, isDirectory: false)
+    }
+
+    private static func mimeType(forExtension ext: String) -> String? {
+        switch ext {
+        case "png": return "image/png"
+        case "jpg", "jpeg": return "image/jpeg"
+        case "gif": return "image/gif"
+        case "webp": return "image/webp"
+        default: return nil
+        }
+    }
+}
+
 enum LeafspanMarkdownHTMLInlineRenderer {
     static func renderInline(
         _ raw: String,
         references: [String: String],
-        baseURL: URL?
+        baseURL: URL?,
+        assetInliner: LeafspanMarkdownHTMLAssetInliner? = nil
     ) -> (html: String, hasMath: Bool) {
         var placeholders: [String] = []
         var hasMath = false
@@ -28,7 +110,7 @@ enum LeafspanMarkdownHTMLInlineRenderer {
             guard isSafeExportURL(rawTarget, allowDataImage: true) else {
                 return stash(escapeHTML(alt))
             }
-            let resolved = resolveResourceURL(rawTarget, baseURL: baseURL)
+            let resolved = resolveResourceURL(rawTarget, baseURL: baseURL, assetInliner: assetInliner)
             return stash("<img src=\"\(escapeAttribute(resolved))\" alt=\"\(escapeAttribute(alt))\">")
         }
 
@@ -40,6 +122,7 @@ enum LeafspanMarkdownHTMLInlineRenderer {
             in: working,
             references: references,
             baseURL: baseURL,
+            assetInliner: assetInliner,
             stash: stash
         )
 
@@ -189,6 +272,7 @@ enum LeafspanMarkdownHTMLInlineRenderer {
         in input: String,
         references: [String: String],
         baseURL: URL?,
+        assetInliner: LeafspanMarkdownHTMLAssetInliner?,
         stash: (String) -> String
     ) -> String {
         guard !references.isEmpty, input.contains("[") else { return input }
@@ -208,7 +292,7 @@ enum LeafspanMarkdownHTMLInlineRenderer {
                 if let target = references[key] {
                     if isImage {
                         if isSafeExportURL(target, allowDataImage: true) {
-                            let resolved = resolveResourceURL(target, baseURL: baseURL)
+                            let resolved = resolveResourceURL(target, baseURL: baseURL, assetInliner: assetInliner)
                             out += stash("<img src=\"\(escapeAttribute(resolved))\" alt=\"\(escapeAttribute(parsed.first))\">")
                         } else {
                             out += stash(escapeHTML(parsed.first))
@@ -348,12 +432,22 @@ enum LeafspanMarkdownHTMLInlineRenderer {
         return true
     }
 
-    private static func resolveResourceURL(_ raw: String, baseURL: URL?) -> String {
+    private static func resolveResourceURL(
+        _ raw: String,
+        baseURL: URL?,
+        assetInliner: LeafspanMarkdownHTMLAssetInliner?
+    ) -> String {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         let lower = trimmed.lowercased()
         if lower.hasPrefix("http://") || lower.hasPrefix("https://")
-            || lower.hasPrefix("data:") || lower.hasPrefix("file://")
-            || trimmed.hasPrefix("#") {
+            || lower.hasPrefix("data:") || trimmed.hasPrefix("#") {
+            return trimmed
+        }
+        if let assetInliner,
+           let inlined = assetInliner.inlineDataURIIfSafe(for: trimmed, baseURL: baseURL) {
+            return inlined
+        }
+        if lower.hasPrefix("file://") {
             return trimmed
         }
         guard let baseURL else { return trimmed }
