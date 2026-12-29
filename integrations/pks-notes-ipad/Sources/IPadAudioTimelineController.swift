@@ -6,6 +6,9 @@ import SwiftUI
 
 @MainActor
 final class IPadAudioTimelineController: NSObject, ObservableObject, AVAudioRecorderDelegate, AVAudioPlayerDelegate {
+    typealias RecordPermissionRequester = @Sendable () async -> Bool
+    typealias RecordingStarter = @MainActor (_ url: URL, _ settings: [String: Any], _ delegate: AVAudioRecorderDelegate) throws -> AVAudioRecorder?
+
     @Published private(set) var manifest = LeafspanAudioTimelineManifest()
     @Published var selectedRecordingID: String?
     @Published private(set) var isRecording = false
@@ -16,18 +19,27 @@ final class IPadAudioTimelineController: NSObject, ObservableObject, AVAudioReco
     @Published var errorMessage: String?
     @Published private(set) var manifestBlockedByCloudPlaceholder = false
 
+    private let requestRecordPermission: RecordPermissionRequester
+    private let startRecorderAtURL: RecordingStarter
     private var store: LeafspanAudioTimelineStore?
     private var recorder: AVAudioRecorder?
     private var activeRecordingEntry: LeafspanAudioRecordingEntry?
     private var player: AVAudioPlayer?
     private var meterTimer: Timer?
     private var isStartingRecording = false
+    private var recordingGeneration: UInt64 = 0
+    private var startRecordingTask: Task<Void, Never>?
     private let audioSessionQueue = DispatchQueue(label: "com.leafspan.ipad.audio-session", qos: .utility)
     private let audioSessionGeneration = OSAllocatedUnfairLock<UInt64>(initialState: 0)
     private nonisolated(unsafe) var interruptionObserver: NSObjectProtocol?
     private nonisolated(unsafe) var routeChangeObserver: NSObjectProtocol?
 
-    override init() {
+    init(
+        requestRecordPermission: @escaping RecordPermissionRequester = IPadAudioTimelineController.defaultRequestRecordPermission,
+        startRecorderAtURL: @escaping RecordingStarter = IPadAudioTimelineController.defaultStartRecorder
+    ) {
+        self.requestRecordPermission = requestRecordPermission
+        self.startRecorderAtURL = startRecorderAtURL
         super.init()
         registerAudioSessionObservers()
     }
@@ -56,7 +68,7 @@ final class IPadAudioTimelineController: NSObject, ObservableObject, AVAudioReco
 
     func configure(packageURL: URL) {
         let isSamePackage = store?.packageRootURL.standardizedFileURL == packageURL.standardizedFileURL
-        if !isSamePackage || isRecording || isPlaying || player != nil || recorder != nil {
+        if !isSamePackage || isRecording || isStartingRecording || isPlaying || player != nil || recorder != nil {
             stopAll()
         }
         if !isSamePackage {
@@ -69,12 +81,12 @@ final class IPadAudioTimelineController: NSObject, ObservableObject, AVAudioReco
     }
 
     func refreshIfNeeded() {
-        guard !isRecording, !isPlaying, let store else { return }
+        guard !isRecording, !isStartingRecording, !isPlaying, let store else { return }
         reloadManifestFromStore(store)
     }
 
     func retrySyncAndLoad() {
-        guard !isRecording, !isPlaying, let store else { return }
+        guard !isRecording, !isStartingRecording, !isPlaying, let store else { return }
         reloadManifestFromStore(store)
         if !manifestBlockedByCloudPlaceholder, let entry = selectedRecording {
             do {
@@ -88,7 +100,7 @@ final class IPadAudioTimelineController: NSObject, ObservableObject, AVAudioReco
                     errorMessage = String(localized: "Audio file is missing from this note package.")
                 }
             } catch {
-                errorMessage = error.localizedDescription
+                errorMessage = localizedErrorMessage(for: error)
             }
         }
     }
@@ -129,7 +141,7 @@ final class IPadAudioTimelineController: NSObject, ObservableObject, AVAudioReco
         case .unreadable(let reason):
             manifest = LeafspanAudioTimelineManifest()
             manifestBlockedByCloudPlaceholder = true
-            errorMessage = reason
+            errorMessage = Self.localizedUnreadableReason(reason)
             currentTimeSeconds = 0
         }
     }
@@ -137,35 +149,40 @@ final class IPadAudioTimelineController: NSObject, ObservableObject, AVAudioReco
     func toggleRecording(currentPageIndex: Int) {
         if isRecording {
             stopRecording()
-        } else {
-            Task { [weak self] in
+        } else if !isStartingRecording {
+            startRecordingTask?.cancel()
+            startRecordingTask = Task { [weak self] in
                 await self?.startRecording(currentPageIndex: currentPageIndex)
             }
         }
     }
 
     func startRecording(currentPageIndex: Int) async {
-        guard !isRecording, !isStartingRecording, store != nil else { return }
+        guard !isRecording, !isStartingRecording, let initialStore = store else { return }
+        let expectedPackageURL = initialStore.packageRootURL.standardizedFileURL
+        let expectedGeneration = recordingGeneration
         isStartingRecording = true
-        defer { isStartingRecording = false }
+        defer {
+            if recordingGeneration == expectedGeneration {
+                isStartingRecording = false
+                startRecordingTask = nil
+            }
+        }
         stopPlayback()
         errorMessage = nil
 
-        let granted: Bool
-        if #available(iOS 17.0, *) {
-            granted = await AVAudioApplication.requestRecordPermission()
-        } else {
-            granted = await withCheckedContinuation { continuation in
-                AVAudioSession.sharedInstance().requestRecordPermission { allowed in
-                    continuation.resume(returning: allowed)
-                }
-            }
+        let granted = await requestRecordPermission()
+        guard !Task.isCancelled,
+              recordingGeneration == expectedGeneration,
+              !isRecording,
+              let store = self.store,
+              store.packageRootURL.standardizedFileURL == expectedPackageURL else {
+            return
         }
         guard granted else {
             errorMessage = String(localized: "Microphone permission is required to record audio notes.")
             return
         }
-        guard !isRecording, let store = self.store else { return }
         switch store.loadManifestStatus() {
         case .evictedPlaceholder:
             manifestBlockedByCloudPlaceholder = true
@@ -175,27 +192,27 @@ final class IPadAudioTimelineController: NSObject, ObservableObject, AVAudioReco
             return
         case .unreadable(let reason):
             manifestBlockedByCloudPlaceholder = true
-            errorMessage = reason
+            errorMessage = Self.localizedUnreadableReason(reason)
             return
         case .loaded(let latest):
             manifest = latest
             manifestBlockedByCloudPlaceholder = false
-        case .missing, .corrupt:
+        case .corrupt:
+            manifest = LeafspanAudioTimelineManifest()
+            manifestBlockedByCloudPlaceholder = false
+        case .missing:
             manifestBlockedByCloudPlaceholder = false
         }
 
-        var didActivateSession = false
+        var createdTargetURL: URL?
+        var didStartRecorder = false
+        var didAttemptAudioActivation = false
         do {
             try store.ensureAudioDirectory()
             let title = nextUniqueRecordingTitle()
             let entry = store.makeNewRecordingEntry(title: title)
             let targetURL = try store.audioFileURL(for: entry)
-
-            let session = AVAudioSession.sharedInstance()
-            try session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .allowBluetoothHFP])
-            _ = bumpAudioSessionGeneration()
-            try session.setActive(true)
-            didActivateSession = true
+            createdTargetURL = targetURL
 
             let settings: [String: Any] = [
                 AVFormatIDKey: Int(kAudioFormatMPEG4AAC),
@@ -204,14 +221,15 @@ final class IPadAudioTimelineController: NSObject, ObservableObject, AVAudioReco
                 AVEncoderBitRateKey: 64000,
                 AVEncoderAudioQualityKey: AVAudioQuality.high.rawValue
             ]
-            let newRecorder = try AVAudioRecorder(url: targetURL, settings: settings)
-            newRecorder.delegate = self
-            newRecorder.prepareToRecord()
-            guard newRecorder.record() else {
+            _ = bumpAudioSessionGeneration()
+            didAttemptAudioActivation = true
+            guard let newRecorder = try startRecorderAtURL(targetURL, settings, self) else {
+                try? FileManager.default.removeItem(at: targetURL)
                 errorMessage = String(localized: "Could not start audio recording.")
                 deactivateAudioSession()
                 return
             }
+            didStartRecorder = true
 
             recorder = newRecorder
             activeRecordingEntry = entry
@@ -231,14 +249,21 @@ final class IPadAudioTimelineController: NSObject, ObservableObject, AVAudioReco
             durationSeconds = 0
             startTimer()
         } catch {
-            if didActivateSession {
+            if !didStartRecorder, let createdTargetURL {
+                try? FileManager.default.removeItem(at: createdTargetURL)
+            }
+            if didAttemptAudioActivation && !isRecording {
                 deactivateAudioSession()
             }
-            errorMessage = error.localizedDescription
+            errorMessage = localizedErrorMessage(for: error)
         }
     }
 
     func stopRecording() {
+        recordingGeneration &+= 1
+        startRecordingTask?.cancel()
+        startRecordingTask = nil
+        isStartingRecording = false
         guard isRecording else { return }
         let recordedDuration = recorder?.currentTime ?? currentTimeSeconds
         let activeRecorder = recorder
@@ -337,7 +362,7 @@ final class IPadAudioTimelineController: NSObject, ObservableObject, AVAudioReco
             if didActivateSession && !isRecording {
                 deactivateAudioSession()
             }
-            errorMessage = error.localizedDescription
+            errorMessage = localizedErrorMessage(for: error)
         }
     }
 
@@ -399,6 +424,9 @@ final class IPadAudioTimelineController: NSObject, ObservableObject, AVAudioReco
             selectedRecordingID = entry.id
             durationSeconds = entry.durationSeconds
             currentTimeSeconds = 0
+            if !manifestBlockedByCloudPlaceholder {
+                errorMessage = nil
+            }
         }
     }
 
@@ -416,13 +444,16 @@ final class IPadAudioTimelineController: NSObject, ObservableObject, AVAudioReco
         do {
             try store.deleteRecording(id: entry.id, from: &updated)
             manifest = updated
+            if !manifestBlockedByCloudPlaceholder {
+                errorMessage = nil
+            }
             if selectedRecordingID == entry.id {
                 selectedRecordingID = updated.recordings.last?.id
                 durationSeconds = selectedRecording?.durationSeconds ?? 0
                 currentTimeSeconds = 0
             }
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = localizedErrorMessage(for: error)
         }
     }
 
@@ -474,6 +505,10 @@ final class IPadAudioTimelineController: NSObject, ObservableObject, AVAudioReco
     }
 
     func stopAll() {
+        recordingGeneration &+= 1
+        startRecordingTask?.cancel()
+        startRecordingTask = nil
+        isStartingRecording = false
         if isRecording {
             stopRecording()
         }
@@ -505,8 +540,74 @@ final class IPadAudioTimelineController: NSObject, ObservableObject, AVAudioReco
         do {
             try store.saveManifest(value)
         } catch {
-            errorMessage = error.localizedDescription
+            errorMessage = localizedErrorMessage(for: error)
         }
+    }
+
+    private func localizedErrorMessage(for error: Error) -> String {
+        if let storeError = error as? LeafspanAudioTimelineStore.Failure {
+            return Self.localizedMessage(for: storeError)
+        }
+        return error.localizedDescription
+    }
+
+    static func localizedMessage(for failure: LeafspanAudioTimelineStore.Failure) -> String {
+        switch failure {
+        case .invalidFileName:
+            return String(localized: "Invalid audio recording filename.")
+        case .pathEscapesPackage:
+            return String(localized: "Audio path escapes the note package folder.")
+        case .manifestInCloud:
+            return String(localized: "Audio timeline metadata is still in iCloud and must finish downloading before saving.")
+        case .manifestUnreadable:
+            return String(localized: "Audio timeline metadata could not be read safely.")
+        }
+    }
+
+    private static func localizedUnreadableReason(_ reason: String) -> String {
+        if reason == LeafspanAudioTimelineStore.Failure.invalidFileName.errorDescription {
+            return localizedMessage(for: .invalidFileName)
+        }
+        if reason == LeafspanAudioTimelineStore.Failure.pathEscapesPackage.errorDescription {
+            return localizedMessage(for: .pathEscapesPackage)
+        }
+        if reason == LeafspanAudioTimelineStore.Failure.manifestInCloud.errorDescription {
+            return localizedMessage(for: .manifestInCloud)
+        }
+        if reason == LeafspanAudioTimelineStore.Failure.manifestUnreadable.errorDescription {
+            return localizedMessage(for: .manifestUnreadable)
+        }
+        return reason
+    }
+
+    private nonisolated static func defaultRequestRecordPermission() async -> Bool {
+        if #available(iOS 17.0, *) {
+            return await AVAudioApplication.requestRecordPermission()
+        } else {
+            return await withCheckedContinuation { continuation in
+                AVAudioSession.sharedInstance().requestRecordPermission { allowed in
+                    continuation.resume(returning: allowed)
+                }
+            }
+        }
+    }
+
+    private static func defaultStartRecorder(
+        url: URL,
+        settings: [String: Any],
+        delegate: AVAudioRecorderDelegate
+    ) throws -> AVAudioRecorder? {
+        let session = AVAudioSession.sharedInstance()
+        try session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .allowBluetoothHFP])
+        try session.setActive(true)
+        let newRecorder = try AVAudioRecorder(url: url, settings: settings)
+        newRecorder.delegate = delegate
+        newRecorder.prepareToRecord()
+        guard newRecorder.record() else {
+            newRecorder.delegate = nil
+            return nil
+        }
+        return newRecorder
     }
 
     private func registerAudioSessionObservers() {
@@ -600,243 +701,6 @@ final class IPadAudioTimelineController: NSObject, ObservableObject, AVAudioReco
             guard let self, self.recorder === recorder, self.isRecording else { return }
             self.errorMessage = error?.localizedDescription ?? String(localized: "Audio recording failed.")
             self.stopRecording()
-        }
-    }
-}
-
-struct IPadAudioTimelineBar: View {
-    @ObservedObject var controller: IPadAudioTimelineController
-    let currentPageIndex: Int
-    let theme: IPadActiveTheme
-    let onJumpToPage: (Int) -> Void
-    let onDismiss: () -> Void
-
-    @State private var isExpanded = false
-    @State private var pendingDeleteRecording: LeafspanAudioRecordingEntry?
-
-    var body: some View {
-        IPadFloatingGlassPill(cornerRadius: 18) {
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 10) {
-                    Button {
-                        controller.toggleRecording(currentPageIndex: currentPageIndex)
-                    } label: {
-                        Image(systemName: controller.isRecording ? "stop.circle.fill" : "record.circle")
-                            .font(.system(size: 20, weight: .semibold))
-                            .foregroundStyle(controller.isRecording ? Color.red : theme.ink)
-                            .frame(width: 34, height: 34)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(controller.isRecording ? String(localized: "Stop Recording") : String(localized: "Start Recording"))
-                    .accessibilityIdentifier("leafspan.handwritten.audio.record")
-
-                    if !controller.isRecording, controller.selectedRecording != nil {
-                        Button {
-                            controller.togglePlayback()
-                        } label: {
-                            Image(systemName: controller.isPlaying ? "pause.fill" : "play.fill")
-                                .font(.system(size: 14, weight: .semibold))
-                                .foregroundStyle(theme.accent)
-                                .frame(width: 30, height: 30)
-                                .background(Circle().fill(theme.selectionFill))
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(controller.isPlaying ? String(localized: "Pause") : String(localized: "Play"))
-                        .accessibilityIdentifier("leafspan.handwritten.audio.play")
-                    }
-
-                    Text(LeafspanAudioTimelineFormatting.formatTimestamp(controller.currentTimeSeconds))
-                        .font(.caption.monospacedDigit().weight(.semibold))
-                        .foregroundStyle(controller.isRecording ? Color.red : theme.ink)
-
-                    if !controller.isRecording, controller.durationSeconds > 0.2 {
-                        Slider(
-                            value: Binding(
-                                get: { controller.currentTimeSeconds },
-                                set: { controller.seek(to: $0) }
-                            ),
-                            in: 0...max(0.2, controller.durationSeconds)
-                        )
-                        .tint(theme.accent)
-                        .frame(minWidth: 80, maxWidth: 180)
-                    } else if controller.isRecording {
-                        Text(String(localized: "Recording..."))
-                            .font(.caption.weight(.medium))
-                            .foregroundStyle(Color.red)
-                            .lineLimit(1)
-                    } else {
-                        Text(String(localized: "No recordings yet"))
-                            .font(.caption)
-                            .foregroundStyle(theme.secondaryInk)
-                            .lineLimit(1)
-                    }
-
-                    if controller.selectedRecording != nil {
-                        Button {
-                            controller.addMarker(pageIndex: currentPageIndex)
-                        } label: {
-                            Label(String(localized: "Mark"), systemImage: "bookmark.fill")
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(theme.accent)
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 5)
-                                .background(Capsule().fill(theme.selectionFill))
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityIdentifier("leafspan.handwritten.audio.mark")
-
-                        if !controller.isRecording {
-                            Button {
-                                controller.cyclePlaybackRate()
-                            } label: {
-                                Text(String(format: "%.2gx", controller.playbackRate))
-                                    .font(.caption2.monospacedDigit().weight(.semibold))
-                                    .foregroundStyle(theme.secondaryInk)
-                                    .padding(.horizontal, 6)
-                                    .padding(.vertical, 4)
-                                    .background(Capsule().fill(theme.surface))
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel(String(localized: "Playback Speed"))
-                        }
-
-                        Button {
-                            withAnimation(.spring(response: 0.22, dampingFraction: 0.85)) {
-                                isExpanded.toggle()
-                            }
-                        } label: {
-                            Image(systemName: isExpanded ? "chevron.down" : "list.bullet")
-                                .font(.system(size: 13, weight: .semibold))
-                                .foregroundStyle(theme.secondaryInk)
-                                .frame(width: 28, height: 28)
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(String(localized: "Timeline Markers"))
-                        .accessibilityIdentifier("leafspan.handwritten.audio.list")
-                    }
-
-                    Button {
-                        onDismiss()
-                    } label: {
-                        Image(systemName: "xmark")
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(theme.secondaryInk)
-                            .frame(width: 26, height: 26)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(String(localized: "Close"))
-                }
-
-                if let errorMessage = controller.errorMessage, !errorMessage.isEmpty {
-                    HStack(spacing: 8) {
-                        Text(errorMessage)
-                            .font(.caption2)
-                            .foregroundStyle(Color.red)
-                            .lineLimit(2)
-                        Spacer(minLength: 0)
-                        if !controller.isRecording {
-                            Button(String(localized: "Retry")) {
-                                controller.retrySyncAndLoad()
-                            }
-                            .font(.caption2.weight(.semibold))
-                            .buttonStyle(.bordered)
-                            .controlSize(.mini)
-                            .accessibilityIdentifier("leafspan.handwritten.audio.retry")
-                        }
-                    }
-                }
-
-                if isExpanded && !controller.manifest.recordings.isEmpty {
-                    Divider()
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 6) {
-                            ForEach(controller.manifest.recordings.reversed()) { rec in
-                                HStack(spacing: 8) {
-                                    Button {
-                                        controller.selectRecording(rec)
-                                    } label: {
-                                        HStack(spacing: 6) {
-                                            Image(systemName: rec.id == controller.selectedRecording?.id ? "waveform.circle.fill" : "waveform")
-                                                .foregroundStyle(rec.id == controller.selectedRecording?.id ? theme.accent : theme.secondaryInk)
-                                            Text(rec.title)
-                                                .font(.caption.weight(.medium))
-                                                .foregroundStyle(theme.ink)
-                                            Text(LeafspanAudioTimelineFormatting.formatTimestamp(rec.durationSeconds))
-                                                .font(.caption2.monospacedDigit())
-                                                .foregroundStyle(theme.secondaryInk)
-                                        }
-                                    }
-                                    .buttonStyle(.plain)
-                                    Spacer()
-                                    Button(role: .destructive) {
-                                        pendingDeleteRecording = rec
-                                    } label: {
-                                        Image(systemName: "trash")
-                                            .font(.caption)
-                                            .foregroundStyle(Color.red.opacity(0.85))
-                                    }
-                                    .buttonStyle(.plain)
-                                    .accessibilityLabel(String(localized: "Delete"))
-                                    .accessibilityIdentifier("leafspan.handwritten.audio.delete.\(rec.id)")
-                                }
-                            }
-
-                            if !controller.selectedMarkers.isEmpty {
-                                Text(String(localized: "Timeline Markers"))
-                                    .font(.caption2.weight(.semibold))
-                                    .foregroundStyle(theme.secondaryInk)
-                                    .padding(.top, 4)
-
-                                ForEach(controller.selectedMarkers) { marker in
-                                    Button {
-                                        onJumpToPage(marker.pageIndex)
-                                        controller.startOrResumePlayback(at: marker.timestampSeconds)
-                                    } label: {
-                                        HStack(spacing: 8) {
-                                            Text(LeafspanAudioTimelineFormatting.formatTimestamp(marker.timestampSeconds))
-                                                .font(.caption2.monospacedDigit().weight(.semibold))
-                                                .foregroundStyle(theme.accent)
-                                            Text(marker.label.isEmpty ? String.localizedStringWithFormat(String(localized: "Page %d"), marker.pageIndex + 1) : marker.label)
-                                                .font(.caption)
-                                                .foregroundStyle(theme.ink)
-                                            Spacer()
-                                            Text(String.localizedStringWithFormat(String(localized: "p.%d"), marker.pageIndex + 1))
-                                                .font(.caption2)
-                                                .foregroundStyle(theme.secondaryInk)
-                                        }
-                                        .padding(.horizontal, 8)
-                                        .padding(.vertical, 5)
-                                        .background(RoundedRectangle(cornerRadius: 8).fill(theme.surface))
-                                    }
-                                    .buttonStyle(.plain)
-                                }
-                            }
-                        }
-                    }
-                    .frame(maxHeight: 160)
-                }
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
-        }
-        .alert(
-            String(localized: "Delete Recording?"),
-            isPresented: Binding(
-                get: { pendingDeleteRecording != nil },
-                set: { if !$0 { pendingDeleteRecording = nil } }
-            )
-        ) {
-            Button(String(localized: "Delete"), role: .destructive) {
-                if let entry = pendingDeleteRecording {
-                    controller.deleteRecording(entry)
-                }
-                pendingDeleteRecording = nil
-            }
-            Button(String(localized: "Cancel"), role: .cancel) {
-                pendingDeleteRecording = nil
-            }
-        } message: {
-            Text(pendingDeleteRecording?.title ?? "")
         }
     }
 }

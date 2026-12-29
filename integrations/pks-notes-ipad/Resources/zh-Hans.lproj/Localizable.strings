@@ -952,6 +952,10 @@
 "Audio timeline index is in iCloud and downloading. Retry shortly." = "音频时间轴索引位于 iCloud 中，正在下载。请稍后重试。";
 "Audio timeline index is still downloading from iCloud." = "音频时间轴索引仍在从 iCloud 下载中。";
 "Audio timeline metadata could not be read. A backup will be preserved before new changes." = "无法读取音频时间轴元数据。写入新更改前会自动保留备份。";
+"Audio path escapes the note package folder." = "音频路径超出了当前笔记包目录范围。";
+"Audio timeline metadata could not be read safely." = "无法安全读取音频时间轴元数据。";
+"Audio timeline metadata is still in iCloud and must finish downloading before saving." = "音频时间轴元数据仍在 iCloud 中，需先完成下载后才能保存。";
+"Invalid audio recording filename." = "无效的录音文件名。";
 "Audio recording failed." = "录音失败。";
 "Audio playback failed." = "播放失败。";
 "Could not start audio recording." = "无法开始录音。";

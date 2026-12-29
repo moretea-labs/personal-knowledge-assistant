@@ -260,4 +260,159 @@ final class LeafspanIPadAudioTimelineControllerTests: XCTestCase {
         controller.retrySyncAndLoad()
         XCTAssertEqual(controller.errorMessage, String(localized: "Audio file is missing from this note package."))
     }
+
+    func testPermissionPromptResolvingAfterPackageSwitchDoesNotStartRecordingInNewPackage() async throws {
+        let pkgA = tempDirectory.appendingPathComponent("NoteA.leafnote", isDirectory: true)
+        let pkgB = tempDirectory.appendingPathComponent("NoteB.leafnote", isDirectory: true)
+        try FileManager.default.createDirectory(at: pkgA, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: pkgB, withIntermediateDirectories: true)
+
+        let permissionEntered = expectation(description: "permission prompt entered")
+        var permissionContinuation: CheckedContinuation<Bool, Never>?
+        var recorderStartCount = 0
+        let controller = IPadAudioTimelineController(
+            requestRecordPermission: { @MainActor in
+                await withCheckedContinuation { continuation in
+                    permissionContinuation = continuation
+                    permissionEntered.fulfill()
+                }
+            },
+            startRecorderAtURL: { _, _, _ in
+                recorderStartCount += 1
+                return nil
+            }
+        )
+        controller.configure(packageURL: pkgA)
+
+        let recordTask = Task { @MainActor in
+            await controller.startRecording(currentPageIndex: 2)
+        }
+        await fulfillment(of: [permissionEntered], timeout: 2.0)
+
+        // Switch to another handwritten note while microphone permission prompt is still open.
+        controller.configure(packageURL: pkgB)
+        permissionContinuation?.resume(returning: true)
+        permissionContinuation = nil
+        await recordTask.value
+
+        XCTAssertEqual(recorderStartCount, 0)
+        XCTAssertFalse(controller.isRecording)
+        XCTAssertTrue(controller.manifest.recordings.isEmpty)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: pkgB.appendingPathComponent("audio").path))
+    }
+
+    func testPermissionPromptResolvingAfterStopAllDoesNotStartRecordingInBackground() async throws {
+        let pkg = tempDirectory.appendingPathComponent("LockedNote.leafnote", isDirectory: true)
+        try FileManager.default.createDirectory(at: pkg, withIntermediateDirectories: true)
+
+        let permissionEntered = expectation(description: "permission prompt entered")
+        var permissionContinuation: CheckedContinuation<Bool, Never>?
+        var recorderStartCount = 0
+        let controller = IPadAudioTimelineController(
+            requestRecordPermission: { @MainActor in
+                await withCheckedContinuation { continuation in
+                    permissionContinuation = continuation
+                    permissionEntered.fulfill()
+                }
+            },
+            startRecorderAtURL: { _, _, _ in
+                recorderStartCount += 1
+                return nil
+            }
+        )
+        controller.configure(packageURL: pkg)
+
+        let recordTask = Task { @MainActor in
+            await controller.startRecording(currentPageIndex: 0)
+        }
+        await fulfillment(of: [permissionEntered], timeout: 2.0)
+
+        // Simulate App Lock or view disappearance before user responds to permission prompt.
+        controller.stopAll()
+        permissionContinuation?.resume(returning: true)
+        permissionContinuation = nil
+        await recordTask.value
+
+        XCTAssertEqual(recorderStartCount, 0)
+        XCTAssertFalse(controller.isRecording)
+        XCTAssertTrue(controller.manifest.recordings.isEmpty)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: pkg.appendingPathComponent("audio").path))
+    }
+
+    func testFailedRecorderStartRemovesOrphanAudioFileWithoutMutatingManifest() async throws {
+        let pkg = tempDirectory.appendingPathComponent("RecorderFailure.leafnote", isDirectory: true)
+        try FileManager.default.createDirectory(at: pkg, withIntermediateDirectories: true)
+
+        var createdURL: URL?
+        let controller = IPadAudioTimelineController(
+            requestRecordPermission: { true },
+            startRecorderAtURL: { url, _, _ in
+                createdURL = url
+                try Data().write(to: url)
+                return nil
+            }
+        )
+        controller.configure(packageURL: pkg)
+        await controller.startRecording(currentPageIndex: 0)
+
+        let targetURL = try XCTUnwrap(createdURL)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: targetURL.path))
+        XCTAssertFalse(controller.isRecording)
+        XCTAssertTrue(controller.manifest.recordings.isEmpty)
+        XCTAssertEqual(controller.errorMessage, String(localized: "Could not start audio recording."))
+    }
+
+    func testSelectAndDeleteRecordingClearsStaleErrorAndMapsStoreFailures() throws {
+        let store = LeafspanAudioTimelineStore(packageRootURL: tempDirectory)
+        let missingEntry = LeafspanAudioRecordingEntry(
+            id: "missing-rec",
+            fileName: "missing-rec.wav",
+            title: "Missing",
+            durationSeconds: 1.0
+        )
+        let validEntry = LeafspanAudioRecordingEntry(
+            id: "valid-rec",
+            fileName: "valid-rec.wav",
+            title: "Valid",
+            durationSeconds: 1.0
+        )
+        try store.saveManifest(LeafspanAudioTimelineManifest(recordings: [validEntry, missingEntry]))
+        let wavData = try Data(contentsOf: try makeSilentWAVFile(named: "valid-src.wav", durationSeconds: 1.0))
+        try wavData.write(to: try store.audioFileURL(for: validEntry))
+
+        let controller = IPadAudioTimelineController()
+        controller.configure(packageURL: tempDirectory)
+
+        // Selected recording defaults to last (missingEntry); playback sets missing-file error.
+        controller.startOrResumePlayback()
+        XCTAssertEqual(controller.errorMessage, String(localized: "Audio file is missing from this note package."))
+
+        // Switching to validEntry clears stale error from missingEntry.
+        controller.selectRecording(validEntry)
+        XCTAssertNil(controller.errorMessage)
+
+        // Switching back and reproducing error, then deleting missingEntry, also clears error.
+        controller.selectRecording(missingEntry)
+        controller.startOrResumePlayback()
+        XCTAssertNotNil(controller.errorMessage)
+        controller.deleteRecording(missingEntry)
+        XCTAssertNil(controller.errorMessage)
+
+        XCTAssertEqual(
+            IPadAudioTimelineController.localizedMessage(for: .invalidFileName),
+            String(localized: "Invalid audio recording filename.")
+        )
+        XCTAssertEqual(
+            IPadAudioTimelineController.localizedMessage(for: .pathEscapesPackage),
+            String(localized: "Audio path escapes the note package folder.")
+        )
+        XCTAssertEqual(
+            IPadAudioTimelineController.localizedMessage(for: .manifestInCloud),
+            String(localized: "Audio timeline metadata is still in iCloud and must finish downloading before saving.")
+        )
+        XCTAssertEqual(
+            IPadAudioTimelineController.localizedMessage(for: .manifestUnreadable),
+            String(localized: "Audio timeline metadata could not be read safely.")
+        )
+    }
 }

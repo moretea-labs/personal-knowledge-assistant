@@ -952,6 +952,10 @@
 "Audio timeline index is in iCloud and downloading. Retry shortly." = "オーディオタイムラインのインデックスは iCloud にあり、ダウンロード中です。しばらくしてから再試行してください。";
 "Audio timeline index is still downloading from iCloud." = "オーディオタイムラインのインデックスはまだ iCloud からダウンロード中です。";
 "Audio timeline metadata could not be read. A backup will be preserved before new changes." = "オーディオタイムラインのメタデータを読み込めませんでした。新しい変更を保存する前にバックアップを保持します。";
+"Audio path escapes the note package folder." = "オーディオのパスがノートパッケージフォルダの範囲外です。";
+"Audio timeline metadata could not be read safely." = "オーディオタイムラインのメタデータを安全に読み込めませんでした。";
+"Audio timeline metadata is still in iCloud and must finish downloading before saving." = "オーディオタイムラインのメタデータはまだ iCloud にあり、保存する前にダウンロードを完了する必要があります。";
+"Invalid audio recording filename." = "無効な録音ファイル名です。";
 "Audio recording failed." = "録音に失敗しました。";
 "Audio playback failed." = "再生に失敗しました。";
 "Could not start audio recording." = "録音を開始できませんでした。";

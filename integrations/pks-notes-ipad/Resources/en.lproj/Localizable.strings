@@ -952,6 +952,10 @@
 "Audio timeline index is in iCloud and downloading. Retry shortly." = "Audio timeline index is in iCloud and downloading. Retry shortly.";
 "Audio timeline index is still downloading from iCloud." = "Audio timeline index is still downloading from iCloud.";
 "Audio timeline metadata could not be read. A backup will be preserved before new changes." = "Audio timeline metadata could not be read. A backup will be preserved before new changes.";
+"Audio path escapes the note package folder." = "Audio path escapes the note package folder.";
+"Audio timeline metadata could not be read safely." = "Audio timeline metadata could not be read safely.";
+"Audio timeline metadata is still in iCloud and must finish downloading before saving." = "Audio timeline metadata is still in iCloud and must finish downloading before saving.";
+"Invalid audio recording filename." = "Invalid audio recording filename.";
 "Audio recording failed." = "Audio recording failed.";
 "Audio playback failed." = "Audio playback failed.";
 "Could not start audio recording." = "Could not start audio recording.";
