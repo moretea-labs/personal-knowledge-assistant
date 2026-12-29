@@ -10,8 +10,8 @@ struct FlowchartAndLinkageInsertMenuSection: View {
     let onInsertMarkdown: (String) -> Void
     let onOpenInSplitPane: (URL) -> Void
 
-    private var isChinese: Bool {
-        language.resolved == .simplifiedChinese
+    private var studyLanguage: LeafspanStudyLanguage {
+        language.studyLanguage
     }
 
     private var existingLeafnotes: [URL] {
@@ -51,7 +51,11 @@ struct FlowchartAndLinkageInsertMenuSection: View {
                     createAndEmbedInteractiveFlowchart()
                 } label: {
                     Label(
-                        isChinese ? "新建并嵌入交互式流程图画布" : "New Interactive Flowchart Canvas",
+                        language.localized(
+                            en: "New Interactive Flowchart Canvas",
+                            zh: "新建并嵌入交互式流程图画布",
+                            ja: "新しいインタラクティブ図キャンバス"
+                        ),
                         systemImage: "plus.rectangle.on.rectangle"
                     )
                 }
@@ -71,7 +75,11 @@ struct FlowchartAndLinkageInsertMenuSection: View {
                     }
                 } label: {
                     Label(
-                        isChinese ? "嵌入已有流程图 / 画布" : "Embed Existing Flowchart / Canvas",
+                        language.localized(
+                            en: "Embed Existing Flowchart / Canvas",
+                            zh: "嵌入已有流程图 / 画布",
+                            ja: "既存のフローチャート / キャンバスを埋め込む"
+                        ),
                         systemImage: "scribble.variable"
                     )
                 }
@@ -81,14 +89,18 @@ struct FlowchartAndLinkageInsertMenuSection: View {
 
             ForEach(LeafspanMermaidTemplate.allCases) { template in
                 Button {
-                    insertBlock(template.markdownSnippet(chinese: isChinese))
+                    insertBlock(template.markdownSnippet(language: studyLanguage))
                 } label: {
-                    Label(template.localizedTitle(chinese: isChinese), systemImage: template.symbolName)
+                    Label(template.localizedTitle(language: studyLanguage), systemImage: template.symbolName)
                 }
             }
         } label: {
             Label(
-                isChinese ? "插入流程图 / 图表" : "Insert Flowchart / Diagram",
+                language.localized(
+                    en: "Insert Flowchart / Diagram",
+                    zh: "插入流程图 / 图表",
+                    ja: "フローチャート / 図を挿入"
+                ),
                 systemImage: "arrow.triangle.branch"
             )
         }
@@ -105,7 +117,11 @@ struct FlowchartAndLinkageInsertMenuSection: View {
                 }
             } label: {
                 Label(
-                    isChinese ? "插入文档双向链接" : "Insert Document Link",
+                    language.localized(
+                        en: "Insert Document Link",
+                        zh: "插入文档双向链接",
+                        ja: "ドキュメントリンクを挿入"
+                    ),
                     systemImage: "link.badge.plus"
                 )
             }
@@ -122,9 +138,17 @@ struct FlowchartAndLinkageInsertMenuSection: View {
         let noteStem = model.selected?.deletingPathExtension().lastPathComponent
         let baseTitle: String
         if let noteStem, !noteStem.isEmpty {
-            baseTitle = isChinese ? "\(noteStem) 流程图" : "\(noteStem) Flowchart"
+            baseTitle = language.localized(
+                en: "\(noteStem) Flowchart",
+                zh: "\(noteStem) 流程图",
+                ja: "\(noteStem) フローチャート"
+            )
         } else {
-            baseTitle = isChinese ? "流程图" : "Flowchart"
+            baseTitle = language.localized(
+                en: "Flowchart",
+                zh: "流程图",
+                ja: "フローチャート"
+            )
         }
 
         Task { @MainActor in
@@ -132,7 +156,7 @@ struct FlowchartAndLinkageInsertMenuSection: View {
                 let createdURL = try await LeafspanCrossDocumentLinkBuilder.createEmbeddedFlowchartPackage(
                     baseTitle: baseTitle,
                     in: targetDir,
-                    chinese: isChinese
+                    language: studyLanguage
                 )
                 let embed = LeafspanCrossDocumentLinkBuilder.wikilink(for: createdURL)
                 insertBlock(embed)
@@ -187,18 +211,29 @@ struct LeafspanFlowchartBridgeModifier: ViewModifier {
                     showsProPaywall = true
                     return
                 }
-                let isChinese = language.resolved == .simplifiedChinese
+                let studyLanguage = language.studyLanguage
+                let isChinese = studyLanguage == .simplifiedChinese
                 let sourceNoteURL = model.selected
                 let dir = sourceNoteURL?.deletingLastPathComponent() ?? root
                 let stem = sourceNoteURL?.deletingPathExtension().lastPathComponent
                 let title = (stem?.isEmpty == false)
-                    ? (isChinese ? "\(stem!) 流程图" : "\(stem!) Flowchart")
-                    : (isChinese ? "流程图画布" : "Flowchart Canvas")
+                    ? language.localized(
+                        en: "\(stem!) Flowchart",
+                        zh: "\(stem!) 流程图",
+                        ja: "\(stem!) フローチャート"
+                    )
+                    : language.localized(
+                        en: "Flowchart Canvas",
+                        zh: "流程图画布",
+                        ja: "フローチャートキャンバス"
+                    )
                 if sourceNoteURL != nil,
                    let existingEmbed = Self.existingEmbeddedLeafnote(afterMermaid: mermaidSource, in: model.draft, directory: dir) {
-                    model.message = isChinese
-                        ? "已打开当前图表关联的白板「\(existingEmbed.lastPathComponent)」（未重复创建）"
-                        : "Opened linked whiteboard \"\(existingEmbed.lastPathComponent)\" (no duplicate created)."
+                    model.message = language.localized(
+                        en: "Opened linked whiteboard \"\(existingEmbed.lastPathComponent)\" (no duplicate created).",
+                        zh: "已打开当前图表关联的白板「\(existingEmbed.lastPathComponent)」（未重复创建）",
+                        ja: "リンクされたホワイトボード「\(existingEmbed.lastPathComponent)」を開きました（重複作成なし）。"
+                    )
                     onOpenInSplitPane(existingEmbed)
                     return
                 }
@@ -221,13 +256,17 @@ struct LeafspanFlowchartBridgeModifier: ViewModifier {
                             }
                         }
                         model.refresh()
-                        model.message = isChinese
-                            ? (embedded
-                                ? "已在同目录生成「\(created.lastPathComponent)」并嵌入当前笔记（原 Mermaid 已保留）"
-                                : "已在同目录生成「\(created.lastPathComponent)」（原 Mermaid 已保留）")
-                            : (embedded
-                                ? "Created \"\(created.lastPathComponent)\" and embedded it in this note (original Mermaid kept)."
-                                : "Created \"\(created.lastPathComponent)\" in the same folder (original Mermaid kept).")
+                        model.message = embedded
+                            ? language.localized(
+                                en: "Created \"\(created.lastPathComponent)\" and embedded it in this note (original Mermaid kept).",
+                                zh: "已在同目录生成「\(created.lastPathComponent)」并嵌入当前笔记（原 Mermaid 已保留）",
+                                ja: "同じフォルダに「\(created.lastPathComponent)」を作成してこのノートに埋め込みました（元の Mermaid は保持）。"
+                            )
+                            : language.localized(
+                                en: "Created \"\(created.lastPathComponent)\" in the same folder (original Mermaid kept).",
+                                zh: "已在同目录生成「\(created.lastPathComponent)」（原 Mermaid 已保留）",
+                                ja: "同じフォルダに「\(created.lastPathComponent)」を作成しました（元の Mermaid は保持）。"
+                            )
                         onOpenInSplitPane(created)
                     } catch {
                         model.message = error.localizedDescription

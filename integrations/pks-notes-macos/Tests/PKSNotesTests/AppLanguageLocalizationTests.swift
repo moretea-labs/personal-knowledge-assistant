@@ -84,5 +84,11 @@ final class AppLanguageLocalizationTests: XCTestCase {
             LeafspanProPurchaseStatusMessage.purchaseFailed.localized(language: .japanese),
             AppLanguage.japanese.text(LeafspanProPurchaseStatusMessage.purchaseFailed.rawValue)
         )
+
+        XCTAssertEqual(AppLanguage.english.studyLanguage, .english)
+        XCTAssertEqual(AppLanguage.simplifiedChinese.studyLanguage, .simplifiedChinese)
+        XCTAssertEqual(AppLanguage.japanese.studyLanguage, .japanese)
+        XCTAssertEqual(LeafspanSlashCommand.heading1.localizedTitle(language: .japanese), "見出し 1")
+        XCTAssertEqual(LeafspanMermaidTemplate.flowchart.localizedTitle(language: .japanese), "フローチャート (Flowchart)")
     }
 }

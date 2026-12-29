@@ -40,7 +40,25 @@ final class LeafspanIPadMarkdownSlashCommandTests: XCTestCase {
         XCTAssertEqual(IPadMarkdownSlashCommandEngine.filteredCommands(for: "todo").first, .todo)
         XCTAssertEqual(IPadMarkdownSlashCommandEngine.filteredCommands(for: "math").first, .math)
         XCTAssertEqual(IPadMarkdownSlashCommandEngine.filteredCommands(for: "公式").first, .math)
+        XCTAssertEqual(IPadMarkdownSlashCommandEngine.filteredCommands(for: "数式", language: .japanese).first, .math)
+        XCTAssertEqual(IPadMarkdownSlashCommandEngine.filteredCommands(for: "flow").first, .flowchart)
+        XCTAssertEqual(IPadMarkdownSlashCommandEngine.filteredCommands(for: "link").first, .wikilink)
+        XCTAssertFalse(
+            IPadMarkdownSlashCommandEngine.filteredCommands(for: "canvas", includeInteractiveCanvas: false)
+                .contains(.interactiveCanvas)
+        )
         XCTAssertTrue(IPadMarkdownSlashCommandEngine.filteredCommands(for: "zzzznotacommand").isEmpty)
+    }
+
+    func testActiveQueryDismissesUnknownTokensAndProtectsLargeUTF16Lines() {
+        let longUnknown = "/architecture-diagram-very-long"
+        XCTAssertNil(IPadMarkdownSlashCommandEngine.activeQuery(in: longUnknown, caretUTF16Offset: (longUnknown as NSString).length))
+
+        let paddedLine = String(repeating: "a", count: 40) + " /mindmap"
+        let ns = paddedLine as NSString
+        let q = IPadMarkdownSlashCommandEngine.activeQuery(in: paddedLine, caretUTF16Offset: ns.length)
+        XCTAssertEqual(q?.query, "mindmap")
+        XCTAssertEqual(ns.substring(with: q!.replaceRangeUTF16), "/mindmap")
     }
 
     func testApplyingCommandsReplacesRangeAndPlacesCaret() {
@@ -60,7 +78,15 @@ final class LeafspanIPadMarkdownSlashCommandTests: XCTestCase {
         XCTAssertEqual(callout?.updated, "> [!NOTE]\n> ")
 
         let table = IPadMarkdownSlashCommandEngine.applying(.table, to: "/table", replacing: NSRange(location: 0, length: 6))
-        XCTAssertTrue(table?.updated.contains("| Column 1 | Column 2 |") == true)
+        XCTAssertTrue(table?.updated.contains("| Column 1 | Column 2 | Column 3 |") == true)
+
+        let flow = IPadMarkdownSlashCommandEngine.applying(.flowchart, to: "/flow", replacing: NSRange(location: 0, length: 5), language: .japanese)
+        XCTAssertTrue(flow?.updated.hasPrefix("```mermaid\nflowchart TD") == true)
+        XCTAssertTrue(flow?.updated.contains("開始") == true)
+
+        let link = IPadMarkdownSlashCommandEngine.applying(.wikilink, to: "See /link", replacing: NSRange(location: 4, length: 5))
+        XCTAssertEqual(link?.updated, "See [[]]")
+        XCTAssertEqual(link?.nextCaretUTF16, 6)
 
         let fixedDate = Date(timeIntervalSince1970: 1_704_067_200) // 2024-01-01T00:00:00Z
         let expected = IPadMarkdownSlashCommandEngine.isoDateString(from: fixedDate)

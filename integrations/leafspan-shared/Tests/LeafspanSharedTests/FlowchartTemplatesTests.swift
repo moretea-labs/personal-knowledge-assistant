@@ -5,13 +5,15 @@ import XCTest
 final class FlowchartTemplatesTests: XCTestCase {
     func testAllMermaidTemplatesProduceFencedMermaidBlocks() {
         for template in LeafspanMermaidTemplate.allCases {
-            for chinese in [false, true] {
-                let snippet = template.markdownSnippet(chinese: chinese)
+            for language in LeafspanStudyLanguage.allCases {
+                let snippet = template.markdownSnippet(language: language)
                 XCTAssertTrue(snippet.hasPrefix("```mermaid\n"), "Missing opening fence for \(template)")
                 XCTAssertTrue(snippet.hasSuffix("\n```"), "Missing closing fence for \(template)")
-                XCTAssertFalse(template.localizedTitle(chinese: chinese).isEmpty)
+                XCTAssertFalse(template.localizedTitle(language: language).isEmpty)
             }
         }
+        XCTAssertEqual(LeafspanMermaidTemplate.menuTitle(language: .japanese), "Mermaid 図テンプレート")
+        XCTAssertTrue(LeafspanMermaidTemplate.flowchart.markdownSnippet(language: .japanese).contains("開始"))
     }
 
     func testCrossDocumentWikilinkFormatsByFileType() {

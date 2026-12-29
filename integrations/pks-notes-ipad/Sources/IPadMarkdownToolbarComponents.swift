@@ -4,6 +4,7 @@ import SwiftUI
 /// Horizontal Markdown formatting & quick-insert bar shared by iPad and compact iPhone (`IOS-PHONE-02`).
 struct IPadMarkdownQuickInsertBar: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.locale) private var locale
 
     let theme: IPadActiveTheme
     let canUndo: Bool
@@ -73,20 +74,17 @@ struct IPadMarkdownQuickInsertBar: View {
                             Label(String(localized: "Blank"), systemImage: "pencil.and.scribble")
                         }
                         Menu {
+                            let studyLanguage = LeafspanStudyLanguage.resolve(locale: locale)
                             ForEach(LeafspanMermaidTemplate.allCases) { template in
                                 Button {
-                                    let chinese = Locale.preferredLanguages.first?.hasPrefix("zh") ?? false
-                                    onInsertSnippet("\n\(template.markdownSnippet(chinese: chinese))\n")
+                                    onInsertSnippet("\n\(template.markdownSnippet(language: studyLanguage))\n")
                                 } label: {
-                                    let chinese = Locale.preferredLanguages.first?.hasPrefix("zh") ?? false
-                                    Label(template.localizedTitle(chinese: chinese), systemImage: template.symbolName)
+                                    Label(template.localizedTitle(language: studyLanguage), systemImage: template.symbolName)
                                 }
                             }
                         } label: {
                             Label(
-                                (Locale.preferredLanguages.first?.hasPrefix("zh") ?? false)
-                                    ? "Mermaid 流程图模板"
-                                    : "Mermaid Diagram Templates",
+                                LeafspanMermaidTemplate.menuTitle(language: LeafspanStudyLanguage.resolve(locale: locale)),
                                 systemImage: "rectangle.3.group"
                             )
                         }

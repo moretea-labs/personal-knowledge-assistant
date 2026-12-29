@@ -921,6 +921,40 @@ public enum LeafspanHandwrittenStarterTemplate: String, CaseIterable, Identifiab
         }
 
         public static let english = Labels()
+
+        public static let simplifiedChinese = Labels(
+            start: "开始",
+            process: "处理步骤",
+            decision: "条件判断?",
+            done: "完成",
+            retry: "重试",
+            yes: "是",
+            no: "否",
+            cuesAndQuestions: "线索与问题",
+            notes: "笔记",
+            summary: "总结"
+        )
+
+        public static let japanese = Labels(
+            start: "開始",
+            process: "処理ステップ",
+            decision: "条件分岐?",
+            done: "完了",
+            retry: "再試行",
+            yes: "はい",
+            no: "いいえ",
+            cuesAndQuestions: "キューと質問",
+            notes: "ノート",
+            summary: "まとめ"
+        )
+
+        public static func forLanguage(_ language: LeafspanStudyLanguage) -> Labels {
+            switch language {
+            case .english: return .english
+            case .simplifiedChinese: return .simplifiedChinese
+            case .japanese: return .japanese
+            }
+        }
     }
 
     public static func starterDiagram(

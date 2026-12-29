@@ -133,7 +133,16 @@ enum IPadMarkdownPreviewActionRouter {
         foundation: IPadWorkspaceFoundationState,
         appendSnippet: @escaping (String) -> Void
     ) {
-        let suffix = template == .flowchart ? " Flowchart" : " Sketch"
+        let studyLanguage = LeafspanStudyLanguage.resolve()
+        let suffix: String
+        switch (template, studyLanguage) {
+        case (.flowchart, .english): suffix = " Flowchart"
+        case (.flowchart, .simplifiedChinese): suffix = " 流程图"
+        case (.flowchart, .japanese): suffix = " フローチャート"
+        case (_, .english): suffix = " Sketch"
+        case (_, .simplifiedChinese): suffix = " 手绘"
+        case (_, .japanese): suffix = " スケッチ"
+        }
         let baseTitle = sourceURL.deletingPathExtension().lastPathComponent + suffix
         let folder = sourceURL.deletingLastPathComponent()
         Task {

@@ -20,31 +20,63 @@ public enum LeafspanMermaidTemplate: String, CaseIterable, Identifiable, Sendabl
         }
     }
 
-    public func localizedTitle(chinese: Bool) -> String {
-        switch self {
-        case .flowchart: return chinese ? "流程图 (Flowchart)" : "Flowchart"
-        case .sequence: return chinese ? "时序图 (Sequence)" : "Sequence Diagram"
-        case .architecture: return chinese ? "系统架构图 (Architecture)" : "System Architecture"
-        case .state: return chinese ? "状态机图 (State)" : "State Diagram"
-        case .mindmap: return chinese ? "思维导图 (Mind Map)" : "Mind Map"
+    public func localizedTitle(language: LeafspanStudyLanguage) -> String {
+        switch (self, language) {
+        case (.flowchart, .english): return "Flowchart"
+        case (.flowchart, .simplifiedChinese): return "流程图 (Flowchart)"
+        case (.flowchart, .japanese): return "フローチャート (Flowchart)"
+        case (.sequence, .english): return "Sequence Diagram"
+        case (.sequence, .simplifiedChinese): return "时序图 (Sequence)"
+        case (.sequence, .japanese): return "シーケンス図 (Sequence)"
+        case (.architecture, .english): return "System Architecture"
+        case (.architecture, .simplifiedChinese): return "系统架构图 (Architecture)"
+        case (.architecture, .japanese): return "システム構成図 (Architecture)"
+        case (.state, .english): return "State Diagram"
+        case (.state, .simplifiedChinese): return "状态机图 (State)"
+        case (.state, .japanese): return "状態遷移図 (State)"
+        case (.mindmap, .english): return "Mind Map"
+        case (.mindmap, .simplifiedChinese): return "思维导图 (Mind Map)"
+        case (.mindmap, .japanese): return "マインドマップ (Mind Map)"
         }
     }
 
-    public func markdownSnippet(chinese: Bool) -> String {
-        switch self {
-        case .flowchart:
-            if chinese {
-                return """
-                ```mermaid
-                flowchart TD
-                    A([开始]) --> B[核心步骤]
-                    B --> C{是否满足条件?}
-                    C -->|是| D([完成])
-                    C -->|否| E[调整并重试]
-                    E --> B
-                ```
-                """
-            }
+    public func localizedTitle(chinese: Bool) -> String {
+        localizedTitle(language: chinese ? .simplifiedChinese : .english)
+    }
+
+    public static func menuTitle(language: LeafspanStudyLanguage) -> String {
+        switch language {
+        case .english: return "Mermaid Diagram Templates"
+        case .simplifiedChinese: return "Mermaid 流程图模板"
+        case .japanese: return "Mermaid 図テンプレート"
+        }
+    }
+
+    public func markdownSnippet(language: LeafspanStudyLanguage) -> String {
+        switch (self, language) {
+        case (.flowchart, .simplifiedChinese):
+            return """
+            ```mermaid
+            flowchart TD
+                A([开始]) --> B[核心步骤]
+                B --> C{是否满足条件?}
+                C -->|是| D([完成])
+                C -->|否| E[调整并重试]
+                E --> B
+            ```
+            """
+        case (.flowchart, .japanese):
+            return """
+            ```mermaid
+            flowchart TD
+                A([開始]) --> B[処理ステップ]
+                B --> C{条件を満たす?}
+                C -->|はい| D([完了])
+                C -->|いいえ| E[調整して再試行]
+                E --> B
+            ```
+            """
+        case (.flowchart, .english):
             return """
             ```mermaid
             flowchart TD
@@ -55,21 +87,33 @@ public enum LeafspanMermaidTemplate: String, CaseIterable, Identifiable, Sendabl
                 E --> B
             ```
             """
-        case .sequence:
-            if chinese {
-                return """
-                ```mermaid
-                sequenceDiagram
-                    actor U as 用户
-                    participant A as 客户端
-                    participant S as 服务端
-                    U->>A: 发起操作
-                    A->>S: 提交请求
-                    S-->>A: 返回结果
-                    A-->>U: 更新界面
-                ```
-                """
-            }
+        case (.sequence, .simplifiedChinese):
+            return """
+            ```mermaid
+            sequenceDiagram
+                actor U as 用户
+                participant A as 客户端
+                participant S as 服务端
+                U->>A: 发起操作
+                A->>S: 提交请求
+                S-->>A: 返回结果
+                A-->>U: 更新界面
+            ```
+            """
+        case (.sequence, .japanese):
+            return """
+            ```mermaid
+            sequenceDiagram
+                actor U as ユーザー
+                participant A as クライアント
+                participant S as サーバー
+                U->>A: 操作を実行
+                A->>S: リクエスト送信
+                S-->>A: レスポンス返却
+                A-->>U: 画面を更新
+            ```
+            """
+        case (.sequence, .english):
             return """
             ```mermaid
             sequenceDiagram
@@ -82,17 +126,25 @@ public enum LeafspanMermaidTemplate: String, CaseIterable, Identifiable, Sendabl
                 A-->>U: Render Update
             ```
             """
-        case .architecture:
-            if chinese {
-                return """
-                ```mermaid
-                flowchart LR
-                    Client[客户端] --> Gateway[网关层]
-                    Gateway --> Service[业务服务]
-                    Service --> Store[(本地/云端存储)]
-                ```
-                """
-            }
+        case (.architecture, .simplifiedChinese):
+            return """
+            ```mermaid
+            flowchart LR
+                Client[客户端] --> Gateway[网关层]
+                Gateway --> Service[业务服务]
+                Service --> Store[(本地/云端存储)]
+            ```
+            """
+        case (.architecture, .japanese):
+            return """
+            ```mermaid
+            flowchart LR
+                Client[クライアント] --> Gateway[ゲートウェイ]
+                Gateway --> Service[コアサービス]
+                Service --> Store[(ローカル/クラウド保存)]
+            ```
+            """
+        case (.architecture, .english):
             return """
             ```mermaid
             flowchart LR
@@ -101,19 +153,29 @@ public enum LeafspanMermaidTemplate: String, CaseIterable, Identifiable, Sendabl
                 Service --> Store[(Storage)]
             ```
             """
-        case .state:
-            if chinese {
-                return """
-                ```mermaid
-                stateDiagram-v2
-                    [*] --> 草稿
-                    草稿 --> 进行中: 开始执行
-                    进行中 --> 已完成: 验收通过
-                    进行中 --> 草稿: 回退修改
-                    已完成 --> [*]
-                ```
-                """
-            }
+        case (.state, .simplifiedChinese):
+            return """
+            ```mermaid
+            stateDiagram-v2
+                [*] --> 草稿
+                草稿 --> 进行中: 开始执行
+                进行中 --> 已完成: 验收通过
+                进行中 --> 草稿: 回退修改
+                已完成 --> [*]
+            ```
+            """
+        case (.state, .japanese):
+            return """
+            ```mermaid
+            stateDiagram-v2
+                [*] --> 下書き
+                下書き --> 進行中: 開始
+                進行中 --> 完了: 承認済み
+                進行中 --> 下書き: 差し戻し
+                完了 --> [*]
+            ```
+            """
+        case (.state, .english):
             return """
             ```mermaid
             stateDiagram-v2
@@ -124,20 +186,31 @@ public enum LeafspanMermaidTemplate: String, CaseIterable, Identifiable, Sendabl
                 Done --> [*]
             ```
             """
-        case .mindmap:
-            if chinese {
-                return """
-                ```mermaid
-                mindmap
-                  root((核心主题))
-                    分支一
-                      关键点 A
-                      关键点 B
-                    分支二
-                      关键点 C
-                ```
-                """
-            }
+        case (.mindmap, .simplifiedChinese):
+            return """
+            ```mermaid
+            mindmap
+              root((核心主题))
+                分支一
+                  关键点 A
+                  关键点 B
+                分支二
+                  关键点 C
+            ```
+            """
+        case (.mindmap, .japanese):
+            return """
+            ```mermaid
+            mindmap
+              root((中心テーマ))
+                ブランチ 1
+                  ポイント A
+                  ポイント B
+                ブランチ 2
+                  ポイント C
+            ```
+            """
+        case (.mindmap, .english):
             return """
             ```mermaid
             mindmap
@@ -150,6 +223,10 @@ public enum LeafspanMermaidTemplate: String, CaseIterable, Identifiable, Sendabl
             ```
             """
         }
+    }
+
+    public func markdownSnippet(chinese: Bool) -> String {
+        markdownSnippet(language: chinese ? .simplifiedChinese : .english)
     }
 }
 
@@ -175,8 +252,27 @@ public enum LeafspanCrossDocumentLinkBuilder {
         chinese: Bool = false,
         fileManager: FileManager = .default
     ) async throws -> URL {
+        try await createEmbeddedFlowchartPackage(
+            baseTitle: baseTitle,
+            in: directory,
+            language: chinese ? .simplifiedChinese : .english,
+            fileManager: fileManager
+        )
+    }
+
+    public static func createEmbeddedFlowchartPackage(
+        baseTitle: String,
+        in directory: URL,
+        language: LeafspanStudyLanguage,
+        fileManager: FileManager = .default
+    ) async throws -> URL {
         let safeDirectory = try validateWritableDirectory(directory, fileManager: fileManager)
-        let fallback = chinese ? "流程图" : "Flowchart"
+        let fallback: String
+        switch language {
+        case .english: fallback = "Flowchart"
+        case .simplifiedChinese: fallback = "流程图"
+        case .japanese: fallback = "フローチャート"
+        }
         let candidate = uniqueLeafnotePackageURL(
             baseTitle: baseTitle,
             fallbackTitle: fallback,
@@ -186,20 +282,7 @@ public enum LeafspanCrossDocumentLinkBuilder {
 
         let pageID = LeafspanInkPageID(rawValue: "page-1")
         let canvasSize = LeafspanInkPaperPreset.infinite.canvasSize(orientation: .landscape)
-        let labels = chinese
-            ? LeafspanHandwrittenStarterTemplate.Labels(
-                start: "开始",
-                process: "处理步骤",
-                decision: "条件判断?",
-                done: "完成",
-                retry: "重试",
-                yes: "是",
-                no: "否",
-                cuesAndQuestions: "线索与问题",
-                notes: "笔记",
-                summary: "总结"
-            )
-            : LeafspanHandwrittenStarterTemplate.Labels.english
+        let labels = LeafspanHandwrittenStarterTemplate.Labels.forLanguage(language)
 
         let starter = LeafspanHandwrittenStarterTemplate.starterDiagram(
             for: .flowchart,

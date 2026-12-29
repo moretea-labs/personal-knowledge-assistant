@@ -7,6 +7,18 @@ struct SlashCommandsBoundaryTests {
     @Test("fromToken resolves every documented alias case-insensitively and rejects unknown tokens")
     func fromTokenAllAliasesAndRejections() {
         let expectedMappings: [(String, LeafspanSlashCommand)] = [
+            ("/h1", .heading1),
+            ("/HEADING1", .heading1),
+            ("/h2", .heading2),
+            ("/h3", .heading3),
+            ("/todo", .todo),
+            ("/TASK", .todo),
+            ("/code", .codeBlock),
+            ("/Fence", .codeBlock),
+            ("/callout", .callout),
+            ("/NOTE", .callout),
+            ("/date", .date),
+            ("/Today", .date),
             ("/flow", .flowchart),
             ("/FLOWCHART", .flowchart),
             ("/Mermaid", .flowchart),
@@ -50,6 +62,7 @@ struct SlashCommandsBoundaryTests {
             #expect(!command.symbolName.isEmpty)
             #expect(!command.localizedTitle(chinese: false).isEmpty)
             #expect(!command.localizedTitle(chinese: true).isEmpty)
+            #expect(!command.localizedTitle(language: .japanese).isEmpty)
 
             for alias in command.searchableAliases {
                 #expect(LeafspanSlashCommand.fromToken(alias) == command)
@@ -59,11 +72,14 @@ struct SlashCommandsBoundaryTests {
                 #expect(command.mermaidTemplate == nil)
                 #expect(command.expansionSnippet(chinese: false) == nil)
                 #expect(command.expansionSnippet(chinese: true) == nil)
+                #expect(command.expansionSnippet(language: .japanese) == nil)
             } else {
                 let en = command.expansionSnippet(chinese: false)
                 let zh = command.expansionSnippet(chinese: true)
+                let ja = command.expansionSnippet(language: .japanese)
                 #expect(en?.isEmpty == false)
                 #expect(zh?.isEmpty == false)
+                #expect(ja?.isEmpty == false)
             }
         }
     }
@@ -77,11 +93,15 @@ struct SlashCommandsBoundaryTests {
         #expect(LeafspanSlashCommand.suggestions(matchingPrefix: "/") == LeafspanSlashCommand.allCases)
 
         #expect(LeafspanSlashCommand.suggestions(matchingPrefix: "/S") == [.sequence, .state])
-        #expect(LeafspanSlashCommand.suggestions(matchingPrefix: "/M") == [.flowchart, .mindmap, .mathBlock])
+        #expect(LeafspanSlashCommand.suggestions(matchingPrefix: "/M") == [.mathBlock, .flowchart, .mindmap])
         #expect(LeafspanSlashCommand.suggestions(matchingPrefix: "/LA") == [.mathBlock])
-        #expect(LeafspanSlashCommand.suggestions(matchingPrefix: "/L") == [.interactiveCanvas, .mathBlock, .wikilink])
-        #expect(LeafspanSlashCommand.suggestions(matchingPrefix: "/T") == [.table, .mathBlock])
+        #expect(LeafspanSlashCommand.suggestions(matchingPrefix: "/L") == [.mathBlock, .interactiveCanvas, .wikilink])
+        #expect(LeafspanSlashCommand.suggestions(matchingPrefix: "/T") == [.todo, .table, .mathBlock, .callout, .date])
+        #expect(LeafspanSlashCommand.suggestions(matchingPrefix: "/H") == [.heading1, .heading2, .heading3])
+        #expect(LeafspanSlashCommand.suggestions(matchingPrefix: "/C") == [.todo, .codeBlock, .callout, .interactiveCanvas])
+        #expect(LeafspanSlashCommand.suggestions(matchingPrefix: "/D") == [.date, .interactiveCanvas])
         #expect(LeafspanSlashCommand.suggestions(matchingPrefix: "/W") == [.wikilink])
+        #expect(LeafspanSlashCommand.suggestions(matchingPrefix: "/数式") == [.mathBlock])
     }
 
     @Test("match and activePrefixQuery reject out-of-bounds and short caret offsets")
@@ -120,7 +140,7 @@ struct SlashCommandsBoundaryTests {
         #expect(LeafspanSlashCommandParser.match(in: doc, caretUTF16Offset: partialCaret) == nil)
         let prefixQuery = LeafspanSlashCommandParser.activePrefixQuery(in: doc, caretUTF16Offset: partialCaret)
         #expect(prefixQuery?.prefix == "/FL")
-        #expect(prefixQuery?.suggestions == [.flowchart])
+        #expect(prefixQuery?.suggestions == [.flowchart, .interactiveCanvas])
     }
 
     @Test("Whitespace delimiters trigger commands while attached punctuation or CJK suppresses them")

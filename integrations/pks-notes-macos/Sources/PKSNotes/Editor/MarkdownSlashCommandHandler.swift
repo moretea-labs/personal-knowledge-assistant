@@ -49,23 +49,24 @@ enum MarkdownSlashCommandHandler {
         in textView: NSTextView,
         model: NotesModel?
     ) -> Bool {
-        let isChinese = AppLanguage.current.resolved == .simplifiedChinese
+        let language = AppLanguage.current
+        let studyLanguage = language.studyLanguage
         if command == .interactiveCanvas {
             return expandInteractiveCanvas(
                 replacing: tokenRange,
                 in: textView,
                 model: model,
-                isChinese: isChinese
+                language: language
             )
         }
-        guard let snippet = command.expansionSnippet(chinese: isChinese) else {
+        guard let payload = command.expansionPayload(language: studyLanguage) else {
             return false
         }
         replaceToken(
             tokenRange,
-            with: snippet,
+            with: payload.markdown,
             in: textView,
-            placeCaretInsideWikilink: command == .wikilink
+            caretOffsetUTF16: payload.caretOffsetUTF16
         )
         if command == .wikilink {
             WikiLinkPopoverController.shared.scheduleRefresh(for: model)
@@ -77,29 +78,43 @@ enum MarkdownSlashCommandHandler {
         replacing tokenRange: NSRange,
         in textView: NSTextView,
         model: NotesModel?,
-        isChinese: Bool
+        language: AppLanguage
     ) -> Bool {
         guard let model, let root = model.root else { return false }
         let directory = model.selected?.deletingLastPathComponent() ?? root
         let noteStem = model.selected?.deletingPathExtension().lastPathComponent
         let baseTitle: String
         if let noteStem, !noteStem.isEmpty {
-            baseTitle = isChinese ? "\(noteStem) 流程图" : "\(noteStem) Flowchart"
+            baseTitle = language.localized(
+                en: "\(noteStem) Flowchart",
+                zh: "\(noteStem) 流程图",
+                ja: "\(noteStem) フローチャート"
+            )
         } else {
-            baseTitle = isChinese ? "流程图" : "Flowchart"
+            baseTitle = language.localized(
+                en: "Flowchart",
+                zh: "流程图",
+                ja: "フローチャート"
+            )
         }
         let expectedRange = tokenRange
+        let studyLanguage = language.studyLanguage
         Task { @MainActor in
             do {
                 let created = try await LeafspanCrossDocumentLinkBuilder.createEmbeddedFlowchartPackage(
                     baseTitle: baseTitle,
                     in: directory,
-                    chinese: isChinese
+                    language: studyLanguage
                 )
                 let embed = LeafspanCrossDocumentLinkBuilder.wikilink(for: created)
                 let currentLen = (textView.string as NSString).length
                 if expectedRange.location + expectedRange.length <= currentLen {
-                    replaceToken(expectedRange, with: embed, in: textView, placeCaretInsideWikilink: false)
+                    replaceToken(
+                        expectedRange,
+                        with: embed,
+                        in: textView,
+                        caretOffsetUTF16: (embed as NSString).length
+                    )
                 }
                 model.refresh()
                 NotificationCenter.default.post(name: .leafspanOpenInSecondarySplitPane, object: created)
@@ -114,14 +129,12 @@ enum MarkdownSlashCommandHandler {
         _ range: NSRange,
         with replacement: String,
         in textView: NSTextView,
-        placeCaretInsideWikilink: Bool
+        caretOffsetUTF16: Int
     ) {
         if textView.shouldChangeText(in: range, replacementString: replacement) {
             textView.textStorage?.replaceCharacters(in: range, with: replacement)
             textView.didChangeText()
-            let caretOffset = placeCaretInsideWikilink
-                ? range.location + 2
-                : range.location + (replacement as NSString).length
+            let caretOffset = range.location + min(max(0, caretOffsetUTF16), (replacement as NSString).length)
             textView.setSelectedRange(NSRange(location: caretOffset, length: 0))
             textView.scrollRangeToVisible(NSRange(location: caretOffset, length: 0))
         }

@@ -40,7 +40,7 @@ final class SlashCommandsTests: XCTestCase {
             in: filtered,
             caretUTF16Offset: (filtered as NSString).length
         )
-        XCTAssertEqual(filteredQuery?.suggestions, [.interactiveCanvas])
+        XCTAssertEqual(filteredQuery?.suggestions, [.callout, .interactiveCanvas])
         XCTAssertEqual(filteredQuery?.tokenRangeUTF16, NSRange(location: 5, length: 3))
 
         let urlText = "https://example.com/c"
@@ -57,7 +57,42 @@ final class SlashCommandsTests: XCTestCase {
         let mathText = "Formula /math"
         let mathMatch = LeafspanSlashCommandParser.match(in: mathText, caretUTF16Offset: (mathText as NSString).length)
         XCTAssertEqual(mathMatch?.command, .mathBlock)
-        XCTAssertEqual(mathMatch?.command.expansionSnippet(chinese: false), "$$\nE = mc^2\n$$")
+        XCTAssertEqual(mathMatch?.command.expansionSnippet(chinese: false), "$$\n\n$$")
+        XCTAssertEqual(mathMatch?.command.expansionPayload(language: .japanese)?.caretOffsetUTF16, 3)
+    }
+
+    func testTrilingualTitlesAndLocalizedKeywordQueries() {
+        for command in LeafspanSlashCommand.allCases {
+            XCTAssertFalse(command.localizedTitle(language: .english).isEmpty)
+            XCTAssertFalse(command.localizedTitle(language: .simplifiedChinese).isEmpty)
+            XCTAssertFalse(command.localizedTitle(language: .japanese).isEmpty)
+        }
+
+        let jaHeadingQuery = LeafspanSlashCommandParser.activePrefixQuery(
+            in: "メモ /見出し",
+            caretUTF16Offset: ("メモ /見出し" as NSString).length,
+            language: .japanese
+        )
+        XCTAssertEqual(jaHeadingQuery?.suggestions, [.heading1, .heading2, .heading3])
+
+        let jaMathQuery = LeafspanSlashCommandParser.activePrefixQuery(
+            in: "/数式",
+            caretUTF16Offset: ("/数式" as NSString).length,
+            language: .japanese
+        )
+        XCTAssertEqual(jaMathQuery?.suggestions, [.mathBlock])
+
+        let zhTableQuery = LeafspanSlashCommandParser.activePrefixQuery(
+            in: "/表",
+            caretUTF16Offset: ("/表" as NSString).length,
+            language: .simplifiedChinese
+        )
+        XCTAssertEqual(zhTableQuery?.suggestions.first, .table)
+
+        XCTAssertEqual(
+            LeafspanSlashCommand.table.expansionSnippet(language: .japanese),
+            "| 列 1 | 列 2 | 列 3 |\n| :--- | :--- | :--- |\n|  |  |  |"
+        )
     }
 
     func testSuppressesSlashCommandsInsideYAMLFrontmatterWithBOMAndCRLF() {
@@ -146,7 +181,7 @@ final class SlashCommandsTests: XCTestCase {
         XCTAssertEqual((doc as NSString).substring(with: match!.tokenRangeUTF16), "/flow")
 
         let query = LeafspanSlashCommandParser.activePrefixQuery(in: doc, caretUTF16Offset: (doc as NSString).length)
-        XCTAssertEqual(query?.suggestions, [.flowchart])
+        XCTAssertEqual(query?.suggestions, [.flowchart, .interactiveCanvas])
         XCTAssertEqual((doc as NSString).substring(with: query!.tokenRangeUTF16), "/flow")
     }
 

@@ -22,6 +22,7 @@ struct IPadLiveMarkdownEditor: View {
     var isFocusMode: Bool = false
     var onOpenLeafnote: ((LeafspanDocument, Int) -> Void)? = nil
     var onSplitLeafnote: ((LeafspanDocument, Int) -> Void)? = nil
+    var onCreateInteractiveCanvas: (() -> Void)? = nil
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
     @State private var selectionRange = NSRange(location: 0, length: 0)
@@ -384,7 +385,8 @@ struct IPadLiveMarkdownEditor: View {
                 onInsertedRange: { requestedFocusRange = $0 },
                 onCommitEdit: { before, after, caretRange in
                     applySuggestionBarEdit(before: before, after: after, caretRange: caretRange)
-                }
+                },
+                onCreateInteractiveCanvas: onCreateInteractiveCanvas
             )
             IPadWikiLinkSuggestionBar(
                 text: $text,

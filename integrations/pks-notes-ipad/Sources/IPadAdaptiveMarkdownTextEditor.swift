@@ -123,6 +123,7 @@ struct IPadAdaptiveMarkdownTextEditor: View {
     var isFocusMode: Bool = false
     var onOpenLeafnote: ((LeafspanDocument, Int) -> Void)? = nil
     var onSplitLeafnote: ((LeafspanDocument, Int) -> Void)? = nil
+    var onCreateInteractiveCanvas: (() -> Void)? = nil
 
     private var isLive: Bool {
         !forceClassicSource && LeafspanMarkdownEditorEngineMode.restored(from: editorEngineModeRaw) == .livePreview
@@ -138,7 +139,8 @@ struct IPadAdaptiveMarkdownTextEditor: View {
                 headings: headings, scrollToHeadingID: scrollToHeadingID, scrollToRange: scrollToRange, undoBridge: undoBridge,
                 onCommitProgrammaticEdit: onCommitProgrammaticEdit,
                 isFocusMode: isFocusMode,
-                onOpenLeafnote: onOpenLeafnote, onSplitLeafnote: onSplitLeafnote
+                onOpenLeafnote: onOpenLeafnote, onSplitLeafnote: onSplitLeafnote,
+                onCreateInteractiveCanvas: onCreateInteractiveCanvas
             )
         } else {
             GeometryReader { proxy in

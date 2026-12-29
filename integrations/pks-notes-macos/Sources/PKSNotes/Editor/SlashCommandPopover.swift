@@ -6,7 +6,7 @@ import SwiftUI
 final class SlashCommandPopoverModel: ObservableObject {
     @Published var suggestions: [LeafspanSlashCommand] = []
     @Published var selectedIndex: Int = 0
-    @Published var isChinese: Bool = false
+    @Published var studyLanguage: LeafspanStudyLanguage = .english
 
     var onSelect: ((LeafspanSlashCommand) -> Void)?
 
@@ -25,39 +25,48 @@ private struct SlashCommandPopoverView: View {
     @ObservedObject var state: SlashCommandPopoverModel
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            ForEach(Array(state.suggestions.enumerated()), id: \.element.id) { index, command in
-                let isSelected = index == state.selectedIndex
-                Button {
-                    state.onSelect?(command)
-                } label: {
-                    HStack(spacing: 8) {
-                        Image(systemName: command.symbolName)
-                            .font(.system(size: 12, weight: .medium))
-                            .foregroundStyle(isSelected ? Color.white : Color.accentColor)
-                            .frame(width: 18)
-                        Text(command.localizedTitle(chinese: state.isChinese))
-                            .font(.system(size: 12.5, weight: .medium))
-                            .foregroundStyle(isSelected ? Color.white : Color.primary)
-                            .lineLimit(1)
-                        Spacer(minLength: 8)
-                        Text(command.primaryToken)
-                            .font(.system(size: 11, design: .monospaced))
-                            .foregroundStyle(isSelected ? Color.white.opacity(0.85) : Color.secondary)
+        ScrollViewReader { proxy in
+            ScrollView(.vertical, showsIndicators: state.suggestions.count > 9) {
+                VStack(alignment: .leading, spacing: 2) {
+                    ForEach(Array(state.suggestions.enumerated()), id: \.element.id) { index, command in
+                        let isSelected = index == state.selectedIndex
+                        Button {
+                            state.onSelect?(command)
+                        } label: {
+                            HStack(spacing: 8) {
+                                Image(systemName: command.symbolName)
+                                    .font(.system(size: 12, weight: .medium))
+                                    .foregroundStyle(isSelected ? Color.white : Color.accentColor)
+                                    .frame(width: 18)
+                                Text(command.localizedTitle(language: state.studyLanguage))
+                                    .font(.system(size: 12.5, weight: .medium))
+                                    .foregroundStyle(isSelected ? Color.white : Color.primary)
+                                    .lineLimit(1)
+                                Spacer(minLength: 8)
+                                Text(command.primaryToken)
+                                    .font(.system(size: 11, design: .monospaced))
+                                    .foregroundStyle(isSelected ? Color.white.opacity(0.85) : Color.secondary)
+                            }
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
+                            .background(
+                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                    .fill(isSelected ? Color.accentColor : Color.clear)
+                            )
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .id(command.id)
                     }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 6)
-                    .background(
-                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .fill(isSelected ? Color.accentColor : Color.clear)
-                    )
-                    .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .padding(6)
+            }
+            .onChange(of: state.selectedIndex) { _, newIndex in
+                guard state.suggestions.indices.contains(newIndex) else { return }
+                proxy.scrollTo(state.suggestions[newIndex].id, anchor: .center)
             }
         }
-        .padding(6)
-        .frame(width: 288)
+        .frame(width: 304)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 10, style: .continuous)
@@ -100,9 +109,11 @@ final class SlashCommandPopoverController {
             return
         }
         let caret = textView.selectedRange().location
+        let studyLanguage = AppLanguage.current.studyLanguage
         guard let query = LeafspanSlashCommandParser.activePrefixQuery(
             in: textView.string,
-            caretUTF16Offset: caret
+            caretUTF16Offset: caret,
+            language: studyLanguage
         ) else {
             dismiss()
             return
@@ -111,7 +122,7 @@ final class SlashCommandPopoverController {
         activeTextView = textView
         activeModel = model
         activeRange = query.tokenRangeUTF16
-        state.isChinese = AppLanguage.current.resolved == .simplifiedChinese
+        state.studyLanguage = studyLanguage
         if state.suggestions != query.suggestions {
             state.suggestions = query.suggestions
             state.selectedIndex = 0
@@ -185,8 +196,9 @@ final class SlashCommandPopoverController {
     private func showPanel(anchoredTo textView: NSTextView, tokenRange: NSRange) {
         let panel = ensurePanel()
         let rowHeight: CGFloat = 30
-        let height = CGFloat(state.suggestions.count) * rowHeight + 16
-        let width: CGFloat = 288
+        let visibleRows = min(state.suggestions.count, 9)
+        let height = CGFloat(visibleRows) * rowHeight + 16
+        let width: CGFloat = 304
         let screenRect = textView.firstRect(forCharacterRange: tokenRange, actualRange: nil)
         var origin = NSPoint(x: screenRect.minX, y: screenRect.minY - height - 6)
         if let visible = textView.window?.screen?.visibleFrame {
@@ -205,7 +217,7 @@ final class SlashCommandPopoverController {
     private func ensurePanel() -> NSPanel {
         if let panel { return panel }
         let panel = NSPanel(
-            contentRect: NSRect(x: 0, y: 0, width: 288, height: 220),
+            contentRect: NSRect(x: 0, y: 0, width: 304, height: 220),
             styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered,
             defer: false
