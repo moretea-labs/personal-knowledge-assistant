@@ -1,6 +1,20 @@
 import LeafspanShared
 import SwiftUI
 
+enum IPadLibraryLockTogglePolicy {
+    @MainActor
+    static func performToggleLock(
+        for item: LeafspanDocument,
+        workspace: IPadWorkspaceCoordinator,
+        appLock: IPadAppLockController
+    ) async {
+        let ok = await appLock.toggleNoteLock(for: item.url, title: item.name)
+        if !ok, let errorMessage = appLock.lastErrorMessage, !errorMessage.isEmpty {
+            workspace.errorMessage = errorMessage
+        }
+    }
+}
+
 struct IPadLibraryDocumentContextMenu: View {
     @Environment(\.openWindow) private var openWindow
     @EnvironmentObject private var workspace: IPadWorkspaceCoordinator
@@ -36,7 +50,11 @@ struct IPadLibraryDocumentContextMenu: View {
             if !LeafspanCloudConflictDetector.isConflictCopyFilename(item.url.lastPathComponent) {
                 Button {
                     Task {
-                        await appLock.toggleNoteLock(for: item.url, title: item.name)
+                        await IPadLibraryLockTogglePolicy.performToggleLock(
+                            for: item,
+                            workspace: workspace,
+                            appLock: appLock
+                        )
                     }
                 } label: {
                     let locked = appLock.isNoteLocked(item.url)

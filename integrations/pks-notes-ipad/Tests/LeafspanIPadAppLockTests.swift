@@ -2708,4 +2708,144 @@ final class LeafspanIPadAppLockTests: XCTestCase {
             )
         )
     }
+
+    func testToolbarMenuAndSwitcherPolicyAcrossSplitFocusAndLockStates() async throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("leafspan-split-menu-lock-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+
+        let publicURL = root.appendingPathComponent("Public.md")
+        let secretURL = root.appendingPathComponent("Secret.md")
+        try "# Public\n".write(to: publicURL, atomically: true, encoding: .utf8)
+        try "# Secret\n".write(to: secretURL, atomically: true, encoding: .utf8)
+
+        let publicDoc = LeafspanDocument(url: publicURL, kind: .markdown, modifiedAt: Date())
+        let secretDoc = LeafspanDocument(url: secretURL, kind: .markdown, modifiedAt: Date())
+
+        let controller = makeController()
+        evaluator.nextResult = .authenticated
+        let locked = await controller.setNoteLocked(true, for: secretURL, title: "Secret")
+        XCTAssertTrue(locked)
+
+        // 1. Unlocked primary + locked companion focused: switcher hides Document Info;
+        // toolbar offers unlock for companion, keeps primary export/share and split management,
+        // and hides inspector actions.
+        let unlockedPrimaryLockedCompanionTarget = IPadDocumentInspectorAccessPolicy.resolvedInspectorTarget(
+            primary: publicDoc,
+            inspected: secretDoc
+        )
+        XCTAssertEqual(unlockedPrimaryLockedCompanionTarget.id, secretDoc.id)
+        XCTAssertFalse(
+            IPadDocumentInspectorAccessPolicy.canShowDocumentInfoInSwitcher(
+                isCurrentContentProtected: controller.isNoteContentProtected(unlockedPrimaryLockedCompanionTarget.url),
+                isAppLocked: controller.isLocked
+            )
+        )
+        let menuA = IPadDocumentInspectorAccessPolicy.toolbarMenuVisibility(
+            primary: publicDoc,
+            inspectedDocument: secretDoc,
+            hasEligibleCompanions: true,
+            isSplit: true,
+            isPrimaryContentProtected: controller.isNoteContentProtected(publicDoc.url),
+            isInspectorTargetContentProtected: controller.isNoteContentProtected(unlockedPrimaryLockedCompanionTarget.url),
+            isAppLocked: controller.isLocked
+        )
+        XCTAssertEqual(menuA.unlockTarget?.id, secretDoc.id)
+        XCTAssertTrue(menuA.showsPrimaryContentActions)
+        XCTAssertTrue(menuA.showsSplitManagement)
+        XCTAssertFalse(menuA.showsInspectorActions)
+
+        // 2. Locked primary + unlocked companion focused: switcher shows Document Info for companion;
+        // toolbar offers unlock for primary, keeps split management and companion inspector actions,
+        // while still blocking primary export/share.
+        let lockedPrimaryUnlockedCompanionTarget = IPadDocumentInspectorAccessPolicy.resolvedInspectorTarget(
+            primary: secretDoc,
+            inspected: publicDoc
+        )
+        XCTAssertEqual(lockedPrimaryUnlockedCompanionTarget.id, publicDoc.id)
+        XCTAssertTrue(
+            IPadDocumentInspectorAccessPolicy.canShowDocumentInfoInSwitcher(
+                isCurrentContentProtected: controller.isNoteContentProtected(lockedPrimaryUnlockedCompanionTarget.url),
+                isAppLocked: controller.isLocked
+            )
+        )
+        let menuB = IPadDocumentInspectorAccessPolicy.toolbarMenuVisibility(
+            primary: secretDoc,
+            inspectedDocument: publicDoc,
+            hasEligibleCompanions: true,
+            isSplit: true,
+            isPrimaryContentProtected: controller.isNoteContentProtected(secretDoc.url),
+            isInspectorTargetContentProtected: controller.isNoteContentProtected(lockedPrimaryUnlockedCompanionTarget.url),
+            isAppLocked: controller.isLocked
+        )
+        XCTAssertEqual(menuB.unlockTarget?.id, secretDoc.id)
+        XCTAssertFalse(menuB.showsPrimaryContentActions)
+        XCTAssertTrue(menuB.showsSplitManagement)
+        XCTAssertTrue(menuB.showsInspectorActions)
+
+        // 3. Single-pane locked note hides split management, primary actions, and inspector actions.
+        let menuSingleLocked = IPadDocumentInspectorAccessPolicy.toolbarMenuVisibility(
+            primary: secretDoc,
+            inspectedDocument: nil,
+            hasEligibleCompanions: true,
+            isSplit: false,
+            isPrimaryContentProtected: true,
+            isInspectorTargetContentProtected: true,
+            isAppLocked: false
+        )
+        XCTAssertEqual(menuSingleLocked.unlockTarget?.id, secretDoc.id)
+        XCTAssertFalse(menuSingleLocked.showsPrimaryContentActions)
+        XCTAssertFalse(menuSingleLocked.showsSplitManagement)
+        XCTAssertFalse(menuSingleLocked.showsInspectorActions)
+
+        // 4. Global App Lock suppresses all content, split, and inspector actions.
+        let menuGlobalLocked = IPadDocumentInspectorAccessPolicy.toolbarMenuVisibility(
+            primary: publicDoc,
+            inspectedDocument: publicDoc,
+            hasEligibleCompanions: true,
+            isSplit: true,
+            isPrimaryContentProtected: false,
+            isInspectorTargetContentProtected: false,
+            isAppLocked: true
+        )
+        XCTAssertFalse(menuGlobalLocked.showsPrimaryContentActions)
+        XCTAssertFalse(menuGlobalLocked.showsSplitManagement)
+        XCTAssertFalse(menuGlobalLocked.showsInspectorActions)
+    }
+
+    func testLibraryContextMenuLockToggleSurfacesAuthErrorAndIgnoresCancel() async throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("leafspan-lock-toggle-error-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+
+        let noteURL = root.appendingPathComponent("Note.md")
+        try "# Note\n".write(to: noteURL, atomically: true, encoding: .utf8)
+        let doc = LeafspanDocument(url: noteURL, kind: .markdown, modifiedAt: Date())
+
+        let workspace = IPadWorkspaceCoordinator()
+        workspace.openWorkspaceForUITest(root)
+        let controller = makeController()
+
+        // 1. User cancel should not surface an alert error.
+        evaluator.nextResult = .cancelled
+        await IPadLibraryLockTogglePolicy.performToggleLock(for: doc, workspace: workspace, appLock: controller)
+        XCTAssertFalse(controller.isNoteLocked(noteURL))
+        XCTAssertNil(workspace.errorMessage)
+
+        // 2. Biometry / auth failure must surface lastErrorMessage in workspace.errorMessage.
+        evaluator.nextResult = .failed("Biometry not recognized")
+        await IPadLibraryLockTogglePolicy.performToggleLock(for: doc, workspace: workspace, appLock: controller)
+        XCTAssertFalse(controller.isNoteLocked(noteURL))
+        XCTAssertEqual(workspace.errorMessage, "Biometry not recognized")
+
+        // 3. Unavailable device auth must also surface the capability message.
+        workspace.errorMessage = nil
+        evaluator.available = false
+        evaluator.unavailableMessage = "Passcode required"
+        await IPadLibraryLockTogglePolicy.performToggleLock(for: doc, workspace: workspace, appLock: controller)
+        XCTAssertFalse(controller.isNoteLocked(noteURL))
+        XCTAssertEqual(workspace.errorMessage, "Passcode required")
+    }
 }

@@ -2,6 +2,20 @@ import LeafspanShared
 import SwiftUI
 
 enum IPadDocumentInspectorAccessPolicy {
+    struct ToolbarMenuVisibility: Equatable {
+        let unlockTarget: LeafspanDocument?
+        let showsPrimaryContentActions: Bool
+        let showsSplitManagement: Bool
+        let showsInspectorActions: Bool
+    }
+
+    static func resolvedInspectorTarget(
+        primary: LeafspanDocument,
+        inspected: LeafspanDocument?
+    ) -> LeafspanDocument {
+        inspected ?? primary
+    }
+
     static func canShowDocumentInfoInSwitcher(
         isCurrentContentProtected: Bool,
         isAppLocked: Bool
@@ -29,6 +43,36 @@ enum IPadDocumentInspectorAccessPolicy {
             inspectedDocument: inspectedDocument,
             isContentProtected: isContentProtected,
             isAppLocked: isAppLocked
+        )
+    }
+
+    static func toolbarMenuVisibility(
+        primary: LeafspanDocument,
+        inspectedDocument: LeafspanDocument?,
+        hasEligibleCompanions: Bool,
+        isSplit: Bool,
+        isPrimaryContentProtected: Bool,
+        isInspectorTargetContentProtected: Bool,
+        isAppLocked: Bool
+    ) -> ToolbarMenuVisibility {
+        let inspectorTarget = resolvedInspectorTarget(primary: primary, inspected: inspectedDocument)
+        let unlockTarget: LeafspanDocument?
+        if isInspectorTargetContentProtected {
+            unlockTarget = inspectorTarget
+        } else if isPrimaryContentProtected {
+            unlockTarget = primary
+        } else {
+            unlockTarget = nil
+        }
+        return ToolbarMenuVisibility(
+            unlockTarget: unlockTarget,
+            showsPrimaryContentActions: !isAppLocked && !isPrimaryContentProtected,
+            showsSplitManagement: !isAppLocked && hasEligibleCompanions && (!isPrimaryContentProtected || isSplit),
+            showsInspectorActions: canPresentInspector(
+                inspectedDocument: inspectorTarget,
+                isContentProtected: isInspectorTargetContentProtected,
+                isAppLocked: isAppLocked
+            )
         )
     }
 }
@@ -390,11 +434,28 @@ struct IPadDocumentToolbarMenu: View {
     @EnvironmentObject private var appLock: IPadAppLockController
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
+    private var menuVisibility: IPadDocumentInspectorAccessPolicy.ToolbarMenuVisibility {
+        let inspectorTarget = IPadDocumentInspectorAccessPolicy.resolvedInspectorTarget(
+            primary: document,
+            inspected: inspectedDocument
+        )
+        return IPadDocumentInspectorAccessPolicy.toolbarMenuVisibility(
+            primary: document,
+            inspectedDocument: inspectedDocument,
+            hasEligibleCompanions: hasEligibleCompanions,
+            isSplit: foundation.isSplit,
+            isPrimaryContentProtected: appLock.isNoteContentProtected(document.url),
+            isInspectorTargetContentProtected: appLock.isNoteContentProtected(inspectorTarget.url),
+            isAppLocked: appLock.isLocked
+        )
+    }
+
     var body: some View {
+        let visibility = menuVisibility
         Menu {
-            if appLock.isNoteContentProtected(document.url) {
+            if let unlockTarget = visibility.unlockTarget {
                 Button {
-                    Task { await appLock.unlockNote(at: document.url, title: document.name) }
+                    Task { await appLock.unlockNote(at: unlockTarget.url, title: unlockTarget.name) }
                 } label: {
                     Label(
                         String(format: String(localized: "Unlock with %@"), appLock.biometryKind.displayName),
@@ -402,8 +463,37 @@ struct IPadDocumentToolbarMenu: View {
                     )
                 }
                 Divider()
-            } else {
-                unlockedDocumentItems
+            }
+
+            if visibility.showsPrimaryContentActions,
+               document.kind == .markdown,
+               let commands = documentCommands {
+                Button {
+                    commands.toggleSplit()
+                } label: {
+                    Label(
+                        commands.isSplitActive
+                            ? String(localized: "Exit Split View")
+                            : String(localized: "Split View"),
+                        systemImage: commands.isSplitActive ? "rectangle" : "rectangle.split.2x1"
+                    )
+                }
+                Divider()
+            }
+
+            if visibility.showsSplitManagement {
+                splitManagementMenuItems
+                Divider()
+            }
+
+            if visibility.showsInspectorActions {
+                inspectorMenuItems
+            }
+
+            if visibility.showsPrimaryContentActions {
+                primaryExportAndShareMenuItems
+                Divider()
+            } else if visibility.showsInspectorActions {
                 Divider()
             }
 
@@ -428,79 +518,61 @@ struct IPadDocumentToolbarMenu: View {
     }
 
     @ViewBuilder
-    private var unlockedDocumentItems: some View {
-        if document.kind == .markdown, let commands = documentCommands {
-            Button {
-                commands.toggleSplit()
-            } label: {
-                Label(
-                    commands.isSplitActive
-                        ? String(localized: "Exit Split View")
-                        : String(localized: "Split View"),
-                    systemImage: commands.isSplitActive ? "rectangle" : "rectangle.split.2x1"
-                )
-            }
-            Divider()
+    private var splitManagementMenuItems: some View {
+        Button {
+            isChoosingCompanion = true
+        } label: {
+            Label(String(localized: "Choose Companion…"), systemImage: "rectangle.split.2x1")
         }
-
-        if hasEligibleCompanions {
-            Button {
-                isChoosingCompanion = true
-            } label: {
-                Label(String(localized: "Choose Companion…"), systemImage: "rectangle.split.2x1")
-            }
-            if foundation.isSplit {
-                if horizontalSizeClass == .compact,
-                   !(document.kind == .pdf && isPDFStudyNoteActive),
-                   let compDoc = companionDocument {
-                    Button {
-                        onSwapPanes(document, compDoc)
-                    } label: {
-                        Label(String(localized: "Swap Panes"), systemImage: "arrow.left.arrow.right")
-                    }
-                }
-                Button(role: .destructive) {
-                    withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
-                        isPDFStudyNoteActive = false
-                        foundation.activateCompanion(nil)
-                    }
+        if foundation.isSplit {
+            if horizontalSizeClass == .compact,
+               !(document.kind == .pdf && isPDFStudyNoteActive),
+               let compDoc = companionDocument {
+                Button {
+                    onSwapPanes(document, compDoc)
                 } label: {
-                    Label(String(localized: "Close Companion"), systemImage: "xmark.rectangle")
+                    Label(String(localized: "Swap Panes"), systemImage: "arrow.left.arrow.right")
                 }
             }
-            Divider()
-        }
-
-        let inspectorTarget = inspectedDocument ?? document
-        if IPadDocumentInspectorAccessPolicy.canPresentInspector(
-            inspectedDocument: inspectorTarget,
-            isContentProtected: appLock.isNoteContentProtected(inspectorTarget.url),
-            isAppLocked: appLock.isLocked
-        ) {
-            Button {
-                foundation.setInspector(.properties)
-            } label: {
-                Label(String(localized: "Document Info"), systemImage: "info.circle")
-            }
-
-            Button {
-                if purchases.allows(.relationships) {
-                    foundation.setInspector(.relationships)
-                } else {
-                    showingProPaywall = true
+            Button(role: .destructive) {
+                withAnimation(.spring(response: 0.28, dampingFraction: 0.84)) {
+                    isPDFStudyNoteActive = false
+                    foundation.activateCompanion(nil)
                 }
             } label: {
-                Label(
-                    LeafspanProAccess.menuTitle(
-                        String(localized: "Links & Backlinks"),
-                        for: .relationships,
-                        unlocked: purchases.allows(.relationships)
-                    ),
-                    systemImage: "link"
-                )
+                Label(String(localized: "Close Companion"), systemImage: "xmark.rectangle")
             }
         }
+    }
 
+    @ViewBuilder
+    private var inspectorMenuItems: some View {
+        Button {
+            foundation.setInspector(.properties)
+        } label: {
+            Label(String(localized: "Document Info"), systemImage: "info.circle")
+        }
+
+        Button {
+            if purchases.allows(.relationships) {
+                foundation.setInspector(.relationships)
+            } else {
+                showingProPaywall = true
+            }
+        } label: {
+            Label(
+                LeafspanProAccess.menuTitle(
+                    String(localized: "Links & Backlinks"),
+                    for: .relationships,
+                    unlocked: purchases.allows(.relationships)
+                ),
+                systemImage: "link"
+            )
+        }
+    }
+
+    @ViewBuilder
+    private var primaryExportAndShareMenuItems: some View {
         if document.kind == .markdown {
             Button {
                 showsMarkdownExportSheet = true

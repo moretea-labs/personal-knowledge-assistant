@@ -649,10 +649,14 @@ struct IPadDocumentHost: View {
     }
 
     private func documentSwitcherPopover(current: LeafspanDocument) -> some View {
-        IPadDocumentSwitcherPopoverView(
+        let inspectorTarget = IPadDocumentInspectorAccessPolicy.resolvedInspectorTarget(
+            primary: current,
+            inspected: inspectedDocument
+        )
+        return IPadDocumentSwitcherPopoverView(
             current: current,
             canInspectCurrent: IPadDocumentInspectorAccessPolicy.canShowDocumentInfoInSwitcher(
-                isCurrentContentProtected: appLock.isNoteContentProtected(current.url),
+                isCurrentContentProtected: appLock.isNoteContentProtected(inspectorTarget.url),
                 isAppLocked: appLock.isLocked
             ),
             onSelectPrimary: { doc in
