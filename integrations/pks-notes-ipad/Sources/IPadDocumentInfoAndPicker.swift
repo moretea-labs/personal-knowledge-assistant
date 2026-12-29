@@ -52,6 +52,7 @@ struct IPadDocumentInfoView: View {
                     onRestored: { message in
                         versionHistoryBanner = message
                         metadataReloadToken &+= 1
+                        workspace.refresh(selecting: workspace.selectedDocument?.url)
                     }
                 )
                 .environmentObject(appearance)

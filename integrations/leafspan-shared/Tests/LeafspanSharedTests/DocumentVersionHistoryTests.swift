@@ -425,4 +425,44 @@ final class DocumentVersionHistoryTests: XCTestCase {
         XCTAssertEqual(nestedVersions.first?.id, nestedSnap.id)
         XCTAssertEqual(LeafspanDocumentVersionHistory.listVersions(for: nestedOld, workspaceRoot: tempRoot).count, 0)
     }
+
+    func testLoadDiffNormalizesUTF8CRLFLineEndingsAndPreservesCorruptManifestBackup() throws {
+        let doc = tempRoot.appendingPathComponent("LineEndings.md")
+        try "first\r\nsecond\r\nthird".write(to: doc, atomically: true, encoding: .utf8)
+        let snap = try XCTUnwrap(
+            LeafspanDocumentVersionHistory.recordSnapshot(for: doc, workspaceRoot: tempRoot, label: "CRLF")
+        )
+
+        // Same content normalized to LF must diff as unchanged (no false-positive full-file diff).
+        try "first\nsecond\nthird".write(to: doc, atomically: true, encoding: .utf8)
+        guard case .text(let identicalLines) = LeafspanDocumentVersionHistory.loadDiff(currentURL: doc, versionEntry: snap) else {
+            return XCTFail("Expected text diff")
+        }
+        XCTAssertTrue(identicalLines.allSatisfy { $0.kind == .unchanged })
+
+        // Corrupt index.json must be backed up before delete/record overwrites it.
+        let bucket = snap.versionURL.deletingLastPathComponent()
+        let manifestURL = bucket.appendingPathComponent("index.json")
+        let corruptPayload = Data("{not-valid-json".utf8)
+        try corruptPayload.write(to: manifestURL)
+
+        XCTAssertThrowsError(
+            try LeafspanDocumentVersionHistory.deleteSnapshot(snap, for: doc, workspaceRoot: tempRoot)
+        ) { error in
+            XCTAssertEqual(error as? LeafspanDocumentVersionHistoryError, .unreadableVersion)
+        }
+        let backupsAfterDelete = try FileManager.default.contentsOfDirectory(atPath: bucket.path)
+            .filter { $0.hasPrefix("index.corrupt-") }
+        XCTAssertEqual(backupsAfterDelete.count, 1)
+
+        try "first\nsecond edited\nthird".write(to: doc, atomically: true, encoding: .utf8)
+        try corruptPayload.write(to: manifestURL)
+        let recorded = try XCTUnwrap(
+            LeafspanDocumentVersionHistory.recordSnapshot(for: doc, workspaceRoot: tempRoot, label: "Recovered")
+        )
+        XCTAssertEqual(LeafspanDocumentVersionHistory.listVersions(for: doc, workspaceRoot: tempRoot).first?.id, recorded.id)
+        let backupsAfterRecord = try FileManager.default.contentsOfDirectory(atPath: bucket.path)
+            .filter { $0.hasPrefix("index.corrupt-") }
+        XCTAssertEqual(backupsAfterRecord.count, 2)
+    }
 }

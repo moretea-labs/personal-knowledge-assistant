@@ -880,74 +880,104 @@ enum IPadWorkspaceSaveLifecycle {
         }
     }
 
+    private static func performSerializedHistoryOperation<T: Sendable>(
+        for document: LeafspanDocument,
+        mutatesDocument: Bool,
+        flushPendingEdits: Bool,
+        canMutate: @MainActor () -> Bool,
+        operation: @escaping @Sendable (URL) throws -> T
+    ) async throws -> T {
+        let docURL = document.url.standardizedFileURL
+        if flushPendingEdits {
+            await flushPendingEditsAndWait(for: document)
+        }
+        guard canMutate() else {
+            throw CancellationError()
+        }
+        switch document.kind {
+        case .markdown:
+            return try await IPadMarkdownSaveCoordinator.shared.performSerializedMutation(
+                at: docURL,
+                mutatesDocument: mutatesDocument
+            ) { targetURL in
+                try operation(targetURL)
+            }
+        case .pdf:
+            return try await IPadPDFWriteCoordinator.shared.performSerialized {
+                try operation(docURL)
+            }
+        case .folder, .image, .mindMap, .handwritten, .other:
+            return try await Task.detached(priority: .userInitiated) {
+                try operation(docURL)
+            }.value
+        }
+    }
+
     @discardableResult
     static func performManualVersionSnapshot(
         for document: LeafspanDocument,
         workspaceRoot: URL,
-        label: String = "Manual Snapshot"
+        label: String = "Manual Snapshot",
+        canMutate: @MainActor () -> Bool = { true }
     ) async throws -> LeafspanDocumentVersionEntry? {
-        let docURL = document.url.standardizedFileURL
         let rootURL = workspaceRoot.standardizedFileURL
-        await flushPendingEditsAndWait(for: document)
-        if document.kind == .markdown {
-            return try await IPadMarkdownSaveCoordinator.shared.performSerializedMutation(
-                at: docURL,
-                mutatesDocument: false
-            ) { targetURL in
-                try LeafspanDocumentVersionHistory.recordSnapshot(
-                    for: targetURL,
-                    workspaceRoot: rootURL,
-                    label: label
-                )
-            }
-        }
-        if document.kind == .pdf {
-            return try await IPadPDFWriteCoordinator.shared.performSerialized {
-                try LeafspanDocumentVersionHistory.recordSnapshot(
-                    for: docURL,
-                    workspaceRoot: rootURL,
-                    label: label
-                )
-            }
-        }
-        return try await Task.detached(priority: .userInitiated) {
+        return try await performSerializedHistoryOperation(
+            for: document,
+            mutatesDocument: false,
+            flushPendingEdits: true,
+            canMutate: canMutate
+        ) { targetURL in
             try LeafspanDocumentVersionHistory.recordSnapshot(
-                for: docURL,
+                for: targetURL,
                 workspaceRoot: rootURL,
                 label: label
             )
-        }.value
+        }
+    }
+
+    static func performVersionDelete(
+        _ entry: LeafspanDocumentVersionEntry,
+        for document: LeafspanDocument,
+        workspaceRoot: URL,
+        canMutate: @MainActor () -> Bool = { true }
+    ) async throws {
+        let rootURL = workspaceRoot.standardizedFileURL
+        try await performSerializedHistoryOperation(
+            for: document,
+            mutatesDocument: false,
+            flushPendingEdits: false,
+            canMutate: canMutate
+        ) { targetURL in
+            try LeafspanDocumentVersionHistory.deleteSnapshot(
+                entry,
+                for: targetURL,
+                workspaceRoot: rootURL
+            )
+        }
     }
 
     @discardableResult
     static func performVersionRestore(
         _ entry: LeafspanDocumentVersionEntry,
         for document: LeafspanDocument,
-        workspaceRoot: URL
+        workspaceRoot: URL,
+        canMutate: @MainActor () -> Bool = { true }
     ) async throws -> LeafspanVersionRestoreResult {
         let docURL = document.url.standardizedFileURL
         let rootURL = workspaceRoot.standardizedFileURL
-        let result: LeafspanVersionRestoreResult
-        await flushPendingEditsAndWait(for: document)
-        if document.kind == .markdown {
-            result = try await IPadMarkdownSaveCoordinator.shared.performSerializedMutation(at: docURL) { targetURL in
-                try LeafspanDocumentVersionHistory.restoreVersion(
-                    entry,
-                    to: targetURL,
-                    workspaceRoot: rootURL
-                )
-            }
-            LeafspanWorkspaceSearchCache.shared.invalidate(path: docURL.path)
-        } else {
-            result = try await IPadPDFWriteCoordinator.shared.performSerialized {
-                try LeafspanDocumentVersionHistory.restoreVersion(
-                    entry,
-                    to: docURL,
-                    workspaceRoot: rootURL
-                )
-            }
-            invalidateAllCachesSubtree(at: docURL)
+        let result = try await performSerializedHistoryOperation(
+            for: document,
+            mutatesDocument: true,
+            flushPendingEdits: true,
+            canMutate: canMutate
+        ) { targetURL in
+            try LeafspanDocumentVersionHistory.restoreVersion(
+                entry,
+                to: targetURL,
+                workspaceRoot: rootURL
+            )
         }
+        invalidateAllCachesSubtree(at: docURL)
         NotificationCenter.default.post(name: .leafspanDocumentDidRestore, object: docURL)
         return result
     }

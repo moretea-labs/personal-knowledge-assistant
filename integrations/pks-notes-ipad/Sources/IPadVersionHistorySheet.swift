@@ -13,6 +13,7 @@ struct IPadVersionHistorySheet: View {
     @State private var versions: [LeafspanDocumentVersionEntry] = []
     @State private var isLoading = true
     @State private var isSavingSnapshot = false
+    @State private var loadGeneration: UInt64 = 0
     @State private var selectedEntry: LeafspanDocumentVersionEntry?
     @State private var statusBanner: String?
     @State private var errorMessage: String?
@@ -208,6 +209,7 @@ struct IPadVersionHistorySheet: View {
     }
 
     private func clearLoadedVersionsState() {
+        loadGeneration &+= 1
         versions = []
         selectedEntry = nil
         isLoading = false
@@ -218,13 +220,15 @@ struct IPadVersionHistorySheet: View {
             clearLoadedVersionsState()
             return
         }
+        loadGeneration &+= 1
+        let expectedGeneration = loadGeneration
         let targetDocument = document
         let docURL = document.url
         let rootURL = workspaceRoot
         Task { @MainActor in
             await IPadWorkspaceSaveLifecycle.flushPendingEditsAndWait(for: targetDocument)
-            guard !isContentProtected else {
-                clearLoadedVersionsState()
+            guard loadGeneration == expectedGeneration, !isContentProtected else {
+                if isContentProtected { clearLoadedVersionsState() }
                 return
             }
             let loaded = await Task.detached(priority: .userInitiated) {
@@ -233,8 +237,8 @@ struct IPadVersionHistorySheet: View {
                     workspaceRoot: rootURL
                 )
             }.value
-            guard !isContentProtected else {
-                clearLoadedVersionsState()
+            guard loadGeneration == expectedGeneration, !isContentProtected else {
+                if isContentProtected { clearLoadedVersionsState() }
                 return
             }
             versions = loaded
@@ -252,7 +256,8 @@ struct IPadVersionHistorySheet: View {
             do {
                 let created = try await IPadWorkspaceSaveLifecycle.performManualVersionSnapshot(
                     for: targetDocument,
-                    workspaceRoot: rootURL
+                    workspaceRoot: rootURL,
+                    canMutate: { !isContentProtected }
                 )
                 let loaded = await Task.detached(priority: .userInitiated) {
                     LeafspanDocumentVersionHistory.listVersions(
@@ -265,12 +270,18 @@ struct IPadVersionHistorySheet: View {
                     isSavingSnapshot = false
                     return
                 }
+                loadGeneration &+= 1
                 versions = loaded
                 isSavingSnapshot = false
                 if created != nil {
                     showStatus(String(localized: "Snapshot saved"))
                 } else {
                     showStatus(String(localized: "No changes since latest snapshot"))
+                }
+            } catch is CancellationError {
+                isSavingSnapshot = false
+                if isContentProtected {
+                    clearLoadedVersionsState()
                 }
             } catch {
                 isSavingSnapshot = false
@@ -281,23 +292,32 @@ struct IPadVersionHistorySheet: View {
 
     private func deleteSnapshot(_ entry: LeafspanDocumentVersionEntry) {
         guard !isContentProtected else { return }
-        let docURL = document.url
+        let targetDocument = document
         let rootURL = workspaceRoot
-        Task.detached(priority: .userInitiated) {
+        Task { @MainActor in
             do {
-                try LeafspanDocumentVersionHistory.deleteSnapshot(
+                try await IPadWorkspaceSaveLifecycle.performVersionDelete(
                     entry,
-                    for: docURL,
-                    workspaceRoot: rootURL
+                    for: targetDocument,
+                    workspaceRoot: rootURL,
+                    canMutate: { !isContentProtected }
                 )
-                await MainActor.run {
-                    versions.removeAll { $0.id == entry.id }
-                    showStatus(String(localized: "Snapshot deleted"))
+                guard !isContentProtected else {
+                    clearLoadedVersionsState()
+                    return
+                }
+                loadGeneration &+= 1
+                versions.removeAll { $0.id == entry.id }
+                if selectedEntry?.id == entry.id {
+                    selectedEntry = nil
+                }
+                showStatus(String(localized: "Snapshot deleted"))
+            } catch is CancellationError {
+                if isContentProtected {
+                    clearLoadedVersionsState()
                 }
             } catch {
-                await MainActor.run {
-                    errorMessage = error.localizedDescription
-                }
+                errorMessage = error.localizedDescription
             }
         }
     }
@@ -545,7 +565,7 @@ private struct IPadVersionHistoryDetailSheet: View {
     }
 
     private func performRestore() {
-        guard !isContentProtected else { return }
+        guard !isContentProtected, !isRestoring else { return }
         isRestoring = true
         let targetEntry = entry
         let targetDocument = document
@@ -555,11 +575,21 @@ private struct IPadVersionHistoryDetailSheet: View {
                 _ = try await IPadWorkspaceSaveLifecycle.performVersionRestore(
                     targetEntry,
                     for: targetDocument,
-                    workspaceRoot: rootURL
+                    workspaceRoot: rootURL,
+                    canMutate: { !isContentProtected }
                 )
                 isRestoring = false
+                guard !isContentProtected else {
+                    clearLoadedDiffState()
+                    return
+                }
                 onRestored?(String(localized: "Version restored (safety snapshot saved)"))
                 dismiss()
+            } catch is CancellationError {
+                isRestoring = false
+                if isContentProtected {
+                    clearLoadedDiffState()
+                }
             } catch {
                 isRestoring = false
                 errorMessage = error.localizedDescription

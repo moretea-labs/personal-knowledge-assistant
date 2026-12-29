@@ -494,4 +494,138 @@ final class LeafspanIPadWorkspaceServiceTests: XCTestCase {
             IPadFileTagEditorSheet.localizedTagErrorMessage(for: LeafspanFrontmatterTagError.symbolicLinkNotAllowed).isEmpty
         )
     }
+
+    @MainActor
+    func testVersionRestoreFlushesEditsInvalidatesCachesAndRespectsCanMutateGuard() async throws {
+        let root = try makeTempWorkspace()
+        let noteURL = root.appendingPathComponent("VersionSync.md").standardizedFileURL
+        let initialText = "---\ntags: [oldtag]\n---\n\nInitial version\n"
+        try initialText.write(to: noteURL, atomically: true, encoding: .utf8)
+
+        let doc = LeafspanDocument(url: noteURL, kind: .markdown)
+        let firstSnap = try XCTUnwrap(
+            LeafspanDocumentVersionHistory.recordSnapshot(
+                for: noteURL,
+                workspaceRoot: root,
+                label: "Manual Snapshot"
+            )
+        )
+
+        let editedText = "---\ntags: [newtag]\n---\n\nEdited version\n"
+        try editedText.write(to: noteURL, atomically: true, encoding: .utf8)
+        let cachedEditedState = LeafspanMarkdownDocumentState(draft: editedText, baseline: editedText)
+        IPadMarkdownMemoryCache.shared.store(cachedEditedState, for: noteURL)
+        let entries = LeafspanSearchEntry.entries(from: [doc])
+        XCTAssertEqual(
+            LeafspanPDFSearchNavigator.searchWorkspaceWithPDFs(
+                entries: entries,
+                root: root,
+                query: "newtag",
+                cache: LeafspanWorkspaceSearchCache.shared
+            ).hits.count,
+            1
+        )
+
+        // Pending unsaved edit flushed during restore should be preserved in the "Before Restore" snapshot.
+        let flushedEdit = "---\ntags: [pendingtag]\n---\n\nUnsaved edit\n"
+        var dirtyState = try IPadCoordinatedFileReader.loadMarkdown(from: noteURL)
+        dirtyState.updateDraft(flushedEdit)
+        let flushObserver = NotificationCenter.default.addObserver(
+            forName: .leafspanDocumentFlushPendingEdits,
+            object: nil,
+            queue: .main
+        ) { notification in
+            guard let target = notification.object as? URL,
+                  target.standardizedFileURL.path == noteURL.path else {
+                return
+            }
+            IPadMarkdownSaveCoordinator.shared.enqueueSave(dirtyState, for: noteURL)
+        }
+        defer { NotificationCenter.default.removeObserver(flushObserver) }
+
+        // AppLock / protection engaging during flush must abort snapshot, delete, and restore cleanly.
+        do {
+            _ = try await IPadWorkspaceSaveLifecycle.performVersionRestore(
+                firstSnap,
+                for: doc,
+                workspaceRoot: root,
+                canMutate: { false }
+            )
+            XCTFail("Expected CancellationError when canMutate returns false")
+        } catch is CancellationError {
+            // Expected abort after flush without overwriting file with old version.
+        }
+        XCTAssertEqual(try String(contentsOf: noteURL, encoding: .utf8), flushedEdit)
+
+        do {
+            _ = try await IPadWorkspaceSaveLifecycle.performManualVersionSnapshot(
+                for: doc,
+                workspaceRoot: root,
+                canMutate: { false }
+            )
+            XCTFail("Expected CancellationError for protected manual snapshot")
+        } catch is CancellationError {}
+
+        do {
+            try await IPadWorkspaceSaveLifecycle.performVersionDelete(
+                firstSnap,
+                for: doc,
+                workspaceRoot: root,
+                canMutate: { false }
+            )
+            XCTFail("Expected CancellationError for protected snapshot delete")
+        } catch is CancellationError {}
+
+        // Actual restore succeeds, invalidates caches, posts notification, and keeps safety snapshot.
+        var didPostRestore = false
+        let restoreObserver = NotificationCenter.default.addObserver(
+            forName: .leafspanDocumentDidRestore,
+            object: nil,
+            queue: .main
+        ) { notification in
+            if let target = notification.object as? URL,
+               target.standardizedFileURL.path == noteURL.path {
+                didPostRestore = true
+            }
+        }
+        defer { NotificationCenter.default.removeObserver(restoreObserver) }
+
+        let result = try await IPadWorkspaceSaveLifecycle.performVersionRestore(
+            firstSnap,
+            for: doc,
+            workspaceRoot: root
+        )
+        XCTAssertTrue(didPostRestore)
+        XCTAssertEqual(try String(contentsOf: noteURL, encoding: .utf8), initialText)
+        XCTAssertNil(IPadMarkdownMemoryCache.shared.cachedFast(for: noteURL))
+        XCTAssertTrue(
+            LeafspanPDFSearchNavigator.searchWorkspaceWithPDFs(
+                entries: LeafspanSearchEntry.entries(from: [doc]),
+                root: root,
+                query: "newtag",
+                cache: LeafspanWorkspaceSearchCache.shared
+            ).hits.isEmpty
+        )
+        XCTAssertEqual(
+            LeafspanPDFSearchNavigator.searchWorkspaceWithPDFs(
+                entries: LeafspanSearchEntry.entries(from: [doc]),
+                root: root,
+                query: "oldtag",
+                cache: LeafspanWorkspaceSearchCache.shared
+            ).hits.count,
+            1
+        )
+        let safetySnapshot = try XCTUnwrap(result.safetySnapshot)
+        XCTAssertEqual(try String(contentsOf: safetySnapshot.versionURL, encoding: .utf8), flushedEdit)
+
+        // Serialized delete removes only the targeted snapshot.
+        try await IPadWorkspaceSaveLifecycle.performVersionDelete(
+            firstSnap,
+            for: doc,
+            workspaceRoot: root
+        )
+        let remaining = LeafspanDocumentVersionHistory.listVersions(for: noteURL, workspaceRoot: root)
+        XCTAssertFalse(remaining.contains(where: { $0.id == firstSnap.id }))
+        XCTAssertTrue(remaining.contains(where: { $0.id == safetySnapshot.id }))
+    }
 }

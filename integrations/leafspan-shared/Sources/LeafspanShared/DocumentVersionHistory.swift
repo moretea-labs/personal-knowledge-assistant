@@ -203,9 +203,10 @@ public enum LeafspanDocumentVersionHistory: Sendable {
         let contentHash = LeafspanSafeFileWriter.sha256Hex(data)
         let bucket = try validatedBucketURL(for: relativePath, workspaceRoot: canonicalRoot, createIfMissing: false, fileManager: fileManager)
         try ensureManifestMaterialized(in: bucket, fileManager: fileManager)
-        var manifest = loadManifest(at: bucket, relativePath: relativePath, fileManager: fileManager)
+        let (manifest, corruptBackup) = try loadManifestForMutation(at: bucket, relativePath: relativePath, fileManager: fileManager)
+        var mutableManifest = manifest
 
-        if !force, let latest = manifest.snapshots.max(by: { $0.createdAt < $1.createdAt }),
+        if !force, let latest = mutableManifest.snapshots.max(by: { $0.createdAt < $1.createdAt }),
            latest.contentSHA256 == contentHash,
            let latestURL = validatedSnapshotFileURL(filename: latest.filename, in: bucket, fileManager: fileManager),
            fileManager.fileExists(atPath: latestURL.path) {
@@ -213,6 +214,9 @@ public enum LeafspanDocumentVersionHistory: Sendable {
         }
 
         _ = try validatedBucketURL(for: relativePath, workspaceRoot: canonicalRoot, createIfMissing: true, fileManager: fileManager)
+        if let corruptBackup {
+            preserveCorruptManifestBackup(corruptBackup, at: bucket, fileManager: fileManager)
+        }
 
         let id = UUID().uuidString.lowercased()
         let ext = validatedURL.pathExtension
@@ -232,21 +236,21 @@ public enum LeafspanDocumentVersionHistory: Sendable {
             contentSHA256: contentHash,
             label: (trimmedLabel?.isEmpty == false) ? trimmedLabel : nil
         )
-        manifest.snapshots.append(record)
-        manifest.snapshots.sort { $0.createdAt > $1.createdAt }
+        mutableManifest.snapshots.append(record)
+        mutableManifest.snapshots.sort { $0.createdAt > $1.createdAt }
 
         let cap = max(1, maxSnapshotsPerDocument)
-        if manifest.snapshots.count > cap {
-            let evicted = manifest.snapshots.suffix(from: cap)
+        if mutableManifest.snapshots.count > cap {
+            let evicted = mutableManifest.snapshots.suffix(from: cap)
             for old in evicted {
                 if let oldURL = validatedSnapshotFileURL(filename: old.filename, in: bucket, fileManager: fileManager) {
                     try? LeafspanCoordinatedFileIO.coordinatedRemove(at: oldURL, fileManager: fileManager)
                 }
             }
-            manifest.snapshots = Array(manifest.snapshots.prefix(cap))
+            mutableManifest.snapshots = Array(mutableManifest.snapshots.prefix(cap))
         }
 
-        try saveManifest(manifest, at: bucket, workspaceRoot: canonicalRoot, fileManager: fileManager)
+        try saveManifest(mutableManifest, at: bucket, workspaceRoot: canonicalRoot, fileManager: fileManager)
 
         return LeafspanDocumentVersionEntry(
             id: "local:\(record.id)",
@@ -512,7 +516,12 @@ public enum LeafspanDocumentVersionHistory: Sendable {
 
         let bucket = try validatedBucketURL(for: relativePath, workspaceRoot: canonicalRoot, createIfMissing: false, fileManager: fileManager)
         try ensureManifestMaterialized(in: bucket, fileManager: fileManager)
-        var manifest = loadManifest(at: bucket, relativePath: relativePath, fileManager: fileManager)
+        let (loadedManifest, corruptBackup) = try loadManifestForMutation(at: bucket, relativePath: relativePath, fileManager: fileManager)
+        if let corruptBackup {
+            preserveCorruptManifestBackup(corruptBackup, at: bucket, fileManager: fileManager)
+            throw LeafspanDocumentVersionHistoryError.unreadableVersion
+        }
+        var manifest = loadedManifest
         let rawID = entry.id.hasPrefix("local:") ? String(entry.id.dropFirst("local:".count)) : entry.id
         guard let index = manifest.snapshots.firstIndex(where: { $0.id == rawID }) else {
             throw LeafspanDocumentVersionHistoryError.snapshotNotFound
@@ -767,6 +776,45 @@ public enum LeafspanDocumentVersionHistory: Sendable {
         }
     }
 
+    private static func loadManifestForMutation(
+        at bucket: URL,
+        relativePath: String,
+        fileManager: FileManager
+    ) throws -> (manifest: LeafspanVersionManifest, corruptBackupData: Data?) {
+        let url = bucket.appendingPathComponent(manifestFilename, isDirectory: false)
+        guard !LeafspanPathSecurity.isSymbolicLink(at: url, fileManager: fileManager) else {
+            throw LeafspanDocumentVersionHistoryError.symbolicLinkNotAllowed
+        }
+        guard !LeafspanCloudConflictDetector.isEvictedCloudPlaceholder(at: url, fileManager: fileManager) else {
+            throw LeafspanDocumentVersionHistoryError.cloudPlaceholderNotDownloaded
+        }
+        guard fileManager.fileExists(atPath: url.path) else {
+            return (LeafspanVersionManifest(relativePath: relativePath, snapshots: []), nil)
+        }
+        guard isRegularNonSymlinkFile(at: url, fileManager: fileManager) else {
+            throw LeafspanDocumentVersionHistoryError.unreadableVersion
+        }
+        let data = try LeafspanCoordinatedFileIO.coordinatedRead(from: url, fileManager: fileManager)
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        if let decoded = try? decoder.decode(LeafspanVersionManifest.self, from: data) {
+            return (decoded, nil)
+        }
+        return (LeafspanVersionManifest(relativePath: relativePath, snapshots: []), data)
+    }
+
+    private static func preserveCorruptManifestBackup(
+        _ rawData: Data,
+        at bucket: URL,
+        fileManager: FileManager
+    ) {
+        let stamp = timestampToken(Date())
+        let suffix = UUID().uuidString.prefix(6).lowercased()
+        let backupURL = bucket.appendingPathComponent("index.corrupt-\(stamp)-\(suffix).json", isDirectory: false)
+        guard !LeafspanPathSecurity.isSymbolicLink(at: backupURL, fileManager: fileManager) else { return }
+        try? LeafspanCoordinatedFileIO.coordinatedWrite(rawData, to: backupURL, fileManager: fileManager)
+    }
+
     private static func loadManifest(
         at bucket: URL,
         relativePath: String,
@@ -905,7 +953,8 @@ public enum LeafspanDocumentVersionHistory: Sendable {
 
     private static func decodeDiffText(_ data: Data, url: URL) -> String? {
         if !data.contains(0x00), let utf8 = String(data: data, encoding: .utf8) {
-            return utf8.hasPrefix("\u{FEFF}") ? String(utf8.dropFirst()) : utf8
+            let stripped = utf8.hasPrefix("\u{FEFF}") ? String(utf8.dropFirst()) : utf8
+            return LeafspanLineEnding.normalizeToLF(stripped)
         }
         let textExtensions: Set<String> = ["md", "markdown", "txt", "opml"]
         guard textExtensions.contains(url.pathExtension.lowercased()),
