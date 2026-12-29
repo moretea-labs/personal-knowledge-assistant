@@ -53,7 +53,7 @@ struct PKSNotesSettingsView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .frame(width: 600, height: 700)
-        .navigationTitle(language.resolved == .simplifiedChinese ? "Leafspan 设置" : "Leafspan Settings")
+        .navigationTitle(PKSNotesSettingsCopy.windowTitle(language: language))
     }
 
     private func settingsPaneButton(
@@ -73,6 +73,16 @@ struct PKSNotesSettingsView: View {
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier(selected ? "pks-settings-selected-pane" : "pks-settings-other-pane")
+    }
+}
+
+enum PKSNotesSettingsCopy {
+    static func windowTitle(language: AppLanguage) -> String {
+        language.localized(
+            en: "Leafspan Settings",
+            zh: "Leafspan 设置",
+            ja: "Leafspan 設定"
+        )
     }
 }
 

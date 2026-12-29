@@ -49,9 +49,7 @@ struct WelcomeDeskView: View {
                     .padding(.bottom, 16)
                 Button(language.text("Choose Workspace…"), action: onChooseWorkspace)
                     .buttonStyle(.borderedProminent)
-                Text(language.resolved == .simplifiedChinese
-                     ? "打开任意本地文件夹后，可一键生成独立「上手指南与富媒体展示厅」示例包，随时可删除。"
-                     : "After opening a folder, generate an isolated Starter Guide & Rich Showcase sample anytime—safe to delete.")
+                Text(WelcomeDeskCopy.noWorkspaceStarterHint(language: language))
                     .font(.system(size: 12))
                     .foregroundStyle(.tertiary)
                     .padding(.top, 10)
@@ -372,8 +370,7 @@ struct WelcomeDeskView: View {
     }
 
     private func starterGuideOnboardingCard(action: @escaping () -> Void) -> some View {
-        let isChinese = language.resolved == .simplifiedChinese
-        return HStack(alignment: .center, spacing: 14) {
+        HStack(alignment: .center, spacing: 14) {
             Image(systemName: "sparkles.rectangle.stack")
                 .font(.system(size: 20, weight: .medium))
                 .foregroundStyle(theme.brandAccent)
@@ -383,12 +380,10 @@ struct WelcomeDeskView: View {
                     in: RoundedRectangle(cornerRadius: 10, style: .continuous)
                 )
             VStack(alignment: .leading, spacing: 3) {
-                Text(isChinese ? "初次使用？先看看上手指南与富媒体展示厅" : "New here? Explore the Starter Guide & Showcase")
+                Text(WelcomeDeskCopy.starterGuideCardTitle(language: language))
                     .font(.system(size: 13.5, weight: .semibold))
                     .foregroundStyle(.primary)
-                Text(isChinese
-                     ? "在独立子文件夹中生成示例 PDF、思维导图、.leafnote 白板与完整富媒体排版展示厅（提示框、公式、4 类流程图与表格），熟悉后可随时删除。"
-                     : "Creates an isolated subfolder with a sample PDF, mind map, .leafnote whiteboard, and rich formatting showcase (callouts, math, 4 diagram types & tables)—safe to delete anytime.")
+                Text(WelcomeDeskCopy.starterGuideCardBody(language: language))
                     .font(.system(size: 11.5))
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -475,5 +470,31 @@ private struct WelcomeActionFlowLayout: Layout {
             rowHeight = max(rowHeight, size.height)
             x += size.width + horizontalSpacing
         }
+    }
+}
+
+enum WelcomeDeskCopy {
+    static func noWorkspaceStarterHint(language: AppLanguage) -> String {
+        language.localized(
+            en: "After opening a folder, generate an isolated Starter Guide & Rich Showcase sample anytime—safe to delete.",
+            zh: "打开任意本地文件夹后，可一键生成独立「上手指南与富媒体展示厅」示例包，随时可删除。",
+            ja: "ローカルフォルダを開くと、独立した「スターターガイド＆リッチ表現ショーケース」サンプルをいつでも作成でき、不要になれば削除できます。"
+        )
+    }
+
+    static func starterGuideCardTitle(language: AppLanguage) -> String {
+        language.localized(
+            en: "New here? Explore the Starter Guide & Showcase",
+            zh: "初次使用？先看看上手指南与富媒体展示厅",
+            ja: "初めての方はスターターガイド＆ショーケースをご覧ください"
+        )
+    }
+
+    static func starterGuideCardBody(language: AppLanguage) -> String {
+        language.localized(
+            en: "Creates an isolated subfolder with a sample PDF, mind map, .leafnote whiteboard, and rich formatting showcase (callouts, math, 4 diagram types & tables)—safe to delete anytime.",
+            zh: "在独立子文件夹中生成示例 PDF、思维导图、.leafnote 白板与完整富媒体排版展示厅（提示框、公式、4 类流程图与表格），熟悉后可随时删除。",
+            ja: "独立したサブフォルダにサンプル PDF、マインドマップ、.leafnote ホワイトボード、リッチ書式ショーケース（コールアウト・数式・4種の図・表）を作成します。確認後はいつでも削除できます。"
+        )
     }
 }
