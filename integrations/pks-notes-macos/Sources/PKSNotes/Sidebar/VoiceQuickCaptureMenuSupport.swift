@@ -144,6 +144,12 @@ final class VoiceGlobalHotKeyRegistrar: ObservableObject {
     }
 }
 
+struct VoiceHotKeyRetryFeedback: Equatable, Sendable {
+    let isSuccess: Bool
+    let attempt: Int
+    let message: String
+}
+
 enum ClipboardQuickCaptureResult: Equatable, Sendable {
     case saved(URL)
     case emptyClipboard
@@ -253,6 +259,110 @@ extension VoiceGlobalHotKeyRegistrar {
             ja: "グローバルショートカットを再試行 (⌃⌥Space)"
         )
     }
+
+    static func retryFeedback(
+        for state: VoiceGlobalHotKeyRegistrationState,
+        attempt: Int,
+        language: AppLanguage
+    ) -> VoiceHotKeyRetryFeedback? {
+        guard attempt > 0 else { return nil }
+        switch state {
+        case .unregistered:
+            return nil
+        case .registered:
+            return VoiceHotKeyRetryFeedback(
+                isSuccess: true,
+                attempt: attempt,
+                message: language.localized(
+                    en: "Global shortcut ⌃⌥Space is now active.",
+                    zh: "全局快捷键 ⌃⌥Space 已恢复可用。",
+                    ja: "グローバルショートカット ⌃⌥Space が有効になりました。"
+                )
+            )
+        case .conflict:
+            let message: String
+            if attempt > 1 {
+                message = language.localized(
+                    en: "Still in use by another app (attempt \(attempt)). Close the conflicting shortcut and try again.",
+                    zh: "仍被其他应用占用（第 \(attempt) 次重试）。请先关闭冲突快捷键后再试。",
+                    ja: "他のアプリで使用中です（再試行 \(attempt) 回目）。競合するショートカットを閉じてからお試しください。"
+                )
+            } else {
+                message = language.localized(
+                    en: "Still in use by another app. Close the conflicting shortcut and try again.",
+                    zh: "仍被其他应用占用。请先关闭冲突快捷键后再试。",
+                    ja: "他のアプリで使用中です。競合するショートカットを閉じてからお試しください。"
+                )
+            }
+            return VoiceHotKeyRetryFeedback(isSuccess: false, attempt: attempt, message: message)
+        case .failed(let status):
+            let message: String
+            if attempt > 1 {
+                message = language.localized(
+                    en: "Retry failed (code \(status), attempt \(attempt)).",
+                    zh: "重试失败（错误码 \(status)，第 \(attempt) 次）。",
+                    ja: "再試行に失敗しました（コード \(status)、\(attempt) 回目）。"
+                )
+            } else {
+                message = language.localized(
+                    en: "Retry failed (code \(status)).",
+                    zh: "重试失败（错误码 \(status)）。",
+                    ja: "再試行に失敗しました（コード \(status)）。"
+                )
+            }
+            return VoiceHotKeyRetryFeedback(isSuccess: false, attempt: attempt, message: message)
+        }
+    }
+}
+
+struct VoiceHotKeyStatusBanner: View {
+    let registrationState: VoiceGlobalHotKeyRegistrationState
+    let retryFeedback: VoiceHotKeyRetryFeedback?
+    let language: AppLanguage
+    let onRetry: () -> Void
+
+    var body: some View {
+        if let conflictNotice = VoiceGlobalHotKeyRegistrar.conflictNotice(
+            for: registrationState,
+            language: language
+        ) {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 8) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                    Text(conflictNotice)
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 4)
+                    Button(VoiceGlobalHotKeyRegistrar.retryButtonLabel(language: language), action: onRetry)
+                        .buttonStyle(.bordered)
+                        .controlSize(.mini)
+                        .accessibilityIdentifier("leafspan.voiceCapture.retryHotKey")
+                }
+                if let retryFeedback, !retryFeedback.isSuccess {
+                    Text(retryFeedback.message)
+                        .font(.caption2)
+                        .foregroundStyle(.orange)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("leafspan.voiceCapture.retryHotKeyFeedback")
+                }
+            }
+        } else if let retryFeedback, retryFeedback.isSuccess {
+            HStack(spacing: 6) {
+                Image(systemName: "checkmark.circle.fill")
+                    .font(.caption)
+                    .foregroundStyle(.green)
+                Text(retryFeedback.message)
+                    .font(.caption)
+                    .foregroundStyle(.green)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .accessibilityIdentifier("leafspan.voiceCapture.retryHotKeyFeedback")
+        }
+    }
 }
 
 struct VoiceMenuBarExtraContent: View {
@@ -355,11 +465,19 @@ extension VoiceQuickCapturePanelPresenter {
                 )
             },
             onSavedNote: { savedURL in
-                model.refresh()
-                if let savedURL, let current = model.selected,
-                   current.standardizedFileURL == savedURL.standardizedFileURL,
-                   !model.isDirty {
-                    model.openFile(savedURL)
+                if let savedURL {
+                    guard let activeRoot = model.root,
+                          LeafspanWorkspacePathUtilities.isDescendant(savedURL, ofFolder: activeRoot) else {
+                        return
+                    }
+                    model.refresh()
+                    if let current = model.selected,
+                       current.standardizedFileURL == savedURL.standardizedFileURL,
+                       !model.isDirty {
+                        model.openFile(savedURL)
+                    }
+                } else {
+                    model.refresh()
                 }
             }
         )
@@ -433,7 +551,8 @@ extension VoiceQuickCapturePanelPresenter {
         rawText: String?,
         root: URL?,
         model: NotesModel,
-        language: AppLanguage
+        language: AppLanguage,
+        persistShortNote: (@Sendable (_ body: String, _ tags: [String], _ source: String, _ root: URL) async throws -> URL)? = nil
     ) async -> ClipboardQuickCaptureResult {
         guard let root else {
             return .workspaceRequired
@@ -442,26 +561,71 @@ extension VoiceQuickCapturePanelPresenter {
             model.message = clipboardEmptyNotice(language: language)
             return .emptyClipboard
         }
-        return await persistClipboardShortNote(clip, root: root, model: model, language: language)
+        return await persistClipboardShortNote(
+            clip,
+            root: root,
+            model: model,
+            language: language,
+            persistShortNote: persistShortNote
+        )
+    }
+
+    static func shouldApplyClipboardSaveSideEffects(
+        initialModelRoot: URL?,
+        currentModelRoot: URL?,
+        savedRoot: URL
+    ) -> Bool {
+        if let currentModelRoot {
+            return currentModelRoot.resolvingSymlinksInPath().standardizedFileURL
+                == savedRoot.resolvingSymlinksInPath().standardizedFileURL
+        }
+        return initialModelRoot == nil
+    }
+
+    nonisolated private static func defaultPersistClipboardShortNote(
+        body: String,
+        tags: [String],
+        source: String,
+        workspaceRoot: URL
+    ) async throws -> URL {
+        try await Task.detached(priority: .userInitiated) {
+            try LeafspanShortNoteStore.createShortNote(
+                body: body,
+                tags: tags,
+                source: source,
+                workspaceRoot: workspaceRoot
+            )
+        }.value
     }
 
     private static func persistClipboardShortNote(
         _ clip: QuickCaptureClipboardHelper.FormattedClip,
         root: URL,
         model: NotesModel,
-        language: AppLanguage
+        language: AppLanguage,
+        persistShortNote: (@Sendable (_ body: String, _ tags: [String], _ source: String, _ root: URL) async throws -> URL)? = nil
     ) async -> ClipboardQuickCaptureResult {
+        let initialModelRoot = model.root
         do {
-            let savedURL = try await Task.detached(priority: .userInitiated) {
-                try LeafspanShortNoteStore.createShortNote(
+            let savedURL: URL
+            if let persistShortNote {
+                savedURL = try await persistShortNote(clip.body, clip.tags, "clipboard-mac", root)
+            } else {
+                savedURL = try await defaultPersistClipboardShortNote(
                     body: clip.body,
                     tags: clip.tags,
                     source: "clipboard-mac",
                     workspaceRoot: root
                 )
-            }.value
-            model.refresh()
-            model.message = language.text("Saved clipboard to Short Notes.")
+            }
+            if shouldApplyClipboardSaveSideEffects(
+                initialModelRoot: initialModelRoot,
+                currentModelRoot: model.root,
+                savedRoot: root
+            ) {
+                model.refresh()
+                model.message = language.text("Saved clipboard to Short Notes.")
+            }
             return .saved(savedURL)
         } catch {
             return .failed(error.localizedDescription)

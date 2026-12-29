@@ -300,6 +300,8 @@ struct VoiceQuickCaptureHUDView: View {
     @State private var suggestedTags: [String] = []
     @State private var selectedTags: [String] = []
     @State private var customTagDraft = ""
+    @State private var hotKeyRetryAttempt = 0
+    @State private var hotKeyRetryFeedback: VoiceHotKeyRetryFeedback?
 
     init(
         voiceEngine: LeafspanVoiceCaptureEngine,
@@ -481,27 +483,6 @@ struct VoiceQuickCaptureHUDView: View {
                 Text(VoiceQuickCapturePanelPresenter.workspaceRequiredMessage(language: language))
                     .font(.caption)
                     .foregroundStyle(.orange)
-            } else if let conflictNotice = VoiceGlobalHotKeyRegistrar.conflictNotice(
-                for: hotKeyRegistrar.registrationState,
-                language: language
-            ) {
-                HStack(spacing: 8) {
-                    Image(systemName: "exclamationmark.triangle.fill")
-                        .font(.caption)
-                        .foregroundStyle(.orange)
-                    Text(conflictNotice)
-                        .font(.caption)
-                        .foregroundStyle(.orange)
-                        .lineLimit(2)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Spacer(minLength: 4)
-                    Button(VoiceGlobalHotKeyRegistrar.retryButtonLabel(language: language)) {
-                        _ = hotKeyRegistrar.retryInstall()
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.mini)
-                    .accessibilityIdentifier("leafspan.voiceCapture.retryHotKey")
-                }
             } else {
                 Text(
                     destination == .cursorInsert && liveCursorStream.isAvailable
@@ -519,6 +500,21 @@ struct VoiceQuickCaptureHUDView: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
             }
+
+            VoiceHotKeyStatusBanner(
+                registrationState: hotKeyRegistrar.registrationState,
+                retryFeedback: hotKeyRetryFeedback,
+                language: language,
+                onRetry: {
+                    hotKeyRetryAttempt += 1
+                    let nextState = hotKeyRegistrar.retryInstall()
+                    hotKeyRetryFeedback = VoiceGlobalHotKeyRegistrar.retryFeedback(
+                        for: nextState,
+                        attempt: hotKeyRetryAttempt,
+                        language: language
+                    )
+                }
+            )
 
             HStack {
                 Button(language.localized(en: "Cancel (Esc)", zh: "取消 (Esc)", ja: "キャンセル (Esc)")) {

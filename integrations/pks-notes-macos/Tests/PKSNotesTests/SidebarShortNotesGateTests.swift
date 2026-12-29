@@ -301,4 +301,89 @@ final class SidebarShortNotesGateTests: XCTestCase {
         XCTAssertTrue(content.contains("[leafspan.app](https://leafspan.app/docs)"))
         XCTAssertEqual(model.message, "クリップボードの内容をショートノートに保存しました。")
     }
+
+    @MainActor
+    func testVoiceGlobalHotKeyRetryFeedbackReflectsAttemptsAndSuccessAcrossLanguages() {
+        let conflict = VoiceGlobalHotKeyRegistrationState.conflict(OSStatus(eventHotKeyExistsErr))
+        let failed = VoiceGlobalHotKeyRegistrationState.failed(-9870)
+
+        XCTAssertNil(VoiceGlobalHotKeyRegistrar.retryFeedback(for: conflict, attempt: 0, language: .english))
+        XCTAssertNil(VoiceGlobalHotKeyRegistrar.retryFeedback(for: .unregistered, attempt: 1, language: .english))
+
+        for lang in [AppLanguage.english, .simplifiedChinese, .japanese] {
+            let firstConflict = VoiceGlobalHotKeyRegistrar.retryFeedback(for: conflict, attempt: 1, language: lang)
+            let secondConflict = VoiceGlobalHotKeyRegistrar.retryFeedback(for: conflict, attempt: 2, language: lang)
+            XCTAssertEqual(firstConflict?.isSuccess, false)
+            XCTAssertEqual(secondConflict?.isSuccess, false)
+            XCTAssertEqual(secondConflict?.attempt, 2)
+            XCTAssertNotEqual(firstConflict?.message, secondConflict?.message)
+
+            let firstFailed = VoiceGlobalHotKeyRegistrar.retryFeedback(for: failed, attempt: 1, language: lang)
+            let secondFailed = VoiceGlobalHotKeyRegistrar.retryFeedback(for: failed, attempt: 2, language: lang)
+            XCTAssertEqual(firstFailed?.isSuccess, false)
+            XCTAssertTrue(firstFailed?.message.contains("-9870") == true)
+            XCTAssertNotEqual(firstFailed?.message, secondFailed?.message)
+
+            let recovered = VoiceGlobalHotKeyRegistrar.retryFeedback(for: .registered, attempt: 3, language: lang)
+            XCTAssertEqual(recovered?.isSuccess, true)
+            XCTAssertTrue(recovered?.message.contains("⌃⌥Space") == true)
+        }
+    }
+
+    @MainActor
+    func testSaveClipboardShortNoteSkipsModelRefreshAndMessageWhenWorkspaceSwitchesMidSave() async throws {
+        let base = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ClipboardSwitchGuard-\(UUID().uuidString)", isDirectory: true)
+        let rootA = base.appendingPathComponent("WorkspaceA", isDirectory: true)
+        let rootB = base.appendingPathComponent("WorkspaceB", isDirectory: true)
+        try FileManager.default.createDirectory(at: rootA, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: rootB, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: base) }
+
+        let model = NotesModel()
+        XCTAssertTrue(model.openWorkspace(rootA))
+        model.message = "Existing workspace message"
+
+        let outcome = await VoiceQuickCapturePanelPresenter.saveClipboardShortNoteResult(
+            rawText: "Captured before switching",
+            root: rootA,
+            model: model,
+            language: .english,
+            persistShortNote: { body, tags, source, targetRoot in
+                let savedURL = try LeafspanShortNoteStore.createShortNote(
+                    body: body,
+                    tags: tags,
+                    source: source,
+                    workspaceRoot: targetRoot
+                )
+                await MainActor.run {
+                    _ = model.openWorkspace(rootB)
+                    model.message = "Workspace B sentinel"
+                }
+                return savedURL
+            }
+        )
+
+        guard case .saved(let savedURL) = outcome else {
+            return XCTFail("Expected .saved, got \(outcome)")
+        }
+        XCTAssertTrue(LeafspanWorkspacePathUtilities.isDescendant(savedURL, ofFolder: rootA))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: savedURL.path))
+        XCTAssertEqual(model.root?.resolvingSymlinksInPath().standardizedFileURL, rootB.resolvingSymlinksInPath().standardizedFileURL)
+        XCTAssertEqual(model.message, "Workspace B sentinel")
+        XCTAssertFalse(
+            VoiceQuickCapturePanelPresenter.shouldApplyClipboardSaveSideEffects(
+                initialModelRoot: rootA,
+                currentModelRoot: nil,
+                savedRoot: rootA
+            )
+        )
+        XCTAssertTrue(
+            VoiceQuickCapturePanelPresenter.shouldApplyClipboardSaveSideEffects(
+                initialModelRoot: rootA,
+                currentModelRoot: rootA,
+                savedRoot: rootA
+            )
+        )
+    }
 }
