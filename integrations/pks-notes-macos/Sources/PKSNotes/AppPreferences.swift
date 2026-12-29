@@ -938,6 +938,8 @@ private enum AppLanguageSimplifiedChineseFeatures {
         "A safety snapshot of the current document will be saved automatically before restoring.": "恢复前会自动为当前文档保存一份安全快照，确保可随时撤销。",
         "Saved as copy.": "已另存为副本。",
         "Version restored. A safety snapshot of the previous state was saved.": "已恢复所选版本，并为恢复前的内容保存了安全快照。",
+        "Could not save unsaved edits before capturing a snapshot.": "创建快照前未能保存当前未保存的修改。",
+        "Could not save unsaved edits before restoring. Restore cancelled to protect your changes.": "恢复前未能保存当前未保存的修改，已取消恢复以保护你的更改。",
         "Delete Snapshot": "删除快照",
         "Version History Error": "版本历史操作失败",
         "Snapshot deleted.": "已删除快照。",

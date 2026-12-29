@@ -840,6 +840,8 @@ enum AppLanguageJapaneseFeatures {
         "A safety snapshot of the current document will be saved automatically before restoring.": "復元前に現在のドキュメントの安全スナップショットが自動的に保存されます。",
         "Saved as copy.": "コピーとして保存しました。",
         "Version restored. A safety snapshot of the previous state was saved.": "バージョンを復元しました。復元前の状態は安全スナップショットとして保存されました。",
+        "Could not save unsaved edits before capturing a snapshot.": "スナップショットを作成する前に未保存の変更を保存できませんでした。",
+        "Could not save unsaved edits before restoring. Restore cancelled to protect your changes.": "復元前に未保存の変更を保存できませんでした。変更を保護するため復元をキャンセルしました。",
         "Delete Snapshot": "スナップショットを削除",
         "Version History Error": "バージョン履歴エラー",
         "Snapshot deleted.": "スナップショットを削除しました。",
