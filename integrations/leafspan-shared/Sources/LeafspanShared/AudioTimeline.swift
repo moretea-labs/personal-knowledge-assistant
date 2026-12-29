@@ -104,6 +104,37 @@ public struct LeafspanAudioTimelineManifest: Codable, Equatable, Sendable {
         }
         return changed
     }
+
+    @discardableResult
+    public mutating func adjustingForMovedPage(from sourceIndex: Int, to destinationIndex: Int) -> Bool {
+        guard sourceIndex >= 0, destinationIndex >= 0, sourceIndex != destinationIndex else { return false }
+        var changed = false
+        for idx in markers.indices {
+            let current = markers[idx].pageIndex
+            if current == sourceIndex {
+                markers[idx].pageIndex = destinationIndex
+                changed = true
+            } else if sourceIndex < destinationIndex, current > sourceIndex, current <= destinationIndex {
+                markers[idx].pageIndex = current - 1
+                changed = true
+            } else if destinationIndex < sourceIndex, current >= destinationIndex, current < sourceIndex {
+                markers[idx].pageIndex = current + 1
+                changed = true
+            }
+        }
+        return changed
+    }
+
+    @discardableResult
+    public mutating func adjustingForInsertedPage(at insertIndex: Int) -> Bool {
+        guard insertIndex >= 0 else { return false }
+        var changed = false
+        for idx in markers.indices where markers[idx].pageIndex >= insertIndex {
+            markers[idx].pageIndex += 1
+            changed = true
+        }
+        return changed
+    }
 }
 
 public enum LeafspanAudioTimelineFormatting {

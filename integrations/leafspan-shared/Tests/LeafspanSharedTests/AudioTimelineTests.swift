@@ -140,6 +140,33 @@ final class AudioTimelineTests: XCTestCase {
         XCTAssertEqual(manifest.markers.map(\.pageIndex), [0, 1, 1, 2])
     }
 
+    func testAdjustingForMovedAndInsertedPagesReindexesMarkersAccurately() {
+        var manifest = LeafspanAudioTimelineManifest(
+            recordings: [],
+            markers: [
+                LeafspanAudioTimelineMarker(id: "m0", recordingID: "r1", pageIndex: 0, timestampSeconds: 5),
+                LeafspanAudioTimelineMarker(id: "m1", recordingID: "r1", pageIndex: 1, timestampSeconds: 15),
+                LeafspanAudioTimelineMarker(id: "m2", recordingID: "r1", pageIndex: 2, timestampSeconds: 25),
+                LeafspanAudioTimelineMarker(id: "m3", recordingID: "r1", pageIndex: 3, timestampSeconds: 35),
+            ]
+        )
+
+        // Move page 0 -> page 2: [P0, P1, P2, P3] -> [P1, P2, P0, P3]
+        XCTAssertTrue(manifest.adjustingForMovedPage(from: 0, to: 2))
+        XCTAssertEqual(manifest.markers.map(\.pageIndex), [2, 0, 1, 3])
+
+        // Move page 3 -> page 1: [P1, P2, P0, P3] -> [P1, P3, P2, P0]
+        XCTAssertTrue(manifest.adjustingForMovedPage(from: 3, to: 1))
+        XCTAssertEqual(manifest.markers.map(\.pageIndex), [3, 0, 2, 1])
+
+        // No-op move returns false.
+        XCTAssertFalse(manifest.adjustingForMovedPage(from: 1, to: 1))
+
+        // Insert page at index 2: pages >= 2 shift by +1.
+        XCTAssertTrue(manifest.adjustingForInsertedPage(at: 2))
+        XCTAssertEqual(manifest.markers.map(\.pageIndex), [4, 0, 3, 1])
+    }
+
     func testRejectsSymlinkedAudioDirectoryAndPreservesExternalFiles() throws {
         let fm = FileManager.default
         let base = fm.temporaryDirectory

@@ -1916,6 +1916,7 @@ struct IPadHandwrittenNoteView: View {
             paperTemplate: template,
             in: &current
         )
+        audioTimelineController.adjustMarkersForInsertedPage(at: inserted.insertIndex)
         descriptor = current
         if loadedLayer != nil {
             flushCurrentPageSync()
@@ -2380,6 +2381,7 @@ struct IPadHandwrittenNoteView: View {
             : nil
         let moved = current.pages.remove(at: sourceIndex)
         current.pages.insert(moved, at: destinationIndex)
+        audioTimelineController.adjustMarkersForMovedPage(from: sourceIndex, to: destinationIndex)
         descriptor = current
         // One queued write with the loaded ink and the new page order, so an older
         // snapshot can no longer overwrite the order afterwards.
@@ -2440,6 +2442,7 @@ struct IPadHandwrittenNoteView: View {
         let previousLayer = loadedLayer
         let previousPayload = inkState.drawingPayload
         guard let result = LeafspanDiagramMutator.duplicatePage(at: index, in: &current) else { return }
+        audioTimelineController.adjustMarkersForInsertedPage(at: result.insertIndex)
         saveTask?.cancel()
 
         // The live canvas is the freshest copy of the source only when that page is the one loaded.

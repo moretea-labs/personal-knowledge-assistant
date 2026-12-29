@@ -55,6 +55,14 @@ final class IPadAudioTimelineController: NSObject, ObservableObject, AVAudioReco
     }
 
     func configure(packageURL: URL) {
+        let isSamePackage = store?.packageRootURL.standardizedFileURL == packageURL.standardizedFileURL
+        if !isSamePackage || isRecording || isPlaying || player != nil || recorder != nil {
+            stopAll()
+        }
+        if !isSamePackage {
+            selectedRecordingID = nil
+            currentTimeSeconds = 0
+        }
         let nextStore = LeafspanAudioTimelineStore(packageRootURL: packageURL)
         self.store = nextStore
         reloadManifestFromStore(nextStore)
@@ -70,9 +78,14 @@ final class IPadAudioTimelineController: NSObject, ObservableObject, AVAudioReco
         reloadManifestFromStore(store)
         if !manifestBlockedByCloudPlaceholder, let entry = selectedRecording {
             do {
-                if case .evictedPlaceholder(let downloadTarget) = try store.audioFileAvailability(for: entry) {
+                switch try store.audioFileAvailability(for: entry) {
+                case .available:
+                    break
+                case .evictedPlaceholder(let downloadTarget):
                     try? FileManager.default.startDownloadingUbiquitousItem(at: downloadTarget)
                     errorMessage = String(localized: "Audio recording is in iCloud and downloading. Tap Retry shortly.")
+                case .missing:
+                    errorMessage = String(localized: "Audio file is missing from this note package.")
                 }
             } catch {
                 errorMessage = error.localizedDescription
@@ -81,6 +94,7 @@ final class IPadAudioTimelineController: NSObject, ObservableObject, AVAudioReco
     }
 
     private func reloadManifestFromStore(_ store: LeafspanAudioTimelineStore) {
+        let previousSelectedID = selectedRecordingID
         switch store.loadManifestStatus() {
         case .missing:
             manifest = LeafspanAudioTimelineManifest()
@@ -88,6 +102,7 @@ final class IPadAudioTimelineController: NSObject, ObservableObject, AVAudioReco
             errorMessage = nil
             selectedRecordingID = nil
             durationSeconds = 0
+            currentTimeSeconds = 0
         case .loaded(let loaded):
             manifest = loaded
             manifestBlockedByCloudPlaceholder = false
@@ -96,20 +111,26 @@ final class IPadAudioTimelineController: NSObject, ObservableObject, AVAudioReco
                 selectedRecordingID = loaded.recordings.last?.id
             }
             durationSeconds = selectedRecording?.durationSeconds ?? 0
+            if selectedRecordingID != previousSelectedID {
+                currentTimeSeconds = 0
+            }
         case .evictedPlaceholder:
             manifest = LeafspanAudioTimelineManifest()
             manifestBlockedByCloudPlaceholder = true
             let target = LeafspanCloudFileInspector.downloadTargetURL(for: store.manifestURL)
             try? FileManager.default.startDownloadingUbiquitousItem(at: target)
             errorMessage = String(localized: "Audio timeline index is in iCloud and downloading. Retry shortly.")
+            currentTimeSeconds = 0
         case .corrupt:
             manifest = LeafspanAudioTimelineManifest()
             manifestBlockedByCloudPlaceholder = false
             errorMessage = String(localized: "Audio timeline metadata could not be read. A backup will be preserved before new changes.")
+            currentTimeSeconds = 0
         case .unreadable(let reason):
             manifest = LeafspanAudioTimelineManifest()
             manifestBlockedByCloudPlaceholder = true
             errorMessage = reason
+            currentTimeSeconds = 0
         }
     }
 
@@ -166,8 +187,7 @@ final class IPadAudioTimelineController: NSObject, ObservableObject, AVAudioReco
         var didActivateSession = false
         do {
             try store.ensureAudioDirectory()
-            let index = manifest.recordings.count + 1
-            let title = String.localizedStringWithFormat(String(localized: "Recording %d"), index)
+            let title = nextUniqueRecordingTitle()
             let entry = store.makeNewRecordingEntry(title: title)
             let targetURL = try store.audioFileURL(for: entry)
 
@@ -268,7 +288,8 @@ final class IPadAudioTimelineController: NSObject, ObservableObject, AVAudioReco
                 return
             }
 
-            if player?.url?.standardizedFileURL != fileURL.standardizedFileURL {
+            let didCreatePlayer = player?.url?.standardizedFileURL != fileURL.standardizedFileURL
+            if didCreatePlayer {
                 let previousPlayer = player
                 previousPlayer?.delegate = nil
                 previousPlayer?.stop()
@@ -289,10 +310,24 @@ final class IPadAudioTimelineController: NSObject, ObservableObject, AVAudioReco
             }
 
             guard let player else { return }
+            let endEpsilon = min(0.05, player.duration * 0.05)
+            let endThreshold = player.duration > 0.02 ? max(0, player.duration - endEpsilon) : 0
             if let timeSeconds {
                 let clamped = max(0, min(player.duration, timeSeconds))
                 player.currentTime = clamped
                 currentTimeSeconds = clamped
+            } else if didCreatePlayer {
+                if currentTimeSeconds > 0, currentTimeSeconds < endThreshold {
+                    let clamped = max(0, min(player.duration, currentTimeSeconds))
+                    player.currentTime = clamped
+                    currentTimeSeconds = clamped
+                } else {
+                    player.currentTime = 0
+                    currentTimeSeconds = 0
+                }
+            } else if !player.isPlaying, currentTimeSeconds >= endThreshold {
+                player.currentTime = 0
+                currentTimeSeconds = 0
             }
             player.rate = playbackRate
             player.play()
@@ -391,10 +426,40 @@ final class IPadAudioTimelineController: NSObject, ObservableObject, AVAudioReco
         }
     }
 
+    func nextUniqueRecordingTitle() -> String {
+        let existingTitles = Set(manifest.recordings.map(\.title))
+        var index = max(1, manifest.recordings.count + 1)
+        while true {
+            let candidate = String.localizedStringWithFormat(String(localized: "Recording %d"), index)
+            if !existingTitles.contains(candidate) {
+                return candidate
+            }
+            index += 1
+        }
+    }
+
     func adjustMarkersForDeletedPage(at deletedIndex: Int, remainingPageCount: Int) {
         guard let store, !manifestBlockedByCloudPlaceholder else { return }
         var updated = manifest
         if updated.adjustingForDeletedPage(at: deletedIndex, remainingPageCount: remainingPageCount) {
+            manifest = updated
+            persistManifest(updated, using: store)
+        }
+    }
+
+    func adjustMarkersForMovedPage(from sourceIndex: Int, to destinationIndex: Int) {
+        guard let store, !manifestBlockedByCloudPlaceholder else { return }
+        var updated = manifest
+        if updated.adjustingForMovedPage(from: sourceIndex, to: destinationIndex) {
+            manifest = updated
+            persistManifest(updated, using: store)
+        }
+    }
+
+    func adjustMarkersForInsertedPage(at insertIndex: Int) {
+        guard let store, !manifestBlockedByCloudPlaceholder else { return }
+        var updated = manifest
+        if updated.adjustingForInsertedPage(at: insertIndex) {
             manifest = updated
             persistManifest(updated, using: store)
         }

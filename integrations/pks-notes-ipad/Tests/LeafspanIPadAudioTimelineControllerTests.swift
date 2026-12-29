@@ -21,10 +21,10 @@ final class LeafspanIPadAudioTimelineControllerTests: XCTestCase {
         try super.tearDownWithError()
     }
 
-    private func makeSilentWAVFile(named name: String) throws -> URL {
+    private func makeSilentWAVFile(named name: String, durationSeconds: Double = 0.1) throws -> URL {
         let url = tempDirectory.appendingPathComponent(name)
         let sampleRate: UInt32 = 8000
-        let numSamples: UInt32 = 800
+        let numSamples = UInt32(max(800, Int((Double(sampleRate) * durationSeconds).rounded())))
         let dataSize: UInt32 = numSamples * 2
         let fileSize: UInt32 = 36 + dataSize
 
@@ -163,5 +163,101 @@ final class LeafspanIPadAudioTimelineControllerTests: XCTestCase {
         controller.adjustMarkersForDeletedPage(at: 1, remainingPageCount: 2)
         XCTAssertEqual(controller.selectedMarkers.map(\.pageIndex), [0, 1])
         XCTAssertEqual(store.loadManifest().markers.map(\.pageIndex), [0, 1])
+    }
+
+    func testPrePlaySeekIsPreservedWhenStartingPlaybackAndReplayResetsAtEnd() throws {
+        let store = LeafspanAudioTimelineStore(packageRootURL: tempDirectory)
+        let entry = LeafspanAudioRecordingEntry(
+            id: "rec-seek",
+            fileName: "rec-seek.wav",
+            title: "Seekable",
+            durationSeconds: 1.0
+        )
+        try store.saveManifest(LeafspanAudioTimelineManifest(recordings: [entry]))
+        let wavData = try Data(contentsOf: try makeSilentWAVFile(named: "seek-src.wav", durationSeconds: 1.0))
+        try wavData.write(to: try store.audioFileURL(for: entry))
+
+        let controller = IPadAudioTimelineController()
+        controller.configure(packageURL: tempDirectory)
+        XCTAssertEqual(controller.currentTimeSeconds, 0, accuracy: 0.001)
+
+        // Seek before player is instantiated.
+        controller.seek(to: 0.45)
+        XCTAssertEqual(controller.currentTimeSeconds, 0.45, accuracy: 0.001)
+
+        controller.startOrResumePlayback()
+        XCTAssertTrue(controller.isPlaying)
+        XCTAssertEqual(controller.currentTimeSeconds, 0.45, accuracy: 0.05)
+
+        controller.pausePlayback()
+        // Simulate playback finished at end, then pressing Play again starts from 0.
+        controller.seek(to: controller.durationSeconds)
+        controller.startOrResumePlayback()
+        XCTAssertTrue(controller.isPlaying)
+        XCTAssertEqual(controller.currentTimeSeconds, 0.0, accuracy: 0.05)
+        controller.stopAll()
+    }
+
+    func testConfigureStopsPlaybackAndResetsCursorWhenSwitchingNotes() throws {
+        let pkgA = tempDirectory.appendingPathComponent("NoteA.leafnote", isDirectory: true)
+        let pkgB = tempDirectory.appendingPathComponent("NoteB.leafnote", isDirectory: true)
+        let storeA = LeafspanAudioTimelineStore(packageRootURL: pkgA)
+        let entryA = LeafspanAudioRecordingEntry(
+            id: "rec-a",
+            fileName: "rec-a.wav",
+            title: "Note A",
+            durationSeconds: 1.0
+        )
+        try storeA.saveManifest(LeafspanAudioTimelineManifest(recordings: [entryA]))
+        let wavData = try Data(contentsOf: try makeSilentWAVFile(named: "a-src.wav", durationSeconds: 1.0))
+        try wavData.write(to: try storeA.audioFileURL(for: entryA))
+
+        let controller = IPadAudioTimelineController()
+        controller.configure(packageURL: pkgA)
+        controller.startOrResumePlayback(at: 0.4)
+        XCTAssertTrue(controller.isPlaying)
+
+        controller.configure(packageURL: pkgB)
+        XCTAssertFalse(controller.isPlaying)
+        XCTAssertEqual(controller.currentTimeSeconds, 0, accuracy: 0.001)
+        XCTAssertTrue(controller.manifest.recordings.isEmpty)
+        XCTAssertNil(controller.selectedRecordingID)
+    }
+
+    func testPageMoveInsertAndTitleUniquenessAndMissingRetry() throws {
+        let store = LeafspanAudioTimelineStore(packageRootURL: tempDirectory)
+        let rec1Title = String.localizedStringWithFormat(String(localized: "Recording %d"), 1)
+        let rec2Title = String.localizedStringWithFormat(String(localized: "Recording %d"), 2)
+        let rec3Title = String.localizedStringWithFormat(String(localized: "Recording %d"), 3)
+        let e1 = store.makeNewRecordingEntry(title: rec1Title, id: "r1")
+        let e2 = store.makeNewRecordingEntry(title: rec2Title, id: "r2")
+        let manifest = LeafspanAudioTimelineManifest(
+            recordings: [e1, e2],
+            markers: [
+                LeafspanAudioTimelineMarker(id: "m0", recordingID: e2.id, pageIndex: 0, timestampSeconds: 1),
+                LeafspanAudioTimelineMarker(id: "m1", recordingID: e2.id, pageIndex: 1, timestampSeconds: 2),
+                LeafspanAudioTimelineMarker(id: "m2", recordingID: e2.id, pageIndex: 2, timestampSeconds: 3),
+            ]
+        )
+        try store.saveManifest(manifest)
+
+        let controller = IPadAudioTimelineController()
+        controller.configure(packageURL: tempDirectory)
+
+        // Delete Recording 1; next generated title must not collide with Recording 2.
+        controller.deleteRecording(e1)
+        XCTAssertEqual(controller.nextUniqueRecordingTitle(), rec3Title)
+
+        // Move page 0 -> 2, then insert a page at index 1.
+        controller.adjustMarkersForMovedPage(from: 0, to: 2)
+        XCTAssertEqual(controller.selectedMarkers.map(\.pageIndex), [2, 0, 1])
+
+        controller.adjustMarkersForInsertedPage(at: 1)
+        XCTAssertEqual(controller.selectedMarkers.map(\.pageIndex), [3, 0, 2])
+        XCTAssertEqual(store.loadManifest().markers.map(\.pageIndex), [3, 0, 2])
+
+        // Retry with missing audio file keeps reporting missing-file error instead of clearing silently.
+        controller.retrySyncAndLoad()
+        XCTAssertEqual(controller.errorMessage, String(localized: "Audio file is missing from this note package."))
     }
 }
