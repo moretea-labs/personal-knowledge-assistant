@@ -15,14 +15,53 @@ enum MindNodePackage {
         case unsupportedAttachment
 
         var errorDescription: String? {
+            localizedDescription(for: AppLanguage.current)
+        }
+
+        func localizedDescription(for language: AppLanguage) -> String {
             switch self {
-            case .unsupported: "Only verified MindNode Classic versions 7/9 and Next file format 1 are supported."
-            case .malformed: "This is not a valid MindNode package with a readable node tree."
-            case .tooLarge: "The MindNode node data is too large (maximum 12 MB)."
-            case .tooDeep: "This MindNode outline is nested too deeply (maximum 64 levels)."
-            case .notOutline: "Native MindNode export requires one root and only Markdown heading/list nodes. Use OPML to exchange a larger note."
-            case .destinationExists: "The destination already exists; choose a new filename to avoid overwriting existing mind maps."
-            case .unsupportedAttachment: "MindNode attachment is unavailable or unsupported. The import was not written."
+            case .unsupported:
+                return language.localized(
+                    en: "Only verified MindNode Classic versions 7/9 and Next file format 1 are supported.",
+                    zh: "仅支持已验证的 MindNode Classic 版本 7/9 与 Next 文件格式 1。",
+                    ja: "検証済みの MindNode Classic バージョン 7/9 および Next ファイル形式 1 のみ対応しています。"
+                )
+            case .malformed:
+                return language.localized(
+                    en: "This is not a valid MindNode package with a readable node tree.",
+                    zh: "这不是包含可读节点树的有效 MindNode 文档包。",
+                    ja: "読み取り可能なノードツリーを持つ有効な MindNode パッケージではありません。"
+                )
+            case .tooLarge:
+                return language.localized(
+                    en: "The MindNode node data is too large (maximum 12 MB).",
+                    zh: "MindNode 节点数据过大（最大 12 MB）。",
+                    ja: "MindNode のノードデータが大きすぎます（最大 12 MB）。"
+                )
+            case .tooDeep:
+                return language.localized(
+                    en: "This MindNode outline is nested too deeply (maximum 64 levels).",
+                    zh: "此 MindNode 大纲层级过深（最多 64 层）。",
+                    ja: "この MindNode アウトラインは階層が深すぎます（最大 64 階層）。"
+                )
+            case .notOutline:
+                return language.localized(
+                    en: "Native MindNode export requires one root and only Markdown heading/list nodes. Use OPML to exchange a larger note.",
+                    zh: "原生 MindNode 导出需要单个根节点且仅包含 Markdown 标题/列表节点。更大笔记请使用 OPML 交换。",
+                    ja: "ネイティブ MindNode 書き出しにはルートが 1 つで Markdown の見出し/リストノードのみが必要です。大きなノートは OPML を使用してください。"
+                )
+            case .destinationExists:
+                return language.localized(
+                    en: "The destination already exists; choose a new filename to avoid overwriting existing mind maps.",
+                    zh: "目标文件已存在；请更换文件名以免覆盖现有思维导图。",
+                    ja: "保存先に同名のファイルがすでに存在します。上書きを防ぐため別のファイル名を指定してください。"
+                )
+            case .unsupportedAttachment:
+                return language.localized(
+                    en: "MindNode attachment is unavailable or unsupported. The import was not written.",
+                    zh: "MindNode 附件不可用或不受支持，导入未写入。",
+                    ja: "MindNode の添付ファイルは利用できないか非対応です。読み込みは書き込まれませんでした。"
+                )
             }
         }
     }

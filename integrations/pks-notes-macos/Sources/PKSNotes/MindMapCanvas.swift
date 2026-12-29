@@ -2725,6 +2725,16 @@ struct MindMapCanvas: View {
         selectedID = nil
     }
 
+    private var exportTitleAndFilenameBase: (title: String, filenameBase: String) {
+        let rawTitle = nodes.first?.title.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let title = rawTitle.isEmpty ? "Leafspan Mind Map" : rawTitle
+        let filenameBase = LeafspanWorkspacePathUtilities.sanitizedPathComponent(
+            rawTitle,
+            fallback: "Mind Map"
+        )
+        return (title, filenameBase)
+    }
+
     private func exportMindNode() {
         guard !nodes.isEmpty, projectionIsCurrent, !isLayoutRebuilding, !isExportingMap else { return }
         let sourcePanel = NSOpenPanel()
@@ -2735,10 +2745,11 @@ struct MindMapCanvas: View {
         sourcePanel.allowsMultipleSelection = false
         guard sourcePanel.runModal() == .OK, let template = sourcePanel.url else { return }
 
+        let exportMeta = exportTitleAndFilenameBase
         let savePanel = NSSavePanel()
         savePanel.title = language.text("Export Native MindNode")
         savePanel.directoryURL = template.deletingLastPathComponent()
-        savePanel.nameFieldStringValue = "Mind Map.mindnode"
+        savePanel.nameFieldStringValue = "\(exportMeta.filenameBase).mindnode"
         savePanel.allowedContentTypes = [UTType(filenameExtension: "mindnode", conformingTo: .package) ?? .package]
         guard savePanel.runModal() == .OK, let destination = savePanel.url else { return }
 
@@ -2754,18 +2765,20 @@ struct MindMapCanvas: View {
 
     private func exportOPML() {
         guard !nodes.isEmpty, projectionIsCurrent, !isLayoutRebuilding, !isExportingMap else { return }
+        let exportMeta = exportTitleAndFilenameBase
         let panel = NSSavePanel()
         panel.title = language.text("Export for MindNode (OPML)")
         panel.allowedContentTypes = [UTType(filenameExtension: "opml") ?? .xml]
-        panel.nameFieldStringValue = "Mind Map.opml"
+        panel.nameFieldStringValue = "\(exportMeta.filenameBase).opml"
         guard panel.runModal() == .OK, let url = panel.url else { return }
 
         let snapshot = source
+        let title = exportMeta.title
         runAsyncFileExport(
             statusLabel: MindMapInterchange.exportStatusLabel(forKind: "opml", language: language),
             completedMessage: MindMapInterchange.exportCompletedLabel(forKind: "opml", language: language)
         ) {
-            try await MindMapInterchange.writeOPML(snapshot, to: url)
+            try await MindMapInterchange.writeOPML(snapshot, title: title, to: url)
         }
     }
 

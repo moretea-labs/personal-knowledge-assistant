@@ -411,4 +411,43 @@ final class MindMapInterchangeTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: emptyDest.path))
     }
 
+    func testOPMLExportPreservesEscapedDocumentTitle() throws {
+        let data = try MindMapInterchange.exportOPML("# Topic\n- Subtopic\n", title: "Roadmap & Spec <2026>")
+        let xml = String(decoding: data, as: UTF8.self)
+        XCTAssertTrue(xml.contains("<head><title>Roadmap &amp; Spec &lt;2026&gt;</title></head>"))
+    }
+
+    func testMindMapAndThemeErrorsAreLocalizedAcrossENZHJA() {
+        let languages: [AppLanguage] = [.english, .simplifiedChinese, .japanese]
+
+        let interchangeCases: [MindMapInterchange.Failure] = [.empty, .emptyOutline, .invalid, .tooLarge, .tooDeep]
+        for failure in interchangeCases {
+            let values = languages.map { failure.localizedDescription(for: $0) }
+            XCTAssertEqual(Set(values).count, 3, "Expected distinct EN/ZH/JA copy for \(failure)")
+            XCTAssertTrue(values.allSatisfy { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty })
+        }
+
+        let mindNodeCases: [MindNodePackage.Failure] = [
+            .unsupported, .malformed, .tooLarge, .tooDeep, .notOutline, .destinationExists, .unsupportedAttachment
+        ]
+        for failure in mindNodeCases {
+            let values = languages.map { failure.localizedDescription(for: $0) }
+            XCTAssertEqual(Set(values).count, 3, "Expected distinct EN/ZH/JA copy for \(failure)")
+        }
+
+        let xmindCases: [XMindPackage.Failure] = [
+            .unsupported, .malformed, .missingEntry, .tooLarge, .tooDeep, .failedToRead, .unsupportedAttachment
+        ]
+        for failure in xmindCases {
+            let values = languages.map { failure.localizedDescription(for: $0) }
+            XCTAssertEqual(Set(values).count, 3, "Expected distinct EN/ZH/JA copy for \(failure)")
+        }
+
+        let themeCases: [CommunityThemeError] = [.invalidFile, .invalidTheme, .duplicate, .missing]
+        for failure in themeCases {
+            let values = languages.map { failure.localizedDescription(for: $0) }
+            XCTAssertEqual(Set(values).count, 3, "Expected distinct EN/ZH/JA copy for \(failure)")
+        }
+    }
+
 }

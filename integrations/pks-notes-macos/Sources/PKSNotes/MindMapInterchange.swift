@@ -12,12 +12,41 @@ enum MindMapInterchange {
         case tooDeep
 
         var errorDescription: String? {
+            localizedDescription(for: AppLanguage.current)
+        }
+
+        func localizedDescription(for language: AppLanguage) -> String {
             switch self {
-            case .empty: "No headings or list nodes were found."
-            case .emptyOutline: "No outline nodes were found."
-            case .invalid: "This is not a valid OPML mind map."
-            case .tooLarge: "This OPML file is too large (maximum 5 MB)."
-            case .tooDeep: "This mind map is nested too deeply (maximum 64 levels)."
+            case .empty:
+                return language.localized(
+                    en: "No headings or list nodes were found.",
+                    zh: "未找到标题或列表节点。",
+                    ja: "見出しまたはリストノードが見つかりません。"
+                )
+            case .emptyOutline:
+                return language.localized(
+                    en: "No outline nodes were found.",
+                    zh: "未找到大纲节点。",
+                    ja: "アウトラインノードが見つかりません。"
+                )
+            case .invalid:
+                return language.localized(
+                    en: "This is not a valid OPML mind map.",
+                    zh: "这不是有效的 OPML 思维导图。",
+                    ja: "有効な OPML マインドマップではありません。"
+                )
+            case .tooLarge:
+                return language.localized(
+                    en: "This OPML file is too large (maximum 5 MB).",
+                    zh: "此 OPML 文件过大（最大 5 MB）。",
+                    ja: "この OPML ファイルは大きすぎます（最大 5 MB）。"
+                )
+            case .tooDeep:
+                return language.localized(
+                    en: "This mind map is nested too deeply (maximum 64 levels).",
+                    zh: "此思维导图层级过深（最多 64 层）。",
+                    ja: "このマインドマップは階層が深すぎます（最大 64 階層）。"
+                )
             }
         }
     }
@@ -111,17 +140,17 @@ enum MindMapInterchange {
         return fileManager.fileExists(atPath: url.path)
     }
 
-    static func exportOPML(_ markdown: String) throws -> Data {
+    static func exportOPML(_ markdown: String, title: String = "Leafspan Mind Map") throws -> Data {
         do {
-            return try LeafspanOPMLMindMapExport.exportOPML(markdown)
+            return try LeafspanOPMLMindMapExport.exportOPML(markdown, title: title)
         } catch let shared as LeafspanOPMLMindMapExport.Failure {
             throw mapSharedExportFailure(shared)
         }
     }
 
-    static func writeOPML(_ markdown: String, to destination: URL) async throws {
+    static func writeOPML(_ markdown: String, title: String = "Leafspan Mind Map", to destination: URL) async throws {
         try await Task.detached(priority: .userInitiated) {
-            let data = try exportOPML(markdown)
+            let data = try exportOPML(markdown, title: title)
             let accessed = destination.startAccessingSecurityScopedResource()
             defer {
                 if accessed {

@@ -238,12 +238,37 @@ enum CommunityThemeError: LocalizedError, Equatable {
     case missing
 
     var errorDescription: String? {
+        localizedDescription(for: AppLanguage.current)
+    }
+
+    func localizedDescription(for language: AppLanguage) -> String {
         switch self {
-        case .invalidFile: "Choose a regular .leafspan-theme or .json file smaller than 64 KB."
-        case .invalidTheme: "This theme package is invalid, incompatible or has unreadable colors."
-        case .validationFailed(let detail): detail
-        case .duplicate: "A theme with this identifier is already imported."
-        case .missing: "This theme is no longer available."
+        case .invalidFile:
+            return language.localized(
+                en: "Choose a regular .leafspan-theme or .json file smaller than 64 KB.",
+                zh: "请选择小于 64 KB 的常规 .leafspan-theme 或 .json 文件。",
+                ja: "64 KB 未満の通常の .leafspan-theme または .json ファイルを選択してください。"
+            )
+        case .invalidTheme:
+            return language.localized(
+                en: "This theme package is invalid, incompatible or has unreadable colors.",
+                zh: "此主题包无效、不兼容或包含无法读取的颜色。",
+                ja: "このテーマパッケージは無効、非互換、または読み取れない色を含んでいます。"
+            )
+        case .validationFailed(let detail):
+            return detail
+        case .duplicate:
+            return language.localized(
+                en: "A theme with this identifier is already imported.",
+                zh: "具有相同标识符的主题已导入。",
+                ja: "同じ識別子のテーマはすでに読み込まれています。"
+            )
+        case .missing:
+            return language.localized(
+                en: "This theme is no longer available.",
+                zh: "此主题已不可用。",
+                ja: "このテーマは利用できません。"
+            )
         }
     }
 }
