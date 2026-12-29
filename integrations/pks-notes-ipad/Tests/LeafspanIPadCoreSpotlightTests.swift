@@ -5,19 +5,35 @@ import XCTest
 @testable import Leafspan
 
 private final class MockSpotlightIndexClient: IPadSpotlightIndexClient {
+    enum MockError: Error {
+        case daemonUnavailable
+    }
+
     var indexedBatches: [[CSSearchableItem]] = []
     var deletedIdentifierBatches: [[String]] = []
     var deletedDomainBatches: [[String]] = []
+    var shouldThrowOnIndex = false
+    var shouldThrowOnDeleteIdentifiers = false
+    var shouldThrowOnDeleteDomain = false
 
     func indexSearchableItems(_ items: [CSSearchableItem]) async throws {
+        if shouldThrowOnIndex {
+            throw MockError.daemonUnavailable
+        }
         indexedBatches.append(items)
     }
 
     func deleteSearchableItems(withIdentifiers identifiers: [String]) async throws {
+        if shouldThrowOnDeleteIdentifiers {
+            throw MockError.daemonUnavailable
+        }
         deletedIdentifierBatches.append(identifiers)
     }
 
     func deleteSearchableItems(withDomainIdentifiers domainIdentifiers: [String]) async throws {
+        if shouldThrowOnDeleteDomain {
+            throw MockError.daemonUnavailable
+        }
         deletedDomainBatches.append(domainIdentifiers)
     }
 }
@@ -291,5 +307,164 @@ final class LeafspanIPadCoreSpotlightTests: XCTestCase {
         } else {
             XCTAssertEqual(resolution, .waitForWorkspace)
         }
+    }
+
+    func testFailedDomainClearPreservesTrackedStateAndRetriesOnRecovery() async {
+        let client = MockSpotlightIndexClient()
+        let defaults = makeDefaults()
+        let indexer = IPadCoreSpotlightIndexer(client: client, defaults: defaults, snippetProvider: { _ in "Private" })
+
+        let root = URL(fileURLWithPath: "/tmp/leafspan-spotlight-clear-fail-\(UUID().uuidString)", isDirectory: true)
+        let docA = LeafspanDocument(url: root.appendingPathComponent("Alpha.md"), kind: .markdown, modifiedAt: Date())
+        let docB = LeafspanDocument(url: root.appendingPathComponent("Secret.md"), kind: .markdown, modifiedAt: Date())
+
+        await indexer.syncDocuments([docA, docB], workspaceRoot: root, appLockEnabled: false)
+        XCTAssertEqual(indexer.indexedCount, 2)
+        XCTAssertFalse(indexer.hasPendingIndexClear)
+
+        // Domain wipe fails: must NOT report indexedCount == 0 or wipe persisted identifiers.
+        client.shouldThrowOnDeleteDomain = true
+        await indexer.syncDocuments([docA, docB], workspaceRoot: root, appLockEnabled: true)
+        XCTAssertTrue(indexer.isPausedForPrivacy)
+        XCTAssertTrue(indexer.hasPendingIndexClear)
+        XCTAssertEqual(indexer.indexedCount, 2)
+        XCTAssertEqual(
+            Set(defaults.stringArray(forKey: IPadCoreSpotlightIndexer.indexedIdentifiersKey) ?? []),
+            Set([docA, docB].map { IPadSpotlightIdentifierCodec.identifier(for: $0.url) })
+        )
+
+        // Relaunch while App Lock is still on: pending clear state survives and retries cleanly.
+        let client2 = MockSpotlightIndexClient()
+        let indexer2 = IPadCoreSpotlightIndexer(client: client2, defaults: defaults, snippetProvider: { _ in "Private" })
+        XCTAssertTrue(indexer2.hasPendingIndexClear)
+        XCTAssertEqual(indexer2.indexedCount, 2)
+
+        await indexer2.syncDocuments([docA, docB], workspaceRoot: root, appLockEnabled: true)
+        XCTAssertFalse(indexer2.hasPendingIndexClear)
+        XCTAssertEqual(indexer2.indexedCount, 0)
+        XCTAssertNil(defaults.stringArray(forKey: IPadCoreSpotlightIndexer.indexedIdentifiersKey))
+        XCTAssertEqual(client2.deletedDomainBatches.last, [IPadSpotlightIdentifierCodec.domainIdentifier])
+    }
+
+    func testFailedClearRetriesBeforeReindexingWhenAppLockDisabled() async {
+        let client = MockSpotlightIndexClient()
+        let defaults = makeDefaults()
+        let indexer = IPadCoreSpotlightIndexer(client: client, defaults: defaults, snippetProvider: { _ in "Snippet" })
+
+        let root = URL(fileURLWithPath: "/tmp/leafspan-spotlight-reopen-\(UUID().uuidString)", isDirectory: true)
+        let docA = LeafspanDocument(url: root.appendingPathComponent("Public.md"), kind: .markdown, modifiedAt: Date())
+        let docB = LeafspanDocument(url: root.appendingPathComponent("LockedNow.md"), kind: .markdown, modifiedAt: Date())
+
+        await indexer.syncDocuments([docA, docB], workspaceRoot: root, appLockEnabled: false)
+        XCTAssertEqual(indexer.indexedCount, 2)
+
+        client.shouldThrowOnDeleteDomain = true
+        await indexer.syncDocuments([docA, docB], workspaceRoot: root, appLockEnabled: true)
+        XCTAssertTrue(indexer.hasPendingIndexClear)
+        XCTAssertEqual(indexer.indexedCount, 2)
+
+        // Daemon recovers, user disables App Lock while LockedNow.md is individually locked.
+        client.shouldThrowOnDeleteDomain = false
+        await indexer.syncDocuments(
+            [docA, docB],
+            workspaceRoot: root,
+            appLockEnabled: false,
+            lockedNotePaths: [docB.url.standardizedFileURL.path],
+            isFullScanComplete: true
+        )
+        XCTAssertFalse(indexer.hasPendingIndexClear)
+        XCTAssertEqual(client.deletedDomainBatches.last, [IPadSpotlightIdentifierCodec.domainIdentifier])
+        XCTAssertEqual(indexer.indexedCount, 1)
+        XCTAssertEqual(client.indexedBatches.last?.map(\.uniqueIdentifier), [IPadSpotlightIdentifierCodec.identifier(for: docA.url)])
+    }
+
+    func testShallowScanPurgesConflictCopiesEvictedPlaceholdersAndSymlinksOfLockedNotes() async throws {
+        let fm = FileManager.default
+        let tempRoot = fm.temporaryDirectory
+            .appendingPathComponent("leafspan-spotlight-shallow-variants-\(UUID().uuidString)", isDirectory: true)
+            .standardizedFileURL
+        try fm.createDirectory(at: tempRoot, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: tempRoot) }
+
+        let publicURL = tempRoot.appendingPathComponent("Public.md")
+        let deepURL = tempRoot.appendingPathComponent("Sub/Deep.md")
+        let secretURL = tempRoot.appendingPathComponent("Secret.md")
+        let conflictURL = tempRoot.appendingPathComponent("Secret (Conflict 2026-12-29 22-21-00).md")
+        let evictedURL = tempRoot.appendingPathComponent(".Secret.md.icloud")
+        let aliasURL = tempRoot.appendingPathComponent("Alias.md")
+
+        try fm.createDirectory(at: deepURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("# Public".utf8).write(to: publicURL)
+        try Data("# Deep".utf8).write(to: deepURL)
+        try Data("# Secret".utf8).write(to: secretURL)
+        try Data("# Conflict".utf8).write(to: conflictURL)
+        try Data("placeholder".utf8).write(to: evictedURL)
+        try fm.createSymbolicLink(at: aliasURL, withDestinationURL: secretURL)
+
+        let defaults = makeDefaults()
+        let seedIDs = [publicURL, deepURL, secretURL, conflictURL, evictedURL, aliasURL].map {
+            IPadSpotlightIdentifierCodec.identifier(for: $0)
+        }
+        defaults.set(seedIDs, forKey: IPadCoreSpotlightIndexer.indexedIdentifiersKey)
+
+        let client = MockSpotlightIndexClient()
+        let indexer = IPadCoreSpotlightIndexer(client: client, defaults: defaults, snippetProvider: { _ in "Snippet" })
+
+        let publicDoc = LeafspanDocument(url: publicURL, kind: .markdown, modifiedAt: Date())
+        await indexer.syncDocuments(
+            [publicDoc],
+            workspaceRoot: tempRoot,
+            appLockEnabled: false,
+            lockedNotePaths: [secretURL.standardizedFileURL.path],
+            isFullScanComplete: false
+        )
+
+        let deletedIDs = Set(client.deletedIdentifierBatches.flatMap { $0 })
+        XCTAssertTrue(deletedIDs.contains(IPadSpotlightIdentifierCodec.identifier(for: secretURL)))
+        XCTAssertTrue(deletedIDs.contains(IPadSpotlightIdentifierCodec.identifier(for: conflictURL)))
+        XCTAssertTrue(deletedIDs.contains(IPadSpotlightIdentifierCodec.identifier(for: evictedURL)))
+        XCTAssertTrue(deletedIDs.contains(IPadSpotlightIdentifierCodec.identifier(for: aliasURL)))
+        XCTAssertFalse(deletedIDs.contains(IPadSpotlightIdentifierCodec.identifier(for: deepURL)))
+        XCTAssertEqual(indexer.indexedCount, 2)
+    }
+
+    func testPartialFailureCommitsPrivacyDeletionsEvenWhenIndexingThrows() async {
+        let client = MockSpotlightIndexClient()
+        let defaults = makeDefaults()
+        let indexer = IPadCoreSpotlightIndexer(client: client, defaults: defaults, snippetProvider: { _ in "Snippet" })
+
+        let root = URL(fileURLWithPath: "/tmp/leafspan-spotlight-partial-\(UUID().uuidString)", isDirectory: true)
+        let publicDoc = LeafspanDocument(url: root.appendingPathComponent("Public.md"), kind: .markdown, modifiedAt: Date())
+        let secretDoc = LeafspanDocument(url: root.appendingPathComponent("Secret.md"), kind: .markdown, modifiedAt: Date())
+        let newDoc = LeafspanDocument(url: root.appendingPathComponent("New.md"), kind: .markdown, modifiedAt: Date())
+
+        await indexer.syncDocuments([publicDoc, secretDoc], workspaceRoot: root, appLockEnabled: false)
+        XCTAssertEqual(indexer.indexedCount, 2)
+
+        // Lock Secret.md and add New.md, but fail on indexSearchableItems.
+        client.shouldThrowOnIndex = true
+        await indexer.syncDocuments(
+            [publicDoc, secretDoc, newDoc],
+            workspaceRoot: root,
+            appLockEnabled: false,
+            lockedNotePaths: [secretDoc.url.standardizedFileURL.path],
+            isFullScanComplete: true
+        )
+
+        XCTAssertEqual(client.deletedIdentifierBatches.last, [IPadSpotlightIdentifierCodec.identifier(for: secretDoc.url)])
+        XCTAssertEqual(indexer.indexedCount, 1)
+        let persisted = Set(defaults.stringArray(forKey: IPadCoreSpotlightIndexer.indexedIdentifiersKey) ?? [])
+        XCTAssertEqual(persisted, [IPadSpotlightIdentifierCodec.identifier(for: publicDoc.url)])
+
+        // Recovery: next sync indexes New.md cleanly.
+        client.shouldThrowOnIndex = false
+        await indexer.syncDocuments(
+            [publicDoc, secretDoc, newDoc],
+            workspaceRoot: root,
+            appLockEnabled: false,
+            lockedNotePaths: [secretDoc.url.standardizedFileURL.path],
+            isFullScanComplete: true
+        )
+        XCTAssertEqual(indexer.indexedCount, 2)
     }
 }

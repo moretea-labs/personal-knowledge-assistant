@@ -239,10 +239,12 @@ enum IPadSpotlightItemBuilder {
 final class IPadCoreSpotlightIndexer: ObservableObject {
     static let indexingEnabledKey = "leafspan.ipad.spotlightIndexingEnabled"
     static let indexedIdentifiersKey = "leafspan.ipad.spotlightIndexedIdentifiers"
+    static let pendingClearKey = "leafspan.ipad.spotlightPendingIndexClear"
 
     @Published private(set) var isIndexingEnabled: Bool
     @Published private(set) var indexedCount: Int = 0
     @Published private(set) var isPausedForPrivacy: Bool = false
+    @Published private(set) var hasPendingIndexClear: Bool = false
 
     private let client: IPadSpotlightIndexClient
     private let defaults: UserDefaults
@@ -260,7 +262,10 @@ final class IPadCoreSpotlightIndexer: ObservableObject {
         self.client = client
         self.defaults = defaults
         self.snippetProvider = snippetProvider
-        self.persistedIdentifiers = Set(defaults.stringArray(forKey: Self.indexedIdentifiersKey) ?? [])
+        let persisted = Set(defaults.stringArray(forKey: Self.indexedIdentifiersKey) ?? [])
+        self.persistedIdentifiers = persisted
+        self.hasPendingIndexClear = defaults.bool(forKey: Self.pendingClearKey)
+        self.indexedCount = persisted.count
         if defaults.object(forKey: Self.indexingEnabledKey) == nil {
             self.isIndexingEnabled = true
         } else {
@@ -292,9 +297,60 @@ final class IPadCoreSpotlightIndexer: ObservableObject {
         }
         isPausedForPrivacy = false
 
+        await retryPendingIndexClearIfNeeded(generation: generation)
+        guard generation == syncGeneration else { return }
+
+        let (nextSignatures, pendingDocs) = collectCandidates(
+            from: documents,
+            lockedNotePaths: lockedNotePaths
+        )
+        let lockedIdentifiers = Set(
+            lockedNotePaths.map { IPadSpotlightIdentifierCodec.identifier(for: URL(fileURLWithPath: $0)) }
+        )
+        let removedIdentifiers = computeRemovedIdentifiers(
+            lockedIdentifiers: lockedIdentifiers,
+            nextSignatures: nextSignatures,
+            lockedNotePaths: lockedNotePaths,
+            isFullScanComplete: isFullScanComplete
+        )
+
+        let toIndex = await buildSearchableItems(for: pendingDocs, workspaceRoot: workspaceRoot)
+        guard generation == syncGeneration else { return }
+
+        guard await applyRemovedIdentifiers(
+            removedIdentifiers,
+            lockedIdentifiers: lockedIdentifiers,
+            generation: generation
+        ) else {
+            return
+        }
+
+        await indexAndCommit(
+            toIndex,
+            nextSignatures: nextSignatures,
+            isFullScanComplete: isFullScanComplete,
+            generation: generation
+        )
+    }
+
+    private func retryPendingIndexClearIfNeeded(generation: UInt64) async {
+        guard hasPendingIndexClear else { return }
+        do {
+            try await client.deleteSearchableItems(withDomainIdentifiers: [IPadSpotlightIdentifierCodec.domainIdentifier])
+            guard generation == syncGeneration else { return }
+            clearTrackedIndexState()
+            setPendingIndexClear(false)
+        } catch {
+            // Retain hasPendingIndexClear so subsequent syncs or clearIndex keep retrying.
+        }
+    }
+
+    private func collectCandidates(
+        from documents: [LeafspanDocument],
+        lockedNotePaths: Set<String>
+    ) -> ([String: IPadSpotlightItemSignature], [LeafspanDocument]) {
         var nextSignatures: [String: IPadSpotlightItemSignature] = [:]
         var pendingDocs: [LeafspanDocument] = []
-
         for doc in documents where doc.kind.opensInsideLeafspan {
             if IPadLockedNotePrivacyPolicy.isProtectedURL(doc.url, protectedPaths: lockedNotePaths)
                 || IPadSpotlightItemBuilder.isSymbolicLink(at: doc.url) {
@@ -311,74 +367,97 @@ final class IPadCoreSpotlightIndexer: ObservableObject {
                 pendingDocs.append(doc)
             }
         }
+        return (nextSignatures, pendingDocs)
+    }
 
-        let lockedIdentifiers = Set(
-            lockedNotePaths.map { IPadSpotlightIdentifierCodec.identifier(for: URL(fileURLWithPath: $0)) }
-        )
+    private func computeRemovedIdentifiers(
+        lockedIdentifiers: Set<String>,
+        nextSignatures: [String: IPadSpotlightItemSignature],
+        lockedNotePaths: Set<String>,
+        isFullScanComplete: Bool
+    ) -> [String] {
         let knownIdentifiers = Set(indexedSignatures.keys).union(persistedIdentifiers)
         var removedSet = Set<String>()
         if isFullScanComplete {
             removedSet.formUnion(knownIdentifiers.subtracting(nextSignatures.keys))
         } else {
             // Avoid pruning subfolder entries during shallow Phase 1 startup scans,
-            // while still purging explicitly locked notes immediately.
-            removedSet.formUnion(knownIdentifiers.intersection(lockedIdentifiers))
+            // while still purging explicitly locked notes and their conflict, placeholder,
+            // and symlink variants immediately.
+            for identifier in knownIdentifiers {
+                if lockedIdentifiers.contains(identifier) {
+                    removedSet.insert(identifier)
+                } else if let fileURL = IPadSpotlightIdentifierCodec.fileURL(from: identifier),
+                          IPadLockedNotePrivacyPolicy.isProtectedURL(fileURL, protectedPaths: lockedNotePaths)
+                              || IPadSpotlightItemBuilder.isSymbolicLink(at: fileURL) {
+                    removedSet.insert(identifier)
+                }
+            }
         }
         removedSet.formUnion(lockedIdentifiers.subtracting(sessionPurgedLockedIdentifiers))
-        let removedIdentifiers = Array(removedSet).sorted()
+        return Array(removedSet).sorted()
+    }
 
-        // Build searchable items (including Markdown FileHandle reads) off the main actor.
-        let toIndex: [CSSearchableItem]
-        if pendingDocs.isEmpty {
-            toIndex = []
-        } else {
-            let provider = snippetProvider
-            toIndex = await Task.detached(priority: .utility) {
-                pendingDocs.compactMap { doc in
-                    IPadSpotlightItemBuilder.buildItem(
-                        for: doc,
-                        workspaceRoot: workspaceRoot,
-                        snippetProvider: provider
-                    )
-                }
-            }.value
-        }
+    private func buildSearchableItems(
+        for pendingDocs: [LeafspanDocument],
+        workspaceRoot: URL?
+    ) async -> [CSSearchableItem] {
+        guard !pendingDocs.isEmpty else { return [] }
+        let provider = snippetProvider
+        return await Task.detached(priority: .utility) {
+            pendingDocs.compactMap { doc in
+                IPadSpotlightItemBuilder.buildItem(
+                    for: doc,
+                    workspaceRoot: workspaceRoot,
+                    snippetProvider: provider
+                )
+            }
+        }.value
+    }
 
-        guard generation == syncGeneration else { return }
-
-        do {
-            if !removedIdentifiers.isEmpty {
+    private func applyRemovedIdentifiers(
+        _ removedIdentifiers: [String],
+        lockedIdentifiers: Set<String>,
+        generation: UInt64
+    ) async -> Bool {
+        if !removedIdentifiers.isEmpty {
+            do {
                 try await client.deleteSearchableItems(withIdentifiers: removedIdentifiers)
-            }
-            if !toIndex.isEmpty {
-                try await client.indexSearchableItems(toIndex)
-            }
-            guard generation == syncGeneration else { return }
-            sessionPurgedLockedIdentifiers = sessionPurgedLockedIdentifiers
-                .union(lockedIdentifiers)
-                .intersection(lockedIdentifiers)
-            let nextPersisted: Set<String>
-            if isFullScanComplete {
-                indexedSignatures = nextSignatures
-                nextPersisted = Set(nextSignatures.keys)
-            } else {
+                guard generation == syncGeneration else { return false }
                 for id in removedIdentifiers {
                     indexedSignatures.removeValue(forKey: id)
+                    persistedIdentifiers.remove(id)
                 }
-                for (id, sig) in nextSignatures {
-                    indexedSignatures[id] = sig
-                }
-                nextPersisted = persistedIdentifiers
-                    .subtracting(removedIdentifiers)
-                    .union(nextSignatures.keys)
+                persistIdentifiersSnapshot()
+                indexedCount = persistedIdentifiers.count
+            } catch {
+                // Keep known identifiers intact so the next sync retries deleting stale/locked items.
+                return false
             }
-            if nextPersisted != persistedIdentifiers {
-                persistedIdentifiers = nextPersisted
-                defaults.set(Array(persistedIdentifiers).sorted(), forKey: Self.indexedIdentifiersKey)
+        }
+        sessionPurgedLockedIdentifiers = sessionPurgedLockedIdentifiers
+            .union(lockedIdentifiers)
+            .intersection(lockedIdentifiers)
+        return true
+    }
+
+    private func indexAndCommit(
+        _ toIndex: [CSSearchableItem],
+        nextSignatures: [String: IPadSpotlightItemSignature],
+        isFullScanComplete: Bool,
+        generation: UInt64
+    ) async {
+        do {
+            if !toIndex.isEmpty {
+                try await client.indexSearchableItems(toIndex)
+                guard generation == syncGeneration else { return }
             }
-            indexedCount = persistedIdentifiers.count
+            commitIndexedState(
+                nextSignatures: nextSignatures,
+                isFullScanComplete: isFullScanComplete
+            )
         } catch {
-            // Leave previous signature cache untouched so next sync retries cleanly.
+            // Leave remaining signature cache untouched so next sync retries indexing cleanly.
         }
     }
 
@@ -391,14 +470,61 @@ final class IPadCoreSpotlightIndexer: ObservableObject {
     private func performClearIndex(generation: UInt64) async {
         do {
             try await client.deleteSearchableItems(withDomainIdentifiers: [IPadSpotlightIdentifierCodec.domainIdentifier])
+            guard generation == syncGeneration else { return }
+            clearTrackedIndexState()
+            setPendingIndexClear(false)
         } catch {
-            // Best-effort cleanup when system index daemon is unavailable (e.g. simulator edge cases).
+            guard generation == syncGeneration else { return }
+            // Preserve persisted/signature tracking so we never report a false-clean state
+            // while stale Spotlight items may still be searchable, and retry on next sync.
+            setPendingIndexClear(true)
+            indexedCount = Set(indexedSignatures.keys).union(persistedIdentifiers).count
         }
-        guard generation == syncGeneration else { return }
+    }
+
+    private func commitIndexedState(
+        nextSignatures: [String: IPadSpotlightItemSignature],
+        isFullScanComplete: Bool
+    ) {
+        let nextPersisted: Set<String>
+        if isFullScanComplete {
+            indexedSignatures = nextSignatures
+            nextPersisted = Set(nextSignatures.keys)
+        } else {
+            for (id, sig) in nextSignatures {
+                indexedSignatures[id] = sig
+            }
+            nextPersisted = persistedIdentifiers.union(nextSignatures.keys)
+        }
+        if nextPersisted != persistedIdentifiers {
+            persistedIdentifiers = nextPersisted
+            persistIdentifiersSnapshot()
+        }
+        indexedCount = persistedIdentifiers.count
+    }
+
+    private func clearTrackedIndexState() {
         indexedSignatures.removeAll()
         persistedIdentifiers.removeAll()
         sessionPurgedLockedIdentifiers.removeAll()
         defaults.removeObject(forKey: Self.indexedIdentifiersKey)
         indexedCount = 0
+    }
+
+    private func persistIdentifiersSnapshot() {
+        if persistedIdentifiers.isEmpty {
+            defaults.removeObject(forKey: Self.indexedIdentifiersKey)
+        } else {
+            defaults.set(Array(persistedIdentifiers).sorted(), forKey: Self.indexedIdentifiersKey)
+        }
+    }
+
+    private func setPendingIndexClear(_ pending: Bool) {
+        hasPendingIndexClear = pending
+        if pending {
+            defaults.set(true, forKey: Self.pendingClearKey)
+        } else {
+            defaults.removeObject(forKey: Self.pendingClearKey)
+        }
     }
 }

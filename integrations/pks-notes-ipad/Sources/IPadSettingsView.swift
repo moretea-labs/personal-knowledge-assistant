@@ -637,6 +637,7 @@ struct IPadSettingsView: View {
             "Unresolved Conflicts: \(workspace.unresolvedCloudConflicts.count)",
             "Recently Deleted Items: \(workspace.trashedItemCount)",
             "Spotlight Enabled: \(spotlight.isIndexingEnabled && !appLock.isEnabled)",
+            "Spotlight Pending Clear: \(spotlight.hasPendingIndexClear)",
             "Uploads Content: false",
             "Includes Document Bodies: false",
             "",

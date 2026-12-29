@@ -83,6 +83,9 @@ struct LeafspanIPadApp: App {
                     if newPhase == .active {
                         workspace.drainWidgetOutboxIfNeeded()
                         workspace.drainShareInboxIfNeeded()
+                        if spotlight.hasPendingIndexClear {
+                            Task { await syncSpotlightIndex() }
+                        }
                     }
                 }
                 .onOpenURL { url in
