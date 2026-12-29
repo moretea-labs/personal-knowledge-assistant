@@ -455,10 +455,13 @@ public enum LeafspanShareImportSharedStore {
             for item in existing {
                 if permanentIDs.contains(item.id) {
                     quarantinedItems.append(item.incrementingRetryCount())
+                    // Keep in inbox manifest until quarantine move + failed manifest write succeed.
+                    next.append(item)
                 } else if transientIDs.contains(item.id) {
                     let incremented = item.incrementingRetryCount()
                     if (incremented.retryCount ?? 1) >= threshold {
                         quarantinedItems.append(incremented)
+                        next.append(item)
                     } else {
                         retryingIDs.insert(item.id)
                         next.append(incremented)
@@ -470,33 +473,64 @@ public enum LeafspanShareImportSharedStore {
             return next
         }
 
-        if !quarantinedItems.isEmpty {
-            quarantinePayloadsAndManifest(quarantinedItems, in: containerURL)
+        guard !quarantinedItems.isEmpty else {
+            return (retryingIDs, [])
         }
-        return (retryingIDs, Set(quarantinedItems.map(\.id)))
+
+        let (succeededIDs, quarantineError) = quarantinePayloadsAndManifest(quarantinedItems, in: containerURL)
+        if !succeededIDs.isEmpty {
+            try coordinatedUpdateManifest(at: manifestURL, in: containerURL, preserveCorruptOnDecodeFailure: false) { existing in
+                existing.filter { !succeededIDs.contains($0.id) }
+            }
+        }
+        if let quarantineError {
+            throw quarantineError
+        }
+        return (retryingIDs, succeededIDs)
     }
 
     private static func quarantinePayloadsAndManifest(
         _ items: [LeafspanShareInboxItem],
         in containerURL: URL
-    ) {
+    ) -> (succeededIDs: Set<String>, error: Error?) {
         let fm = FileManager.default
         let failedDir = failedDirectoryURL(in: containerURL)
-        try? ensureSafeDirectory(failedDir)
+        do {
+            try ensureSafeDirectory(failedDir)
+        } catch {
+            return ([], error)
+        }
+
+        let root = containerURL.standardizedFileURL
+        var succeededIDs = Set<String>()
         for item in items {
             let sourceDir = itemDirectoryURL(for: item.id, in: containerURL)
             let destDir = failedDir.appendingPathComponent(sourceDir.lastPathComponent, isDirectory: true)
-            let root = containerURL.standardizedFileURL
-            if fm.fileExists(atPath: sourceDir.path),
-               (try? LeafspanPathSecurity.validateContainedURL(sourceDir, in: root, allowSymlinks: false, fileManager: fm).get()) != nil,
-               (try? LeafspanPathSecurity.validateContainedURL(destDir, in: root, allowSymlinks: false, fileManager: fm).get()) != nil {
-                if fm.fileExists(atPath: destDir.path) {
-                    try? LeafspanCoordinatedFileIO.coordinatedRemove(at: destDir, fileManager: fm)
+            var didMovePayload = false
+            do {
+                if fm.fileExists(atPath: sourceDir.path),
+                   (try? LeafspanPathSecurity.validateContainedURL(sourceDir, in: root, allowSymlinks: false, fileManager: fm).get()) != nil,
+                   (try? LeafspanPathSecurity.validateContainedURL(destDir, in: root, allowSymlinks: false, fileManager: fm).get()) != nil {
+                    if fm.fileExists(atPath: destDir.path) {
+                        try LeafspanCoordinatedFileIO.coordinatedRemove(at: destDir, fileManager: fm)
+                    }
+                    try LeafspanCoordinatedFileIO.coordinatedMove(from: sourceDir, to: destDir, fileManager: fm)
+                    didMovePayload = true
                 }
-                try? LeafspanCoordinatedFileIO.coordinatedMove(from: sourceDir, to: destDir, fileManager: fm)
+                do {
+                    try appendManifestItem(item, to: failedManifestFilename, preserveCorrupt: true, in: containerURL)
+                } catch {
+                    if didMovePayload, !fm.fileExists(atPath: sourceDir.path) {
+                        try? LeafspanCoordinatedFileIO.coordinatedMove(from: destDir, to: sourceDir, fileManager: fm)
+                    }
+                    throw error
+                }
+                succeededIDs.insert(item.id)
+            } catch {
+                return (succeededIDs, error)
             }
-            try? appendManifestItem(item, to: failedManifestFilename, preserveCorrupt: true, in: containerURL)
         }
+        return (succeededIDs, nil)
     }
 
     private enum ManifestDecodeResult {

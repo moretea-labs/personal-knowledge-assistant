@@ -65,6 +65,7 @@ final class IPadWorkspaceCoordinator: ObservableObject {
     private var indexTask: Task<Void, Never>?
     private var searchTask: Task<Void, Never>?
     private var shortNoteTask: Task<Void, Never>?
+    private var shareFoldersSyncTask: Task<Void, Never>?
     private var didAttemptWorkspaceRestore = false
     var onDocumentLocationChanged: ((URL, URL?) -> Void)?
     var onLockedDocumentsRestored: (([URL]) -> Void)?
@@ -359,9 +360,7 @@ final class IPadWorkspaceCoordinator: ObservableObject {
         self.modificationDates = summary.mtimes
         self.rebuildDerivedCollections()
         self.refreshShortNotes()
-        if let currentRoot = self.root {
-            IPadShareInboxService.syncFoldersSnapshot(folders: summary.folders, workspaceRoot: currentRoot)
-        }
+        self.syncShareFoldersSnapshot()
     }
 
     @discardableResult func refreshShortNotes() -> Task<Void, Never>? {
@@ -419,6 +418,20 @@ final class IPadWorkspaceCoordinator: ObservableObject {
             )
             IPadShortNoteService.syncWidgetSnapshot(shortNotes: widgetNotes, workspaceName: workspaceName)
         }
+    }
+
+    func syncShareFoldersSnapshot() {
+        shareFoldersSyncTask?.cancel()
+        guard let currentRoot = root else { return }
+        let foldersSnapshot = allFolders
+        let lockedPaths = lockedPathsForWidget
+        let appLockEnabled = isAppLockEnabledProvider?() ?? false
+        shareFoldersSyncTask = IPadShareInboxService.syncFoldersSnapshotInBackground(
+            folders: foldersSnapshot,
+            workspaceRoot: currentRoot,
+            lockedPaths: lockedPaths,
+            appLockEnabled: appLockEnabled
+        )
     }
 
     func drainWidgetOutboxIfNeeded() {
@@ -1307,6 +1320,7 @@ final class IPadWorkspaceCoordinator: ObservableObject {
         indexTask?.cancel()
         searchTask?.cancel()
         shortNoteTask?.cancel()
+        shareFoldersSyncTask?.cancel()
         guard let accessingURL else { return }
         access.endAccess(to: accessingURL)
         self.accessingURL = nil

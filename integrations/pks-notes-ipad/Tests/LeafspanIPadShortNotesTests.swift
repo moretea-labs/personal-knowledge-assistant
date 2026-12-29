@@ -1549,4 +1549,72 @@ final class LeafspanIPadShortNotesTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: tempWorkspace.appendingPathComponent("v1.2.pdf.pdf").path))
         XCTAssertFalse(FileManager.default.fileExists(atPath: tempWorkspace.appendingPathComponent("note.md.md").path))
     }
+
+    func testSyncFoldersSnapshotRetriesAfterSaveFailureFiltersLockedFoldersAndRedactsWhenAppLockEnabled() throws {
+        let workspaceRoot = tempWorkspace.appendingPathComponent("FoldersSync-\(UUID().uuidString)", isDirectory: true)
+        let publicFolderURL = workspaceRoot.appendingPathComponent("Projects", isDirectory: true)
+        let lockedFolderURL = workspaceRoot.appendingPathComponent("Private", isDirectory: true)
+        let nestedLockedURL = lockedFolderURL.appendingPathComponent("Diary", isDirectory: true)
+        try FileManager.default.createDirectory(at: publicFolderURL, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: nestedLockedURL, withIntermediateDirectories: true)
+
+        let folders = [
+            LeafspanDocument(url: publicFolderURL, kind: .folder),
+            LeafspanDocument(url: lockedFolderURL, kind: .folder),
+            LeafspanDocument(url: nestedLockedURL, kind: .folder)
+        ]
+        let lockedPaths: Set<String> = [lockedFolderURL.standardizedFileURL.path]
+
+        // 1. Failed save must NOT poison lastFoldersSignature for the same container.
+        let retryContainer = tempWorkspace.appendingPathComponent("folders-retry-container", isDirectory: false)
+        try Data("blocker".utf8).write(to: retryContainer)
+        let failedAttempt = IPadShareInboxService.syncFoldersSnapshot(
+            folders: folders,
+            workspaceRoot: workspaceRoot,
+            lockedPaths: lockedPaths,
+            appLockEnabled: false,
+            containerURL: retryContainer
+        )
+        XCTAssertFalse(failedAttempt)
+
+        // 2. Subsequent call to the same container path succeeds and excludes locked folder + descendants.
+        try FileManager.default.removeItem(at: retryContainer)
+        try FileManager.default.createDirectory(at: retryContainer, withIntermediateDirectories: true)
+        let saved = IPadShareInboxService.syncFoldersSnapshot(
+            folders: folders,
+            workspaceRoot: workspaceRoot,
+            lockedPaths: lockedPaths,
+            appLockEnabled: false,
+            containerURL: retryContainer
+        )
+        XCTAssertTrue(saved)
+        let loaded = try XCTUnwrap(LeafspanShareImportSharedStore.loadFoldersSnapshot(from: retryContainer))
+        XCTAssertEqual(loaded.workspaceName, workspaceRoot.lastPathComponent)
+        XCTAssertEqual(loaded.folders.map(\.relativePath), ["Projects"])
+
+        // 3. Identical state is deduplicated.
+        XCTAssertFalse(
+            IPadShareInboxService.syncFoldersSnapshot(
+                folders: folders,
+                workspaceRoot: workspaceRoot,
+                lockedPaths: lockedPaths,
+                appLockEnabled: false,
+                containerURL: retryContainer
+            )
+        )
+
+        // 4. Enabling App Lock redacts workspaceName and folders completely.
+        XCTAssertTrue(
+            IPadShareInboxService.syncFoldersSnapshot(
+                folders: folders,
+                workspaceRoot: workspaceRoot,
+                lockedPaths: lockedPaths,
+                appLockEnabled: true,
+                containerURL: retryContainer
+            )
+        )
+        let redacted = try XCTUnwrap(LeafspanShareImportSharedStore.loadFoldersSnapshot(from: retryContainer))
+        XCTAssertEqual(redacted.workspaceName, "")
+        XCTAssertTrue(redacted.folders.isEmpty)
+    }
 }

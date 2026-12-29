@@ -316,4 +316,52 @@ enum IPadLockedNotePrivacyPolicy {
         guard let studyNoteURL else { return false }
         return !isProtectedURL(studyNoteURL, protectedPaths: protectedPaths)
     }
+
+    static func shareableFolderOptions(
+        from folders: [LeafspanDocument],
+        workspaceRoot: URL,
+        lockedPaths: Set<String>,
+        appLockEnabled: Bool
+    ) -> (workspaceName: String, folders: [LeafspanShareFolderOption]) {
+        guard !appLockEnabled else {
+            return (workspaceName: "", folders: [])
+        }
+
+        let rootPath = workspaceRoot.standardizedFileURL.path
+        let rootPrefix = rootPath.hasSuffix("/") ? rootPath : rootPath + "/"
+        var options: [LeafspanShareFolderOption] = []
+        var seen = Set<String>()
+
+        for folder in folders {
+            guard !isProtectedURL(folder.url, protectedPaths: lockedPaths),
+                  !hasProtectedAncestor(folder.url, protectedPaths: lockedPaths) else {
+                continue
+            }
+            let folderPath = folder.url.standardizedFileURL.path
+            guard folderPath.hasPrefix(rootPrefix) else { continue }
+            let rawRelative = String(folderPath.dropFirst(rootPrefix.count))
+            guard let safeRelative = LeafspanShareImportSharedStore.sanitizedRelativeFolderPath(rawRelative),
+                  !safeRelative.isEmpty,
+                  seen.insert(safeRelative).inserted else {
+                continue
+            }
+            options.append(LeafspanShareFolderOption(relativePath: safeRelative, displayName: safeRelative))
+        }
+        options.sort { $0.relativePath.localizedStandardCompare($1.relativePath) == .orderedAscending }
+        return (workspaceName: workspaceRoot.lastPathComponent, folders: options)
+    }
+
+    private static func hasProtectedAncestor(_ url: URL, protectedPaths: Set<String>) -> Bool {
+        guard !protectedPaths.isEmpty else { return false }
+        for candidate in candidateLogicalURLs(for: url) {
+            let candidatePath = candidate.path
+            for protectedPath in protectedPaths {
+                let prefix = protectedPath.hasSuffix("/") ? protectedPath : protectedPath + "/"
+                if candidatePath.hasPrefix(prefix) {
+                    return true
+                }
+            }
+        }
+        return false
+    }
 }

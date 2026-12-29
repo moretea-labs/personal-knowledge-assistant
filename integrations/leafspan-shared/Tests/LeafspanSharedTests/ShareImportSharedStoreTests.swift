@@ -313,4 +313,72 @@ final class ShareImportSharedStoreTests: XCTestCase {
         XCTAssertEqual(extensionless.baseName, "README")
         XCTAssertEqual(extensionless.payloadFilename, "README")
     }
+
+    func testRecordFailedAttemptsPreservesInboxItemWhenQuarantineDirectoryFails() throws {
+        let container = try makeTempContainer()
+        let item = LeafspanShareInboxItem(
+            id: "preserve-dir-fail",
+            kind: .markdown,
+            displayName: "Important Note",
+            payloadFilename: "Important Note.md"
+        )
+        let payload = Data("# Important Note".utf8)
+        try LeafspanShareImportSharedStore.enqueueItem(item, payloadData: payload, in: container)
+
+        // Block ShareInboxFailed creation with a regular file so ensureSafeDirectory throws.
+        let failedDirBlocker = LeafspanShareImportSharedStore.failedDirectoryURL(in: container)
+        try Data("blocker".utf8).write(to: failedDirBlocker)
+
+        XCTAssertThrowsError(
+            try LeafspanShareImportSharedStore.recordFailedAttempts(
+                permanentIDs: ["preserve-dir-fail"],
+                transientIDs: [],
+                maxAttempts: 1,
+                in: container
+            )
+        )
+
+        // Item and payload must remain intact in ShareInbox (zero silent data loss).
+        XCTAssertEqual(LeafspanShareImportSharedStore.loadInbox(from: container).map(\.id), ["preserve-dir-fail"])
+        let payloadURL = LeafspanShareImportSharedStore.payloadURL(for: item, in: container)
+        XCTAssertEqual(try Data(contentsOf: payloadURL), payload)
+        XCTAssertTrue(LeafspanShareImportSharedStore.loadFailedInbox(from: container).isEmpty)
+    }
+
+    func testRecordFailedAttemptsRollsBackMovedPayloadWhenFailedManifestWriteFails() throws {
+        let container = try makeTempContainer()
+        let item = LeafspanShareInboxItem(
+            id: "preserve-manifest-fail",
+            kind: .pdf,
+            displayName: "Paper",
+            payloadFilename: "Paper.pdf"
+        )
+        let payload = Data("%PDF-1.4\nKeepMe".utf8)
+        try LeafspanShareImportSharedStore.enqueueItem(item, payloadData: payload, in: container)
+
+        // Make share-inbox-failed.json a directory so appendManifestItem throws after moving payload.
+        let failedManifestAsDir = container.appendingPathComponent(
+            LeafspanShareImportSharedStore.failedManifestFilename,
+            isDirectory: true
+        )
+        try FileManager.default.createDirectory(at: failedManifestAsDir, withIntermediateDirectories: true)
+
+        XCTAssertThrowsError(
+            try LeafspanShareImportSharedStore.recordFailedAttempts(
+                permanentIDs: ["preserve-manifest-fail"],
+                transientIDs: [],
+                maxAttempts: 1,
+                in: container
+            )
+        )
+
+        // Inbox manifest and payload must both remain intact via rollback.
+        XCTAssertEqual(LeafspanShareImportSharedStore.loadInbox(from: container).map(\.id), ["preserve-manifest-fail"])
+        let payloadURL = LeafspanShareImportSharedStore.payloadURL(for: item, in: container)
+        XCTAssertEqual(try Data(contentsOf: payloadURL), payload)
+        let quarantinedPayloadURL = LeafspanShareImportSharedStore.failedDirectoryURL(in: container)
+            .appendingPathComponent("preserve-manifest-fail")
+            .appendingPathComponent("Paper.pdf")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: quarantinedPayloadURL.path))
+    }
 }

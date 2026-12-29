@@ -25,41 +25,63 @@ enum IPadShareInboxService {
         var lastImportedURL: URL? { importedURLs.last }
     }
 
-    static func syncFoldersSnapshot(folders: [LeafspanDocument], workspaceRoot: URL) {
-        let rootPath = workspaceRoot.standardizedFileURL.path
-        let rootPrefix = rootPath.hasSuffix("/") ? rootPath : rootPath + "/"
-        let workspaceName = workspaceRoot.lastPathComponent
-
-        var options: [LeafspanShareFolderOption] = []
-        var seen = Set<String>()
-        for folder in folders {
-            let folderPath = folder.url.standardizedFileURL.path
-            guard folderPath.hasPrefix(rootPrefix) else { continue }
-            let rawRelative = String(folderPath.dropFirst(rootPrefix.count))
-            guard let safeRelative = LeafspanShareImportSharedStore.sanitizedRelativeFolderPath(rawRelative),
-                  !safeRelative.isEmpty,
-                  seen.insert(safeRelative).inserted else {
-                continue
-            }
-            options.append(LeafspanShareFolderOption(relativePath: safeRelative, displayName: safeRelative))
+    static func syncFoldersSnapshotInBackground(
+        folders: [LeafspanDocument],
+        workspaceRoot: URL,
+        lockedPaths: Set<String> = [],
+        appLockEnabled: Bool = false,
+        containerURL: URL? = LeafspanShareImportSharedStore.containerURL()
+    ) -> Task<Void, Never> {
+        Task.detached(priority: .utility) {
+            guard !Task.isCancelled else { return }
+            syncFoldersSnapshot(
+                folders: folders,
+                workspaceRoot: workspaceRoot,
+                lockedPaths: lockedPaths,
+                appLockEnabled: appLockEnabled,
+                containerURL: containerURL
+            )
         }
-        options.sort { $0.relativePath.localizedStandardCompare($1.relativePath) == .orderedAscending }
+    }
 
-        let signature = workspaceName + "\u{1D}" + options.map(\.relativePath).joined(separator: "\u{1E}")
+    @discardableResult
+    static func syncFoldersSnapshot(
+        folders: [LeafspanDocument],
+        workspaceRoot: URL,
+        lockedPaths: Set<String> = [],
+        appLockEnabled: Bool = false,
+        containerURL: URL? = LeafspanShareImportSharedStore.containerURL()
+    ) -> Bool {
+        let shareable = IPadLockedNotePrivacyPolicy.shareableFolderOptions(
+            from: folders,
+            workspaceRoot: workspaceRoot,
+            lockedPaths: lockedPaths,
+            appLockEnabled: appLockEnabled
+        )
+        let containerKey = containerURL?.standardizedFileURL.path ?? ""
+        let signature = [
+            containerKey,
+            appLockEnabled ? "1" : "0",
+            shareable.workspaceName,
+            shareable.folders.map(\.relativePath).joined(separator: "\u{1E}")
+        ].joined(separator: "\u{1D}")
+
         signatureLock.lock()
-        let unchanged = (signature == lastFoldersSignature)
-        if !unchanged {
-            lastFoldersSignature = signature
-        }
-        signatureLock.unlock()
-        guard !unchanged else { return }
+        defer { signatureLock.unlock() }
+        guard signature != lastFoldersSignature else { return false }
 
         let snapshot = LeafspanShareFoldersSnapshot(
             updatedAt: Date(),
-            workspaceName: workspaceName,
-            folders: options
+            workspaceName: shareable.workspaceName,
+            folders: shareable.folders
         )
-        try? LeafspanShareImportSharedStore.saveFoldersSnapshot(snapshot)
+        do {
+            try LeafspanShareImportSharedStore.saveFoldersSnapshot(snapshot, to: containerURL)
+        } catch {
+            return false
+        }
+        lastFoldersSignature = signature
+        return true
     }
 
     static func drainInboxInBackground(workspaceRoot: URL) async -> DrainResult {

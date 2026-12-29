@@ -53,12 +53,14 @@ struct LeafspanIPadApp: App {
                 }
                 .onChange(of: appLock.isEnabled) { _, _ in
                     workspace.syncWidgetShortNotesSnapshot()
+                    workspace.syncShareFoldersSnapshot()
                     Task { await syncSpotlightIndex() }
                 }
                 .onChange(of: appLock.lockedNotePaths) { _, _ in
                     syncThumbnailCacheLockState()
                     workspace.reconcileContentProtectionChange()
                     workspace.syncWidgetShortNotesSnapshot()
+                    workspace.syncShareFoldersSnapshot()
                     Task { await syncSpotlightIndex() }
                 }
                 .onChange(of: appLock.unlockedNotePaths) { _, _ in
