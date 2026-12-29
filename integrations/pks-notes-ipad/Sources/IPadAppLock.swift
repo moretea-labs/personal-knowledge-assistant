@@ -376,8 +376,11 @@ final class IPadAppLockController: ObservableObject {
         }
     }
 
+    /// Performs one-shot biometric/passcode authorization for protected actions
+    /// (move, rename, delete, drop, merge) without leaving locked notes unlocked
+    /// for the rest of the session.
     @discardableResult
-    func unlockNotesForProtectedAction(
+    func authorizeProtectedAction(
         _ urls: [URL],
         reason: String
     ) async -> Bool {
@@ -395,9 +398,6 @@ final class IPadAppLockController: ObservableObject {
         let result = await authenticateInternal(reason: reason)
         switch result {
         case .authenticated:
-            for path in protectedPaths {
-                unlockedNotePaths.insert(path)
-            }
             lastErrorMessage = nil
             return true
         case .cancelled:
@@ -407,6 +407,14 @@ final class IPadAppLockController: ObservableObject {
             lastErrorMessage = message
             return false
         }
+    }
+
+    @discardableResult
+    func unlockNotesForProtectedAction(
+        _ urls: [URL],
+        reason: String
+    ) async -> Bool {
+        await authorizeProtectedAction(urls, reason: reason)
     }
 
     func performAfterUnlock(

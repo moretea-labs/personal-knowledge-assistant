@@ -401,7 +401,9 @@ final class LeafspanIPadAppLockTests: XCTestCase {
         }
         try? await Task.sleep(for: .milliseconds(40))
         XCTAssertTrue(didRunBatch)
-        XCTAssertFalse(controller.isNoteContentProtected(secretURL))
+        // One-shot action authorization must not leave locked notes unlocked for the session.
+        XCTAssertTrue(controller.isNoteContentProtected(secretURL))
+        XCTAssertTrue(controller.unlockedNotePaths.isEmpty)
     }
 
     func testWorkspaceCoordinatorExcludesProtectedNotesFromTagAndBodySearch() async throws {
@@ -1575,6 +1577,9 @@ final class LeafspanIPadAppLockTests: XCTestCase {
         try? await Task.sleep(for: .milliseconds(40))
         XCTAssertTrue(didRunMove)
         XCTAssertEqual(evaluator.evaluateCallCount, callsBefore + 2)
+        // One-shot move/batch/drop authorization must keep the note locked afterward.
+        XCTAssertTrue(controller.isNoteContentProtected(lockedURL))
+        XCTAssertTrue(controller.unlockedNotePaths.isEmpty)
     }
 
     func testExtractedPDFInheritsSourceAppLockAndMutationPolicyRespectsProtection() async throws {
