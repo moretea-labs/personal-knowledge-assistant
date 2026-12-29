@@ -503,7 +503,18 @@ struct GlobalSearchSettingsView: View {
         panel.allowedContentTypes = [.plainText]
         panel.canCreateDirectories = true
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        try? LeafspanCoordinatedFileIO.coordinatedWrite(Data(text.utf8), to: url)
+        do {
+            try LeafspanCoordinatedFileIO.coordinatedWrite(Data(text.utf8), to: url)
+            librarySettings.reportStatus(
+                EmbeddedLibraryStatusCopy.diagnosticsExported(url.lastPathComponent, language: language),
+                isError: false
+            )
+        } catch {
+            librarySettings.reportStatus(
+                EmbeddedLibraryStatusCopy.diagnosticsExportFailed(language),
+                isError: true
+            )
+        }
     }
 
     @ViewBuilder
@@ -552,6 +563,7 @@ struct GlobalSearchSettingsView: View {
                         }
                         .buttonStyle(.borderless)
                         .font(.caption2)
+                        .disabled(isLibraryBusy)
                     }
                 }
                 if librarySettings.orphanedAttachmentEntries.count > 5 {
@@ -597,6 +609,7 @@ struct GlobalSearchSettingsView: View {
                         }
                         .buttonStyle(.borderless)
                         .font(.caption2)
+                        .disabled(isLibraryBusy)
                     }
                 }
             }

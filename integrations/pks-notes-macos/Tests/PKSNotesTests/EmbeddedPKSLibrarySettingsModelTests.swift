@@ -546,4 +546,73 @@ final class EmbeddedPKSLibrarySettingsModelTests: XCTestCase {
         XCTAssertTrue(diagnostics.contains("Leafspan ローカル診断"))
         XCTAssertTrue(diagnostics.contains("整合性: 未チェック"))
     }
+
+    @MainActor
+    func testOrphanTrashAndRestoreRejectUnregisteredWorkspaceRootWithoutMutatingDisk() async throws {
+        let base = FileManager.default.temporaryDirectory
+            .appendingPathComponent("Leafspan-Library-Unreg-\(UUID().uuidString)", isDirectory: true)
+        let root = base.appendingPathComponent("Library", isDirectory: true)
+        let assets = root.appendingPathComponent("Assets", isDirectory: true)
+        try FileManager.default.createDirectory(at: assets, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: base) }
+
+        let orphanURL = assets.appendingPathComponent("orphan.png")
+        try Data(repeating: 0xCD, count: 32).write(to: orphanURL)
+
+        let suite = "Leafspan-Library-Unreg-\(UUID().uuidString)"
+        defer { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
+        let registry = EmbeddedPKSLibrarySourceRegistry(suiteName: suite)
+        let core = try EmbeddedPKSCore(databaseURL: base.appendingPathComponent("Index/knowledge.db"))
+        let model = EmbeddedPKSLibrarySettingsModel(
+            registry: registry,
+            core: core,
+            languageProvider: { .english }
+        )
+        _ = await model.add(folder: root, excludingWorkspace: nil)
+        await model.auditOrphanedAttachments()
+        let orphanEntry = try XCTUnwrap(model.orphanedAttachmentEntries.first)
+
+        // Remove the source from registry before attempting trash.
+        let registered = try XCTUnwrap(model.sources.first)
+        await model.remove(registered)
+
+        await model.moveOrphanedAttachmentToTrash(orphanEntry)
+        XCTAssertTrue(model.statusIsError)
+        XCTAssertEqual(model.statusMessage, EmbeddedLibraryStatusCopy.sourceNoLongerRegistered(.english))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: orphanURL.path))
+
+        // Re-add, trash legitimately, remove source, then confirm restore is rejected.
+        _ = await model.add(folder: root, excludingWorkspace: nil)
+        await model.auditOrphanedAttachments()
+        let freshOrphan = try XCTUnwrap(model.orphanedAttachmentEntries.first)
+        await model.moveOrphanedAttachmentToTrash(freshOrphan)
+        XCTAssertFalse(model.statusIsError)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: orphanURL.path))
+        let trashedEntry = try XCTUnwrap(model.trashedAttachmentEntries.first)
+
+        let readded = try XCTUnwrap(model.sources.first)
+        await model.remove(readded)
+
+        await model.restoreTrashedAttachment(trashedEntry)
+        XCTAssertTrue(model.statusIsError)
+        XCTAssertEqual(model.statusMessage, EmbeddedLibraryStatusCopy.sourceNoLongerRegistered(.english))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: orphanURL.path))
+    }
+
+    @MainActor
+    func testReportStatusAndDiagnosticsExportCopy() {
+        let suite = "Leafspan-Library-Status-\(UUID().uuidString)"
+        defer { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
+        let model = EmbeddedPKSLibrarySettingsModel(
+            registry: EmbeddedPKSLibrarySourceRegistry(suiteName: suite),
+            languageProvider: { .english }
+        )
+        model.reportStatus("Exported local diagnostics to leafspan-diagnostics.txt.", isError: false)
+        XCTAssertFalse(model.statusIsError)
+        XCTAssertEqual(model.statusMessage, "Exported local diagnostics to leafspan-diagnostics.txt.")
+
+        model.reportStatus(EmbeddedLibraryStatusCopy.diagnosticsExportFailed(.simplifiedChinese), isError: true)
+        XCTAssertTrue(model.statusIsError)
+        XCTAssertEqual(model.statusMessage, "导出本地诊断信息失败。")
+    }
 }

@@ -50,6 +50,14 @@ final class EmbeddedPKSLibrarySettingsModel: ObservableObject {
     private var core: EmbeddedPKSCore?
     private var indexer: EmbeddedPKSLibraryIndexer?
     private(set) var lastExpiredPurgeAt: Date?
+    private var inventoryGeneration: UInt64 = 0
+    private var trashedAttachmentsGeneration: UInt64 = 0
+    private var attachmentAuditGeneration: UInt64 = 0
+
+    func reportStatus(_ message: String, isError: Bool) {
+        statusIsError = isError
+        statusMessage = message
+    }
 
     private var activeLanguage: AppLanguage {
         languageProvider()
@@ -308,8 +316,11 @@ final class EmbeddedPKSLibrarySettingsModel: ObservableObject {
     }
 
     func refreshStorageInventory(workspaceRoots: [URL] = []) async {
+        inventoryGeneration &+= 1
+        let generation = inventoryGeneration
         updateIndexDatabaseBytes()
         let currentSources = await registry.sources()
+        guard inventoryGeneration == generation, !Task.isCancelled else { return }
         sources = currentSources
         var roots = currentSources.map { URL(fileURLWithPath: $0.lastKnownPath).standardizedFileURL }
         roots.append(contentsOf: workspaceRoots.map(\.standardizedFileURL))
@@ -325,6 +336,7 @@ final class EmbeddedPKSLibrarySettingsModel: ObservableObject {
                 indexReclaimableBytes: reclaimableIndex
             )
         }.value
+        guard inventoryGeneration == generation, !Task.isCancelled else { return }
         storageInventory = snapshot
         updateDiagnosticsReport(roots: roots)
     }
@@ -507,8 +519,21 @@ final class EmbeddedPKSLibrarySettingsModel: ObservableObject {
     }
 
     func auditOrphanedAttachments() async {
-        guard !isAuditingAttachments else { return }
+        guard !isAuditingAttachments, !isRunningMaintenance, !isRefreshingAll, workingSourceID == nil else {
+            return
+        }
+        isAuditingAttachments = true
+        statusMessage = nil
+        statusIsError = false
+        defer { isAuditingAttachments = false }
+        await performAttachmentAudit(preservingStatus: false)
+    }
+
+    private func performAttachmentAudit(preservingStatus: Bool) async {
+        attachmentAuditGeneration &+= 1
+        let generation = attachmentAuditGeneration
         let currentSources = await registry.sources()
+        guard attachmentAuditGeneration == generation, !Task.isCancelled else { return }
         sources = currentSources
         var seenRoots: Set<String> = []
         var uniqueRoots: [URL] = []
@@ -519,21 +544,21 @@ final class EmbeddedPKSLibrarySettingsModel: ObservableObject {
             }
         }
         guard !uniqueRoots.isEmpty else {
+            orphanedAttachmentEntries = []
+            trashedAttachmentEntries = []
             lastAttachmentAuditReport = LeafspanAttachmentAuditReport(
                 scannedNotes: 0,
                 scannedAttachments: 0,
                 orphanedAttachments: []
             )
-            statusIsError = false
-            statusMessage = EmbeddedLibraryStatusCopy.addLocalFolderFirst(activeLanguage)
+            if !preservingStatus {
+                statusIsError = false
+                statusMessage = EmbeddedLibraryStatusCopy.addLocalFolderFirst(activeLanguage)
+            }
             return
         }
 
-        isAuditingAttachments = true
-        statusMessage = nil
-        statusIsError = false
-        defer { isAuditingAttachments = false }
-
+        let capturedRootPaths = Set(uniqueRoots.map(\.path))
         let (aggregated, orphanEntries, trashedEntries) = await Task.detached(priority: .utility) {
             var totalNotes = 0
             var totalSidecars = 0
@@ -547,6 +572,7 @@ final class EmbeddedPKSLibrarySettingsModel: ObservableObject {
             var allNodes: [LeafspanAttachmentNodeSummary] = []
 
             for root in uniqueRoots {
+                guard !Task.isCancelled else { break }
                 let report = LeafspanAttachmentAuditor.audit(workspaceRoot: root)
                 totalNotes += report.scannedNotes
                 totalSidecars += report.scannedSidecars
@@ -577,14 +603,24 @@ final class EmbeddedPKSLibrarySettingsModel: ObservableObject {
             return (report, entries, trashed)
         }.value
 
+        guard attachmentAuditGeneration == generation, !Task.isCancelled else { return }
+        let liveSources = await registry.sources()
+        let liveRootPaths = Set(liveSources.map { URL(fileURLWithPath: $0.lastKnownPath).standardizedFileURL.path })
+        guard attachmentAuditGeneration == generation, !Task.isCancelled, liveRootPaths == capturedRootPaths else {
+            sources = liveSources
+            return
+        }
+
         lastAttachmentAuditReport = aggregated
         orphanedAttachmentEntries = orphanEntries
         trashedAttachmentEntries = trashedEntries
-        statusIsError = false
-        statusMessage = Self.attachmentAuditStatusMessage(
-            report: aggregated,
-            language: activeLanguage.resolved
-        )
+        if !preservingStatus {
+            statusIsError = false
+            statusMessage = Self.attachmentAuditStatusMessage(
+                report: aggregated,
+                language: activeLanguage.resolved
+            )
+        }
     }
 
     static func attachmentAuditStatusMessage(
@@ -648,7 +684,10 @@ final class EmbeddedPKSLibrarySettingsModel: ObservableObject {
     }
 
     func loadTrashedAttachments() async {
+        trashedAttachmentsGeneration &+= 1
+        let generation = trashedAttachmentsGeneration
         let currentSources = await registry.sources()
+        guard trashedAttachmentsGeneration == generation, !Task.isCancelled else { return }
         var seenRoots: Set<String> = []
         var uniqueRoots: [URL] = []
         for source in currentSources {
@@ -664,11 +703,37 @@ final class EmbeddedPKSLibrarySettingsModel: ObservableObject {
                 }
             }
         }.value
+        guard trashedAttachmentsGeneration == generation, !Task.isCancelled else { return }
         trashedAttachmentEntries = loaded
+    }
+
+    private func registeredSource(for workspaceRoot: URL) async -> EmbeddedPKSLibrarySource? {
+        let targetPath = workspaceRoot.standardizedFileURL.path
+        let currentSources = await registry.sources()
+        sources = currentSources
+        return currentSources.first {
+            URL(fileURLWithPath: $0.lastKnownPath).standardizedFileURL.path == targetPath
+        }
     }
 
     /// Explicitly authorized by user action: moves one orphaned attachment into the reversible workspace recycle bin.
     func moveOrphanedAttachmentToTrash(_ entry: LeafspanOrphanedAttachmentEntry) async {
+        guard !isAuditingAttachments, !isRunningMaintenance, !isRefreshingAll, workingSourceID == nil else {
+            return
+        }
+        guard let source = await registeredSource(for: entry.workspaceRoot) else {
+            statusIsError = true
+            statusMessage = EmbeddedLibraryStatusCopy.sourceNoLongerRegistered(activeLanguage)
+            return
+        }
+        guard Self.activeSourceOperations.insert(source.id).inserted else {
+            statusIsError = true
+            statusMessage = EmbeddedLibraryStatusCopy.operationInProgress(activeLanguage)
+            return
+        }
+        defer { Self.activeSourceOperations.remove(source.id) }
+        isAuditingAttachments = true
+        defer { isAuditingAttachments = false }
         do {
             _ = try await Task.detached(priority: .userInitiated) {
                 try LeafspanAttachmentTrashManager.moveToTrash(
@@ -676,7 +741,7 @@ final class EmbeddedPKSLibrarySettingsModel: ObservableObject {
                     workspaceRoot: entry.workspaceRoot
                 )
             }.value
-            await auditOrphanedAttachments()
+            await performAttachmentAudit(preservingStatus: true)
             statusIsError = false
             statusMessage = EmbeddedLibraryStatusCopy.movedToRecycleBin(
                 entry.attachment.relativePath,
@@ -690,6 +755,22 @@ final class EmbeddedPKSLibrarySettingsModel: ObservableObject {
 
     /// Restores a previously trashed attachment back to its original relative path inside the workspace.
     func restoreTrashedAttachment(_ entry: LeafspanTrashedAttachmentEntry) async {
+        guard !isAuditingAttachments, !isRunningMaintenance, !isRefreshingAll, workingSourceID == nil else {
+            return
+        }
+        guard let source = await registeredSource(for: entry.workspaceRoot) else {
+            statusIsError = true
+            statusMessage = EmbeddedLibraryStatusCopy.sourceNoLongerRegistered(activeLanguage)
+            return
+        }
+        guard Self.activeSourceOperations.insert(source.id).inserted else {
+            statusIsError = true
+            statusMessage = EmbeddedLibraryStatusCopy.operationInProgress(activeLanguage)
+            return
+        }
+        defer { Self.activeSourceOperations.remove(source.id) }
+        isAuditingAttachments = true
+        defer { isAuditingAttachments = false }
         do {
             let result = try await Task.detached(priority: .userInitiated) {
                 try LeafspanAttachmentTrashManager.restore(
@@ -697,7 +778,7 @@ final class EmbeddedPKSLibrarySettingsModel: ObservableObject {
                     workspaceRoot: entry.workspaceRoot
                 )
             }.value
-            await auditOrphanedAttachments()
+            await performAttachmentAudit(preservingStatus: true)
             statusIsError = false
             statusMessage = EmbeddedLibraryStatusCopy.restoredFromRecycleBin(
                 result.restoredRelativePath,

@@ -301,6 +301,27 @@ enum EmbeddedLibraryStatusCopy {
             ja: "ゴミ箱から添付ファイルを復元しました: \(relativePath)"
         )
     }
+    static func sourceNoLongerRegistered(_ l: AppLanguage) -> String {
+        l.localized(
+            en: "This library folder is no longer registered. Run the audit again.",
+            zh: "该资料库文件夹已移除，请重新执行附件巡检。",
+            ja: "このライブラリフォルダは登録されていません。監査をやり直してください。"
+        )
+    }
+    static func diagnosticsExported(_ fileName: String, language l: AppLanguage) -> String {
+        l.localized(
+            en: "Exported local diagnostics to \(fileName).",
+            zh: "已导出本地诊断信息：\(fileName)",
+            ja: "ローカル診断情報を書き出しました: \(fileName)"
+        )
+    }
+    static func diagnosticsExportFailed(_ l: AppLanguage) -> String {
+        l.localized(
+            en: "Unable to export local diagnostics.",
+            zh: "导出本地诊断信息失败。",
+            ja: "ローカル診断情報を書き出せませんでした。"
+        )
+    }
     static func corruptIndexQuarantined(_ l: AppLanguage) -> String {
         l.localized(
             en: "Corrupt local index was quarantined and reset for rebuild.",
