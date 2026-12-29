@@ -241,21 +241,38 @@ final class WorkspaceSearchCoordinator {
         providerAvailable: Bool?,
         root: URL?
     ) -> String {
-        let language = AppLanguage.current
-        let isChinese = language.resolved == .simplifiedChinese
+        Self.formattedSearchStatus(
+            groupedCount: SearchResultGroup.group(presentation.hits).count,
+            coverage: local.coverage,
+            providerAvailable: providerAvailable,
+            root: root,
+            language: AppLanguage.current
+        )
+    }
+
+    static func formattedSearchStatus(
+        groupedCount: Int,
+        coverage: WorkspaceSearch.Coverage,
+        providerAvailable: Bool?,
+        root: URL?,
+        language: AppLanguage
+    ) -> String {
         let source: String = if root == nil {
             language.text("Knowledge Library")
         } else if providerAvailable == true {
-            isChinese ? "目录 + 资料库" : "Directory + Library"
+            language.localized(
+                en: "Directory + Library",
+                zh: "目录 + 资料库",
+                ja: "ディレクトリ + ライブラリ"
+            )
         } else {
-            isChinese ? "目录" : "Directory"
+            language.localized(en: "Directory", zh: "目录", ja: "ディレクトリ")
         }
-        let groupedCount = SearchResultGroup.group(presentation.hits).count
         var status = "\(groupedCount) \(language.text("documents")) · \(source)"
         if providerAvailable == false { status += " · " + language.text("Library search unavailable") }
-        if local.coverage.limited { status += " · " + language.text("Partial results") }
-        if local.coverage.skippedFiles > 0 {
-            status += " · \(local.coverage.skippedFiles) " + language.text("bodies not searched")
+        if coverage.limited { status += " · " + language.text("Partial results") }
+        if coverage.skippedFiles > 0 {
+            status += " · \(coverage.skippedFiles) " + language.text("bodies not searched")
         }
         return status
     }

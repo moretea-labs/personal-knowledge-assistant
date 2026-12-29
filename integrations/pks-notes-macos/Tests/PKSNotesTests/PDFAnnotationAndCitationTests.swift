@@ -1197,6 +1197,90 @@ final class PDFAnnotationAndCitationTests: XCTestCase {
         XCTAssertEqual(resumed.requeuedCount, 1)
         XCTAssertEqual(resumed.currentCard?.pageNumber, 7)
     }
+
+    @MainActor
+    func testPDFAnnotationAndCitationJapaneseLocalizationAndAppLanguageCompliance() throws {
+        let root = try makeTempWorkspace()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let pdf = root.appendingPathComponent("Paper.pdf")
+        try Data("%PDF-1.4\n".utf8).write(to: pdf)
+
+        let store = PDFAnnotationStore()
+        store.add(pdf: pdf, in: root, page: 2, quote: "Key theorem", note: "Verify proof", color: .yellow, anchor: nil)
+
+        XCTAssertEqual(PDFHighlightColor.yellow.label(language: .english), "Yellow")
+        XCTAssertEqual(PDFHighlightColor.green.label(language: .simplifiedChinese), "绿色")
+        XCTAssertEqual(PDFHighlightColor.blue.label(language: .japanese), "ブルー")
+        XCTAssertEqual(PDFHighlightColor.pink.label(language: .japanese), "ピンク")
+
+        XCTAssertEqual(
+            PDFSelectionFloatingBarActions.highlightLabel(for: .yellow, language: .japanese),
+            "ハイライト（イエロー）"
+        )
+
+        let jaExport = store.exportMarkdown(for: pdf, in: root, language: .japanese)
+        XCTAssertTrue(jaExport.contains("# Paper · ハイライト一覧"))
+        let enExport = store.exportMarkdown(for: pdf, in: root, language: .english)
+        XCTAssertTrue(enExport.contains("# Paper · Highlights"))
+
+        XCTAssertEqual(
+            StudyPDFView.citedRegionTooltip(noteName: "Study Note", language: .english),
+            "Option-click to jump to citing note: Study Note"
+        )
+        XCTAssertEqual(
+            StudyPDFView.citedRegionTooltip(noteName: "Study Note", language: .simplifiedChinese),
+            "按住 Option 点击跳转回引用笔记：Study Note"
+        )
+        XCTAssertEqual(
+            StudyPDFView.citedRegionTooltip(noteName: "Study Note", language: .japanese),
+            "Option キーを押しながらクリックして引用元ノートへ移動：Study Note"
+        )
+
+        XCTAssertEqual(
+            StudyPDFView.citedRegionMenuTitle(sourceTitle: "Reading Notes", lineIndex: 4, language: .japanese),
+            "引用元ノート「Reading Notes」L5 へ移動"
+        )
+
+        let anchor = try XCTUnwrap(PDFSourceAnchor(
+            page: 3,
+            normalizedRects: [CGRect(x: 0.1, y: 0.2, width: 0.4, height: 0.05)],
+            fingerprint: "fedcba9876543210"
+        ))
+        XCTAssertEqual(
+            MacPDFJumpArrivalMessage.resolve(
+                requestedPage: 3,
+                requestedAnchor: anchor,
+                invalidRequestedSelection: false,
+                invalidRequestedPage: nil,
+                citedPageCounts: [3: 2],
+                language: .japanese
+            ),
+            "引用箇所へ移動しました · p. 3"
+        )
+        XCTAssertEqual(
+            MacPDFJumpArrivalMessage.resolve(
+                requestedPage: 3,
+                requestedAnchor: nil,
+                invalidRequestedSelection: false,
+                invalidRequestedPage: nil,
+                citedPageCounts: [3: 2],
+                language: .japanese
+            ),
+            "p. 3 へ移動しました · このページに 2 件の引用"
+        )
+        XCTAssertEqual(
+            MacPDFJumpArrivalMessage.resolve(
+                requestedPage: 1,
+                requestedAnchor: nil,
+                invalidRequestedSelection: false,
+                invalidRequestedPage: nil,
+                citedPageCounts: [:],
+                language: .japanese
+            ),
+            "p. 1 へ移動しました"
+        )
+    }
 }
 
 @MainActor

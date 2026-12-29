@@ -1547,8 +1547,13 @@ struct NativePDFPreview: View {
             MacPDFRegionExcerptButton(isRegionExcerptMode: $isRegionExcerptMode, copiedRegionExcerpt: copiedRegionExcerpt, disabled: root == nil || controller.pageCount == 0, language: language)
 
             if let onToggleAnnotations {
-                let isChinese = language.resolved == .simplifiedChinese
                 let totalMarks = annotationCount + controller.citedRegionCount
+                let notesTitle = language.localized(en: "Notes", zh: "批注", ja: "注釈")
+                let notesCountLabel = language.localized(
+                    en: "Notes (\(totalMarks))",
+                    zh: "批注 (\(totalMarks))",
+                    ja: "注釈 (\(totalMarks))"
+                )
                 Button {
                     onToggleAnnotations()
                 } label: {
@@ -1557,7 +1562,7 @@ struct NativePDFPreview: View {
                             .symbolRenderingMode(.monochrome)
                             .font(.system(size: 11.5, weight: .regular))
                         if !compact {
-                            Text(isChinese ? "批注" : "Notes")
+                            Text(notesTitle)
                                 .font(.caption.weight(.medium))
                         }
                         if totalMarks > 0 {
@@ -1581,8 +1586,12 @@ struct NativePDFPreview: View {
                     .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
-                .help(isChinese ? "查看并管理此 PDF 的高亮、批注与关联笔记引用" : "View highlights, notes & linked note citations for this PDF")
-                .accessibilityLabel(totalMarks > 0 ? (isChinese ? "批注 (\(totalMarks))" : "Notes (\(totalMarks))") : (isChinese ? "批注" : "Notes"))
+                .help(language.localized(
+                    en: "View highlights, notes & linked note citations for this PDF",
+                    zh: "查看并管理此 PDF 的高亮、批注与关联笔记引用",
+                    ja: "この PDF のハイライト、注釈、リンクされたノートの引用を表示して管理"
+                ))
+                .accessibilityLabel(totalMarks > 0 ? notesCountLabel : notesTitle)
                 .accessibilityIdentifier("pks-pdf-toggle-annotations")
             }
         }

@@ -180,18 +180,21 @@ final class MacPDFStudyReviewState: ObservableObject {
         onFailure: @escaping (String) -> Void,
         onSuccess: @escaping (URL, URL) -> Void
     ) {
-        let isChinese = language.resolved == .simplifiedChinese
-        let markdown = annotationStore.exportMarkdown(for: pdf, in: root, chinese: isChinese)
+        let markdown = annotationStore.exportMarkdown(for: pdf, in: root, language: language)
         guard !markdown.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         let pdfStem = pdf.deletingPathExtension().lastPathComponent
-        let baseName = isChinese ? "\(pdfStem) 批注汇总" : "\(pdfStem) Highlights"
+        let baseName = "\(pdfStem) \(language.localized(en: "Highlights", zh: "批注汇总", ja: "ハイライト一覧"))"
         let folder = pdf.deletingLastPathComponent()
         Task {
             let candidate = await Task.detached(priority: .userInitiated) { () -> URL? in
                 PDFStudyExportHelper.writeUniqueMarkdown(Data(markdown.utf8), directory: folder, baseName: baseName)
             }.value
             guard let candidate else {
-                onFailure(isChinese ? "批注导出失败，无法写入文件。" : "Could not export PDF annotations to disk.")
+                onFailure(language.localized(
+                    en: "Could not export PDF annotations to disk.",
+                    zh: "批注导出失败，无法写入文件。",
+                    ja: "PDF 注釈をディスクに書き出せませんでした。"
+                ))
                 return
             }
             onSuccess(candidate, pdf)
@@ -281,8 +284,7 @@ struct MacPDFAnnotationsToolbar: View {
     }
 
     private var colorFilterRow: some View {
-        let isChinese = language.resolved == .simplifiedChinese
-        return HStack(spacing: 6) {
+        HStack(spacing: 6) {
             Button {
                 selectedColorFilter = nil
             } label: {
@@ -304,14 +306,15 @@ struct MacPDFAnnotationsToolbar: View {
             .accessibilityIdentifier("pks-pdf-color-filter-all")
 
             ForEach(PDFHighlightColor.allCases) { color in
-                colorCircleButton(color, isChinese: isChinese)
+                colorCircleButton(color)
             }
             Spacer(minLength: 0)
         }
     }
 
-    private func colorCircleButton(_ color: PDFHighlightColor, isChinese: Bool) -> some View {
-        Button {
+    private func colorCircleButton(_ color: PDFHighlightColor) -> some View {
+        let colorLabel = color.label(language: language)
+        return Button {
             selectedColorFilter = (selectedColorFilter == color) ? nil : color
         } label: {
             Circle()
@@ -328,8 +331,12 @@ struct MacPDFAnnotationsToolbar: View {
                 .contentShape(Circle())
         }
         .buttonStyle(.plain)
-        .help(color.label(chinese: isChinese))
-        .accessibilityLabel(isChinese ? "按\(color.label(chinese: true))批注筛选" : "Filter by \(color.label(chinese: false)) highlights")
+        .help(colorLabel)
+        .accessibilityLabel(language.localized(
+            en: "Filter by \(colorLabel) highlights",
+            zh: "按\(colorLabel)批注筛选",
+            ja: "\(colorLabel)のハイライトで絞り込む"
+        ))
         .accessibilityAddTraits(selectedColorFilter == color ? .isSelected : [])
         .accessibilityRemoveTraits(selectedColorFilter == color ? [] : .isSelected)
         .accessibilityIdentifier("pks-pdf-color-filter-\(color.rawValue)")

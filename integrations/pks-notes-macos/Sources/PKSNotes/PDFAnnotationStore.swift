@@ -30,13 +30,17 @@ enum PDFHighlightColor: String, CaseIterable, Codable, Sendable, Identifiable {
         }
     }
 
-    func label(chinese: Bool) -> String {
+    func label(language: AppLanguage) -> String {
         switch self {
-        case .yellow: return chinese ? "黄色" : "Yellow"
-        case .green: return chinese ? "绿色" : "Green"
-        case .blue: return chinese ? "蓝色" : "Blue"
-        case .pink: return chinese ? "粉色" : "Pink"
+        case .yellow: return language.localized(en: "Yellow", zh: "黄色", ja: "イエロー")
+        case .green: return language.localized(en: "Green", zh: "绿色", ja: "グリーン")
+        case .blue: return language.localized(en: "Blue", zh: "蓝色", ja: "ブルー")
+        case .pink: return language.localized(en: "Pink", zh: "粉色", ja: "ピンク")
         }
+    }
+
+    func label(chinese: Bool) -> String {
+        label(language: chinese ? .simplifiedChinese : .english)
     }
 }
 
@@ -372,10 +376,15 @@ final class PDFAnnotationStore: ObservableObject {
     }
 
     func exportMarkdown(for pdf: URL, in root: URL, chinese: Bool) -> String {
+        exportMarkdown(for: pdf, in: root, language: chinese ? .simplifiedChinese : .english)
+    }
+
+    func exportMarkdown(for pdf: URL, in root: URL, language: AppLanguage) -> String {
         let items = annotations(for: pdf, in: root)
         let title = pdf.deletingPathExtension().lastPathComponent
+        let headingSuffix = language.localized(en: "Highlights", zh: "批注汇总", ja: "ハイライト一覧")
         var bodyLines: [String] = [
-            "# \(title) · \(chinese ? "批注汇总" : "Highlights")",
+            "# \(title) · \(headingSuffix)",
             ""
         ]
         var refDefs: [String] = []

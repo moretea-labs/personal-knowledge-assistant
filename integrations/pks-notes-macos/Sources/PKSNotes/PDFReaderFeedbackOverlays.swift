@@ -87,23 +87,47 @@ enum MacPDFJumpArrivalMessage {
         citedPageCounts: [Int: Int],
         isChinese: Bool
     ) -> String? {
+        resolve(
+            requestedPage: requestedPage,
+            requestedAnchor: requestedAnchor,
+            invalidRequestedSelection: invalidRequestedSelection,
+            invalidRequestedPage: invalidRequestedPage,
+            citedPageCounts: citedPageCounts,
+            language: isChinese ? .simplifiedChinese : .english
+        )
+    }
+
+    static func resolve(
+        requestedPage: Int?,
+        requestedAnchor: PDFSourceAnchor?,
+        invalidRequestedSelection: Bool,
+        invalidRequestedPage: Int?,
+        citedPageCounts: [Int: Int],
+        language: AppLanguage
+    ) -> String? {
         let targetPage = requestedAnchor?.page ?? requestedPage
         guard let targetPage else { return nil }
         let citedOnPage = citedPageCounts[targetPage] ?? 0
         if requestedAnchor != nil && !invalidRequestedSelection {
-            return isChinese
-                ? "已定位至第 \(targetPage) 页引用选区"
-                : "Jumped to cited passage · p. \(targetPage)"
+            return language.localized(
+                en: "Jumped to cited passage · p. \(targetPage)",
+                zh: "已定位至第 \(targetPage) 页引用选区",
+                ja: "引用箇所へ移動しました · p. \(targetPage)"
+            )
         }
         guard invalidRequestedPage == nil else { return nil }
         if citedOnPage > 0 {
-            return isChinese
-                ? "已跳转至第 \(targetPage) 页 · 本页 \(citedOnPage) 处引用"
-                : "Jumped to p. \(targetPage) · \(citedOnPage) cited"
+            return language.localized(
+                en: "Jumped to p. \(targetPage) · \(citedOnPage) cited",
+                zh: "已跳转至第 \(targetPage) 页 · 本页 \(citedOnPage) 处引用",
+                ja: "p. \(targetPage) へ移動しました · このページに \(citedOnPage) 件の引用"
+            )
         }
-        return isChinese
-            ? "已跳转至第 \(targetPage) 页"
-            : "Jumped to p. \(targetPage)"
+        return language.localized(
+            en: "Jumped to p. \(targetPage)",
+            zh: "已跳转至第 \(targetPage) 页",
+            ja: "p. \(targetPage) へ移動しました"
+        )
     }
 }
 
@@ -198,14 +222,13 @@ struct MacPDFJumpFeedbackModifier: ViewModifier {
 
     private func refreshFeedbackIfVisible() {
         guard jumpArrivalMessage != nil else { return }
-        let isChinese = language.resolved == .simplifiedChinese
         guard let resolved = MacPDFJumpArrivalMessage.resolve(
             requestedPage: requestedPage,
             requestedAnchor: requestedAnchor,
             invalidRequestedSelection: invalidRequestedSelection,
             invalidRequestedPage: invalidRequestedPage,
             citedPageCounts: citedPageCounts,
-            isChinese: isChinese
+            language: language
         ) else {
             clearFeedback()
             return
@@ -217,14 +240,13 @@ struct MacPDFJumpFeedbackModifier: ViewModifier {
 
     private func presentFeedback() {
         jumpFeedbackTask?.cancel()
-        let isChinese = language.resolved == .simplifiedChinese
         guard let message = MacPDFJumpArrivalMessage.resolve(
             requestedPage: requestedPage,
             requestedAnchor: requestedAnchor,
             invalidRequestedSelection: invalidRequestedSelection,
             invalidRequestedPage: invalidRequestedPage,
             citedPageCounts: citedPageCounts,
-            isChinese: isChinese
+            language: language
         ) else {
             jumpArrivalMessage = nil
             jumpPulseActive = false
@@ -366,7 +388,7 @@ enum MacPDFOverlaySyncCoordinator {
 struct MacPDFCitedRegionsListView: View {
     let citedRegions: [PDFCitedRegion]
     let hasHighlightsAbove: Bool
-    let isChinese: Bool
+    let language: AppLanguage
     let colorScheme: ColorScheme
     let onJumpToCitedRegion: (PDFCitedRegion) -> Void
     let onOpenCitedRegionSource: (PDFCitedRegion) -> Void
@@ -377,9 +399,11 @@ struct MacPDFCitedRegionsListView: View {
                 Image(systemName: "link")
                     .font(.system(size: 10.5, weight: .semibold))
                     .foregroundStyle(Color.accentColor)
-                Text(isChinese
-                     ? "关联笔记引用 (\(citedRegions.count))"
-                     : "Linked Note Citations (\(citedRegions.count))")
+                Text(language.localized(
+                    en: "Linked Note Citations (\(citedRegions.count))",
+                    zh: "关联笔记引用 (\(citedRegions.count))",
+                    ja: "リンクされたノートの引用 (\(citedRegions.count))"
+                ))
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(.secondary)
             }
@@ -430,7 +454,11 @@ struct MacPDFCitedRegionsListView: View {
                                     .foregroundStyle(Color.accentColor)
                             }
                             .buttonStyle(.plain)
-                            .accessibilityLabel(isChinese ? "跳转到第 \(region.anchor.page) 页引用" : "Jump to citation on page \(region.anchor.page)")
+                            .accessibilityLabel(language.localized(
+                                en: "Jump to citation on page \(region.anchor.page)",
+                                zh: "跳转到第 \(region.anchor.page) 页引用",
+                                ja: "\(region.anchor.page) ページの引用へ移動"
+                            ))
                             Spacer()
                             Button {
                                 onOpenCitedRegionSource(region)
@@ -438,7 +466,7 @@ struct MacPDFCitedRegionsListView: View {
                                 HStack(spacing: 3) {
                                     Image(systemName: "arrow.up.forward.square")
                                         .font(.system(size: 10.5))
-                                    Text(isChinese ? "打开笔记" : "Open Note")
+                                    Text(language.localized(en: "Open Note", zh: "打开笔记", ja: "ノートを開く"))
                                         .font(.system(size: 10.5, weight: .medium))
                                 }
                                 .foregroundStyle(Color.accentColor)

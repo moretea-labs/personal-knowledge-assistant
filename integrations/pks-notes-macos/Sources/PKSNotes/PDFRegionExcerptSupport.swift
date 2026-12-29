@@ -19,10 +19,12 @@ struct MacPDFRegionExcerptButton: View {
         .buttonStyle(.plain)
         .keyboardShortcut("e", modifiers: [.command, .shift])
         .disabled(disabled)
-        .help(language.resolved == .simplifiedChinese
-              ? "区域框选摘录并带页码回链 (⌘⇧E)"
-              : "Box Excerpt with Page Backlink (⌘⇧E)")
-        .accessibilityLabel(language.resolved == .simplifiedChinese ? "区域框选摘录" : "Box Excerpt")
+        .help(language.localized(
+            en: "Box Excerpt with Page Backlink (⌘⇧E)",
+            zh: "区域框选摘录并带页码回链 (⌘⇧E)",
+            ja: "ページバックリンク付き範囲抜粋 (⌘⇧E)"
+        ))
+        .accessibilityLabel(language.localized(en: "Box Excerpt", zh: "区域框选摘录", ja: "範囲抜粋"))
         .accessibilityIdentifier("pks-pdf-region-excerpt")
     }
 }
@@ -276,13 +278,26 @@ final class StudyPDFView: PDFView {
         hoverTrackingArea = area
     }
 
+    static func citedRegionTooltip(noteName: String, language: AppLanguage) -> String {
+        language.localized(
+            en: "Option-click to jump to citing note: \(noteName)",
+            zh: "按住 Option 点击跳转回引用笔记：\(noteName)",
+            ja: "Option キーを押しながらクリックして引用元ノートへ移動：\(noteName)"
+        )
+    }
+
+    static func citedRegionMenuTitle(sourceTitle: String, lineIndex: Int, language: AppLanguage) -> String {
+        language.localized(
+            en: "Jump to Citing Note \"\(sourceTitle)\" L\(lineIndex + 1)",
+            zh: "跳回引用笔记「\(sourceTitle)」L\(lineIndex + 1)",
+            ja: "引用元ノート「\(sourceTitle)」L\(lineIndex + 1) へ移動"
+        )
+    }
+
     override func mouseMoved(with event: NSEvent) {
         if !isRegionExcerptMode, let region = citedRegion(at: event.locationInWindow) {
             let noteName = region.sourceNote.deletingPathExtension().lastPathComponent
-            let isChinese = Locale.preferredLanguages.first?.lowercased().hasPrefix("zh") == true
-            toolTip = isChinese
-                ? "按住 Option 点击跳转回引用笔记：\(noteName)"
-                : "Option-click to jump to citing note: \(noteName)"
+            toolTip = Self.citedRegionTooltip(noteName: noteName, language: AppLanguage.current)
         } else if toolTip != nil {
             toolTip = nil
         }
@@ -401,10 +416,11 @@ final class StudyPDFView: PDFView {
         let menu = (standard?.copy() as? NSMenu) ?? NSMenu()
         if let hitRegion, onJumpToCitedNote != nil {
             pendingMenuCitedRegion = hitRegion
-            let isChinese = AppLanguage.current.resolved == .simplifiedChinese
-            let title = isChinese
-                ? "跳回引用笔记「\(hitRegion.sourceTitle)」L\(hitRegion.lineIndex + 1)"
-                : "Jump to Citing Note \"\(hitRegion.sourceTitle)\" L\(hitRegion.lineIndex + 1)"
+            let title = Self.citedRegionMenuTitle(
+                sourceTitle: hitRegion.sourceTitle,
+                lineIndex: hitRegion.lineIndex,
+                language: AppLanguage.current
+            )
             let jumpItem = NSMenuItem(title: title, action: #selector(jumpToCitedNoteAction(_:)), keyEquivalent: "")
             jumpItem.target = self
             menu.insertItem(NSMenuItem.separator(), at: 0)

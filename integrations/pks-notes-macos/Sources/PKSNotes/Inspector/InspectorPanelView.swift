@@ -459,15 +459,14 @@ struct InspectorPanelView: View {
 
             if let pdf = inspectedPDFURL {
                 let count = pdfAnnotationStore.annotations(for: pdf, in: model.root).count + pdfReaderController.citedRegionCount
-                let isChinese = language.resolved == .simplifiedChinese
                 Button {
                     showingPDFAnnotations = true
                     showingOutline = false
                     showingBacklinks = false
                 } label: {
                     Text(count > 0
-                         ? "\(isChinese ? "批注" : "Notes") (\(count))"
-                         : (isChinese ? "批注" : "Notes"))
+                         ? language.localized(en: "Notes (\(count))", zh: "批注 (\(count))", ja: "注釈 (\(count))")
+                         : language.localized(en: "Notes", zh: "批注", ja: "注釈"))
                         .font(.system(size: 11.5, weight: .medium))
                         .foregroundStyle(showingPDFAnnotations ? .primary : .secondary)
                         .padding(.horizontal, 10)
@@ -665,7 +664,6 @@ struct InspectorPanelView: View {
 
     @ViewBuilder
     private func pdfAnnotationsListContent(pdf: URL) -> some View {
-        let isChinese = language.resolved == .simplifiedChinese
         let allItems = pdfAnnotationStore.annotations(for: pdf, in: model.root)
         let filtered = selectedAnnotationColorFilter == nil ? allItems : allItems.filter { $0.color == selectedAnnotationColorFilter }
         let visibleCitedRegions = selectedAnnotationColorFilter == nil ? pdfReaderController.citedRegions : []
@@ -673,14 +671,16 @@ struct InspectorPanelView: View {
         if filtered.isEmpty && visibleCitedRegions.isEmpty {
             VStack(alignment: .leading, spacing: 6) {
                 Text(selectedAnnotationColorFilter == nil
-                     ? (isChinese ? "暂无 PDF 批注" : "No PDF highlights yet")
-                     : (isChinese ? "该颜色下暂无批注" : "No highlights in this color"))
+                     ? language.localized(en: "No PDF highlights yet", zh: "暂无 PDF 批注", ja: "PDF のハイライトはまだありません")
+                     : language.localized(en: "No highlights in this color", zh: "该颜色下暂无批注", ja: "この色のハイライトはありません"))
                     .font(.subheadline.weight(.medium))
                     .foregroundStyle(.secondary)
                 if allItems.isEmpty {
-                    Text(isChinese
-                         ? "选中 PDF 文字后，在底部悬浮栏点颜色圆点即可原位高亮或添加批注。"
-                         : "Select text in the PDF and pick a highlight color in the floating bar.")
+                    Text(language.localized(
+                        en: "Select text in the PDF and pick a highlight color in the floating bar.",
+                        zh: "选中 PDF 文字后，在底部悬浮栏点颜色圆点即可原位高亮或添加批注。",
+                        ja: "PDF 内のテキストを選択し、下部フローティングバーの色ドットからハイライトや注釈を追加できます。"
+                    ))
                         .font(.caption)
                         .foregroundStyle(.tertiary)
                 }
@@ -723,7 +723,7 @@ struct InspectorPanelView: View {
                                                             .foregroundStyle(.secondary)
                                                     }
                                                     .buttonStyle(.plain)
-                                                    .help(isChinese ? "删除批注" : "Delete highlight")
+                                                    .help(language.localized(en: "Delete highlight", zh: "删除批注", ja: "ハイライトを削除"))
                                                 }
                                             }
                                         }
@@ -739,7 +739,7 @@ struct InspectorPanelView: View {
 
                         MacPDFCitedRegionsListView(
                             citedRegions: visibleCitedRegions, hasHighlightsAbove: !filtered.isEmpty,
-                            isChinese: isChinese, colorScheme: colorScheme,
+                            language: language, colorScheme: colorScheme,
                             onJumpToCitedRegion: onJumpToCitedRegion, onOpenCitedRegionSource: onOpenCitedRegionSource
                         )
                     }

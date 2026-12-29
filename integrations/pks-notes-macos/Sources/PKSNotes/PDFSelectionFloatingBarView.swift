@@ -63,21 +63,12 @@ enum PDFSelectionFloatingBarActions {
     }
 
     static func highlightLabel(for color: PDFHighlightColor, language: AppLanguage) -> String {
-        switch language.resolved {
-        case .simplifiedChinese:
-            return "高亮（\(color.label(chinese: true))）"
-        case .japanese:
-            let jaColor: String
-            switch color {
-            case .yellow: jaColor = "イエロー"
-            case .green: jaColor = "グリーン"
-            case .blue: jaColor = "ブルー"
-            case .pink: jaColor = "ピンク"
-            }
-            return "ハイライト（\(jaColor)）"
-        case .english, .system:
-            return "Highlight (\(color.label(chinese: false)))"
-        }
+        let colorName = color.label(language: language)
+        return language.localized(
+            en: "Highlight (\(colorName))",
+            zh: "高亮（\(colorName)）",
+            ja: "ハイライト（\(colorName)）"
+        )
     }
 
     static func localizedText(en: String, zh: String, ja: String, language: AppLanguage) -> String {
@@ -380,7 +371,7 @@ private struct PDFQuickNotePopoverView: View {
                         .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel(swatch.label(chinese: language.resolved == .simplifiedChinese))
+                .accessibilityLabel(swatch.label(language: language))
             }
         }
     }

@@ -194,4 +194,55 @@ extension SearchConcurrencyTests {
         let result = await coordinator.searchWorkspace("Spring", host: host)
         XCTAssertEqual(result.hits.map(\.uri), [note.path])
     }
+
+    @MainActor
+    func testWorkspaceSearchStatusLocalizesDirectoryAndLibraryInAllLanguages() {
+        let root = URL(fileURLWithPath: "/tmp/LeafspanWorkspace", isDirectory: true)
+        let coverage = WorkspaceSearch.Coverage(
+            readFiles: 3,
+            skippedFiles: 0,
+            limited: false
+        )
+
+        XCTAssertEqual(
+            WorkspaceSearchCoordinator.formattedSearchStatus(
+                groupedCount: 2,
+                coverage: coverage,
+                providerAvailable: true,
+                root: root,
+                language: .english
+            ),
+            "2 documents · Directory + Library"
+        )
+        XCTAssertEqual(
+            WorkspaceSearchCoordinator.formattedSearchStatus(
+                groupedCount: 2,
+                coverage: coverage,
+                providerAvailable: false,
+                root: root,
+                language: .simplifiedChinese
+            ),
+            "2 个文档 · 目录 · 资料库搜索当前不可用"
+        )
+        XCTAssertEqual(
+            WorkspaceSearchCoordinator.formattedSearchStatus(
+                groupedCount: 2,
+                coverage: coverage,
+                providerAvailable: true,
+                root: root,
+                language: .japanese
+            ),
+            "2 件のドキュメント · ディレクトリ + ライブラリ"
+        )
+        XCTAssertEqual(
+            WorkspaceSearchCoordinator.formattedSearchStatus(
+                groupedCount: 1,
+                coverage: coverage,
+                providerAvailable: nil,
+                root: root,
+                language: .japanese
+            ),
+            "1 件のドキュメント · ディレクトリ"
+        )
+    }
 }
