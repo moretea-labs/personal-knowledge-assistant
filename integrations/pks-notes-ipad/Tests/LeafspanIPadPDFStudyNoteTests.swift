@@ -6,6 +6,29 @@ import XCTest
 
 @MainActor
 final class LeafspanIPadPDFStudyNoteTests: XCTestCase {
+    private final class StubStudyNoteLockEvaluator: IPadAppLockAuthEvaluating {
+        var biometryKind: IPadBiometryKind = .faceID
+        var available = true
+        var nextResult: IPadAppLockAuthResult = .authenticated
+        private(set) var evaluateCallCount = 0
+
+        func canAuthenticate() -> (available: Bool, errorMessage: String?) {
+            (available, nil)
+        }
+
+        func evaluate(reason: String) async -> IPadAppLockAuthResult {
+            evaluateCallCount += 1
+            return nextResult
+        }
+    }
+
+    private func makeTestImage() -> UIImage {
+        UIGraphicsImageRenderer(size: CGSize(width: 8, height: 8)).image { ctx in
+            UIColor.systemBlue.setFill()
+            ctx.fill(CGRect(x: 0, y: 0, width: 8, height: 8))
+        }
+    }
+
     private func makeTempDir() throws -> URL {
         let dir = FileManager.default.temporaryDirectory
             .appendingPathComponent("leafspan-pdf-studynote-\(UUID().uuidString)", isDirectory: true)
@@ -1205,5 +1228,157 @@ final class LeafspanIPadPDFStudyNoteTests: XCTestCase {
         XCTAssertTrue(disk.contains("- Unsaved Typed Branch"))
         XCTAssertTrue(disk.contains("Synced quote"))
         XCTAssertTrue(disk.contains("Guide.pdf#page=2"))
+    }
+
+    func testCreateStudyNoteAndHandwrittenNoteRejectEvictedCloudPlaceholders() async throws {
+        let dir = try makeTempDir()
+        let pdfURL = dir.appendingPathComponent("CloudStudy.pdf")
+        try Data("%PDF-1.4\n".utf8).write(to: pdfURL)
+
+        let evictedMDStub = dir.appendingPathComponent(".CloudStudy - Notes.md.icloud")
+        try Data("stub".utf8).write(to: evictedMDStub)
+        XCTAssertThrowsError(try IPadPDFDocumentHelpers.createStudyNote(for: pdfURL)) { error in
+            XCTAssertEqual(error as? IPadPDFStudyNoteCreationError, .cloudUnavailable)
+        }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: dir.appendingPathComponent("CloudStudy - Notes.md").path))
+
+        let evictedLeafnoteStub = dir.appendingPathComponent(".CloudStudy - Notes.leafnote.icloud")
+        try Data("stub".utf8).write(to: evictedLeafnoteStub)
+        do {
+            _ = try await IPadPDFDocumentHelpers.createHandwrittenStudyNote(for: pdfURL)
+            XCTFail("Expected createHandwrittenStudyNote to reject evicted iCloud placeholder")
+        } catch let error as IPadPDFStudyNoteCreationError {
+            XCTAssertEqual(error, .cloudUnavailable)
+        }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: dir.appendingPathComponent("CloudStudy - Notes.leafnote").path))
+    }
+
+    func testPerformCreatedStudyNoteInsertionGatesLockedNoteAndWorkspaceSwitch() async throws {
+        let dir = try makeTempDir()
+        let lockedNote = dir.appendingPathComponent("Paper - Notes.md").standardizedFileURL
+        try "# Paper\n".write(to: lockedNote, atomically: true, encoding: .utf8)
+
+        let suiteName = "leafspan.tests.pdfstudy.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let evaluator = StubStudyNoteLockEvaluator()
+        let appLock = IPadAppLockController(defaults: defaults, evaluator: evaluator)
+        XCTAssertTrue(await appLock.setNoteLocked(true, for: lockedNote, title: "Paper - Notes"))
+        XCTAssertTrue(appLock.isNoteContentProtected(lockedNote))
+
+        // 1. Denied biometric unlock must not insert into locked note, falling back to clipboard copy.
+        evaluator.nextResult = .cancelled
+        var insertedURLs: [URL] = []
+        var fallbackCopyCount = 0
+        let deniedExpectation = expectation(description: "denied fallback")
+        IPadPDFStudyNoteActionSupport.performCreatedStudyNoteInsertion(
+            appLock: appLock,
+            isSameWorkspace: { true },
+            ensureStudyNote: { lockedNote },
+            onInsert: { insertedURLs.append($0) },
+            onFallbackCopy: {
+                fallbackCopyCount += 1
+                deniedExpectation.fulfill()
+            }
+        )
+        await fulfillment(of: [deniedExpectation], timeout: 2.0)
+        XCTAssertTrue(insertedURLs.isEmpty)
+        XCTAssertEqual(fallbackCopyCount, 1)
+
+        // 2. Stale workspace switch after async ensureStudyNote must neither insert nor copy.
+        var sameWorkspace = true
+        let staleDone = expectation(description: "stale ensure complete")
+        IPadPDFStudyNoteActionSupport.performCreatedStudyNoteInsertion(
+            appLock: appLock,
+            isSameWorkspace: { sameWorkspace },
+            ensureStudyNote: {
+                sameWorkspace = false
+                defer { staleDone.fulfill() }
+                return lockedNote
+            },
+            onInsert: { insertedURLs.append($0) },
+            onFallbackCopy: { fallbackCopyCount += 1 }
+        )
+        await fulfillment(of: [staleDone], timeout: 2.0)
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertTrue(insertedURLs.isEmpty)
+        XCTAssertEqual(fallbackCopyCount, 1)
+
+        // 3. Authenticated unlock proceeds to insert cleanly.
+        evaluator.nextResult = .authenticated
+        let allowExpectation = expectation(description: "allowed insert")
+        IPadPDFStudyNoteActionSupport.performCreatedStudyNoteInsertion(
+            appLock: appLock,
+            isSameWorkspace: { true },
+            ensureStudyNote: { lockedNote },
+            onInsert: { url in
+                insertedURLs.append(url)
+                allowExpectation.fulfill()
+            },
+            onFallbackCopy: { fallbackCopyCount += 1 }
+        )
+        await fulfillment(of: [allowExpectation], timeout: 2.0)
+        XCTAssertEqual(insertedURLs, [lockedNote])
+        XCTAssertEqual(fallbackCopyCount, 1)
+    }
+
+    func testPerformRegionExcerptCaptureGatesDiscoveredLockedNoteAndWorkspaceSwitch() async throws {
+        let dir = try makeTempDir()
+        let pdfURL = dir.appendingPathComponent("Lecture.pdf").standardizedFileURL
+        try Data("%PDF-1.4\n".utf8).write(to: pdfURL)
+        let lockedNote = dir.appendingPathComponent("Lecture - Notes.md").standardizedFileURL
+        try "# Lecture\n".write(to: lockedNote, atomically: true, encoding: .utf8)
+
+        let suiteName = "leafspan.tests.pdfexcerpt.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let evaluator = StubStudyNoteLockEvaluator()
+        evaluator.nextResult = .cancelled
+        let appLock = IPadAppLockController(defaults: defaults, evaluator: evaluator)
+        XCTAssertTrue(await appLock.setNoteLocked(true, for: lockedNote, title: "Lecture - Notes"))
+        let attachmentsDir = dir.appendingPathComponent("Attachments", isDirectory: true)
+
+        var insertedCount = 0
+        let ensureCalled = expectation(description: "ensure called")
+        IPadPDFStudyNoteActionSupport.performRegionExcerptCapture(
+            image: makeTestImage(),
+            pageNumber: 1,
+            pdfURL: pdfURL,
+            workspaceRoot: dir,
+            studyNoteURL: nil,
+            appLock: appLock,
+            isSameWorkspace: { true },
+            ensureStudyNote: {
+                ensureCalled.fulfill()
+                return lockedNote
+            },
+            onInserted: { _, _ in insertedCount += 1 },
+            onError: { XCTFail("Unexpected error: \($0)") }
+        )
+        await fulfillment(of: [ensureCalled], timeout: 2.0)
+        try await Task.sleep(for: .milliseconds(80))
+        XCTAssertEqual(insertedCount, 0)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: attachmentsDir.path))
+    }
+
+    func testWriteDigestMarkdownSafelyRejectsSymlinkAndEvictedTargets() async throws {
+        let dir = try makeTempDir()
+        let target = dir.appendingPathComponent("Secret.md")
+        try "KEEP".write(to: target, atomically: true, encoding: .utf8)
+        let symlinkDigest = dir.appendingPathComponent("Paper - Digest.md")
+        try FileManager.default.createSymbolicLink(at: symlinkDigest, withDestinationURL: target)
+
+        let symlinkWritten = await IPadPDFStudyNoteActionSupport.writeDigestMarkdownSafely("# Digest\n", to: symlinkDigest)
+        XCTAssertFalse(symlinkWritten)
+        XCTAssertEqual(try String(contentsOf: target, encoding: .utf8), "KEEP")
+
+        let evictedDigest = dir.appendingPathComponent("Cloud - Digest.md")
+        let evictedStub = dir.appendingPathComponent(".Cloud - Digest.md.icloud")
+        try Data("stub".utf8).write(to: evictedStub)
+        let evictedWritten = await IPadPDFStudyNoteActionSupport.writeDigestMarkdownSafely("# Digest\n", to: evictedDigest)
+        XCTAssertFalse(evictedWritten)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: evictedDigest.path))
     }
 }

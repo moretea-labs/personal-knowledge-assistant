@@ -238,13 +238,23 @@ extension IPadPDFDocumentHelpers {
         return session
     }
 
-    static func createStudyNote(for pdfURL: URL) throws -> URL {
+    private static func isEvictedOrDataless(_ url: URL) -> Bool {
+        LeafspanCloudFileInspector.hasEvictedPlaceholder(at: url)
+            || LeafspanCloudFileInspector.isDataless(url)
+    }
+
+    static func createStudyNote(
+        for pdfURL: URL,
+        isEvicted: (URL) -> Bool = isEvictedOrDataless
+    ) throws -> URL {
         let directory = pdfURL.deletingLastPathComponent()
         let title = pdfURL.deletingPathExtension().lastPathComponent
         let note = directory.appendingPathComponent(title + " - Notes.md")
-        let isSymlink = (try? note.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) == true
-        guard !isSymlink else {
+        guard !LeafspanPathSecurity.isSymbolicLink(at: note) else {
             throw LeafspanPathSecurityError.symlinkDetected(note.path)
+        }
+        guard !isEvicted(note) else {
+            throw IPadPDFStudyNoteCreationError.cloudUnavailable
         }
         if !FileManager.default.fileExists(atPath: note.path) {
             let markdown = "# " + title + "\n\n"
@@ -253,9 +263,12 @@ extension IPadPDFDocumentHelpers {
         return note
     }
 
-    static func createStudyNoteAsync(for pdfURL: URL) async throws -> URL {
+    static func createStudyNoteAsync(
+        for pdfURL: URL,
+        isEvicted: @escaping @Sendable (URL) -> Bool = isEvictedOrDataless
+    ) async throws -> URL {
         try await Task.detached(priority: .userInitiated) {
-            try createStudyNote(for: pdfURL)
+            try createStudyNote(for: pdfURL, isEvicted: isEvicted)
         }.value
     }
 
@@ -411,14 +424,18 @@ extension IPadPDFDocumentHelpers {
         }.value
     }
 
-    static func createHandwrittenStudyNote(for pdfURL: URL) async throws -> URL {
+    static func createHandwrittenStudyNote(
+        for pdfURL: URL,
+        isEvicted: @Sendable (URL) -> Bool = isEvictedOrDataless
+    ) async throws -> URL {
         let directory = pdfURL.deletingLastPathComponent()
         let title = pdfURL.deletingPathExtension().lastPathComponent
         let noteURL = directory.appendingPathComponent(title + " - Notes.leafnote")
-        let isSymlink = (try? noteURL.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) == true
-            || (try? FileManager.default.attributesOfItem(atPath: noteURL.path)[.type] as? FileAttributeType) == .typeSymbolicLink
-        guard !isSymlink else {
+        guard !LeafspanPathSecurity.isSymbolicLink(at: noteURL) else {
             throw LeafspanPathSecurityError.symlinkDetected(noteURL.path)
+        }
+        guard !isEvicted(noteURL) else {
+            throw IPadPDFStudyNoteCreationError.cloudUnavailable
         }
         if !FileManager.default.fileExists(atPath: noteURL.path) {
             let pageID = LeafspanInkPageID(rawValue: "page-1")
@@ -480,6 +497,18 @@ extension IPadPDFDocumentHelpers {
                 root: root
             )
         }.value
+    }
+}
+
+/// Errors surfaced when creating or opening a PDF companion study note on iPad.
+enum IPadPDFStudyNoteCreationError: LocalizedError, Equatable {
+    case cloudUnavailable
+
+    var errorDescription: String? {
+        switch self {
+        case .cloudUnavailable:
+            return String(localized: "This note is in iCloud Drive and not downloaded yet.")
+        }
     }
 }
 
@@ -707,13 +736,18 @@ enum IPadPDFStudyNoteActionSupport {
     static func performWithUnlockedNote(
         at noteURL: URL?,
         appLock: IPadAppLockController,
+        onDenied: (@MainActor () -> Void)? = nil,
         action: @escaping () -> Void
     ) {
         guard let noteURL, appLock.isNoteContentProtected(noteURL) else {
             action()
             return
         }
-        appLock.performAfterUnlock(for: studyNoteDocument(for: noteURL), action: action)
+        appLock.performAfterUnlock(
+            for: studyNoteDocument(for: noteURL),
+            onDenied: { _ in onDenied?() },
+            action: action
+        )
     }
 
     static func writeDigestMarkdownSafely(
@@ -723,7 +757,8 @@ enum IPadPDFStudyNoteActionSupport {
         await Task.detached(priority: .userInitiated) {
             let target = digestURL.standardizedFileURL
             guard !LeafspanPathSecurity.isSymbolicLink(at: target),
-                  !LeafspanCloudFileInspector.hasEvictedPlaceholder(at: target) else {
+                  !LeafspanCloudFileInspector.hasEvictedPlaceholder(at: target),
+                  !LeafspanCloudFileInspector.isDataless(target) else {
                 return false
             }
             return (try? LeafspanCoordinatedFileIO.coordinatedWrite(Data(markdown.utf8), to: target)) != nil
@@ -738,17 +773,56 @@ enum IPadPDFStudyNoteActionSupport {
         workspace: IPadWorkspaceCoordinator,
         annotations: IPadPDFAnnotationSession
     ) {
+        let expectedRoot = workspace.root?.standardizedFileURL
         performWithUnlockedNote(at: digestURL, appLock: appLock) {
+            guard workspace.root?.standardizedFileURL == expectedRoot else { return }
             Task {
                 guard await writeDigestMarkdownSafely(markdown, to: digestURL) else {
-                    annotations.showStatus(String(localized: "Unable to export study digest."))
+                    if workspace.root?.standardizedFileURL == expectedRoot {
+                        annotations.showStatus(String(localized: "Unable to export study digest."))
+                    }
                     return
                 }
+                guard workspace.root?.standardizedFileURL == expectedRoot else { return }
                 workspace.refresh()
                 workspace.selectDocument(at: digestURL)
                 annotations.showStatus(
                     String(format: String(localized: "Exported digest to %@"), digestURL.lastPathComponent)
                 )
+            }
+        }
+    }
+
+    @MainActor
+    static func performCreatedStudyNoteInsertion(
+        appLock: IPadAppLockController,
+        isSameWorkspace: @escaping @MainActor () -> Bool,
+        ensureStudyNote: @escaping @MainActor () async -> URL?,
+        onInsert: @escaping @MainActor (URL) -> Void,
+        onFallbackCopy: @escaping @MainActor () -> Void
+    ) {
+        Task { @MainActor in
+            guard let noteURL = await ensureStudyNote(), isSameWorkspace() else {
+                if isSameWorkspace() {
+                    onFallbackCopy()
+                }
+                return
+            }
+            performWithUnlockedNote(
+                at: noteURL,
+                appLock: appLock,
+                onDenied: {
+                    guard isSameWorkspace() else { return }
+                    onFallbackCopy()
+                }
+            ) {
+                guard isSameWorkspace(), !appLock.isNoteContentProtected(noteURL) else {
+                    if isSameWorkspace() {
+                        onFallbackCopy()
+                    }
+                    return
+                }
+                onInsert(noteURL)
             }
         }
     }
@@ -761,27 +835,36 @@ enum IPadPDFStudyNoteActionSupport {
         workspaceRoot: URL,
         studyNoteURL: URL?,
         appLock: IPadAppLockController,
+        isSameWorkspace: @escaping @MainActor () -> Bool = { true },
         ensureStudyNote: @escaping () async -> URL?,
         onInserted: @escaping (String, URL) -> Void,
         onError: @escaping (String) -> Void
     ) {
         let lockedExisting = studyNoteURL.flatMap { FileManager.default.fileExists(atPath: $0.path) ? $0 : nil }
         performWithUnlockedNote(at: lockedExisting, appLock: appLock) {
-            Task {
-                guard let noteURL = await ensureStudyNote(),
-                      !appLock.isNoteContentProtected(noteURL) else { return }
-                do {
-                    if let md = try await IPadPDFDocumentHelpers.saveRegionExcerptAsync(
-                        image: image,
-                        pdfURL: pdfURL,
-                        page: pageNumber,
-                        targetDirectory: noteURL.deletingLastPathComponent(),
-                        root: workspaceRoot
-                    ) {
-                        onInserted(md, noteURL)
+            guard isSameWorkspace() else { return }
+            Task { @MainActor in
+                guard let noteURL = await ensureStudyNote(), isSameWorkspace() else { return }
+                performWithUnlockedNote(at: noteURL, appLock: appLock) {
+                    guard isSameWorkspace(), !appLock.isNoteContentProtected(noteURL) else { return }
+                    Task { @MainActor in
+                        do {
+                            if let md = try await IPadPDFDocumentHelpers.saveRegionExcerptAsync(
+                                image: image,
+                                pdfURL: pdfURL,
+                                page: pageNumber,
+                                targetDirectory: noteURL.deletingLastPathComponent(),
+                                root: workspaceRoot
+                            ) {
+                                guard isSameWorkspace(), !appLock.isNoteContentProtected(noteURL) else { return }
+                                onInserted(md, noteURL)
+                            }
+                        } catch {
+                            if isSameWorkspace() {
+                                onError(error.localizedDescription)
+                            }
+                        }
                     }
-                } catch {
-                    onError(error.localizedDescription)
                 }
             }
         }

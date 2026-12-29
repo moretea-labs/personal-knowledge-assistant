@@ -554,7 +554,10 @@ struct PDFFilePreview: View {
 
     private func insertCurrentPageReference() {
         guard let noteURL = studyNoteURL, let pageReference else { copyPageReference(); return }
+        let expectedRoot = workspace.root?.standardizedFileURL
         IPadPDFStudyNoteActionSupport.performWithUnlockedNote(at: noteURL, appLock: appLock) {
+            guard workspace.root?.standardizedFileURL == expectedRoot,
+                  !appLock.isNoteContentProtected(noteURL) else { return }
             setStudyNoteVisible(true)
             studyPane = .companion
             enqueueStudyNoteInsertion(pageReference)
@@ -572,9 +575,11 @@ struct PDFFilePreview: View {
 
     private func handleCapturedRegionExcerpt(image: UIImage, pageNumber: Int) {
         guard let workspaceRoot else { return }
+        let expectedRoot = workspace.root?.standardizedFileURL
         IPadPDFStudyNoteActionSupport.performRegionExcerptCapture(
             image: image, pageNumber: pageNumber, pdfURL: url, workspaceRoot: workspaceRoot,
             studyNoteURL: studyNoteURL, appLock: appLock,
+            isSameWorkspace: { workspace.root?.standardizedFileURL == expectedRoot },
             ensureStudyNote: { await ensureStudyNoteAsync() },
             onInserted: { md, noteURL in
                 setStudyNoteVisible(true); studyPane = .companion; enqueueStudyNoteInsertion(md)
@@ -602,10 +607,13 @@ struct PDFFilePreview: View {
         createdStatus: String? = nil,
         copiedStatus: String
     ) {
+        let expectedRoot = workspace.root?.standardizedFileURL
         let target = IPadPDFStudyNoteTarget.resolve(currentURL: studyNoteURL)
         switch target {
         case .handwritten(let noteURL), .markdown(let noteURL):
             IPadPDFStudyNoteActionSupport.performWithUnlockedNote(at: noteURL, appLock: appLock) {
+                guard workspace.root?.standardizedFileURL == expectedRoot,
+                      !appLock.isNoteContentProtected(noteURL) else { return }
                 if !showsStudyNote {
                     withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) { setStudyNoteVisible(true) }
                 }
@@ -620,17 +628,18 @@ struct PDFFilePreview: View {
             }
         case .needsCreate:
             studyNoteURL = nil
-            Task {
-                guard await ensureStudyNoteAsync() != nil else {
-                    platform.copyText(content)
-                    annotations.showStatus(copiedStatus)
-                    return
-                }
-                setStudyNoteVisible(true)
-                studyPane = .companion
-                enqueueStudyNoteInsertion(content)
-                if let createdStatus { annotations.showStatus(createdStatus) }
-            }
+            IPadPDFStudyNoteActionSupport.performCreatedStudyNoteInsertion(
+                appLock: appLock,
+                isSameWorkspace: { workspace.root?.standardizedFileURL == expectedRoot },
+                ensureStudyNote: { await ensureStudyNoteAsync() },
+                onInsert: { noteURL in
+                    setStudyNoteVisible(true); studyPane = .companion; enqueueStudyNoteInsertion(content)
+                    if case .handwritten = IPadPDFStudyNoteTarget.resolve(currentURL: noteURL) {
+                        platform.copyText(content); annotations.showStatus(existingStatus ?? copiedStatus)
+                    } else if let createdStatus { annotations.showStatus(createdStatus) }
+                },
+                onFallbackCopy: { platform.copyText(content); annotations.showStatus(copiedStatus) }
+            )
         }
     }
 
@@ -648,15 +657,19 @@ struct PDFFilePreview: View {
 
     @discardableResult
     private func openStudyNote(kind: LeafspanDocumentKind, initialMode: LeafspanDocumentPresentationMode? = nil, _ create: () async throws -> URL) async -> URL? {
+        let expectedRoot = workspace.root?.standardizedFileURL
         do {
             let noteURL = try await create()
+            guard workspace.root?.standardizedFileURL == expectedRoot else { return nil }
             if workspace.document(at: noteURL) == nil { workspace.registerCreatedDocument(at: noteURL, kind: kind, selectImmediately: false) }
             if let initialMode { foundation.updateSession(document: workspace.document(at: noteURL) ?? LeafspanDocument(url: noteURL, kind: kind)) { $0.presentationMode = initialMode } }
             chooseStudyNote(noteURL)
             studyNoteError = nil
             return noteURL
         } catch {
-            studyNoteError = error.localizedDescription
+            if workspace.root?.standardizedFileURL == expectedRoot {
+                studyNoteError = error.localizedDescription
+            }
             return nil
         }
     }

@@ -544,6 +544,7 @@ extension IPadPDFDocumentHelpers {
 }
 
 struct IPadPDFMindMapProjectionModifier: ViewModifier {
+    @EnvironmentObject private var workspace: IPadWorkspaceCoordinator
     @Binding var isPresented: Bool
     let pdfURL: URL
     let studyNoteURL: URL?
@@ -569,8 +570,10 @@ struct IPadPDFMindMapProjectionModifier: ViewModifier {
                     { options in
                         isPresented = false
                         let doc = document, targetPDF = pdfURL, root = workspaceRoot
+                        let expectedRoot = workspace.root?.standardizedFileURL
                         let lang = IPadPDFDocumentHelpers.resolvedDigestLanguage()
                         IPadPDFStudyNoteActionSupport.performWithUnlockedNote(at: noteURL, appLock: appLock) {
+                            guard workspace.root?.standardizedFileURL == expectedRoot else { return }
                             Task { @MainActor in
                                 do {
                                     let result = try await IPadPDFMindMapSyncCoordinator.syncMindMapAnnotationsSafely(
@@ -581,6 +584,7 @@ struct IPadPDFMindMapProjectionModifier: ViewModifier {
                                         options: options,
                                         language: lang
                                     )
+                                    guard workspace.root?.standardizedFileURL == expectedRoot else { return }
                                     studyNoteError = nil
                                     if result.addedCount > 0 {
                                         NotificationCenter.default.post(
@@ -598,7 +602,9 @@ struct IPadPDFMindMapProjectionModifier: ViewModifier {
                                         onShowStatus(String(localized: "No new PDF highlights to sync."))
                                     }
                                 } catch {
-                                    studyNoteError = error.localizedDescription
+                                    if workspace.root?.standardizedFileURL == expectedRoot {
+                                        studyNoteError = error.localizedDescription
+                                    }
                                 }
                             }
                         }
