@@ -121,24 +121,40 @@ final class IPadWorkspaceCoordinator: ObservableObject {
             workspaceRoot: root
         )
         await refreshCloudConflicts()
-        if case .keepConflictCopyAndArchiveCurrent = strategy {
-            let restoredOriginal: URL?
-            switch item.kind {
-            case .conflictCopy:
-                restoredOriginal = LeafspanCloudConflictDetector.originalDocumentURL(forConflictCopy: item.url)
-            case .unresolvedFileProviderVersions:
-                restoredOriginal = item.url
-            case .evictedPlaceholder:
-                restoredOriginal = nil
-            }
-            if let restoredOriginal {
-                NotificationCenter.default.post(name: .leafspanDocumentDidRestore, object: restoredOriginal)
-            }
-        }
+        reconcileResolvedConflictState(item: item, strategy: strategy, resultURL: archivedURL)
         if archivedURL != nil || strategy != .keepBoth {
             refresh()
         }
         return archivedURL
+    }
+
+    private func reconcileResolvedConflictState(
+        item: LeafspanCloudConflictItem,
+        strategy: LeafspanCloudConflictResolutionStrategy,
+        resultURL: URL?
+    ) {
+        if item.kind == .conflictCopy {
+            let copyStd = item.url.standardizedFileURL
+            if case .keepBoth = strategy, let keptURL = resultURL?.standardizedFileURL {
+                reconcileDocumentLocationChange(from: copyStd, to: keptURL)
+                if selectedDocument?.url.standardizedFileURL == copyStd {
+                    selectedDocument = LeafspanDocument(
+                        url: keptURL,
+                        kind: LeafspanDocumentKind(url: keptURL),
+                        modifiedAt: Date()
+                    )
+                }
+            } else {
+                reconcileDocumentLocationChange(from: copyStd, to: nil)
+                if selectedDocument?.url.standardizedFileURL == copyStd {
+                    selectedDocument = nil
+                }
+            }
+        }
+        if case .keepConflictCopyAndArchiveCurrent = strategy,
+           let restoredOriginal = IPadWorkspaceMaintenanceService.targetOriginalURL(for: item) {
+            NotificationCenter.default.post(name: .leafspanDocumentDidRestore, object: restoredOriginal)
+        }
     }
 
     @discardableResult

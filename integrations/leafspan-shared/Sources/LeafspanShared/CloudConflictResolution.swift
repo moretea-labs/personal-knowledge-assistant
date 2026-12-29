@@ -277,3 +277,94 @@ public extension LeafspanCloudConflictDetector {
         return String(data: data, encoding: .utf8)
     }
 }
+
+enum LeafspanCloudConflictPackageHelper {
+    static func isDirectory(at url: URL, fileManager: FileManager) -> Bool {
+        var isDir: ObjCBool = false
+        return fileManager.fileExists(atPath: url.path, isDirectory: &isDir) && isDir.boolValue
+    }
+
+    static func replaceDirectoryPackage(
+        cleanCopy: URL,
+        originalURL: URL,
+        archiveBase: URL,
+        workspaceRoot: URL?,
+        now: Date,
+        fileManager: FileManager
+    ) throws -> URL? {
+        try LeafspanCoordinatedFileIO.coordinatedCreateDirectory(
+            at: archiveBase,
+            withIntermediateDirectories: true,
+            fileManager: fileManager
+        )
+        let stagingURL = archiveBase.appendingPathComponent(
+            ".leafspan-stage-\(UUID().uuidString)-\(cleanCopy.lastPathComponent)",
+            isDirectory: true
+        )
+        defer {
+            if fileManager.fileExists(atPath: stagingURL.path) {
+                try? fileManager.removeItem(at: stagingURL)
+            }
+        }
+        try LeafspanSafeFileCopier.copyItemSafely(
+            from: cleanCopy,
+            to: stagingURL,
+            workspaceRoot: workspaceRoot,
+            fileManager: fileManager
+        )
+
+        var archivedOriginalURL: URL?
+        if fileManager.fileExists(atPath: originalURL.path) || isDirectory(at: originalURL, fileManager: fileManager) {
+            let backupNameSource = LeafspanSafeFileWriter.uniqueConflictURL(
+                for: originalURL,
+                now: now,
+                fileManager: fileManager
+            )
+            let archiveTarget = LeafspanCloudConflictDetector.uniqueArchiveURL(
+                in: archiveBase,
+                for: backupNameSource,
+                fileManager: fileManager
+            )
+            try LeafspanCoordinatedFileIO.coordinatedMove(
+                from: originalURL,
+                to: archiveTarget,
+                fileManager: fileManager
+            )
+            archivedOriginalURL = archiveTarget
+        }
+
+        do {
+            try LeafspanCoordinatedFileIO.coordinatedMove(
+                from: stagingURL,
+                to: originalURL,
+                fileManager: fileManager
+            )
+        } catch {
+            if let archivedOriginalURL,
+               !fileManager.fileExists(atPath: originalURL.path),
+               fileManager.fileExists(atPath: archivedOriginalURL.path) {
+                try? LeafspanCoordinatedFileIO.coordinatedMove(
+                    from: archivedOriginalURL,
+                    to: originalURL,
+                    fileManager: fileManager
+                )
+            }
+            throw error
+        }
+
+        let archivedCopyURL = LeafspanCloudConflictDetector.uniqueArchiveURL(
+            in: archiveBase,
+            for: cleanCopy,
+            fileManager: fileManager
+        )
+        try LeafspanCoordinatedFileIO.coordinatedMove(
+            from: cleanCopy,
+            to: archivedCopyURL,
+            fileManager: fileManager
+        )
+        for version in NSFileVersion.unresolvedConflictVersionsOfItem(at: originalURL) ?? [] {
+            version.isResolved = true
+        }
+        return archivedOriginalURL ?? archivedCopyURL
+    }
+}

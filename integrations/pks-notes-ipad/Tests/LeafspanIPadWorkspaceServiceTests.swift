@@ -368,4 +368,86 @@ final class LeafspanIPadWorkspaceServiceTests: XCTestCase {
         XCTAssertEqual(coordinator.trashedItemCount, 0)
         XCTAssertNil(coordinator.errorMessage)
     }
+
+    @MainActor
+    func testResolveCloudConflictFlushesEditsSerializesReplacementInvalidatesCacheAndReconcilesCopyTabs() async throws {
+        let root = try makeTempWorkspace()
+        let origURL = root.appendingPathComponent("ConflictDoc.md").standardizedFileURL
+        let copyURL = root.appendingPathComponent("ConflictDoc (Conflict 2026-12-29 12-00-00).md").standardizedFileURL
+        try "original disk\n".write(to: origURL, atomically: true, encoding: .utf8)
+        try "conflict copy\n".write(to: copyURL, atomically: true, encoding: .utf8)
+
+        let staleState = LeafspanMarkdownDocumentState(draft: "stale cached\n", baseline: "stale cached\n")
+        IPadMarkdownMemoryCache.shared.store(staleState, for: origURL)
+
+        let coordinator = IPadWorkspaceCoordinator()
+        coordinator.openWorkspaceForUITest(root)
+        defer { coordinator.releaseAccess() }
+        await coordinator.refreshCloudConflicts()
+        let conflictItem = try XCTUnwrap(
+            coordinator.unresolvedCloudConflicts.first(where: { $0.url.standardizedFileURL == copyURL })
+        )
+
+        // Simulate open conflict copy tab + pending buffered edit on original note.
+        let copyDoc = LeafspanDocument(url: copyURL, kind: .markdown)
+        coordinator.selectedDocument = copyDoc
+        XCTAssertTrue(coordinator.openTabs.contains(where: { $0.url.standardizedFileURL == copyURL }))
+
+        let initialOrigState = try IPadCoordinatedFileReader.loadMarkdown(from: origURL)
+        var dirtyOrigState = initialOrigState
+        dirtyOrigState.updateDraft("flushed unsaved edit\n")
+        let flushObserver = NotificationCenter.default.addObserver(
+            forName: .leafspanDocumentFlushPendingEdits,
+            object: nil,
+            queue: .main
+        ) { notification in
+            guard let target = notification.object as? URL,
+                  target.standardizedFileURL.path == origURL.path else {
+                return
+            }
+            IPadMarkdownSaveCoordinator.shared.enqueueSave(dirtyOrigState, for: origURL)
+        }
+        defer { NotificationCenter.default.removeObserver(flushObserver) }
+
+        let archivedURL = try await coordinator.resolveCloudConflict(
+            conflictItem,
+            strategy: .keepConflictCopyAndArchiveCurrent(conflictCopyURL: copyURL)
+        )
+
+        let archived = try XCTUnwrap(archivedURL)
+        XCTAssertEqual(try String(contentsOf: origURL, encoding: .utf8), "conflict copy\n")
+        XCTAssertEqual(try String(contentsOf: archived, encoding: .utf8), "flushed unsaved edit\n")
+        XCTAssertNil(IPadMarkdownMemoryCache.shared.cachedFast(for: origURL))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: copyURL.path))
+        XCTAssertFalse(coordinator.openTabs.contains(where: { $0.url.standardizedFileURL == copyURL }))
+        XCTAssertNil(coordinator.selectedDocument)
+        XCTAssertTrue(coordinator.unresolvedCloudConflicts.isEmpty)
+    }
+
+    @MainActor
+    func testResolveCloudConflictKeepBothReconcilesSelectedTabToKeptCopy() async throws {
+        let root = try makeTempWorkspace()
+        let origURL = root.appendingPathComponent("KeepBothDoc.md").standardizedFileURL
+        let copyURL = root.appendingPathComponent("KeepBothDoc (Conflict 2026-12-29 12-00-00).md").standardizedFileURL
+        try "original\n".write(to: origURL, atomically: true, encoding: .utf8)
+        try "kept conflict\n".write(to: copyURL, atomically: true, encoding: .utf8)
+
+        let coordinator = IPadWorkspaceCoordinator()
+        coordinator.openWorkspaceForUITest(root)
+        defer { coordinator.releaseAccess() }
+        await coordinator.refreshCloudConflicts()
+        let item = try XCTUnwrap(
+            coordinator.unresolvedCloudConflicts.first(where: { $0.url.standardizedFileURL == copyURL })
+        )
+
+        coordinator.selectedDocument = LeafspanDocument(url: copyURL, kind: .markdown)
+        let resolvedURL = try await coordinator.resolveCloudConflict(item, strategy: .keepBoth)
+        let keptURL = try XCTUnwrap(resolvedURL?.standardizedFileURL)
+
+        XCTAssertTrue(FileManager.default.fileExists(atPath: keptURL.path))
+        XCTAssertEqual(coordinator.selectedDocument?.url.standardizedFileURL, keptURL)
+        XCTAssertTrue(coordinator.openTabs.contains(where: { $0.url.standardizedFileURL == keptURL }))
+        XCTAssertFalse(coordinator.openTabs.contains(where: { $0.url.standardizedFileURL == copyURL }))
+        XCTAssertTrue(coordinator.unresolvedCloudConflicts.isEmpty)
+    }
 }

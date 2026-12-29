@@ -44,12 +44,87 @@ enum IPadWorkspaceMaintenanceService {
         }.value
     }
 
+    @MainActor
     static func resolveCloudConflict(
         _ item: LeafspanCloudConflictItem,
         strategy: LeafspanCloudConflictResolutionStrategy,
         workspaceRoot: URL?
     ) async throws -> URL? {
-        try await Task.detached(priority: .userInitiated) { () -> URL? in
+        let copyURL: URL? = item.kind == .conflictCopy ? item.url.standardizedFileURL : nil
+        let targetOriginalURL = targetOriginalURL(for: item)
+
+        await flushAffectedConflictDocuments(copyURL: copyURL, targetOriginalURL: targetOriginalURL)
+
+        let removesCopy = (copyURL != nil) && !isKeepBothStrategy(strategy)
+        let mdDeletion = removesCopy ? copyURL.map { IPadMarkdownSaveCoordinator.shared.prepareDeletion(at: $0) } : nil
+        let inkDeletion = removesCopy ? copyURL.map { IPadInkPackageSaveCoordinator.shared.prepareDeletion(at: $0) } : nil
+        let mutatesTarget = isReplaceOriginalStrategy(strategy)
+
+        let resultURL = try await executeSerializedConflictResolution(
+            item: item,
+            strategy: strategy,
+            workspaceRoot: workspaceRoot,
+            targetOriginalURL: targetOriginalURL,
+            mutatesTarget: mutatesTarget
+        )
+
+        if let mdDeletion { IPadMarkdownSaveCoordinator.shared.commitDeletion(mdDeletion) }
+        if let inkDeletion { IPadInkPackageSaveCoordinator.shared.commitDeletion(inkDeletion) }
+        if let copyURL { IPadWorkspaceSaveLifecycle.invalidateAllCachesSubtree(at: copyURL) }
+        if let targetOriginalURL { IPadWorkspaceSaveLifecycle.invalidateAllCachesSubtree(at: targetOriginalURL) }
+        if isKeepBothStrategy(strategy), let keptURL = resultURL {
+            IPadWorkspaceSaveLifecycle.clearDeletionFences(at: keptURL)
+            IPadWorkspaceSaveLifecycle.invalidateAllCachesSubtree(at: keptURL)
+        }
+        return resultURL
+    }
+
+    static func targetOriginalURL(for item: LeafspanCloudConflictItem) -> URL? {
+        switch item.kind {
+        case .conflictCopy:
+            return LeafspanCloudConflictDetector.originalDocumentURL(forConflictCopy: item.url)?.standardizedFileURL
+        case .unresolvedFileProviderVersions:
+            return item.url.standardizedFileURL
+        case .evictedPlaceholder:
+            return nil
+        }
+    }
+
+    @MainActor
+    static func flushAffectedConflictDocuments(copyURL: URL?, targetOriginalURL: URL?) async {
+        if let copyURL {
+            await IPadWorkspaceSaveLifecycle.flushPendingEditsAndWait(
+                forURL: copyURL,
+                kind: LeafspanDocumentKind(url: copyURL)
+            )
+        }
+        if let targetOriginalURL, targetOriginalURL != copyURL {
+            await IPadWorkspaceSaveLifecycle.flushPendingEditsAndWait(
+                forURL: targetOriginalURL,
+                kind: LeafspanDocumentKind(url: targetOriginalURL)
+            )
+        }
+    }
+
+    private static func isKeepBothStrategy(_ strategy: LeafspanCloudConflictResolutionStrategy) -> Bool {
+        if case .keepBoth = strategy { return true }
+        return false
+    }
+
+    private static func isReplaceOriginalStrategy(_ strategy: LeafspanCloudConflictResolutionStrategy) -> Bool {
+        if case .keepConflictCopyAndArchiveCurrent = strategy { return true }
+        return false
+    }
+
+    @MainActor
+    private static func executeSerializedConflictResolution(
+        item: LeafspanCloudConflictItem,
+        strategy: LeafspanCloudConflictResolutionStrategy,
+        workspaceRoot: URL?,
+        targetOriginalURL: URL?,
+        mutatesTarget: Bool
+    ) async throws -> URL? {
+        let operation: @Sendable () throws -> URL? = {
             if item.kind == .conflictCopy {
                 return try LeafspanCloudConflictDetector.resolveStandaloneConflictCopy(
                     at: item.url,
@@ -62,7 +137,35 @@ enum IPadWorkspaceMaintenanceService {
                 strategy: strategy,
                 workspaceRoot: workspaceRoot
             )
-        }.value
+        }
+
+        guard let targetOriginalURL else {
+            return try await Task.detached(priority: .userInitiated) {
+                try operation()
+            }.value
+        }
+
+        switch LeafspanDocumentKind(url: targetOriginalURL) {
+        case .markdown:
+            return try await IPadMarkdownSaveCoordinator.shared.performSerializedMutation(
+                at: targetOriginalURL,
+                mutatesDocument: mutatesTarget
+            ) { _ in
+                try operation()
+            }
+        case .pdf:
+            return try await IPadPDFWriteCoordinator.shared.performSerialized {
+                try operation()
+            }
+        case .handwritten:
+            return try await IPadInkPackageSaveCoordinator.shared.performSerializedMutation(at: targetOriginalURL) { _ in
+                try operation()
+            }
+        case .folder, .image, .mindMap, .other:
+            return try await Task.detached(priority: .userInitiated) {
+                try operation()
+            }.value
+        }
     }
 
     static func requestCloudDownload(for url: URL) async throws -> URL {

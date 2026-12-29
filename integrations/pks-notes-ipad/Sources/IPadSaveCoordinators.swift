@@ -773,6 +773,36 @@ final class IPadInkPackageSaveCoordinator {
             await current.task.value
         }
     }
+
+    func performSerializedMutation<T: Sendable>(
+        at url: URL,
+        operation: @escaping @Sendable (URL) throws -> T
+    ) async throws -> T {
+        let targetURL = url.standardizedFileURL
+        let pathKey = Self.key(for: targetURL)
+        let enqueuedGeneration = generationByPath[pathKey, default: 0]
+        var outcome: Result<T, Error> = .failure(CancellationError())
+        var hasExecuted = false
+        let task = enqueueWrite(for: targetURL) { resolvedURL in
+            guard !hasExecuted else { return }
+            hasExecuted = true
+            guard self.generationByPath[pathKey, default: 0] == enqueuedGeneration else {
+                outcome = .failure(CancellationError())
+                return
+            }
+            do {
+                let value = try await Task.detached(priority: .userInitiated) {
+                    try Task.checkCancellation()
+                    return try operation(resolvedURL)
+                }.value
+                outcome = .success(value)
+            } catch {
+                outcome = .failure(error)
+            }
+        }
+        await task.value
+        return try outcome.get()
+    }
 }
 
 @MainActor
@@ -831,15 +861,19 @@ enum IPadWorkspaceSaveLifecycle {
     }
 
     static func flushPendingEditsAndWait(for document: LeafspanDocument) async {
-        let docURL = document.url.standardizedFileURL
+        await flushPendingEditsAndWait(forURL: document.url, kind: document.kind)
+    }
+
+    static func flushPendingEditsAndWait(forURL url: URL, kind: LeafspanDocumentKind) async {
+        let docURL = url.standardizedFileURL
         await MainActor.run {
             NotificationCenter.default.post(name: .leafspanDocumentFlushPendingEdits, object: docURL)
         }
-        if document.kind == .markdown {
+        if kind == .markdown {
             await IPadMarkdownSaveCoordinator.shared.waitForPendingSaves(at: docURL)
-        } else if document.kind == .pdf {
+        } else if kind == .pdf {
             await IPadPDFPendingFlushCoordinator.shared.waitForPendingFlushes(at: docURL)
-        } else if document.kind == .handwritten {
+        } else if kind == .handwritten {
             await IPadInkPackageSaveCoordinator.shared.waitForPendingWrites(at: docURL)
         }
     }

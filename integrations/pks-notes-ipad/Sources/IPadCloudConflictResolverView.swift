@@ -570,6 +570,16 @@ struct IPadCloudConflictDetailSheet: View {
         }
         isLoading = true
         let targetItem = item
+        let copyURL = targetItem.kind == .conflictCopy ? targetItem.url.standardizedFileURL : nil
+        let originalTarget = IPadWorkspaceMaintenanceService.targetOriginalURL(for: targetItem)
+        await IPadWorkspaceMaintenanceService.flushAffectedConflictDocuments(
+            copyURL: copyURL,
+            targetOriginalURL: originalTarget
+        )
+        guard !isContentProtected else {
+            clearLoadedDiffState()
+            return
+        }
         let payload = await Task.detached(priority: .userInitiated) {
             LeafspanCloudConflictDetector.loadDiff(for: targetItem)
         }.value

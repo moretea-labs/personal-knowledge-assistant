@@ -192,4 +192,60 @@ struct CloudConflictResolutionTests {
         }
         #expect(LeafspanCloudConflictDetector.scanWorkspaceConflicts(root: root).isEmpty)
     }
+
+    @Test("resolveStandaloneConflictCopy replaces .leafnote directory package without EISDIR and rejects package symlinks")
+    func resolveStandaloneConflictCopyDirectoryPackage() throws {
+        let root = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let origPkg = root.appendingPathComponent("Sketch.leafnote", isDirectory: true)
+        let copyPkg = root.appendingPathComponent("Sketch (Conflict 2026-12-29 10-00-00).leafnote", isDirectory: true)
+        try FileManager.default.createDirectory(at: origPkg, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: copyPkg, withIntermediateDirectories: true)
+        try Data("orig-doc".utf8).write(to: origPkg.appendingPathComponent("document.json"))
+        try Data("copy-doc".utf8).write(to: copyPkg.appendingPathComponent("document.json"))
+
+        let item = LeafspanCloudConflictItem(
+            url: copyPkg,
+            relativePath: copyPkg.lastPathComponent,
+            kind: .conflictCopy,
+            unresolvedVersionCount: 0,
+            conflictCopyURLs: [copyPkg]
+        )
+        let diffPayload = LeafspanCloudConflictDetector.loadDiff(for: item)
+        #expect(diffPayload.status == .binaryOrUnavailable)
+
+        let archived = try LeafspanCloudConflictDetector.resolveStandaloneConflictCopy(
+            at: copyPkg,
+            strategy: .keepConflictCopyAndArchiveCurrent(conflictCopyURL: copyPkg),
+            workspaceRoot: root,
+            now: Date(timeIntervalSince1970: 1_766_900_000)
+        )
+        #expect(archived != nil)
+        #expect(!FileManager.default.fileExists(atPath: copyPkg.path))
+        #expect(try Data(contentsOf: origPkg.appendingPathComponent("document.json")) == Data("copy-doc".utf8))
+        if let archived {
+            #expect(archived.path.contains(LeafspanCloudConflictDetector.resolvedArchiveDirectoryName))
+            #expect(try Data(contentsOf: archived.appendingPathComponent("document.json")) == Data("orig-doc".utf8))
+        }
+        #expect(LeafspanCloudConflictDetector.scanWorkspaceConflicts(root: root).isEmpty)
+
+        // Symlink inside conflict package must be rejected without modifying the original package.
+        let badCopyPkg = root.appendingPathComponent("Sketch (Conflict 2026-12-29 10-05-00).leafnote", isDirectory: true)
+        try FileManager.default.createDirectory(at: badCopyPkg, withIntermediateDirectories: true)
+        let secretTarget = root.appendingPathComponent("secret.txt")
+        try "secret".write(to: secretTarget, atomically: true, encoding: .utf8)
+        try FileManager.default.createSymbolicLink(
+            at: badCopyPkg.appendingPathComponent("leak.txt"),
+            withDestinationURL: secretTarget
+        )
+        #expect(throws: Error.self) {
+            try LeafspanCloudConflictDetector.resolveStandaloneConflictCopy(
+                at: badCopyPkg,
+                strategy: .keepConflictCopyAndArchiveCurrent(conflictCopyURL: badCopyPkg),
+                workspaceRoot: root
+            )
+        }
+        #expect(try Data(contentsOf: origPkg.appendingPathComponent("document.json")) == Data("copy-doc".utf8))
+    }
 }

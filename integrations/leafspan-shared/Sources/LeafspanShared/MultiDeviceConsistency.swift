@@ -671,6 +671,16 @@ public enum LeafspanCloudConflictDetector: Sendable {
             guard !isEvictedCloudPlaceholder(at: originalURL, fileManager: fileManager) else {
                 throw CocoaError(.fileWriteNoPermission)
             }
+            if LeafspanCloudConflictPackageHelper.isDirectory(at: cleanCopy, fileManager: fileManager) {
+                return try LeafspanCloudConflictPackageHelper.replaceDirectoryPackage(
+                    cleanCopy: cleanCopy,
+                    originalURL: originalURL,
+                    archiveBase: archiveBase,
+                    workspaceRoot: workspaceRoot,
+                    now: now,
+                    fileManager: fileManager
+                )
+            }
             // Read replacement data before creating any archive directory or backup file.
             let replacementData = try LeafspanCoordinatedFileIO.coordinatedRead(from: cleanCopy, fileManager: fileManager)
             try LeafspanCoordinatedFileIO.coordinatedCreateDirectory(at: archiveBase, withIntermediateDirectories: true, fileManager: fileManager)
