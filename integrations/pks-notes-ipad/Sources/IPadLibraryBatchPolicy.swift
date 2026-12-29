@@ -51,6 +51,21 @@ enum IPadLibraryFeedControlsPolicy {
         isBatchSelecting
     }
 
+    static func prunedMergeSelection(
+        _ selection: Set<URL>,
+        visibleURLs: Set<URL>
+    ) -> Set<URL> {
+        let normalizedVisible = Set(visibleURLs.map(\.standardizedFileURL))
+        return Set(selection.map(\.standardizedFileURL).filter { normalizedVisible.contains($0) })
+    }
+
+    static func shouldExitMergeSelection(
+        isMergeSelecting: Bool,
+        visibleCount: Int
+    ) -> Bool {
+        isMergeSelecting && visibleCount < 2
+    }
+
     static func shouldPreserveNativeOrder(
         section: IPadLibrarySection,
         selectedTag: String?

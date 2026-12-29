@@ -90,6 +90,10 @@ struct IPadShortNotesFeedView: View {
         )
     }
 
+    private var visibleShortNoteURLs: Set<URL> {
+        Set(filteredShortNotes.compactMap { documentForNote($0)?.url.standardizedFileURL })
+    }
+
     private var showsFilterBar: Bool {
         !isBatchSelecting && !isSelectingForMerge && !workspace.shortNotes.isEmpty
     }
@@ -154,17 +158,14 @@ struct IPadShortNotesFeedView: View {
         }
         .onChange(of: appLock.contentProtectedNotePaths) { _, _ in
             reconcileActiveFilter()
+            reconcileMergeSelection()
         }
-        .onChange(of: workspace.shortNotes) { _, notes in
-            if isSelectingForMerge {
-                let validURLs = Set(notes.compactMap { documentForNote($0)?.url.standardizedFileURL })
-                mergeSelection.formIntersection(validURLs)
-                if validURLs.count < 2 {
-                    isSelectingForMerge = false
-                    mergeSelection.removeAll()
-                }
-            }
+        .onChange(of: activeFilter) { _, _ in
+            reconcileMergeSelection()
+        }
+        .onChange(of: workspace.shortNotes) { _, _ in
             reconcileActiveFilter()
+            reconcileMergeSelection()
         }
     }
 
@@ -299,18 +300,21 @@ struct IPadShortNotesFeedView: View {
             Spacer(minLength: 8)
             Button(String(localized: "Migrate")) {
                 guard let root = workspace.root, mutationGate.beginLegacyMigration() else { return }
+                let expectedRoot = root.standardizedFileURL
                 Task {
                     defer { mutationGate.endLegacyMigration() }
                     do {
                         let count = try await Task.detached(priority: .userInitiated) {
                             try IPadShortNoteService.migrateLegacyQuickCaptureIfNeeded(workspaceRoot: root)
                         }.value
+                        guard workspace.root?.standardizedFileURL == expectedRoot else { return }
                         if count > 0 {
                             showsLegacyMigrationBanner = false
                             workspace.refresh()
                             onShowToast(String(format: String(localized: "Migrated %d short notes"), count))
                         }
                     } catch {
+                        guard workspace.root?.standardizedFileURL == expectedRoot else { return }
                         workspace.errorMessage = error.localizedDescription
                     }
                 }
@@ -336,11 +340,13 @@ struct IPadShortNotesFeedView: View {
             Spacer(minLength: 8)
             Button(String(localized: "Download")) {
                 guard let root = workspace.root else { return }
+                let expectedRoot = root.standardizedFileURL
                 let folder = root.appendingPathComponent(LeafspanShortNoteParser.folderName, isDirectory: true)
                 Task {
                     let result = await Task.detached(priority: .userInitiated) {
                         LeafspanCloudFileInspector.startDownloadingEvictedItemsDetailed(under: folder)
                     }.value
+                    guard workspace.root?.standardizedFileURL == expectedRoot else { return }
                     workspace.refresh()
                     if let firstError = result.failedItems.first?.message {
                         workspace.errorMessage = firstError
@@ -480,6 +486,7 @@ struct IPadShortNotesFeedView: View {
                     workspace.refreshShortNotes()
                     onShowToast(pinned ? String(localized: "Pinned to Widget") : String(localized: "Unpinned"))
                 } catch {
+                    guard workspace.root?.standardizedFileURL == expectedRoot else { return }
                     workspace.errorMessage = error.localizedDescription
                 }
             }
@@ -724,15 +731,20 @@ struct IPadShortNotesFeedView: View {
 
     private func mergeSelectedShortNotes() {
         guard let root = workspace.root, mergeSelection.count >= 2 else { return }
-        let selectedDocs = workspace.shortNotes
+        let rootStd = root.standardizedFileURL
+        let selectedDocs = filteredShortNotes
             .compactMap { documentForNote($0) }
             .filter { mergeSelection.contains($0.url.standardizedFileURL) }
         let orderedURLs = selectedDocs.map(\.url)
         guard orderedURLs.count >= 2 else { return }
-        let rootStd = root.standardizedFileURL
         appLock.performAfterUnlock(
             forDocuments: selectedDocs,
-            batchReason: String(localized: "Unlock Leafspan to view your notes.")
+            batchReason: String(localized: "Unlock Leafspan to view your notes."),
+            onDenied: { errorMessage in
+                guard workspace.root?.standardizedFileURL == rootStd,
+                      let errorMessage, !errorMessage.isEmpty else { return }
+                workspace.errorMessage = errorMessage
+            }
         ) {
             guard workspace.root?.standardizedFileURL == rootStd,
                   mutationGate.beginMerge() else { return }
@@ -747,6 +759,7 @@ struct IPadShortNotesFeedView: View {
                         workspace: workspace,
                         appLock: appLock
                     )
+                    guard workspace.root?.standardizedFileURL == rootStd else { return }
                     let mergedDoc = LeafspanDocument(url: outcome.url, kind: .markdown, modifiedAt: Date())
                     isSelectingForMerge = false
                     mergeSelection.removeAll()
@@ -757,6 +770,7 @@ struct IPadShortNotesFeedView: View {
                 } catch is CancellationError {
                     return
                 } catch {
+                    guard workspace.root?.standardizedFileURL == rootStd else { return }
                     workspace.errorMessage = error.localizedDescription
                 }
             }
@@ -778,6 +792,22 @@ struct IPadShortNotesFeedView: View {
                 workspaceRoot: workspace.root,
                 protectedPaths: appLock.contentProtectedNotePaths
             )
+        }
+    }
+
+    private func reconcileMergeSelection() {
+        guard isSelectingForMerge else { return }
+        let visibleURLs = visibleShortNoteURLs
+        mergeSelection = IPadLibraryFeedControlsPolicy.prunedMergeSelection(
+            mergeSelection,
+            visibleURLs: visibleURLs
+        )
+        if IPadLibraryFeedControlsPolicy.shouldExitMergeSelection(
+            isMergeSelecting: isSelectingForMerge,
+            visibleCount: visibleURLs.count
+        ) {
+            isSelectingForMerge = false
+            mergeSelection.removeAll()
         }
     }
 

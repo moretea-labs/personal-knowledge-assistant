@@ -3197,7 +3197,8 @@ final class NotesModel: ObservableObject {
               (info.st_mode & mode_t(S_IFMT)) == mode_t(S_IFREG),
               (info.st_flags & UInt32(SF_DATALESS)) == 0,
               !LeafspanCloudFileInspector.hasEvictedPlaceholder(at: note),
-              let current = try? String(contentsOf: note, encoding: .utf8),
+              let currentData = try? LeafspanCoordinatedFileIO.coordinatedRead(from: note),
+              let current = String(data: currentData, encoding: .utf8),
               current == expectedContent else { return false }
         do {
             try LeafspanCoordinatedFileIO.coordinatedRemove(at: note)

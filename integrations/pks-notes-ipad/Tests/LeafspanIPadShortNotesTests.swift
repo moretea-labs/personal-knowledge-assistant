@@ -1797,4 +1797,35 @@ final class LeafspanIPadShortNotesTests: XCTestCase {
         )
         XCTAssertEqual(tagDocs.map(\.url), [pinnedWorkURL])
     }
+
+    func testShortNotesMergeSelectionPrunesHiddenAndLockedNotes() {
+        let a = URL(fileURLWithPath: "/tmp/workspace/Short Notes/a.md")
+        let b = URL(fileURLWithPath: "/tmp/workspace/Short Notes/b.md")
+        let c = URL(fileURLWithPath: "/tmp/workspace/Short Notes/c.md")
+
+        let pruned = IPadLibraryFeedControlsPolicy.prunedMergeSelection(
+            [a, b, c],
+            visibleURLs: [a, c]
+        )
+        XCTAssertEqual(pruned, [a.standardizedFileURL, c.standardizedFileURL])
+
+        XCTAssertFalse(
+            IPadLibraryFeedControlsPolicy.shouldExitMergeSelection(
+                isMergeSelecting: true,
+                visibleCount: 2
+            )
+        )
+        XCTAssertTrue(
+            IPadLibraryFeedControlsPolicy.shouldExitMergeSelection(
+                isMergeSelecting: true,
+                visibleCount: 1
+            )
+        )
+        XCTAssertFalse(
+            IPadLibraryFeedControlsPolicy.shouldExitMergeSelection(
+                isMergeSelecting: false,
+                visibleCount: 0
+            )
+        )
+    }
 }
