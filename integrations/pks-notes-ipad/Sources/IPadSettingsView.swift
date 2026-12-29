@@ -62,8 +62,12 @@ struct IPadSettingsView: View {
         purchases.unlocked || purchases.isLocalQA
     }
 
+    private var studyLanguage: LeafspanStudyLanguage {
+        LeafspanStudyLanguage.resolve(locale: locale)
+    }
+
     private var chinese: Bool {
-        locale.identifier.lowercased().hasPrefix("zh")
+        studyLanguage == .simplifiedChinese
     }
 
     private static var themeImportTypes: [UTType] {
@@ -210,7 +214,7 @@ struct IPadSettingsView: View {
                                 .foregroundStyle(appearance.theme.ink)
                             LeafspanProBadge(compact: true)
                         }
-                        Text(LeafspanProAccess.pricingReassurance(chinese: chinese))
+                        Text(LeafspanProAccess.pricingReassurance(language: studyLanguage))
                             .font(.caption)
                             .foregroundStyle(appearance.theme.secondaryInk)
                             .lineLimit(2)
@@ -584,7 +588,7 @@ struct IPadSettingsView: View {
                 Button {
                     Task {
                         await purchases.restore()
-                        showStatus(purchases.localizedMessage(chinese: chinese) ?? String(localized: "Checked purchases"))
+                        showStatus(purchases.localizedMessage(language: studyLanguage) ?? String(localized: "Checked purchases"))
                     }
                 } label: {
                     Label(String(localized: "Restore Purchases"), systemImage: "arrow.clockwise")

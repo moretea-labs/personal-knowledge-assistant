@@ -1,4 +1,5 @@
 import XCTest
+@testable import LeafspanShared
 @testable import PKSNotes
 
 final class AppLanguageLocalizationTests: XCTestCase {
@@ -68,5 +69,20 @@ final class AppLanguageLocalizationTests: XCTestCase {
             "このフォルダをローカルにダウンロード (3)"
         )
         XCTAssertNil(WorkspaceCloudDownloadActions.folderMenuTitle(for: .hidden, language: .japanese))
+    }
+
+    func testMacOSLanguageMapsToProPaywallAndStatusTranslations() {
+        XCTAssertEqual(
+            LeafspanProAccess.heroHeadline(language: .japanese),
+            "買い切り1回で、Mac・iPad・iPhone の全 Pro 機能を開放。"
+        )
+        XCTAssertEqual(
+            LeafspanProPurchaseStatusMessage.noPurchaseFound.localized(language: .japanese),
+            AppLanguage.japanese.text(LeafspanProPurchaseStatusMessage.noPurchaseFound.rawValue)
+        )
+        XCTAssertEqual(
+            LeafspanProPurchaseStatusMessage.purchaseFailed.localized(language: .japanese),
+            AppLanguage.japanese.text(LeafspanProPurchaseStatusMessage.purchaseFailed.rawValue)
+        )
     }
 }

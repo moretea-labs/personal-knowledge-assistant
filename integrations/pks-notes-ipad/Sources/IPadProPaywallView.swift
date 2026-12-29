@@ -11,8 +11,8 @@ struct IPadProPaywallView: View {
     @Environment(\.locale) private var locale
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
-    private var chinese: Bool {
-        locale.identifier.lowercased().hasPrefix("zh")
+    private var language: LeafspanStudyLanguage {
+        LeafspanStudyLanguage.resolve(locale: locale)
     }
 
     var body: some View {
@@ -57,12 +57,12 @@ struct IPadProPaywallView: View {
                 .background(appearance.theme.accent.opacity(0.16), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 6) {
-                    Text(pitch.headline(chinese: chinese))
+                    Text(pitch.headline(language: language))
                         .font(.subheadline.weight(.bold))
                         .foregroundStyle(appearance.theme.ink)
                     LeafspanProBadge(compact: true)
                 }
-                Text(pitch.body(chinese: chinese))
+                Text(pitch.body(language: language))
                     .font(.caption)
                     .foregroundStyle(appearance.theme.secondaryInk)
                     .fixedSize(horizontal: false, vertical: true)
@@ -91,14 +91,14 @@ struct IPadProPaywallView: View {
                             .foregroundStyle(appearance.theme.ink)
                         LeafspanProBadge()
                     }
-                    Text(LeafspanProAccess.heroHeadline(chinese: chinese))
+                    Text(LeafspanProAccess.heroHeadline(language: language))
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(appearance.theme.ink)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
 
-            Text(LeafspanProAccess.heroSubheadline(chinese: chinese))
+            Text(LeafspanProAccess.heroSubheadline(language: language))
                 .font(.caption)
                 .foregroundStyle(appearance.theme.secondaryInk)
                 .fixedSize(horizontal: false, vertical: true)
@@ -126,7 +126,7 @@ struct IPadProPaywallView: View {
                     Image(systemName: item.symbol)
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(appearance.theme.accent)
-                    Text(item.title(chinese: chinese))
+                    Text(item.title(language: language))
                         .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(appearance.theme.ink)
                         .lineLimit(1)
@@ -144,7 +144,7 @@ struct IPadProPaywallView: View {
     private var benefitsCard: some View {
         let orderedBenefits = LeafspanProAccess.orderedBenefits(highlighting: highlightedFeature)
         return VStack(alignment: .leading, spacing: 12) {
-            Text(chinese ? "Pro 专属工作流" : "Everything Included in Pro")
+            Text(String(localized: "Everything Included in Pro"))
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(appearance.theme.mutedInk)
 
@@ -162,12 +162,12 @@ struct IPadProPaywallView: View {
 
                     VStack(alignment: .leading, spacing: 3) {
                         HStack(alignment: .top, spacing: 6) {
-                            Text(benefit.title(chinese: chinese))
+                            Text(benefit.title(language: language))
                                 .font(.subheadline.weight(.semibold))
                                 .foregroundStyle(appearance.theme.ink)
                                 .fixedSize(horizontal: false, vertical: true)
                             Spacer(minLength: 4)
-                            if let badge = benefit.badge(chinese: chinese) {
+                            if let badge = benefit.badge(language: language) {
                                 Text(badge)
                                     .font(.caption2.weight(.bold))
                                     .foregroundStyle(appearance.theme.accent)
@@ -177,7 +177,7 @@ struct IPadProPaywallView: View {
                                     .fixedSize()
                             }
                         }
-                        Text(benefit.detail(chinese: chinese))
+                        Text(benefit.detail(language: language))
                             .font(.caption)
                             .foregroundStyle(appearance.theme.secondaryInk)
                             .fixedSize(horizontal: false, vertical: true)
@@ -198,14 +198,14 @@ struct IPadProPaywallView: View {
 
     private var comparisonCard: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(chinese ? "免费版 vs. Pro 能力对比" : "Free Forever vs. Leafspan Pro")
+            Text(String(localized: "Free Forever vs. Leafspan Pro"))
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(appearance.theme.mutedInk)
 
             VStack(spacing: 0) {
                 HStack {
-                    Text(chinese ? "能力项" : "Capability").frame(maxWidth: .infinity, alignment: .leading)
-                    Text(chinese ? "免费版" : "Free").frame(width: horizontalSizeClass == .compact ? 54 : 64, alignment: .center)
+                    Text(String(localized: "Capability")).frame(maxWidth: .infinity, alignment: .leading)
+                    Text(String(localized: "Free")).frame(width: horizontalSizeClass == .compact ? 54 : 64, alignment: .center)
                     Text("Pro").frame(width: horizontalSizeClass == .compact ? 58 : 68, alignment: .center).foregroundStyle(appearance.theme.accent)
                 }
                 .font(.caption2.weight(.semibold))
@@ -217,16 +217,16 @@ struct IPadProPaywallView: View {
                 ForEach(LeafspanProAccess.tierComparisonRows) { row in
                     Divider().overlay(appearance.theme.hairline)
                     HStack(spacing: 6) {
-                        Text(row.capability(chinese: chinese))
+                        Text(row.capability(language: language))
                             .font(.caption)
                             .foregroundStyle(appearance.theme.ink)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .fixedSize(horizontal: false, vertical: true)
-                        Text(row.freeTier(chinese: chinese))
+                        Text(row.freeTier(language: language))
                             .font(.caption2.weight(row.includedInFree ? .medium : .regular))
                             .foregroundStyle(row.includedInFree ? appearance.theme.ink : appearance.theme.mutedInk)
                             .frame(width: horizontalSizeClass == .compact ? 54 : 64, alignment: .center)
-                        Text(row.proTier(chinese: chinese))
+                        Text(row.proTier(language: language))
                             .font(.caption2.weight(.semibold))
                             .foregroundStyle(appearance.theme.accent)
                             .frame(width: horizontalSizeClass == .compact ? 58 : 68, alignment: .center)
@@ -257,7 +257,7 @@ struct IPadProPaywallView: View {
                     HStack(spacing: 8) {
                         Spacer()
                         ProgressView().tint(.white)
-                        Text(chinese ? "正在处理…" : "Processing…")
+                        Text(String(localized: "Processing…"))
                             .fontWeight(.semibold)
                         Spacer()
                     }
@@ -272,7 +272,7 @@ struct IPadProPaywallView: View {
                     HStack(spacing: 8) {
                         Spacer()
                         ProgressView().tint(.white)
-                        Text(chinese ? "正在加载价格…" : "Loading App Store price…")
+                        Text(String(localized: "Loading App Store price…"))
                             .fontWeight(.semibold)
                         Spacer()
                     }
@@ -320,7 +320,7 @@ struct IPadProPaywallView: View {
             }
 
             if !purchases.isLocalQA && !purchases.unlocked {
-                Text(LeafspanProAccess.pricingReassurance(chinese: chinese))
+                Text(LeafspanProAccess.pricingReassurance(language: language))
                     .font(.caption2)
                     .foregroundStyle(appearance.theme.secondaryInk)
                     .multilineTextAlignment(.center)
@@ -335,7 +335,7 @@ struct IPadProPaywallView: View {
                 .accessibilityIdentifier("leafspan.ipad.pro.restore")
             }
 
-            if let message = purchases.localizedMessage(chinese: chinese) {
+            if let message = purchases.localizedMessage(language: language) {
                 Text(message)
                     .font(.caption)
                     .foregroundStyle(appearance.theme.secondaryInk)
@@ -363,8 +363,8 @@ struct IPadFeatureGuideView: View {
     let onCreateStarterGuide: () -> Void
     let onShowProPaywall: () -> Void
 
-    private var chinese: Bool {
-        locale.identifier.lowercased().hasPrefix("zh")
+    private var language: LeafspanStudyLanguage {
+        LeafspanStudyLanguage.resolve(locale: locale)
     }
 
     var body: some View {
@@ -383,10 +383,10 @@ struct IPadFeatureGuideView: View {
                                 )
                             VStack(alignment: .leading, spacing: 4) {
                                 HStack(spacing: 6) {
-                                    Text(card.title(chinese: chinese))
+                                    Text(card.title(language: language))
                                         .font(.subheadline.weight(.semibold))
                                         .foregroundStyle(appearance.theme.ink)
-                                    if let badge = card.badge(chinese: chinese) {
+                                    if let badge = card.badge(language: language) {
                                         Text(badge)
                                             .font(.caption2.weight(.bold))
                                             .foregroundStyle(appearance.theme.accent)
@@ -398,7 +398,7 @@ struct IPadFeatureGuideView: View {
                                         LeafspanProBadge(compact: true)
                                     }
                                 }
-                                Text(card.summary(chinese: chinese))
+                                Text(card.summary(language: language))
                                     .font(.caption)
                                     .foregroundStyle(appearance.theme.secondaryInk)
                                     .fixedSize(horizontal: false, vertical: true)

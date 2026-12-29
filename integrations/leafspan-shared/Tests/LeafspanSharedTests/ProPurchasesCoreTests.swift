@@ -62,6 +62,8 @@ final class ProPurchasesCoreTests: XCTestCase {
         for item in LeafspanProAccess.trustHighlights {
             XCTAssertFalse(item.title(chinese: false).isEmpty)
             XCTAssertFalse(item.title(chinese: true).isEmpty)
+            XCTAssertFalse(item.title(language: .japanese).isEmpty)
+            XCTAssertNotEqual(item.title(language: .japanese), item.titleEN)
         }
 
         XCTAssertEqual(
@@ -71,8 +73,13 @@ final class ProPurchasesCoreTests: XCTestCase {
         for benefit in LeafspanProAccess.benefits {
             XCTAssertFalse(benefit.title(chinese: false).isEmpty)
             XCTAssertFalse(benefit.title(chinese: true).isEmpty)
+            XCTAssertFalse(benefit.title(language: .japanese).isEmpty)
+            XCTAssertNotEqual(benefit.title(language: .japanese), benefit.titleEN)
             XCTAssertFalse(benefit.detail(chinese: false).isEmpty)
             XCTAssertFalse(benefit.detail(chinese: true).isEmpty)
+            XCTAssertFalse(benefit.detail(language: .japanese).isEmpty)
+            XCTAssertNotEqual(benefit.detail(language: .japanese), benefit.detailEN)
+            XCTAssertEqual(benefit.badge(language: .english) == nil, benefit.badge(language: .japanese) == nil)
         }
 
         XCTAssertEqual(
@@ -82,10 +89,14 @@ final class ProPurchasesCoreTests: XCTestCase {
         for row in LeafspanProAccess.tierComparisonRows {
             XCTAssertFalse(row.capability(chinese: false).isEmpty)
             XCTAssertFalse(row.capability(chinese: true).isEmpty)
+            XCTAssertFalse(row.capability(language: .japanese).isEmpty)
+            XCTAssertNotEqual(row.capability(language: .japanese), row.capabilityEN)
             XCTAssertFalse(row.freeTier(chinese: false).isEmpty)
             XCTAssertFalse(row.freeTier(chinese: true).isEmpty)
+            XCTAssertFalse(row.freeTier(language: .japanese).isEmpty)
             XCTAssertFalse(row.proTier(chinese: false).isEmpty)
             XCTAssertFalse(row.proTier(chinese: true).isEmpty)
+            XCTAssertFalse(row.proTier(language: .japanese).isEmpty)
         }
     }
 
@@ -94,6 +105,9 @@ final class ProPurchasesCoreTests: XCTestCase {
             XCTAssertEqual(status.localized(chinese: false), status.rawValue)
             XCTAssertFalse(status.localized(chinese: true).isEmpty)
             XCTAssertNotEqual(status.localized(chinese: true), status.rawValue)
+            XCTAssertFalse(status.localized(language: .japanese).isEmpty)
+            XCTAssertNotEqual(status.localized(language: .japanese), status.rawValue)
+            XCTAssertNotEqual(status.localized(language: .japanese), status.localized(language: .simplifiedChinese))
         }
     }
 
@@ -109,6 +123,10 @@ final class ProPurchasesCoreTests: XCTestCase {
         XCTAssertEqual(
             unavailable.localizedMessage(chinese: true),
             LeafspanProPurchaseStatusMessage.productUnavailable.localized(chinese: true)
+        )
+        XCTAssertEqual(
+            unavailable.localizedMessage(language: .japanese),
+            LeafspanProPurchaseStatusMessage.productUnavailable.localized(language: .japanese)
         )
 
         let failing = LeafspanProPurchases(
@@ -201,8 +219,12 @@ final class ProPurchasesCoreTests: XCTestCase {
             XCTAssertEqual(pitch.feature, feature)
             XCTAssertFalse(pitch.headline(chinese: false).isEmpty)
             XCTAssertFalse(pitch.headline(chinese: true).isEmpty)
+            XCTAssertFalse(pitch.headline(language: .japanese).isEmpty)
+            XCTAssertNotEqual(pitch.headline(language: .japanese), pitch.headlineEN)
             XCTAssertFalse(pitch.body(chinese: false).isEmpty)
             XCTAssertFalse(pitch.body(chinese: true).isEmpty)
+            XCTAssertFalse(pitch.body(language: .japanese).isEmpty)
+            XCTAssertNotEqual(pitch.body(language: .japanese), pitch.bodyEN)
 
             let ordered = LeafspanProAccess.orderedBenefits(highlighting: feature)
             XCTAssertEqual(ordered.count, LeafspanProAccess.benefits.count)
@@ -218,8 +240,16 @@ final class ProPurchasesCoreTests: XCTestCase {
             XCTAssertFalse(benefit.badge(chinese: false)?.contains("v1.4") ?? false)
         }
         XCTAssertFalse(LeafspanProAccess.heroHeadline(chinese: false).isEmpty)
+        XCTAssertFalse(LeafspanProAccess.heroHeadline(language: .japanese).isEmpty)
+        XCTAssertNotEqual(LeafspanProAccess.heroHeadline(language: .japanese), LeafspanProAccess.heroHeadline(language: .english))
         XCTAssertFalse(LeafspanProAccess.heroSubheadline(chinese: false).isEmpty)
+        XCTAssertFalse(LeafspanProAccess.heroSubheadline(language: .japanese).isEmpty)
         XCTAssertFalse(LeafspanProAccess.pricingReassurance(chinese: false).isEmpty)
+        XCTAssertFalse(LeafspanProAccess.pricingReassurance(language: .japanese).isEmpty)
+
+        XCTAssertEqual(LeafspanStudyLanguage.resolve(locale: Locale(identifier: "ja_JP")), .japanese)
+        XCTAssertEqual(LeafspanStudyLanguage.resolve(locale: Locale(identifier: "zh_CN")), .simplifiedChinese)
+        XCTAssertEqual(LeafspanStudyLanguage.resolve(locale: Locale(identifier: "en_US")), .english)
     }
 
     func testCTAStatePreventsUnavailableFlashWhileProductLoads() async {

@@ -72,6 +72,10 @@ final class ProPurchases: ObservableObject {
         ProAccess.shouldShowBadge(for: feature, unlocked: unlocked)
     }
 
+    func localizedMessage(language: LeafspanStudyLanguage) -> String? {
+        core.localizedMessage(language: language)
+    }
+
     private func mirrorCoreState() {
         product = core.product
         unlocked = core.unlocked
@@ -117,8 +121,12 @@ struct ProSettingsView: View {
     @Environment(\.notesLanguage) private var language
     @Environment(\.dismiss) private var dismiss
 
-    private var chinese: Bool {
-        language.resolved == .simplifiedChinese
+    private var studyLanguage: LeafspanStudyLanguage {
+        switch language.resolved {
+        case .simplifiedChinese: return .simplifiedChinese
+        case .japanese: return .japanese
+        case .english, .system: return .english
+        }
     }
 
     var body: some View {
@@ -160,11 +168,11 @@ struct ProSettingsView: View {
                 .background(Color.accentColor.opacity(0.15), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 6) {
-                    Text(pitch.headline(chinese: chinese))
+                    Text(pitch.headline(language: studyLanguage))
                         .font(.subheadline.weight(.bold))
                     LeafspanProBadge(compact: true)
                 }
-                Text(pitch.body(chinese: chinese))
+                Text(pitch.body(language: studyLanguage))
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -199,9 +207,9 @@ struct ProSettingsView: View {
                             LeafspanProBadge()
                         }
                     }
-                    Text(LeafspanProAccess.heroHeadline(chinese: chinese))
+                    Text(LeafspanProAccess.heroHeadline(language: studyLanguage))
                         .font(.subheadline.weight(.semibold))
-                    Text(LeafspanProAccess.heroSubheadline(chinese: chinese))
+                    Text(LeafspanProAccess.heroSubheadline(language: studyLanguage))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -243,7 +251,7 @@ struct ProSettingsView: View {
                     Image(systemName: item.symbol)
                         .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(Color.accentColor)
-                    Text(item.title(chinese: chinese))
+                    Text(item.title(language: studyLanguage))
                         .font(.system(size: 11.5, weight: .medium))
                         .lineLimit(1)
                 }
@@ -258,7 +266,7 @@ struct ProSettingsView: View {
     private var benefitsSection: some View {
         let orderedBenefits = LeafspanProAccess.orderedBenefits(highlighting: highlightedFeature)
         return VStack(alignment: .leading, spacing: 10) {
-            Text(chinese ? "Pro 专属工作流" : "Everything Included in Pro")
+            Text(language.localized(en: "Everything Included in Pro", zh: "Pro 专属工作流", ja: "Pro に含まれるすべての機能"))
                 .font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(.secondary)
 
@@ -273,9 +281,9 @@ struct ProSettingsView: View {
                             .background(Color.accentColor.opacity(isHighlighted ? 0.20 : 0.12), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
                         VStack(alignment: .leading, spacing: 3) {
                             HStack(spacing: 6) {
-                                Text(benefit.title(chinese: chinese))
+                                Text(benefit.title(language: studyLanguage))
                                     .font(.subheadline.weight(.semibold))
-                                if let badge = benefit.badge(chinese: chinese) {
+                                if let badge = benefit.badge(language: studyLanguage) {
                                     Text(badge)
                                         .font(.system(size: 10, weight: .bold))
                                         .foregroundStyle(Color.accentColor)
@@ -284,7 +292,7 @@ struct ProSettingsView: View {
                                         .background(Color.accentColor.opacity(0.14), in: Capsule())
                                 }
                             }
-                            Text(benefit.detail(chinese: chinese))
+                            Text(benefit.detail(language: studyLanguage))
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                                 .fixedSize(horizontal: false, vertical: true)
@@ -306,14 +314,14 @@ struct ProSettingsView: View {
 
     private var comparisonSection: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(chinese ? "免费版 vs. Pro 能力对比" : "Free Forever vs. Leafspan Pro")
+            Text(language.localized(en: "Free Forever vs. Leafspan Pro", zh: "免费版 vs. Pro 能力对比", ja: "無料版 vs. Leafspan Pro 機能比較"))
                 .font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(.secondary)
 
             VStack(spacing: 0) {
                 HStack {
-                    Text(chinese ? "能力项" : "Capability").frame(maxWidth: .infinity, alignment: .leading)
-                    Text(chinese ? "免费版" : "Free").frame(width: 78, alignment: .center)
+                    Text(language.localized(en: "Capability", zh: "能力项", ja: "機能")).frame(maxWidth: .infinity, alignment: .leading)
+                    Text(language.localized(en: "Free", zh: "免费版", ja: "無料")).frame(width: 78, alignment: .center)
                     Text("Pro").frame(width: 78, alignment: .center).foregroundStyle(Color.accentColor)
                 }
                 .font(.system(size: 11, weight: .semibold))
@@ -325,15 +333,15 @@ struct ProSettingsView: View {
                 ForEach(LeafspanProAccess.tierComparisonRows) { row in
                     Divider()
                     HStack(spacing: 8) {
-                        Text(row.capability(chinese: chinese))
+                        Text(row.capability(language: studyLanguage))
                             .font(.system(size: 11.5))
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .fixedSize(horizontal: false, vertical: true)
-                        Text(row.freeTier(chinese: chinese))
+                        Text(row.freeTier(language: studyLanguage))
                             .font(.system(size: 11, weight: row.includedInFree ? .medium : .regular))
                             .foregroundStyle(row.includedInFree ? Color.primary : Color.secondary)
                             .frame(width: 78, alignment: .center)
-                        Text(row.proTier(chinese: chinese))
+                        Text(row.proTier(language: studyLanguage))
                             .font(.system(size: 11, weight: .semibold))
                             .foregroundStyle(Color.accentColor)
                             .frame(width: 78, alignment: .center)
@@ -363,7 +371,7 @@ struct ProSettingsView: View {
                     Button {} label: {
                         HStack(spacing: 6) {
                             ProgressView().controlSize(.small)
-                            Text(chinese ? "正在处理…" : "Processing…")
+                            Text(language.localized(en: "Processing…", zh: "正在处理…", ja: "処理中…"))
                                 .fontWeight(.semibold)
                         }
                         .padding(.horizontal, 8)
@@ -377,7 +385,7 @@ struct ProSettingsView: View {
                     Button {} label: {
                         HStack(spacing: 6) {
                             ProgressView().controlSize(.small)
-                            Text(chinese ? "正在加载 App Store 价格…" : "Loading App Store price…")
+                            Text(language.localized(en: "Loading App Store price…", zh: "正在加载 App Store 价格…", ja: "App Store 価格を読み込み中…"))
                                 .fontWeight(.semibold)
                         }
                         .padding(.horizontal, 8)
@@ -429,18 +437,18 @@ struct ProSettingsView: View {
 
             if !ProAccess.isLocalQA {
                 if purchases.unlocked {
-                    Text(chinese ? "一次买断 · 无订阅" : "One-time purchase · No subscription")
+                    Text(language.localized(en: "One-time purchase · No subscription", zh: "一次买断 · 无订阅", ja: "買い切り · サブスクなし"))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 } else {
-                    Text(LeafspanProAccess.pricingReassurance(chinese: chinese))
+                    Text(LeafspanProAccess.pricingReassurance(language: studyLanguage))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
             }
 
-            if let message = purchases.message {
-                Text(language.text(message))
+            if let localizedMessage = purchases.localizedMessage(language: studyLanguage) {
+                Text(localizedMessage)
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

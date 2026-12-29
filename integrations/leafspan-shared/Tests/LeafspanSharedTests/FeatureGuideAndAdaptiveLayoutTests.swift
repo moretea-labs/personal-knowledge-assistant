@@ -26,30 +26,46 @@ final class FeatureGuideAndAdaptiveLayoutTests: XCTestCase {
         for card in LeafspanFeatureGuideCatalog.cards {
             let enTitle = card.title(chinese: false)
             let zhTitle = card.title(chinese: true)
+            let jaTitle = card.title(language: .japanese)
             XCTAssertEqual(enTitle, card.titleEN)
             XCTAssertEqual(zhTitle, card.titleZH)
+            XCTAssertEqual(jaTitle, card.titleJA)
             XCTAssertFalse(enTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, "Missing EN title for \(card.id)")
             XCTAssertFalse(zhTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, "Missing ZH title for \(card.id)")
+            XCTAssertFalse(jaTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, "Missing JA title for \(card.id)")
+            XCTAssertNotEqual(jaTitle, enTitle, "JA title should be localized for \(card.id)")
 
             let enSummary = card.summary(chinese: false)
             let zhSummary = card.summary(chinese: true)
+            let jaSummary = card.summary(language: .japanese)
             XCTAssertEqual(enSummary, card.summaryEN)
             XCTAssertEqual(zhSummary, card.summaryZH)
+            XCTAssertEqual(jaSummary, card.summaryJA)
             XCTAssertFalse(enSummary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, "Missing EN summary for \(card.id)")
             XCTAssertFalse(zhSummary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, "Missing ZH summary for \(card.id)")
+            XCTAssertFalse(jaSummary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, "Missing JA summary for \(card.id)")
+            XCTAssertNotEqual(jaSummary, enSummary, "JA summary should be localized for \(card.id)")
 
             let enBadge = card.badge(chinese: false)
             let zhBadge = card.badge(chinese: true)
+            let jaBadge = card.badge(language: .japanese)
             XCTAssertEqual(enBadge, card.badgeEN)
             XCTAssertEqual(zhBadge, card.badgeZH)
+            XCTAssertEqual(jaBadge, card.badgeJA)
             XCTAssertEqual(
                 enBadge == nil,
                 zhBadge == nil,
                 "Badge presence mismatch between EN and ZH for \(card.id)"
             )
-            if let enBadge, let zhBadge {
+            XCTAssertEqual(
+                enBadge == nil,
+                jaBadge == nil,
+                "Badge presence mismatch between EN and JA for \(card.id)"
+            )
+            if let enBadge, let zhBadge, let jaBadge {
                 XCTAssertFalse(enBadge.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 XCTAssertFalse(zhBadge.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                XCTAssertFalse(jaBadge.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
         }
     }

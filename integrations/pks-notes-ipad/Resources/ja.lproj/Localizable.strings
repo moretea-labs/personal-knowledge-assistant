@@ -1055,3 +1055,10 @@
 "Whole Word" = "単語単位";
 "Regular Expression" = "正規表現";
 "Invalid regular expression" = "無効な正規表現";
+
+/* Pro Paywall */
+"Everything Included in Pro" = "Pro に含まれるすべての機能";
+"Free Forever vs. Leafspan Pro" = "無料版 vs. Leafspan Pro 機能比較";
+"Capability" = "機能";
+"Processing…" = "処理中…";
+"Loading App Store price…" = "App Store 価格を読み込み中…";

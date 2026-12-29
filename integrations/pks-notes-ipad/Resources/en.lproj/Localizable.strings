@@ -1055,3 +1055,10 @@
 "Whole Word" = "Whole Word";
 "Regular Expression" = "Regular Expression";
 "Invalid regular expression" = "Invalid regular expression";
+
+/* Pro Paywall */
+"Everything Included in Pro" = "Everything Included in Pro";
+"Free Forever vs. Leafspan Pro" = "Free Forever vs. Leafspan Pro";
+"Capability" = "Capability";
+"Processing…" = "Processing…";
+"Loading App Store price…" = "Loading App Store price…";

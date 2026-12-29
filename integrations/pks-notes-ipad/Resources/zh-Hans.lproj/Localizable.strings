@@ -1055,3 +1055,10 @@
 "Whole Word" = "全词匹配";
 "Regular Expression" = "正则表达式";
 "Invalid regular expression" = "正则表达式无效";
+
+/* Pro Paywall */
+"Everything Included in Pro" = "Pro 专属工作流";
+"Free Forever vs. Leafspan Pro" = "免费版 vs. Pro 能力对比";
+"Capability" = "能力项";
+"Processing…" = "正在处理…";
+"Loading App Store price…" = "正在加载价格…";
