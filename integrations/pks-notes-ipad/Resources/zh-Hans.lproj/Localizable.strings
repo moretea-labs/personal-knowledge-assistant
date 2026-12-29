@@ -1050,3 +1050,8 @@
 "Verify your identity to restore “%@”." = "验证身份以恢复“%@”。";
 "Verify your identity to permanently delete “%@”." = "验证身份以永久删除“%@”。";
 "Verify your identity to permanently delete locked items from Recently Deleted." = "验证身份以从最近删除中永久移除已锁定的项目。";
+
+/* Markdown Editor Find & Replace */
+"Whole Word" = "全词匹配";
+"Regular Expression" = "正则表达式";
+"Invalid regular expression" = "正则表达式无效";

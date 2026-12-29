@@ -332,6 +332,58 @@ final class LeafspanIPadUIOverlapAuditUITests: XCTestCase {
         try auditOverlaps(in: app, screenName: "leafnote-landscape")
     }
 
+    @MainActor
+    func testMarkdownFindReplaceOptionsAndRegexErrorHaveNoOverlaps() throws {
+        let app = launchApp()
+
+        let markdownItem = libraryItem(app, filename: longMarkdownFilename)
+        XCTAssertTrue(markdownItem.waitForExistence(timeout: 12), "Seeded Markdown note should appear in Library")
+        markdownItem.tap()
+        waitForStability(1.2)
+
+        let findButton = app.buttons["leafspan.markdown.find"]
+        XCTAssertTrue(findButton.waitForExistence(timeout: 6), "Markdown Find button should exist")
+        findButton.tap()
+        waitForStability(0.6)
+
+        let wholeWordButton = app.buttons["leafspan.editor.find.wholeWord"]
+        let regexButton = app.buttons["leafspan.editor.find.useRegex"]
+        let queryField = app.textFields["leafspan.editor.find.query"]
+        let toggleReplace = app.buttons["leafspan.editor.find.toggleReplace"]
+        XCTAssertTrue(wholeWordButton.waitForExistence(timeout: 4), "Whole Word toggle should exist")
+        XCTAssertTrue(regexButton.waitForExistence(timeout: 4), "Regex toggle should exist")
+        XCTAssertTrue(queryField.waitForExistence(timeout: 4), "Find query field should exist")
+
+        if toggleReplace.waitForExistence(timeout: 2), toggleReplace.isHittable {
+            toggleReplace.tap()
+            waitForStability(0.4)
+        }
+
+        // Toggle Whole Word and verify clean layout
+        wholeWordButton.tap()
+        waitForStability(0.3)
+
+        // Toggle Regex and type an invalid pattern to verify error indicator + message banner
+        regexButton.tap()
+        waitForStability(0.3)
+        queryField.tap()
+        queryField.typeText("[unclosed")
+        waitForStability(0.5)
+
+        let regexErrorIcon = app.images["leafspan.editor.find.regexError"]
+        let regexErrorMessage = app.staticTexts["leafspan.editor.find.regexErrorMessage"]
+        XCTAssertTrue(regexErrorIcon.waitForExistence(timeout: 3) || regexErrorMessage.waitForExistence(timeout: 3), "Invalid regex feedback should appear")
+
+        try auditOverlaps(in: app, screenName: "markdown-find-regex-error")
+        attachScreenshot(app, name: "markdown-find-regex-error-verify")
+
+        let doneButton = app.buttons["leafspan.editor.find.done"]
+        if doneButton.waitForExistence(timeout: 2), doneButton.isHittable {
+            doneButton.tap()
+            waitForStability(0.4)
+        }
+    }
+
     private func auditMarkdownFindReplaceIfPresent(in app: XCUIApplication, screenName: String) throws {
         let findButton = app.buttons["leafspan.markdown.find"]
         guard findButton.waitForExistence(timeout: 2), findButton.isHittable else { return }

@@ -426,6 +426,16 @@ struct MarkdownFilePreview: View {
                 scrollToInsertionRange = first
             }
         }
+        .onChange(of: findSession.wholeWord) { _, _ in
+            if let first = findSession.resetForQueryOrCaseChange(in: document.draft) {
+                scrollToInsertionRange = first
+            }
+        }
+        .onChange(of: findSession.useRegex) { _, _ in
+            if let first = findSession.resetForQueryOrCaseChange(in: document.draft) {
+                scrollToInsertionRange = first
+            }
+        }
         .onChange(of: scenePhase) { _, phase in
             if (phase == .background || phase == .inactive), document.isDirty && !loadFailed {
                 autosaveTask?.cancel()

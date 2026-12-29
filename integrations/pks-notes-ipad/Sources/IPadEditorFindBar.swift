@@ -3,26 +3,34 @@ import LeafspanShared
 import SwiftUI
 
 enum IPadEditorFindReplaceEngine {
+    static func validateRegex(
+        _ query: String,
+        caseSensitive: Bool = false,
+        useRegex: Bool
+    ) -> String? {
+        guard useRegex, !query.isEmpty else { return nil }
+        do {
+            _ = try compiledRegex(for: query, caseSensitive: caseSensitive)
+            return nil
+        } catch {
+            return error.localizedDescription
+        }
+    }
+
     static func matches(
         for query: String,
         in text: String,
-        caseSensitive: Bool
+        caseSensitive: Bool,
+        wholeWord: Bool = false,
+        useRegex: Bool = false
     ) -> [NSRange] {
-        guard !query.isEmpty, !text.isEmpty else { return [] }
-        let ns = text as NSString
-        let options: NSString.CompareOptions = caseSensitive ? [] : [.caseInsensitive]
-        var results: [NSRange] = []
-        var searchRange = NSRange(location: 0, length: ns.length)
-
-        while searchRange.location < ns.length && searchRange.length > 0 {
-            let found = ns.range(of: query, options: options, range: searchRange)
-            guard found.location != NSNotFound, found.length > 0 else { break }
-            results.append(found)
-            let nextLocation = NSMaxRange(found)
-            guard nextLocation > searchRange.location, nextLocation <= ns.length else { break }
-            searchRange = NSRange(location: nextLocation, length: ns.length - nextLocation)
-        }
-        return results
+        resolveMatches(
+            in: text,
+            query: query,
+            caseSensitive: caseSensitive,
+            wholeWord: wholeWord,
+            useRegex: useRegex
+        ).ranges
     }
 
     static func steppedIndex(current: Int, delta: Int, count: Int) -> Int {
@@ -41,20 +49,41 @@ enum IPadEditorFindReplaceEngine {
         in text: String,
         query: String,
         replacement: String,
-        caseSensitive: Bool
+        caseSensitive: Bool,
+        wholeWord: Bool = false,
+        useRegex: Bool = false
     ) -> (updated: String, matches: [NSRange], nextIndex: Int)? {
-        let currentMatches = matches(for: query, in: text, caseSensitive: caseSensitive)
-        guard !currentMatches.isEmpty else { return nil }
-        let safeIndex = clampedIndex(index, count: currentMatches.count)
-        let targetRange = currentMatches[safeIndex]
+        let resolved = resolveMatches(
+            in: text,
+            query: query,
+            caseSensitive: caseSensitive,
+            wholeWord: wholeWord,
+            useRegex: useRegex
+        )
+        guard !resolved.ranges.isEmpty else { return nil }
+        let safeIndex = clampedIndex(index, count: resolved.ranges.count)
+        let targetRange = resolved.ranges[safeIndex]
+        let effectiveReplacement = resolvedReplacement(
+            for: safeIndex,
+            in: text,
+            template: replacement,
+            regex: resolved.regex,
+            regexMatches: resolved.regexMatches
+        )
         let ns = text as NSString
-        let updated = ns.replacingCharacters(in: targetRange, with: replacement)
-        let remainingMatches = matches(for: query, in: updated, caseSensitive: caseSensitive)
+        let updated = ns.replacingCharacters(in: targetRange, with: effectiveReplacement)
+        let remainingMatches = matches(
+            for: query,
+            in: updated,
+            caseSensitive: caseSensitive,
+            wholeWord: wholeWord,
+            useRegex: useRegex
+        )
         let nextIndex: Int
         if remainingMatches.isEmpty {
             nextIndex = 0
         } else {
-            let insertedEnd = targetRange.location + (replacement as NSString).length
+            let insertedEnd = targetRange.location + (effectiveReplacement as NSString).length
             nextIndex = remainingMatches.firstIndex(where: { $0.location >= insertedEnd }) ?? 0
         }
         return (updated, remainingMatches, nextIndex)
@@ -64,15 +93,115 @@ enum IPadEditorFindReplaceEngine {
         in text: String,
         query: String,
         replacement: String,
-        caseSensitive: Bool
+        caseSensitive: Bool,
+        wholeWord: Bool = false,
+        useRegex: Bool = false
     ) -> (updated: String, replacedCount: Int)? {
-        let currentMatches = matches(for: query, in: text, caseSensitive: caseSensitive)
-        guard !currentMatches.isEmpty else { return nil }
+        let resolved = resolveMatches(
+            in: text,
+            query: query,
+            caseSensitive: caseSensitive,
+            wholeWord: wholeWord,
+            useRegex: useRegex
+        )
+        guard !resolved.ranges.isEmpty else { return nil }
         let mutable = NSMutableString(string: text)
-        for range in currentMatches.reversed() {
-            mutable.replaceCharacters(in: range, with: replacement)
+        for index in resolved.ranges.indices.reversed() {
+            let effectiveReplacement = resolvedReplacement(
+                for: index,
+                in: text,
+                template: replacement,
+                regex: resolved.regex,
+                regexMatches: resolved.regexMatches
+            )
+            mutable.replaceCharacters(in: resolved.ranges[index], with: effectiveReplacement)
         }
-        return (mutable as String, currentMatches.count)
+        return (mutable as String, resolved.ranges.count)
+    }
+
+    private static func resolveMatches(
+        in text: String,
+        query: String,
+        caseSensitive: Bool,
+        wholeWord: Bool,
+        useRegex: Bool
+    ) -> (regex: NSRegularExpression?, regexMatches: [NSTextCheckingResult]?, ranges: [NSRange]) {
+        guard !query.isEmpty, !text.isEmpty else { return (nil, nil, []) }
+        let ns = text as NSString
+        let totalLength = ns.length
+
+        if useRegex {
+            guard let regex = try? compiledRegex(for: query, caseSensitive: caseSensitive) else {
+                return (nil, nil, [])
+            }
+            let filtered = regex.matches(in: text, options: [], range: NSRange(location: 0, length: totalLength))
+                .filter { result in
+                    result.range.location != NSNotFound
+                        && result.range.length > 0
+                        && (!wholeWord || matchesWholeWordBoundaries(result.range, in: ns))
+                }
+            return (regex, filtered, filtered.map(\.range))
+        }
+
+        let options: NSString.CompareOptions = caseSensitive ? [] : [.caseInsensitive]
+        var results: [NSRange] = []
+        var searchLocation = 0
+        while searchLocation < totalLength {
+            let remaining = NSRange(location: searchLocation, length: totalLength - searchLocation)
+            let found = ns.range(of: query, options: options, range: remaining)
+            guard found.location != NSNotFound, found.length > 0 else { break }
+            if wholeWord && !matchesWholeWordBoundaries(found, in: ns) {
+                let stepRange = ns.rangeOfComposedCharacterSequence(at: found.location)
+                let nextLocation = max(found.location + 1, NSMaxRange(stepRange))
+                guard nextLocation > searchLocation, nextLocation <= totalLength else { break }
+                searchLocation = nextLocation
+                continue
+            }
+            results.append(found)
+            let nextLocation = NSMaxRange(found)
+            guard nextLocation > searchLocation, nextLocation <= totalLength else { break }
+            searchLocation = nextLocation
+        }
+        return (nil, nil, results)
+    }
+
+    private static func resolvedReplacement(
+        for index: Int,
+        in text: String,
+        template: String,
+        regex: NSRegularExpression?,
+        regexMatches: [NSTextCheckingResult]?
+    ) -> String {
+        guard let regex, let checkingResult = regexMatches?[index] else { return template }
+        return regex.replacementString(for: checkingResult, in: text, offset: 0, template: template)
+    }
+
+    private static func compiledRegex(for query: String, caseSensitive: Bool) throws -> NSRegularExpression {
+        let options: NSRegularExpression.Options = caseSensitive ? [] : [.caseInsensitive]
+        return try NSRegularExpression(pattern: query, options: options)
+    }
+
+    private static func matchesWholeWordBoundaries(_ range: NSRange, in text: NSString) -> Bool {
+        if range.location > 0 {
+            let prevRange = text.rangeOfComposedCharacterSequence(at: range.location - 1)
+            let prevText = text.substring(with: prevRange)
+            if prevText.unicodeScalars.contains(where: isWordScalar) {
+                return false
+            }
+        }
+        let end = NSMaxRange(range)
+        if end < text.length {
+            let nextRange = text.rangeOfComposedCharacterSequence(at: end)
+            let nextText = text.substring(with: nextRange)
+            if nextText.unicodeScalars.contains(where: isWordScalar) {
+                return false
+            }
+        }
+        return true
+    }
+
+    private static func isWordScalar(_ scalar: Unicode.Scalar) -> Bool {
+        scalar.value == 0x5F || CharacterSet.alphanumerics.contains(scalar)
     }
 }
 
@@ -80,9 +209,12 @@ struct IPadEditorFindBar: View {
     @Binding var query: String
     @Binding var replacement: String
     @Binding var caseSensitive: Bool
+    @Binding var wholeWord: Bool
+    @Binding var useRegex: Bool
     @Binding var showsReplace: Bool
     let matchCount: Int
     let currentIndex: Int
+    let regexError: String?
     let theme: IPadActiveTheme
     let focusTrigger: UInt64
     let onPrevious: () -> Void
@@ -100,8 +232,13 @@ struct IPadEditorFindBar: View {
         return "\(safeIndex + 1) / \(matchCount)"
     }
 
+    private var activeRegexError: String? {
+        guard useRegex, let regexError, !regexError.isEmpty else { return nil }
+        return regexError
+    }
+
     var body: some View {
-        VStack(spacing: 6) {
+        VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
                 Button {
                     withAnimation(.easeInOut(duration: 0.16)) {
@@ -136,12 +273,20 @@ struct IPadEditorFindBar: View {
                         }
                         .accessibilityIdentifier("leafspan.editor.find.query")
 
-                    if !query.isEmpty {
+                    if activeRegexError != nil {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(Color.red.opacity(0.85))
+                            .accessibilityLabel(String(localized: "Invalid regular expression"))
+                            .accessibilityIdentifier("leafspan.editor.find.regexError")
+                    } else if !query.isEmpty {
                         Text(counterLabel)
                             .font(.system(size: 12, weight: .medium).monospacedDigit())
                             .foregroundStyle(matchCount == 0 ? Color.red.opacity(0.85) : theme.mutedInk)
                             .accessibilityIdentifier("leafspan.editor.find.counter")
+                    }
 
+                    if !query.isEmpty {
                         Button {
                             query = ""
                             findFieldFocused = true
@@ -163,29 +308,34 @@ struct IPadEditorFindBar: View {
                 )
                 .overlay(
                     RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .strokeBorder(findFieldFocused ? theme.accent.opacity(0.55) : theme.hairline, lineWidth: 1)
+                        .strokeBorder(
+                            activeRegexError != nil
+                                ? Color.red.opacity(0.55)
+                                : (findFieldFocused ? theme.accent.opacity(0.55) : theme.hairline),
+                            lineWidth: 1
+                        )
                 )
 
-                Button {
-                    caseSensitive.toggle()
-                } label: {
-                    Text("Aa")
-                        .font(.system(size: 12, weight: .semibold, design: .rounded))
-                        .foregroundStyle(caseSensitive ? theme.accent : theme.mutedInk)
-                        .frame(width: 32, height: 32)
-                        .background(
-                            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                .fill(caseSensitive ? theme.accent.opacity(0.14) : Color.clear)
-                        )
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                .strokeBorder(caseSensitive ? theme.accent.opacity(0.35) : theme.hairline, lineWidth: 0.8)
-                        )
+                HStack(spacing: 4) {
+                    optionToggle(
+                        label: "Aa",
+                        isOn: $caseSensitive,
+                        accessibilityLabel: String(localized: "Match Case"),
+                        identifier: "leafspan.editor.find.caseSensitive"
+                    )
+                    optionToggle(
+                        label: "ab",
+                        isOn: $wholeWord,
+                        accessibilityLabel: String(localized: "Whole Word"),
+                        identifier: "leafspan.editor.find.wholeWord"
+                    )
+                    optionToggle(
+                        label: ".*",
+                        isOn: $useRegex,
+                        accessibilityLabel: String(localized: "Regular Expression"),
+                        identifier: "leafspan.editor.find.useRegex"
+                    )
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel(String(localized: "Match Case"))
-                .accessibilityAddTraits(caseSensitive ? [.isSelected] : [])
-                .accessibilityIdentifier("leafspan.editor.find.caseSensitive")
 
                 HStack(spacing: 2) {
                     Button(action: onPrevious) {
@@ -219,6 +369,22 @@ struct IPadEditorFindBar: View {
                     .foregroundStyle(theme.accent)
                     .keyboardShortcut(.cancelAction)
                     .accessibilityIdentifier("leafspan.editor.find.done")
+            }
+
+            if let activeRegexError {
+                HStack(spacing: 6) {
+                    Color.clear
+                        .frame(width: 28, height: 1)
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(Color.red.opacity(0.85))
+                    Text(activeRegexError)
+                        .font(.system(size: 12))
+                        .foregroundStyle(Color.red.opacity(0.9))
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
+                .accessibilityIdentifier("leafspan.editor.find.regexErrorMessage")
             }
 
             if showsReplace {
@@ -305,5 +471,34 @@ struct IPadEditorFindBar: View {
         .onChange(of: focusTrigger) { _, _ in
             DispatchQueue.main.async { findFieldFocused = true }
         }
+    }
+
+    private func optionToggle(
+        label: String,
+        isOn: Binding<Bool>,
+        accessibilityLabel: String,
+        identifier: String
+    ) -> some View {
+        Button {
+            isOn.wrappedValue.toggle()
+        } label: {
+            Text(label)
+                .font(.system(size: 12, weight: .semibold, design: .rounded))
+                .foregroundStyle(isOn.wrappedValue ? theme.accent : theme.mutedInk)
+                .frame(width: 32, height: 32)
+                .contentShape(Rectangle())
+                .background(
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .fill(isOn.wrappedValue ? theme.accent.opacity(0.14) : Color.clear)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .strokeBorder(isOn.wrappedValue ? theme.accent.opacity(0.35) : theme.hairline, lineWidth: 0.8)
+                )
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(accessibilityLabel)
+        .accessibilityAddTraits(isOn.wrappedValue ? [.isSelected] : [])
+        .accessibilityIdentifier(identifier)
     }
 }

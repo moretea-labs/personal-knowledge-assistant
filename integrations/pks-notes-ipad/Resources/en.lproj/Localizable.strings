@@ -1050,3 +1050,8 @@
 "Verify your identity to restore “%@”." = "Verify your identity to restore “%@”.";
 "Verify your identity to permanently delete “%@”." = "Verify your identity to permanently delete “%@”.";
 "Verify your identity to permanently delete locked items from Recently Deleted." = "Verify your identity to permanently delete locked items from Recently Deleted.";
+
+/* Markdown Editor Find & Replace */
+"Whole Word" = "Whole Word";
+"Regular Expression" = "Regular Expression";
+"Invalid regular expression" = "Invalid regular expression";

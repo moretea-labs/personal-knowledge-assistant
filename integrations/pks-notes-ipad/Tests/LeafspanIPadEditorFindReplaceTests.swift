@@ -129,4 +129,100 @@ final class LeafspanIPadEditorFindReplaceTests: XCTestCase {
         XCTAssertFalse(session.isPresented)
         XCTAssertTrue(session.matches(in: text).isEmpty)
     }
+
+    func testWholeWordMatchingRespectsBoundariesAndAdvancesPastPartialHit() {
+        let text = "notes my_note scat cat note. (note)"
+        let matches = IPadEditorFindReplaceEngine.matches(
+            for: "note",
+            in: text,
+            caseSensitive: false,
+            wholeWord: true
+        )
+        let ns = text as NSString
+        XCTAssertEqual(matches.map { ns.substring(with: $0) }, ["note", "note"])
+        XCTAssertEqual(matches.map(\.location), [23, 30])
+
+        let catMatches = IPadEditorFindReplaceEngine.matches(
+            for: "cat",
+            in: text,
+            caseSensitive: true,
+            wholeWord: true
+        )
+        XCTAssertEqual(catMatches.count, 1)
+        XCTAssertEqual(catMatches.first?.location, 19)
+    }
+
+    func testRegexMatchingValidationCaptureReplaceAndZeroLengthGuard() {
+        XCTAssertNil(IPadEditorFindReplaceEngine.validateRegex(#"(\w+):(\d+)"#, useRegex: true))
+        XCTAssertNotNil(IPadEditorFindReplaceEngine.validateRegex("[unclosed", useRegex: true))
+        XCTAssertNil(IPadEditorFindReplaceEngine.validateRegex("[unclosed", useRegex: false))
+
+        let invalidMatches = IPadEditorFindReplaceEngine.matches(
+            for: "[unclosed",
+            in: "hello [unclosed world",
+            caseSensitive: false,
+            useRegex: true
+        )
+        XCTAssertTrue(invalidMatches.isEmpty)
+
+        // Zero-length regexes must not emit empty matches or corrupt text.
+        XCTAssertTrue(IPadEditorFindReplaceEngine.matches(
+            for: "a*",
+            in: "bbb",
+            caseSensitive: false,
+            useRegex: true
+        ).isEmpty)
+
+        let text = "item:12 and tag:34"
+        guard let replacedOne = IPadEditorFindReplaceEngine.replacingMatch(
+            at: 0,
+            in: text,
+            query: #"(\w+):(\d+)"#,
+            replacement: "$1=$2",
+            caseSensitive: false,
+            useRegex: true
+        ) else {
+            return XCTFail("Expected regex capture replacement")
+        }
+        XCTAssertEqual(replacedOne.updated, "item=12 and tag:34")
+        XCTAssertEqual(replacedOne.matches.count, 1)
+
+        guard let replacedAll = IPadEditorFindReplaceEngine.replacingAll(
+            in: text,
+            query: #"(\w+):(\d+)"#,
+            replacement: "$1=$2",
+            caseSensitive: false,
+            useRegex: true
+        ) else {
+            return XCTFail("Expected regex replaceAll")
+        }
+        XCTAssertEqual(replacedAll.updated, "item=12 and tag=34")
+        XCTAssertEqual(replacedAll.replacedCount, 2)
+    }
+
+    func testFindSessionWholeWordRegexAndErrorState() {
+        var session = IPadMarkdownFindSession()
+        let text = "note notes note-2 item:10"
+        session.query = "note"
+        session.wholeWord = true
+        let first = session.open(in: text)
+        XCTAssertEqual(first, NSRange(location: 0, length: 4))
+        XCTAssertEqual(session.matches(in: text).count, 2)
+        XCTAssertNil(session.regexError)
+
+        session.useRegex = true
+        session.wholeWord = false
+        session.query = "[unclosed"
+        XCTAssertNotNil(session.regexError)
+        XCTAssertTrue(session.matches(in: text).isEmpty)
+
+        session.query = #"item:(\d+)"#
+        XCTAssertNil(session.regexError)
+        XCTAssertEqual(session.resetForQueryOrCaseChange(in: text), NSRange(location: 18, length: 7))
+        session.replacement = "id=$1"
+        XCTAssertEqual(session.replaceAll(in: text), "note notes note-2 id=10")
+
+        session.dismiss()
+        XCTAssertNil(session.regexError)
+    }
 }

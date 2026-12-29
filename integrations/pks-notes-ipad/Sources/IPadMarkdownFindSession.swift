@@ -6,16 +6,29 @@ struct IPadMarkdownFindSession: Equatable {
     var query = ""
     var replacement = ""
     var caseSensitive = false
+    var wholeWord = false
+    var useRegex = false
     var showsReplaceRow = false
     var matchIndex = 0
     var focusSequence: UInt64 = 0
+
+    var regexError: String? {
+        guard isPresented else { return nil }
+        return IPadEditorFindReplaceEngine.validateRegex(
+            query,
+            caseSensitive: caseSensitive,
+            useRegex: useRegex
+        )
+    }
 
     func matches(in text: String) -> [NSRange] {
         guard isPresented else { return [] }
         return IPadEditorFindReplaceEngine.matches(
             for: query,
             in: text,
-            caseSensitive: caseSensitive
+            caseSensitive: caseSensitive,
+            wholeWord: wholeWord,
+            useRegex: useRegex
         )
     }
 
@@ -25,7 +38,9 @@ struct IPadMarkdownFindSession: Equatable {
         let found = IPadEditorFindReplaceEngine.matches(
             for: query,
             in: text,
-            caseSensitive: caseSensitive
+            caseSensitive: caseSensitive,
+            wholeWord: wholeWord,
+            useRegex: useRegex
         )
         guard !found.isEmpty else { return nil }
         matchIndex = IPadEditorFindReplaceEngine.clampedIndex(matchIndex, count: found.count)
@@ -56,7 +71,9 @@ struct IPadMarkdownFindSession: Equatable {
             in: text,
             query: query,
             replacement: replacement,
-            caseSensitive: caseSensitive
+            caseSensitive: caseSensitive,
+            wholeWord: wholeWord,
+            useRegex: useRegex
         ) else { return nil }
         matchIndex = result.nextIndex
         let scrollTo = result.matches.isEmpty ? nil : result.matches[result.nextIndex]
@@ -68,7 +85,9 @@ struct IPadMarkdownFindSession: Equatable {
             in: text,
             query: query,
             replacement: replacement,
-            caseSensitive: caseSensitive
+            caseSensitive: caseSensitive,
+            wholeWord: wholeWord,
+            useRegex: useRegex
         ) else { return nil }
         matchIndex = 0
         return result.updated

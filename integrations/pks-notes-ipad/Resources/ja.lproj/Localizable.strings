@@ -1050,3 +1050,8 @@
 "Verify your identity to restore “%@”." = "本人確認して「%@」を復元します。";
 "Verify your identity to permanently delete “%@”." = "本人確認して「%@」を完全に削除します。";
 "Verify your identity to permanently delete locked items from Recently Deleted." = "本人確認して「最近削除した項目」からロックされた項目を完全に削除します。";
+
+/* Markdown Editor Find & Replace */
+"Whole Word" = "単語単位";
+"Regular Expression" = "正規表現";
+"Invalid regular expression" = "無効な正規表現";
