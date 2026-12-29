@@ -217,4 +217,136 @@ final class MermaidToLeafnoteConverterTests: XCTestCase {
             XCTAssertEqual(try String(contentsOf: regularFile, encoding: .utf8), "# Note")
         }
     }
+
+    func testTrilingualDefaultTitlesAndJapaneseFallbackLeafnoteCreation() async throws {
+        XCTAssertEqual(
+            LeafspanMermaidToLeafnoteConverter.defaultPackageBaseTitle(forNoteStem: "Design", language: .english),
+            "Design Flowchart"
+        )
+        XCTAssertEqual(
+            LeafspanMermaidToLeafnoteConverter.defaultPackageBaseTitle(forNoteStem: "Design", language: .simplifiedChinese),
+            "Design 流程图"
+        )
+        XCTAssertEqual(
+            LeafspanMermaidToLeafnoteConverter.defaultPackageBaseTitle(forNoteStem: "Design", language: .japanese),
+            "Design フローチャート"
+        )
+        XCTAssertEqual(
+            LeafspanMermaidToLeafnoteConverter.defaultPackageBaseTitle(forNoteStem: "   ", language: .japanese),
+            "フローチャートキャンバス"
+        )
+
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("leafspan-mermaid-ja-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let emptyFlow = try await LeafspanMermaidToLeafnoteConverter.createLeafnotePackage(
+            fromMermaid: "sequenceDiagram\nA->>B: Ping",
+            baseTitle: "",
+            in: dir,
+            language: .japanese
+        )
+        XCTAssertEqual(emptyFlow.lastPathComponent, "フローチャート.leafnote")
+
+        let unnamedCanvas = try await LeafspanMermaidToLeafnoteConverter.createLeafnotePackage(
+            fromMermaid: "flowchart TD\nA[Start] --> B[End]",
+            baseTitle: "..",
+            in: dir,
+            language: .japanese
+        )
+        XCTAssertEqual(unnamedCanvas.lastPathComponent, "フローチャートキャンバス.leafnote")
+    }
+
+    func testMermaidEmbedHelperInsertsAfterFenceDeduplicatesAndGuardsTraversal() throws {
+        let fm = FileManager.default
+        let dir = fm.temporaryDirectory
+            .appendingPathComponent("leafspan-mermaid-embed-\(UUID().uuidString)", isDirectory: true)
+        let outside = fm.temporaryDirectory
+            .appendingPathComponent("leafspan-mermaid-outside-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        try fm.createDirectory(at: outside, withIntermediateDirectories: true)
+        defer {
+            try? fm.removeItem(at: dir)
+            try? fm.removeItem(at: outside)
+        }
+
+        let mermaid = "flowchart LR\n    A --> B"
+        let markdown = """
+        # Section 1
+
+        flowchart LR
+            A --> B
+
+        ```mermaid
+        flowchart LR
+            A --> B
+        ```
+
+        # Section 2
+        """
+        let embedded = LeafspanMermaidEmbedHelper.insertingEmbed(
+            "![[Demo Flowchart.leafnote]]",
+            afterMermaid: mermaid,
+            in: markdown
+        )
+        let expectedRange = try XCTUnwrap(embedded.range(of: "```mermaid\nflowchart LR\n    A --> B\n```\n\n![[Demo Flowchart.leafnote]]"))
+        let section2Range = try XCTUnwrap(embedded.range(of: "# Section 2"))
+        XCTAssertLessThan(expectedRange.upperBound, section2Range.lowerBound)
+        XCTAssertEqual(
+            LeafspanMermaidEmbedHelper.insertingEmbed("![[Demo Flowchart.leafnote]]", afterMermaid: mermaid, in: embedded),
+            embedded
+        )
+
+        // Not present on disk yet -> returns nil.
+        XCTAssertNil(
+            LeafspanMermaidEmbedHelper.existingEmbeddedLeafnote(
+                afterMermaid: mermaid,
+                in: embedded,
+                directory: dir,
+                fileManager: fm
+            )
+        )
+
+        // Local package present -> detected (including #page-1|Alias suffix).
+        let packageURL = dir.appendingPathComponent("Demo Flowchart.leafnote", isDirectory: true)
+        try fm.createDirectory(at: packageURL, withIntermediateDirectories: true)
+        let aliased = embedded.replacingOccurrences(
+            of: "![[Demo Flowchart.leafnote]]",
+            with: "![[Demo Flowchart.leafnote#page-1|Flow]]"
+        )
+        XCTAssertEqual(
+            LeafspanMermaidEmbedHelper.existingEmbeddedLeafnote(
+                afterMermaid: mermaid,
+                in: aliased,
+                directory: dir,
+                fileManager: fm
+            )?.standardizedFileURL,
+            packageURL.standardizedFileURL
+        )
+
+        // Traversal or symlink targets must be rejected.
+        let outsidePkg = outside.appendingPathComponent("Escape.leafnote", isDirectory: true)
+        try fm.createDirectory(at: outsidePkg, withIntermediateDirectories: true)
+        let symlinkPkg = dir.appendingPathComponent("Linked.leafnote", isDirectory: true)
+        try fm.createSymbolicLink(at: symlinkPkg, withDestinationURL: outsidePkg)
+        let traversalDoc = "~~~mermaid\nflowchart LR\nA --> B\n~~~\n\n![[../Escape.leafnote]]\n"
+        XCTAssertNil(
+            LeafspanMermaidEmbedHelper.existingEmbeddedLeafnote(
+                afterMermaid: "flowchart LR\nA --> B",
+                in: traversalDoc,
+                directory: dir,
+                fileManager: fm
+            )
+        )
+        let symlinkDoc = "~~~mermaid\nflowchart LR\nA --> B\n~~~\n\n![[Linked.leafnote]]\n"
+        XCTAssertNil(
+            LeafspanMermaidEmbedHelper.existingEmbeddedLeafnote(
+                afterMermaid: "flowchart LR\nA --> B",
+                in: symlinkDoc,
+                directory: dir,
+                fileManager: fm
+            )
+        )
+    }
 }

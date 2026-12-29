@@ -18,6 +18,7 @@ struct MarkdownFilePreview: View {
     @Environment(\.undoManager) private var undoManager
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.locale) private var locale
     @EnvironmentObject private var appearance: IPadAppearanceStore
     @EnvironmentObject private var workspace: IPadWorkspaceCoordinator
     @EnvironmentObject private var foundation: IPadWorkspaceFoundationState
@@ -605,17 +606,19 @@ struct MarkdownFilePreview: View {
 
     private func insertLinkedSketch(template: LeafspanHandwrittenStarterTemplate = .flowchart) {
         IPadMarkdownPreviewActionRouter.insertLinkedSketch(
-            template: template, sourceURL: url, workspace: workspace,
-            foundation: foundation, appendSnippet: { appendMarkdownSnippet($0) }
+            template: template, sourceURL: url, language: LeafspanStudyLanguage.resolve(locale: locale),
+            workspace: workspace, foundation: foundation, appendSnippet: { appendMarkdownSnippet($0) }
         )
     }
 
     private func convertMermaidToInteractiveCanvas(_ mermaidSource: String) {
         IPadMarkdownPreviewActionRouter.convertMermaidToInteractiveCanvas(
-            mermaidSource, sourceURL: url, isCompact: horizontalSizeClass == .compact,
+            mermaidSource, sourceURL: url, currentMarkdown: { document.draft },
+            language: LeafspanStudyLanguage.resolve(locale: locale),
+            isCompact: horizontalSizeClass == .compact,
             workspace: workspace, foundation: foundation, purchases: purchases,
             showProPaywall: { showsProPaywall = true },
-            appendSnippet: { appendMarkdownSnippet($0) },
+            commitEdit: { before, after in commitProgrammaticDraftEdit(before: before, after: after) },
             onError: { mermaidConversionError = $0 }
         )
     }

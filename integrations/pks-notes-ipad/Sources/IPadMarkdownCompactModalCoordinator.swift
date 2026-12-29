@@ -129,13 +129,13 @@ enum IPadMarkdownPreviewActionRouter {
     static func insertLinkedSketch(
         template: LeafspanHandwrittenStarterTemplate,
         sourceURL: URL,
+        language: LeafspanStudyLanguage = IPadPDFDocumentHelpers.resolvedDigestLanguage(),
         workspace: IPadWorkspaceCoordinator,
         foundation: IPadWorkspaceFoundationState,
         appendSnippet: @escaping (String) -> Void
     ) {
-        let studyLanguage = LeafspanStudyLanguage.resolve()
         let suffix: String
-        switch (template, studyLanguage) {
+        switch (template, language) {
         case (.flowchart, .english): suffix = " Flowchart"
         case (.flowchart, .simplifiedChinese): suffix = " 流程图"
         case (.flowchart, .japanese): suffix = " フローチャート"
@@ -165,30 +165,51 @@ enum IPadMarkdownPreviewActionRouter {
     static func convertMermaidToInteractiveCanvas(
         _ mermaidSource: String,
         sourceURL: URL,
+        currentMarkdown: @escaping () -> String,
+        language: LeafspanStudyLanguage = IPadPDFDocumentHelpers.resolvedDigestLanguage(),
         isCompact: Bool,
         workspace: IPadWorkspaceCoordinator,
         foundation: IPadWorkspaceFoundationState,
         purchases: LeafspanProPurchases,
         showProPaywall: () -> Void,
-        appendSnippet: @escaping (String) -> Void,
+        commitEdit: @escaping (_ before: String, _ after: String) -> Void,
         onError: @escaping (String) -> Void
     ) {
         guard purchases.allows(.whiteboardStudio) else {
             showProPaywall()
             return
         }
+        let initialMarkdown = currentMarkdown()
         Task { @MainActor in
             do {
-                let doc = try await IPadMermaidCanvasBridge.convert(
+                let result = try await IPadMermaidCanvasBridge.convert(
                     mermaidSource: mermaidSource,
                     sourceMarkdownURL: sourceURL,
-                    workspace: workspace,
-                    appendSnippet: appendSnippet
+                    currentMarkdown: initialMarkdown,
+                    language: language
                 )
-                if isCompact {
-                    workspace.selectedDocument = doc
-                } else {
-                    foundation.activateCompanion(doc)
+                if workspace.document(withID: result.document.id) == nil {
+                    workspace.registerCreatedDocument(
+                        at: result.document.url,
+                        kind: .handwritten,
+                        selectImmediately: isCompact
+                    )
+                } else if isCompact {
+                    workspace.selectedDocument = result.document
+                }
+                if result.createdNew, let embed = result.embedWikilink {
+                    let latest = currentMarkdown()
+                    let updated = LeafspanMermaidEmbedHelper.insertingEmbed(
+                        embed,
+                        afterMermaid: mermaidSource,
+                        in: latest
+                    )
+                    if updated != latest {
+                        commitEdit(latest, updated)
+                    }
+                }
+                if !isCompact {
+                    foundation.activateCompanion(result.document)
                 }
             } catch {
                 onError(error.localizedDescription)

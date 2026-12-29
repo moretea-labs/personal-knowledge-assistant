@@ -504,25 +504,51 @@ struct IPadMarkdownV14SheetsModifier: ViewModifier {
 }
 
 enum IPadMermaidCanvasBridge {
-    @MainActor
+    struct ConversionResult: Equatable, Sendable {
+        let document: LeafspanDocument
+        let embedWikilink: String?
+        let createdNew: Bool
+    }
+
     static func convert(
         mermaidSource: String,
         sourceMarkdownURL: URL,
-        workspace: IPadWorkspaceCoordinator,
-        appendSnippet: (String) -> Void
-    ) async throws -> LeafspanDocument {
-        let baseTitle = sourceMarkdownURL.deletingPathExtension().lastPathComponent
+        currentMarkdown: String,
+        language: LeafspanStudyLanguage = IPadPDFDocumentHelpers.resolvedDigestLanguage(),
+        fileManager: FileManager = .default
+    ) async throws -> ConversionResult {
         let folder = sourceMarkdownURL.deletingLastPathComponent()
-        let isChinese = Locale.preferredLanguages.first?.hasPrefix("zh") == true
+        if let existingURL = LeafspanMermaidEmbedHelper.existingEmbeddedLeafnote(
+            afterMermaid: mermaidSource,
+            in: currentMarkdown,
+            directory: folder,
+            fileManager: fileManager
+        ) {
+            return ConversionResult(
+                document: LeafspanDocument(url: existingURL, kind: .handwritten),
+                embedWikilink: nil,
+                createdNew: false
+            )
+        }
+
+        let stem = sourceMarkdownURL.deletingPathExtension().lastPathComponent
+        let baseTitle = LeafspanMermaidToLeafnoteConverter.defaultPackageBaseTitle(
+            forNoteStem: stem,
+            language: language
+        )
         let createdURL = try await LeafspanMermaidToLeafnoteConverter.createLeafnotePackage(
             fromMermaid: mermaidSource,
             baseTitle: baseTitle,
             in: folder,
-            chinese: isChinese
+            language: language,
+            fileManager: fileManager
         )
-        appendSnippet("\n![[\(createdURL.lastPathComponent)]]\n")
-        workspace.refresh()
-        return LeafspanDocument(url: createdURL, kind: .handwritten)
+        let embed = LeafspanCrossDocumentLinkBuilder.wikilink(for: createdURL)
+        return ConversionResult(
+            document: LeafspanDocument(url: createdURL, kind: .handwritten),
+            embedWikilink: embed,
+            createdNew: true
+        )
     }
 
     static func mindMapUndoActionName(_ action: LeafspanMindMapEditAction) -> String {

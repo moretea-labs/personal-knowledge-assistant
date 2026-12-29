@@ -1039,4 +1039,62 @@ final class LeafspanIPadEditorialReaderTests: XCTestCase {
         XCTAssertTrue(card.title.contains(bareRef))
         XCTAssertEqual(IPadHandwrittenOCRGeometry.extractFirstPDFReference(from: card.title)?.page, 12)
     }
+
+    func testMermaidCanvasBridgeInsertsBelowFenceLocalizesJapaneseAndDeduplicatesRepeatConversion() async throws {
+        let fm = FileManager.default
+        let dir = fm.temporaryDirectory
+            .appendingPathComponent("LeafspanIPadMermaidBridge-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: dir) }
+
+        let noteURL = dir.appendingPathComponent("Architecture.md")
+        let mermaid = "flowchart LR\n    A[Input] --> B[Output]"
+        let initialMarkdown = """
+        # Overview
+
+        ```mermaid
+        \(mermaid)
+        ```
+
+        # Trailing Section
+        """
+        try Data(initialMarkdown.utf8).write(to: noteURL)
+
+        let first = try await IPadMermaidCanvasBridge.convert(
+            mermaidSource: mermaid,
+            sourceMarkdownURL: noteURL,
+            currentMarkdown: initialMarkdown,
+            language: .japanese,
+            fileManager: fm
+        )
+        XCTAssertTrue(first.createdNew)
+        XCTAssertEqual(first.document.url.lastPathComponent, "Architecture フローチャート.leafnote")
+        XCTAssertEqual(first.embedWikilink, "![[Architecture フローチャート.leafnote]]")
+
+        let embed = try XCTUnwrap(first.embedWikilink)
+        let updatedMarkdown = LeafspanMermaidEmbedHelper.insertingEmbed(
+            embed,
+            afterMermaid: mermaid,
+            in: initialMarkdown
+        )
+        let embedIndex = try XCTUnwrap(updatedMarkdown.range(of: embed)?.lowerBound)
+        let trailingIndex = try XCTUnwrap(updatedMarkdown.range(of: "# Trailing Section")?.lowerBound)
+        XCTAssertLessThan(embedIndex, trailingIndex)
+
+        let second = try await IPadMermaidCanvasBridge.convert(
+            mermaidSource: mermaid,
+            sourceMarkdownURL: noteURL,
+            currentMarkdown: updatedMarkdown,
+            language: .japanese,
+            fileManager: fm
+        )
+        XCTAssertFalse(second.createdNew)
+        XCTAssertNil(second.embedWikilink)
+        XCTAssertEqual(second.document.url.standardizedFileURL, first.document.url.standardizedFileURL)
+
+        let leafnoteCount = try fm.contentsOfDirectory(atPath: dir.path)
+            .filter { $0.hasSuffix(".leafnote") }
+            .count
+        XCTAssertEqual(leafnoteCount, 1)
+    }
 }

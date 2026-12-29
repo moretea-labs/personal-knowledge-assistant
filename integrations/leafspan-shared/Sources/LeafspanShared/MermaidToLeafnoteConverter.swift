@@ -139,6 +139,25 @@ public enum LeafspanMermaidToLeafnoteConverter {
         chinese: Bool = false,
         fileManager: FileManager = .default
     ) async throws -> URL {
+        try await createLeafnotePackage(
+            fromMermaid: source,
+            baseTitle: baseTitle,
+            in: directory,
+            language: chinese ? .simplifiedChinese : .english,
+            fileManager: fileManager
+        )
+    }
+
+    /// Creates a non-colliding `.leafnote` package populated with the converted Mermaid flowchart,
+    /// using trilingual EN/ZH/JA fallback titles and starter nodes when the block has no flowchart nodes.
+    @discardableResult
+    public static func createLeafnotePackage(
+        fromMermaid source: String,
+        baseTitle: String,
+        in directory: URL,
+        language: LeafspanStudyLanguage,
+        fileManager: FileManager = .default
+    ) async throws -> URL {
         let pageID = LeafspanInkPageID(rawValue: "page-1")
         let canvasSize = LeafspanInkPaperPreset.infinite.canvasSize(orientation: .landscape)
         let parsed = parseFlowchart(source: source, pageID: pageID, canvasSize: canvasSize)
@@ -147,7 +166,7 @@ public enum LeafspanMermaidToLeafnoteConverter {
             return try await LeafspanCrossDocumentLinkBuilder.createEmbeddedFlowchartPackage(
                 baseTitle: baseTitle,
                 in: directory,
-                chinese: chinese,
+                language: language,
                 fileManager: fileManager
             )
         }
@@ -156,7 +175,7 @@ public enum LeafspanMermaidToLeafnoteConverter {
             directory,
             fileManager: fileManager
         )
-        let fallback = chinese ? "流程图画布" : "Flowchart Canvas"
+        let fallback = fallbackCanvasTitle(language: language)
         let candidate = LeafspanCrossDocumentLinkBuilder.uniqueLeafnotePackageURL(
             baseTitle: baseTitle,
             fallbackTitle: fallback,
@@ -173,6 +192,30 @@ public enum LeafspanMermaidToLeafnoteConverter {
         let store = LeafspanInkPackageStore(rootURL: candidate)
         try await store.createDocument(descriptor)
         return candidate
+    }
+
+    /// Returns a localized default package base title for a Mermaid-derived `.leafnote` whiteboard.
+    public static func defaultPackageBaseTitle(
+        forNoteStem stem: String?,
+        language: LeafspanStudyLanguage
+    ) -> String {
+        let trimmed = stem?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard !trimmed.isEmpty else {
+            return fallbackCanvasTitle(language: language)
+        }
+        switch language {
+        case .english: return "\(trimmed) Flowchart"
+        case .simplifiedChinese: return "\(trimmed) 流程图"
+        case .japanese: return "\(trimmed) フローチャート"
+        }
+    }
+
+    private static func fallbackCanvasTitle(language: LeafspanStudyLanguage) -> String {
+        switch language {
+        case .english: return "Flowchart Canvas"
+        case .simplifiedChinese: return "流程图画布"
+        case .japanese: return "フローチャートキャンバス"
+        }
     }
 
     private static func extractGraph(from source: String) -> ExtractedGraph {
@@ -668,5 +711,157 @@ public enum LeafspanMermaidToLeafnoteConverter {
         }
         let cleanID = token.components(separatedBy: CharacterSet.whitespaces).first ?? token
         return RawNode(id: cleanID, title: cleanID, shape: .rounded)
+    }
+}
+
+/// Shared Markdown placement and deduplication helpers for Mermaid-to-`.leafnote` embeds.
+public enum LeafspanMermaidEmbedHelper {
+    private struct LineSlice {
+        let end: String.Index
+        let trimmed: String
+    }
+
+    /// Finds the closing fence line end for a fenced Mermaid block matching `mermaidSource`.
+    public static func closingLineEnd(
+        for mermaidSource: String,
+        in markdown: String
+    ) -> String.Index? {
+        let targetLines = mermaidSource
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .split(separator: "\n", omittingEmptySubsequences: false)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+        guard !targetLines.isEmpty else { return nil }
+
+        let slices = lineSlices(in: markdown)
+        for i in slices.indices {
+            guard slices[i].trimmed == targetLines[0],
+                  hasPrecedingFence(before: i, in: slices),
+                  let closingIndex = matchClosingFence(targetLines: targetLines, from: i, in: slices) else {
+                continue
+            }
+            return slices[closingIndex].end
+        }
+        return nil
+    }
+
+    /// Returns an already-linked `.leafnote` immediately following `mermaidSource` if present in `directory`.
+    public static func existingEmbeddedLeafnote(
+        afterMermaid mermaidSource: String,
+        in markdown: String,
+        directory: URL,
+        fileManager: FileManager = .default
+    ) -> URL? {
+        guard let closeEnd = closingLineEnd(for: mermaidSource, in: markdown) else { return nil }
+        let trailing = markdown[closeEnd...]
+            .split(separator: "\n", omittingEmptySubsequences: false)
+            .prefix(4)
+        for rawLine in trailing {
+            let line = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !line.isEmpty else { continue }
+            guard let filename = embeddedLeafnoteFilename(from: line) else { break }
+            let candidate = directory.appendingPathComponent(filename, isDirectory: true)
+            guard !LeafspanPathSecurity.isSymbolicLink(at: candidate, fileManager: fileManager) else {
+                break
+            }
+            if fileManager.fileExists(atPath: candidate.path),
+               case .failure = LeafspanPathSecurity.validateContainedURL(
+                   candidate,
+                   in: directory,
+                   allowSymlinks: false,
+                   fileManager: fileManager
+               ) {
+                break
+            }
+            if LeafspanCoordinatedFileIO.hasExistingItemOrPlaceholder(at: candidate, fileManager: fileManager) {
+                return candidate
+            }
+            break
+        }
+        return nil
+    }
+
+    /// Inserts `embed` right after the Mermaid block's closing fence (or appends if unmatched),
+    /// returning `markdown` unchanged when `embed` is already present.
+    public static func insertingEmbed(
+        _ embed: String,
+        afterMermaid mermaidSource: String,
+        in markdown: String
+    ) -> String {
+        if markdown.contains(embed) { return markdown }
+        if let lineEnd = closingLineEnd(for: mermaidSource, in: markdown) {
+            var next = markdown
+            next.insert(contentsOf: "\n\n\(embed)\n", at: lineEnd)
+            return next
+        }
+        let separator = markdown.hasSuffix("\n") ? "\n" : "\n\n"
+        return "\(markdown)\(separator)\(embed)\n"
+    }
+
+    private static func lineSlices(in markdown: String) -> [LineSlice] {
+        var slices: [LineSlice] = []
+        var idx = markdown.startIndex
+        while idx < markdown.endIndex {
+            let lineEnd = markdown[idx...].firstIndex(of: "\n") ?? markdown.endIndex
+            let rawLine = markdown[idx..<lineEnd].replacingOccurrences(of: "\r", with: "")
+            slices.append(LineSlice(end: lineEnd, trimmed: rawLine.trimmingCharacters(in: .whitespaces)))
+            if lineEnd == markdown.endIndex { break }
+            idx = markdown.index(after: lineEnd)
+        }
+        return slices
+    }
+
+    private static func hasPrecedingFence(before index: Int, in slices: [LineSlice]) -> Bool {
+        var back = index - 1
+        while back >= 0 && slices[back].trimmed.isEmpty {
+            back -= 1
+        }
+        guard back >= 0 else { return false }
+        let opener = slices[back].trimmed
+        return opener.hasPrefix("```") || opener.hasPrefix("~~~")
+    }
+
+    private static func matchClosingFence(
+        targetLines: [String],
+        from startIndex: Int,
+        in slices: [LineSlice]
+    ) -> Int? {
+        var cursor = startIndex
+        for targetLine in targetLines {
+            while cursor < slices.count && slices[cursor].trimmed.isEmpty {
+                cursor += 1
+            }
+            guard cursor < slices.count, slices[cursor].trimmed == targetLine else {
+                return nil
+            }
+            cursor += 1
+        }
+        while cursor < slices.count {
+            let line = slices[cursor].trimmed
+            if line.hasPrefix("```") || line.hasPrefix("~~~") {
+                return cursor
+            }
+            cursor += 1
+        }
+        return nil
+    }
+
+    private static func embeddedLeafnoteFilename(from trimmedLine: String) -> String? {
+        guard trimmedLine.hasPrefix("![["), let endIdx = trimmedLine.range(of: "]]") else {
+            return nil
+        }
+        let inner = String(trimmedLine[trimmedLine.index(trimmedLine.startIndex, offsetBy: 3)..<endIdx.lowerBound])
+        let targetPart = inner.split(separator: "|", maxSplits: 1).first.map(String.init) ?? inner
+        let filePart = targetPart.split(separator: "#", maxSplits: 1).first.map(String.init) ?? targetPart
+        let trimmedFile = filePart.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmedFile.lowercased().hasSuffix(".leafnote"),
+              !trimmedFile.contains("/"),
+              !trimmedFile.contains("\\"),
+              !trimmedFile.contains("\0"),
+              trimmedFile != ".",
+              trimmedFile != ".." else {
+            return nil
+        }
+        return trimmedFile
     }
 }
