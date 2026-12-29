@@ -274,13 +274,10 @@ enum LocalAttachmentImageCache {
 
 private struct LocalAttachmentImage: View {
     let file: URL
+    @Environment(\.notesLanguage) private var language
     @Environment(\.leafspanRichBlockExpand) private var expandRichBlock
     @State private var image: NSImage?
     @State private var isHovering = false
-
-    private var isChinese: Bool {
-        AppLanguage.current.resolved == .simplifiedChinese
-    }
 
     var body: some View {
         Group {
@@ -309,15 +306,15 @@ private struct LocalAttachmentImage: View {
                     .buttonStyle(.plain)
                     .padding(6)
                     .opacity(isHovering ? 1 : 0.45)
-                    .help(isChinese ? "放大查看图片" : "Expand image")
-                    .accessibilityLabel(isChinese ? "放大查看图片" : "Expand image")
+                    .help(language.localized(en: "Expand image", zh: "放大查看图片", ja: "画像を拡大表示"))
+                    .accessibilityLabel(language.localized(en: "Expand image", zh: "放大查看图片", ja: "画像を拡大表示"))
                     .accessibilityIdentifier("leafspan.image.expand")
                 }
                 .onHover { hovering in
                     isHovering = hovering
                 }
             } else {
-                Label(AppLanguage.current.text("Loading or missing attachment"), systemImage: "photo")
+                Label(language.text("Loading or missing attachment"), systemImage: "photo")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -373,6 +370,7 @@ private struct LocalAttachmentImage: View {
 }
 
 struct LocalLeafnoteEmbedPreview: View {
+    @Environment(\.notesLanguage) private var language
     @Environment(\.openURL) private var openURL
     @Environment(\.openInSecondarySplitPane) private var openInSecondarySplitPane
     let file: URL
@@ -384,8 +382,8 @@ struct LocalLeafnoteEmbedPreview: View {
     @State private var loadFailed = false
     @State private var refreshNonce = 0
 
-    private var isChinese: Bool {
-        AppLanguage.current.resolved == .simplifiedChinese
+    nonisolated static func nodeCountLabel(count: Int, language: AppLanguage) -> String {
+        language.localized(en: "\(count) nodes", zh: "\(count) 个节点", ja: "\(count) ノード")
     }
 
     private var displayTitle: String {
@@ -406,7 +404,7 @@ struct LocalLeafnoteEmbedPreview: View {
                     HStack(spacing: 8) {
                         Image(systemName: "pencil.and.scribble")
                             .foregroundStyle(.secondary)
-                        Text(AppLanguage.current.text("Unable to render .leafnote preview"))
+                        Text(language.text("Unable to render .leafnote preview"))
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
@@ -440,7 +438,7 @@ struct LocalLeafnoteEmbedPreview: View {
                         .foregroundStyle(.secondary)
                 }
                 if nodeCount > 0 {
-                    Text(isChinese ? "\(nodeCount) 个节点" : "\(nodeCount) nodes")
+                    Text(Self.nodeCountLabel(count: nodeCount, language: language))
                         .font(.caption2.monospacedDigit())
                         .foregroundStyle(.secondary)
                 }
@@ -453,8 +451,8 @@ struct LocalLeafnoteEmbedPreview: View {
                         .foregroundStyle(.secondary)
                 }
                 .buttonStyle(.plain)
-                .help(isChinese ? "刷新流程图预览" : "Refresh flowchart preview")
-                .accessibilityLabel(isChinese ? "刷新流程图预览" : "Refresh flowchart preview")
+                .help(language.localized(en: "Refresh flowchart preview", zh: "刷新流程图预览", ja: "フローチャートプレビューを更新"))
+                .accessibilityLabel(language.localized(en: "Refresh flowchart preview", zh: "刷新流程图预览", ja: "フローチャートプレビューを更新"))
                 .accessibilityIdentifier("leafspan.flowchart.preview.refresh")
 
                 if let openInSecondarySplitPane {
@@ -462,7 +460,7 @@ struct LocalLeafnoteEmbedPreview: View {
                         openInSecondarySplitPane(file)
                     } label: {
                         Label(
-                            isChinese ? "分屏编辑" : "Edit Side by Side",
+                            language.localized(en: "Edit Side by Side", zh: "分屏编辑", ja: "並べて編集"),
                             systemImage: "rectangle.split.2x1"
                         )
                         .font(.caption.weight(.medium))
@@ -474,7 +472,7 @@ struct LocalLeafnoteEmbedPreview: View {
                 Button {
                     openURL(file)
                 } label: {
-                    Label(AppLanguage.current.text("Open"), systemImage: "arrow.up.right.square")
+                    Label(language.text("Open"), systemImage: "arrow.up.right.square")
                         .font(.caption.weight(.medium))
                 }
                 .buttonStyle(.plain)

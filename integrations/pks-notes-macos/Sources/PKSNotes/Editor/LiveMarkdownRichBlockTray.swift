@@ -124,6 +124,7 @@ struct MacLiveInlineRichBlockCard: View {
     let onUpdateSource: (String) -> Void
     let onEditTable: (LeafspanLiveMarkdownTable) -> Void
 
+    @Environment(\.notesLanguage) private var language
     @State private var draftSource: String = ""
     @FocusState private var isSourceEditorFocused: Bool
 
@@ -148,7 +149,7 @@ struct MacLiveInlineRichBlockCard: View {
                         HStack(spacing: 4) {
                             Image(systemName: "tablecells.badge.ellipsis")
                                 .font(.system(size: 11, weight: .medium))
-                            Text(isChinese ? "编辑表格" : "Edit Table")
+                            Text(MacLiveRichBlockCopy.editTable(language))
                                 .font(.system(size: 11.5, weight: .medium))
                         }
                         .foregroundStyle(theme.linkColor)
@@ -165,7 +166,7 @@ struct MacLiveInlineRichBlockCard: View {
                         draftSource = rawSource
                         onToggleEditSource()
                     } label: {
-                        Text(isChinese ? "取消" : "Cancel")
+                        Text(MacLiveRichBlockCopy.cancel(language))
                             .font(.system(size: 11.5, weight: .medium))
                             .foregroundStyle(theme.ink.opacity(0.65))
                             .padding(.horizontal, 8)
@@ -193,8 +194,8 @@ struct MacLiveInlineRichBlockCard: View {
                         Image(systemName: isEditingSource ? "checkmark.circle.fill" : "chevron.left.forwardslash.chevron.right")
                             .font(.system(size: 11, weight: .semibold))
                         Text(isEditingSource
-                             ? (isChinese ? "完成" : "Done")
-                             : (isChinese ? "源码" : "Source"))
+                             ? MacLiveRichBlockCopy.done(language)
+                             : MacLiveRichBlockCopy.source(language))
                             .font(.system(size: 11.5, weight: .medium))
                     }
                     .foregroundStyle(isEditingSource ? theme.linkColor : theme.ink.opacity(0.65))
@@ -297,8 +298,7 @@ struct MacLiveInlineRichBlockCard: View {
         case .mermaid(let source):
             LeafspanDiagramSurface(
                 source: source,
-                theme: theme,
-                isChinese: isChinese
+                theme: theme
             )
             .frame(maxWidth: .infinity)
             .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
@@ -324,7 +324,7 @@ struct MacLiveInlineRichBlockCard: View {
         case .mermaid:
             return "Mermaid"
         case .table:
-            return isChinese ? "表格" : "Table"
+            return MacLiveRichBlockCopy.tableLabel(language)
         }
     }
 
@@ -702,6 +702,7 @@ private struct LiveImageThumbnailView: View {
 }
 
 struct LiveMarkdownTableEditorSheet: View {
+    @Environment(\.notesLanguage) private var language
     @State private var table: LeafspanLiveMarkdownTable
     let theme: NotesTheme
     let isChinese: Bool
@@ -711,7 +712,7 @@ struct LiveMarkdownTableEditorSheet: View {
     init(
         initialTable: LeafspanLiveMarkdownTable,
         theme: NotesTheme,
-        isChinese: Bool,
+        isChinese: Bool = false,
         onSave: @escaping (LeafspanLiveMarkdownTable) -> Void,
         onCancel: @escaping () -> Void
     ) {
@@ -725,19 +726,21 @@ struct LiveMarkdownTableEditorSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
-                Text(isChinese ? "可视化表格编辑器" : "Visual Table Editor")
+                Text(MacLiveRichBlockCopy.visualTableEditor(language))
                     .font(.headline)
                 Spacer()
                 Button {
-                    table = table.addingColumn(title: isChinese ? "列 \(table.headers.count + 1)" : "Col \(table.headers.count + 1)")
+                    table = table.addingColumn(
+                        title: MacLiveRichBlockCopy.defaultColumnTitle(index: table.headers.count + 1, language: language)
+                    )
                 } label: {
-                    Label(isChinese ? "加一列" : "Add Column", systemImage: "plus.rectangle.on.rectangle")
+                    Label(MacLiveRichBlockCopy.addColumn(language), systemImage: "plus.rectangle.on.rectangle")
                 }
                 .accessibilityIdentifier("leafspan.tableEditor.addColumn")
                 Button {
                     table = table.addingRow()
                 } label: {
-                    Label(isChinese ? "加一行" : "Add Row", systemImage: "plus")
+                    Label(MacLiveRichBlockCopy.addRow(language), systemImage: "plus")
                 }
                 .accessibilityIdentifier("leafspan.tableEditor.addRow")
             }
@@ -764,8 +767,8 @@ struct LiveMarkdownTableEditorSheet: View {
                                         .font(.system(size: 11))
                                 }
                                 .buttonStyle(.borderless)
-                                .help(isChinese ? "切换对齐方式" : "Cycle Alignment")
-                                .accessibilityLabel(isChinese ? "切换对齐方式" : "Cycle Alignment")
+                                .help(MacLiveRichBlockCopy.cycleAlignment(language))
+                                .accessibilityLabel(MacLiveRichBlockCopy.cycleAlignment(language))
                                 .accessibilityIdentifier("leafspan.tableEditor.col.align.\(col)")
 
                                 if table.headers.count > 1 {
@@ -777,8 +780,8 @@ struct LiveMarkdownTableEditorSheet: View {
                                             .foregroundStyle(.secondary)
                                     }
                                     .buttonStyle(.borderless)
-                                    .help(isChinese ? "删除列" : "Remove Column")
-                                    .accessibilityLabel(isChinese ? "删除列" : "Remove Column")
+                                    .help(MacLiveRichBlockCopy.removeColumn(language))
+                                    .accessibilityLabel(MacLiveRichBlockCopy.removeColumn(language))
                                     .accessibilityIdentifier("leafspan.tableEditor.col.remove.\(col)")
                                 }
                             }
@@ -812,8 +815,8 @@ struct LiveMarkdownTableEditorSheet: View {
                                     .foregroundStyle(.secondary)
                             }
                             .buttonStyle(.borderless)
-                            .help(isChinese ? "删除行" : "Remove Row")
-                            .accessibilityLabel(isChinese ? "删除行" : "Remove Row")
+                            .help(MacLiveRichBlockCopy.removeRow(language))
+                            .accessibilityLabel(MacLiveRichBlockCopy.removeRow(language))
                             .accessibilityIdentifier("leafspan.tableEditor.row.remove.\(rowIdx)")
                         }
                     }
@@ -823,10 +826,10 @@ struct LiveMarkdownTableEditorSheet: View {
 
             HStack {
                 Spacer()
-                Button(isChinese ? "取消" : "Cancel", action: onCancel)
+                Button(MacLiveRichBlockCopy.cancel(language), action: onCancel)
                     .keyboardShortcut(.cancelAction)
                     .accessibilityIdentifier("leafspan.tableEditor.cancel")
-                Button(isChinese ? "应用到文档" : "Apply") {
+                Button(MacLiveRichBlockCopy.apply(language)) {
                     onSave(table)
                 }
                 .keyboardShortcut(.defaultAction)

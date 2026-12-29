@@ -12,9 +12,10 @@ import LeafspanShared
 struct LeafspanDiagramSurface: View {
     let source: String
     let theme: NotesTheme
-    let isChinese: Bool
+    var isChinese: Bool = false
     var maxViewportHeight: CGFloat? = nil
 
+    @Environment(\.notesLanguage) private var language
     @StateObject private var rendererController = LeafspanRichWebBlockController()
     @Environment(\.leafspanDiagramExpand) private var expandDiagram
     @State private var showingSource = false
@@ -68,10 +69,10 @@ struct LeafspanDiagramSurface: View {
             copiedSource = false
         }
         .alert(
-            isChinese ? "操作失败" : "Action failed",
+            LeafspanDiagramCopy.actionFailed(language),
             isPresented: errorBinding
         ) {
-            Button(isChinese ? "好" : "OK", role: .cancel) {
+            Button(LeafspanDiagramCopy.ok(language), role: .cancel) {
                 rendererController.errorMessage = nil
             }
         } message: {
@@ -89,8 +90,8 @@ struct LeafspanDiagramSurface: View {
                 } label: {
                     Label(
                         showingSource
-                            ? (isChinese ? "显示图表" : "Show diagram")
-                            : (isChinese ? "显示源码" : "Show source"),
+                            ? LeafspanDiagramCopy.showDiagram(language)
+                            : LeafspanDiagramCopy.showSource(language),
                         systemImage: showingSource ? "point.3.connected.trianglepath.dotted" : "chevron.left.forwardslash.chevron.right"
                     )
                 }
@@ -100,8 +101,8 @@ struct LeafspanDiagramSurface: View {
                 } label: {
                     Label(
                         copiedSource
-                            ? (isChinese ? "已复制源码" : "Source copied")
-                            : (isChinese ? "复制为代码" : "Copy as code"),
+                            ? LeafspanDiagramCopy.sourceCopied(language)
+                            : LeafspanDiagramCopy.copyAsCode(language),
                         systemImage: copiedSource ? "checkmark" : "doc.on.doc"
                     )
                 }
@@ -113,7 +114,7 @@ struct LeafspanDiagramSurface: View {
                     )
                 } label: {
                     Label(
-                        isChinese ? "生成可拖拽白板并嵌入 (.leafnote)" : "Create Draggable Whiteboard & Embed (.leafnote)",
+                        LeafspanDiagramCopy.convertToWhiteboard(language),
                         systemImage: "arrow.triangle.swap"
                     )
                 }
@@ -123,33 +124,33 @@ struct LeafspanDiagramSurface: View {
                 Button {
                     rendererController.copyRenderedImage()
                 } label: {
-                    Label(isChinese ? "复制图片" : "Copy image", systemImage: "photo.on.rectangle")
+                    Label(LeafspanDiagramCopy.copyImage(language), systemImage: "photo.on.rectangle")
                 }
                 .disabled(showingSource)
 
                 Button {
                     rendererController.exportPNG()
                 } label: {
-                    Label(isChinese ? "导出 PNG" : "Export PNG", systemImage: "square.and.arrow.down")
+                    Label(LeafspanDiagramCopy.exportPNG(language), systemImage: "square.and.arrow.down")
                 }
                 .disabled(showingSource)
 
                 Button {
                     rendererController.exportPDF()
                 } label: {
-                    Label(isChinese ? "导出 PDF" : "Export PDF", systemImage: "doc")
+                    Label(LeafspanDiagramCopy.exportPDF(language), systemImage: "doc")
                 }
                 .disabled(showingSource)
 
                 Button {
                     rendererController.exportSVG()
                 } label: {
-                    Label(isChinese ? "导出 SVG" : "Export SVG", systemImage: "curlybraces.square")
+                    Label(LeafspanDiagramCopy.exportSVG(language), systemImage: "curlybraces.square")
                 }
                 .disabled(showingSource)
             } label: {
                 controlIcon("ellipsis")
-                    .help(isChinese ? "图表操作" : "Diagram actions")
+                    .help(LeafspanDiagramCopy.diagramActions(language))
             }
             .menuStyle(.borderlessButton)
             .menuIndicator(.hidden)
@@ -161,8 +162,8 @@ struct LeafspanDiagramSurface: View {
                 controlIcon("arrow.up.left.and.arrow.down.right")
             }
             .buttonStyle(.plain)
-            .help(isChinese ? "在内容区展开" : "Expand in content area")
-            .accessibilityLabel(isChinese ? "在内容区展开" : "Expand in content area")
+            .help(LeafspanDiagramCopy.expandInContentArea(language))
+            .accessibilityLabel(LeafspanDiagramCopy.expandInContentArea(language))
             .accessibilityIdentifier("leafspan.diagram.expand")
         }
     }
@@ -248,9 +249,10 @@ enum LeafspanDiagramEscapePolicy {
 struct LeafspanDiagramExpandedView: View {
     let source: String
     let theme: NotesTheme
-    let isChinese: Bool
+    var isChinese: Bool = false
     let onClose: () -> Void
 
+    @Environment(\.notesLanguage) private var language
     @StateObject private var rendererController = LeafspanRichWebBlockController()
     @State private var showingSource = false
     @State private var copiedSource = false
@@ -287,7 +289,7 @@ struct LeafspanDiagramExpandedView: View {
                         }
                         .buttonStyle(.plain)
                         .keyboardShortcut("-", modifiers: [])
-                        .help(isChinese ? "缩小 (-)" : "Zoom out (-)")
+                        .help(LeafspanDiagramCopy.zoomOutShortcut(language))
 
                         Button {
                             rendererController.fitDiagramToViewport()
@@ -296,7 +298,7 @@ struct LeafspanDiagramExpandedView: View {
                         }
                         .buttonStyle(.plain)
                         .keyboardShortcut("0", modifiers: [])
-                        .help(isChinese ? "居中适配窗口 (0)" : "Fit to window (0)")
+                        .help(LeafspanDiagramCopy.fitToWindowShortcut(language))
 
                         Button {
                             rendererController.zoomIn()
@@ -305,7 +307,7 @@ struct LeafspanDiagramExpandedView: View {
                         }
                         .buttonStyle(.plain)
                         .keyboardShortcut("=", modifiers: [])
-                        .help(isChinese ? "放大 (+)" : "Zoom in (+)")
+                        .help(LeafspanDiagramCopy.zoomInShortcut(language))
                     }
                     .padding(.trailing, 4)
                 }
@@ -318,8 +320,8 @@ struct LeafspanDiagramExpandedView: View {
                     } label: {
                         Label(
                             showingSource
-                                ? (isChinese ? "显示图表" : "Show diagram")
-                                : (isChinese ? "显示源码" : "Show source"),
+                                ? LeafspanDiagramCopy.showDiagram(language)
+                                : LeafspanDiagramCopy.showSource(language),
                             systemImage: showingSource ? "point.3.connected.trianglepath.dotted" : "chevron.left.forwardslash.chevron.right"
                         )
                     }
@@ -331,8 +333,8 @@ struct LeafspanDiagramExpandedView: View {
                     } label: {
                         Label(
                             copiedSource
-                                ? (isChinese ? "已复制源码" : "Source copied")
-                                : (isChinese ? "复制为代码" : "Copy as code"),
+                                ? LeafspanDiagramCopy.sourceCopied(language)
+                                : LeafspanDiagramCopy.copyAsCode(language),
                             systemImage: copiedSource ? "checkmark" : "doc.on.doc"
                         )
                     }
@@ -343,49 +345,49 @@ struct LeafspanDiagramExpandedView: View {
                         Button {
                             rendererController.copyRenderedImage()
                         } label: {
-                            Label(isChinese ? "复制图片" : "Copy image", systemImage: "photo.on.rectangle")
+                            Label(LeafspanDiagramCopy.copyImage(language), systemImage: "photo.on.rectangle")
                         }
 
                         Button {
                             rendererController.exportPNG()
                         } label: {
-                            Label(isChinese ? "导出 PNG" : "Export PNG", systemImage: "square.and.arrow.down")
+                            Label(LeafspanDiagramCopy.exportPNG(language), systemImage: "square.and.arrow.down")
                         }
 
                         Button {
                             rendererController.exportPDF()
                         } label: {
-                            Label(isChinese ? "导出 PDF" : "Export PDF", systemImage: "doc")
+                            Label(LeafspanDiagramCopy.exportPDF(language), systemImage: "doc")
                         }
 
                         Button {
                             rendererController.exportSVG()
                         } label: {
-                            Label(isChinese ? "导出 SVG" : "Export SVG", systemImage: "curlybraces.square")
+                            Label(LeafspanDiagramCopy.exportSVG(language), systemImage: "curlybraces.square")
                         }
 
                         Button {
                             rendererController.zoomOut()
                         } label: {
-                            Label(isChinese ? "缩小" : "Zoom out", systemImage: "minus.magnifyingglass")
+                            Label(LeafspanDiagramCopy.zoomOut(language), systemImage: "minus.magnifyingglass")
                         }
 
                         Button {
                             rendererController.zoomIn()
                         } label: {
-                            Label(isChinese ? "放大" : "Zoom in", systemImage: "plus.magnifyingglass")
+                            Label(LeafspanDiagramCopy.zoomIn(language), systemImage: "plus.magnifyingglass")
                         }
 
                         Button {
                             rendererController.fitDiagramToViewport()
                         } label: {
-                            Label(isChinese ? "适合窗口" : "Fit to window", systemImage: "arrow.down.right.and.arrow.up.left")
+                            Label(LeafspanDiagramCopy.fitToWindow(language), systemImage: "arrow.down.right.and.arrow.up.left")
                         }
 
                         Button {
                             rendererController.resetZoom()
                         } label: {
-                            Label(isChinese ? "实际大小" : "Actual size", systemImage: "1.magnifyingglass")
+                            Label(LeafspanDiagramCopy.actualSize(language), systemImage: "1.magnifyingglass")
                         }
                     }
                 } label: {
@@ -402,7 +404,7 @@ struct LeafspanDiagramExpandedView: View {
                 }
                 .buttonStyle(.plain)
                 .keyboardShortcut(.cancelAction)
-                .help(isChinese ? "关闭" : "Close")
+                .help(LeafspanDiagramCopy.close(language))
             }
             .padding(.top, 12)
             .padding(.trailing, 12)
@@ -440,7 +442,7 @@ struct LeafspanDiagramExpandedView: View {
             onClose()
         }
         .alert(
-            isChinese ? "操作失败" : "Action failed",
+            LeafspanDiagramCopy.actionFailed(language),
             isPresented: Binding(
                 get: { rendererController.errorMessage != nil },
                 set: { presented in
@@ -450,7 +452,7 @@ struct LeafspanDiagramExpandedView: View {
                 }
             )
         ) {
-            Button(isChinese ? "好" : "OK", role: .cancel) {
+            Button(LeafspanDiagramCopy.ok(language), role: .cancel) {
                 rendererController.errorMessage = nil
             }
         } message: {
@@ -574,7 +576,7 @@ final class LeafspanRichWebBlockController: ObservableObject {
                 case .success(let data):
                     NSPasteboard.general.clearContents()
                     if !NSPasteboard.general.setData(data, forType: .png) {
-                        self?.errorMessage = "Could not copy the rendered diagram."
+                        self?.errorMessage = LeafspanDiagramCopy.couldNotCopyRenderedDiagram(.current)
                     }
                 case .failure(let error):
                     self?.errorMessage = error.localizedDescription
@@ -802,22 +804,42 @@ final class LeafspanRichWebBlockController: ObservableObject {
     }
 }
 
-private enum DiagramExportError: LocalizedError {
+enum DiagramExportError: LocalizedError {
     case rendererUnavailable
     case diagramBoundsUnavailable
     case pngEncodingFailed
     case svgUnavailable
 
     var errorDescription: String? {
+        localizedDescription(language: .current)
+    }
+
+    func localizedDescription(language: AppLanguage) -> String {
         switch self {
         case .rendererUnavailable:
-            return "The diagram renderer is not available yet."
+            return language.localized(
+                en: "The diagram renderer is not available yet.",
+                zh: "图表渲染器尚未就绪。",
+                ja: "図のレンダラーがまだ準備できていません。"
+            )
         case .diagramBoundsUnavailable:
-            return "The rendered diagram bounds are not available yet."
+            return language.localized(
+                en: "The rendered diagram bounds are not available yet.",
+                zh: "渲染后的图表边界尚不可用。",
+                ja: "レンダリングされた図の境界がまだ利用できません。"
+            )
         case .pngEncodingFailed:
-            return "The rendered diagram could not be encoded as PNG."
+            return language.localized(
+                en: "The rendered diagram could not be encoded as PNG.",
+                zh: "无法将渲染后的图表编码为 PNG。",
+                ja: "レンダリングされた図を PNG にエンコードできませんでした。"
+            )
         case .svgUnavailable:
-            return "The rendered SVG is not available yet."
+            return language.localized(
+                en: "The rendered SVG is not available yet.",
+                zh: "渲染后的 SVG 尚不可用。",
+                ja: "レンダリングされた SVG がまだ利用できません。"
+            )
         }
     }
 }

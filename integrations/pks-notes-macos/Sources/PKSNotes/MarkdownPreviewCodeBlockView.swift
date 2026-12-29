@@ -28,22 +28,19 @@ struct LeafspanCodeBlockView: View {
     }
 
     var body: some View {
-        let isChinese = language.resolved == .simplifiedChinese
-
         Group {
             if richKind == .mermaid, LeafspanRichRenderAssets.directoryURL != nil {
                 LeafspanDiagramSurface(
                     source: configuration.content,
-                    theme: theme,
-                    isChinese: isChinese
+                    theme: theme
                 )
             } else {
-                standardCodeBlock(isChinese: isChinese)
+                standardCodeBlock()
             }
         }
     }
 
-    private func standardCodeBlock(isChinese: Bool) -> some View {
+    private func standardCodeBlock() -> some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {
                 Text(languageLabel)
@@ -52,7 +49,7 @@ struct LeafspanCodeBlockView: View {
                 Spacer(minLength: 8)
 
                 if richKind == .math, LeafspanRichRenderAssets.directoryURL != nil {
-                    mathHeaderControls(isChinese: isChinese)
+                    mathHeaderControls()
                 }
 
                 Button {
@@ -69,8 +66,8 @@ struct LeafspanCodeBlockView: View {
                             .symbolRenderingMode(.monochrome)
                             .font(.system(size: 10.5, weight: .regular))
                         Text(copied
-                             ? (isChinese ? "已复制" : "Copied")
-                             : (isChinese ? "复制" : "Copy"))
+                             ? language.localized(en: "Copied", zh: "已复制", ja: "コピーしました")
+                             : language.localized(en: "Copy", zh: "复制", ja: "コピー"))
                             .font(.system(size: 10.5, weight: .medium))
                     }
                     .foregroundStyle(copied ? theme.chromeAccent : theme.ink.opacity(0.62))
@@ -119,7 +116,7 @@ struct LeafspanCodeBlockView: View {
     }
 
     @ViewBuilder
-    private func mathHeaderControls(isChinese: Bool) -> some View {
+    private func mathHeaderControls() -> some View {
         if !showingSource {
             Button {
                 expandRichBlock(.math(source: configuration.content))
@@ -133,8 +130,8 @@ struct LeafspanCodeBlockView: View {
                     .background(theme.ink.opacity(0.05), in: Capsule())
             }
             .buttonStyle(.plain)
-            .help(isChinese ? "在内容区展开公式" : "Expand formula")
-            .accessibilityLabel(isChinese ? "在内容区展开公式" : "Expand formula")
+            .help(language.localized(en: "Expand formula", zh: "在内容区展开公式", ja: "数式を展開"))
+            .accessibilityLabel(language.localized(en: "Expand formula", zh: "在内容区展开公式", ja: "数式を展開"))
             .accessibilityIdentifier("leafspan.math.expand")
         }
 
@@ -144,8 +141,8 @@ struct LeafspanCodeBlockView: View {
             }
         } label: {
             Text(showingSource
-                 ? (isChinese ? "公式" : "Math")
-                 : (isChinese ? "源码" : "Source"))
+                 ? language.localized(en: "Math", zh: "公式", ja: "数式")
+                 : language.localized(en: "Source", zh: "源码", ja: "ソース"))
                 .font(.system(size: 10.5, weight: .medium))
                 .foregroundStyle(theme.ink.opacity(0.65))
                 .padding(.horizontal, 7)

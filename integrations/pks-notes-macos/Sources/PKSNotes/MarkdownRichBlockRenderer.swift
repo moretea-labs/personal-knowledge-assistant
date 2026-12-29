@@ -149,8 +149,7 @@ struct LeafspanRichWebBlockView: View {
     }
 
     private var placeholderView: some View {
-        let isChinese = language.resolved == .simplifiedChinese
-        return RoundedRectangle(cornerRadius: 8, style: .continuous)
+        RoundedRectangle(cornerRadius: 8, style: .continuous)
             .fill(theme.codeBackground.opacity(0.65))
             .overlay {
                 HStack(spacing: 6) {
@@ -158,8 +157,8 @@ struct LeafspanRichWebBlockView: View {
                         .font(.system(size: 11.5, weight: .medium))
                         .foregroundStyle(theme.ink.opacity(0.42))
                     Text(kind == .math
-                         ? (isChinese ? "公式" : "Formula")
-                         : (isChinese ? "图表" : "Diagram"))
+                         ? language.localized(en: "Formula", zh: "公式", ja: "数式")
+                         : language.localized(en: "Diagram", zh: "图表", ja: "図"))
                         .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(theme.ink.opacity(0.42))
                 }

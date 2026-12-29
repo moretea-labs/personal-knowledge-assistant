@@ -1897,7 +1897,6 @@ struct NotesWindow: View {
     }
 
     private func exportActiveMarkdown(format: MarkdownExportFormat) {
-        let chinese = language.resolved == .simplifiedChinese
         let markdown: String
         let sourceURL: URL?
         let title: String
@@ -1905,12 +1904,12 @@ struct NotesWindow: View {
             markdown = session.draft
             sourceURL = session.fileURL
             title = session.fileURL?.deletingPathExtension().lastPathComponent
-                ?? (chinese ? "未命名笔记" : "Untitled Note")
+                ?? MarkdownExportCopy.untitledNote(language)
         } else if model.hasActiveMarkdownDocument {
             markdown = model.externalBody ?? model.draft
             sourceURL = model.selected
             title = model.selected?.deletingPathExtension().lastPathComponent
-                ?? (chinese ? "未命名笔记" : "Untitled Note")
+                ?? MarkdownExportCopy.untitledNote(language)
         } else {
             return
         }
@@ -1920,13 +1919,13 @@ struct NotesWindow: View {
                 markdown: markdown,
                 title: title,
                 sourceURL: sourceURL,
-                isChinese: chinese
+                language: language
             ) {
                 switch result {
                 case .success(let url):
-                    model.message = chinese ? "已导出 HTML：\(url.lastPathComponent)" : "Exported HTML: \(url.lastPathComponent)"
+                    model.message = MarkdownExportCopy.exportedHTML(filename: url.lastPathComponent, language: language)
                 case .failure(let error):
-                    model.message = chinese ? "导出 HTML 失败：\(error.localizedDescription)" : "HTML export failed: \(error.localizedDescription)"
+                    model.message = MarkdownExportCopy.htmlExportFailed(message: error.localizedDescription, language: language)
                 }
             }
         case .pdf:
@@ -1934,13 +1933,13 @@ struct NotesWindow: View {
                 markdown: markdown,
                 title: title,
                 sourceURL: sourceURL,
-                isChinese: chinese
+                language: language
             ) { result in
                 switch result {
                 case .success(let url):
-                    model.message = chinese ? "已导出 PDF：\(url.lastPathComponent)" : "Exported PDF: \(url.lastPathComponent)"
+                    model.message = MarkdownExportCopy.exportedPDF(filename: url.lastPathComponent, language: language)
                 case .failure(let error):
-                    model.message = chinese ? "导出 PDF 失败：\(error.localizedDescription)" : "PDF export failed: \(error.localizedDescription)"
+                    model.message = MarkdownExportCopy.pdfExportFailed(message: error.localizedDescription, language: language)
                 }
             }
         case .print:
@@ -1950,7 +1949,7 @@ struct NotesWindow: View {
                 sourceURL: sourceURL
             ) { result in
                 if case .failure(let error) = result {
-                    model.message = chinese ? "打印失败：\(error.localizedDescription)" : "Print failed: \(error.localizedDescription)"
+                    model.message = MarkdownExportCopy.printFailed(message: error.localizedDescription, language: language)
                 }
             }
         }

@@ -91,4 +91,33 @@ final class AppLanguageLocalizationTests: XCTestCase {
         XCTAssertEqual(LeafspanSlashCommand.heading1.localizedTitle(language: .japanese), "見出し 1")
         XCTAssertEqual(LeafspanMermaidTemplate.flowchart.localizedTitle(language: .japanese), "フローチャート (Flowchart)")
     }
+
+    func testRichBlockDiagramTableAndExportTranslationsAcrossAllLanguages() {
+        // Diagram surface & expanded viewer copy
+        XCTAssertEqual(LeafspanDiagramCopy.showDiagram(.english), "Show diagram")
+        XCTAssertEqual(LeafspanDiagramCopy.showDiagram(.simplifiedChinese), "显示图表")
+        XCTAssertEqual(LeafspanDiagramCopy.showDiagram(.japanese), "図を表示")
+        XCTAssertEqual(LeafspanDiagramCopy.convertToWhiteboard(.japanese), "ドラッグ可能なホワイトボードを作成して埋め込む (.leafnote)")
+        XCTAssertEqual(LeafspanDiagramCopy.exportSVG(.japanese), "SVG を書き出す")
+        XCTAssertEqual(LeafspanDiagramCopy.couldNotCopyRenderedDiagram(.japanese), "レンダリングされた図をコピーできませんでした。")
+        XCTAssertEqual(DiagramExportError.rendererUnavailable.localizedDescription(language: .simplifiedChinese), "图表渲染器尚未就绪。")
+        XCTAssertEqual(DiagramExportError.pngEncodingFailed.localizedDescription(language: .japanese), "レンダリングされた図を PNG にエンコードできませんでした。")
+
+        // Live editor rich-block card & Visual Table Editor copy
+        XCTAssertEqual(MacLiveRichBlockCopy.editTable(.english), "Edit Table")
+        XCTAssertEqual(MacLiveRichBlockCopy.editTable(.simplifiedChinese), "编辑表格")
+        XCTAssertEqual(MacLiveRichBlockCopy.editTable(.japanese), "テーブルを編集")
+        XCTAssertEqual(MacLiveRichBlockCopy.defaultColumnTitle(index: 3, language: .japanese), "列 3")
+        XCTAssertEqual(MacLiveRichBlockCopy.apply(.japanese), "適用")
+
+        // Whiteboard embed node count & Markdown export copy
+        XCTAssertEqual(LocalLeafnoteEmbedPreview.nodeCountLabel(count: 4, language: .english), "4 nodes")
+        XCTAssertEqual(LocalLeafnoteEmbedPreview.nodeCountLabel(count: 4, language: .simplifiedChinese), "4 个节点")
+        XCTAssertEqual(LocalLeafnoteEmbedPreview.nodeCountLabel(count: 4, language: .japanese), "4 ノード")
+        XCTAssertEqual(MarkdownExportCopy.exportHTMLPanelTitle(.japanese), "HTML として書き出す")
+        XCTAssertEqual(MarkdownExportCopy.exportPDFPanelTitle(.japanese), "PDF として書き出す")
+        XCTAssertEqual(MarkdownExportCopy.untitledNote(.japanese), "無題のノート")
+        XCTAssertEqual(MarkdownExportCopy.exportedPDF(filename: "Note.pdf", language: .japanese), "PDF を書き出しました: Note.pdf")
+        XCTAssertEqual(MarkdownExportCopy.printFailed(message: "err", language: .japanese), "印刷に失敗しました: err")
+    }
 }

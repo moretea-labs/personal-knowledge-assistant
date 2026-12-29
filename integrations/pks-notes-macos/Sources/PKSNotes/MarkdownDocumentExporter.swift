@@ -30,12 +30,12 @@ final class MarkdownDocumentExporter: NSObject, WKNavigationDelegate {
         title: String,
         sourceURL: URL?,
         theme: LeafspanCommunityTheme? = nil,
-        isChinese: Bool = false
+        language: AppLanguage = .current
     ) -> Result<URL, Error>? {
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.html]
         panel.nameFieldStringValue = sanitizedBaseName(title: title, sourceURL: sourceURL) + ".html"
-        panel.title = isChinese ? "导出为 HTML" : "Export as HTML"
+        panel.title = MarkdownExportCopy.exportHTMLPanelTitle(language)
         guard panel.runModal() == .OK, let destination = panel.url else {
             return nil
         }
@@ -63,13 +63,13 @@ final class MarkdownDocumentExporter: NSObject, WKNavigationDelegate {
         title: String,
         sourceURL: URL?,
         theme: LeafspanCommunityTheme? = nil,
-        isChinese: Bool = false,
+        language: AppLanguage = .current,
         onComplete: @escaping (Result<URL, Error>) -> Void
     ) {
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.pdf]
         panel.nameFieldStringValue = sanitizedBaseName(title: title, sourceURL: sourceURL) + ".pdf"
-        panel.title = isChinese ? "导出为 PDF" : "Export as PDF"
+        panel.title = MarkdownExportCopy.exportPDFPanelTitle(language)
         guard panel.runModal() == .OK, let destination = panel.url else {
             return
         }
