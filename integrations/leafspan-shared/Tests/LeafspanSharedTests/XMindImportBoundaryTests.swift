@@ -508,5 +508,51 @@ final class XMindImportBoundaryTests: XCTestCase {
         for failure in failures {
             XCTAssertFalse((failure.errorDescription ?? "").isEmpty)
         }
+        XCTAssertFalse((LeafspanXMindAttachmentFailure.unsupportedAttachment.errorDescription ?? "").isEmpty)
     }
+
+    #if canImport(ImageIO) && canImport(UniformTypeIdentifiers)
+    func testImportDocumentExtractsAndDeduplicatesEmbeddedPNGImagesAndRejectsUnsafePaths() throws {
+        let png = try XCTUnwrap(Data(base64Encoded:
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR4nGNgYAAAAAMAASsJTYQAAAAASUVORK5CYII="
+        ))
+        let content = #"""
+        [{
+          "rootTopic":{
+            "id":"root",
+            "title":"Study",
+            "image":{"src":"xap:resources/diagram.png"},
+            "children":{"attached":[{
+              "id":"child",
+              "title":"Cell",
+              "image":{"src":"xap:resources/diagram.png"}
+            }]}
+          }
+        }]
+        """#
+        let archiveURL = tempDir.appendingPathComponent("embedded.xmind")
+        try makeStoredZip(entries: [
+            ("content.json", Data(content.utf8)),
+            ("resources/diagram.png", png)
+        ]).write(to: archiveURL)
+
+        let imported = try LeafspanXMindImport.importDocument(from: archiveURL)
+        XCTAssertEqual(imported.images.count, 1)
+        let image = try XCTUnwrap(imported.images.first)
+        XCTAssertEqual(image.pngData, png)
+        XCTAssertEqual(image.stem, "xmind-image-1")
+        XCTAssertEqual(
+            imported.markdown.components(separatedBy: image.marker).count - 1,
+            2
+        )
+
+        let unsafeURL = tempDir.appendingPathComponent("unsafe.xmind")
+        try makeStoredZip(entries: [
+            ("content.json", Data(#"[{"rootTopic":{"title":"Study","image":{"src":"xap:resources/../outside.png"}}}]"#.utf8))
+        ]).write(to: unsafeURL)
+        XCTAssertThrowsError(try LeafspanXMindImport.importDocument(from: unsafeURL)) { error in
+            XCTAssertEqual(error as? LeafspanXMindAttachmentFailure, .unsupportedAttachment)
+        }
+    }
+    #endif
 }

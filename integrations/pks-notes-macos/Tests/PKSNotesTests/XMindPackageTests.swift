@@ -498,4 +498,37 @@ extension XMindPackageTests {
         try bytes.write(to: file, options: .atomic)
         XCTAssertThrowsError(try XMindPackage.importOutline(from: file))
     }
+
+    @MainActor
+    func testHydrateSourceIfNeededPassesLocalFilesAndSurfacesTrilingualCloudErrorsForEvictedPlaceholders() async throws {
+        let content = Data(#"[{"rootTopic":{"title":"Local"}}]"#.utf8)
+        let (root, localFile) = try archive(["content.json": content])
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        var startedDownload = false
+        try await MindMapInterchange.hydrateSourceIfNeeded(
+            at: localFile,
+            language: .english,
+            timeout: .milliseconds(200),
+            onStartDownload: { startedDownload = true }
+        )
+        XCTAssertFalse(startedDownload)
+
+        let evictedFile = root.appendingPathComponent("Cloud.xmind")
+        let hiddenStub = root.appendingPathComponent(".Cloud.xmind.icloud")
+        try Data("stub".utf8).write(to: hiddenStub)
+
+        for lang in [AppLanguage.english, .simplifiedChinese, .japanese] {
+            do {
+                try await MindMapInterchange.hydrateSourceIfNeeded(
+                    at: evictedFile,
+                    language: lang,
+                    timeout: .milliseconds(50)
+                )
+                XCTFail("Expected cloud error for evicted placeholder in \(lang)")
+            } catch let error as MindMapInterchange.CloudImportFailure {
+                XCTAssertFalse((error.errorDescription ?? "").isEmpty)
+            }
+        }
+    }
 }

@@ -1070,3 +1070,9 @@
 
 /* Mind Map Links */
 "Open Linked Source" = "Open Linked Source";
+
+/* Mind Map Import */
+"Edited" = "Edited";
+"Discard Edits" = "Discard Edits";
+"Discard Preview Edits?" = "Discard Preview Edits?";
+"Unsaved changes to this mind map preview have not been imported as Markdown yet." = "Unsaved changes to this mind map preview have not been imported as Markdown yet.";

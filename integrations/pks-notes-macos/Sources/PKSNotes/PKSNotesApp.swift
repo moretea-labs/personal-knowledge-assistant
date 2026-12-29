@@ -2264,12 +2264,11 @@ struct NotesWindow: View {
     private func withMindMapImportSourceAccess<T>(
         to url: URL,
         perform operation: () async throws -> T
-    ) async rethrows -> T {
+    ) async throws -> T {
         let didStartAccess = url.startAccessingSecurityScopedResource()
-        defer {
-            if didStartAccess {
-                url.stopAccessingSecurityScopedResource()
-            }
+        defer { if didStartAccess { url.stopAccessingSecurityScopedResource() } }
+        try await MindMapInterchange.hydrateSourceIfNeeded(at: url, language: language) {
+            model.message = language.localized(en: "Downloading mind map from iCloud…", zh: "正在从 iCloud 下载脑图…", ja: "iCloud からマインドマップをダウンロード中…")
         }
         return try await operation()
     }

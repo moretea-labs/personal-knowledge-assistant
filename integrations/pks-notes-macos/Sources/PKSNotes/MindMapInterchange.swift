@@ -22,6 +22,95 @@ enum MindMapInterchange {
         }
     }
 
+    enum CloudImportFailure: LocalizedError, Equatable {
+        case notDownloaded(fileName: String, language: AppLanguage)
+        case downloadFailed(fileName: String, detail: String, language: AppLanguage)
+
+        var errorDescription: String? {
+            switch self {
+            case .notDownloaded(let fileName, let language):
+                return language.localized(
+                    en: "\"\(fileName)\" is still downloading from iCloud. Please try importing again in a moment.",
+                    zh: "“\(fileName)”仍在从 iCloud 下载中，请稍后重试导入。",
+                    ja: "「\(fileName)」は iCloud からダウンロード中です。しばらくしてから再度お試しください。"
+                )
+            case .downloadFailed(let fileName, let detail, let language):
+                return language.localized(
+                    en: "Could not download \"\(fileName)\" from iCloud (\(detail)). Check your network and try again.",
+                    zh: "无法从 iCloud 下载“\(fileName)”（\(detail)）。请检查网络后重试。",
+                    ja: "iCloud から「\(fileName)」をダウンロードできませんでした（\(detail)）。通信状況を確認して再試行してください。"
+                )
+            }
+        }
+    }
+
+    /// Triggers and waits for evicted iCloud Drive files or `.mindnode` package
+    /// contents before running an external mind map import on macOS.
+    @MainActor
+    static func hydrateSourceIfNeeded(
+        at url: URL,
+        language: AppLanguage,
+        timeout: Duration = .seconds(15),
+        fileManager: FileManager = .default,
+        onStartDownload: () -> Void = {}
+    ) async throws {
+        let target = url.standardizedFileURL
+        let initialResult: LeafspanCloudDownloadResult? = await Task.detached(priority: .userInitiated) {
+            let evicted = LeafspanCloudFileInspector.evictedItemURLs(under: target, fileManager: fileManager)
+            guard !evicted.isEmpty else { return nil }
+            return LeafspanCloudFileInspector.startDownloadingEvictedItemsDetailed(
+                under: target,
+                fileManager: fileManager
+            )
+        }.value
+
+        guard let initialResult else { return }
+        if initialResult.requestedCount == 0, let detail = initialResult.firstErrorMessage {
+            throw CloudImportFailure.downloadFailed(
+                fileName: target.lastPathComponent,
+                detail: detail,
+                language: language
+            )
+        }
+
+        onStartDownload()
+
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: timeout)
+        while clock.now < deadline {
+            try Task.checkCancellation()
+            let ready = await Task.detached(priority: .utility) {
+                Self.isHydratedSourceReady(at: target, fileManager: fileManager)
+            }.value
+            if ready { return }
+            try await Task.sleep(for: .milliseconds(150))
+        }
+
+        let ready = await Task.detached(priority: .utility) {
+            Self.isHydratedSourceReady(at: target, fileManager: fileManager)
+        }.value
+        if ready { return }
+
+        if let detail = initialResult.firstErrorMessage {
+            throw CloudImportFailure.downloadFailed(
+                fileName: target.lastPathComponent,
+                detail: detail,
+                language: language
+            )
+        }
+        throw CloudImportFailure.notDownloaded(
+            fileName: target.lastPathComponent,
+            language: language
+        )
+    }
+
+    private nonisolated static func isHydratedSourceReady(at url: URL, fileManager: FileManager) -> Bool {
+        guard LeafspanCloudFileInspector.evictedItemURLs(under: url, fileManager: fileManager).isEmpty else {
+            return false
+        }
+        return fileManager.fileExists(atPath: url.path)
+    }
+
     static func exportOPML(_ markdown: String) throws -> Data {
         let nodes = MindMapOutline.nodes(in: markdown)
         guard !nodes.isEmpty else { throw Failure.empty }

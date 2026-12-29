@@ -1070,3 +1070,9 @@
 
 /* Mind Map Links */
 "Open Linked Source" = "リンク先を開く";
+
+/* Mind Map Import */
+"Edited" = "編集済み";
+"Discard Edits" = "変更を破棄";
+"Discard Preview Edits?" = "プレビューの変更を破棄しますか？";
+"Unsaved changes to this mind map preview have not been imported as Markdown yet." = "このマインドマッププレビューへの未保存の変更はまだ Markdown として読み込まれていません。";

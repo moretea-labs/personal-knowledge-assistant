@@ -1070,3 +1070,9 @@
 
 /* Mind Map Links */
 "Open Linked Source" = "打开关联来源";
+
+/* Mind Map Import */
+"Edited" = "已编辑";
+"Discard Edits" = "放弃修改";
+"Discard Preview Edits?" = "放弃预览修改？";
+"Unsaved changes to this mind map preview have not been imported as Markdown yet." = "对当前脑图预览的修改尚未导入为 Markdown。";

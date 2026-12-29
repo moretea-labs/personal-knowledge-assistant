@@ -430,6 +430,159 @@ final class LeafspanIPadEditorialReaderTests: XCTestCase {
         XCTAssertEqual(secondAvailable.lastPathComponent, "Roadmap Imported 2.md")
     }
 
+    func testExternalMindMapImportPreservesEmbeddedXMindImagesRollsBackOnCollisionAndCachesPreviewDrafts() throws {
+        let fm = FileManager.default
+        let tempRoot = fm.temporaryDirectory.appendingPathComponent("LeafspanExtMapImages-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: tempRoot, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: tempRoot) }
+
+        let png = try XCTUnwrap(Data(base64Encoded:
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR4nGNgYAAAAAMAASsJTYQAAAAASUVORK5CYII="
+        ))
+        let json = #"""
+        [{
+          "rootTopic":{
+            "id":"root",
+            "title":"Topic",
+            "image":{"src":"xap:resources/fig.png"},
+            "children":{"attached":[{"id":"c1","title":"Branch"}]}
+          }
+        }]
+        """#
+        let xmindURL = tempRoot.appendingPathComponent("Visual.xmind")
+        try makeStoredZip(entries: [
+            ("content.json", Data(json.utf8)),
+            ("resources/fig.png", png)
+        ]).write(to: xmindURL)
+
+        let loaded = try IPadExternalMindMapImportLoader.loadDocument(from: xmindURL)
+        XCTAssertEqual(loaded.images.count, 1)
+        let image = try XCTUnwrap(loaded.images.first)
+        XCTAssertTrue(loaded.markdown.contains("![XMind image](\(image.marker))"))
+
+        // 1. Preview draft cache preserves uncommitted edits across navigation and clears on discard/import
+        IPadExternalMindMapImportDraftCache.shared.save(
+            markdown: loaded.markdown + "- Added Note\n",
+            baselineMarkdown: loaded.markdown,
+            images: loaded.images,
+            for: xmindURL
+        )
+        let cached = try XCTUnwrap(IPadExternalMindMapImportDraftCache.shared.draft(for: xmindURL))
+        XCTAssertTrue(cached.markdown.contains("- Added Note\n"))
+
+        let destination = IPadExternalMindMapImportLoader.availableMarkdownDestination(nextTo: xmindURL)
+        try IPadExternalMindMapImportLoader.importMarkdownToWorkspace(
+            markdown: cached.markdown,
+            images: loaded.images,
+            destination: destination,
+            workspaceRoot: tempRoot
+        )
+        IPadExternalMindMapImportDraftCache.shared.clear(for: xmindURL)
+        XCTAssertNil(IPadExternalMindMapImportDraftCache.shared.draft(for: xmindURL))
+
+        let savedMarkdown = try String(contentsOf: destination, encoding: .utf8)
+        XCTAssertFalse(savedMarkdown.contains(image.marker))
+        XCTAssertTrue(savedMarkdown.contains("![XMind image](attachments/xmind-image-1.png)"))
+        XCTAssertTrue(savedMarkdown.contains("- Added Note\n"))
+        XCTAssertEqual(
+            try Data(contentsOf: tempRoot.appendingPathComponent("attachments/xmind-image-1.png")),
+            png
+        )
+
+        // 2. Collision rolls back newly created attachments cleanly
+        let collisionDest = destination
+        let distinctImage = LeafspanImportedXMindImage(
+            marker: "__LEAFSPAN_XMIND_IMAGE_ROLLBACK__",
+            stem: "rollback-img",
+            pngData: Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])
+        )
+        XCTAssertThrowsError(
+            try IPadExternalMindMapImportLoader.importMarkdownToWorkspace(
+                markdown: "# Collision\n![XMind image](\(distinctImage.marker))\n",
+                images: [distinctImage],
+                destination: collisionDest,
+                workspaceRoot: tempRoot
+            )
+        )
+        XCTAssertFalse(fm.fileExists(atPath: tempRoot.appendingPathComponent("attachments/rollback-img.png").path))
+    }
+
+    private func makeStoredZip(entries: [(name: String, data: Data)]) -> Data {
+        func appendU16(_ value: UInt16, to data: inout Data) {
+            var v = value.littleEndian
+            data.append(Data(bytes: &v, count: 2))
+        }
+        func appendU32(_ value: UInt32, to data: inout Data) {
+            var v = value.littleEndian
+            data.append(Data(bytes: &v, count: 4))
+        }
+        func crc32(_ bytes: Data) -> UInt32 {
+            var table = [UInt32](repeating: 0, count: 256)
+            for i in 0..<256 {
+                var c = UInt32(i)
+                for _ in 0..<8 {
+                    c = (c & 1) != 0 ? (0xEDB88320 ^ (c >> 1)) : (c >> 1)
+                }
+                table[i] = c
+            }
+            var crc: UInt32 = 0xFFFFFFFF
+            for b in bytes {
+                crc = table[Int((crc ^ UInt32(b)) & 0xFF)] ^ (crc >> 8)
+            }
+            return crc ^ 0xFFFFFFFF
+        }
+        var archive = Data()
+        var central = Data()
+        for entry in entries {
+            let nameData = Data(entry.name.utf8)
+            let checksum = crc32(entry.data)
+            let localOffset = UInt32(archive.count)
+            appendU32(0x04034b50, to: &archive)
+            appendU16(20, to: &archive)
+            appendU16(0x0800, to: &archive)
+            appendU16(0, to: &archive)
+            appendU16(0, to: &archive)
+            appendU16(0, to: &archive)
+            appendU32(checksum, to: &archive)
+            appendU32(UInt32(entry.data.count), to: &archive)
+            appendU32(UInt32(entry.data.count), to: &archive)
+            appendU16(UInt16(nameData.count), to: &archive)
+            appendU16(0, to: &archive)
+            archive.append(nameData)
+            archive.append(entry.data)
+
+            appendU32(0x02014b50, to: &central)
+            appendU16(20, to: &central)
+            appendU16(20, to: &central)
+            appendU16(0x0800, to: &central)
+            appendU16(0, to: &central)
+            appendU16(0, to: &central)
+            appendU16(0, to: &central)
+            appendU32(checksum, to: &central)
+            appendU32(UInt32(entry.data.count), to: &central)
+            appendU32(UInt32(entry.data.count), to: &central)
+            appendU16(UInt16(nameData.count), to: &central)
+            appendU16(0, to: &central)
+            appendU16(0, to: &central)
+            appendU16(0, to: &central)
+            appendU16(0, to: &central)
+            appendU32(0, to: &central)
+            appendU32(localOffset, to: &central)
+            central.append(nameData)
+        }
+        let centralOffset = UInt32(archive.count)
+        archive.append(central)
+        appendU32(0x06054b50, to: &archive)
+        appendU16(0, to: &archive)
+        appendU16(0, to: &archive)
+        appendU16(UInt16(entries.count), to: &archive)
+        appendU16(UInt16(entries.count), to: &archive)
+        appendU32(UInt32(central.count), to: &archive)
+        appendU32(centralOffset, to: &archive)
+        appendU16(0, to: &archive)
+        return archive
+    }
+
     func testDocumentInfoRejectsSymlinksEvictedPlaceholdersAndEmptyPDFs() async throws {
         let fm = FileManager.default
         let tempRoot = fm.temporaryDirectory.appendingPathComponent("LeafspanDocInfoGuard-\(UUID().uuidString)", isDirectory: true)
