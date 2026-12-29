@@ -54,9 +54,14 @@ struct IPadCloudConflictListView: View {
             }
             ToolbarItem(placement: .topBarTrailing) {
                 Button {
-                    Task {
+                    let expectedRoot = workspace.root?.standardizedFileURL
+                    Task { @MainActor in
                         isRescanning = true
                         await workspace.refreshCloudConflicts()
+                        guard !Task.isCancelled, workspace.root?.standardizedFileURL == expectedRoot else {
+                            isRescanning = false
+                            return
+                        }
                         isRescanning = false
                     }
                 } label: {
@@ -137,10 +142,17 @@ struct IPadCloudConflictListView: View {
             protectedPaths: appLock.contentProtectedNotePaths
         ) {
             let title = protectedURL.deletingPathExtension().lastPathComponent
+            let expectedRoot = workspace.root?.standardizedFileURL
             Task { @MainActor in
-                if await appLock.unlockNote(at: protectedURL, title: title) {
-                    selectedConflict = item
-                }
+                guard await appLock.unlockNote(at: protectedURL, title: title) else { return }
+                guard !Task.isCancelled,
+                      workspace.root?.standardizedFileURL == expectedRoot,
+                      IPadLockedNotePrivacyPolicy.conflictProtectedURL(
+                          item,
+                          protectedPaths: appLock.contentProtectedNotePaths
+                      ) == nil
+                else { return }
+                selectedConflict = item
             }
         } else {
             selectedConflict = item
@@ -280,6 +292,10 @@ struct IPadCloudConflictDetailSheet: View {
                 if isContentProtected {
                     clearLoadedDiffState()
                 }
+            }
+            .onChange(of: workspace.root?.standardizedFileURL) { _, _ in
+                clearLoadedDiffState()
+                dismiss()
             }
             .alert(
                 String(localized: "Resolution Failed"),
@@ -560,6 +576,7 @@ struct IPadCloudConflictDetailSheet: View {
         unresolvedVersionCount = 0
         evictedDownloadTarget = nil
         isBinaryOrUnavailable = false
+        errorMessage = nil
         isLoading = false
     }
 
@@ -568,6 +585,7 @@ struct IPadCloudConflictDetailSheet: View {
             clearLoadedDiffState()
             return
         }
+        let expectedRoot = workspace.root?.standardizedFileURL
         isLoading = true
         let targetItem = item
         let copyURL = targetItem.kind == .conflictCopy ? targetItem.url.standardizedFileURL : nil
@@ -576,15 +594,23 @@ struct IPadCloudConflictDetailSheet: View {
             copyURL: copyURL,
             targetOriginalURL: originalTarget
         )
-        guard !isContentProtected else {
-            clearLoadedDiffState()
+        guard !Task.isCancelled, !isContentProtected, workspace.root?.standardizedFileURL == expectedRoot else {
+            if isContentProtected || workspace.root?.standardizedFileURL != expectedRoot {
+                clearLoadedDiffState()
+            } else {
+                isLoading = false
+            }
             return
         }
         let payload = await Task.detached(priority: .userInitiated) {
             LeafspanCloudConflictDetector.loadDiff(for: targetItem)
         }.value
-        guard !isContentProtected else {
-            clearLoadedDiffState()
+        guard !Task.isCancelled, !isContentProtected, workspace.root?.standardizedFileURL == expectedRoot else {
+            if isContentProtected || workspace.root?.standardizedFileURL != expectedRoot {
+                clearLoadedDiffState()
+            } else {
+                isLoading = false
+            }
             return
         }
         diffLines = payload.lines
@@ -605,10 +631,22 @@ struct IPadCloudConflictDetailSheet: View {
     }
 
     private func triggerDownload() {
+        guard !isContentProtected else {
+            clearLoadedDiffState()
+            return
+        }
+        let expectedRoot = workspace.root?.standardizedFileURL
         isDownloading = true
-        Task {
+        Task { @MainActor in
             do {
                 _ = try await workspace.requestCloudDownload(for: item)
+                guard !Task.isCancelled, !isContentProtected, workspace.root?.standardizedFileURL == expectedRoot else {
+                    isDownloading = false
+                    if isContentProtected || workspace.root?.standardizedFileURL != expectedRoot {
+                        clearLoadedDiffState()
+                    }
+                    return
+                }
                 downloadRequested = true
                 if !workspace.unresolvedCloudConflicts.contains(where: { $0.id == item.id }) {
                     onResolved?(String(localized: "Downloaded file from iCloud"))
@@ -617,16 +655,33 @@ struct IPadCloudConflictDetailSheet: View {
                 }
                 await loadDiff()
             } catch {
-                errorMessage = error.localizedDescription
+                if isContentProtected || workspace.root?.standardizedFileURL != expectedRoot {
+                    clearLoadedDiffState()
+                } else if !Task.isCancelled {
+                    errorMessage = error.localizedDescription
+                }
             }
             isDownloading = false
         }
     }
 
     private func rescanAndReload() {
+        guard !isContentProtected else {
+            clearLoadedDiffState()
+            return
+        }
+        let expectedRoot = workspace.root?.standardizedFileURL
         isLoading = true
-        Task {
+        Task { @MainActor in
             await workspace.refreshCloudConflicts()
+            guard !Task.isCancelled, !isContentProtected, workspace.root?.standardizedFileURL == expectedRoot else {
+                if isContentProtected || workspace.root?.standardizedFileURL != expectedRoot {
+                    clearLoadedDiffState()
+                } else {
+                    isLoading = false
+                }
+                return
+            }
             if !workspace.unresolvedCloudConflicts.contains(where: { $0.id == item.id }) {
                 onResolved?(String(localized: "Downloaded file from iCloud"))
                 dismiss()
@@ -645,14 +700,33 @@ struct IPadCloudConflictDetailSheet: View {
     }
 
     private func applyResolution(_ strategy: LeafspanCloudConflictResolutionStrategy, message: String) {
-        guard !isContentProtected else { return }
+        guard !isContentProtected else {
+            clearLoadedDiffState()
+            return
+        }
+        let expectedRoot = workspace.root?.standardizedFileURL
         isResolving = true
-        Task {
+        Task { @MainActor in
             do {
-                let resultURL = try await workspace.resolveCloudConflict(item, strategy: strategy)
+                let resultURL = try await workspace.resolveCloudConflict(
+                    item,
+                    strategy: strategy,
+                    canMutate: {
+                        !Task.isCancelled
+                            && !isContentProtected
+                            && workspace.root?.standardizedFileURL == expectedRoot
+                    }
+                )
+                guard !Task.isCancelled, !isContentProtected, workspace.root?.standardizedFileURL == expectedRoot else {
+                    isResolving = false
+                    if isContentProtected || workspace.root?.standardizedFileURL != expectedRoot {
+                        clearLoadedDiffState()
+                    }
+                    return
+                }
                 if strategy == .keepBoth, let keptURL = resultURL {
-                    appLock.inheritLockIfSourceLocked(
-                        sourceURL: originalURL ?? item.url,
+                    appLock.inheritLockIfAnySourceLocked(
+                        sourceURLs: [originalURL, item.url].compactMap { $0 },
                         destinationURL: keptURL
                     )
                 }
@@ -661,9 +735,18 @@ struct IPadCloudConflictDetailSheet: View {
                 }
                 onResolved?(message)
                 dismiss()
-            } catch {
-                errorMessage = error.localizedDescription
+            } catch IPadWorkspaceMaintenanceService.ConflictResolutionError.aborted {
                 isResolving = false
+                if isContentProtected || workspace.root?.standardizedFileURL != expectedRoot {
+                    clearLoadedDiffState()
+                }
+            } catch {
+                isResolving = false
+                if isContentProtected || workspace.root?.standardizedFileURL != expectedRoot {
+                    clearLoadedDiffState()
+                } else if !Task.isCancelled {
+                    errorMessage = error.localizedDescription
+                }
             }
         }
     }

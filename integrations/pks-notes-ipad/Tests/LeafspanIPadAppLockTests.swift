@@ -2304,4 +2304,105 @@ final class LeafspanIPadAppLockTests: XCTestCase {
         XCTAssertEqual(workspace.trashedItemCount, 2)
         XCTAssertTrue(controller.unlockedNotePaths.isEmpty)
     }
+
+    func testCloudConflictResolutionAbortsWhenCanMutateBecomesFalse() async throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("leafspan-conflict-abort-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+
+        let originalURL = root.appendingPathComponent("Notes.md")
+        let conflictURL = root.appendingPathComponent("Notes 2.md")
+        try "Original content\n".write(to: originalURL, atomically: true, encoding: .utf8)
+        try "Conflict copy content\n".write(to: conflictURL, atomically: true, encoding: .utf8)
+
+        let conflictItem = LeafspanCloudConflictItem(
+            url: conflictURL,
+            relativePath: "Notes 2.md",
+            kind: .conflictCopy,
+            unresolvedVersionCount: 0,
+            conflictCopyURLs: [conflictURL]
+        )
+
+        do {
+            _ = try await IPadWorkspaceMaintenanceService.resolveCloudConflict(
+                conflictItem,
+                strategy: .keepConflictCopyAndArchiveCurrent(conflictCopyURL: conflictURL),
+                workspaceRoot: root,
+                canMutate: { false }
+            )
+            XCTFail("Expected ConflictResolutionError.aborted when canMutate returns false")
+        } catch let error as IPadWorkspaceMaintenanceService.ConflictResolutionError {
+            XCTAssertEqual(error, .aborted)
+        }
+
+        XCTAssertEqual(try String(contentsOf: originalURL, encoding: .utf8), "Original content\n")
+        XCTAssertEqual(try String(contentsOf: conflictURL, encoding: .utf8), "Conflict copy content\n")
+
+        let workspace = IPadWorkspaceCoordinator()
+        workspace.openWorkspaceForUITest(root)
+        do {
+            _ = try await workspace.resolveCloudConflict(
+                conflictItem,
+                strategy: .keepConflictCopyAndArchiveCurrent(conflictCopyURL: conflictURL),
+                canMutate: { false }
+            )
+            XCTFail("Expected workspace.resolveCloudConflict to abort when canMutate returns false")
+        } catch let error as IPadWorkspaceMaintenanceService.ConflictResolutionError {
+            XCTAssertEqual(error, .aborted)
+        }
+
+        XCTAssertEqual(try String(contentsOf: originalURL, encoding: .utf8), "Original content\n")
+        XCTAssertEqual(try String(contentsOf: conflictURL, encoding: .utf8), "Conflict copy content\n")
+    }
+
+    func testCloudConflictKeepBothFollowUpAndLockInheritance() async throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("leafspan-conflict-keepboth-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+
+        let originalURL = root.appendingPathComponent("Notes.md")
+        let conflictURL = LeafspanSafeFileWriter.uniqueConflictURL(for: originalURL, now: now)
+        let keptURL = root.appendingPathComponent("Notes (Kept Copy).md")
+        try "Original\n".write(to: originalURL, atomically: true, encoding: .utf8)
+        try "Conflict\n".write(to: conflictURL, atomically: true, encoding: .utf8)
+        try "Conflict\n".write(to: keptURL, atomically: true, encoding: .utf8)
+
+        let item = LeafspanCloudConflictItem(
+            url: conflictURL,
+            relativePath: conflictURL.lastPathComponent,
+            kind: .conflictCopy,
+            unresolvedVersionCount: 0,
+            conflictCopyURLs: [conflictURL]
+        )
+        let followUp = IPadWorkspaceMaintenanceService.conflictResolutionFollowUp(
+            item: item,
+            strategy: .keepBoth,
+            resultURL: keptURL
+        )
+        XCTAssertEqual(followUp.copyURL, conflictURL.standardizedFileURL)
+        XCTAssertEqual(followUp.keptCopyURL, keptURL.standardizedFileURL)
+        XCTAssertNil(followUp.restoredOriginalURL)
+
+        let replaceFollowUp = IPadWorkspaceMaintenanceService.conflictResolutionFollowUp(
+            item: item,
+            strategy: .keepConflictCopyAndArchiveCurrent(conflictCopyURL: conflictURL),
+            resultURL: nil
+        )
+        XCTAssertEqual(replaceFollowUp.copyURL, conflictURL.standardizedFileURL)
+        XCTAssertNil(replaceFollowUp.keptCopyURL)
+        XCTAssertEqual(replaceFollowUp.restoredOriginalURL, originalURL.standardizedFileURL)
+
+        let controller = makeController()
+        evaluator.nextResult = .authenticated
+        let locked = await controller.setNoteLocked(true, for: conflictURL, title: "Notes 2")
+        XCTAssertTrue(locked)
+        controller.inheritLockIfAnySourceLocked(
+            sourceURLs: [originalURL, conflictURL],
+            destinationURL: keptURL
+        )
+        XCTAssertTrue(controller.isNoteLocked(keptURL))
+        XCTAssertTrue(controller.contentProtectedNotePaths.contains(keptURL.standardizedFileURL.path))
+    }
 }

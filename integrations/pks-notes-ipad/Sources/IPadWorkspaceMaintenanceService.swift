@@ -9,6 +9,21 @@ struct IPadWorkspaceDeferredIndexResult: Sendable {
 }
 
 enum IPadWorkspaceMaintenanceService {
+    enum ConflictResolutionError: Error, Equatable {
+        case aborted
+    }
+
+    struct ConflictResolutionFollowUp: Sendable, Equatable {
+        let copyURL: URL?
+        let keptCopyURL: URL?
+        let restoredOriginalURL: URL?
+    }
+
+    struct WorkspaceSearchWorkerResult: Sendable {
+        let builtEntries: [LeafspanSearchEntry]?
+        let result: LeafspanWorkspaceSearch.Result
+    }
+
     @MainActor
     static func scanStorageInventory(workspaceRoot: URL?) async -> LeafspanStorageInventorySnapshot {
         let roots = workspaceRoot.map { [$0] } ?? []
@@ -48,12 +63,20 @@ enum IPadWorkspaceMaintenanceService {
     static func resolveCloudConflict(
         _ item: LeafspanCloudConflictItem,
         strategy: LeafspanCloudConflictResolutionStrategy,
-        workspaceRoot: URL?
+        workspaceRoot: URL?,
+        canMutate: (@MainActor () -> Bool)? = nil
     ) async throws -> URL? {
+        if let canMutate, !canMutate() {
+            throw ConflictResolutionError.aborted
+        }
         let copyURL: URL? = item.kind == .conflictCopy ? item.url.standardizedFileURL : nil
         let targetOriginalURL = targetOriginalURL(for: item)
 
         await flushAffectedConflictDocuments(copyURL: copyURL, targetOriginalURL: targetOriginalURL)
+
+        if let canMutate, !canMutate() {
+            throw ConflictResolutionError.aborted
+        }
 
         let removesCopy = (copyURL != nil) && !isKeepBothStrategy(strategy)
         let mdDeletion = removesCopy ? copyURL.map { IPadMarkdownSaveCoordinator.shared.prepareDeletion(at: $0) } : nil
@@ -214,5 +237,60 @@ enum IPadWorkspaceMaintenanceService {
         } onCancel: {
             worker.cancel()
         }
+    }
+
+    static func conflictResolutionFollowUp(
+        item: LeafspanCloudConflictItem,
+        strategy: LeafspanCloudConflictResolutionStrategy,
+        resultURL: URL?
+    ) -> ConflictResolutionFollowUp {
+        let copyURL = item.kind == .conflictCopy ? item.url.standardizedFileURL : nil
+        let keptCopyURL: URL? = if copyURL != nil, case .keepBoth = strategy {
+            resultURL?.standardizedFileURL
+        } else {
+            nil
+        }
+        let restoredOriginalURL: URL? = if case .keepConflictCopyAndArchiveCurrent = strategy {
+            targetOriginalURL(for: item)
+        } else {
+            nil
+        }
+        return ConflictResolutionFollowUp(
+            copyURL: copyURL,
+            keptCopyURL: keptCopyURL,
+            restoredOriginalURL: restoredOriginalURL
+        )
+    }
+
+    static func runWorkspaceSearch(
+        entries: [LeafspanSearchEntry],
+        fallbackDocuments: [LeafspanDocument],
+        root: URL,
+        query: String,
+        protectedPaths: Set<String>
+    ) -> WorkspaceSearchWorkerResult {
+        let builtEntries: [LeafspanSearchEntry]?
+        let effectiveEntries: [LeafspanSearchEntry]
+        if entries.isEmpty && !fallbackDocuments.isEmpty {
+            let generated = LeafspanSearchEntry.entries(from: fallbackDocuments)
+            builtEntries = generated
+            effectiveEntries = generated
+        } else {
+            builtEntries = nil
+            effectiveEntries = entries
+        }
+        let searchableEntries = IPadLockedNotePrivacyPolicy.filterSearchEntries(
+            effectiveEntries,
+            protectedPaths: protectedPaths
+        )
+        let result = searchableEntries.isEmpty
+            ? LeafspanWorkspaceSearch.Result()
+            : LeafspanPDFSearchNavigator.searchWorkspaceWithPDFs(
+                entries: searchableEntries,
+                root: root,
+                query: query,
+                cache: LeafspanWorkspaceSearchCache.shared
+            )
+        return WorkspaceSearchWorkerResult(builtEntries: builtEntries, result: result)
     }
 }

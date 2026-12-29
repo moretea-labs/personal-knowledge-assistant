@@ -191,7 +191,7 @@ struct IPadRecentlyDeletedView: View {
                     return
                 }
             }
-            guard workspace.root?.standardizedFileURL == expectedRoot else { return }
+            guard !Task.isCancelled, workspace.root?.standardizedFileURL == expectedRoot else { return }
             do {
                 let result = try workspace.restoreTrashedDocumentOrThrow(entry)
                 reload()
@@ -218,7 +218,7 @@ struct IPadRecentlyDeletedView: View {
                     return
                 }
             }
-            guard workspace.root?.standardizedFileURL == expectedRoot else { return }
+            guard !Task.isCancelled, workspace.root?.standardizedFileURL == expectedRoot else { return }
             do {
                 try workspace.permanentlyDeleteTrashedDocumentOrThrow(entry)
                 reload()
@@ -244,7 +244,11 @@ struct IPadRecentlyDeletedView: View {
                     return
                 }
             }
-            guard workspace.root?.standardizedFileURL == expectedRoot else { return }
+            guard !Task.isCancelled, workspace.root?.standardizedFileURL == expectedRoot else { return }
+            if !hasLockedItems, workspace.trashedDocuments().contains(where: \.record.hasLockedContent) {
+                reload()
+                return
+            }
             do {
                 let count = try workspace.emptyRecentlyDeletedOrThrow()
                 reload()

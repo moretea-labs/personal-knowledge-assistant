@@ -96,12 +96,17 @@ final class IPadWorkspaceCoordinator: ObservableObject {
     }
 
     func refreshStorageInventory() async {
-        storageInventory = await IPadWorkspaceMaintenanceService.scanStorageInventory(workspaceRoot: root)
+        let expectedRoot = root?.standardizedFileURL
+        let snapshot = await IPadWorkspaceMaintenanceService.scanStorageInventory(workspaceRoot: root)
+        guard !Task.isCancelled, root?.standardizedFileURL == expectedRoot else { return }
+        storageInventory = snapshot
     }
 
     @discardableResult
     func clearRebuildableCaches() async -> UInt64 {
+        let expectedRoot = root?.standardizedFileURL
         let reclaimed = await IPadWorkspaceMaintenanceService.clearRebuildableCaches(workspaceRoot: root)
+        guard !Task.isCancelled, root?.standardizedFileURL == expectedRoot else { return reclaimed }
         maintenanceStatus.lastSuccessAt = Date()
         maintenanceStatus.lastErrorSummary = nil
         await refreshStorageInventory()
@@ -109,20 +114,32 @@ final class IPadWorkspaceCoordinator: ObservableObject {
     }
 
     func refreshCloudConflicts() async {
-        unresolvedCloudConflicts = await IPadWorkspaceMaintenanceService.scanCloudConflicts(workspaceRoot: root)
+        let expectedRoot = root?.standardizedFileURL
+        let conflicts = await IPadWorkspaceMaintenanceService.scanCloudConflicts(workspaceRoot: root)
+        guard !Task.isCancelled, root?.standardizedFileURL == expectedRoot else { return }
+        unresolvedCloudConflicts = conflicts
     }
 
     @discardableResult
     func resolveCloudConflict(
         _ item: LeafspanCloudConflictItem,
-        strategy: LeafspanCloudConflictResolutionStrategy
+        strategy: LeafspanCloudConflictResolutionStrategy,
+        canMutate: (@MainActor () -> Bool)? = nil
     ) async throws -> URL? {
+        let expectedRoot = root?.standardizedFileURL
         let archivedURL = try await IPadWorkspaceMaintenanceService.resolveCloudConflict(
             item,
             strategy: strategy,
-            workspaceRoot: root
+            workspaceRoot: root,
+            canMutate: { [weak self] in
+                guard let self, !Task.isCancelled else { return false }
+                guard self.root?.standardizedFileURL == expectedRoot else { return false }
+                return canMutate?() ?? true
+            }
         )
+        guard !Task.isCancelled, root?.standardizedFileURL == expectedRoot else { return archivedURL }
         await refreshCloudConflicts()
+        guard !Task.isCancelled, root?.standardizedFileURL == expectedRoot else { return archivedURL }
         reconcileResolvedConflictState(item: item, strategy: strategy, resultURL: archivedURL)
         if archivedURL != nil || strategy != .keepBoth {
             refresh()
@@ -135,33 +152,29 @@ final class IPadWorkspaceCoordinator: ObservableObject {
         strategy: LeafspanCloudConflictResolutionStrategy,
         resultURL: URL?
     ) {
-        if item.kind == .conflictCopy {
-            let copyStd = item.url.standardizedFileURL
-            if case .keepBoth = strategy, let keptURL = resultURL?.standardizedFileURL {
-                reconcileDocumentLocationChange(from: copyStd, to: keptURL)
-                if selectedDocument?.url.standardizedFileURL == copyStd {
-                    selectedDocument = LeafspanDocument(
-                        url: keptURL,
-                        kind: LeafspanDocumentKind(url: keptURL),
-                        modifiedAt: Date()
-                    )
-                }
-            } else {
-                reconcileDocumentLocationChange(from: copyStd, to: nil)
-                if selectedDocument?.url.standardizedFileURL == copyStd {
-                    selectedDocument = nil
+        let followUp = IPadWorkspaceMaintenanceService.conflictResolutionFollowUp(
+            item: item,
+            strategy: strategy,
+            resultURL: resultURL
+        )
+        if let copyStd = followUp.copyURL {
+            reconcileDocumentLocationChange(from: copyStd, to: followUp.keptCopyURL)
+            if selectedDocument?.url.standardizedFileURL == copyStd {
+                selectedDocument = followUp.keptCopyURL.map {
+                    LeafspanDocument(url: $0, kind: LeafspanDocumentKind(url: $0), modifiedAt: Date())
                 }
             }
         }
-        if case .keepConflictCopyAndArchiveCurrent = strategy,
-           let restoredOriginal = IPadWorkspaceMaintenanceService.targetOriginalURL(for: item) {
+        if let restoredOriginal = followUp.restoredOriginalURL {
             NotificationCenter.default.post(name: .leafspanDocumentDidRestore, object: restoredOriginal)
         }
     }
 
     @discardableResult
     func requestCloudDownload(for item: LeafspanCloudConflictItem) async throws -> URL {
+        let expectedRoot = root?.standardizedFileURL
         let target = try await IPadWorkspaceMaintenanceService.requestCloudDownload(for: item.url)
+        guard !Task.isCancelled, root?.standardizedFileURL == expectedRoot else { return target }
         await refreshCloudConflicts()
         return target
     }
@@ -172,7 +185,9 @@ final class IPadWorkspaceCoordinator: ObservableObject {
             maintenanceStatus.lastIntegrityStatus = .unavailable
             return
         }
+        let expectedRoot = root.standardizedFileURL
         let result = await IPadWorkspaceMaintenanceService.verifyIntegrity(workspaceRoot: root)
+        guard !Task.isCancelled, self.root?.standardizedFileURL == expectedRoot else { return }
         unresolvedCloudConflicts = result.conflicts
         maintenanceStatus.deferredCount = result.datalessCount
         maintenanceStatus.lastIntegrityCheckAt = Date()
@@ -323,10 +338,13 @@ final class IPadWorkspaceCoordinator: ObservableObject {
     }
 
     private func refreshTrashedItemCountInBackground(for expectedRoot: URL) {
+        let baselineTrashRevision = trashRevision
         Task.detached(priority: .utility) { [weak self] in
             let count = LeafspanDocumentTrashManager.listTrashed(workspaceRoot: expectedRoot).count
             await MainActor.run { [weak self] in
-                guard let self, self.root == expectedRoot else { return }
+                guard let self,
+                      self.root == expectedRoot,
+                      self.trashRevision == baselineTrashRevision else { return }
                 if self.trashedItemCount != count {
                     self.trashedItemCount = count
                     self.trashRevision &+= 1
@@ -654,45 +672,29 @@ final class IPadWorkspaceCoordinator: ObservableObject {
             try? await Task.sleep(for: .milliseconds(120))
             guard !Task.isCancelled else { return }
 
-            let worker = Task.detached(priority: .userInitiated) { () -> ([LeafspanSearchEntry]?, LeafspanWorkspaceSearch.Result) in
-                let builtEntries: [LeafspanSearchEntry]?
-                let effectiveEntries: [LeafspanSearchEntry]
-                if entries.isEmpty && !fallbackDocuments.isEmpty {
-                    let generated = LeafspanSearchEntry.entries(from: fallbackDocuments)
-                    builtEntries = generated
-                    effectiveEntries = generated
-                } else {
-                    builtEntries = nil
-                    effectiveEntries = entries
-                }
-                let searchableEntries = IPadLockedNotePrivacyPolicy.filterSearchEntries(
-                    effectiveEntries,
+            let worker = Task.detached(priority: .userInitiated) {
+                IPadWorkspaceMaintenanceService.runWorkspaceSearch(
+                    entries: entries,
+                    fallbackDocuments: fallbackDocuments,
+                    root: root,
+                    query: trimmed,
                     protectedPaths: protectedPaths
                 )
-                let result = searchableEntries.isEmpty
-                    ? LeafspanWorkspaceSearch.Result()
-                    : LeafspanPDFSearchNavigator.searchWorkspaceWithPDFs(
-                        entries: searchableEntries,
-                        root: root,
-                        query: trimmed,
-                        cache: LeafspanWorkspaceSearchCache.shared
-                    )
-                return (builtEntries, result)
             }
-            let (builtEntries, result) = await withTaskCancellationHandler {
+            let searchOutput = await withTaskCancellationHandler {
                 await worker.value
             } onCancel: {
                 worker.cancel()
             }
 
             guard !Task.isCancelled, self.root == root, searchQuery == query else { return }
-            if let builtEntries, self.searchEntries.isEmpty {
+            if let builtEntries = searchOutput.builtEntries, self.searchEntries.isEmpty {
                 self.searchEntries = builtEntries
             }
             let liveProtectedPaths = contentProtectedPaths
             let safeMetaHits = metadataSearchHits(for: trimmed)
             let safeSearchHits = IPadLockedNotePrivacyPolicy.sanitizedHits(
-                result.hits,
+                searchOutput.result.hits,
                 protectedPaths: liveProtectedPaths,
                 resolveURL: { [weak self] hit in
                     self?.document(withID: hit.uri)?.url ?? hit.localFileURL
