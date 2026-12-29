@@ -77,7 +77,11 @@ struct AnonymousDraftStore {
                 ? CocoaError(.fileReadNoPermission)
                 : CocoaError(.fileReadNoSuchFile)
         }
-        return try String(contentsOf: file, encoding: .utf8)
+        let data = try LeafspanCoordinatedFileIO.coordinatedRead(from: file)
+        guard let content = String(data: data, encoding: .utf8) else {
+            throw CocoaError(.fileReadInapplicableStringEncoding)
+        }
+        return content
     }
 
     func remove(_ id: UUID) throws {
@@ -103,7 +107,7 @@ struct AnonymousDraftStore {
     private func displayNameOverrideLocked(for id: UUID) -> String? {
         let metadataFile = metadataURL(for: id)
         guard Self.isReadableRegularFile(at: metadataFile),
-              let data = try? Data(contentsOf: metadataFile),
+              let data = try? LeafspanCoordinatedFileIO.coordinatedRead(from: metadataFile),
               let metadata = try? JSONDecoder().decode(Metadata.self, from: data) else { return nil }
         let name = metadata.displayName.trimmingCharacters(in: .whitespacesAndNewlines)
         return name.isEmpty ? nil : name
@@ -140,7 +144,8 @@ struct AnonymousDraftStore {
             guard file.pathExtension.lowercased() == "md",
                   let id = UUID(uuidString: file.deletingPathExtension().lastPathComponent),
                   Self.isReadableRegularFile(at: file),
-                  let content = try? String(contentsOf: file, encoding: .utf8),
+                  let data = try? LeafspanCoordinatedFileIO.coordinatedRead(from: file),
+                  let content = String(data: data, encoding: .utf8),
                   Self.hasContent(content) else { return nil }
             let modifiedAt = (try? file.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
                 ?? .distantPast

@@ -241,7 +241,7 @@ enum MindNodePackage {
                   let size = attributes.fileSize, size > 0, size <= 5 * 1024 * 1024 else {
                 throw Failure.unsupportedAttachment
             }
-            png = try Data(contentsOf: source)
+            png = try LeafspanCoordinatedFileIO.coordinatedRead(from: source)
             guard png.count == size else { throw Failure.unsupportedAttachment }
         }
         guard png.starts(with: [137, 80, 78, 71, 13, 10, 26, 10]) else {
@@ -379,7 +379,7 @@ enum MindNodePackage {
               !LeafspanCloudFileInspector.hasEvictedPlaceholder(at: url) else {
             throw Failure.malformed
         }
-        let archive = try Data(contentsOf: url, options: .mappedIfSafe)
+        let archive = try LeafspanCoordinatedFileIO.coordinatedRead(from: url)
         guard archive.count == fileSize else { throw Failure.malformed }
         return archive
     }
@@ -410,7 +410,7 @@ enum MindNodePackage {
         let attributes = try file.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
         guard attributes.isRegularFile == true, attributes.isSymbolicLink != true else { throw Failure.malformed }
         guard (attributes.fileSize ?? 0) <= 12 * 1024 * 1024 else { throw Failure.tooLarge }
-        let data = try Data(contentsOf: file)
+        let data = try LeafspanCoordinatedFileIO.coordinatedRead(from: file)
         guard data.count <= 12 * 1024 * 1024 else { throw Failure.tooLarge }
         return try readSupportedPackage(contentsData: data)
     }

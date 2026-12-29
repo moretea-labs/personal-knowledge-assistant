@@ -467,7 +467,7 @@ actor EmbeddedPKSLibraryIndexer {
     ) throws -> (text: String?, pdfIndexStatus: String?) {
         if Self.contentExtensions.contains(ext), byteCount <= Self.maximumTextBytes {
             do {
-                let data = try Data(contentsOf: canonical)
+                let data = try LeafspanCoordinatedFileIO.coordinatedRead(from: canonical)
                 let decoded = try LeafspanTextEncodingPolicy.decode(data).get()
                 return (decoded.textNormalizedLF, nil)
             } catch {

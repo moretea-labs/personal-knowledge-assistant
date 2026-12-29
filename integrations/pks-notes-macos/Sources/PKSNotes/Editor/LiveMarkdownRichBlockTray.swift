@@ -670,7 +670,7 @@ private struct LiveImageThumbnailView: View {
             let loadedImage: NSImage? = await Task.detached(priority: .utility) {
                 guard !WorkspaceFiles.isDataless(resolved.url),
                       !LeafspanCloudFileInspector.hasEvictedPlaceholder(at: resolved.url),
-                      let data = try? Data(contentsOf: resolved.url, options: .mappedIfSafe),
+                      let data = try? LeafspanCoordinatedFileIO.coordinatedRead(from: resolved.url),
                       data.count == resolved.metadata.byteCount else { return nil }
                 return NSImage(data: data)
             }.value

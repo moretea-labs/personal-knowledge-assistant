@@ -786,7 +786,7 @@ final class IPadRichAssetSchemeHandler: NSObject, WKURLSchemeHandler {
         if let cached = assetDataCache.object(forKey: key) {
             return cached as Data
         }
-        guard let loaded = try? Data(contentsOf: fileURL, options: [.mappedIfSafe]) else { return nil }
+        guard let loaded = try? LeafspanCoordinatedFileIO.coordinatedRead(from: fileURL) else { return nil }
         assetDataCache.setObject(loaded as NSData, forKey: key, cost: loaded.count)
         return loaded
     }

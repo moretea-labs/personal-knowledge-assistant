@@ -80,7 +80,7 @@ enum MindNodePackageNextImporter {
         let values = try file.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .fileSizeKey])
         guard values.isRegularFile == true, values.isSymbolicLink != true else { throw Failure.malformed }
         guard let size = values.fileSize, size > 0, size <= limit else { throw Failure.tooLarge }
-        let data = try Data(contentsOf: file)
+        let data = try LeafspanCoordinatedFileIO.coordinatedRead(from: file)
         guard data.count == size else { throw Failure.malformed }
         return data
     }
@@ -247,7 +247,7 @@ enum MindNodePackageNextImporter {
               let size = values.fileSize, size > 0, size <= 5 * 1024 * 1024 else {
             throw Failure.unsupportedAttachment
         }
-        let data = try Data(contentsOf: source)
+        let data = try LeafspanCoordinatedFileIO.coordinatedRead(from: source)
         guard data.count == size, data.starts(with: Data("%PDF-".utf8)) else {
             throw Failure.unsupportedAttachment
         }

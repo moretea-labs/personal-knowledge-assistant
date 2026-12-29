@@ -315,7 +315,7 @@ struct CommunityThemeStore {
               !LeafspanCloudFileInspector.hasEvictedPlaceholder(at: url),
               let size = values.fileSize, size > 0, size <= 65_536
         else { throw CommunityThemeError.invalidFile }
-        return try Data(contentsOf: url)
+        return try LeafspanCoordinatedFileIO.coordinatedRead(from: url)
     }
 
     func installed() -> [CommunityReadingTheme] {

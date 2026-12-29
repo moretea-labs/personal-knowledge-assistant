@@ -352,7 +352,7 @@ private struct LocalAttachmentImage: View {
             let loaded: Data? = await Task.detached(priority: .utility) {
                 guard !WorkspaceFiles.isDataless(url),
                       !LeafspanCloudFileInspector.hasEvictedPlaceholder(at: url) else { return nil }
-                return try? Data(contentsOf: url, options: .mappedIfSafe)
+                return try? LeafspanCoordinatedFileIO.coordinatedRead(from: url)
             }.value
             guard !Task.isCancelled,
                   let loaded,

@@ -38,7 +38,7 @@ enum ImageDocumentLoading {
                     timeout: .seconds(600)
                 )
                 try Task.checkCancellation()
-                let data = try Data(contentsOf: url, options: [.mappedIfSafe])
+                let data = try LeafspanCoordinatedFileIO.coordinatedRead(from: url)
                 try Task.checkCancellation()
                 guard let image = NSImage(data: data), image.isValid else {
                     return .failure(.unreadable)
