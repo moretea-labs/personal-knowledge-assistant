@@ -2928,12 +2928,31 @@ final class LeafspanIPadUITests: XCTestCase {
             "Creating Starter Guide from Settings -> Feature Guide must also dismiss the Settings sheet"
         )
 
-        let welcomeTitle = app.staticTexts["01-Welcome & Core Workflows"]
-        let welcomeFallback = app.navigationBars.staticTexts["01-Welcome & Core Workflows"]
+        let switcher = app.buttons["leafspan.host.documentSwitcher"]
+        let welcomeStatic = app.staticTexts["01-Welcome & Core Workflows"]
+        let welcomeNavStatic = app.navigationBars.staticTexts["01-Welcome & Core Workflows"]
+        let openedWelcome = (switcher.waitForExistence(timeout: 6) && switcher.label == "01-Welcome & Core Workflows")
+            || welcomeStatic.waitForExistence(timeout: 1)
+            || welcomeNavStatic.waitForExistence(timeout: 1)
         XCTAssertTrue(
-            welcomeTitle.waitForExistence(timeout: 6) || welcomeFallback.waitForExistence(timeout: 2),
+            openedWelcome,
             "Workspace must open the newly created Starter Guide welcome note after Settings dismisses"
         )
+        if switcher.exists {
+            XCTAssertGreaterThanOrEqual(
+                switcher.frame.width,
+                140,
+                "Document switcher pill must display the active title instead of collapsing in the toolbar"
+            )
+            let titleText = switcher.staticTexts.firstMatch
+            if titleText.exists {
+                XCTAssertGreaterThanOrEqual(
+                    titleText.frame.width,
+                    80,
+                    "Document switcher title text must remain visibly wide in the toolbar"
+                )
+            }
+        }
         try saveShot("03_starter_guide_opened.png")
     }
 

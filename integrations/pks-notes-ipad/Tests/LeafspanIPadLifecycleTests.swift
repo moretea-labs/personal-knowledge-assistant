@@ -2737,6 +2737,46 @@ final class LeafspanIPadLifecycleTests: XCTestCase {
         )
         XCTAssertFalse(IPadDocumentHostChromePolicy.shouldDrawCustomSwitcherCapsule(usesSystemGlassToolbar: true))
         XCTAssertTrue(IPadDocumentHostChromePolicy.shouldDrawCustomSwitcherCapsule(usesSystemGlassToolbar: false))
+
+        let regularMin = IPadDocumentHostChromePolicy.documentSwitcherMinTitleWidth(isCompact: false, isSplit: false)
+        let regularMax = IPadDocumentHostChromePolicy.documentSwitcherMaxTitleWidth(isCompact: false, isSplit: false)
+        let splitMin = IPadDocumentHostChromePolicy.documentSwitcherMinTitleWidth(isCompact: false, isSplit: true)
+        let compactMin = IPadDocumentHostChromePolicy.documentSwitcherMinTitleWidth(isCompact: true, isSplit: false)
+        let compactMax = IPadDocumentHostChromePolicy.documentSwitcherMaxTitleWidth(isCompact: true, isSplit: false)
+        XCTAssertGreaterThan(regularMin, 100)
+        XCTAssertLessThanOrEqual(regularMin, regularMax)
+        XCTAssertLessThan(splitMin, regularMin)
+        XCTAssertLessThan(compactMin, regularMin)
+        XCTAssertLessThanOrEqual(compactMin, compactMax)
+
+        // Compressed toolbar proposals must preserve a readable floor for long titles without padding short titles.
+        XCTAssertEqual(
+            IPadDocumentHostChromePolicy.clampedTitleWidth(
+                idealWidth: 220,
+                proposedWidth: 0,
+                minFloor: regularMin,
+                maxWidth: regularMax
+            ),
+            regularMin
+        )
+        XCTAssertEqual(
+            IPadDocumentHostChromePolicy.clampedTitleWidth(
+                idealWidth: 220,
+                proposedWidth: nil,
+                minFloor: regularMin,
+                maxWidth: regularMax
+            ),
+            regularMax
+        )
+        XCTAssertEqual(
+            IPadDocumentHostChromePolicy.clampedTitleWidth(
+                idealWidth: 32,
+                proposedWidth: 0,
+                minFloor: regularMin,
+                maxWidth: regularMax
+            ),
+            32
+        )
     }
 
     func testDocumentSwitcherFollowUpPolicyDefersCompactSheetsAndConsumesOnce() {

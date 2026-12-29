@@ -514,67 +514,25 @@ struct IPadDocumentHost: View {
     }
 
     private func documentSwitcherButton(for document: LeafspanDocument) -> some View {
-        let isCompact = horizontalSizeClass == .compact
-        let drawsCustomCapsule = IPadDocumentHostChromePolicy.shouldDrawCustomSwitcherCapsule(
-            usesSystemGlassToolbar: usesSystemGlassToolbar
-        )
-        let titleMaxChars = IPadDocumentHostChromePolicy.documentSwitcherTitleMaxChars(
-            isCompact: isCompact,
-            isSplit: foundation.isSplit
-        )
-        let maxWidth = IPadDocumentHostChromePolicy.documentSwitcherMaxWidth(
-            isCompact: isCompact,
-            isSplit: foundation.isSplit
-        )
-        return Button {
-            showsDocumentSwitcher.toggle()
-        } label: {
-            HStack(spacing: 6) {
-                Image(systemName: document.kind.iPadSymbolName)
-                    .font(.system(size: 12.5, weight: .semibold))
-                    .foregroundStyle(document.kind.iPadTint(theme: appearance.theme))
-                Text(compactDocumentTitle(document.name, maxChars: titleMaxChars))
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(appearance.theme.ink)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                    .layoutPriority(-1)
-                Image(systemName: "chevron.down")
-                    .font(.system(size: 10, weight: .bold))
-                    .foregroundStyle(appearance.theme.mutedInk)
+        HStack(spacing: 0) {
+            Button {
+                showsDocumentSwitcher.toggle()
+            } label: {
+                documentSwitcherLabel(for: document)
             }
-            .padding(.horizontal, drawsCustomCapsule ? (isCompact ? 8 : 12) : (isCompact ? 6 : 8))
-            .padding(.vertical, drawsCustomCapsule ? 6 : 4)
-            .frame(maxWidth: maxWidth)
-            .background {
-                if drawsCustomCapsule {
-                    Capsule(style: .continuous)
-                        .fill(appearance.theme.surface.opacity(0.92))
-                }
-            }
-            .overlay {
-                if drawsCustomCapsule {
-                    Capsule(style: .continuous)
-                        .strokeBorder(appearance.theme.hairline, lineWidth: 0.75)
-                }
-            }
-            .frame(
-                minWidth: LeafspanDesignMetrics.minimumInteractiveTarget,
-                minHeight: LeafspanDesignMetrics.minimumInteractiveTarget
+            .buttonStyle(.plain)
+            .accessibilityLabel(document.name)
+            .accessibilityAddTraits(.isButton)
+            .accessibilityIdentifier("leafspan.host.documentSwitcher")
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 28)
+                    .onEnded { value in
+                        guard abs(value.translation.width) > abs(value.translation.height) * 1.4 else { return }
+                        switchAdjacentOpenTab(step: value.translation.width < 0 ? 1 : -1)
+                    }
             )
-            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel(document.name)
-        .accessibilityAddTraits(.isButton)
-        .accessibilityIdentifier("leafspan.host.documentSwitcher")
-        .simultaneousGesture(
-            DragGesture(minimumDistance: 28)
-                .onEnded { value in
-                    guard abs(value.translation.width) > abs(value.translation.height) * 1.4 else { return }
-                    switchAdjacentOpenTab(step: value.translation.width < 0 ? 1 : -1)
-                }
-        )
+        .fixedSize(horizontal: true, vertical: false)
         .popover(
             isPresented: Binding(
                 get: { horizontalSizeClass != .compact && showsDocumentSwitcher },
@@ -609,6 +567,59 @@ struct IPadDocumentHost: View {
             }
             .presentationDetents([.medium, .large])
         }
+    }
+
+    private func documentSwitcherLabel(for document: LeafspanDocument) -> some View {
+        let isCompact = horizontalSizeClass == .compact
+        let drawsCustomCapsule = IPadDocumentHostChromePolicy.shouldDrawCustomSwitcherCapsule(
+            usesSystemGlassToolbar: usesSystemGlassToolbar
+        )
+        let titleMaxChars = IPadDocumentHostChromePolicy.documentSwitcherTitleMaxChars(
+            isCompact: isCompact,
+            isSplit: foundation.isSplit
+        )
+        let minTitleWidth = IPadDocumentHostChromePolicy.documentSwitcherMinTitleWidth(
+            isCompact: isCompact,
+            isSplit: foundation.isSplit
+        )
+        let maxTitleWidth = IPadDocumentHostChromePolicy.documentSwitcherMaxTitleWidth(
+            isCompact: isCompact,
+            isSplit: foundation.isSplit
+        )
+        return HStack(spacing: 6) {
+            Image(systemName: document.kind.iPadSymbolName)
+                .font(.system(size: 12.5, weight: .semibold))
+                .foregroundStyle(document.kind.iPadTint(theme: appearance.theme))
+            IPadClampedTitleWidthLayout(minFloor: minTitleWidth, maxWidth: maxTitleWidth) {
+                Text(compactDocumentTitle(document.name, maxChars: titleMaxChars))
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(appearance.theme.ink)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            }
+            Image(systemName: "chevron.down")
+                .font(.system(size: 10, weight: .bold))
+                .foregroundStyle(appearance.theme.mutedInk)
+        }
+        .padding(.horizontal, drawsCustomCapsule ? (isCompact ? 8 : 12) : (isCompact ? 6 : 8))
+        .padding(.vertical, drawsCustomCapsule ? 6 : 4)
+        .background {
+            if drawsCustomCapsule {
+                Capsule(style: .continuous)
+                    .fill(appearance.theme.surface.opacity(0.92))
+            }
+        }
+        .overlay {
+            if drawsCustomCapsule {
+                Capsule(style: .continuous)
+                    .strokeBorder(appearance.theme.hairline, lineWidth: 0.75)
+            }
+        }
+        .frame(
+            minWidth: LeafspanDesignMetrics.minimumInteractiveTarget,
+            minHeight: LeafspanDesignMetrics.minimumInteractiveTarget
+        )
+        .contentShape(Rectangle())
     }
 
     private func compactDocumentTitle(_ name: String, maxChars: Int) -> String {
@@ -760,5 +771,30 @@ struct IPadDocumentHost: View {
         foundation.updateSession(document: target) { session in
             session.presentationMode = mode
         }
+    }
+}
+
+private struct IPadClampedTitleWidthLayout: Layout {
+    let minFloor: CGFloat
+    let maxWidth: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let child = subviews.first else { return .zero }
+        let ideal = child.sizeThatFits(.unspecified)
+        let width = IPadDocumentHostChromePolicy.clampedTitleWidth(
+            idealWidth: ideal.width,
+            proposedWidth: proposal.width,
+            minFloor: minFloor,
+            maxWidth: maxWidth
+        )
+        return CGSize(width: width, height: ideal.height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard let child = subviews.first else { return }
+        child.place(
+            at: bounds.origin,
+            proposal: ProposedViewSize(width: bounds.width, height: bounds.height)
+        )
     }
 }

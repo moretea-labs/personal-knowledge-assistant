@@ -658,6 +658,32 @@ enum IPadDocumentHostChromePolicy {
         return isSplit ? 180 : 240
     }
 
+    static func documentSwitcherMinTitleWidth(isCompact: Bool, isSplit: Bool) -> CGFloat {
+        if isCompact { return 64 }
+        return isSplit ? 84 : 116
+    }
+
+    static func documentSwitcherMaxTitleWidth(isCompact: Bool, isSplit: Bool) -> CGFloat {
+        if isCompact { return 136 }
+        return isSplit ? 120 : 156
+    }
+
+    static func clampedTitleWidth(
+        idealWidth: CGFloat,
+        proposedWidth: CGFloat?,
+        minFloor: CGFloat,
+        maxWidth: CGFloat
+    ) -> CGFloat {
+        let sanitizedIdeal = idealWidth.isFinite ? max(0, idealWidth) : 0
+        let sanitizedMax = max(0, maxWidth)
+        let cappedIdeal = min(sanitizedIdeal, sanitizedMax)
+        let floorWidth = min(cappedIdeal, max(0, minFloor))
+        guard let proposedWidth, proposedWidth.isFinite else {
+            return cappedIdeal
+        }
+        return min(cappedIdeal, max(floorWidth, proposedWidth))
+    }
+
     static func documentSwitcherTitleMaxChars(isCompact: Bool, isSplit: Bool) -> Int {
         if isCompact || isSplit { return 18 }
         return 24

@@ -609,6 +609,8 @@ struct IPadMarkdownModePill: View {
                         if !compact || isSelected {
                             Text(candidate.title)
                                 .font(.system(size: compact ? 12 : 13, weight: isSelected ? .semibold : .medium))
+                                .lineLimit(1)
+                                .fixedSize(horizontal: !compact, vertical: false)
                         }
                     }
                     .foregroundStyle(isSelected ? theme.ink : theme.secondaryInk)
