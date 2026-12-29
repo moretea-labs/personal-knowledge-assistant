@@ -244,4 +244,58 @@ final class SplitInspectorAndDiagramRegressionTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(leftEdge.x, 40)
         XCTAssertLessThanOrEqual(rightEdge.x, inspectorSize.width - 40)
     }
+
+    func testLocalRelationshipGraphDisplaysAmbiguousOnlyGraphAndPreservesCandidateAnchor() {
+        let ambiguousOnlyGraph = LeafspanDocumentLinkGraph(
+            workspaceRootPath: "/tmp/vault",
+            indexRevision: 1,
+            centerRelativePath: "index.md",
+            nodes: [],
+            edges: [],
+            brokenLinks: [],
+            ambiguousLinks: [
+                LeafspanResolvedLink(
+                    sourceRelativePath: "index.md",
+                    link: LeafspanIndexedLink(
+                        rawTarget: "Meeting#Action",
+                        targetPathComponent: "Meeting",
+                        headingAnchor: "Action",
+                        displayLabel: nil,
+                        lineNumber: 3,
+                        contextSnippet: "[[Meeting#Action]]",
+                        sourceKind: .wikilink
+                    ),
+                    status: .ambiguous(candidates: ["Work/Meeting.md", "Personal/Meeting.md"])
+                )
+            ]
+        )
+
+        XCTAssertTrue(
+            LocalRelationshipGraphView.shouldShowSection(
+                graph: ambiguousOnlyGraph,
+                showLocateSearch: false,
+                hasFocusedOverride: false,
+                hasBrokenLinkError: false
+            )
+        )
+        XCTAssertEqual(
+            LocalRelationshipGraphView.candidateLinkTarget(
+                candidateRelativePath: "Work/Meeting.md",
+                headingAnchor: "Action"
+            ),
+            "Work/Meeting.md#Action"
+        )
+        XCTAssertNil(
+            LocalRelationshipGraphView.candidateLinkTarget(
+                candidateRelativePath: "Work/Meeting.md",
+                headingAnchor: nil
+            )
+        )
+        XCTAssertNil(
+            LocalRelationshipGraphView.candidateLinkTarget(
+                candidateRelativePath: "Work/Meeting.md",
+                headingAnchor: ""
+            )
+        )
+    }
 }

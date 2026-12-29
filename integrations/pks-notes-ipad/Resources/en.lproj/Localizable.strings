@@ -1062,3 +1062,7 @@
 "Capability" = "Capability";
 "Processing…" = "Processing…";
 "Loading App Store price…" = "Loading App Store price…";
+
+/* Document Link Graph */
+"Ambiguous Links (%d)" = "Ambiguous Links (%d)";
+"Multiple notes match this link. Open a candidate or use a folder path." = "Multiple notes match this link. Open a candidate or use a folder path.";

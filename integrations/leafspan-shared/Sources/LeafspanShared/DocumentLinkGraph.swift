@@ -198,8 +198,15 @@ public enum LeafspanDocumentLinkGraphBuilder {
                 case .resolved(let target, _): reveal(target)
                 case .broken:
                     if source == centerKey { brokenLinks.append(resolved) }
-                case .ambiguous:
-                    if source == centerKey { ambiguousLinks.append(resolved) }
+                case .ambiguous(let candidates):
+                    if source == centerKey,
+                       let filtered = visibleAmbiguousLink(
+                           resolved,
+                           candidates: candidates,
+                           protectedRelativePaths: normalizedProtected
+                       ) {
+                        ambiguousLinks.append(filtered)
+                    }
                 }
             }
 
@@ -242,6 +249,22 @@ public enum LeafspanDocumentLinkGraphBuilder {
             edges: edges,
             brokenLinks: brokenLinks,
             ambiguousLinks: ambiguousLinks
+        )
+    }
+
+    private static func visibleAmbiguousLink(
+        _ resolved: LeafspanResolvedLink,
+        candidates: [String],
+        protectedRelativePaths: Set<String>
+    ) -> LeafspanResolvedLink? {
+        let visibleCandidates = candidates.filter {
+            !protectedRelativePaths.contains(LeafspanWorkspaceIndex.normalizeRelativePath($0))
+        }
+        guard !visibleCandidates.isEmpty else { return nil }
+        return LeafspanResolvedLink(
+            sourceRelativePath: resolved.sourceRelativePath,
+            link: resolved.link,
+            status: .ambiguous(candidates: visibleCandidates)
         )
     }
 

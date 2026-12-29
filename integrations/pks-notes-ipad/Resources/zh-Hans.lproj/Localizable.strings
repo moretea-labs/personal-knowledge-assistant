@@ -1062,3 +1062,7 @@
 "Capability" = "能力项";
 "Processing…" = "正在处理…";
 "Loading App Store price…" = "正在加载价格…";
+
+/* Document Link Graph */
+"Ambiguous Links (%d)" = "歧义链接（%d）";
+"Multiple notes match this link. Open a candidate or use a folder path." = "多个笔记匹配此链接，请打开候选笔记或补全文件夹路径。";

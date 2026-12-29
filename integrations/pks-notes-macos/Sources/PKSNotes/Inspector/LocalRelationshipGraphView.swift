@@ -53,8 +53,12 @@ struct LocalRelationshipGraphView: View {
         return graph != nil && (showLocateSearch || hasFocusedOverride || hasBrokenLinkError)
     }
 
-    private var isChinese: Bool {
-        language.resolved == .simplifiedChinese
+    nonisolated static func candidateLinkTarget(
+        candidateRelativePath: String,
+        headingAnchor: String?
+    ) -> String? {
+        guard let anchor = headingAnchor, !anchor.isEmpty else { return nil }
+        return "\(candidateRelativePath)#\(anchor)"
     }
 
     private var activeCenterRelativePath: String? {
@@ -112,7 +116,11 @@ struct LocalRelationshipGraphView: View {
                     graphCard(graph)
                         .padding(.horizontal, 10)
                 } else if focusedRelativePath != nil || showLocateSearch {
-                    Text(isChinese ? "当前聚焦文档暂无关联链接" : "No linked documents for this focus")
+                    Text(language.localized(
+                        en: "No linked documents for this focus",
+                        zh: "当前聚焦文档暂无关联链接",
+                        ja: "このフォーカスにはリンクされたドキュメントがありません"
+                    ))
                         .font(.system(size: 11))
                         .foregroundStyle(.secondary)
                         .padding(.horizontal, 14)
@@ -126,6 +134,12 @@ struct LocalRelationshipGraphView: View {
 
                 if !graph.brokenLinks.isEmpty {
                     brokenLinksRow(graph.brokenLinks)
+                        .padding(.horizontal, 14)
+                        .padding(.bottom, 6)
+                }
+
+                if !graph.ambiguousLinks.isEmpty {
+                    ambiguousLinksRow(graph.ambiguousLinks)
                         .padding(.horizontal, 14)
                         .padding(.bottom, 6)
                 }
@@ -145,7 +159,11 @@ struct LocalRelationshipGraphView: View {
                                 .foregroundStyle(.secondary)
                         }
                         .buttonStyle(.plain)
-                        .accessibilityLabel(isChinese ? "关闭错误提示" : "Dismiss error")
+                        .accessibilityLabel(language.localized(
+                            en: "Dismiss error",
+                            zh: "关闭错误提示",
+                            ja: "エラーを閉じる"
+                        ))
                     }
                     .padding(.horizontal, 14)
                     .padding(.bottom, 4)
@@ -174,12 +192,12 @@ struct LocalRelationshipGraphView: View {
     private func headerRow(for graph: LeafspanDocumentLinkGraph) -> some View {
         let neighborCount = max(0, graph.nodes.count - 1)
         return HStack(spacing: 6) {
-            Text(isChinese ? "文档链图" : "Link Graph")
+            Text(language.localized(en: "Link Graph", zh: "文档链图", ja: "リンクグラフ"))
                 .font(.system(size: 11, weight: .semibold))
                 .foregroundStyle(.secondary)
             Spacer()
             if !expandedPaths.isEmpty || focusedRelativePath != nil {
-                Button(isChinese ? "重置" : "Reset") {
+                Button(language.localized(en: "Reset", zh: "重置", ja: "リセット")) {
                     expandedPaths.removeAll()
                     focusedRelativePath = nil
                 }
@@ -196,11 +214,23 @@ struct LocalRelationshipGraphView: View {
                     .foregroundStyle(showLocateSearch ? theme.brandAccent : .secondary)
             }
             .buttonStyle(.plain)
-            .help(isChinese ? "搜索定位工作区文档" : "Locate document in workspace")
-            .accessibilityLabel(isChinese ? "搜索定位工作区文档" : "Locate document in workspace")
+            .help(language.localized(
+                en: "Locate document in workspace",
+                zh: "搜索定位工作区文档",
+                ja: "ワークスペース内のドキュメントを検索"
+            ))
+            .accessibilityLabel(language.localized(
+                en: "Locate document in workspace",
+                zh: "搜索定位工作区文档",
+                ja: "ワークスペース内のドキュメントを検索"
+            ))
             .accessibilityIdentifier("pks-inspector-graph-locate")
 
-            Text(isChinese ? "\(neighborCount) 个关联" : "\(neighborCount) linked")
+            Text(language.localized(
+                en: "\(neighborCount) linked",
+                zh: "\(neighborCount) 个关联",
+                ja: "\(neighborCount) 件のリンク"
+            ))
                 .font(.system(size: 10.5))
                 .foregroundStyle(.tertiary)
         }
@@ -210,7 +240,14 @@ struct LocalRelationshipGraphView: View {
         let trimmedLocate = locateQuery.trimmingCharacters(in: .whitespacesAndNewlines)
         return VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 4) {
-                TextField(isChinese ? "定位工作区文档…" : "Locate workspace note…", text: $locateQuery)
+                TextField(
+                    language.localized(
+                        en: "Locate workspace note…",
+                        zh: "定位工作区文档…",
+                        ja: "ワークスペースのノートを検索…"
+                    ),
+                    text: $locateQuery
+                )
                     .textFieldStyle(.roundedBorder)
                     .font(.system(size: 11))
                     .accessibilityIdentifier("pks-inspector-graph-locate-input")
@@ -224,13 +261,21 @@ struct LocalRelationshipGraphView: View {
                             .foregroundStyle(.secondary)
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel(isChinese ? "清除搜索" : "Clear search")
+                    .accessibilityLabel(language.localized(
+                        en: "Clear search",
+                        zh: "清除搜索",
+                        ja: "検索をクリア"
+                    ))
                     .accessibilityIdentifier("pks-inspector-graph-locate-clear")
                 }
             }
 
             if !trimmedLocate.isEmpty && locateHits.isEmpty {
-                Text(isChinese ? "未找到匹配的工作区文档" : "No matching workspace documents")
+                Text(language.localized(
+                    en: "No matching workspace documents",
+                    zh: "未找到匹配的工作区文档",
+                    ja: "一致するワークスペースドキュメントがありません"
+                ))
                     .font(.system(size: 10.5))
                     .foregroundStyle(.secondary)
                     .padding(.horizontal, 6)
@@ -358,16 +403,16 @@ struct LocalRelationshipGraphView: View {
         }
         .buttonStyle(.plain)
         .contextMenu {
-            Button(isChinese ? "打开文档" : "Open Document") {
+            Button(language.localized(en: "Open Document", zh: "打开文档", ja: "ドキュメントを開く")) {
                 openNode(node, in: graph)
             }
             if node.canExpand {
-                Button(isChinese ? "展开关联节点" : "Expand Connections") {
+                Button(language.localized(en: "Expand Connections", zh: "展开关联节点", ja: "関連ノードを展開")) {
                     expandedPaths.insert(node.relativePath)
                 }
             }
             if !node.isCenter {
-                Button(isChinese ? "设为图谱中心" : "Focus as Center") {
+                Button(language.localized(en: "Focus as Center", zh: "设为图谱中心", ja: "中心としてフォーカス")) {
                     focusedRelativePath = node.relativePath
                     expandedPaths.removeAll()
                 }
@@ -403,16 +448,16 @@ struct LocalRelationshipGraphView: View {
         let directions = Set(graph.nodes.compactMap(\.directionFromCenter))
         return HStack(spacing: 10) {
             if directions.contains(.bidirectional) {
-                legendItem(color: theme.brandAccent, label: isChinese ? "双向" : "Mutual")
+                legendItem(color: theme.brandAccent, label: language.localized(en: "Mutual", zh: "双向", ja: "双方向"))
             }
             if directions.contains(.outgoing) {
-                legendItem(color: Color.blue.opacity(0.82), label: isChinese ? "出链" : "Out")
+                legendItem(color: Color.blue.opacity(0.82), label: language.localized(en: "Out", zh: "出链", ja: "発信"))
             }
             if directions.contains(.incoming) {
-                legendItem(color: Color.green.opacity(0.78), label: isChinese ? "入链" : "In")
+                legendItem(color: Color.green.opacity(0.78), label: language.localized(en: "In", zh: "入链", ja: "被リンク"))
             }
             if graph.nodes.contains(where: { $0.hopDistance >= 2 }) {
-                legendItem(color: Color.secondary.opacity(0.75), label: isChinese ? "二级" : "2-hop")
+                legendItem(color: Color.secondary.opacity(0.75), label: language.localized(en: "2-hop", zh: "二级", ja: "2ホップ"))
             }
             Spacer(minLength: 0)
         }
@@ -424,7 +469,11 @@ struct LocalRelationshipGraphView: View {
                 Image(systemName: "exclamationmark.triangle")
                     .font(.system(size: 10))
                     .foregroundStyle(.orange)
-                Text(isChinese ? "断链（\(broken.count)）" : "Broken links (\(broken.count))")
+                Text(language.localized(
+                    en: "Broken links (\(broken.count))",
+                    zh: "断链（\(broken.count)）",
+                    ja: "リンク切れ (\(broken.count))"
+                ))
                     .font(.system(size: 10.5, weight: .medium))
                     .foregroundStyle(.secondary)
             }
@@ -459,8 +508,16 @@ struct LocalRelationshipGraphView: View {
                         }
                     }
                     .buttonStyle(.plain)
-                    .help(isChinese ? "新建并打开「\(item.link.rawTarget)」" : "Create and open \"\(item.link.rawTarget)\"")
-                    .accessibilityLabel(isChinese ? "新建并打开「\(item.link.rawTarget)」" : "Create and open \"\(item.link.rawTarget)\"")
+                    .help(language.localized(
+                        en: "Create and open \"\(item.link.rawTarget)\"",
+                        zh: "新建并打开「\(item.link.rawTarget)」",
+                        ja: "「\(item.link.rawTarget)」を作成して開く"
+                    ))
+                    .accessibilityLabel(language.localized(
+                        en: "Create and open \"\(item.link.rawTarget)\"",
+                        zh: "新建并打开「\(item.link.rawTarget)」",
+                        ja: "「\(item.link.rawTarget)」を作成して開く"
+                    ))
                 } else {
                     Text(item.link.rawTarget)
                         .font(.system(size: 10, design: .monospaced))
@@ -470,6 +527,80 @@ struct LocalRelationshipGraphView: View {
             }
         }
         .accessibilityIdentifier("pks-inspector-graph-broken-links")
+    }
+
+    private func ambiguousLinksRow(_ ambiguous: [LeafspanResolvedLink]) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(spacing: 4) {
+                Image(systemName: "arrow.triangle.branch")
+                    .font(.system(size: 10))
+                    .foregroundStyle(.orange)
+                Text(language.localized(
+                    en: "Ambiguous links (\(ambiguous.count))",
+                    zh: "歧义链接（\(ambiguous.count)）",
+                    ja: "曖昧なリンク (\(ambiguous.count))"
+                ))
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundStyle(.secondary)
+            }
+            Text(language.localized(
+                en: "Multiple notes match; open one or specify its folder.",
+                zh: "存在多个同名笔记，请打开目标或补充目录路径。",
+                ja: "同名のノートが複数あります。候補を開くかフォルダパスを指定してください。"
+            ))
+            .font(.system(size: 9.5))
+            .foregroundStyle(.tertiary)
+            ForEach(ambiguous.prefix(5)) { item in
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(item.link.rawTarget)
+                        .font(.system(size: 10, weight: .medium, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                    ForEach(item.ambiguousCandidates, id: \.self) { candidate in
+                        if let root {
+                            Button {
+                                if let anchorTarget = Self.candidateLinkTarget(
+                                    candidateRelativePath: candidate,
+                                    headingAnchor: item.link.headingAnchor
+                                ) {
+                                    onOpenLinkTarget(anchorTarget)
+                                } else {
+                                    onOpenPath(root.standardizedFileURL.appendingPathComponent(candidate).path)
+                                }
+                            } label: {
+                                HStack(spacing: 4) {
+                                    Image(systemName: "doc.text")
+                                        .font(.system(size: 9))
+                                        .foregroundStyle(theme.brandAccent)
+                                    Text(candidate)
+                                        .font(.system(size: 9.5, design: .monospaced))
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(1)
+                                        .truncationMode(.middle)
+                                }
+                            }
+                            .buttonStyle(.plain)
+                            .help(language.localized(
+                                en: "Open \"\(candidate)\"",
+                                zh: "打开「\(candidate)」",
+                                ja: "「\(candidate)」を開く"
+                            ))
+                            .accessibilityLabel(language.localized(
+                                en: "Open \"\(candidate)\"",
+                                zh: "打开「\(candidate)」",
+                                ja: "「\(candidate)」を開く"
+                            ))
+                        }
+                    }
+                }
+            }
+            if ambiguous.count > 5 {
+                Text("+\(ambiguous.count - 5)")
+                    .font(.system(size: 9.5, design: .monospaced))
+                    .foregroundStyle(.tertiary)
+            }
+        }
+        .accessibilityIdentifier("pks-inspector-graph-ambiguous-links")
     }
 
     private func legendItem(color: Color, label: String) -> some View {
@@ -510,13 +641,13 @@ struct LocalRelationshipGraphView: View {
     private func tooltip(for node: LeafspanDocumentLinkNode) -> String {
         let role: String
         if node.isCenter {
-            role = isChinese ? "当前文档" : "Current document"
+            role = language.localized(en: "Current document", zh: "当前文档", ja: "現在のドキュメント")
         } else {
             switch node.directionFromCenter {
-            case .bidirectional: role = isChinese ? "双向链接" : "Mutual link"
-            case .outgoing: role = isChinese ? "出链" : "Outgoing link"
-            case .incoming: role = isChinese ? "反向链接" : "Backlink"
-            case nil: role = isChinese ? "展开节点" : "Expanded node"
+            case .bidirectional: role = language.localized(en: "Mutual link", zh: "双向链接", ja: "双方向リンク")
+            case .outgoing: role = language.localized(en: "Outgoing link", zh: "出链", ja: "発信リンク")
+            case .incoming: role = language.localized(en: "Backlink", zh: "反向链接", ja: "被リンク")
+            case nil: role = language.localized(en: "Expanded node", zh: "展开节点", ja: "展開ノード")
             }
         }
         return "\(node.title) · \(role)"

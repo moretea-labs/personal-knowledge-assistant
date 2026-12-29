@@ -62,6 +62,11 @@ public struct LeafspanResolvedLink: Identifiable, Equatable, Hashable, Sendable 
         return false
     }
 
+    public var ambiguousCandidates: [String] {
+        if case .ambiguous(let candidates) = status { return candidates }
+        return []
+    }
+
     public init(
         sourceRelativePath: String,
         link: LeafspanIndexedLink,

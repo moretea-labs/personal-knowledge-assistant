@@ -120,9 +120,13 @@ enum IPadLocalGraphDisplayState: Equatable {
     }
 
     /// Avoids rendering a 210pt blank canvas box containing only the center dot
-    /// when a note has broken links but zero resolved neighbor documents.
+    /// when a note has broken or ambiguous links but zero resolved neighbor documents.
     static func shouldShowCanvas(for graph: LeafspanDocumentLinkGraph) -> Bool {
         graph.nodes.contains(where: { !$0.isCenter })
+    }
+
+    static func hasVisibleContent(for graph: LeafspanDocumentLinkGraph) -> Bool {
+        shouldShowCanvas(for: graph) || !graph.brokenLinks.isEmpty || !graph.ambiguousLinks.isEmpty
     }
 }
 
@@ -258,6 +262,10 @@ struct IPadLocalGraphPopover: View {
 
                             if !graph.brokenLinks.isEmpty {
                                 brokenLinksSection(graph.brokenLinks)
+                            }
+
+                            if !graph.ambiguousLinks.isEmpty {
+                                ambiguousLinksSection(graph.ambiguousLinks)
                             }
                         case .empty:
                             ContentUnavailableView {
@@ -604,6 +612,79 @@ struct IPadLocalGraphPopover: View {
             }
         }
         .padding(.top, 4)
+    }
+
+    private func ambiguousLinksSection(_ ambiguous: [LeafspanResolvedLink]) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Label(
+                String(format: String(localized: "Ambiguous Links (%d)"), ambiguous.count),
+                systemImage: "arrow.triangle.branch"
+            )
+            .font(.caption.weight(.semibold))
+            .foregroundStyle(.orange)
+            .padding(.horizontal, 14)
+
+            Text(String(localized: "Multiple notes match this link. Open a candidate or use a folder path."))
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 14)
+
+            ForEach(ambiguous.prefix(5)) { item in
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(item.link.rawTarget)
+                        .font(.caption.monospaced().weight(.medium))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                        .padding(.horizontal, 14)
+
+                    ForEach(item.ambiguousCandidates, id: \.self) { candidate in
+                        if let workspaceRoot {
+                            Button {
+                                onSelectPath(
+                                    workspaceRoot.standardizedFileURL.appendingPathComponent(candidate).path
+                                )
+                            } label: {
+                                HStack(spacing: 6) {
+                                    Image(systemName: "doc.text")
+                                        .font(.caption)
+                                        .foregroundStyle(accentColor)
+                                    Text(candidate)
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(1)
+                                        .truncationMode(.middle)
+                                    Spacer(minLength: 4)
+                                    Text(String(localized: "Open"))
+                                        .font(.caption2.weight(.semibold))
+                                        .foregroundStyle(accentColor)
+                                }
+                                .padding(.horizontal, 14)
+                                .frame(
+                                    maxWidth: .infinity,
+                                    minHeight: IPadLocalGraphCanvasLayout.minimumInteractiveTarget,
+                                    alignment: .leading
+                                )
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("\(String(localized: "Open")): \(candidate)")
+                            .accessibilityIdentifier("leafspan.localGraph.ambiguous.\(item.link.rawTarget).\(candidate)")
+                        }
+                    }
+                }
+            }
+
+            if ambiguous.count > 5 {
+                Text("+\(ambiguous.count - 5)")
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 14)
+                    .accessibilityIdentifier("leafspan.localGraph.ambiguousOverflow")
+            }
+        }
+        .padding(.top, 4)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("leafspan.localGraph.ambiguousSection")
     }
 
     private func graphCanvas(_ graph: LeafspanDocumentLinkGraph) -> some View {

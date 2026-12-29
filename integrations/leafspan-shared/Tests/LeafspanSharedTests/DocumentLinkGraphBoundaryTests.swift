@@ -164,7 +164,30 @@ final class DocumentLinkGraphBoundaryTests: XCTestCase {
         )
         XCTAssertEqual(graph.brokenLinks.map(\.link.targetPathComponent), ["missing-from-center"])
         XCTAssertEqual(graph.ambiguousLinks.map(\.link.targetPathComponent), ["dup"])
+        XCTAssertEqual(
+            graph.ambiguousLinks.first?.ambiguousCandidates,
+            ["folder1/dup.md", "folder2/dup.md"]
+        )
         XCTAssertEqual(graph.centerNode?.brokenLinkCount, 1)
+    }
+
+    func testBuildFiltersProtectedCandidatesFromAmbiguousLinks() {
+        let index = makeIndex([
+            ("center.md", "# Center\n[[dup]] [[secret]]\n"),
+            ("folder1/dup.md", "# Dup 1\n"),
+            ("folder2/dup.md", "# Dup 2\n"),
+            ("private1/secret.md", "# Secret 1\n"),
+            ("private2/secret.md", "# Secret 2\n")
+        ])
+
+        let graph = LeafspanDocumentLinkGraphBuilder.build(
+            from: index,
+            centeredAt: "center.md",
+            protectedRelativePaths: ["folder2/dup.md", "private1/secret.md", "private2/secret.md"]
+        )
+
+        XCTAssertEqual(graph.ambiguousLinks.map(\.link.targetPathComponent), ["dup"])
+        XCTAssertEqual(graph.ambiguousLinks.first?.ambiguousCandidates, ["folder1/dup.md"])
     }
 
     func testLocateNodesDelegatesToIndexSearch() {

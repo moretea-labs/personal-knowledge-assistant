@@ -1062,3 +1062,7 @@
 "Capability" = "機能";
 "Processing…" = "処理中…";
 "Loading App Store price…" = "App Store 価格を読み込み中…";
+
+/* Document Link Graph */
+"Ambiguous Links (%d)" = "曖昧なリンク (%d)";
+"Multiple notes match this link. Open a candidate or use a folder path." = "複数のノートがこのリンクに一致しています。候補を開くかフォルダパスを指定してください。";

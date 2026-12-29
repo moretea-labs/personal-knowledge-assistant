@@ -3718,6 +3718,42 @@ final class LeafspanIPadLifecycleTests: XCTestCase {
             ),
             .empty
         )
+
+        let ambiguousOnlyGraph = LeafspanDocumentLinkGraph(
+            workspaceRootPath: "/tmp/vault",
+            indexRevision: 1,
+            centerRelativePath: "a.md",
+            nodes: [],
+            edges: [],
+            brokenLinks: [],
+            ambiguousLinks: [
+                LeafspanResolvedLink(
+                    sourceRelativePath: "a.md",
+                    link: LeafspanIndexedLink(
+                        rawTarget: "dup",
+                        targetPathComponent: "dup",
+                        headingAnchor: nil,
+                        displayLabel: nil,
+                        lineNumber: 2,
+                        contextSnippet: "[[dup]]",
+                        sourceKind: .wikilink
+                    ),
+                    status: .ambiguous(candidates: ["folder1/dup.md", "folder2/dup.md"])
+                )
+            ]
+        )
+        XCTAssertEqual(
+            IPadLocalGraphDisplayState.resolve(
+                locateQuery: "",
+                hasWorkspaceRoot: true,
+                hasWorkspaceIndex: true,
+                documentGraph: ambiguousOnlyGraph
+            ),
+            .graph(ambiguousOnlyGraph)
+        )
+        XCTAssertFalse(IPadLocalGraphDisplayState.shouldShowCanvas(for: ambiguousOnlyGraph))
+        XCTAssertTrue(IPadLocalGraphDisplayState.hasVisibleContent(for: ambiguousOnlyGraph))
+        XCTAssertFalse(IPadLocalGraphDisplayState.hasVisibleContent(for: emptyGraph))
     }
 
     func testHandwrittenDockLayoutPolicyEnforces44ptTargetAndIdentifiers() {

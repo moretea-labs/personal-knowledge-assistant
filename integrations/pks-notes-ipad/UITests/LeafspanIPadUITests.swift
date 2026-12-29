@@ -3025,6 +3025,67 @@ final class LeafspanIPadUITests: XCTestCase {
     }
 
     @MainActor
+    func testIPadRegularLocalGraphPopoverShowsAmbiguousCandidatesAndNavigates() throws {
+        let workDir = vaultURL.appendingPathComponent("Work", isDirectory: true)
+        let personalDir = vaultURL.appendingPathComponent("Personal", isDirectory: true)
+        try FileManager.default.createDirectory(at: workDir, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: personalDir, withIntermediateDirectories: true)
+
+        try "# Welcome Note\n\nNeeds disambiguation: [[Meeting]]."
+            .write(to: vaultURL.appendingPathComponent("Welcome Note.md"), atomically: true, encoding: .utf8)
+        try "# Work Meeting\n\nWork agenda."
+            .write(to: workDir.appendingPathComponent("Meeting.md"), atomically: true, encoding: .utf8)
+        try "# Personal Meeting\n\nPersonal agenda."
+            .write(to: personalDir.appendingPathComponent("Meeting.md"), atomically: true, encoding: .utf8)
+
+        let app = XCUIApplication()
+        app.launchArguments += [
+            "-LEAFSPAN_UITEST_WORKSPACE", vaultURL.path,
+            "-AppleLanguages", "(en)",
+            "-AppleLocale", "en_US",
+            "-ApplePersistenceIgnoreState", "YES"
+        ]
+        app.launch()
+
+        let shotDir = ProcessInfo.processInfo.environment["LEAFSPAN_UI_SHOT_DIR"]
+        func saveShot(_ name: String) throws {
+            guard let shotDir, !shotDir.isEmpty else { return }
+            let dirURL = URL(fileURLWithPath: shotDir, isDirectory: true)
+            try FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
+            try XCUIScreen.main.screenshot().pngRepresentation
+                .write(to: dirURL.appendingPathComponent(name), options: .atomic)
+        }
+
+        let welcomeCard = libraryItem(app, filename: "Welcome Note.md")
+        XCTAssertTrue(welcomeCard.waitForExistence(timeout: 10))
+        welcomeCard.tap()
+
+        let graphToolbarButton = app.buttons["leafspan.markdown.localGraph"]
+        guard graphToolbarButton.waitForExistence(timeout: 6) else {
+            throw XCTSkip("Regular-width Local Graph toolbar button only appears in regular size class")
+        }
+        graphToolbarButton.tap()
+
+        let ambiguousSection = app.otherElements["leafspan.localGraph.ambiguousSection"]
+        XCTAssertTrue(
+            ambiguousSection.waitForExistence(timeout: 8),
+            "Ambiguous-only note must display Ambiguous Links diagnostics instead of a blank popover"
+        )
+        let workCandidate = app.buttons["leafspan.localGraph.ambiguous.Meeting.Work/Meeting.md"]
+        let personalCandidate = app.buttons["leafspan.localGraph.ambiguous.Meeting.Personal/Meeting.md"]
+        XCTAssertTrue(workCandidate.waitForExistence(timeout: 4))
+        XCTAssertTrue(personalCandidate.waitForExistence(timeout: 4))
+        XCTAssertGreaterThanOrEqual(workCandidate.frame.height, 44)
+        XCTAssertGreaterThanOrEqual(personalCandidate.frame.height, 44)
+
+        try saveShot("ipad_local_graph_ambiguous.png")
+        workCandidate.tap()
+
+        let docTitle = app.staticTexts.matching(NSPredicate(format: "label CONTAINS[cd] %@", "Meeting")).firstMatch
+        XCTAssertTrue(docTitle.waitForExistence(timeout: 6))
+    }
+
+    @MainActor
     func testCompanionPaneHeaderCloseAndSwitcherToggle() throws {
         let app = launchApp()
 
