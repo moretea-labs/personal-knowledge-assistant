@@ -295,10 +295,26 @@ extension IPadPDFDocumentHelpers {
     }
 
     static func createMindMapFromPDF(
-        document: PDFDocument,
+        document: PDFDocument?,
         pdfURL: URL,
-        workspaceRoot: URL?
+        workspaceRoot: URL?,
+        isEvicted: (URL) -> Bool = {
+            LeafspanCloudFileInspector.hasEvictedPlaceholder(at: $0)
+                || LeafspanCloudFileInspector.isDataless($0)
+        }
     ) throws -> URL {
+        if isEvicted(pdfURL) {
+            throw IPadPDFMindMapCreationError.cloudUnavailable
+        }
+        guard let document else {
+            throw IPadPDFMindMapCreationError.unreadable
+        }
+        guard !document.isLocked else {
+            throw IPadPDFMindMapCreationError.passwordProtected
+        }
+        guard document.pageCount > 0 else {
+            throw IPadPDFMindMapCreationError.unreadable
+        }
         let projected = LeafspanPDFMindMapProjector.project(
             document: document,
             pdfURL: pdfURL,
@@ -308,18 +324,15 @@ extension IPadPDFDocumentHelpers {
         let stem = projected.suggestedFilename.hasSuffix(".md")
             ? String(projected.suggestedFilename.dropLast(3))
             : projected.suggestedFilename
-        var candidate = directory.appendingPathComponent("\(stem).md")
-        var suffix = 2
-        while FileManager.default.fileExists(atPath: candidate.path) {
-            candidate = directory.appendingPathComponent("\(stem) \(suffix).md")
-            suffix += 1
-        }
-        try LeafspanCoordinatedFileIO.coordinatedWrite(Data(projected.markdown.utf8), to: candidate)
-        return candidate
+        return try LeafspanCoordinatedFileIO.writeUniqueExclusive(
+            Data(projected.markdown.utf8),
+            directory: directory,
+            baseName: stem
+        )
     }
 
     static func createMindMapFromPDFAsync(
-        document: PDFDocument,
+        document: PDFDocument?,
         pdfURL: URL,
         workspaceRoot: URL?
     ) async throws -> URL {
@@ -397,6 +410,24 @@ extension IPadPDFDocumentHelpers {
                 root: root
             )
         }.value
+    }
+}
+
+/// Errors surfaced when projecting a PDF into a Markdown Mind Map on iPad.
+enum IPadPDFMindMapCreationError: LocalizedError, Equatable {
+    case cloudUnavailable
+    case passwordProtected
+    case unreadable
+
+    var errorDescription: String? {
+        switch self {
+        case .cloudUnavailable:
+            return String(localized: "PDF is in iCloud Drive and not downloaded yet.")
+        case .passwordProtected:
+            return String(localized: "This PDF is password-protected.")
+        case .unreadable:
+            return String(localized: "Could not read this PDF document.")
+        }
     }
 }
 

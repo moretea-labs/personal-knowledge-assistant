@@ -1043,6 +1043,7 @@
 
 /* PDF Page Manager Safety */
 "This PDF is locked and cannot be modified." = "此 PDF 已加密锁定，无法修改页面。";
+"This PDF is password-protected." = "此 PDF 受密码保护。";
 "Delete Page %lld?" = "删除第 %lld 页？";
 "This permanently removes the page from the PDF." = "此操作会从 PDF 中永久移除该页面。";
 

@@ -670,11 +670,11 @@ struct PDFFilePreview: View {
     }
 
     private func createMindMapFromPDF() {
-        guard let document else { return }
+        let currentDocument = document
         let pdfURL = url, root = workspaceRoot
         Task {
             _ = await openStudyNote(kind: .markdown) {
-                try await IPadPDFDocumentHelpers.createMindMapFromPDFAsync(document: document, pdfURL: pdfURL, workspaceRoot: root)
+                try await IPadPDFDocumentHelpers.createMindMapFromPDFAsync(document: currentDocument, pdfURL: pdfURL, workspaceRoot: root)
             }
         }
     }

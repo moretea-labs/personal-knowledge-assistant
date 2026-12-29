@@ -1043,6 +1043,7 @@
 
 /* PDF Page Manager Safety */
 "This PDF is locked and cannot be modified." = "This PDF is locked and cannot be modified.";
+"This PDF is password-protected." = "This PDF is password-protected.";
 "Delete Page %lld?" = "Delete Page %lld?";
 "This permanently removes the page from the PDF." = "This permanently removes the page from the PDF.";
 

@@ -1043,6 +1043,7 @@
 
 /* PDF Page Manager Safety */
 "This PDF is locked and cannot be modified." = "この PDF はロックされているため編集できません。";
+"This PDF is password-protected." = "この PDF はパスワードで保護されています。";
 "Delete Page %lld?" = "%lld ページ目を削除しますか？";
 "This permanently removes the page from the PDF." = "この操作により、PDF からこのページが完全に削除されます。";
 

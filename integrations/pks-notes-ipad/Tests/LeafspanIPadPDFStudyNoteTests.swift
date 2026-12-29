@@ -931,4 +931,98 @@ final class LeafspanIPadPDFStudyNoteTests: XCTestCase {
         XCTAssertEqual(resumed.currentCard?.id, "b")
         XCTAssertEqual(resumed.queue.map { resumed.cards[$0].id }, ["b", "a", "c"])
     }
+
+    func testCreateMindMapFromPDFRejectsEvictedLockedAndEmptyPDFsWithoutWriting() throws {
+        let dir = try makeTempDir()
+        let validDoc = PDFDocument()
+        validDoc.insert(PDFPage(), at: 0)
+
+        let evictedPDF = dir.appendingPathComponent("CloudPaper.pdf")
+        let evictedStub = dir.appendingPathComponent(".CloudPaper.pdf.icloud")
+        try Data("stub".utf8).write(to: evictedStub)
+
+        XCTAssertThrowsError(
+            try IPadPDFDocumentHelpers.createMindMapFromPDF(
+                document: nil,
+                pdfURL: evictedPDF,
+                workspaceRoot: dir
+            )
+        ) { error in
+            XCTAssertEqual(error as? IPadPDFMindMapCreationError, .cloudUnavailable)
+        }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: dir.appendingPathComponent("CloudPaper - Mind Map.md").path))
+
+        let lockedPDF = dir.appendingPathComponent("SecretPaper.pdf")
+        guard let lockedData = validDoc.dataRepresentation(options: [
+            PDFDocumentWriteOption.ownerPasswordOption: "owner",
+            PDFDocumentWriteOption.userPasswordOption: "user"
+        ]) else {
+            return XCTFail("Expected encrypted PDF data")
+        }
+        try lockedData.write(to: lockedPDF)
+        guard let lockedDoc = PDFDocument(url: lockedPDF) else {
+            return XCTFail("Expected locked PDFDocument handle")
+        }
+        XCTAssertTrue(lockedDoc.isLocked)
+
+        XCTAssertThrowsError(
+            try IPadPDFDocumentHelpers.createMindMapFromPDF(
+                document: lockedDoc,
+                pdfURL: lockedPDF,
+                workspaceRoot: dir
+            )
+        ) { error in
+            XCTAssertEqual(error as? IPadPDFMindMapCreationError, .passwordProtected)
+        }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: dir.appendingPathComponent("SecretPaper - Mind Map.md").path))
+
+        let emptyPDF = dir.appendingPathComponent("EmptyPaper.pdf")
+        try Data("%PDF-1.4\n".utf8).write(to: emptyPDF)
+        XCTAssertThrowsError(
+            try IPadPDFDocumentHelpers.createMindMapFromPDF(
+                document: PDFDocument(),
+                pdfURL: emptyPDF,
+                workspaceRoot: dir
+            )
+        ) { error in
+            XCTAssertEqual(error as? IPadPDFMindMapCreationError, .unreadable)
+        }
+        XCTAssertThrowsError(
+            try IPadPDFDocumentHelpers.createMindMapFromPDF(
+                document: nil,
+                pdfURL: emptyPDF,
+                workspaceRoot: dir
+            )
+        ) { error in
+            XCTAssertEqual(error as? IPadPDFMindMapCreationError, .unreadable)
+        }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: dir.appendingPathComponent("EmptyPaper - Mind Map.md").path))
+    }
+
+    func testCreateMindMapFromPDFWritesUniqueCopyAndSkipsSymlinkCollision() throws {
+        let dir = try makeTempDir()
+        let doc = PDFDocument()
+        doc.insert(PDFPage(), at: 0)
+        let pdfURL = dir.appendingPathComponent("Research.pdf")
+        guard let pdfData = doc.dataRepresentation() else {
+            return XCTFail("Expected PDF data")
+        }
+        try pdfData.write(to: pdfURL)
+
+        let sentinel = dir.appendingPathComponent("do-not-overwrite.md")
+        try "KEEP".write(to: sentinel, atomically: true, encoding: .utf8)
+        let symlinkCollision = dir.appendingPathComponent("Research - Mind Map.md")
+        try FileManager.default.createSymbolicLink(at: symlinkCollision, withDestinationURL: sentinel)
+
+        let created = try IPadPDFDocumentHelpers.createMindMapFromPDF(
+            document: doc,
+            pdfURL: pdfURL,
+            workspaceRoot: dir
+        )
+        XCTAssertEqual(created.lastPathComponent, "Research - Mind Map 2.md")
+        XCTAssertEqual(try String(contentsOf: sentinel, encoding: .utf8), "KEEP")
+        let markdown = try String(contentsOf: created, encoding: .utf8)
+        XCTAssertTrue(markdown.contains("# Research"))
+        XCTAssertTrue(markdown.contains("Research.pdf#page=1"))
+    }
 }
