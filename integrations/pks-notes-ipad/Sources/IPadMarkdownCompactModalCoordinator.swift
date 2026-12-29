@@ -117,8 +117,17 @@ enum IPadMarkdownPreviewActionRouter {
         relativeTo url: URL,
         openInSplit: Bool,
         foundation: IPadWorkspaceFoundationState,
+        appLock: IPadAppLockController? = nil,
         appendSnippet: (String) -> Void
     ) {
+        guard IPadLockedNotePrivacyPolicy.canInsertAsset(
+            sourceNoteURL: url,
+            assetURL: asset.url,
+            isAppLocked: appLock?.isLocked ?? false,
+            protectedPaths: appLock?.contentProtectedNotePaths ?? []
+        ) else {
+            return
+        }
         let embed = IPadMarkdownSnippetHelper.embedSnippet(for: asset, relativeTo: url)
         appendSnippet(embed)
         if openInSplit {

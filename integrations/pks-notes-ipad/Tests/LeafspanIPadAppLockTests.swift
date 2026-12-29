@@ -2848,4 +2848,180 @@ final class LeafspanIPadAppLockTests: XCTestCase {
         XCTAssertFalse(controller.isNoteLocked(noteURL))
         XCTAssertEqual(workspace.errorMessage, "Passcode required")
     }
+
+    func testAssetStudyNoteAndCompanionPickersExcludeLockedDocumentsAndGuardMidFlightLock() async throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("leafspan-picker-lock-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+
+        let publicNoteURL = root.appendingPathComponent("Public.md")
+        let secretNoteURL = root.appendingPathComponent("Secret.md")
+        let publicSketchURL = root.appendingPathComponent("PublicSketch.leafnote")
+        let secretSketchURL = root.appendingPathComponent("SecretSketch.leafnote")
+        let publicImageURL = root.appendingPathComponent("PublicImage.png")
+        let secretImageURL = root.appendingPathComponent("SecretImage.png")
+        let pdfURL = root.appendingPathComponent("Paper.pdf")
+
+        try "# Public\n".write(to: publicNoteURL, atomically: true, encoding: .utf8)
+        try "# Secret\n".write(to: secretNoteURL, atomically: true, encoding: .utf8)
+        try fm.createDirectory(at: publicSketchURL, withIntermediateDirectories: true)
+        try fm.createDirectory(at: secretSketchURL, withIntermediateDirectories: true)
+        try Data([0x89, 0x50, 0x4E, 0x47]).write(to: publicImageURL)
+        try Data([0x89, 0x50, 0x4E, 0x47]).write(to: secretImageURL)
+        try Data("%PDF-1.4\n".utf8).write(to: pdfURL)
+
+        let publicNote = LeafspanDocument(url: publicNoteURL, kind: .markdown, modifiedAt: Date())
+        let secretNote = LeafspanDocument(url: secretNoteURL, kind: .markdown, modifiedAt: Date())
+        let publicSketch = LeafspanDocument(url: publicSketchURL, kind: .handwritten, modifiedAt: Date())
+        let secretSketch = LeafspanDocument(url: secretSketchURL, kind: .handwritten, modifiedAt: Date())
+        let publicImage = LeafspanDocument(url: publicImageURL, kind: .image, modifiedAt: Date())
+        let secretImage = LeafspanDocument(url: secretImageURL, kind: .image, modifiedAt: Date())
+        let pdfDoc = LeafspanDocument(url: pdfURL, kind: .pdf, modifiedAt: Date())
+        let allDocs = [publicNote, secretNote, publicSketch, secretSketch, publicImage, secretImage, pdfDoc]
+
+        let controller = makeController()
+        evaluator.nextResult = .authenticated
+        let lockedNote = await controller.setNoteLocked(true, for: secretNoteURL, title: "Secret")
+        let lockedSketch = await controller.setNoteLocked(true, for: secretSketchURL, title: "SecretSketch")
+        let lockedImage = await controller.setNoteLocked(true, for: secretImageURL, title: "SecretImage")
+        XCTAssertTrue(lockedNote && lockedSketch && lockedImage)
+
+        // 1. Asset picker only surfaces unlocked sketches and images.
+        let assetsWhenLocked = IPadLockedNotePrivacyPolicy.eligibleInsertableAssets(
+            from: allDocs,
+            protectedPaths: controller.contentProtectedNotePaths
+        )
+        XCTAssertEqual(
+            Set(assetsWhenLocked.map(\.url.standardizedFileURL)),
+            [publicSketchURL.standardizedFileURL, publicImageURL.standardizedFileURL]
+        )
+
+        // 2. Companion picker excludes both current document and all locked documents.
+        let companionsWhenLocked = IPadLockedNotePrivacyPolicy.eligibleCompanionDocuments(
+            from: allDocs,
+            excludingDocumentID: publicNote.id,
+            protectedPaths: controller.contentProtectedNotePaths
+        )
+        XCTAssertEqual(
+            Set(companionsWhenLocked.map(\.url.standardizedFileURL)),
+            [publicSketchURL.standardizedFileURL, publicImageURL.standardizedFileURL, pdfURL.standardizedFileURL]
+        )
+
+        // 3. Study note picker & guard block protected notes and protected PDFs.
+        let studyNotesWhenLocked = IPadLockedNotePrivacyPolicy.filterDocuments(
+            [publicNote, secretNote],
+            protectedPaths: controller.contentProtectedNotePaths
+        )
+        XCTAssertEqual(studyNotesWhenLocked.map(\.url.standardizedFileURL), [publicNoteURL.standardizedFileURL])
+        XCTAssertFalse(
+            IPadLockedNotePrivacyPolicy.canChooseStudyNote(
+                pdfURL: pdfURL,
+                studyNoteURL: secretNoteURL,
+                isAppLocked: controller.isLocked,
+                protectedPaths: controller.contentProtectedNotePaths
+            )
+        )
+        XCTAssertTrue(
+            IPadLockedNotePrivacyPolicy.canChooseStudyNote(
+                pdfURL: pdfURL,
+                studyNoteURL: publicNoteURL,
+                isAppLocked: controller.isLocked,
+                protectedPaths: controller.contentProtectedNotePaths
+            )
+        )
+
+        // 4. insertExistingAsset blocks protected target assets, protected source notes, and global App Lock.
+        let foundation = IPadWorkspaceFoundationState()
+        foundation.bindWorkspace(root: root, documents: allDocs, isFullScanComplete: true)
+        foundation.activatePrimary(publicNote)
+
+        var insertedSnippets: [String] = []
+        IPadMarkdownPreviewActionRouter.insertExistingAsset(
+            secretSketch,
+            relativeTo: publicNoteURL,
+            openInSplit: true,
+            foundation: foundation,
+            appLock: controller,
+            appendSnippet: { insertedSnippets.append($0) }
+        )
+        XCTAssertTrue(insertedSnippets.isEmpty)
+        XCTAssertNil(foundation.interaction.companionDocumentID)
+
+        IPadMarkdownPreviewActionRouter.insertExistingAsset(
+            publicSketch,
+            relativeTo: secretNoteURL,
+            openInSplit: true,
+            foundation: foundation,
+            appLock: controller,
+            appendSnippet: { insertedSnippets.append($0) }
+        )
+        XCTAssertTrue(insertedSnippets.isEmpty)
+        XCTAssertNil(foundation.interaction.companionDocumentID)
+
+        // Unlocking SecretSketch makes it eligible and insertable while global App Lock is unlocked.
+        let unlockedSketch = await controller.unlockNote(at: secretSketchURL, title: "SecretSketch")
+        XCTAssertTrue(unlockedSketch)
+        let assetsAfterUnlock = IPadLockedNotePrivacyPolicy.eligibleInsertableAssets(
+            from: allDocs,
+            protectedPaths: controller.contentProtectedNotePaths
+        )
+        XCTAssertTrue(assetsAfterUnlock.contains(where: { $0.url.standardizedFileURL == secretSketchURL.standardizedFileURL }))
+
+        let appLockEnabled = await controller.setAppLockEnabled(true)
+        XCTAssertTrue(appLockEnabled)
+        controller.lockNow()
+        XCTAssertFalse(
+            IPadLockedNotePrivacyPolicy.canOpenCompanion(
+                targetURL: publicSketchURL,
+                isAppLocked: controller.isLocked,
+                protectedPaths: controller.contentProtectedNotePaths
+            )
+        )
+        XCTAssertFalse(
+            IPadLockedNotePrivacyPolicy.canChooseStudyNote(
+                pdfURL: pdfURL,
+                studyNoteURL: publicNoteURL,
+                isAppLocked: controller.isLocked,
+                protectedPaths: controller.contentProtectedNotePaths
+            )
+        )
+        IPadMarkdownPreviewActionRouter.insertExistingAsset(
+            publicSketch,
+            relativeTo: publicNoteURL,
+            openInSplit: true,
+            foundation: foundation,
+            appLock: controller,
+            appendSnippet: { insertedSnippets.append($0) }
+        )
+        XCTAssertTrue(insertedSnippets.isEmpty)
+        XCTAssertNil(foundation.interaction.companionDocumentID)
+
+        // Unlocking global App Lock allows inserting public assets, while lockNow() keeps SecretSketch protected until re-unlocked.
+        let unlockedApp = await controller.unlock()
+        XCTAssertTrue(unlockedApp)
+        IPadMarkdownPreviewActionRouter.insertExistingAsset(
+            secretSketch,
+            relativeTo: publicNoteURL,
+            openInSplit: true,
+            foundation: foundation,
+            appLock: controller,
+            appendSnippet: { insertedSnippets.append($0) }
+        )
+        XCTAssertTrue(insertedSnippets.isEmpty)
+        XCTAssertNil(foundation.interaction.companionDocumentID)
+
+        let reUnlockedSketch = await controller.unlockNote(at: secretSketchURL, title: "SecretSketch")
+        XCTAssertTrue(reUnlockedSketch)
+        IPadMarkdownPreviewActionRouter.insertExistingAsset(
+            secretSketch,
+            relativeTo: publicNoteURL,
+            openInSplit: true,
+            foundation: foundation,
+            appLock: controller,
+            appendSnippet: { insertedSnippets.append($0) }
+        )
+        XCTAssertEqual(insertedSnippets, ["\n![[SecretSketch.leafnote]]\n"])
+        XCTAssertEqual(foundation.interaction.companionDocumentID, secretSketch.id)
+    }
 }

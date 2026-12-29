@@ -589,3 +589,28 @@ struct IPadDocumentToolbarMenu: View {
         }
     }
 }
+
+struct IPadClampedTitleWidthLayout: Layout {
+    let minFloor: CGFloat
+    let maxWidth: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let child = subviews.first else { return .zero }
+        let ideal = child.sizeThatFits(.unspecified)
+        let width = IPadDocumentHostChromePolicy.clampedTitleWidth(
+            idealWidth: ideal.width,
+            proposedWidth: proposal.width,
+            minFloor: minFloor,
+            maxWidth: maxWidth
+        )
+        return CGSize(width: width, height: ideal.height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard let child = subviews.first else { return }
+        child.place(
+            at: bounds.origin,
+            proposal: ProposedViewSize(width: bounds.width, height: bounds.height)
+        )
+    }
+}

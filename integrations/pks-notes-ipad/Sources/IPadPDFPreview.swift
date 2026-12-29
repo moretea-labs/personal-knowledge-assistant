@@ -255,6 +255,10 @@ struct PDFFilePreview: View {
             if isStudyNoteProtected {
                 pendingPageReference = nil
             }
+            if appLock.isNoteContentProtected(url) { isChoosingStudyNote = false }
+        }
+        .onChange(of: appLock.isLocked) { _, isLocked in
+            if isLocked { isChoosingStudyNote = false }
         }
         .onChange(of: currentPage) { _, newPage in
             if horizontalSizeClass == .compact && isCompactHUDVisible {
@@ -456,7 +460,7 @@ struct PDFFilePreview: View {
                 }
             },
             onToggleStudyNote: { withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) { setStudyNoteVisible(!showsStudyNote) } },
-            onChooseStudyNote: { isChoosingStudyNote = true },
+            onChooseStudyNote: { guard !appLock.isLocked, !appLock.isNoteContentProtected(url) else { return }; isChoosingStudyNote = true },
             onCreateStudyNote: createStudyNote,
             onCreateHandwrittenStudyNote: createHandwrittenStudyNote,
             onCreateMindMapFromPDF: { showsMindMapProjectionSheet = true },
@@ -480,10 +484,14 @@ struct PDFFilePreview: View {
     }
 
     private var availableNotes: [LeafspanDocument] {
-        workspace.markdownDocuments
+        IPadLockedNotePrivacyPolicy.filterDocuments(workspace.markdownDocuments, protectedPaths: appLock.contentProtectedNotePaths)
     }
 
     private func chooseStudyNote(_ selected: URL) {
+        guard IPadLockedNotePrivacyPolicy.canChooseStudyNote(
+            pdfURL: url, studyNoteURL: selected,
+            isAppLocked: appLock.isLocked, protectedPaths: appLock.contentProtectedNotePaths
+        ) else { return }
         pendingPageReference = nil; studyNoteURL = selected
         UserDefaults.standard.set(selected.standardizedFileURL.path, forKey: studyNotePreferenceKey)
         setStudyNoteVisible(true); studyPane = .companion

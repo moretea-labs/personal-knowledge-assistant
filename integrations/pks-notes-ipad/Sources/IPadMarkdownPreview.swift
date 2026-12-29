@@ -594,7 +594,7 @@ struct MarkdownFilePreview: View {
     private func insertExistingAsset(_ asset: LeafspanDocument, openInSplit: Bool) {
         IPadMarkdownPreviewActionRouter.insertExistingAsset(
             asset, relativeTo: url, openInSplit: openInSplit,
-            foundation: foundation, appendSnippet: { appendMarkdownSnippet($0) }
+            foundation: foundation, appLock: appLock, appendSnippet: { appendMarkdownSnippet($0) }
         )
     }
 

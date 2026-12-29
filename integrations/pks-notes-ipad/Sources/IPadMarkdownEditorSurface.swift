@@ -33,6 +33,7 @@ struct IPadMarkdownEditorSurface: View {
     @EnvironmentObject private var appearance: IPadAppearanceStore
     @EnvironmentObject private var workspace: IPadWorkspaceCoordinator
     @EnvironmentObject private var foundation: IPadWorkspaceFoundationState
+    @EnvironmentObject private var appLock: IPadAppLockController
     @State private var isKeyboardVisible = false
     @State private var showsAssetPicker = false
     @State private var isCitationDropTargeted = false
@@ -123,9 +124,25 @@ struct IPadMarkdownEditorSurface: View {
         } isTargeted: { targeted in
             isCitationDropTargeted = targeted
         }
+        .onChange(of: appLock.isLocked) { _, isLocked in
+            if isLocked {
+                showsAssetPicker = false
+            }
+        }
+        .onChange(of: appLock.contentProtectedNotePaths) { _, protectedPaths in
+            if IPadLockedNotePrivacyPolicy.isProtectedURL(url, protectedPaths: protectedPaths) {
+                showsAssetPicker = false
+            }
+        }
+        .onChange(of: workspace.root?.standardizedFileURL) { _, _ in
+            showsAssetPicker = false
+        }
         .sheet(isPresented: $showsAssetPicker) {
             IPadMarkdownAssetPickerSheet(
-                documents: workspace.flattenedOpenableDocuments.filter { $0.kind == .handwritten || $0.kind == .image },
+                documents: IPadLockedNotePrivacyPolicy.eligibleInsertableAssets(
+                    from: workspace.flattenedOpenableDocuments,
+                    protectedPaths: appLock.contentProtectedNotePaths
+                ),
                 onSelect: { chosen, openInSplit in
                     onInsertExistingAsset(chosen, openInSplit)
                 }
@@ -166,7 +183,10 @@ struct IPadMarkdownEditorSurface: View {
             onRedo: onRedo,
             onInsertSnippet: onInsertSnippet,
             onInsertSketch: onInsertSketch,
-            onShowAssetPicker: { showsAssetPicker = true },
+            onShowAssetPicker: {
+                guard !appLock.isLocked, !appLock.isNoteContentProtected(url) else { return }
+                showsAssetPicker = true
+            },
             onDismissKeyboard: isKeyboardVisible ? {
                 UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
             } : nil

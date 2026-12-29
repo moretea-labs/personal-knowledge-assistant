@@ -77,6 +77,55 @@ enum IPadLockedNotePrivacyPolicy {
         return documents.filter { !isProtectedURL($0.url, protectedPaths: protectedPaths) }
     }
 
+    static func eligibleInsertableAssets(
+        from documents: [LeafspanDocument],
+        protectedPaths: Set<String>
+    ) -> [LeafspanDocument] {
+        filterDocuments(documents, protectedPaths: protectedPaths).filter {
+            $0.kind == .handwritten || $0.kind == .image
+        }
+    }
+
+    static func eligibleCompanionDocuments(
+        from documents: [LeafspanDocument],
+        excludingDocumentID: String?,
+        protectedPaths: Set<String>
+    ) -> [LeafspanDocument] {
+        filterDocuments(documents, protectedPaths: protectedPaths).filter {
+            $0.id != excludingDocumentID
+        }
+    }
+
+    static func canInsertAsset(
+        sourceNoteURL: URL,
+        assetURL: URL,
+        isAppLocked: Bool,
+        protectedPaths: Set<String>
+    ) -> Bool {
+        !isAppLocked
+            && !isProtectedURL(sourceNoteURL, protectedPaths: protectedPaths)
+            && !isProtectedURL(assetURL, protectedPaths: protectedPaths)
+    }
+
+    static func canChooseStudyNote(
+        pdfURL: URL,
+        studyNoteURL: URL,
+        isAppLocked: Bool,
+        protectedPaths: Set<String>
+    ) -> Bool {
+        !isAppLocked
+            && !isProtectedURL(pdfURL, protectedPaths: protectedPaths)
+            && !isProtectedURL(studyNoteURL, protectedPaths: protectedPaths)
+    }
+
+    static func canOpenCompanion(
+        targetURL: URL,
+        isAppLocked: Bool,
+        protectedPaths: Set<String>
+    ) -> Bool {
+        !isAppLocked && !isProtectedURL(targetURL, protectedPaths: protectedPaths)
+    }
+
     static func titleOnlyMatches(
         for query: String,
         in documents: [LeafspanDocument],

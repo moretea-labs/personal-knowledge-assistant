@@ -53,7 +53,11 @@ struct IPadDocumentHost: View {
     }
 
     private var eligibleCompanionDocuments: [LeafspanDocument] {
-        workspace.flattenedOpenableDocuments.filter { $0.id != document?.id }
+        IPadLockedNotePrivacyPolicy.eligibleCompanionDocuments(
+            from: workspace.flattenedOpenableDocuments,
+            excludingDocumentID: document?.id,
+            protectedPaths: appLock.contentProtectedNotePaths
+        )
     }
 
     private var hidesCompactPDFChrome: Bool {
@@ -296,6 +300,12 @@ struct IPadDocumentHost: View {
             .onChange(of: appLock.isLocked) { _, isLocked in
                 if isLocked {
                     showsMarkdownExportSheet = false
+                    isChoosingCompanion = false
+                    pendingCompanionPickerFollowUp = nil
+                    showsDocumentSwitcher = false
+                    pendingSwitcherFollowUp = nil
+                    popoverFollowUpTask?.cancel()
+                    popoverFollowUpTask = nil
                     foundation.closeInspector()
                 }
             }
@@ -751,7 +761,12 @@ struct IPadDocumentHost: View {
         case .openPrimary(let target):
             workspace.selectedDocument = target
         case .openSplit(let target):
-            guard target.id != document?.id else { return }
+            guard target.id != document?.id,
+                  IPadLockedNotePrivacyPolicy.canOpenCompanion(
+                      targetURL: target.url,
+                      isAppLocked: appLock.isLocked,
+                      protectedPaths: appLock.contentProtectedNotePaths
+                  ) else { return }
             isPDFStudyNoteActive = false
             foundation.activateCompanion(target)
             activeCompanionPane = .companion
@@ -797,30 +812,5 @@ struct IPadDocumentHost: View {
         foundation.updateSession(document: target) { session in
             session.presentationMode = mode
         }
-    }
-}
-
-private struct IPadClampedTitleWidthLayout: Layout {
-    let minFloor: CGFloat
-    let maxWidth: CGFloat
-
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        guard let child = subviews.first else { return .zero }
-        let ideal = child.sizeThatFits(.unspecified)
-        let width = IPadDocumentHostChromePolicy.clampedTitleWidth(
-            idealWidth: ideal.width,
-            proposedWidth: proposal.width,
-            minFloor: minFloor,
-            maxWidth: maxWidth
-        )
-        return CGSize(width: width, height: ideal.height)
-    }
-
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        guard let child = subviews.first else { return }
-        child.place(
-            at: bounds.origin,
-            proposal: ProposedViewSize(width: bounds.width, height: bounds.height)
-        )
     }
 }
