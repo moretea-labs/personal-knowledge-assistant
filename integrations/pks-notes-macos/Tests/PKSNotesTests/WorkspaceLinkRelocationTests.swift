@@ -177,7 +177,7 @@ final class WorkspaceLinkRelocationTests: XCTestCase {
         XCTAssertEqual(try String(contentsOf: reference, encoding: .utf8), "See [[Target]]")
         XCTAssertEqual(
             model.message,
-            AppLanguage.current.text("Path changed, but some related links could not be preserved. Review affected notes.")
+            "\(AppLanguage.current.text("Path changed, but some related links could not be preserved. Review affected notes.")) (Reference.md)"
         )
     }
 
@@ -612,6 +612,7 @@ final class WorkspaceLinkRelocationTests: XCTestCase {
         )
         XCTAssertTrue(plan.edits.isEmpty)
         XCTAssertEqual(plan.skippedUnavailableFiles, 1)
+        XCTAssertEqual(plan.skippedUnavailableFileNames, ["LinkedSource.md"])
         XCTAssertEqual(try String(contentsOf: outsideNote, encoding: .utf8), outsideContent)
 
         let preparedResult = try await WorkspaceLinkRelocation.prepare(from: target, to: renamed, root: root)
@@ -622,6 +623,49 @@ final class WorkspaceLinkRelocationTests: XCTestCase {
         XCTAssertFalse(WorkspaceLinkRelocation.sourceIsCurrent(prepared, at: renamed))
         XCTAssertFalse(WorkspaceLinkRelocation.apply(prepared, to: renamed))
         XCTAssertEqual(try String(contentsOf: outsideNote, encoding: .utf8), outsideContent)
+    }
+
+    @MainActor
+    func testRelocationStatusMessageIncludesConcreteSkippedFailedAndHistoryDetails() {
+        XCTAssertEqual(
+            DualPaneRelocationCoordinator.formatFileList(["A.md", "B.md", "A.md", "C.md", "D.md"]),
+            "A.md, B.md, C.md (+1)"
+        )
+
+        let skippedPlan = WorkspaceLinkRelocation.RelatedPlan(
+            edits: [],
+            skippedCloudFiles: 2,
+            skippedUnavailableFiles: 1,
+            skippedAmbiguousLinks: 0,
+            skippedCloudFileNames: ["CloudA.md", "CloudB.md"],
+            skippedUnavailableFileNames: ["Missing.md"]
+        )
+        let skippedMessage = DualPaneRelocationCoordinator.relocationStatusMessage(
+            ownRepaired: nil,
+            relatedRepaired: true,
+            plans: .init(own: nil, related: skippedPlan)
+        )
+        XCTAssertEqual(
+            skippedMessage,
+            "\(AppLanguage.current.text("Path changed. Some cloud-only or unavailable notes were not checked for links.")) (3: CloudA.md, CloudB.md, Missing.md)"
+        )
+
+        let rollbackOutcome = WorkspaceLinkRelocation.ApplyOutcome(
+            succeeded: false,
+            failedFileNames: ["Broken.md"],
+            rollbackFailedFileNames: ["HalfWritten.md"]
+        )
+        let rollbackMessage = DualPaneRelocationCoordinator.relocationStatusMessage(
+            ownRepaired: true,
+            relatedRepaired: false,
+            plans: .init(own: nil, related: .init(edits: [], skippedCloudFiles: 0, skippedUnavailableFiles: 0, skippedAmbiguousLinks: 0)),
+            relatedOutcome: rollbackOutcome,
+            historyRelocationFailed: true
+        )
+        XCTAssertEqual(
+            rollbackMessage,
+            "\(AppLanguage.current.text("Path changed, but some related links could not be preserved. Review affected notes.")) (HalfWritten.md) \(AppLanguage.current.text("Version history could not be moved with this item."))"
+        )
     }
 
 }

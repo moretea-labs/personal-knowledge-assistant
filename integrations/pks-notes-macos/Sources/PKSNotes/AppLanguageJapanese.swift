@@ -539,6 +539,7 @@ enum AppLanguageJapaneseFeatures {
         "Path changed. Some cloud-only or unavailable notes were not checked for links.": "パスを変更しました。クラウドのみ、または利用できない一部ノートのリンクは未確認です。",
         "Path changed and related links were updated.": "パスを変更し、関連リンクを更新しました。",
         "Path changed. Incoming links from other notes may need repair.": "パスを変更しました。他のノートからのリンクは修復が必要な場合があります。",
+        "Version history could not be moved with this item.": "この項目のバージョン履歴を移動できませんでした。",
         "Moved, but some outgoing links could not be preserved. Review the note.": "移動しましたが、一部の発リンクを保持できませんでした。ノートを確認してください。",
         "Could not preview source": "ソースをプレビューできません",
         "Opened with default app": "デフォルトアプリで開きました",

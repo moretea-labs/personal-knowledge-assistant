@@ -63,20 +63,55 @@ enum DualPaneRelocationCoordinator {
         let revisionsBySessionID: [UUID: UInt64]
     }
 
+    static func formatFileList(_ names: [String], maxShown: Int = 3) -> String {
+        guard !names.isEmpty else { return "" }
+        var unique: [String] = []
+        var seen = Set<String>()
+        for name in names where !name.isEmpty {
+            if seen.insert(name).inserted {
+                unique.append(name)
+            }
+        }
+        guard !unique.isEmpty else { return "" }
+        if unique.count <= maxShown {
+            return unique.joined(separator: ", ")
+        }
+        let head = unique.prefix(maxShown).joined(separator: ", ")
+        return "\(head) (+\(unique.count - maxShown))"
+    }
+
     static func relocationStatusMessage(
         ownRepaired: Bool?,
         relatedRepaired: Bool,
-        plans: PreparedLinks
+        plans: PreparedLinks,
+        relatedOutcome: WorkspaceLinkRelocation.ApplyOutcome? = nil,
+        historyRelocationFailed: Bool = false
     ) -> String? {
         let skippedLinkSources = plans.related.skippedCloudFiles + plans.related.skippedUnavailableFiles
-        if ownRepaired == false || !relatedRepaired || plans.related.skippedAmbiguousLinks > 0 {
-            return AppLanguage.current.text("Path changed, but some related links could not be preserved. Review affected notes.")
+        var warnings: [String] = []
+
+        if let outcome = relatedOutcome, !outcome.rollbackFailedFileNames.isEmpty {
+            let list = formatFileList(outcome.rollbackFailedFileNames)
+            warnings.append("\(AppLanguage.current.text("Path changed, but some related links could not be preserved. Review affected notes.")) (\(list))")
+        } else if ownRepaired == false || !relatedRepaired || plans.related.skippedAmbiguousLinks > 0 {
+            var affected = relatedOutcome?.affectedFileNames ?? []
+            affected.append(contentsOf: plans.related.ambiguousLinkFileNames)
+            let list = formatFileList(affected)
+            let base = AppLanguage.current.text("Path changed, but some related links could not be preserved. Review affected notes.")
+            warnings.append(list.isEmpty ? base : "\(base) (\(list))")
         } else if skippedLinkSources > 0 {
-            return "\(AppLanguage.current.text("Path changed. Some cloud-only or unavailable notes were not checked for links.")) (\(skippedLinkSources))"
+            let list = formatFileList(plans.related.skippedFileNames)
+            let base = AppLanguage.current.text("Path changed. Some cloud-only or unavailable notes were not checked for links.")
+            warnings.append(list.isEmpty ? "\(base) (\(skippedLinkSources))" : "\(base) (\(skippedLinkSources): \(list))")
         } else if plans.own?.hasChanges == true || !plans.related.edits.isEmpty {
-            return AppLanguage.current.text("Path changed and related links were updated.")
+            warnings.append(AppLanguage.current.text("Path changed and related links were updated."))
         }
-        return nil
+
+        if historyRelocationFailed {
+            warnings.append(AppLanguage.current.text("Version history could not be moved with this item."))
+        }
+
+        return warnings.isEmpty ? nil : warnings.joined(separator: " ")
     }
 
     static func prepareRelocationLinks(

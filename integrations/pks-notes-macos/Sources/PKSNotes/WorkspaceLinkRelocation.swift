@@ -4,7 +4,7 @@ import LeafspanShared
 /// Preserve a moved Markdown note's own outgoing links without touching any
 /// other file. Markdown is the sole source of truth; no alias database or index.
 enum WorkspaceLinkRelocation {
-    struct Prepared {
+    struct Prepared: Sendable {
         let original: String
         let updated: String
         let sourceStamp: WorkspaceFileStamp
@@ -31,6 +31,48 @@ enum WorkspaceLinkRelocation {
         let skippedCloudFiles: Int
         let skippedUnavailableFiles: Int
         let skippedAmbiguousLinks: Int
+        let skippedCloudFileNames: [String]
+        let skippedUnavailableFileNames: [String]
+        let ambiguousLinkFileNames: [String]
+
+        init(
+            edits: [RelatedEdit],
+            skippedCloudFiles: Int,
+            skippedUnavailableFiles: Int,
+            skippedAmbiguousLinks: Int,
+            skippedCloudFileNames: [String] = [],
+            skippedUnavailableFileNames: [String] = [],
+            ambiguousLinkFileNames: [String] = []
+        ) {
+            self.edits = edits
+            self.skippedCloudFiles = skippedCloudFiles
+            self.skippedUnavailableFiles = skippedUnavailableFiles
+            self.skippedAmbiguousLinks = skippedAmbiguousLinks
+            self.skippedCloudFileNames = skippedCloudFileNames
+            self.skippedUnavailableFileNames = skippedUnavailableFileNames
+            self.ambiguousLinkFileNames = ambiguousLinkFileNames
+        }
+
+        var skippedFileNames: [String] {
+            skippedCloudFileNames + skippedUnavailableFileNames
+        }
+    }
+
+    struct ApplyOutcome: Sendable {
+        let succeeded: Bool
+        let failedFileNames: [String]
+        let rollbackFailedFileNames: [String]
+
+        var affectedFileNames: [String] {
+            var seen = Set<String>()
+            var result: [String] = []
+            for name in rollbackFailedFileNames + failedFileNames {
+                if seen.insert(name).inserted {
+                    result.append(name)
+                }
+            }
+            return result
+        }
     }
 
     /// Capture the canonical Markdown before a path change. The shared opening
@@ -149,6 +191,9 @@ enum WorkspaceLinkRelocation {
             var skippedCloud = 0
             var skippedUnavailable = 0
             var skippedAmbiguousLinks = 0
+            var skippedCloudFileNames: [String] = []
+            var skippedUnavailableFileNames: [String] = []
+            var ambiguousLinkFileNames: [String] = []
 
             for rawSource in markdownFiles {
                 try Task.checkCancellation()
@@ -163,9 +208,11 @@ enum WorkspaceLinkRelocation {
                 switch try await readRelatedSource(source, mustHydrate: movingIsDirectory && sourceMoves) {
                 case .skippedCloud:
                     skippedCloud += 1
+                    skippedCloudFileNames.append(source.lastPathComponent)
                     continue
                 case .skippedUnavailable:
                     skippedUnavailable += 1
+                    skippedUnavailableFileNames.append(source.lastPathComponent)
                     continue
                 case .loaded(let loadedDecoded, let loadedStamp):
                     decoded = loadedDecoded
@@ -184,7 +231,10 @@ enum WorkspaceLinkRelocation {
                     markdownFiles: markdownFiles,
                     candidateBasenames: candidateBasenames
                 )
-                skippedAmbiguousLinks += rewritten.skippedAmbiguousLinks
+                if rewritten.skippedAmbiguousLinks > 0 {
+                    skippedAmbiguousLinks += rewritten.skippedAmbiguousLinks
+                    ambiguousLinkFileNames.append(source.lastPathComponent)
+                }
 
                 if rewritten.updated != original {
                     edits.append(.init(
@@ -203,7 +253,10 @@ enum WorkspaceLinkRelocation {
                 edits: edits,
                 skippedCloudFiles: skippedCloud,
                 skippedUnavailableFiles: skippedUnavailable,
-                skippedAmbiguousLinks: skippedAmbiguousLinks
+                skippedAmbiguousLinks: skippedAmbiguousLinks,
+                skippedCloudFileNames: skippedCloudFileNames,
+                skippedUnavailableFileNames: skippedUnavailableFileNames,
+                ambiguousLinkFileNames: ambiguousLinkFileNames
             )
         }.value
     }
@@ -483,7 +536,7 @@ enum WorkspaceLinkRelocation {
               let stamp = WorkspaceFiles.fileStamp(url),
               !WorkspaceFiles.isDataless(url),
               !LeafspanCloudFileInspector.hasEvictedPlaceholder(at: url),
-              let data = try? Data(contentsOf: url),
+              let data = try? LeafspanCoordinatedFileIO.coordinatedRead(from: url),
               case .success(let current) = LeafspanTextEncodingPolicy.decode(data),
               current.textNormalizedLF == expectedText,
               current.encoding == encoding,
@@ -512,19 +565,33 @@ enum WorkspaceLinkRelocation {
     /// move remains authoritative; if another editor changed one source during
     /// the operation, fail closed instead of overwriting it.
     static func apply(_ plan: RelatedPlan) -> Bool {
+        applyWithDiagnostics(plan).succeeded
+    }
+
+    static func applyWithDiagnostics(_ plan: RelatedPlan) -> ApplyOutcome {
+        var preflightFailed: [String] = []
         for edit in plan.edits {
-            guard matchesOnDisk(
+            if !matchesOnDisk(
                 url: edit.destination,
                 expectedText: edit.original,
                 encoding: edit.encoding,
                 lineEnding: edit.lineEnding
-            ) else {
-                return false
+            ) {
+                preflightFailed.append(edit.destination.lastPathComponent)
             }
         }
+        if !preflightFailed.isEmpty {
+            return ApplyOutcome(
+                succeeded: false,
+                failedFileNames: preflightFailed,
+                rollbackFailedFileNames: []
+            )
+        }
         var written: [RelatedEdit] = []
+        var activeEdit: RelatedEdit?
         do {
             for edit in plan.edits {
+                activeEdit = edit
                 try writeEncoded(
                     edit.updated,
                     encoding: edit.encoding,
@@ -533,19 +600,39 @@ enum WorkspaceLinkRelocation {
                 )
                 written.append(edit)
             }
-            return true
+            return ApplyOutcome(
+                succeeded: true,
+                failedFileNames: [],
+                rollbackFailedFileNames: []
+            )
         } catch {
+            let failedNames = activeEdit.map { [$0.destination.lastPathComponent] } ?? []
+            var rollbackFailedNames: [String] = []
             // Best-effort rollback so a mid-batch write failure does not leave
-            // partially updated wikilinks across the workspace.
+            // partially updated wikilinks across the workspace; record any file
+            // whose rollback fails so the UI can warn the user explicitly.
             for edit in written.reversed() {
-                try? writeEncoded(
-                    edit.original,
-                    encoding: edit.encoding,
-                    lineEnding: edit.lineEnding,
-                    to: edit.destination
-                )
+                do {
+                    try writeEncoded(
+                        edit.original,
+                        encoding: edit.encoding,
+                        lineEnding: edit.lineEnding,
+                        to: edit.destination
+                    )
+                } catch let rollbackError {
+                    rollbackFailedNames.append(edit.destination.lastPathComponent)
+                    NSLog(
+                        "[WorkspaceLinkRelocation] Rollback failed for %@: %@",
+                        edit.destination.path,
+                        rollbackError.localizedDescription
+                    )
+                }
             }
-            return false
+            return ApplyOutcome(
+                succeeded: false,
+                failedFileNames: failedNames,
+                rollbackFailedFileNames: rollbackFailedNames
+            )
         }
     }
 

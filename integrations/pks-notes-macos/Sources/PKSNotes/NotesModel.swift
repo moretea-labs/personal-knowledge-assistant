@@ -3604,7 +3604,7 @@ final class NotesModel: ObservableObject {
             return nil
         }
 
-        finalizeCopyOutcome(
+        await finalizeCopyOutcome(
             from: target,
             to: destination,
             folder: folder,
@@ -3710,7 +3710,7 @@ final class NotesModel: ObservableObject {
 
         do {
             try LeafspanCoordinatedFileIO.coordinatedMove(from: target, to: destination)
-            finalizeRelocation(
+            await finalizeRelocation(
                 from: target,
                 to: destination,
                 isDirectory: isDirectory,
@@ -3813,9 +3813,41 @@ final class NotesModel: ObservableObject {
         snapshot: RelocationSurfaceSnapshot,
         plans: PreparedRelocationLinks,
         selectedRelatedEdit: WorkspaceLinkRelocation.RelatedEdit?
-    ) {
-        let repaired = plans.own.map { WorkspaceLinkRelocation.apply($0, to: destination) }
-        let relatedRepaired = WorkspaceLinkRelocation.apply(plans.related)
+    ) async {
+        let ownPlan = plans.own
+        let relatedPlan = plans.related
+        let currentRoot = root
+        let applyResult = await Task.detached(priority: .userInitiated) { () -> (
+            ownRepaired: Bool?,
+            relatedOutcome: WorkspaceLinkRelocation.ApplyOutcome,
+            historyFailed: Bool
+        ) in
+            let ownRepaired = ownPlan.map { WorkspaceLinkRelocation.apply($0, to: destination) }
+            let relatedOutcome = WorkspaceLinkRelocation.applyWithDiagnostics(relatedPlan)
+            var historyFailed = false
+            if let currentRoot {
+                do {
+                    _ = try LeafspanDocumentVersionHistory.relocateHistory(
+                        from: target,
+                        to: destination,
+                        workspaceRoot: currentRoot,
+                        isDirectory: isDirectory
+                    )
+                } catch {
+                    historyFailed = true
+                    NSLog(
+                        "[NotesModel] Version history relocation failed (%@ -> %@): %@",
+                        target.path,
+                        destination.path,
+                        error.localizedDescription
+                    )
+                }
+            }
+            return (ownRepaired, relatedOutcome, historyFailed)
+        }.value
+
+        let repaired = applyResult.ownRepaired
+        let relatedRepaired = applyResult.relatedOutcome.succeeded
         if relatedRepaired, !snapshot.affected, let edit = selectedRelatedEdit,
            selected?.standardizedFileURL == edit.source.standardizedFileURL,
            draft == edit.original, baseline == edit.original {
@@ -3836,14 +3868,6 @@ final class NotesModel: ObservableObject {
             relatedRepaired: relatedRepaired
         )
         rebaseRelocatedSurfaces(snapshot: snapshot, from: target, to: destination)
-        if let root {
-            _ = try? LeafspanDocumentVersionHistory.relocateHistory(
-                from: target,
-                to: destination,
-                workspaceRoot: root,
-                isDirectory: isDirectory
-            )
-        }
         LeafspanWorkspaceSearchCache.shared.invalidate(path: target.standardizedFileURL.path)
         LeafspanWorkspaceSearchCache.shared.invalidate(path: destination.standardizedFileURL.path)
         let indexPatched = applyPathMutation(.init(oldURL: target, newURL: destination))
@@ -3860,7 +3884,9 @@ final class NotesModel: ObservableObject {
         message = DualPaneRelocationCoordinator.relocationStatusMessage(
             ownRepaired: repaired,
             relatedRepaired: relatedRepaired,
-            plans: plans
+            plans: plans,
+            relatedOutcome: applyResult.relatedOutcome,
+            historyRelocationFailed: applyResult.historyFailed
         )
     }
 
@@ -3999,9 +4025,17 @@ final class NotesModel: ObservableObject {
         folder: URL,
         directRepair: WorkspaceLinkRelocation.Prepared?,
         folderRepair: WorkspaceLinkRelocation.RelatedPlan?
-    ) {
-        let directRepaired = directRepair.map { WorkspaceLinkRelocation.apply($0, to: destination) }
-        let folderRepaired = folderRepair.map(WorkspaceLinkRelocation.apply)
+    ) async {
+        let applyResult = await Task.detached(priority: .userInitiated) { () -> (
+            directRepaired: Bool?,
+            folderOutcome: WorkspaceLinkRelocation.ApplyOutcome?
+        ) in
+            let directRepaired = directRepair.map { WorkspaceLinkRelocation.apply($0, to: destination) }
+            let folderOutcome = folderRepair.map(WorkspaceLinkRelocation.applyWithDiagnostics)
+            return (directRepaired, folderOutcome)
+        }.value
+        let directRepaired = applyResult.directRepaired
+        let folderOutcome = applyResult.folderOutcome
         let indexPatched = patchGlobalFileIndex {
             $0.copyingSubtree(from: target, to: destination)
         }
@@ -4012,10 +4046,14 @@ final class NotesModel: ObservableObject {
 
         let skippedLinkSources = (folderRepair?.skippedCloudFiles ?? 0)
             + (folderRepair?.skippedUnavailableFiles ?? 0)
-        if directRepaired == false || folderRepaired == false {
-            message = AppLanguage.current.text("Copied, but some links could not be preserved. Review the copy.")
+        if directRepaired == false || folderOutcome?.succeeded == false {
+            let base = AppLanguage.current.text("Copied, but some links could not be preserved. Review the copy.")
+            let list = DualPaneRelocationCoordinator.formatFileList(folderOutcome?.affectedFileNames ?? [])
+            message = list.isEmpty ? base : "\(base) (\(list))"
         } else if skippedLinkSources > 0 {
-            message = "\(AppLanguage.current.text("Copied. Some cloud-only or unavailable notes were not checked for relative links.")) (\(skippedLinkSources))"
+            let base = AppLanguage.current.text("Copied. Some cloud-only or unavailable notes were not checked for relative links.")
+            let list = DualPaneRelocationCoordinator.formatFileList(folderRepair?.skippedFileNames ?? [])
+            message = list.isEmpty ? "\(base) (\(skippedLinkSources))" : "\(base) (\(skippedLinkSources): \(list))"
         } else if directRepair != nil || !(folderRepair?.edits.isEmpty ?? true) {
             message = AppLanguage.current.text("Copied and related links were updated.")
         } else {

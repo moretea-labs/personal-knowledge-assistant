@@ -649,6 +649,7 @@ private enum AppLanguageSimplifiedChineseFeatures {
         "Path changed. Some cloud-only or unavailable notes were not checked for links.": "路径已改变；部分仅云端或暂不可用的笔记未检查其中的链接。",
         "Path changed and related links were updated.": "路径已改变，相关链接已更新。",
         "Path changed. Incoming links from other notes may need repair.": "路径已改变：其他笔记中指向该文件的链接可能需要修复。",
+        "Version history could not be moved with this item.": "版本历史未能随该项目一同移动。",
         "Moved, but some outgoing links could not be preserved. Review the note.": "文件已移动，但部分本笔记链接未能安全更新，请检查。",
         "Could not preview source": "无法预览来源",
         "Opened with default app": "已使用默认 App 打开",

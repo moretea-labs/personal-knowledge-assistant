@@ -854,12 +854,22 @@ final class IPadWorkspaceCoordinator: ObservableObject {
     private func commitRelocation(of document: LeafspanDocument, to destination: URL) throws {
         try IPadWorkspaceSaveLifecycle.performRelocation(from: document.url, to: destination)
         if let currentRoot = root {
-            _ = try? LeafspanDocumentVersionHistory.relocateHistory(
-                from: document.url,
-                to: destination,
-                workspaceRoot: currentRoot,
-                isDirectory: document.kind == .folder
-            )
+            do {
+                _ = try LeafspanDocumentVersionHistory.relocateHistory(
+                    from: document.url,
+                    to: destination,
+                    workspaceRoot: currentRoot,
+                    isDirectory: document.kind == .folder
+                )
+            } catch {
+                NSLog(
+                    "[IPadWorkspaceCoordinator] Version history relocation failed (%@ -> %@): %@",
+                    document.url.path,
+                    destination.path,
+                    error.localizedDescription
+                )
+                errorMessage = String(localized: "Version history could not be moved with this item.")
+            }
         }
         _ = applyRelocationState(of: document, to: destination)
     }
