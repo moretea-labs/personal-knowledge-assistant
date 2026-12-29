@@ -165,9 +165,15 @@ enum IPadShareInboxService {
                 try fm.createDirectory(at: destinationDir, withIntermediateDirectories: true)
             }
             let ext = sourceURL.pathExtension
-            let baseName = LeafspanShareImportSharedStore.sanitizedFilename(
+            let fallbackBaseName = LeafspanShareImportSharedStore.normalizedBaseName(
+                sourceURL.deletingPathExtension().lastPathComponent,
+                pathExtension: ext,
+                fallback: "item"
+            )
+            let baseName = LeafspanShareImportSharedStore.normalizedBaseName(
                 item.displayName,
-                fallback: sourceURL.deletingPathExtension().lastPathComponent
+                pathExtension: ext,
+                fallback: fallbackBaseName
             )
             let destination = LeafspanWorkspacePathUtilities.uniqueDestinationURL(
                 directory: destinationDir,

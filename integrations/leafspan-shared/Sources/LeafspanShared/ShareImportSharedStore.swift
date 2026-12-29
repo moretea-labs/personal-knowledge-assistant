@@ -140,6 +140,74 @@ public enum LeafspanShareImportSharedStore {
         return String(candidate.prefix(120)).trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    /// Sanitize a file base name and strip any trailing duplicate of `pathExtension`
+    /// (case-insensitive) while preserving multi-dot prefixes such as `v1.2`.
+    public static func normalizedBaseName(
+        _ rawName: String,
+        pathExtension: String,
+        fallback: String
+    ) -> String {
+        let cleanExt = normalizedExtension(pathExtension)
+        let sanitizedFallback = stripDuplicateExtension(
+            sanitizedFilename(fallback, fallback: "item"),
+            extensionName: cleanExt
+        )
+        let effectiveFallback = sanitizedFallback?.isEmpty == false ? sanitizedFallback! : "item"
+
+        let sanitized = sanitizedFilename(rawName, fallback: effectiveFallback)
+        guard let stripped = stripDuplicateExtension(sanitized, extensionName: cleanExt) else {
+            return effectiveFallback
+        }
+        let trimmed = stripped.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty || trimmed == "." || trimmed == ".." {
+            return effectiveFallback
+        }
+        return trimmed
+    }
+
+    /// Build a `(baseName, payloadFilename)` pair for Share Extension queueing so
+    /// user inputs that already end with `pathExtension` never produce `.ext.ext`.
+    public static func normalizedSharePayloadNames(
+        rawName: String,
+        batchIndex: Int? = nil,
+        pathExtension: String,
+        fallback: String
+    ) -> (baseName: String, payloadFilename: String) {
+        let cleanExt = normalizedExtension(pathExtension)
+        let singleBase = normalizedBaseName(rawName, pathExtension: cleanExt, fallback: fallback)
+        let itemBaseName: String
+        if let batchIndex {
+            let suffixed = sanitizedFilename("\(singleBase) \(batchIndex + 1)", fallback: singleBase)
+            itemBaseName = normalizedBaseName(suffixed, pathExtension: cleanExt, fallback: singleBase)
+        } else {
+            itemBaseName = singleBase
+        }
+        let payloadFilename = cleanExt.isEmpty
+            ? sanitizedFilename(itemBaseName, fallback: "item")
+            : sanitizedFilename("\(itemBaseName).\(cleanExt)", fallback: "item.\(cleanExt)")
+        return (itemBaseName, payloadFilename)
+    }
+
+    private static func normalizedExtension(_ rawExtension: String) -> String {
+        let trimmed = rawExtension.trimmingCharacters(in: .whitespacesAndNewlines)
+        return String(trimmed.drop(while: { $0 == "." }))
+    }
+
+    private static func stripDuplicateExtension(_ name: String, extensionName: String) -> String? {
+        guard !extensionName.isEmpty else { return name }
+        let suffix = ".\(extensionName)"
+        var current = name
+        while current.lowercased().hasSuffix(suffix.lowercased()) {
+            let candidate = String(current.dropLast(suffix.count))
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            if candidate.isEmpty || candidate == "." || candidate == ".." {
+                return nil
+            }
+            current = candidate
+        }
+        return current
+    }
+
     public static func sanitizedDisplayTitle(_ rawTitle: String, fallback: String) -> String {
         let cleaned = rawTitle
             .replacingOccurrences(of: "\r\n", with: " ")

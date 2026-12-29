@@ -241,4 +241,76 @@ final class ShareImportSharedStoreTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: sentinelFile.path))
         XCTAssertEqual(try Data(contentsOf: sentinelFile), Data("do-not-delete".utf8))
     }
+
+    func testNormalizedBaseNameAndSharePayloadNamesPreventDoubleExtension() {
+        XCTAssertEqual(
+            LeafspanShareImportSharedStore.normalizedBaseName("foo.pdf", pathExtension: "pdf", fallback: "Shared PDF"),
+            "foo"
+        )
+        XCTAssertEqual(
+            LeafspanShareImportSharedStore.normalizedBaseName("foo.PDF", pathExtension: ".pdf", fallback: "Shared PDF"),
+            "foo"
+        )
+        XCTAssertEqual(
+            LeafspanShareImportSharedStore.normalizedBaseName("v1.2.pdf", pathExtension: "pdf", fallback: "Shared PDF"),
+            "v1.2"
+        )
+        XCTAssertEqual(
+            LeafspanShareImportSharedStore.normalizedBaseName("v1.2.pdf.PDF", pathExtension: "pdf", fallback: "Shared PDF"),
+            "v1.2"
+        )
+        XCTAssertEqual(
+            LeafspanShareImportSharedStore.normalizedBaseName("README", pathExtension: "", fallback: "Shared File"),
+            "README"
+        )
+        XCTAssertEqual(
+            LeafspanShareImportSharedStore.normalizedBaseName("Report.pdf", pathExtension: "md", fallback: "Note"),
+            "Report.pdf"
+        )
+        XCTAssertEqual(
+            LeafspanShareImportSharedStore.normalizedBaseName(".pdf", pathExtension: "pdf", fallback: "Shared PDF.pdf"),
+            "Shared PDF"
+        )
+
+        let single = LeafspanShareImportSharedStore.normalizedSharePayloadNames(
+            rawName: "报告.PDF",
+            pathExtension: "pdf",
+            fallback: "Shared PDF"
+        )
+        XCTAssertEqual(single.baseName, "报告")
+        XCTAssertEqual(single.payloadFilename, "报告.pdf")
+
+        let multiDot = LeafspanShareImportSharedStore.normalizedSharePayloadNames(
+            rawName: "v1.2.pdf",
+            pathExtension: "pdf",
+            fallback: "Shared PDF"
+        )
+        XCTAssertEqual(multiDot.baseName, "v1.2")
+        XCTAssertEqual(multiDot.payloadFilename, "v1.2.pdf")
+
+        let markdown = LeafspanShareImportSharedStore.normalizedSharePayloadNames(
+            rawName: "note.md",
+            pathExtension: "md",
+            fallback: "Web Clip"
+        )
+        XCTAssertEqual(markdown.baseName, "note")
+        XCTAssertEqual(markdown.payloadFilename, "note.md")
+
+        let batch = LeafspanShareImportSharedStore.normalizedSharePayloadNames(
+            rawName: "Report.pdf",
+            batchIndex: 1,
+            pathExtension: "pdf",
+            fallback: "Shared PDF"
+        )
+        XCTAssertEqual(batch.baseName, "Report 2")
+        XCTAssertEqual(batch.payloadFilename, "Report 2.pdf")
+
+        let extensionless = LeafspanShareImportSharedStore.normalizedSharePayloadNames(
+            rawName: "README",
+            pathExtension: "",
+            fallback: "Shared File"
+        )
+        XCTAssertEqual(extensionless.baseName, "README")
+        XCTAssertEqual(extensionless.payloadFilename, "README")
+    }
 }

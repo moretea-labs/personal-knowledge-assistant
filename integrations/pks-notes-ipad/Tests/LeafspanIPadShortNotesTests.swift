@@ -1469,4 +1469,84 @@ final class LeafspanIPadShortNotesTests: XCTestCase {
         XCTAssertTrue(combined?.contains("Share inbox failed.") == true)
         XCTAssertTrue(combined?.contains("2") == true)
     }
+
+    func testDrainInboxStripsDuplicateExtensionsAndIncrementsCollisionsCleanly() throws {
+        let container = FileManager.default.temporaryDirectory
+            .appendingPathComponent("LeafspanShareExtDupTests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: container, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: container) }
+
+        let items: [(LeafspanShareInboxItem, Data)] = [
+            (
+                LeafspanShareInboxItem(
+                    id: "dup-pdf-1",
+                    kind: .pdf,
+                    displayName: "foo.pdf",
+                    payloadFilename: "foo.pdf.pdf",
+                    targetFolderRelativePath: ""
+                ),
+                Data("%PDF-1.4-first".utf8)
+            ),
+            (
+                LeafspanShareInboxItem(
+                    id: "dup-pdf-2",
+                    kind: .pdf,
+                    displayName: "foo.PDF",
+                    payloadFilename: "foo.pdf",
+                    targetFolderRelativePath: ""
+                ),
+                Data("%PDF-1.4-second".utf8)
+            ),
+            (
+                LeafspanShareInboxItem(
+                    id: "multidot-pdf",
+                    kind: .pdf,
+                    displayName: "v1.2.pdf",
+                    payloadFilename: "v1.2.pdf",
+                    targetFolderRelativePath: ""
+                ),
+                Data("%PDF-1.4-v12".utf8)
+            ),
+            (
+                LeafspanShareInboxItem(
+                    id: "dup-md",
+                    kind: .markdown,
+                    displayName: "note.md",
+                    payloadFilename: "note.md.md",
+                    targetFolderRelativePath: ""
+                ),
+                Data("# Note".utf8)
+            ),
+            (
+                LeafspanShareInboxItem(
+                    id: "no-ext",
+                    kind: .file,
+                    displayName: "README",
+                    payloadFilename: "README",
+                    targetFolderRelativePath: ""
+                ),
+                Data("readme".utf8)
+            )
+        ]
+
+        for (item, data) in items {
+            try LeafspanShareImportSharedStore.enqueueItem(item, payloadData: data, in: container)
+        }
+
+        let result = IPadShareInboxService.drainInbox(workspaceRoot: tempWorkspace, containerURL: container)
+        XCTAssertEqual(result.importedCount, 5)
+        XCTAssertEqual(result.quarantinedCount, 0)
+        XCTAssertTrue(LeafspanShareImportSharedStore.loadInbox(from: container).isEmpty)
+
+        XCTAssertTrue(FileManager.default.fileExists(atPath: tempWorkspace.appendingPathComponent("foo.pdf").path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: tempWorkspace.appendingPathComponent("foo 2.pdf").path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: tempWorkspace.appendingPathComponent("v1.2.pdf").path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: tempWorkspace.appendingPathComponent("note.md").path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: tempWorkspace.appendingPathComponent("README").path))
+
+        XCTAssertFalse(FileManager.default.fileExists(atPath: tempWorkspace.appendingPathComponent("foo.pdf.pdf").path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: tempWorkspace.appendingPathComponent("foo.PDF.pdf").path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: tempWorkspace.appendingPathComponent("v1.2.pdf.pdf").path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: tempWorkspace.appendingPathComponent("note.md.md").path))
+    }
 }

@@ -192,25 +192,19 @@ private final class ShareImportViewModel: ObservableObject {
                             }
                             continue
                         }
-                        let itemBaseName: String
-                        if snapshotPayloads.count == 1, !baseNameInput.isEmpty {
-                            itemBaseName = LeafspanShareImportSharedStore.sanitizedFilename(baseNameInput, fallback: payload.defaultName)
-                        } else if !baseNameInput.isEmpty {
-                            itemBaseName = LeafspanShareImportSharedStore.sanitizedFilename("\(baseNameInput) \(index + 1)", fallback: payload.defaultName)
-                        } else {
-                            itemBaseName = payload.defaultName
-                        }
-
                         let ext = payload.fileExtension.isEmpty ? "md" : payload.fileExtension
-                        let payloadFilename = LeafspanShareImportSharedStore.sanitizedFilename(
-                            "\(itemBaseName).\(ext)",
-                            fallback: "item.\(ext)"
+                        let rawBaseName = baseNameInput.isEmpty ? payload.defaultName : baseNameInput
+                        let names = LeafspanShareImportSharedStore.normalizedSharePayloadNames(
+                            rawName: rawBaseName,
+                            batchIndex: snapshotPayloads.count > 1 ? index : nil,
+                            pathExtension: ext,
+                            fallback: payload.defaultName
                         )
                         let item = LeafspanShareInboxItem(
                             id: payload.id,
                             kind: payload.kind,
-                            displayName: itemBaseName,
-                            payloadFilename: payloadFilename,
+                            displayName: names.baseName,
+                            payloadFilename: names.payloadFilename,
                             targetFolderRelativePath: chosenFolder,
                             sourceURLString: payload.webURLString
                         )
@@ -420,8 +414,9 @@ private final class ShareImportViewModel: ObservableObject {
                 case "md", "markdown", "txt": kind = .markdown
                 default: kind = .file
                 }
-                let name = LeafspanShareImportSharedStore.sanitizedFilename(
+                let name = LeafspanShareImportSharedStore.normalizedBaseName(
                     url.deletingPathExtension().lastPathComponent,
+                    pathExtension: resolvedExt,
                     fallback: String(localized: "Shared File")
                 )
                 continuation.resume(returning: PreparedSharePayload(
@@ -452,8 +447,9 @@ private final class ShareImportViewModel: ObservableObject {
                         continuation.resume(returning: nil)
                         return
                     }
-                    let name = LeafspanShareImportSharedStore.sanitizedFilename(
+                    let name = LeafspanShareImportSharedStore.normalizedBaseName(
                         url.deletingPathExtension().lastPathComponent,
+                        pathExtension: ext,
                         fallback: fallbackName
                     )
                     continuation.resume(returning: PreparedSharePayload(
