@@ -194,7 +194,7 @@ public enum LeafspanMindNodeImport {
               !LeafspanCloudFileInspector.hasEvictedPlaceholder(at: file) else {
             throw Failure.malformed
         }
-        let data = try Data(contentsOf: file)
+        let data = try LeafspanCoordinatedFileIO.coordinatedRead(from: file)
         guard data.count == size else { throw Failure.malformed }
         return try classicMarkdown(from: data)
     }
@@ -214,7 +214,7 @@ public enum LeafspanMindNodeImport {
             throw Failure.malformed
         }
 
-        let archive = try Data(contentsOf: url, options: .mappedIfSafe)
+        let archive = try LeafspanCoordinatedFileIO.coordinatedRead(from: url)
         guard archive.count == fileSize else { throw Failure.malformed }
 
         let contents: Data
@@ -475,7 +475,7 @@ public enum LeafspanMindNodeImport {
             throw Failure.malformed
         }
 
-        let data = try Data(contentsOf: file)
+        let data = try LeafspanCoordinatedFileIO.coordinatedRead(from: file)
         guard data.count == size else { throw Failure.malformed }
         return data
     }

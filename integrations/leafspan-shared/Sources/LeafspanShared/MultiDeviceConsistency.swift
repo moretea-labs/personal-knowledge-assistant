@@ -810,7 +810,7 @@ public struct LeafspanOfflineWriteJournal: Sendable {
             return []
         }
         do {
-            let data = try Data(contentsOf: journalURL)
+            let data = try LeafspanCoordinatedFileIO.coordinatedRead(from: journalURL, fileManager: fileManager)
             let jsonPayload = data.starts(with: [0xEF, 0xBB, 0xBF]) ? Data(data.dropFirst(3)) : data
             let decoded = try JSONDecoder().decode([LeafspanOfflineWriteEntry].self, from: jsonPayload)
             return decoded.filter { $0.workspaceID == workspaceID }

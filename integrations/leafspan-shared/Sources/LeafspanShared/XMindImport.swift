@@ -76,7 +76,7 @@ public enum LeafspanXMindImport {
         }
         let archive: Data
         do {
-            archive = try Data(contentsOf: url, options: .mappedIfSafe)
+            archive = try LeafspanCoordinatedFileIO.coordinatedRead(from: url)
         } catch {
             throw Failure.failedToRead
         }

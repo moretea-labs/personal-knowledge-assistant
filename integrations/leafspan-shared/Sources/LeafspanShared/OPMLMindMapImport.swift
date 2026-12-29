@@ -43,7 +43,7 @@ public enum LeafspanOPMLMindMapImport {
               !LeafspanCloudFileInspector.hasEvictedPlaceholder(at: url) else {
             throw Failure.invalid
         }
-        let data = try Data(contentsOf: url, options: .mappedIfSafe)
+        let data = try LeafspanCoordinatedFileIO.coordinatedRead(from: url)
         guard data.count <= 5 * 1024 * 1024 else {
             throw Failure.tooLarge
         }

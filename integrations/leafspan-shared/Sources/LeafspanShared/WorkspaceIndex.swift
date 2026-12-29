@@ -450,7 +450,7 @@ public struct LeafspanWorkspaceIndex: Equatable, Sendable {
             if stamp.size == 0 {
                 text = ""
             } else {
-                guard let data = try? Data(contentsOf: fileURL, options: [.mappedIfSafe]),
+                guard let data = try? LeafspanCoordinatedFileIO.coordinatedRead(from: fileURL, fileManager: fileManager),
                       data.count <= maxBytesPerFile,
                       case .success(let decoded) = LeafspanTextEncodingPolicy.decode(data) else {
                     return
