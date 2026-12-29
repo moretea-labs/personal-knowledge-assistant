@@ -450,4 +450,48 @@ final class LeafspanIPadWorkspaceServiceTests: XCTestCase {
         XCTAssertFalse(coordinator.openTabs.contains(where: { $0.url.standardizedFileURL == copyURL }))
         XCTAssertTrue(coordinator.unresolvedCloudConflicts.isEmpty)
     }
+
+    @MainActor
+    func testMarkdownSaveCoordinatorSerializedMutationInvalidatesSearchCacheAndTagEditorLocalizesErrors() async throws {
+        let root = try makeTempWorkspace()
+        let noteURL = root.appendingPathComponent("TagSyncNote.md").standardizedFileURL
+        try "---\ntags: [alpha]\n---\n\n# TagSyncNote\n".write(to: noteURL, atomically: true, encoding: .utf8)
+
+        let doc = LeafspanDocument(url: noteURL, kind: .markdown)
+        let entries = LeafspanSearchEntry.entries(from: [doc])
+        let initialHits = LeafspanPDFSearchNavigator.searchWorkspaceWithPDFs(
+            entries: entries,
+            root: root,
+            query: "alpha",
+            cache: LeafspanWorkspaceSearchCache.shared
+        ).hits
+        XCTAssertEqual(initialHits.count, 1)
+
+        _ = try await IPadMarkdownSaveCoordinator.shared.performSerializedMutation(at: noteURL) { target in
+            try LeafspanFrontmatterTagEditor.saveTags(["omega"], to: target)
+        }
+
+        let updatedEntries = LeafspanSearchEntry.entries(from: [doc])
+        let staleAlphaHits = LeafspanPDFSearchNavigator.searchWorkspaceWithPDFs(
+            entries: updatedEntries,
+            root: root,
+            query: "alpha",
+            cache: LeafspanWorkspaceSearchCache.shared
+        ).hits
+        XCTAssertTrue(staleAlphaHits.isEmpty)
+        let omegaHits = LeafspanPDFSearchNavigator.searchWorkspaceWithPDFs(
+            entries: updatedEntries,
+            root: root,
+            query: "omega",
+            cache: LeafspanWorkspaceSearchCache.shared
+        ).hits
+        XCTAssertEqual(omegaHits.count, 1)
+
+        XCTAssertFalse(
+            IPadFileTagEditorSheet.localizedTagErrorMessage(for: LeafspanFrontmatterTagError.evictedPlaceholder).isEmpty
+        )
+        XCTAssertFalse(
+            IPadFileTagEditorSheet.localizedTagErrorMessage(for: LeafspanFrontmatterTagError.symbolicLinkNotAllowed).isEmpty
+        )
+    }
 }

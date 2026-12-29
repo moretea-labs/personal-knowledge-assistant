@@ -331,8 +331,6 @@ struct MarkdownFilePreview: View {
                 showsProPaywall: $showsProPaywall,
                 mermaidError: $mermaidConversionError,
                 onTagsSaved: {
-                    IPadMarkdownMemoryCache.shared.invalidate(url: url)
-                    reloadToken &+= 1
                     workspace.refresh()
                 }
             )

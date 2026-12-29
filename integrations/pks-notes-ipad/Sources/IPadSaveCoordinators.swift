@@ -471,6 +471,7 @@ final class IPadMarkdownSaveCoordinator {
             IPadShelfThumbnailCache.shared.invalidate(url: targetURL)
             IPadMarkdownMemoryCache.shared.invalidate(url: targetURL)
             IPadMarkdownMemoryCache.shared.store(saved, for: targetURL)
+            LeafspanWorkspaceSearchCache.shared.invalidate(path: targetURL.path)
             NotificationCenter.default.post(name: .leafspanMarkdownDidSave, object: targetURL)
             if let conflictURL = saved.lastConflictCopyURL {
                 NotificationCenter.default.post(name: .leafspanMarkdownDidSave, object: conflictURL.standardizedFileURL)
@@ -517,6 +518,7 @@ final class IPadMarkdownSaveCoordinator {
                 if mutatesDocument {
                     IPadShelfThumbnailCache.shared.invalidate(url: targetURL)
                     IPadMarkdownMemoryCache.shared.invalidate(url: targetURL)
+                    LeafspanWorkspaceSearchCache.shared.invalidate(path: targetURL.path)
                     NotificationCenter.default.post(name: .leafspanMarkdownDidSave, object: targetURL)
                 }
                 outcome = .success(value)

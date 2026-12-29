@@ -472,6 +472,7 @@ struct IPadMarkdownV14SheetsModifier: ViewModifier {
     @EnvironmentObject private var appearance: IPadAppearanceStore
     @EnvironmentObject private var workspace: IPadWorkspaceCoordinator
     @EnvironmentObject private var purchases: LeafspanProPurchases
+    @EnvironmentObject private var appLock: IPadAppLockController
 
     func body(content: Content) -> some View {
         content
@@ -487,6 +488,7 @@ struct IPadMarkdownV14SheetsModifier: ViewModifier {
                     onSaved: { _ in onTagsSaved() }
                 )
                 .environmentObject(appearance)
+                .environmentObject(appLock)
                 .presentationDetents([.medium, .large])
             }
             .alert(

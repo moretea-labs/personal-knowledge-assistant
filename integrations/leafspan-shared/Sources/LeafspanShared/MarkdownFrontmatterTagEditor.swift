@@ -2,11 +2,14 @@ import Foundation
 
 public enum LeafspanFrontmatterTagError: Error, Equatable, LocalizedError, Sendable {
     case evictedPlaceholder
+    case symbolicLinkNotAllowed
 
     public var errorDescription: String? {
         switch self {
         case .evictedPlaceholder:
             return "File is an evicted iCloud placeholder and cannot be modified until downloaded."
+        case .symbolicLinkNotAllowed:
+            return "Symbolic link targets cannot be modified."
         }
     }
 }
@@ -18,6 +21,14 @@ public enum LeafspanFrontmatterTagEditor {
     private static let yamlReservedLiterals: Set<String> = [
         "true", "false", "null", "~", "yes", "no", "on", "off"
     ]
+
+    public static func splitDraftTagInput(_ raw: String) -> [String] {
+        raw
+            .replacingOccurrences(of: "，", with: ",")
+            .replacingOccurrences(of: "、", with: ",")
+            .split(separator: ",")
+            .map(String.init)
+    }
 
     public static func normalizedTags(_ rawTags: [String]) -> [String] {
         var seen = Set<String>()
@@ -115,6 +126,9 @@ public enum LeafspanFrontmatterTagEditor {
 
     private static func readDecodedNote(from url: URL) throws -> LeafspanDecodedText {
         let target = url.standardizedFileURL
+        guard !LeafspanPathSecurity.isSymbolicLink(at: target) else {
+            throw LeafspanFrontmatterTagError.symbolicLinkNotAllowed
+        }
         guard !LeafspanCloudFileInspector.hasEvictedPlaceholder(at: target) else {
             throw LeafspanFrontmatterTagError.evictedPlaceholder
         }

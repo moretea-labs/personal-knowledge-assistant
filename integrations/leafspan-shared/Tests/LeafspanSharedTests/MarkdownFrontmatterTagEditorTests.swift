@@ -203,4 +203,39 @@ final class MarkdownFrontmatterTagEditorTests: XCTestCase {
             XCTAssertEqual(error as? LeafspanFrontmatterTagError, .evictedPlaceholder)
         }
     }
+
+    func testSplitDraftTagInputSupportsASCIIFullWidthAndJapaneseCommas() {
+        let parts = LeafspanFrontmatterTagEditor.splitDraftTagInput("alpha, beta，#gamma、メモ")
+        XCTAssertEqual(
+            LeafspanFrontmatterTagEditor.normalizedTags(parts),
+            ["alpha", "beta", "gamma", "メモ"]
+        )
+        XCTAssertTrue(
+            LeafspanFrontmatterTagEditor.normalizedTags(
+                LeafspanFrontmatterTagEditor.splitDraftTagInput(" , ， 、 ### ")
+            ).isEmpty
+        )
+    }
+
+    func testLoadAndSaveTagsRejectSymbolicLinksWithoutMutatingTarget() throws {
+        let fm = FileManager.default
+        let tempDir = fm.temporaryDirectory.appendingPathComponent("leafspan-tag-symlink-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: tempDir) }
+
+        let outsideTarget = tempDir.appendingPathComponent("OutsideTarget.md")
+        let original = "---\ntags: [secret]\n---\n\n# Outside\n"
+        try original.write(to: outsideTarget, atomically: true, encoding: .utf8)
+
+        let symlinkURL = tempDir.appendingPathComponent("AliasNote.md")
+        try fm.createSymbolicLink(at: symlinkURL, withDestinationURL: outsideTarget)
+
+        XCTAssertThrowsError(try LeafspanFrontmatterTagEditor.loadTags(from: symlinkURL)) { error in
+            XCTAssertEqual(error as? LeafspanFrontmatterTagError, .symbolicLinkNotAllowed)
+        }
+        XCTAssertThrowsError(try LeafspanFrontmatterTagEditor.saveTags(["injected"], to: symlinkURL)) { error in
+            XCTAssertEqual(error as? LeafspanFrontmatterTagError, .symbolicLinkNotAllowed)
+        }
+        XCTAssertEqual(try String(contentsOf: outsideTarget, encoding: .utf8), original)
+    }
 }

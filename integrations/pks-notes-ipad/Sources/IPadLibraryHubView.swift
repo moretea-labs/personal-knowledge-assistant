@@ -357,6 +357,7 @@ struct IPadLibraryHubView: View {
                 }
             )
             .environmentObject(appearance)
+            .environmentObject(appLock)
             .presentationDetents([.medium, .large])
         }
         .onChange(of: workspace.root) { _, _ in
