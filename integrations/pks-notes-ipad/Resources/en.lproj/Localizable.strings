@@ -1103,3 +1103,4 @@
 "Could not read the target study note." = "Could not read the target study note.";
 "Synced %lld new highlights to Mind Map" = "Synced %lld new highlights to Mind Map";
 "No new PDF highlights to sync." = "No new PDF highlights to sync.";
+"Version history could not be moved with this item." = "Version history could not be moved with this item.";

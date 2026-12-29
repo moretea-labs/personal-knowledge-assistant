@@ -317,6 +317,91 @@ enum DualPaneRelocationCoordinator {
         }
     }
 
+    struct RelocationApplyResult: Sendable {
+        let ownRepaired: Bool?
+        let relatedOutcome: WorkspaceLinkRelocation.ApplyOutcome
+        let historyFailed: Bool
+    }
+
+    struct CopyApplyResult: Sendable {
+        let directRepaired: Bool?
+        let folderOutcome: WorkspaceLinkRelocation.ApplyOutcome?
+    }
+
+    static func applyRelocationLinksAndHistory(
+        from target: URL,
+        to destination: URL,
+        isDirectory: Bool,
+        workspaceRoot: URL?,
+        plans: PreparedLinks
+    ) async -> RelocationApplyResult {
+        let ownPlan = plans.own
+        let relatedPlan = plans.related
+        return await Task.detached(priority: .userInitiated) {
+            let ownRepaired = ownPlan.map { WorkspaceLinkRelocation.apply($0, to: destination) }
+            let relatedOutcome = WorkspaceLinkRelocation.applyWithDiagnostics(relatedPlan)
+            var historyFailed = false
+            if let workspaceRoot {
+                do {
+                    _ = try LeafspanDocumentVersionHistory.relocateHistory(
+                        from: target,
+                        to: destination,
+                        workspaceRoot: workspaceRoot,
+                        isDirectory: isDirectory
+                    )
+                } catch {
+                    historyFailed = true
+                    NSLog(
+                        "[NotesModel] Version history relocation failed (%@ -> %@): %@",
+                        target.path,
+                        destination.path,
+                        error.localizedDescription
+                    )
+                }
+            }
+            return RelocationApplyResult(
+                ownRepaired: ownRepaired,
+                relatedOutcome: relatedOutcome,
+                historyFailed: historyFailed
+            )
+        }.value
+    }
+
+    static func applyCopyLinks(
+        to destination: URL,
+        directRepair: WorkspaceLinkRelocation.Prepared?,
+        folderRepair: WorkspaceLinkRelocation.RelatedPlan?
+    ) async -> CopyApplyResult {
+        await Task.detached(priority: .userInitiated) {
+            let directRepaired = directRepair.map { WorkspaceLinkRelocation.apply($0, to: destination) }
+            let folderOutcome = folderRepair.map(WorkspaceLinkRelocation.applyWithDiagnostics)
+            return CopyApplyResult(directRepaired: directRepaired, folderOutcome: folderOutcome)
+        }.value
+    }
+
+    static func copyStatusMessage(
+        directRepair: WorkspaceLinkRelocation.Prepared?,
+        folderRepair: WorkspaceLinkRelocation.RelatedPlan?,
+        applyResult: CopyApplyResult
+    ) -> String? {
+        let skippedLinkSources = (folderRepair?.skippedCloudFiles ?? 0)
+            + (folderRepair?.skippedUnavailableFiles ?? 0)
+        if applyResult.directRepaired == false || applyResult.folderOutcome?.succeeded == false {
+            let base = AppLanguage.current.text("Copied, but some links could not be preserved. Review the copy.")
+            let list = formatFileList(applyResult.folderOutcome?.affectedFileNames ?? [])
+            return list.isEmpty ? base : "\(base) (\(list))"
+        }
+        if skippedLinkSources > 0 {
+            let base = AppLanguage.current.text("Copied. Some cloud-only or unavailable notes were not checked for relative links.")
+            let list = formatFileList(folderRepair?.skippedFileNames ?? [])
+            return list.isEmpty ? "\(base) (\(skippedLinkSources))" : "\(base) (\(skippedLinkSources): \(list))"
+        }
+        if directRepair != nil || !(folderRepair?.edits.isEmpty ?? true) {
+            return AppLanguage.current.text("Copied and related links were updated.")
+        }
+        return nil
+    }
+
     private static func isInside(_ url: URL, item: URL) -> Bool {
         let lhs = url.standardizedFileURL.path
         let rhs = item.standardizedFileURL.path

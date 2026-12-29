@@ -1103,3 +1103,4 @@
 "Could not read the target study note." = "対象の学習ノートを読み込めませんでした。";
 "Synced %lld new highlights to Mind Map" = "%lld 件の新しいハイライトをマインドマップに同期しました";
 "No new PDF highlights to sync." = "同期する新しい PDF ハイライトはありません。";
+"Version history could not be moved with this item." = "この項目と一緒にバージョン履歴を移動できませんでした。";
