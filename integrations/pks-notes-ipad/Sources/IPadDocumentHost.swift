@@ -44,6 +44,14 @@ struct IPadDocumentHost: View {
         return document
     }
 
+    private var canPresentInspectorForCurrentTarget: Bool {
+        IPadDocumentInspectorAccessPolicy.canPresentInspector(
+            inspectedDocument: inspectedDocument,
+            isContentProtected: inspectedDocument.map { appLock.isNoteContentProtected($0.url) } ?? false,
+            isAppLocked: appLock.isLocked
+        )
+    }
+
     private var eligibleCompanionDocuments: [LeafspanDocument] {
         workspace.flattenedOpenableDocuments.filter { $0.id != document?.id }
     }
@@ -273,6 +281,9 @@ struct IPadDocumentHost: View {
             .onChange(of: foundation.interaction.inspector) { _, inspector in
                 if inspector == .properties || inspector == .relationships {
                     pendingInspectorFollowUp = nil
+                    if !canPresentInspectorForCurrentTarget {
+                        foundation.closeInspector()
+                    }
                 }
             }
             .onDisappear {
@@ -281,6 +292,12 @@ struct IPadDocumentHost: View {
                 pendingSwitcherFollowUp = nil
                 pendingCompanionPickerFollowUp = nil
                 pendingInspectorFollowUp = nil
+            }
+            .onChange(of: appLock.isLocked) { _, isLocked in
+                if isLocked {
+                    showsMarkdownExportSheet = false
+                    foundation.closeInspector()
+                }
             }
             .onChange(of: appLock.unlockedNotePaths) { _, _ in
                 if let doc = document, appLock.isNoteContentProtected(doc.url) { showsMarkdownExportSheet = false }
@@ -342,7 +359,10 @@ struct IPadDocumentHost: View {
                     .environmentObject(appearance)
             }
             .sheet(isPresented: $showsMarkdownExportSheet) {
-                if let activeDoc = document, activeDoc.kind == .markdown, !appLock.isNoteContentProtected(activeDoc.url) {
+                if let activeDoc = document,
+                   activeDoc.kind == .markdown,
+                   !appLock.isLocked,
+                   !appLock.isNoteContentProtected(activeDoc.url) {
                     IPadMarkdownExportSheet(
                         document: activeDoc,
                         communityTheme: appearance.activeCommunityTheme,
@@ -356,7 +376,7 @@ struct IPadDocumentHost: View {
                     get: {
                         (foundation.interaction.inspector == .properties
                             || foundation.interaction.inspector == .relationships)
-                            && inspectedDocument.map { !appLock.isNoteContentProtected($0.url) } == true
+                            && canPresentInspectorForCurrentTarget
                     },
                     set: { isPresented in
                         if !isPresented,
@@ -491,6 +511,7 @@ struct IPadDocumentHost: View {
                 if let document {
                     IPadDocumentToolbarMenu(
                         document: document,
+                        inspectedDocument: inspectedDocument,
                         companionDocument: companionDocument,
                         hasEligibleCompanions: !eligibleCompanionDocuments.isEmpty,
                         documentCommands: documentCommands,
@@ -630,6 +651,10 @@ struct IPadDocumentHost: View {
     private func documentSwitcherPopover(current: LeafspanDocument) -> some View {
         IPadDocumentSwitcherPopoverView(
             current: current,
+            canInspectCurrent: IPadDocumentInspectorAccessPolicy.canShowDocumentInfoInSwitcher(
+                isCurrentContentProtected: appLock.isNoteContentProtected(current.url),
+                isAppLocked: appLock.isLocked
+            ),
             onSelectPrimary: { doc in
                 pendingSwitcherFollowUp = nil
                 showsDocumentSwitcher = false
@@ -680,6 +705,7 @@ struct IPadDocumentHost: View {
         case .quickOpen:
             platform.requestQuickOpen()
         case .documentInfo:
+            guard canPresentInspectorForCurrentTarget else { return }
             foundation.setInspector(.properties)
         case .setCompanion(let doc):
             performHostModalFollowUp(.openSplit(doc))

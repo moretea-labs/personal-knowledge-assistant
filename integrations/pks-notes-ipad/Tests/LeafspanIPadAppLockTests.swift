@@ -2559,4 +2559,153 @@ final class LeafspanIPadAppLockTests: XCTestCase {
         XCTAssertTrue(openedTargets.isEmpty)
         XCTAssertTrue(controller.unlockedNotePaths.isEmpty)
     }
+
+    func testDocumentInspectorAccessPolicyAndSplitFocusAppLockGuards() async throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent("leafspan-inspector-lock-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+
+        let publicURL = root.appendingPathComponent("Public.md")
+        let secretURL = root.appendingPathComponent("Secret.md")
+        try "# Public\n".write(to: publicURL, atomically: true, encoding: .utf8)
+        try "# Secret\n".write(to: secretURL, atomically: true, encoding: .utf8)
+
+        let publicDoc = LeafspanDocument(url: publicURL, kind: .markdown, modifiedAt: Date())
+        let secretDoc = LeafspanDocument(url: secretURL, kind: .markdown, modifiedAt: Date())
+
+        // 1. Pure policy matrix for switcher Document Info and Inspector presentation
+        XCTAssertFalse(
+            IPadDocumentInspectorAccessPolicy.canShowDocumentInfoInSwitcher(
+                isCurrentContentProtected: true,
+                isAppLocked: false
+            )
+        )
+        XCTAssertFalse(
+            IPadDocumentInspectorAccessPolicy.canShowDocumentInfoInSwitcher(
+                isCurrentContentProtected: false,
+                isAppLocked: true
+            )
+        )
+        XCTAssertTrue(
+            IPadDocumentInspectorAccessPolicy.canShowDocumentInfoInSwitcher(
+                isCurrentContentProtected: false,
+                isAppLocked: false
+            )
+        )
+
+        XCTAssertFalse(
+            IPadDocumentInspectorAccessPolicy.canPresentInspector(
+                inspectedDocument: nil,
+                isContentProtected: false,
+                isAppLocked: false
+            )
+        )
+        XCTAssertFalse(
+            IPadDocumentInspectorAccessPolicy.canPresentInspector(
+                inspectedDocument: secretDoc,
+                isContentProtected: true,
+                isAppLocked: false
+            )
+        )
+        XCTAssertFalse(
+            IPadDocumentInspectorAccessPolicy.canPresentInspector(
+                inspectedDocument: publicDoc,
+                isContentProtected: false,
+                isAppLocked: true
+            )
+        )
+        XCTAssertTrue(
+            IPadDocumentInspectorAccessPolicy.canPresentInspector(
+                inspectedDocument: publicDoc,
+                isContentProtected: false,
+                isAppLocked: false
+            )
+        )
+
+        XCTAssertFalse(
+            IPadDocumentInspectorAccessPolicy.shouldCloseInspector(
+                inspector: .outline,
+                inspectedDocument: secretDoc,
+                isContentProtected: true,
+                isAppLocked: true
+            )
+        )
+        XCTAssertTrue(
+            IPadDocumentInspectorAccessPolicy.shouldCloseInspector(
+                inspector: .properties,
+                inspectedDocument: secretDoc,
+                isContentProtected: true,
+                isAppLocked: false
+            )
+        )
+        XCTAssertTrue(
+            IPadDocumentInspectorAccessPolicy.shouldCloseInspector(
+                inspector: .relationships,
+                inspectedDocument: publicDoc,
+                isContentProtected: false,
+                isAppLocked: true
+            )
+        )
+        XCTAssertFalse(
+            IPadDocumentInspectorAccessPolicy.shouldCloseInspector(
+                inspector: .properties,
+                inspectedDocument: publicDoc,
+                isContentProtected: false,
+                isAppLocked: false
+            )
+        )
+
+        // 2. Integration with IPadAppLockController and split-pane focus state
+        let controller = makeController()
+        evaluator.nextResult = .authenticated
+        let locked = await controller.setNoteLocked(true, for: secretURL, title: "Secret")
+        XCTAssertTrue(locked)
+
+        let foundation = IPadWorkspaceFoundationState()
+        foundation.activatePrimary(publicDoc)
+        foundation.activateCompanion(secretDoc)
+        foundation.focusPane(.companion)
+
+        let focusedDoc = foundation.interaction.activeDocumentID == secretDoc.id ? secretDoc : publicDoc
+        XCTAssertEqual(focusedDoc.id, secretDoc.id)
+        XCTAssertFalse(
+            IPadDocumentInspectorAccessPolicy.canPresentInspector(
+                inspectedDocument: focusedDoc,
+                isContentProtected: controller.isNoteContentProtected(focusedDoc.url),
+                isAppLocked: controller.isLocked
+            )
+        )
+        XCTAssertFalse(
+            IPadDocumentInspectorAccessPolicy.canShowDocumentInfoInSwitcher(
+                isCurrentContentProtected: controller.isNoteContentProtected(secretDoc.url),
+                isAppLocked: controller.isLocked
+            )
+        )
+
+        // Focusing unlocked primary restores inspector eligibility, while App Lock revokes it.
+        foundation.focusPane(.primary)
+        let primaryFocused = foundation.interaction.activeDocumentID == publicDoc.id ? publicDoc : secretDoc
+        XCTAssertEqual(primaryFocused.id, publicDoc.id)
+        XCTAssertTrue(
+            IPadDocumentInspectorAccessPolicy.canPresentInspector(
+                inspectedDocument: primaryFocused,
+                isContentProtected: controller.isNoteContentProtected(primaryFocused.url),
+                isAppLocked: controller.isLocked
+            )
+        )
+
+        evaluator.nextResult = .authenticated
+        let appLockEnabled = await controller.setAppLockEnabled(true)
+        XCTAssertTrue(appLockEnabled)
+        controller.lockNow()
+        XCTAssertTrue(
+            IPadDocumentInspectorAccessPolicy.shouldCloseInspector(
+                inspector: .properties,
+                inspectedDocument: primaryFocused,
+                isContentProtected: controller.isNoteContentProtected(primaryFocused.url),
+                isAppLocked: controller.isLocked
+            )
+        )
+    }
 }

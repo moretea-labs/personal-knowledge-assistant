@@ -1,6 +1,38 @@
 import LeafspanShared
 import SwiftUI
 
+enum IPadDocumentInspectorAccessPolicy {
+    static func canShowDocumentInfoInSwitcher(
+        isCurrentContentProtected: Bool,
+        isAppLocked: Bool
+    ) -> Bool {
+        !isCurrentContentProtected && !isAppLocked
+    }
+
+    static func canPresentInspector(
+        inspectedDocument: LeafspanDocument?,
+        isContentProtected: Bool,
+        isAppLocked: Bool
+    ) -> Bool {
+        guard inspectedDocument != nil else { return false }
+        return !isContentProtected && !isAppLocked
+    }
+
+    static func shouldCloseInspector(
+        inspector: LeafspanWorkspaceInspectorMode,
+        inspectedDocument: LeafspanDocument?,
+        isContentProtected: Bool,
+        isAppLocked: Bool
+    ) -> Bool {
+        guard inspector == .properties || inspector == .relationships else { return false }
+        return !canPresentInspector(
+            inspectedDocument: inspectedDocument,
+            isContentProtected: isContentProtected,
+            isAppLocked: isAppLocked
+        )
+    }
+}
+
 enum IPadDocumentSwitcherControlPolicy {
     static let minimumInteractiveTarget: CGFloat = LeafspanDesignMetrics.minimumInteractiveTarget
 
@@ -23,6 +55,7 @@ enum IPadDocumentSwitcherControlPolicy {
 
 struct IPadDocumentSwitcherPopoverView: View {
     let current: LeafspanDocument
+    var canInspectCurrent: Bool = true
     let onSelectPrimary: (LeafspanDocument) -> Void
     let onFollowUp: (IPadDocumentSwitcherFollowUp) -> Void
 
@@ -90,19 +123,21 @@ struct IPadDocumentSwitcherPopoverView: View {
 
                 Spacer(minLength: 0)
 
-                Button {
-                    onFollowUp(.documentInfo)
-                } label: {
-                    Label(String(localized: "Document Info"), systemImage: "info.circle")
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(appearance.theme.secondaryInk)
-                        .padding(.horizontal, 6)
-                        .frame(minHeight: IPadDocumentSwitcherControlPolicy.minimumInteractiveTarget)
-                        .contentShape(Rectangle())
+                if canInspectCurrent {
+                    Button {
+                        onFollowUp(.documentInfo)
+                    } label: {
+                        Label(String(localized: "Document Info"), systemImage: "info.circle")
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(appearance.theme.secondaryInk)
+                            .padding(.horizontal, 6)
+                            .frame(minHeight: IPadDocumentSwitcherControlPolicy.minimumInteractiveTarget)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(.isButton)
+                    .accessibilityIdentifier("leafspan.documentSwitcher.documentInfo")
                 }
-                .buttonStyle(.plain)
-                .accessibilityAddTraits(.isButton)
-                .accessibilityIdentifier("leafspan.documentSwitcher.documentInfo")
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 4)
@@ -338,6 +373,7 @@ struct IPadOpenTabsStrip: View {
 
 struct IPadDocumentToolbarMenu: View {
     let document: LeafspanDocument
+    var inspectedDocument: LeafspanDocument? = nil
     let companionDocument: LeafspanDocument?
     let hasEligibleCompanions: Bool
     let documentCommands: IPadDocumentCommandActions?
@@ -435,27 +471,34 @@ struct IPadDocumentToolbarMenu: View {
             Divider()
         }
 
-        Button {
-            foundation.setInspector(.properties)
-        } label: {
-            Label(String(localized: "Document Info"), systemImage: "info.circle")
-        }
-
-        Button {
-            if purchases.allows(.relationships) {
-                foundation.setInspector(.relationships)
-            } else {
-                showingProPaywall = true
+        let inspectorTarget = inspectedDocument ?? document
+        if IPadDocumentInspectorAccessPolicy.canPresentInspector(
+            inspectedDocument: inspectorTarget,
+            isContentProtected: appLock.isNoteContentProtected(inspectorTarget.url),
+            isAppLocked: appLock.isLocked
+        ) {
+            Button {
+                foundation.setInspector(.properties)
+            } label: {
+                Label(String(localized: "Document Info"), systemImage: "info.circle")
             }
-        } label: {
-            Label(
-                LeafspanProAccess.menuTitle(
-                    String(localized: "Links & Backlinks"),
-                    for: .relationships,
-                    unlocked: purchases.allows(.relationships)
-                ),
-                systemImage: "link"
-            )
+
+            Button {
+                if purchases.allows(.relationships) {
+                    foundation.setInspector(.relationships)
+                } else {
+                    showingProPaywall = true
+                }
+            } label: {
+                Label(
+                    LeafspanProAccess.menuTitle(
+                        String(localized: "Links & Backlinks"),
+                        for: .relationships,
+                        unlocked: purchases.allows(.relationships)
+                    ),
+                    systemImage: "link"
+                )
+            }
         }
 
         if document.kind == .markdown {

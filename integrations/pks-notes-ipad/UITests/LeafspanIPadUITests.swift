@@ -3863,4 +3863,80 @@ final class LeafspanIPadUITests: XCTestCase {
         doneButton.tap()
         XCTAssertTrue(editor.waitForExistence(timeout: 5))
     }
+
+    @MainActor
+    func testLockedNoteHidesDocumentInfoInSwitcherAndToolbarMenu() throws {
+        let lockedPDFURL = vaultURL.appendingPathComponent("Sample Paper.pdf")
+        let app = XCUIApplication()
+        app.launchArguments += [
+            "-LEAFSPAN_UITEST_WORKSPACE", vaultURL.path,
+            "-LEAFSPAN_UITEST_LOCKED_PATHS", lockedPDFURL.path,
+            "-ApplePersistenceIgnoreState", "YES"
+        ]
+        app.launch()
+
+        func saveShot(_ name: String) throws {
+            guard let shotDir = ProcessInfo.processInfo.environment["LEAFSPAN_UI_SHOT_DIR"], !shotDir.isEmpty else { return }
+            let dirURL = URL(fileURLWithPath: shotDir, isDirectory: true)
+            try FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
+            try XCUIScreen.main.screenshot().pngRepresentation
+                .write(to: dirURL.appendingPathComponent(name), options: .atomic)
+        }
+
+        // 1. Unlocked Welcome Note: Document Switcher shows Document Info & Quick Open
+        let welcomeItem = libraryItem(app, filename: "Welcome Note.md")
+        XCTAssertTrue(welcomeItem.waitForExistence(timeout: 10), "Seeded Welcome Note should appear in Library")
+        welcomeItem.tap()
+
+        let switcherButton = app.buttons["leafspan.host.documentSwitcher"]
+        XCTAssertTrue(switcherButton.waitForExistence(timeout: 8))
+        switcherButton.tap()
+
+        let quickOpenButton = app.buttons["leafspan.documentSwitcher.quickOpen"]
+        let docInfoButton = app.buttons["leafspan.documentSwitcher.documentInfo"]
+        XCTAssertTrue(quickOpenButton.waitForExistence(timeout: 5))
+        XCTAssertTrue(docInfoButton.waitForExistence(timeout: 5), "Unlocked note must expose Document Info in Document Switcher")
+        XCTAssertGreaterThanOrEqual(docInfoButton.frame.height, 42.0)
+        try saveShot("unlocked_switcher_popover.png")
+
+        // Dismiss popover by tapping outside
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap()
+        XCTAssertFalse(quickOpenButton.waitForExistence(timeout: 2))
+
+        // 2. Return to Library and open locked Sample Paper.pdf
+        let backButton = app.buttons["leafspan.host.backToLibrary"]
+        XCTAssertTrue(backButton.waitForExistence(timeout: 6))
+        backButton.tap()
+
+        let lockedPDFItem = libraryItem(app, filename: "Sample Paper.pdf")
+        XCTAssertTrue(lockedPDFItem.waitForExistence(timeout: 8))
+        lockedPDFItem.tap()
+        try saveShot("after_tapping_locked_pdf.png")
+
+        let gateOverlay = app.descendants(matching: .any)["leafspan.noteLock.gateOverlay"]
+        let unlockBtn = app.buttons["leafspan.noteLock.unlockButton"]
+        XCTAssertTrue(unlockBtn.waitForExistence(timeout: 8) || gateOverlay.waitForExistence(timeout: 4))
+
+        // Document Switcher on locked note must hide Document Info while keeping Quick Open
+        XCTAssertTrue(switcherButton.waitForExistence(timeout: 6))
+        switcherButton.tap()
+        XCTAssertTrue(quickOpenButton.waitForExistence(timeout: 5))
+        XCTAssertFalse(docInfoButton.exists, "Locked note must not show Document Info in Document Switcher")
+        try saveShot("locked_switcher_popover.png")
+
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap()
+        XCTAssertFalse(quickOpenButton.waitForExistence(timeout: 2))
+
+        // Toolbar Document Menu on locked note must also omit Document Info & Links & Backlinks
+        let docMenu = app.buttons["leafspan.host.documentMenu"]
+        XCTAssertTrue(docMenu.waitForExistence(timeout: 5))
+        docMenu.tap()
+        XCTAssertFalse(app.buttons["Document Info"].exists, "Locked note toolbar menu must hide Document Info")
+        XCTAssertFalse(app.buttons["Links & Backlinks"].exists, "Locked note toolbar menu must hide Links & Backlinks")
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
+
+        XCTAssertTrue(backButton.waitForExistence(timeout: 6))
+        backButton.tap()
+        XCTAssertTrue(libraryItem(app, filename: "Welcome Note.md").waitForExistence(timeout: 8))
+    }
 }
