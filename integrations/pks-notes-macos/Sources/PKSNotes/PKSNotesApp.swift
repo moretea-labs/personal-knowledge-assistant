@@ -2957,9 +2957,7 @@ struct NotesWindow: View {
             let folder = LeafspanTemplateKit.templatesDirectory(in: root)
             expandedFolderPaths.insert(folder.standardizedFileURL.path)
             model.refresh()
-            model.message = preferChinese
-                ? "已在 Templates/ 创建示例模板"
-                : "Created starter templates in Templates/"
+            model.message = WorkspaceChromeCopy.seededStarterTemplatesMessage(language)
         } catch {
             model.message = error.localizedDescription
         }
@@ -3481,7 +3479,6 @@ struct NotesWindow: View {
             .padding(.bottom, pdfCaptureRequest == nil ? 4 : 0)
 
             if let capture = pdfCaptureRequest {
-                let isChinese = language.resolved == .simplifiedChinese
                 let destinationDir = capture.pdf.deletingLastPathComponent()
                 let folderDisplay = NoteTreePresentation.quickOpenFolder(for: capture.pdf, in: model.root)
                 let previewTitle = pdfCaptureNewNoteTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -3495,7 +3492,7 @@ struct NotesWindow: View {
                         Button {
                             pdfCaptureCreatesNewNote = false
                         } label: {
-                            Text(isChinese ? "加入已有笔记" : "Existing Note")
+                            Text(WorkspaceChromeCopy.pdfCaptureExistingNote(language))
                                 .font(.system(size: 12, weight: .medium))
                                 .foregroundStyle(!pdfCaptureCreatesNewNote ? .primary : .secondary)
                                 .frame(maxWidth: .infinity)
@@ -3512,7 +3509,7 @@ struct NotesWindow: View {
                         Button {
                             pdfCaptureCreatesNewNote = true
                         } label: {
-                            Text(isChinese ? "新建笔记" : "New Note")
+                            Text(WorkspaceChromeCopy.pdfCaptureNewNote(language))
                                 .font(.system(size: 12, weight: .medium))
                                 .foregroundStyle(pdfCaptureCreatesNewNote ? .primary : .secondary)
                                 .frame(maxWidth: .infinity)
@@ -3567,7 +3564,7 @@ struct NotesWindow: View {
                     }
 
                     TextField(
-                        isChinese ? "写下你的批注或想法（可选）…" : "Add your commentary (optional)…",
+                        WorkspaceChromeCopy.pdfCaptureCommentaryPlaceholder(language),
                         text: $pdfCaptureCommentary,
                         axis: .vertical
                     )
@@ -3592,7 +3589,7 @@ struct NotesWindow: View {
 
                     if pdfCaptureCreatesNewNote {
                         VStack(alignment: .leading, spacing: 8) {
-                            Text(isChinese ? "新笔记名称" : "Note Name")
+                            Text(WorkspaceChromeCopy.pdfCaptureNoteNameLabel(language))
                                 .font(.system(size: 11, weight: .semibold))
                                 .foregroundStyle(.secondary)
                             HStack(spacing: 8) {
@@ -3601,7 +3598,7 @@ struct NotesWindow: View {
                                     .font(.system(size: 12.5, weight: .regular))
                                     .foregroundStyle(.secondary)
                                 TextField(
-                                    isChinese ? "输入新笔记名称…" : "New note name…",
+                                    WorkspaceChromeCopy.pdfCaptureNoteNamePlaceholder(language),
                                     text: $pdfCaptureNewNoteTitle
                                 )
                                 .textFieldStyle(.plain)
@@ -3624,9 +3621,11 @@ struct NotesWindow: View {
                             HStack(spacing: 4) {
                                 Image(systemName: "folder")
                                     .font(.system(size: 10, weight: .regular))
-                                Text(isChinese
-                                     ? "保存位置：\(folderDisplay)/\(previewTitle).md"
-                                     : "Saves to: \(folderDisplay)/\(previewTitle).md")
+                                Text(WorkspaceChromeCopy.pdfCaptureSavesTo(
+                                    folderDisplay: folderDisplay,
+                                    previewTitle: previewTitle,
+                                    language: language
+                                ))
                                     .lineLimit(1)
                                     .truncationMode(.middle)
                             }
@@ -3636,7 +3635,7 @@ struct NotesWindow: View {
 
                             HStack {
                                 Spacer()
-                                Button(isChinese ? "取消" : "Cancel") {
+                                Button(WorkspaceChromeCopy.pdfCaptureCancel(language)) {
                                     closeQuickPicker()
                                 }
                                 .buttonStyle(.plain)
@@ -3652,7 +3651,7 @@ struct NotesWindow: View {
                                         if pdfCaptureTask != nil {
                                             ProgressView().controlSize(.mini)
                                         }
-                                        Text(isChinese ? "新建并加入" : "Create & Add")
+                                        Text(WorkspaceChromeCopy.pdfCaptureCreateAndAdd(language))
                                             .font(.system(size: 12.5, weight: .medium))
                                     }
                                     .padding(.horizontal, 14)
@@ -3669,7 +3668,7 @@ struct NotesWindow: View {
                     } else if (model.selected != nil && model.externalBody == nil) || !model.backlinks.isEmpty {
                         VStack(alignment: .leading, spacing: 7) {
                             HStack(spacing: 6) {
-                                Text(isChinese ? "点击直接加入已关联笔记" : "Quick-add to Linked Notes")
+                                Text(WorkspaceChromeCopy.pdfCaptureQuickAddLinked(language))
                                     .font(.system(size: 11, weight: .semibold))
                                     .foregroundStyle(.secondary)
                                 if pdfCaptureTask != nil {
@@ -4881,7 +4880,6 @@ struct NotesWindow: View {
             // Unified Split-Pane entry across Markdown, Mind Map, PDF, and Whiteboard.
             ToolbarItem(id: "unified-split-menu", placement: .primaryAction) {
                 if model.root != nil && model.externalBody == nil && !model.isTransientExternalDocument {
-                    let isChinese = language.resolved == .simplifiedChinese
                     let recentSplitCandidates: [URL] = {
                         let primaryPath = currentPrimaryURL?.standardizedFileURL.path
                         let secondaryPath = secondaryPane?.fileURL?.standardizedFileURL.path
@@ -4985,7 +4983,7 @@ struct NotesWindow: View {
                     .menuIndicator(.hidden)
                     .fixedSize()
                     .frame(width: 30, height: 30)
-                    .help(isChinese ? "分栏视图（⌘\\ 快捷开关，⌥+点击侧栏文件直接分栏）" : "Split View (⌘\\ toggle, ⌥+Click sidebar note to open beside)")
+                    .help(WorkspaceChromeCopy.splitViewToolbarTooltip(language))
                     .accessibilityLabel(language.text("Split View"))
                     .accessibilityIdentifier("pks-unified-split-menu")
                 }
@@ -4998,10 +4996,9 @@ struct NotesWindow: View {
                    model.root != nil,
                    !model.isTransientExternalDocument {
                     RelationshipStateInvalidationHost(state: model.relationshipState) {
-                        let isChinese = language.resolved == .simplifiedChinese
                     if !model.backlinks.isEmpty {
                         Menu {
-                            Section(isChinese ? "已关联到此 PDF 的笔记" : "Linked Notes") {
+                            Section(WorkspaceChromeCopy.linkedNotesSection(language)) {
                                 ForEach(model.backlinks) { backlink in
                                     Button {
                                         model.openStudyNote(backlink.source.standardizedFileURL)
@@ -5018,7 +5015,7 @@ struct NotesWindow: View {
                                 beginPDFCapture(pdf: pdf, page: page, selectedText: selectedText, anchor: anchor)
                             } label: {
                                 Label(
-                                    isChinese ? "新建或关联其他笔记…" : "New or Link Another Note…",
+                                    WorkspaceChromeCopy.newOrLinkAnotherNote(language),
                                     systemImage: "plus"
                                 )
                             }
@@ -5027,9 +5024,7 @@ struct NotesWindow: View {
                                 Image(systemName: "rectangle.split.2x1")
                                     .symbolRenderingMode(.monochrome)
                                     .font(.system(size: 12, weight: .regular))
-                                Text(isChinese
-                                     ? "关联笔记 (\(model.backlinks.count))"
-                                     : "Study Notes (\(model.backlinks.count))")
+                                Text(WorkspaceChromeCopy.studyNotesCount(model.backlinks.count, language: language))
                                     .font(.system(size: 12, weight: .medium))
                                 Image(systemName: "chevron.down")
                                     .font(.system(size: 9, weight: .medium))
@@ -5047,7 +5042,7 @@ struct NotesWindow: View {
                         }
                         .menuStyle(.borderlessButton)
                         .menuIndicator(.hidden)
-                        .help(isChinese ? "快速打开已关联的学习笔记，或新建笔记" : "Open a linked study note or create a new one")
+                        .help(WorkspaceChromeCopy.studyNotesMenuTooltip(language))
                         .accessibilityLabel(language.text("Study Note"))
                         .accessibilityIdentifier("pks-pdf-open-study-note")
                     } else {
@@ -5980,10 +5975,9 @@ struct NotesWindow: View {
 
     private var sidebarMultiSelectBar: some View {
         let count = multiSelectedSidebarURLs.count
-        let isChinese = language.resolved == .simplifiedChinese
         return VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
-                Text(isChinese ? "已选 \(count) 个文件" : "\(count) selected")
+                Text(WorkspaceChromeCopy.sidebarSelectedCount(count, language: language))
                     .font(.system(size: 11.5, weight: .semibold))
                     .foregroundStyle(.primary)
                 Spacer(minLength: 4)
@@ -8008,9 +8002,8 @@ struct NotesWindow: View {
     private func projectCurrentPDFToMindMap(for targetPDF: URL? = nil) {
         guard ProAccess.allows(.pdfStudyExport, unlocked: purchases.unlocked) else { presentProPaywall(.pdfStudyExport); return }
         guard let pdf = targetPDF ?? inspectedPDFURL ?? model.previewPDF, let root = model.root else { return }
-        let isChinese = language.resolved == .simplifiedChinese
         let pdfStem = pdf.deletingPathExtension().lastPathComponent
-        let baseName = isChinese ? "\(pdfStem) 思维导图" : "\(pdfStem) - Mind Map"
+        let baseName = WorkspaceChromeCopy.pdfMindMapBaseName(pdfStem: pdfStem, language: language)
         Task {
             let result = await Task.detached(priority: .userInitiated) {
                 PDFStudyExportHelper.projectPDFToMindMap(pdfURL: pdf, workspaceRoot: root, baseName: baseName)

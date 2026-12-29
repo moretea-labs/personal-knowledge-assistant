@@ -257,8 +257,8 @@ enum SidebarTab: String, CaseIterable {
 
     func localizedTitle(language: AppLanguage) -> String {
         switch self {
-        case .shortNotes: language.resolved == .simplifiedChinese ? "短笔记" : "Short Notes"
-        case .tags: language.resolved == .simplifiedChinese ? "标签" : "Tags"
+        case .shortNotes: language.localized(en: "Short Notes", zh: "短笔记", ja: "ショートノート")
+        case .tags: language.localized(en: "Tags", zh: "标签", ja: "タグ")
         case .recent: language.text("Recent")
         case .favorites: language.text("Favorites")
         case .search: language.text("Search")

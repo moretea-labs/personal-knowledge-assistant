@@ -87,9 +87,7 @@ struct StudyNoteHeaderView<Actions: View>: View {
                     symbolSize: 11,
                     action: onRevealInSidebar
                 )
-                .help(language.resolved == .simplifiedChinese
-                      ? "在侧边栏定位（\(folderHint)）"
-                      : "Reveal in sidebar (\(folderHint))")
+                .help(WorkspaceChromeCopy.revealInSidebar(folderHint, language: language))
                 .accessibilityLabel(language.text("Reveal in Sidebar"))
                 Spacer(minLength: 8)
                 if autoSavePending {
@@ -192,7 +190,7 @@ private struct StudyNoteTitleControlView: View {
                     Divider()
                     Button(action: onCreateLinkedNote) {
                         Label(
-                            language.resolved == .simplifiedChinese ? "新建关联笔记…" : "New Linked Note…",
+                            WorkspaceChromeCopy.newLinkedNoteMenuTitle(language),
                             systemImage: "plus"
                         )
                     }

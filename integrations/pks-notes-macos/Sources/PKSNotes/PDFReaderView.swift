@@ -1401,9 +1401,7 @@ struct NativePDFPreview: View {
 
             if colorScheme == .dark {
                 Button(
-                    language.resolved == .simplifiedChinese
-                        ? (pdfDarkFilterEnabled ? "关闭 PDF 暗色护眼" : "开启 PDF 暗色护眼")
-                        : (pdfDarkFilterEnabled ? "Disable PDF Dark Filter" : "Enable PDF Dark Filter"),
+                    WorkspaceChromeCopy.pdfDarkFilterTitle(enabled: pdfDarkFilterEnabled, language: language),
                     systemImage: pdfDarkFilterEnabled ? "sun.max" : "moon.stars"
                 ) {
                     pdfDarkFilterEnabled.toggle()

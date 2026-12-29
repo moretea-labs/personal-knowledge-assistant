@@ -123,4 +123,52 @@ final class AppLanguageLocalizationTests: XCTestCase {
         XCTAssertEqual(MarkdownPasteboardHelper.pasteAsPlainTextTitle(language: .simplifiedChinese), "粘贴为纯文本")
         XCTAssertEqual(MarkdownPasteboardHelper.pasteAsPlainTextTitle(language: .japanese), "プレーンテキストとしてペースト")
     }
+
+    func testWorkspaceChromeRailStudyNoteAndPDFWorkflowCopyInAllLanguages() {
+        // Sidebar rail tabs & Pro tooltip
+        XCTAssertEqual(SidebarTab.shortNotes.localizedTitle(language: .english), "Short Notes")
+        XCTAssertEqual(SidebarTab.shortNotes.localizedTitle(language: .simplifiedChinese), "短笔记")
+        XCTAssertEqual(SidebarTab.shortNotes.localizedTitle(language: .japanese), "ショートノート")
+        XCTAssertEqual(SidebarTab.tags.localizedTitle(language: .english), "Tags")
+        XCTAssertEqual(SidebarTab.tags.localizedTitle(language: .simplifiedChinese), "标签")
+        XCTAssertEqual(SidebarTab.tags.localizedTitle(language: .japanese), "タグ")
+        XCTAssertEqual(WorkspaceChromeCopy.proRailTooltip(.japanese), "Leafspan Pro — 買い切りで全デバイス対応")
+
+        // Reading mode picker & split toolbar tooltips
+        XCTAssertEqual(
+            WorkspaceChromeCopy.splitUnavailableDuringPDFStudy(.japanese),
+            "PDF学習モード中は3ペイン分割を利用できません"
+        )
+        XCTAssertEqual(
+            WorkspaceChromeCopy.splitViewToolbarTooltip(.japanese),
+            "分割表示（⌘\\ で切り替え、⌥+クリックでサイドバーのノートを横に開く）"
+        )
+
+        // Study note header, PDF linked notes menu, & PDF dark filter
+        XCTAssertEqual(WorkspaceChromeCopy.revealInSidebar("Papers", language: .japanese), "サイドバーで表示 (Papers)")
+        XCTAssertEqual(WorkspaceChromeCopy.newLinkedNoteMenuTitle(.japanese), "新しい関連ノート…")
+        XCTAssertEqual(WorkspaceChromeCopy.pdfDarkFilterTitle(enabled: false, language: .japanese), "PDFダークフィルターをオン")
+        XCTAssertEqual(WorkspaceChromeCopy.pdfDarkFilterTitle(enabled: true, language: .japanese), "PDFダークフィルターをオフ")
+        XCTAssertEqual(WorkspaceChromeCopy.linkedNotesSection(.japanese), "この PDF にリンクされたノート")
+        XCTAssertEqual(WorkspaceChromeCopy.newOrLinkAnotherNote(.japanese), "新しいノートを作成またはリンク…")
+        XCTAssertEqual(WorkspaceChromeCopy.studyNotesCount(2, language: .japanese), "関連ノート (2)")
+        XCTAssertEqual(WorkspaceChromeCopy.studyNotesMenuTooltip(.japanese), "リンクされた学習ノートを開くか、新しく作成します")
+
+        // PDF Quick Capture sheet, sidebar multi-select, PDF->Mind Map & starter templates
+        XCTAssertEqual(WorkspaceChromeCopy.pdfCaptureExistingNote(.japanese), "既存のノート")
+        XCTAssertEqual(WorkspaceChromeCopy.pdfCaptureNewNote(.japanese), "新規ノート")
+        XCTAssertEqual(WorkspaceChromeCopy.pdfCaptureCommentaryPlaceholder(.japanese), "メモやコメントを追加（任意）…")
+        XCTAssertEqual(WorkspaceChromeCopy.pdfCaptureNoteNameLabel(.japanese), "ノート名")
+        XCTAssertEqual(WorkspaceChromeCopy.pdfCaptureNoteNamePlaceholder(.japanese), "新しいノート名…")
+        XCTAssertEqual(
+            WorkspaceChromeCopy.pdfCaptureSavesTo(folderDisplay: "Reading", previewTitle: "Summary", language: .japanese),
+            "保存先: Reading/Summary.md"
+        )
+        XCTAssertEqual(WorkspaceChromeCopy.pdfCaptureCancel(.japanese), "キャンセル")
+        XCTAssertEqual(WorkspaceChromeCopy.pdfCaptureCreateAndAdd(.japanese), "作成して追加")
+        XCTAssertEqual(WorkspaceChromeCopy.pdfCaptureQuickAddLinked(.japanese), "関連ノートにクイック追加")
+        XCTAssertEqual(WorkspaceChromeCopy.sidebarSelectedCount(3, language: .japanese), "3 件選択中")
+        XCTAssertEqual(WorkspaceChromeCopy.pdfMindMapBaseName(pdfStem: "Paper", language: .japanese), "Paper マインドマップ")
+        XCTAssertEqual(WorkspaceChromeCopy.seededStarterTemplatesMessage(.japanese), "Templates/ にサンプルテンプレートを作成しました")
+    }
 }

@@ -25,10 +25,10 @@ struct SidebarIconRailView: View {
         VStack(spacing: 0) {
             VStack(spacing: 5) {
                 railButton(.notes, symbol: "doc.text", title: language.text("Notes"))
-                railButton(.shortNotes, symbol: "bolt", title: language.resolved == .simplifiedChinese ? "短笔记" : "Short Notes")
+                railButton(.shortNotes, symbol: "bolt", title: SidebarTab.shortNotes.localizedTitle(language: language))
                 railButton(.recent, symbol: "clock", title: language.text("Recent"))
                 railButton(.favorites, symbol: "star", title: language.text("Favorites"))
-                railButton(.tags, symbol: "number", title: language.resolved == .simplifiedChinese ? "标签" : "Tags")
+                railButton(.tags, symbol: "number", title: SidebarTab.tags.localizedTitle(language: language))
             }
             .padding(.horizontal, 5)
             // Align the first 34pt navigation control with the adjacent 38pt header row (midline 19pt).
@@ -57,9 +57,7 @@ struct SidebarIconRailView: View {
                     }
                     .buttonStyle(.plain)
                     .onHover { hoveringPro = $0 }
-                    .help(language.resolved == .simplifiedChinese
-                          ? "Leafspan Pro · 一次买断解锁三端"
-                          : "Leafspan Pro — One-Time Purchase")
+                    .help(WorkspaceChromeCopy.proRailTooltip(language))
                     .accessibilityLabel(language.text("Leafspan Pro"))
                     .accessibilityIdentifier("pks-sidebar-pro")
                 }

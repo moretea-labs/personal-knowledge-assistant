@@ -58,9 +58,7 @@ struct ReadingModePickerView: View {
                 }
                 .keyboardShortcut(choice.shortcut, modifiers: .command)
                 .help(!enabled
-                      ? (language.resolved == .simplifiedChinese
-                         ? "PDF 学习模式下不提供第三栏分屏"
-                         : "Split is unavailable while PDF Study is open")
+                      ? WorkspaceChromeCopy.splitUnavailableDuringPDFStudy(language)
                       : (showingMindMap && choice == .split
                          ? language.text("Show Markdown Beside Map")
                          : language.text(choice.rawValue)))
