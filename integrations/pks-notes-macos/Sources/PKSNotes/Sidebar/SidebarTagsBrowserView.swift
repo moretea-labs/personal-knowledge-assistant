@@ -12,6 +12,7 @@ struct SidebarTagsBrowserView: View {
     var workspaceRevision: UInt64 = 0
     let theme: NotesTheme
     let onOpenFile: (URL) -> Void
+    var currentWorkspaceRoot: (() -> URL?)? = nil
     let onPrefetchFile: (URL) -> Void
 
     @State private var index: LeafspanTagIndex = .empty
@@ -174,7 +175,9 @@ struct SidebarTagsBrowserView: View {
         let built = await Task.detached(priority: .userInitiated) {
             LeafspanTagIndex.build(root: root)
         }.value
-        guard !Task.isCancelled else { return }
+        let liveRoot = currentWorkspaceRoot?() ?? root
+        guard !Task.isCancelled,
+              SidebarShortNotesView.shouldApplyWorkspaceResult(capturedRoot: root, currentRoot: liveRoot) else { return }
         index = built
         if let current = selectedTag,
            !built.tags.contains(where: { $0.id == current.lowercased() }) {

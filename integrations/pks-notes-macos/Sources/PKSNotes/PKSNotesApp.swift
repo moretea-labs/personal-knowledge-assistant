@@ -5757,12 +5757,14 @@ struct NotesWindow: View {
                             onPromoteToLongNote: { try await WorkspaceShortNoteCoordinator.shared.promoteToLongNote(at: $0, model: model, secondarySession: secondarySession) },
                             onDeleteShortNote: { await WorkspaceShortNoteCoordinator.shared.deleteShortNote(at: $0, model: model, secondarySession: secondarySession) },
                             onPrepareReadShortNotes: { try await WorkspaceShortNoteCoordinator.shared.prepareForRead(urls: $0, model: model, secondarySession: secondarySession) },
+                            currentWorkspaceRoot: { model.root },
                             onWorkspaceMutated: { model.refresh() }, onShowMessage: { model.message = $0 }
                         )
                     case .tags:
                         SidebarTagsBrowserView(
                             root: model.root, selectedURL: model.selected, workspaceRevision: model.globalFileIndexRevision, theme: theme,
                             onOpenFile: { searchFieldFocused = false; openFromSidebar($0) },
+                            currentWorkspaceRoot: { model.root },
                             onPrefetchFile: { model.prefetchFile($0) }
                         )
                     case .notes:

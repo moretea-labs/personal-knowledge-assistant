@@ -22,6 +22,7 @@ struct SidebarShortNotesView: View {
     var onPromoteToLongNote: ((URL) async throws -> URL)? = nil
     var onDeleteShortNote: ((URL) async -> Bool)? = nil
     var onPrepareReadShortNotes: (([URL]) async throws -> Void)? = nil
+    var currentWorkspaceRoot: (() -> URL?)? = nil
     let onWorkspaceMutated: () -> Void
     let onShowMessage: (String) -> Void
 
@@ -509,6 +510,17 @@ struct SidebarShortNotesView: View {
         .padding(.vertical, 8)
     }
 
+    nonisolated static func shouldApplyWorkspaceResult(capturedRoot: URL, currentRoot: URL?) -> Bool {
+        guard let currentRoot else { return false }
+        return currentRoot.resolvingSymlinksInPath().standardizedFileURL ==
+            capturedRoot.resolvingSymlinksInPath().standardizedFileURL
+    }
+
+    private func isCurrentWorkspace(_ capturedRoot: URL) -> Bool {
+        let liveRoot = currentWorkspaceRoot?() ?? root
+        return Self.shouldApplyWorkspaceResult(capturedRoot: capturedRoot, currentRoot: liveRoot)
+    }
+
     private func loadShortNotes() async {
         guard let root else {
             entries = []
@@ -527,7 +539,7 @@ struct SidebarShortNotesView: View {
                 LeafspanShortNoteStore.hasLegacyQuickCapture(in: root)
             )
         }.value
-        guard !Task.isCancelled else { return }
+        guard !Task.isCancelled, isCurrentWorkspace(root) else { return }
         entries = result.0.entries
         evictedShortNotesCount = result.0.evictedCount
         let validURLs = Set(entries.map { $0.url.standardizedFileURL })
@@ -555,10 +567,12 @@ struct SidebarShortNotesView: View {
                         workspaceRoot: root
                     )
                 }.value
+                guard isCurrentWorkspace(root) else { return }
                 reloadNonce &+= 1
                 onWorkspaceMutated()
                 onShowMessage(language.localized(en: "Saved Short Note", zh: "已保存短笔记", ja: "ショートノートを保存しました"))
             } catch {
+                guard isCurrentWorkspace(root) else { return }
                 if composerText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     composerText = trimmed
                 }
@@ -569,6 +583,7 @@ struct SidebarShortNotesView: View {
 
     private func togglePin(_ entry: LeafspanShortNoteStore.Entry) {
         let url = entry.url
+        let expectedRoot = root
         guard mutationGate.beginItemMutation(url) else { return }
         Task {
             defer { mutationGate.endItemMutation(url) }
@@ -581,6 +596,7 @@ struct SidebarShortNotesView: View {
                         try LeafspanShortNoteStore.togglePin(at: url)
                     }.value
                 }
+                if let expectedRoot, !isCurrentWorkspace(expectedRoot) { return }
                 reloadNonce &+= 1
                 onShowMessage(
                     pinned
@@ -588,6 +604,7 @@ struct SidebarShortNotesView: View {
                         : language.localized(en: "Unpinned", zh: "已取消置顶", ja: "ピン留めを解除しました")
                 )
             } catch {
+                if let expectedRoot, !isCurrentWorkspace(expectedRoot) { return }
                 onShowMessage(error.localizedDescription)
             }
         }
@@ -615,6 +632,7 @@ struct SidebarShortNotesView: View {
                         )
                     }.value
                 }
+                guard isCurrentWorkspace(root) else { return }
                 mergeSelection.remove(url.standardizedFileURL)
                 reloadNonce &+= 1
                 if !handledByCoordinator {
@@ -623,6 +641,7 @@ struct SidebarShortNotesView: View {
                 onOpenFile(newURL)
                 onShowMessage(language.localized(en: "Promoted to Long Note", zh: "已转为长笔记", ja: "長いノートに変換しました"))
             } catch {
+                guard isCurrentWorkspace(root) else { return }
                 onShowMessage(error.localizedDescription)
             }
         }
@@ -641,6 +660,7 @@ struct SidebarShortNotesView: View {
                 if let onPrepareReadShortNotes {
                     try await onPrepareReadShortNotes(selectedURLs)
                 }
+                guard isCurrentWorkspace(root) else { return }
                 let mergedURL = try await Task.detached(priority: .userInitiated) {
                     try LeafspanShortNoteStore.mergeToLongNote(
                         urls: selectedURLs,
@@ -649,6 +669,7 @@ struct SidebarShortNotesView: View {
                         removeOriginals: false
                     )
                 }.value
+                guard isCurrentWorkspace(root) else { return }
                 mergeSelection.removeAll()
                 isSelectingForMerge = false
                 reloadNonce &+= 1
@@ -656,6 +677,7 @@ struct SidebarShortNotesView: View {
                 onOpenFile(mergedURL)
                 onShowMessage(language.localized(en: "Merged into Long Note", zh: "已合并为长笔记", ja: "長いノートに統合しました"))
             } catch {
+                guard isCurrentWorkspace(root) else { return }
                 onShowMessage(error.localizedDescription)
             }
         }
@@ -663,11 +685,13 @@ struct SidebarShortNotesView: View {
 
     private func deleteShortNote(_ entry: LeafspanShortNoteStore.Entry) {
         let url = entry.url
+        let expectedRoot = root
         guard mutationGate.beginItemMutation(url) else { return }
         Task {
             defer { mutationGate.endItemMutation(url) }
             if let onDeleteShortNote {
                 guard await onDeleteShortNote(url) else { return }
+                if let expectedRoot, !isCurrentWorkspace(expectedRoot) { return }
                 mergeSelection.remove(url.standardizedFileURL)
                 reloadNonce &+= 1
                 onShowMessage(language.localized(en: "Moved to Trash", zh: "已移至废纸篓", ja: "ゴミ箱に移動しました"))
@@ -677,11 +701,13 @@ struct SidebarShortNotesView: View {
                 try await Task.detached(priority: .userInitiated) {
                     _ = try LeafspanCoordinatedFileIO.coordinatedTrash(at: url)
                 }.value
+                if let expectedRoot, !isCurrentWorkspace(expectedRoot) { return }
                 mergeSelection.remove(url.standardizedFileURL)
                 reloadNonce &+= 1
                 onWorkspaceMutated()
                 onShowMessage(language.localized(en: "Moved to Trash", zh: "已移至废纸篓", ja: "ゴミ箱に移動しました"))
             } catch {
+                if let expectedRoot, !isCurrentWorkspace(expectedRoot) { return }
                 onShowMessage(error.localizedDescription)
             }
         }
@@ -714,6 +740,7 @@ struct SidebarShortNotesView: View {
             let result = await Task.detached(priority: .userInitiated) {
                 LeafspanCloudFileInspector.startDownloadingEvictedItemsDetailed(under: folder)
             }.value
+            guard isCurrentWorkspace(root) else { return }
             reloadNonce &+= 1
             onShowMessage(Self.cloudDownloadFeedbackMessage(for: result, language: language))
         }
@@ -727,6 +754,7 @@ struct SidebarShortNotesView: View {
                 let count = try await Task.detached(priority: .userInitiated) {
                     try LeafspanShortNoteStore.migrateLegacyQuickCaptureIfNeeded(workspaceRoot: root)
                 }.value
+                guard isCurrentWorkspace(root) else { return }
                 if count > 0 {
                     showsLegacyMigrationBanner = false
                     reloadNonce &+= 1
@@ -740,6 +768,7 @@ struct SidebarShortNotesView: View {
                     )
                 }
             } catch {
+                guard isCurrentWorkspace(root) else { return }
                 onShowMessage(error.localizedDescription)
             }
         }

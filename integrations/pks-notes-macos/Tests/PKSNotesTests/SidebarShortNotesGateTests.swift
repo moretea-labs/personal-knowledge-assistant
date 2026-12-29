@@ -386,4 +386,22 @@ final class SidebarShortNotesGateTests: XCTestCase {
             )
         )
     }
+
+    func testSidebarShortNotesWorkspaceResultGuard() throws {
+        let suffix = UUID().uuidString
+        let rootA = URL(fileURLWithPath: "/private/tmp/leafspan-ws-a-\(suffix)", isDirectory: true)
+        let rootASymlink = URL(fileURLWithPath: "/tmp/leafspan-ws-a-\(suffix)", isDirectory: true)
+        let rootB = URL(fileURLWithPath: "/private/tmp/leafspan-ws-b-\(suffix)", isDirectory: true)
+        try FileManager.default.createDirectory(at: rootA, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: rootB, withIntermediateDirectories: true)
+        defer {
+            try? FileManager.default.removeItem(at: rootA)
+            try? FileManager.default.removeItem(at: rootB)
+        }
+
+        XCTAssertTrue(SidebarShortNotesView.shouldApplyWorkspaceResult(capturedRoot: rootA, currentRoot: rootA))
+        XCTAssertTrue(SidebarShortNotesView.shouldApplyWorkspaceResult(capturedRoot: rootA, currentRoot: rootASymlink))
+        XCTAssertFalse(SidebarShortNotesView.shouldApplyWorkspaceResult(capturedRoot: rootA, currentRoot: rootB))
+        XCTAssertFalse(SidebarShortNotesView.shouldApplyWorkspaceResult(capturedRoot: rootA, currentRoot: nil))
+    }
 }

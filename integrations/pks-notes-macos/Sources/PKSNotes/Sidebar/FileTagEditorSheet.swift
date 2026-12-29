@@ -336,6 +336,7 @@ struct FileTagEditorSheet: View {
         let index = await Task.detached(priority: .utility) {
             LeafspanTagIndex.build(root: root)
         }.value
+        guard !Task.isCancelled else { return }
         workspaceTags = index.tags.map(\.name)
     }
 
