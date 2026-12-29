@@ -7,25 +7,36 @@ struct VersionHistorySheet: View {
     let workspaceRoot: URL
     let language: AppLanguage
     var onPrepareForMutation: (() async -> Bool)? = nil
-    var onRestored: ((URL) -> Void)? = nil
+    var onRestored: ((URL) async -> Void)? = nil
+    var onSavedCopy: ((URL) -> Void)? = nil
 
     @Environment(\.dismiss) private var dismiss
+    @StateObject private var sheetModel: VersionHistorySheetModel
 
-    @State private var versions: [LeafspanDocumentVersionEntry] = []
-    @State private var selectedID: String?
-    @State private var diffResult: LeafspanVersionDiffResult?
-    @State private var isLoading = true
-    @State private var isSavingSnapshot = false
-    @State private var isRestoring = false
-    @State private var confirmingRestore = false
-    @State private var statusBanner: String?
-    @State private var errorMessage: String?
-    @State private var reloadGeneration = 0
-    @State private var diffTask: Task<Void, Never>?
-
-    private var selectedEntry: LeafspanDocumentVersionEntry? {
-        guard let selectedID else { return nil }
-        return versions.first(where: { $0.id == selectedID })
+    init(
+        documentURL: URL,
+        workspaceRoot: URL,
+        language: AppLanguage,
+        onPrepareForMutation: (() async -> Bool)? = nil,
+        onRestored: ((URL) async -> Void)? = nil,
+        onSavedCopy: ((URL) -> Void)? = nil
+    ) {
+        self.documentURL = documentURL
+        self.workspaceRoot = workspaceRoot
+        self.language = language
+        self.onPrepareForMutation = onPrepareForMutation
+        self.onRestored = onRestored
+        self.onSavedCopy = onSavedCopy
+        _sheetModel = StateObject(
+            wrappedValue: VersionHistorySheetModel(
+                documentURL: documentURL,
+                workspaceRoot: workspaceRoot,
+                language: language,
+                onPrepareForMutation: onPrepareForMutation,
+                onRestored: onRestored,
+                onSavedCopy: onSavedCopy
+            )
+        )
     }
 
     var body: some View {
@@ -43,23 +54,22 @@ struct VersionHistorySheet: View {
         }
         .frame(minWidth: 740, idealWidth: 840, minHeight: 480, idealHeight: 560)
         .task(id: documentURL.path) {
-            reloadVersions()
+            await sheetModel.performReloadVersions()
         }
-        .onChange(of: selectedID) { _, _ in
-            loadSelectedDiff()
+        .onChange(of: sheetModel.selectedID) { _, _ in
+            sheetModel.loadSelectedDiff()
         }
         .onDisappear {
-            diffTask?.cancel()
-            diffTask = nil
+            sheetModel.dispose()
         }
         .confirmationDialog(
             language.text("Restore Selected Version?"),
-            isPresented: $confirmingRestore,
+            isPresented: $sheetModel.confirmingRestore,
             titleVisibility: .visible
         ) {
             Button(language.text("Restore This Version")) {
-                if let entry = selectedEntry {
-                    restore(entry)
+                if let entry = sheetModel.selectedEntry {
+                    sheetModel.restore(entry)
                 }
             }
             Button(language.text("Cancel"), role: .cancel) {}
@@ -69,13 +79,13 @@ struct VersionHistorySheet: View {
         .alert(
             language.text("Version History Error"),
             isPresented: Binding(
-                get: { errorMessage != nil },
-                set: { if !$0 { errorMessage = nil } }
+                get: { sheetModel.errorMessage != nil },
+                set: { if !$0 { sheetModel.errorMessage = nil } }
             )
         ) {
             Button(language.text("OK"), role: .cancel) {}
         } message: {
-            Text(errorMessage ?? "")
+            Text(sheetModel.errorMessage ?? "")
         }
     }
 
@@ -93,36 +103,38 @@ struct VersionHistorySheet: View {
                     .lineLimit(1)
             }
             Spacer()
-            if let statusBanner {
+            if let statusBanner = sheetModel.statusBanner {
                 Text(statusBanner)
                     .font(.caption.weight(.medium))
                     .foregroundStyle(.secondary)
                     .transition(.opacity)
             }
             Button {
-                reloadVersions()
+                sheetModel.reloadVersions()
             } label: {
                 Image(systemName: "arrow.clockwise")
             }
             .buttonStyle(.borderless)
+            .disabled(sheetModel.isLoading || sheetModel.isMutating)
             .help(language.text("Refresh"))
             Button {
-                saveManualSnapshot()
+                sheetModel.saveManualSnapshot()
             } label: {
                 Label(language.text("Save Snapshot"), systemImage: "camera.aperture")
             }
-            .disabled(isSavingSnapshot)
+            .disabled(sheetModel.isLoading || sheetModel.isMutating)
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 12)
+        .animation(.easeInOut(duration: 0.2), value: sheetModel.statusBanner)
     }
 
     private var versionListPane: some View {
         Group {
-            if isLoading {
+            if sheetModel.isLoading {
                 ProgressView()
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if versions.isEmpty {
+            } else if sheetModel.versions.isEmpty {
                 ContentUnavailableView(
                     language.text("No Version History Yet"),
                     systemImage: "clock.arrow.circlepath",
@@ -130,16 +142,17 @@ struct VersionHistorySheet: View {
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                List(versions, selection: $selectedID) { entry in
+                List(sheetModel.versions, selection: $sheetModel.selectedID) { entry in
                     versionRow(entry)
                         .tag(entry.id)
                         .contextMenu {
                             if entry.isDeletable {
                                 Button(role: .destructive) {
-                                    deleteSnapshot(entry)
+                                    sheetModel.deleteSnapshot(entry)
                                 } label: {
                                     Label(language.text("Delete Snapshot"), systemImage: "trash")
                                 }
+                                .disabled(sheetModel.isMutating)
                             }
                         }
                 }
@@ -180,7 +193,7 @@ struct VersionHistorySheet: View {
 
     private var diffPreviewPane: some View {
         Group {
-            if let entry = selectedEntry {
+            if let entry = sheetModel.selectedEntry {
                 VStack(alignment: .leading, spacing: 0) {
                     HStack(spacing: 8) {
                         Text(sourceTitle(for: entry.source))
@@ -193,12 +206,13 @@ struct VersionHistorySheet: View {
                         Spacer()
                         if entry.isDeletable {
                             Button(role: .destructive) {
-                                deleteSnapshot(entry)
+                                sheetModel.deleteSnapshot(entry)
                             } label: {
                                 Label(language.text("Delete Snapshot"), systemImage: "trash")
                                     .font(.caption)
                             }
                             .buttonStyle(.borderless)
+                            .disabled(sheetModel.isMutating)
                         }
                     }
                     .padding(.horizontal, 14)
@@ -206,7 +220,7 @@ struct VersionHistorySheet: View {
                     .background(Color(nsColor: .controlBackgroundColor))
                     Divider()
 
-                    switch diffResult {
+                    switch sheetModel.diffResult {
                     case .text(let lines):
                         if lines.isEmpty || lines.allSatisfy({ $0.kind == .unchanged }) {
                             ContentUnavailableView(
@@ -288,17 +302,17 @@ struct VersionHistorySheet: View {
 
             Spacer()
 
-            if let entry = selectedEntry {
+            if let entry = sheetModel.selectedEntry {
                 Button(language.text("Save as Copy…")) {
                     saveAsCopy(entry)
                 }
-                .disabled(isRestoring)
+                .disabled(sheetModel.isBusy)
 
                 Button(language.text("Restore This Version")) {
-                    confirmingRestore = true
+                    sheetModel.confirmingRestore = true
                 }
                 .buttonStyle(.borderedProminent)
-                .disabled(isRestoring)
+                .disabled(sheetModel.isMutating)
             }
         }
         .padding(.horizontal, 16)
@@ -340,138 +354,8 @@ struct VersionHistorySheet: View {
         return formatter.string(from: date)
     }
 
-    private func showStatus(_ message: String) {
-        withAnimation(.easeInOut(duration: 0.2)) {
-            statusBanner = message
-        }
-        Task { @MainActor in
-            try? await Task.sleep(for: .seconds(3))
-            if statusBanner == message {
-                withAnimation(.easeInOut(duration: 0.2)) {
-                    statusBanner = nil
-                }
-            }
-        }
-    }
-
-    private func reloadVersions() {
-        reloadGeneration += 1
-        let generation = reloadGeneration
-        let docURL = documentURL
-        let rootURL = workspaceRoot
-        isLoading = true
-        Task { @MainActor in
-            let list = await Task.detached(priority: .userInitiated) {
-                LeafspanDocumentVersionHistory.listVersions(
-                    for: docURL,
-                    workspaceRoot: rootURL
-                )
-            }.value
-            guard generation == reloadGeneration else { return }
-            versions = list
-            if let current = selectedID, list.contains(where: { $0.id == current }) {
-                loadSelectedDiff()
-            } else {
-                selectedID = list.first?.id
-                loadSelectedDiff()
-            }
-            isLoading = false
-        }
-    }
-
-    private func loadSelectedDiff() {
-        diffTask?.cancel()
-        diffTask = nil
-        guard let entry = selectedEntry else {
-            diffResult = nil
-            return
-        }
-        diffResult = nil
-        let docURL = documentURL
-        diffTask = Task { @MainActor in
-            let computed = await Task.detached(priority: .userInitiated) {
-                LeafspanDocumentVersionHistory.loadDiff(
-                    currentURL: docURL,
-                    versionEntry: entry
-                )
-            }.value
-            guard !Task.isCancelled, selectedID == entry.id else { return }
-            diffResult = computed
-        }
-    }
-
-    private func saveManualSnapshot() {
-        guard !isSavingSnapshot else { return }
-        isSavingSnapshot = true
-        let docURL = documentURL
-        let rootURL = workspaceRoot
-        Task { @MainActor in
-            defer { isSavingSnapshot = false }
-            if let onPrepareForMutation, await !onPrepareForMutation() {
-                errorMessage = language.text("Could not save unsaved edits before capturing a snapshot.")
-                return
-            }
-            do {
-                let outcome = try await Task.detached(priority: .userInitiated) { () -> (LeafspanDocumentVersionEntry?, [LeafspanDocumentVersionEntry]) in
-                    let saved = try LeafspanDocumentVersionHistory.recordSnapshot(
-                        for: docURL,
-                        workspaceRoot: rootURL,
-                        label: "Manual Snapshot",
-                        force: false
-                    )
-                    let updated = LeafspanDocumentVersionHistory.listVersions(
-                        for: docURL,
-                        workspaceRoot: rootURL
-                    )
-                    return (saved, updated)
-                }.value
-                reloadGeneration += 1
-                versions = outcome.1
-                if selectedID == nil || !outcome.1.contains(where: { $0.id == selectedID }) {
-                    selectedID = outcome.1.first?.id
-                }
-                loadSelectedDiff()
-                if outcome.0 != nil {
-                    showStatus(language.text("Snapshot saved."))
-                } else {
-                    showStatus(language.text("Content matches the latest snapshot."))
-                }
-            } catch {
-                errorMessage = error.localizedDescription
-            }
-        }
-    }
-
-    private func deleteSnapshot(_ entry: LeafspanDocumentVersionEntry) {
-        let docURL = documentURL
-        let rootURL = workspaceRoot
-        Task { @MainActor in
-            do {
-                let updated = try await Task.detached(priority: .userInitiated) { () -> [LeafspanDocumentVersionEntry] in
-                    try LeafspanDocumentVersionHistory.deleteSnapshot(
-                        entry,
-                        for: docURL,
-                        workspaceRoot: rootURL
-                    )
-                    return LeafspanDocumentVersionHistory.listVersions(
-                        for: docURL,
-                        workspaceRoot: rootURL
-                    )
-                }.value
-                reloadGeneration += 1
-                versions = updated
-                if !updated.contains(where: { $0.id == selectedID }) {
-                    selectedID = updated.first?.id
-                }
-                loadSelectedDiff()
-                showStatus(language.text("Snapshot deleted."))
-            } catch {
-                errorMessage = error.localizedDescription
-            }
-        }
-    }
-
     private func saveAsCopy(_ entry: LeafspanDocumentVersionEntry) {
+        guard !sheetModel.isBusy else { return }
         let panel = NSSavePanel()
         let stem = documentURL.deletingPathExtension().lastPathComponent
         let ext = documentURL.pathExtension
@@ -480,60 +364,8 @@ struct VersionHistorySheet: View {
             : "\(stem) (Restored).\(ext)"
         panel.directoryURL = documentURL.deletingLastPathComponent()
         guard panel.runModal() == .OK, let destURL = panel.url else { return }
-        let rootURL = workspaceRoot
         Task { @MainActor in
-            do {
-                try await Task.detached(priority: .userInitiated) {
-                    guard !LeafspanPathSecurity.isSymbolicLink(at: destURL) else {
-                        throw LeafspanDocumentVersionHistoryError.symbolicLinkNotAllowed
-                    }
-                    let data = try LeafspanDocumentVersionHistory.readVersionData(
-                        entry,
-                        workspaceRoot: rootURL
-                    )
-                    try LeafspanCoordinatedFileIO.coordinatedWrite(data, to: destURL)
-                }.value
-                showStatus(language.text("Saved as copy."))
-            } catch {
-                errorMessage = error.localizedDescription
-            }
-        }
-    }
-
-    private func restore(_ entry: LeafspanDocumentVersionEntry) {
-        guard !isRestoring else { return }
-        isRestoring = true
-        let docURL = documentURL
-        let rootURL = workspaceRoot
-        Task { @MainActor in
-            defer { isRestoring = false }
-            if let onPrepareForMutation, await !onPrepareForMutation() {
-                errorMessage = language.text("Could not save unsaved edits before restoring. Restore cancelled to protect your changes.")
-                return
-            }
-            do {
-                let updated = try await Task.detached(priority: .userInitiated) { () -> [LeafspanDocumentVersionEntry] in
-                    _ = try LeafspanDocumentVersionHistory.restoreVersion(
-                        entry,
-                        to: docURL,
-                        workspaceRoot: rootURL
-                    )
-                    return LeafspanDocumentVersionHistory.listVersions(
-                        for: docURL,
-                        workspaceRoot: rootURL
-                    )
-                }.value
-                reloadGeneration += 1
-                versions = updated
-                if !updated.contains(where: { $0.id == selectedID }) {
-                    selectedID = updated.first?.id
-                }
-                loadSelectedDiff()
-                showStatus(language.text("Version restored. A safety snapshot of the previous state was saved."))
-                onRestored?(docURL)
-            } catch {
-                errorMessage = error.localizedDescription
-            }
+            await sheetModel.performSaveAsCopy(entry, to: destURL)
         }
     }
 }

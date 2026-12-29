@@ -1083,6 +1083,7 @@ struct NotesWindow: View {
             }
         }
         .onChange(of: model.root) { _, newRoot in
+            if showingVersionHistory { showingVersionHistory = false }
             pdfAnnotationStore.load(for: newRoot)
             syncPDFOverlays()
             syncSecondaryPDFOverlays()
@@ -1199,25 +1200,16 @@ struct NotesWindow: View {
         }
         .sheet(isPresented: $showingVersionHistory) {
             if let selected = model.selected, let root = model.root {
-                VersionHistorySheet(
+                MacVersionHistoryCoordinator.makeSheet(
                     documentURL: selected,
                     workspaceRoot: root,
                     language: language,
-                    onPrepareForMutation: {
-                        guard model.selected?.standardizedFileURL == selected.standardizedFileURL else {
-                            return true
-                        }
-                        if model.isDirty {
-                            let saved = await model.saveAsync()
-                            return saved && !model.isDirty
-                        }
-                        return true
-                    },
-                    onRestored: { url in
-                        model.reloadUnmodifiedNoteIfOpen(at: url, forceIfDirty: false)
-                    }
+                    model: model
                 )
             }
+        }
+        .onChange(of: model.selected) { _, _ in
+            if showingVersionHistory { showingVersionHistory = false }
         }
         .sheet(isPresented: $showingPDFMindMapProjection) {
             let targetPDF = pendingPDFMindMapTarget ?? inspectedPDFURL ?? model.previewPDF
