@@ -8,6 +8,8 @@ struct IPadMindMapPreview: View {
     var onOpenLink: ((URL) -> Bool)? = nil
     var documentTitle: String = "Mind Map"
     var allowsExport: Bool = true
+    var isContentProtected: (() -> Bool)? = nil
+    var contentProtectionPaths: Set<String> = []
     var isActive: Bool = true
     var canUndo: Bool? = nil
     var canRedo: Bool? = nil
@@ -113,6 +115,14 @@ struct IPadMindMapPreview: View {
         }
         .sheet(item: $shareRequest) { request in
             IPadActivityView(items: request.items)
+        }
+        .onChange(of: contentProtectionPaths) { _, _ in
+            if isContentProtected?() == true {
+                exportTask?.cancel()
+                exportTask = nil
+                isExporting = false
+                shareRequest = nil
+            }
         }
         .onDisappear {
             exportTask?.cancel()
@@ -433,7 +443,7 @@ struct IPadMindMapPreview: View {
     }
 
     private func exportMindMap(format: IPadMindMapExportFormat) {
-        guard allowsExport, !isExporting, !session.nodes.isEmpty else { return }
+        guard allowsExport, isContentProtected?() != true, !isExporting, !session.nodes.isEmpty else { return }
         exportTask?.cancel()
         exportErrorMessage = nil
         isExporting = true
@@ -457,7 +467,10 @@ struct IPadMindMapPreview: View {
                     snapshot: snapshot,
                     theme: theme
                 )
-                guard !Task.isCancelled else { return }
+                guard !Task.isCancelled, isContentProtected?() != true else {
+                    try? FileManager.default.removeItem(at: outputURL)
+                    return
+                }
                 shareRequest = IPadShareRequest(items: [outputURL])
             } catch is CancellationError {
                 return

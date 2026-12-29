@@ -350,4 +350,34 @@ final class LeafspanIPadMarkdownExportTests: XCTestCase {
         XCTAssertTrue(html.contains("data:image/png;base64,\(pngData.base64EncodedString())"))
         XCTAssertFalse(html.contains("file://"))
     }
+
+    func testExportDestinationURLUsesDedicatedSubdirectoryAndRejectsSymlink() throws {
+        let defaultURL = try IPadMarkdownExportService.exportDestinationURL(
+            title: "Subdir\nCheck",
+            sourceURL: nil,
+            pathExtension: "html"
+        )
+        XCTAssertEqual(defaultURL.deletingLastPathComponent().lastPathComponent, "LeafspanMarkdownExports")
+        XCTAssertEqual(defaultURL.pathExtension, "html")
+        XCTAssertFalse(defaultURL.lastPathComponent.contains("\n"))
+
+        let dir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let target = dir.appendingPathComponent("real.html")
+        try Data("secret".utf8).write(to: target)
+        let link = dir.appendingPathComponent("LinkedNote.html")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: target)
+
+        XCTAssertThrowsError(
+            try IPadMarkdownExportService.exportHTML(
+                markdown: "# Should Fail",
+                title: "LinkedNote",
+                sourceURL: nil,
+                outputDirectory: dir
+            )
+        ) { error in
+            XCTAssertEqual(error as? IPadMarkdownExportError, .writeFailed)
+        }
+        XCTAssertEqual(try String(contentsOf: target, encoding: .utf8), "secret")
+    }
 }

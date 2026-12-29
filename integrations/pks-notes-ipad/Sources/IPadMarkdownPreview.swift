@@ -123,6 +123,8 @@ struct MarkdownFilePreview: View {
                         return openInternalNoteLink(link)
                     },
                     documentTitle: url.deletingPathExtension().lastPathComponent,
+                    isContentProtected: { appLock.isNoteContentProtected(url) },
+                    contentProtectionPaths: appLock.contentProtectedNotePaths,
                     isActive: isActive,
                     canUndo: mindMapUndoTarget.canUndo,
                     canRedo: mindMapUndoTarget.canRedo,

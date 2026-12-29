@@ -189,14 +189,41 @@ final class IPadMarkdownExportService: NSObject, WKNavigationDelegate {
             theme: theme,
             isDark: isDark
         )
-        let directory = outputDirectory ?? FileManager.default.temporaryDirectory
-        let outputURL = directory.appendingPathComponent(
-            sanitizedBaseName(title: title, sourceURL: sourceURL) + ".html"
+        let outputURL = try exportDestinationURL(
+            title: title,
+            sourceURL: sourceURL,
+            pathExtension: "html",
+            outputDirectory: outputDirectory
         )
         return try writeExportData(Data(html.utf8), to: outputURL)
     }
 
+    nonisolated static func exportDestinationURL(
+        title: String,
+        sourceURL: URL?,
+        pathExtension: String,
+        outputDirectory: URL? = nil,
+        fileManager: FileManager = .default
+    ) throws -> URL {
+        let directory = outputDirectory ?? fileManager.temporaryDirectory
+            .appendingPathComponent("LeafspanMarkdownExports", isDirectory: true)
+        do {
+            try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
+        } catch {
+            throw IPadMarkdownExportError.writeFailed
+        }
+        let baseName = sanitizedBaseName(title: title, sourceURL: sourceURL)
+        let outputURL = directory.appendingPathComponent(baseName + "." + pathExtension)
+        guard !LeafspanPathSecurity.isSymbolicLink(at: outputURL, fileManager: fileManager) else {
+            throw IPadMarkdownExportError.writeFailed
+        }
+        return outputURL
+    }
+
     private nonisolated static func writeExportData(_ data: Data, to outputURL: URL) throws -> URL {
+        guard !LeafspanPathSecurity.isSymbolicLink(at: outputURL) else {
+            throw IPadMarkdownExportError.writeFailed
+        }
         do {
             try LeafspanCoordinatedFileIO.coordinatedWrite(data, to: outputURL)
             return outputURL
@@ -221,10 +248,13 @@ final class IPadMarkdownExportService: NSObject, WKNavigationDelegate {
             isDark: isDark,
             continuousSinglePage: false
         )
+        try Task.checkCancellation()
 
-        let directory = outputDirectory ?? FileManager.default.temporaryDirectory
-        let outputURL = directory.appendingPathComponent(
-            Self.sanitizedBaseName(title: title, sourceURL: sourceURL) + ".pdf"
+        let outputURL = try Self.exportDestinationURL(
+            title: title,
+            sourceURL: sourceURL,
+            pathExtension: "pdf",
+            outputDirectory: outputDirectory
         )
         return try Self.writeExportData(pdfData, to: outputURL)
     }
@@ -260,9 +290,11 @@ final class IPadMarkdownExportService: NSObject, WKNavigationDelegate {
         }.value
         try Task.checkCancellation()
 
-        let directory = outputDirectory ?? FileManager.default.temporaryDirectory
-        let outputURL = directory.appendingPathComponent(
-            Self.sanitizedBaseName(title: title, sourceURL: sourceURL) + ".png"
+        let outputURL = try Self.exportDestinationURL(
+            title: title,
+            sourceURL: sourceURL,
+            pathExtension: "png",
+            outputDirectory: outputDirectory
         )
         return try Self.writeExportData(pngData, to: outputURL)
     }

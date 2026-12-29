@@ -740,7 +740,10 @@ final class IPadRichWebBlockController: NSObject, ObservableObject {
                 withIntermediateDirectories: true
             )
             let url = directory.appendingPathComponent(name)
-            try data.write(to: url, options: .atomic)
+            guard !LeafspanPathSecurity.isSymbolicLink(at: url) else {
+                return .failure(IPadDiagramExportError.svgUnavailable)
+            }
+            try LeafspanCoordinatedFileIO.coordinatedWrite(data, to: url)
             return .success(url)
         } catch {
             return .failure(error)

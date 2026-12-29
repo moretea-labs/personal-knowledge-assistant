@@ -2351,6 +2351,7 @@ struct IPadHandwrittenNoteView: View {
     }
 
     private func copyDiagramAsMermaid() {
+        guard !appLock.isNoteContentProtected(url) else { return }
         let nodes = activePageNodes
         guard !nodes.isEmpty else { return }
         let mermaid = LeafspanDiagramExporter.mermaid(nodes: nodes, connectors: activePageConnectors)
@@ -2379,10 +2380,23 @@ struct IPadHandwrittenNoteView: View {
                 showTransientStatus(String(localized: "Could not create export file."))
                 return
             }
-            let tempURL = FileManager.default.temporaryDirectory
-                .appendingPathComponent("\(url.deletingPathExtension().lastPathComponent)-p\(currentPageIndex + 1).png")
+            let exportDir = FileManager.default.temporaryDirectory
+                .appendingPathComponent("LeafspanHandwrittenExports", isDirectory: true)
+            try FileManager.default.createDirectory(at: exportDir, withIntermediateDirectories: true)
+            let safeBase = LeafspanWorkspacePathUtilities.sanitizedPathComponent(
+                url.deletingPathExtension().lastPathComponent,
+                fallback: "Leafspan-Note"
+            )
+            let tempURL = exportDir.appendingPathComponent("\(safeBase)-p\(currentPageIndex + 1).png")
+            guard !LeafspanPathSecurity.isSymbolicLink(at: tempURL) else {
+                showTransientStatus(String(localized: "Could not create export file."))
+                return
+            }
             try LeafspanCoordinatedFileIO.coordinatedWrite(data, to: tempURL)
-            guard !appLock.isNoteContentProtected(url) else { return }
+            guard !appLock.isNoteContentProtected(url) else {
+                try? FileManager.default.removeItem(at: tempURL)
+                return
+            }
             platform.share(url: tempURL)
         } catch {
             showTransientStatus(error.localizedDescription)
