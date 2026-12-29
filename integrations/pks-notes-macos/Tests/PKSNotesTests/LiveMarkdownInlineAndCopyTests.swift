@@ -647,7 +647,7 @@ final class LiveMarkdownInlineAndCopyTests: XCTestCase {
             theme: .paper,
             fontSize: 15,
             lineSpacing: 4,
-            isChinese: false,
+            language: .english,
             externalReferenceDefinitions: [:],
             hasFollowingRichBlock: true,
             onOpenLink: nil
@@ -977,7 +977,7 @@ final class LiveMarkdownInlineAndCopyTests: XCTestCase {
                 for: "# ",
                 hasMarkedText: false,
                 showsPlaceholder: false,
-                isChineseLocale: true
+                language: .simplifiedChinese
             )
         )
         XCTAssertNil(
@@ -985,7 +985,7 @@ final class LiveMarkdownInlineAndCopyTests: XCTestCase {
                 for: "# ",
                 hasMarkedText: true,
                 showsPlaceholder: true,
-                isChineseLocale: true
+                language: .simplifiedChinese
             )
         )
 
@@ -993,18 +993,29 @@ final class LiveMarkdownInlineAndCopyTests: XCTestCase {
             for: "# ",
             hasMarkedText: false,
             showsPlaceholder: true,
-            isChineseLocale: true
+            language: .simplifiedChinese
         )
         XCTAssertEqual(
             zhHeading,
             LiveMarkdownNSTextView.EmptyDocumentPlaceholder(text: "输入笔记标题…", isHeadingStub: true)
         )
 
+        let jaHeading = LiveMarkdownNSTextView.emptyDocumentPlaceholder(
+            for: "# ",
+            hasMarkedText: false,
+            showsPlaceholder: true,
+            language: .japanese
+        )
+        XCTAssertEqual(
+            jaHeading,
+            LiveMarkdownNSTextView.EmptyDocumentPlaceholder(text: "ノートのタイトル…", isHeadingStub: true)
+        )
+
         let enHeading = LiveMarkdownNSTextView.emptyDocumentPlaceholder(
             for: "# ",
             hasMarkedText: false,
             showsPlaceholder: true,
-            isChineseLocale: false
+            language: .english
         )
         XCTAssertEqual(
             enHeading,
@@ -1015,18 +1026,29 @@ final class LiveMarkdownInlineAndCopyTests: XCTestCase {
             for: "",
             hasMarkedText: false,
             showsPlaceholder: true,
-            isChineseLocale: true
+            language: .simplifiedChinese
         )
         XCTAssertEqual(
             zhEmpty,
             LiveMarkdownNSTextView.EmptyDocumentPlaceholder(text: "输入标题或正文，键入 # 可设标题…", isHeadingStub: false)
         )
 
+        let jaEmpty = LiveMarkdownNSTextView.emptyDocumentPlaceholder(
+            for: "",
+            hasMarkedText: false,
+            showsPlaceholder: true,
+            language: .japanese
+        )
+        XCTAssertEqual(
+            jaEmpty,
+            LiveMarkdownNSTextView.EmptyDocumentPlaceholder(text: "タイトルを入力するか書き始める（# で見出し）…", isHeadingStub: false)
+        )
+
         let enEmpty = LiveMarkdownNSTextView.emptyDocumentPlaceholder(
             for: "",
             hasMarkedText: false,
             showsPlaceholder: true,
-            isChineseLocale: false
+            language: .english
         )
         XCTAssertEqual(
             enEmpty,
@@ -1038,7 +1060,7 @@ final class LiveMarkdownInlineAndCopyTests: XCTestCase {
                 for: "# 测试输入",
                 hasMarkedText: false,
                 showsPlaceholder: true,
-                isChineseLocale: true
+                language: .simplifiedChinese
             )
         )
     }
@@ -1056,7 +1078,7 @@ final class LiveMarkdownInlineAndCopyTests: XCTestCase {
             theme: .leafspan,
             fontSize: 15,
             lineSpacing: 5,
-            isChinese: true,
+            language: .simplifiedChinese,
             currentNoteURL: nil,
             onOpenLink: nil,
             onConfigureTextView: nil,
@@ -1071,7 +1093,7 @@ final class LiveMarkdownInlineAndCopyTests: XCTestCase {
         textView.isEditable = true
         textView.isSelectable = true
         textView.showsEmptyDocumentPlaceholder = true
-        textView.isChineseLocale = true
+        textView.language = .simplifiedChinese
         textView.string = text
         textView.onFocusChanged = { [weak coordinator] focused in
             coordinator?.restyleIfNeeded(textView, isFocusedOverride: focused)
@@ -1212,7 +1234,7 @@ final class LiveMarkdownInlineAndCopyTests: XCTestCase {
             theme: .leafspan,
             fontSize: 15,
             lineSpacing: 5,
-            isChinese: true,
+            language: .simplifiedChinese,
             currentNoteURL: URL(fileURLWithPath: "/tmp/LongSearch.md"),
             onOpenLink: nil,
             onConfigureTextView: nil,
@@ -1273,7 +1295,7 @@ final class LiveMarkdownInlineAndCopyTests: XCTestCase {
             theme: .leafspan,
             fontSize: 15,
             lineSpacing: 5,
-            isChinese: true,
+            language: .simplifiedChinese,
             currentNoteURL: nil,
             documentIdentity: "draft:first",
             onOpenLink: nil,
@@ -1306,7 +1328,7 @@ final class LiveMarkdownInlineAndCopyTests: XCTestCase {
             theme: .leafspan,
             fontSize: 15,
             lineSpacing: 5,
-            isChinese: true,
+            language: .simplifiedChinese,
             currentNoteURL: nil,
             documentIdentity: "draft:second",
             onOpenLink: nil,
@@ -1366,7 +1388,7 @@ final class LiveMarkdownInlineAndCopyTests: XCTestCase {
             theme: .leafspan,
             fontSize: 15,
             lineSpacing: 5,
-            isChinese: true,
+            language: .simplifiedChinese,
             currentNoteURL: nil,
             documentIdentity: "draft:new-note",
             onOpenLink: nil,
@@ -1422,7 +1444,7 @@ final class LiveMarkdownInlineAndCopyTests: XCTestCase {
             theme: .leafspan,
             fontSize: 15,
             lineSpacing: 5,
-            isChinese: false,
+            language: .english,
             currentNoteURL: nil,
             documentIdentity: "draft:find-race",
             onOpenLink: nil,
@@ -1512,7 +1534,7 @@ final class LiveMarkdownInlineAndCopyTests: XCTestCase {
             theme: .leafspan,
             fontSize: 15,
             lineSpacing: 5,
-            isChinese: false,
+            language: .english,
             currentNoteURL: nil,
             documentIdentity: "draft:window-attach-race",
             onOpenLink: nil,
@@ -1579,7 +1601,7 @@ final class LiveMarkdownInlineAndCopyTests: XCTestCase {
             theme: .leafspan,
             fontSize: 15,
             lineSpacing: 5,
-            isChinese: false,
+            language: .english,
             currentNoteURL: noteA,
             documentIdentity: noteA.path,
             onOpenLink: nil,
@@ -1765,7 +1787,7 @@ final class LiveMarkdownInlineAndCopyTests: XCTestCase {
             theme: .paper,
             fontSize: 15,
             lineSpacing: 1.4,
-            isChinese: false,
+            language: .english,
             externalReferenceDefinitions: [:],
             currentNoteURL: noteURL,
             documentIdentity: noteURL.path,
@@ -1783,7 +1805,7 @@ final class LiveMarkdownInlineAndCopyTests: XCTestCase {
             theme: .paper,
             fontSize: 15,
             lineSpacing: 1.4,
-            isChinese: false,
+            language: .english,
             currentNoteURL: noteURL,
             documentIdentity: noteURL.path,
             onOpenLink: nil,
@@ -1966,7 +1988,7 @@ final class LiveMarkdownInlineAndCopyTests: XCTestCase {
             theme: .paper,
             fontSize: 15,
             lineSpacing: 4,
-            isChinese: false,
+            language: .english,
             externalReferenceDefinitions: [:],
             currentNoteURL: noteURL,
             documentIdentity: noteURL.path,
@@ -2029,7 +2051,7 @@ final class LiveMarkdownInlineAndCopyTests: XCTestCase {
             theme: .paper,
             fontSize: 15,
             lineSpacing: 4,
-            isChinese: false,
+            language: .english,
             externalReferenceDefinitions: [:],
             currentNoteURL: noteURL,
             documentIdentity: noteURL.path,
@@ -2346,7 +2368,7 @@ final class LiveMarkdownInlineAndCopyTests: XCTestCase {
         let overlay = ClassicSourceEmptyPlaceholderOverlay(
             text: "",
             hasMarkedText: false,
-            isChineseLocale: false,
+            language: .english,
             bodySize: 15,
             design: .default,
             ink: .primary
@@ -2942,5 +2964,58 @@ final class LiveMarkdownInlineAndCopyTests: XCTestCase {
             updatedText: "removed"
         )
         XCTAssertEqual(cleared, [:])
+    }
+
+    @MainActor
+    func testCodeBlockCopyButtonLocalizesAndUpdatesAcrossLanguageSwitch() {
+        let codeNote = "```swift\nlet x = 1\n```\n"
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 520, height: 240),
+            styleMask: [.titled],
+            backing: .buffered,
+            defer: false
+        )
+        let scrollView = NSScrollView(frame: NSRect(x: 0, y: 0, width: 520, height: 240))
+        let textView = LiveMarkdownNSTextView(frame: NSRect(x: 0, y: 0, width: 520, height: 240))
+        textView.textContainer?.containerSize = NSSize(width: 520, height: CGFloat.greatestFiniteMagnitude)
+        textView.textContainer?.widthTracksTextView = true
+        textView.language = .english
+        textView.string = codeNote
+        scrollView.documentView = textView
+        window.contentView?.addSubview(scrollView)
+
+        let liveTheme = LiveMarkdownCoordinatorSupport.makeLiveTheme(.paper, fontSize: 15, lineSpacing: 4)
+        let styled = MacLiveMarkdownStyler.applyLiveStyling(
+            to: textView.textStorage!,
+            selection: NSRange(location: 0, length: 0),
+            theme: liveTheme,
+            isFocused: false
+        )
+        textView.layoutManager?.ensureLayout(for: textView.textContainer!)
+        textView.refreshCodeBlockCopyButtons(precomputedBlocks: styled?.fencedCodeBlocks ?? [])
+        textView.layoutSubtreeIfNeeded()
+
+        func copyButton() -> NSButton? {
+            textView.subviews
+                .compactMap { $0 as? NSButton }
+                .first { $0.accessibilityIdentifier() == "leafspan.liveCodeBlock.copy" }
+        }
+
+        XCTAssertEqual(copyButton()?.title.trimmingCharacters(in: .whitespaces), "Copy")
+        XCTAssertEqual(copyButton()?.toolTip, "Copy code block")
+
+        textView.language = .japanese
+        textView.refreshCodeBlockCopyButtons(precomputedBlocks: styled?.fencedCodeBlocks ?? [])
+        XCTAssertEqual(copyButton()?.title.trimmingCharacters(in: .whitespaces), "コピー")
+        XCTAssertEqual(copyButton()?.toolTip, "コードブロックをコピー")
+        XCTAssertEqual(copyButton()?.accessibilityTitle(), "コードブロックをコピー")
+
+        copyButton()?.performClick(nil)
+        XCTAssertEqual(copyButton()?.title.trimmingCharacters(in: .whitespaces), "コピーしました")
+
+        textView.language = .simplifiedChinese
+        textView.refreshCodeBlockCopyButtons(precomputedBlocks: styled?.fencedCodeBlocks ?? [])
+        XCTAssertEqual(copyButton()?.title.trimmingCharacters(in: .whitespaces), "已复制")
+        XCTAssertEqual(copyButton()?.toolTip, "复制代码块")
     }
 }

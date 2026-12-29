@@ -354,7 +354,7 @@ struct SecondaryNotePaneView: View {
                             ClassicSourceEmptyPlaceholderOverlay(
                                 text: session.draft,
                                 hasMarkedText: classicHasMarkedText,
-                                isChineseLocale: language.resolved == .simplifiedChinese,
+                                language: language,
                                 bodySize: bodySize,
                                 design: theme.typography.design,
                                 ink: theme.ink

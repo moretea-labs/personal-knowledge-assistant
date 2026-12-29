@@ -9,7 +9,7 @@ struct LiveMarkdownNSTextViewRepresentable: NSViewRepresentable {
     let theme: NotesTheme
     let fontSize: CGFloat
     let lineSpacing: CGFloat
-    let isChinese: Bool
+    let language: AppLanguage
     var currentNoteURL: URL? = nil
     var documentIdentity: String = ""
     var layoutInsets: LiveMarkdownEditorLayoutInsets? = nil
@@ -53,7 +53,7 @@ struct LiveMarkdownNSTextViewRepresentable: NSViewRepresentable {
         textView.textContainer?.containerSize = NSSize(width: initialWidth, height: CGFloat.greatestFiniteMagnitude)
         textView.insertionPointColor = NSColor(theme.linkColor)
         textView.linkTextAttributes = [.cursor: NSCursor.pointingHand]
-        textView.isChineseLocale = isChinese
+        textView.language = language
         textView.showsEmptyDocumentPlaceholder = true
         applyPlaceholderStyle(to: textView)
 
@@ -106,8 +106,8 @@ struct LiveMarkdownNSTextViewRepresentable: NSViewRepresentable {
         if textView.insertionPointColor != targetInsertionColor {
             textView.insertionPointColor = targetInsertionColor
         }
-        if textView.isChineseLocale != isChinese {
-            textView.isChineseLocale = isChinese
+        if textView.language.resolved != language.resolved {
+            textView.language = language
         }
         textView.onResolveDroppedFileURLs = onResolveDroppedFileURLs
         applyPlaceholderStyle(to: textView)
@@ -428,7 +428,7 @@ struct LiveMarkdownNSTextViewRepresentable: NSViewRepresentable {
         }
 
         private func themeSignature() -> String {
-            "\(parent.theme.rawValue)#\(parent.fontSize)#\(parent.lineSpacing)#\(parent.isChinese)"
+            "\(parent.theme.rawValue)#\(parent.fontSize)#\(parent.lineSpacing)#\(parent.language.resolved.rawValue)"
         }
     }
 }

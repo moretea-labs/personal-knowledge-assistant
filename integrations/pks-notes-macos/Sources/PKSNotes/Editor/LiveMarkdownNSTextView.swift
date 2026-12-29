@@ -57,7 +57,9 @@ final class LiveMarkdownNSTextView: NSTextView {
     var onResolveDroppedFileURLs: (([URL]) -> String?)?
     var onFocusChanged: ((Bool) -> Void)?
     var onDidMoveToWindow: (() -> Void)?
-    var isChineseLocale: Bool = false
+    var language: AppLanguage = .english {
+        didSet { guard oldValue.resolved != language.resolved else { return }; codeButtonsDirty = true; needsDisplay = true }
+    }
     var showsEmptyDocumentPlaceholder: Bool = false
     var placeholderFontSize: CGFloat = 15
     var placeholderUseSerifFont: Bool = false
@@ -73,7 +75,7 @@ final class LiveMarkdownNSTextView: NSTextView {
     private var lastLayoutWidth: CGFloat = -1
     private var lastLayoutAppearanceName: NSAppearance.Name?
     private var lastLayoutCopiedRange: NSRange?
-    private var lastLayoutChineseLocale: Bool = false
+    private var lastLayoutLanguage: AppLanguage = .english
     private var codeButtonsDirty: Bool = true
     private let copyButtonScrollTracker = LiveMarkdownCopyButtonScrollTracker()
     private let linkHoverController = LiveMarkdownLinkHoverController()
@@ -138,20 +140,14 @@ final class LiveMarkdownNSTextView: NSTextView {
         for text: String,
         hasMarkedText: Bool,
         showsPlaceholder: Bool,
-        isChineseLocale: Bool
+        language: AppLanguage
     ) -> EmptyDocumentPlaceholder? {
         guard showsPlaceholder, !hasMarkedText else { return nil }
         if text.isEmpty {
-            return EmptyDocumentPlaceholder(
-                text: isChineseLocale ? "输入标题或正文，键入 # 可设标题…" : "Title or start writing…",
-                isHeadingStub: false
-            )
+            return EmptyDocumentPlaceholder(text: MarkdownPasteboardHelper.emptyDocumentPlaceholderText(language: language), isHeadingStub: false)
         }
         if text == "# " {
-            return EmptyDocumentPlaceholder(
-                text: isChineseLocale ? "输入笔记标题…" : "Note title…",
-                isHeadingStub: true
-            )
+            return EmptyDocumentPlaceholder(text: MarkdownPasteboardHelper.headingStubPlaceholderText(language: language), isHeadingStub: true)
         }
         return nil
     }
@@ -269,14 +265,14 @@ final class LiveMarkdownNSTextView: NSTextView {
         let needsStyleRefresh = codeButtonsDirty
             || appearanceName != lastLayoutAppearanceName
             || copiedCodeRange != lastLayoutCopiedRange
-            || isChineseLocale != lastLayoutChineseLocale
+            || language.resolved != lastLayoutLanguage.resolved
         let widthChanged = abs(cardWidth - lastLayoutWidth) > 0.5
         guard needsStyleRefresh || widthChanged else { return }
 
         lastLayoutWidth = cardWidth
         lastLayoutAppearanceName = appearanceName
         lastLayoutCopiedRange = copiedCodeRange
-        lastLayoutChineseLocale = isChineseLocale
+        lastLayoutLanguage = language
         codeButtonsDirty = false
 
         let visibleCharFilter = LiveMarkdownGlyphGeometry.nearVisibleCharacterRange(
@@ -361,13 +357,12 @@ final class LiveMarkdownNSTextView: NSTextView {
     }
 
     private func styleCopyButton(_ btn: CodeBlockCopyButton, isCopied: Bool, cardFill: NSColor? = nil) {
-        let title = isCopied
-            ? (isChineseLocale ? "已复制" : "Copied")
-            : (isChineseLocale ? "复制" : "Copy")
+        let title = language.text(isCopied ? "Copied" : "Copy")
         let symbolName = isCopied ? "checkmark" : "doc.on.doc"
         let config = NSImage.SymbolConfiguration(pointSize: 10, weight: .medium)
-        btn.toolTip = isChineseLocale ? "复制代码块" : "Copy code block"
-        btn.setAccessibilityTitle(isChineseLocale ? "复制代码块" : "Copy code block")
+        let copyTooltip = MarkdownPasteboardHelper.copyCodeBlockAccessibilityLabel(language: language)
+        btn.toolTip = copyTooltip
+        btn.setAccessibilityTitle(copyTooltip)
         effectiveAppearance.performAsCurrentDrawingAppearance {
             let inkBase = Self.copyButtonInkColor(forCardFill: cardFill)
             let tint: NSColor = isCopied ? .controlAccentColor : inkBase
@@ -616,7 +611,7 @@ final class LiveMarkdownNSTextView: NSTextView {
             for: string,
             hasMarkedText: hasMarkedText(),
             showsPlaceholder: showsEmptyDocumentPlaceholder,
-            isChineseLocale: isChineseLocale
+            language: language
         ) else { return }
 
         let origin = textContainerOrigin
@@ -686,7 +681,7 @@ final class LiveMarkdownNSTextView: NSTextView {
     }
 
     override func updateTrackingAreas() { super.updateTrackingAreas(); linkHoverController.installTrackingArea(on: self) }
-    override func mouseMoved(with event: NSEvent) { linkHoverController.update(in: self, event: event, isChineseLocale: isChineseLocale); super.mouseMoved(with: event) }
+    override func mouseMoved(with event: NSEvent) { linkHoverController.update(in: self, event: event, language: language); super.mouseMoved(with: event) }
     override func mouseExited(with event: NSEvent) { linkHoverController.hide(); super.mouseExited(with: event) }
 
     override func doCommand(by selector: Selector) {

@@ -264,7 +264,7 @@ final class ClassicSourceFocusController {
 struct ClassicSourceEmptyPlaceholderOverlay: View {
     let text: String
     let hasMarkedText: Bool
-    let isChineseLocale: Bool
+    let language: AppLanguage
     let bodySize: CGFloat
     let design: Font.Design
     let ink: Color
@@ -276,7 +276,7 @@ struct ClassicSourceEmptyPlaceholderOverlay: View {
             for: text,
             hasMarkedText: hasMarkedText,
             showsPlaceholder: true,
-            isChineseLocale: isChineseLocale
+            language: language
         ) {
             HStack(spacing: 0) {
                 if placeholder.isHeadingStub {
@@ -320,7 +320,7 @@ struct LeafspanAdaptiveMarkdownEditor: View {
 
     private var bodySize: CGFloat { theme.typography.bodySize + fontAdjustment }
     private var lineSpacingValue: CGFloat { CGFloat(max(0.08, theme.typography.lineSpacing + lineAdjustment) * 9) }
-    private var isChinese: Bool { (AppLanguage(rawValue: languageRaw) ?? .system).resolved == .simplifiedChinese }
+    private var appLanguage: AppLanguage { AppLanguage.restored(languageRaw) }
     private var effectiveDocumentIdentity: String {
         documentIdentity.isEmpty ? (currentNoteURL?.standardizedFileURL.path ?? "") : documentIdentity
     }
@@ -365,7 +365,7 @@ struct LeafspanAdaptiveMarkdownEditor: View {
                     ClassicSourceEmptyPlaceholderOverlay(
                         text: text,
                         hasMarkedText: classicHasMarkedText,
-                        isChineseLocale: isChinese,
+                        language: appLanguage,
                         bodySize: bodySize,
                         design: theme.typography.design,
                         ink: theme.ink

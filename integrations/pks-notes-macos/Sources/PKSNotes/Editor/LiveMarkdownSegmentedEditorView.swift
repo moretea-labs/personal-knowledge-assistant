@@ -9,7 +9,7 @@ struct LiveMarkdownSegmentedEditorView: View {
     let theme: NotesTheme
     let fontSize: CGFloat
     let lineSpacing: CGFloat
-    let isChinese: Bool
+    let language: AppLanguage
     let workspaceRoot: URL?
     let currentNoteURL: URL?
     let effectiveDocumentIdentity: String
@@ -135,7 +135,7 @@ struct LiveMarkdownSegmentedEditorView: View {
                             get: { slice },
                             set: { newSlice in onSpliceSegment(range, newSlice) }
                         ),
-                        theme: theme, fontSize: fontSize, lineSpacing: lineSpacing, isChinese: isChinese,
+                        theme: theme, fontSize: fontSize, lineSpacing: lineSpacing, language: language,
                         externalReferenceDefinitions: referenceDefinitions, pendingFocus: segmentFocus,
                         hasFollowingRichBlock: hasFollowingRichBlock, currentNoteURL: currentNoteURL,
                         documentIdentity: effectiveDocumentIdentity, segmentStableID: item.stableID,
@@ -150,7 +150,7 @@ struct LiveMarkdownSegmentedEditorView: View {
                     let isBlockFindHighlighted = activeFindMatch.map { $0.location >= block.range.location && $0.location < NSMaxRange(block.range) } ?? false
                     MacLiveInlineRichBlockCard(
                         block: block, rawSource: rawSlice, isEditingSource: editingBlockIDs.contains(block.id),
-                        isFindHighlighted: isBlockFindHighlighted || highlightedJumpBlockID == block.id, theme: theme, isChinese: isChinese,
+                        isFindHighlighted: isBlockFindHighlighted || highlightedJumpBlockID == block.id, theme: theme, isChinese: language.resolved == .simplifiedChinese,
                         workspaceRoot: workspaceRoot, currentNoteURL: currentNoteURL,
                         onToggleEditSource: { onToggleEditSource(block.id) },
                         onUpdateSource: { updatedBlockSource in onUpdateBlockSource(block, updatedBlockSource) },

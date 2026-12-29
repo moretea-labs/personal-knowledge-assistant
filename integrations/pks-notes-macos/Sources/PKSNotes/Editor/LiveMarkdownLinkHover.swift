@@ -104,7 +104,7 @@ final class LiveMarkdownLinkHoverController {
         trackingArea = area
     }
 
-    func update(in textView: NSTextView, event: NSEvent, isChineseLocale: Bool) {
+    func update(in textView: NSTextView, event: NSEvent, language: AppLanguage) {
         guard !textView.hasMarkedText(),
               let textStorage = textView.textStorage,
               let layoutManager = textView.layoutManager,
@@ -167,7 +167,7 @@ final class LiveMarkdownLinkHoverController {
             url: parsedURL,
             rawString: urlString,
             anchorRect: linkRect,
-            isChineseLocale: isChineseLocale
+            language: language
         )
     }
 
@@ -184,12 +184,12 @@ final class LiveMarkdownLinkHoverController {
     static func presentation(
         url: URL?,
         rawString: String,
-        isChineseLocale: Bool
+        language: AppLanguage
     ) -> (symbol: String, title: String, subtitle: String, tint: NSColor) {
         let kind = LeafspanLinkKind.classify(url: url, rawString: rawString)
         let lowerScheme = url?.scheme?.lowercased() ?? ""
         if lowerScheme == "mailto" || rawString.lowercased().hasPrefix("mailto:") {
-            let label = isChineseLocale ? "在邮件中打开" : "Open in Mail"
+            let label = language.localized(en: "Open in Mail", zh: "在邮件中打开", ja: "メールで開く")
             let rawAddress = rawString.replacingOccurrences(
                 of: "(?i)^mailto:",
                 with: "",
@@ -201,19 +201,19 @@ final class LiveMarkdownLinkHoverController {
             return ("envelope", label, detail, .linkColor)
         }
         if kind == .externalWeb {
-            let label = isChineseLocale ? "在浏览器中打开" : "Open in browser"
+            let label = language.text("Open in browser")
             let host = url?.host.flatMap { $0.isEmpty ? nil : $0 } ?? rawString
             let detail = host.count > 42 ? String(host.prefix(39)) + "…" : host
             return ("arrow.up.right", label, detail, .linkColor)
         }
         if kind == .sameDocumentAnchor {
-            let label = isChineseLocale ? "跳转到当前文档章节" : "Jump within this document"
+            let label = language.text("Jump within this document")
             let rawFragment = url?.fragment.map { "#\($0)" } ?? rawString
             let decodedFragment = rawFragment.removingPercentEncoding ?? rawFragment
             let detail = decodedFragment.count > 42 ? String(decodedFragment.prefix(39)) + "…" : decodedFragment
             return ("number", label, detail, .controlAccentColor)
         }
-        let label = isChineseLocale ? "在 Leafspan 中打开" : "Open in Leafspan"
+        let label = language.localized(en: "Open in Leafspan", zh: "在 Leafspan 中打开", ja: "Leafspan で開く")
         let decodedTarget: String = {
             if lowerScheme == LeafspanWikiLinkCodec.scheme,
                let url,
@@ -242,10 +242,10 @@ final class LiveMarkdownLinkHoverController {
         url: URL?,
         rawString: String,
         anchorRect: NSRect,
-        isChineseLocale: Bool
+        language: AppLanguage
     ) {
         hide(restoreCursor: false)
-        let info = Self.presentation(url: url, rawString: rawString, isChineseLocale: isChineseLocale)
+        let info = Self.presentation(url: url, rawString: rawString, language: language)
 
         let pill = NSVisualEffectView()
         pill.material = .popover

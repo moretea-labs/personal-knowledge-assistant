@@ -537,7 +537,7 @@ struct LiveMarkdownTextEditor: View {
                 LiveMarkdownNSTextViewRepresentable(
                     text: $text, requestedFocusRange: $requestedFocusRange,
                     requestedFocusClaimsFirstResponder: requestedFocusClaimsFirstResponder,
-                    theme: theme, fontSize: fontSize, lineSpacing: lineSpacing, isChinese: isChinese,
+                    theme: theme, fontSize: fontSize, lineSpacing: lineSpacing, language: appLanguage,
                     currentNoteURL: currentNoteURL, documentIdentity: effectiveDocumentIdentity,
                     layoutInsets: layoutInsets,
                     onOpenLink: onOpenLink, onConfigureTextView: onConfigureTextView,
@@ -551,7 +551,7 @@ struct LiveMarkdownTextEditor: View {
                     theme: theme,
                     fontSize: fontSize,
                     lineSpacing: lineSpacing,
-                    isChinese: isChinese,
+                    language: appLanguage,
                     workspaceRoot: workspaceRoot,
                     currentNoteURL: currentNoteURL,
                     effectiveDocumentIdentity: effectiveDocumentIdentity,

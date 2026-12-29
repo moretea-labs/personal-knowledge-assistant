@@ -66,7 +66,31 @@ enum MarkdownPasteboardHelper {
     }
 
     static func pasteAsPlainTextTitle(language: AppLanguage) -> String {
-        language.text("Paste") == "粘贴" ? "粘贴为纯文本" : "Paste as Plain Text"
+        language.localized(
+            en: "Paste as Plain Text",
+            zh: "粘贴为纯文本",
+            ja: "プレーンテキストとしてペースト"
+        )
+    }
+
+    static func emptyDocumentPlaceholderText(language: AppLanguage) -> String {
+        language.localized(
+            en: "Title or start writing…",
+            zh: "输入标题或正文，键入 # 可设标题…",
+            ja: "タイトルを入力するか書き始める（# で見出し）…"
+        )
+    }
+
+    static func headingStubPlaceholderText(language: AppLanguage) -> String {
+        language.localized(
+            en: "Note title…",
+            zh: "输入笔记标题…",
+            ja: "ノートのタイトル…"
+        )
+    }
+
+    static func copyCodeBlockAccessibilityLabel(language: AppLanguage) -> String {
+        language.localized(en: "Copy code block", zh: "复制代码块", ja: "コードブロックをコピー")
     }
 
     /// Global `Edit > Paste (⌘V)` entry point.

@@ -119,5 +119,8 @@ final class AppLanguageLocalizationTests: XCTestCase {
         XCTAssertEqual(MarkdownExportCopy.untitledNote(.japanese), "無題のノート")
         XCTAssertEqual(MarkdownExportCopy.exportedPDF(filename: "Note.pdf", language: .japanese), "PDF を書き出しました: Note.pdf")
         XCTAssertEqual(MarkdownExportCopy.printFailed(message: "err", language: .japanese), "印刷に失敗しました: err")
+        XCTAssertEqual(MarkdownPasteboardHelper.pasteAsPlainTextTitle(language: .english), "Paste as Plain Text")
+        XCTAssertEqual(MarkdownPasteboardHelper.pasteAsPlainTextTitle(language: .simplifiedChinese), "粘贴为纯文本")
+        XCTAssertEqual(MarkdownPasteboardHelper.pasteAsPlainTextTitle(language: .japanese), "プレーンテキストとしてペースト")
     }
 }
