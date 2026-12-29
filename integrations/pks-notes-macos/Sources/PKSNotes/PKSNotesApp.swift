@@ -8174,9 +8174,22 @@ struct NotesWindow: View {
             )
             VStack(spacing: 0) {
                 if showMarkdownToolbar {
-                    markdownFormattingToolbar(
+                    MarkdownFormattingToolbarView(
                         horizontalInset: horizontalInset,
-                        contentWidth: contentWidth
+                        contentWidth: contentWidth,
+                        theme: theme,
+                        language: language,
+                        model: model,
+                        loadedPDFURL: loadedPDFURL,
+                        onApplyFormatting: applyMarkdownFormatting,
+                        onChooseImage: chooseImageFile,
+                        onPasteImage: pasteImageFromClipboard,
+                        onInsertMarkdownSnippet: { snippet in
+                            if let tv = markdownTextView(in: NSApp.keyWindow?.contentView) {
+                                _ = MarkdownNativeCommand.replaceSelection(snippet, in: tv)
+                            }
+                        },
+                        onOpenInSplitPane: { openInSplitPane($0) }
                     )
                 }
                 LeafspanAdaptiveMarkdownEditor(
@@ -8265,187 +8278,6 @@ struct NotesWindow: View {
                 await Task.yield()
                 applyPendingMarkdownReveal()
             }
-        }
-    }
-
-    @ViewBuilder
-    private var pdfCitationInsertMenuSection: some View {
-        if let pdf = model.previewPDF {
-            Divider()
-            Button(language.text("Insert PDF Citation at Cursor"), systemImage: "text.quote") {
-                NotificationCenter.default.post(name: NotesMenuEvent.insertPDFCitationAtCursor, object: nil)
-            }
-            .disabled(model.loadingNote || loadedPDFURL?.standardizedFileURL != pdf.standardizedFileURL)
-            .accessibilityIdentifier("pks-markdown-insert-pdf-citation")
-        }
-    }
-
-    private func markdownFormattingToolbar(
-        horizontalInset: CGFloat,
-        contentWidth: CGFloat
-    ) -> some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: 4) {
-                markdownCommandButton(
-                    "bold", title: "Bold", symbol: "bold",
-                    identifier: "pks-markdown-format-bold"
-                )
-                markdownCommandButton(
-                    "italic", title: "Italic", symbol: "italic",
-                    identifier: "pks-markdown-format-italic"
-                )
-                markdownCommandButton(
-                    "code", title: "Inline Code", symbol: "chevron.left.forwardslash.chevron.right",
-                    identifier: "pks-markdown-format-code"
-                )
-                markdownCommandButton(
-                    "link", title: "Link", symbol: "link",
-                    identifier: "pks-markdown-format-link"
-                )
-
-                Divider()
-                    .frame(height: 14)
-                    .padding(.horizontal, 4)
-
-                markdownCommandButton(
-                    "bullet", title: "Bullet List", symbol: "list.bullet",
-                    identifier: "pks-markdown-format-bullet"
-                )
-                markdownCommandButton(
-                    "task", title: "Task", symbol: "checklist",
-                    identifier: "pks-markdown-format-task"
-                )
-                markdownCommandButton(
-                    "quote", title: "Quote", symbol: "text.quote",
-                    identifier: "pks-markdown-format-quote"
-                )
-
-                Divider()
-                    .frame(height: 14)
-                    .padding(.horizontal, 4)
-
-                markdownFormatMenu
-                markdownInsertMenu
-                Spacer(minLength: 0)
-            }
-
-            HStack(spacing: 6) {
-                markdownCommandButton(
-                    "bold", title: "Bold", symbol: "bold",
-                    identifier: "pks-markdown-format-bold"
-                )
-                markdownCommandButton(
-                    "italic", title: "Italic", symbol: "italic",
-                    identifier: "pks-markdown-format-italic"
-                )
-                markdownFormatMenu
-                markdownInsertMenu
-                Spacer(minLength: 0)
-            }
-        }
-        .frame(maxWidth: contentWidth, alignment: .leading)
-        .padding(.horizontal, horizontalInset)
-        .frame(maxWidth: .infinity, alignment: .center)
-        .buttonStyle(.plain)
-        .controlSize(.small)
-        .frame(height: NotesGeometry.markdownFormattingToolbarHeight)
-        .background(theme.canvas)
-        .overlay(alignment: .bottom) {
-            Rectangle()
-                .fill(Color.primary.opacity(colorScheme == .dark ? 0.10 : 0.06))
-                .frame(height: 0.5)
-        }
-        .accessibilityIdentifier("pks-markdown-formatting-toolbar")
-    }
-
-    private var markdownFormatMenu: some View {
-        Menu {
-            Section(language.text("Heading")) {
-                Button(language.text("Heading 1")) { applyMarkdownFormatting("h1") }
-                Button(language.text("Heading 2")) { applyMarkdownFormatting("h2") }
-                Button(language.text("Heading 3")) { applyMarkdownFormatting("h3") }
-            }
-            Section(language.text("List")) {
-                Button(language.text("Bullet List")) { applyMarkdownFormatting("bullet") }
-                Button(language.text("Numbered List")) { applyMarkdownFormatting("ordered") }
-                Button(language.text("Task")) { applyMarkdownFormatting("task") }
-            }
-            Divider()
-            Button(language.text("Quote")) { applyMarkdownFormatting("quote") }
-            Button(language.text("Link")) { applyMarkdownFormatting("link") }
-            Button(language.text("Inline Code")) { applyMarkdownFormatting("code") }
-            Button(language.text("Code Block")) { applyMarkdownFormatting("codeBlock") }
-        } label: {
-            LeafspanHoverContainer { isHovered in
-                HStack(spacing: 4) {
-                    toolbarSymbol(
-                        "textformat",
-                        size: NotesGeometry.markdownFormattingSymbolSize,
-                        target: NotesGeometry.markdownFormattingToolbarTarget
-                    )
-                    Text(language.text("Format"))
-                        .font(.caption.weight(.medium))
-                }
-                .foregroundStyle(LeafspanSemanticTokens.controlForeground(active: false, hovered: isHovered))
-                .padding(.trailing, 6)
-                .background(
-                    isHovered ? LeafspanSemanticTokens.controlHoverFill(for: colorScheme) : .clear,
-                    in: RoundedRectangle(
-                        cornerRadius: LeafspanRawTokens.Radius.smallControl,
-                        style: .continuous
-                    )
-                )
-            }
-        }
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
-        .help(language.text("Format"))
-        .accessibilityLabel(language.text("Format"))
-        .accessibilityIdentifier("pks-markdown-format-compact")
-    }
-
-    private var markdownInsertMenu: some View {
-        Menu {
-            Button(language.text("Insert Table"), systemImage: "tablecells") { applyMarkdownFormatting("table") }
-            Button(language.text("Choose Image…"), systemImage: "photo.on.rectangle") { chooseImageFile() }
-            Button(language.text("Paste Image from Clipboard"), systemImage: "photo") { pasteImageFromClipboard() }
-            FlowchartAndLinkageInsertMenuSection(model: model, language: language, onInsertMarkdown: { snippet in
-                if let tv = markdownTextView(in: NSApp.keyWindow?.contentView) { _ = MarkdownNativeCommand.replaceSelection(snippet, in: tv) }
-            }, onOpenInSplitPane: { openInSplitPane($0) })
-            pdfCitationInsertMenuSection
-        } label: {
-            LeafspanHoverContainer { isHovered in
-                toolbarSymbol(
-                    "plus",
-                    size: NotesGeometry.markdownFormattingSymbolSize,
-                    target: NotesGeometry.markdownFormattingToolbarTarget
-                )
-                .modifier(LeafspanChromeIconLabel(
-                    hovered: isHovered,
-                    target: NotesGeometry.markdownFormattingToolbarTarget,
-                    cornerRadius: LeafspanRawTokens.Radius.smallControl
-                ))
-            }
-        }
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
-        .help(language.text("Insert"))
-        .accessibilityLabel(language.text("Insert"))
-        .accessibilityIdentifier("pks-markdown-format-insert")
-    }
-
-    private func markdownCommandButton(
-        _ command: String,
-        title: String,
-        symbol: String,
-        identifier: String
-    ) -> some View {
-        MarkdownToolbarCommandButton(
-            title: language.text(title),
-            symbol: symbol,
-            identifier: identifier
-        ) {
-            applyMarkdownFormatting(command)
         }
     }
 

@@ -565,4 +565,36 @@ final class WorkspaceChromeTests: XCTestCase {
         XCTAssertEqual(WindowTitlebarDoubleClickAction.resolve(defaultsValue: "Minimize"), .minimize)
         XCTAssertEqual(WindowTitlebarDoubleClickAction.resolve(defaultsValue: "None"), .none)
     }
+
+    func testMarkdownFormattingToolbarPDFCitationReadinessMatchesLoadedStandardizedURL() {
+        let previewPDF = URL(fileURLWithPath: "/tmp/vault/paper.pdf")
+        let matchingSymlinkOrUnstandardized = URL(fileURLWithPath: "/tmp/vault/./paper.pdf")
+        let otherPDF = URL(fileURLWithPath: "/tmp/vault/other.pdf")
+
+        XCTAssertTrue(MarkdownFormattingToolbarView.canInsertPDFCitation(
+            previewPDF: previewPDF,
+            loadedPDFURL: matchingSymlinkOrUnstandardized,
+            isLoadingNote: false
+        ))
+        XCTAssertFalse(MarkdownFormattingToolbarView.canInsertPDFCitation(
+            previewPDF: previewPDF,
+            loadedPDFURL: matchingSymlinkOrUnstandardized,
+            isLoadingNote: true
+        ))
+        XCTAssertFalse(MarkdownFormattingToolbarView.canInsertPDFCitation(
+            previewPDF: previewPDF,
+            loadedPDFURL: otherPDF,
+            isLoadingNote: false
+        ))
+        XCTAssertFalse(MarkdownFormattingToolbarView.canInsertPDFCitation(
+            previewPDF: previewPDF,
+            loadedPDFURL: nil,
+            isLoadingNote: false
+        ))
+        XCTAssertFalse(MarkdownFormattingToolbarView.canInsertPDFCitation(
+            previewPDF: nil,
+            loadedPDFURL: previewPDF,
+            isLoadingNote: false
+        ))
+    }
 }
