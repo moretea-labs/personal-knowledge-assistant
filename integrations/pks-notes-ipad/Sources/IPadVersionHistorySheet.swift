@@ -212,6 +212,8 @@ struct IPadVersionHistorySheet: View {
         loadGeneration &+= 1
         versions = []
         selectedEntry = nil
+        errorMessage = nil
+        statusBanner = nil
         isLoading = false
     }
 
@@ -259,15 +261,20 @@ struct IPadVersionHistorySheet: View {
                     workspaceRoot: rootURL,
                     canMutate: { !isContentProtected }
                 )
+                guard !Task.isCancelled, !isContentProtected else {
+                    isSavingSnapshot = false
+                    if isContentProtected { clearLoadedVersionsState() }
+                    return
+                }
                 let loaded = await Task.detached(priority: .userInitiated) {
                     LeafspanDocumentVersionHistory.listVersions(
                         for: docURL,
                         workspaceRoot: rootURL
                     )
                 }.value
-                guard !isContentProtected else {
-                    clearLoadedVersionsState()
+                guard !Task.isCancelled, !isContentProtected else {
                     isSavingSnapshot = false
+                    if isContentProtected { clearLoadedVersionsState() }
                     return
                 }
                 loadGeneration &+= 1
@@ -285,7 +292,11 @@ struct IPadVersionHistorySheet: View {
                 }
             } catch {
                 isSavingSnapshot = false
-                errorMessage = error.localizedDescription
+                if isContentProtected {
+                    clearLoadedVersionsState()
+                } else if !Task.isCancelled {
+                    errorMessage = error.localizedDescription
+                }
             }
         }
     }
@@ -302,8 +313,8 @@ struct IPadVersionHistorySheet: View {
                     workspaceRoot: rootURL,
                     canMutate: { !isContentProtected }
                 )
-                guard !isContentProtected else {
-                    clearLoadedVersionsState()
+                guard !Task.isCancelled, !isContentProtected else {
+                    if isContentProtected { clearLoadedVersionsState() }
                     return
                 }
                 loadGeneration &+= 1
@@ -317,7 +328,11 @@ struct IPadVersionHistorySheet: View {
                     clearLoadedVersionsState()
                 }
             } catch {
-                errorMessage = error.localizedDescription
+                if isContentProtected {
+                    clearLoadedVersionsState()
+                } else if !Task.isCancelled {
+                    errorMessage = error.localizedDescription
+                }
             }
         }
     }
@@ -462,8 +477,8 @@ private struct IPadVersionHistoryDetailSheet: View {
                 let docURL = document.url
                 let targetEntry = entry
                 await IPadWorkspaceSaveLifecycle.flushPendingEditsAndWait(for: targetDocument)
-                guard !isContentProtected else {
-                    clearLoadedDiffState()
+                guard !Task.isCancelled, !isContentProtected else {
+                    if isContentProtected { clearLoadedDiffState() }
                     return
                 }
                 let result = await Task.detached(priority: .userInitiated) {
@@ -472,8 +487,8 @@ private struct IPadVersionHistoryDetailSheet: View {
                         versionEntry: targetEntry
                     )
                 }.value
-                guard !isContentProtected else {
-                    clearLoadedDiffState()
+                guard !Task.isCancelled, !isContentProtected else {
+                    if isContentProtected { clearLoadedDiffState() }
                     return
                 }
                 switch result {
@@ -561,6 +576,7 @@ private struct IPadVersionHistoryDetailSheet: View {
         diffLines = []
         isBinaryOrUnavailable = false
         showRestoreConfirm = false
+        errorMessage = nil
         isLoading = false
     }
 
@@ -592,7 +608,11 @@ private struct IPadVersionHistoryDetailSheet: View {
                 }
             } catch {
                 isRestoring = false
-                errorMessage = error.localizedDescription
+                if isContentProtected {
+                    clearLoadedDiffState()
+                } else if !Task.isCancelled {
+                    errorMessage = error.localizedDescription
+                }
             }
         }
     }

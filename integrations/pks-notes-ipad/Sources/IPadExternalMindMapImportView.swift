@@ -295,13 +295,15 @@ enum IPadExternalMindMapImportPolicy {
         markdown: String,
         images: [LeafspanImportedXMindImage],
         workspace: IPadWorkspaceCoordinator,
-        appLock: IPadAppLockController
+        appLock: IPadAppLockController,
+        expectedRoot: URL? = nil
     ) async throws -> URL {
         guard !appLock.isNoteContentProtected(sourceURL) else {
             throw CocoaError(.fileReadNoPermission)
         }
         let destination = IPadExternalMindMapImportLoader.availableMarkdownDestination(nextTo: sourceURL)
-        let workspaceRoot = workspace.root
+        let resolvedExpectedRoot = (expectedRoot ?? workspace.root)?.standardizedFileURL
+        let workspaceRoot = resolvedExpectedRoot
         IPadWorkspaceSaveLifecycle.clearDeletionFences(at: destination)
         IPadWorkspaceSaveLifecycle.invalidateAllCachesSubtree(at: destination)
 
@@ -316,6 +318,12 @@ enum IPadExternalMindMapImportPolicy {
 
         IPadExternalMindMapImportDraftCache.shared.clear(for: sourceURL)
         appLock.inheritLockIfSourceLocked(sourceURL: sourceURL, destinationURL: destination)
+        guard workspace.root?.standardizedFileURL == resolvedExpectedRoot else {
+            if Task.isCancelled {
+                throw CancellationError()
+            }
+            return destination
+        }
         guard !Task.isCancelled else {
             workspace.registerCreatedDocument(at: destination, kind: .markdown, selectImmediately: false)
             throw CancellationError()
@@ -375,9 +383,20 @@ struct ExternalMindMapImportView: View {
         sourceFormat != .unsupported
     }
 
+    private var isContentProtected: Bool {
+        appLock.isNoteContentProtected(url)
+    }
+
+    private var lockedDocumentPlaceholder: LeafspanDocument {
+        workspace.document(at: url)
+            ?? LeafspanDocument(url: url, kind: LeafspanDocumentKind(url: url), modifiedAt: Date())
+    }
+
     var body: some View {
         Group {
-            if isImportable {
+            if isContentProtected {
+                IPadLockedNoteGateView(document: lockedDocumentPlaceholder)
+            } else if isImportable {
                 if let loadError {
                     ContentUnavailableView {
                         Label(
@@ -456,8 +475,12 @@ struct ExternalMindMapImportView: View {
                 )
             }
         }
-        .task(id: "\(url.standardizedFileURL.path)#\(reloadToken)") {
-            guard isImportable, !appLock.isNoteContentProtected(url) else { return }
+        .task(id: "\(url.standardizedFileURL.path)#\(reloadToken)#\(isContentProtected)") {
+            guard !isContentProtected else {
+                clearLoadedPreviewState()
+                return
+            }
+            guard isImportable else { return }
             isLoaded = false
             loadError = nil
             isDownloadingCloud = false
@@ -478,16 +501,25 @@ struct ExternalMindMapImportView: View {
                 let loaded = try await Task.detached(priority: .userInitiated) {
                     try IPadExternalMindMapImportLoader.loadDocument(from: targetURL)
                 }.value
-                guard !Task.isCancelled else { return }
+                guard !Task.isCancelled, !appLock.isNoteContentProtected(url) else {
+                    if appLock.isNoteContentProtected(url) { clearLoadedPreviewState() }
+                    return
+                }
                 markdown = loaded.markdown
                 loadedBaselineMarkdown = loaded.markdown
                 importedImages = loaded.images
                 isLoaded = true
             } catch IPadExternalMindMapImportLoader.LoadError.cloudPlaceholderNotDownloaded {
-                guard !Task.isCancelled, !downloadCancelledByUser else { return }
+                guard !Task.isCancelled, !downloadCancelledByUser, !appLock.isNoteContentProtected(url) else {
+                    if appLock.isNoteContentProtected(url) { clearLoadedPreviewState() }
+                    return
+                }
                 await waitForCloudPlaceholderAndReload()
             } catch {
-                guard !Task.isCancelled else { return }
+                guard !Task.isCancelled, !appLock.isNoteContentProtected(url) else {
+                    if appLock.isNoteContentProtected(url) { clearLoadedPreviewState() }
+                    return
+                }
                 markdown = ""
                 loadedBaselineMarkdown = ""
                 importedImages = []
@@ -495,7 +527,7 @@ struct ExternalMindMapImportView: View {
             }
         }
         .onChange(of: markdown) { _, newValue in
-            guard isLoaded else { return }
+            guard isLoaded, !isContentProtected else { return }
             IPadExternalMindMapImportDraftCache.shared.save(
                 markdown: newValue,
                 baselineMarkdown: loadedBaselineMarkdown,
@@ -504,7 +536,7 @@ struct ExternalMindMapImportView: View {
             )
         }
         .toolbar {
-            if isImportable, isLoaded, loadError == nil {
+            if !isContentProtected, isImportable, isLoaded, loadError == nil {
                 if hasPendingPreviewEdits {
                     ToolbarItem(placement: .topBarTrailing) {
                         Button(role: .destructive) {
@@ -561,9 +593,7 @@ struct ExternalMindMapImportView: View {
                 importTask?.cancel()
                 importTask = nil
                 isImporting = false
-                showsDiscardChangesDialog = false
-                pendingDiscardAction = nil
-                importError = nil
+                clearLoadedPreviewState()
             }
         }
         .onDisappear {
@@ -586,14 +616,29 @@ struct ExternalMindMapImportView: View {
         }
     }
 
+    private func clearLoadedPreviewState() {
+        markdown = ""
+        loadedBaselineMarkdown = ""
+        importedImages = []
+        selectionRequest = nil
+        isLoaded = false
+        isDownloadingCloud = false
+        downloadElapsedSeconds = 0
+        loadError = nil
+        importError = nil
+        showsDiscardChangesDialog = false
+        pendingDiscardAction = nil
+    }
+
     private func waitForCloudPlaceholderAndReload() async {
         isDownloadingCloud = true
         let targetURL = url.standardizedFileURL
         let maxWaitSeconds = 30
         for tick in 0..<(maxWaitSeconds * 2) {
             try? await Task.sleep(for: .milliseconds(500))
-            guard !Task.isCancelled, !downloadCancelledByUser else {
+            guard !Task.isCancelled, !downloadCancelledByUser, !appLock.isNoteContentProtected(url) else {
                 isDownloadingCloud = false
+                if appLock.isNoteContentProtected(url) { clearLoadedPreviewState() }
                 return
             }
             downloadElapsedSeconds = (tick + 1) / 2
@@ -603,18 +648,28 @@ struct ExternalMindMapImportView: View {
             }.value
             if !stillEvicted {
                 isDownloadingCloud = false
+                guard !Task.isCancelled, !appLock.isNoteContentProtected(url) else {
+                    if appLock.isNoteContentProtected(url) { clearLoadedPreviewState() }
+                    return
+                }
                 do {
                     let loaded = try await Task.detached(priority: .userInitiated) {
                         try IPadExternalMindMapImportLoader.loadDocument(from: targetURL)
                     }.value
-                    guard !Task.isCancelled else { return }
+                    guard !Task.isCancelled, !appLock.isNoteContentProtected(url) else {
+                        if appLock.isNoteContentProtected(url) { clearLoadedPreviewState() }
+                        return
+                    }
                     markdown = loaded.markdown
                     loadedBaselineMarkdown = loaded.markdown
                     importedImages = loaded.images
                     isLoaded = true
                     return
                 } catch {
-                    guard !Task.isCancelled else { return }
+                    guard !Task.isCancelled, !appLock.isNoteContentProtected(url) else {
+                        if appLock.isNoteContentProtected(url) { clearLoadedPreviewState() }
+                        return
+                    }
                     markdown = ""
                     loadedBaselineMarkdown = ""
                     importedImages = []
@@ -624,6 +679,10 @@ struct ExternalMindMapImportView: View {
             }
         }
         isDownloadingCloud = false
+        guard !Task.isCancelled, !appLock.isNoteContentProtected(url) else {
+            if appLock.isNoteContentProtected(url) { clearLoadedPreviewState() }
+            return
+        }
         loadError = IPadExternalMindMapImportLoader.LoadError.cloudPlaceholderNotDownloaded.errorDescription
     }
 
@@ -633,6 +692,7 @@ struct ExternalMindMapImportView: View {
         let content = markdown
         let images = importedImages
         let sourceURL = url
+        let expectedRoot = workspace.root?.standardizedFileURL
         importTask?.cancel()
         importTask = Task {
             defer {
@@ -645,9 +705,13 @@ struct ExternalMindMapImportView: View {
                     markdown: content,
                     images: images,
                     workspace: workspace,
-                    appLock: appLock
+                    appLock: appLock,
+                    expectedRoot: expectedRoot
                 )
-                guard !Task.isCancelled else { return }
+                guard !Task.isCancelled,
+                      workspace.root?.standardizedFileURL == expectedRoot else {
+                    return
+                }
                 if !appLock.isNoteContentProtected(destination),
                    workspace.selectedDocument?.url.standardizedFileURL.path
                         != destination.standardizedFileURL.path {
@@ -657,7 +721,11 @@ struct ExternalMindMapImportView: View {
             } catch is CancellationError {
                 return
             } catch {
-                guard !Task.isCancelled else { return }
+                guard !Task.isCancelled,
+                      !appLock.isNoteContentProtected(sourceURL),
+                      workspace.root?.standardizedFileURL == expectedRoot else {
+                    return
+                }
                 importError = error.localizedDescription
             }
         }

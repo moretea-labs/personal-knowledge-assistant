@@ -180,6 +180,7 @@ enum IPadMarkdownPreviewActionRouter {
             return
         }
         let initialMarkdown = currentMarkdown()
+        let expectedRoot = workspace.root?.standardizedFileURL
         Task { @MainActor in
             do {
                 let result = try await IPadMermaidCanvasBridge.convert(
@@ -188,6 +189,10 @@ enum IPadMarkdownPreviewActionRouter {
                     currentMarkdown: initialMarkdown,
                     language: language
                 )
+                guard !Task.isCancelled,
+                      workspace.root?.standardizedFileURL == expectedRoot else {
+                    return
+                }
                 if workspace.document(withID: result.document.id) == nil {
                     workspace.registerCreatedDocument(
                         at: result.document.url,
@@ -212,6 +217,10 @@ enum IPadMarkdownPreviewActionRouter {
                     foundation.activateCompanion(result.document)
                 }
             } catch {
+                guard !Task.isCancelled,
+                      workspace.root?.standardizedFileURL == expectedRoot else {
+                    return
+                }
                 onError(error.localizedDescription)
             }
         }

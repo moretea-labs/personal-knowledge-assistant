@@ -354,12 +354,15 @@ struct IPadPDFReaderSurfaceView<HighlightsPopover: View>: View {
                     },
                     onExtractedPDF: { extractedURL, count in
                         let sourceURL = loadedDocumentURL ?? url
+                        let expectedRoot = workspace.root?.standardizedFileURL
                         IPadPDFPageMutationPolicy.registerExtractedPDF(
                             at: extractedURL,
                             sourceURL: sourceURL,
                             appLock: appLock,
-                            workspace: workspace
+                            workspace: workspace,
+                            expectedRoot: expectedRoot
                         )
+                        guard !appLock.isNoteContentProtected(sourceURL) else { return }
                         annotations.showStatus(
                             String(
                                 format: String(localized: "Extracted %lld pages to %@"),

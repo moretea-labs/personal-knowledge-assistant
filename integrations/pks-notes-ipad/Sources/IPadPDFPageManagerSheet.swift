@@ -26,9 +26,14 @@ enum IPadPDFPageMutationPolicy {
         at extractedURL: URL,
         sourceURL: URL,
         appLock: IPadAppLockController,
-        workspace: IPadWorkspaceCoordinator
+        workspace: IPadWorkspaceCoordinator,
+        expectedRoot: URL? = nil
     ) {
         appLock.inheritLockIfSourceLocked(sourceURL: sourceURL, destinationURL: extractedURL)
+        if let expectedRoot,
+           workspace.root?.standardizedFileURL != expectedRoot.standardizedFileURL {
+            return
+        }
         workspace.registerCreatedDocument(at: extractedURL, kind: .pdf, selectImmediately: false)
         workspace.refresh()
     }

@@ -406,6 +406,9 @@ struct IPadEditorialImageCard: View {
             privacyRevision &+= 1
         }
         .task(id: loadKey) {
+            if let note = sourceURL, appLock.isNoteContentProtected(note) {
+                isExpanded = false
+            }
             localImage = nil
             remoteURL = nil
             isLockedImage = false

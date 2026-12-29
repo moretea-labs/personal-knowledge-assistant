@@ -1731,6 +1731,63 @@ final class LeafspanIPadAppLockTests: XCTestCase {
         XCTAssertFalse(controller.isNoteLocked(openDest))
     }
 
+    func testMindMapImportSkipsRegistrationOnWorkspaceSwitchAndPreservesLockInheritance() async throws {
+        let fm = FileManager.default
+        let controller = makeController()
+        let workspace = IPadWorkspaceCoordinator()
+        let rootA = fm.temporaryDirectory
+            .appendingPathComponent("leafspan-mm-switch-a-\(UUID().uuidString)", isDirectory: true)
+        let rootB = fm.temporaryDirectory
+            .appendingPathComponent("leafspan-mm-switch-b-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: rootA, withIntermediateDirectories: true)
+        try fm.createDirectory(at: rootB, withIntermediateDirectories: true)
+        defer {
+            IPadExternalMindMapImportDraftCache.shared.invalidateSubtree(url: rootA)
+            IPadExternalMindMapImportDraftCache.shared.invalidateSubtree(url: rootB)
+            try? fm.removeItem(at: rootA)
+            try? fm.removeItem(at: rootB)
+        }
+
+        let opmlURL = rootA.appendingPathComponent("SwitchPlan.opml")
+        try Data("<opml version=\"2.0\"><head><title>Switch</title></head><body><outline text=\"Switch\"/></body></opml>".utf8)
+            .write(to: opmlURL)
+        workspace.openWorkspaceForUITest(rootA)
+
+        // Lock then unlock source so it is editable during the import window.
+        evaluator.nextResult = .authenticated
+        let didLock = await controller.setNoteLocked(true, for: opmlURL, title: "SwitchPlan")
+        XCTAssertTrue(didLock)
+        evaluator.nextResult = .authenticated
+        let didUnlock = await controller.unlockNote(at: opmlURL, title: "SwitchPlan")
+        XCTAssertTrue(didUnlock)
+        IPadExternalMindMapImportDraftCache.shared.save(
+            markdown: "# Switch\n",
+            baselineMarkdown: "# Switch\n",
+            images: [],
+            for: opmlURL
+        )
+
+        // Switch workspace concurrently while detached import write runs.
+        async let importResult = IPadExternalMindMapImportPolicy.performImportAsMarkdown(
+            sourceURL: opmlURL,
+            markdown: "# Switch\n- Body\n",
+            images: [],
+            workspace: workspace,
+            appLock: controller,
+            expectedRoot: rootA
+        )
+        workspace.openWorkspaceForUITest(rootB)
+        let destination = try await importResult
+
+        XCTAssertTrue(fm.fileExists(atPath: destination.path))
+        XCTAssertTrue(controller.isNoteLocked(destination))
+        XCTAssertNil(IPadExternalMindMapImportDraftCache.shared.draft(for: opmlURL))
+        XCTAssertEqual(workspace.root?.standardizedFileURL, rootB.standardizedFileURL)
+        if workspace.selectedDocument?.url.standardizedFileURL == destination.standardizedFileURL {
+            XCTFail("Expected switched workspace B not to select imported note from workspace A")
+        }
+    }
+
     func testShortNotesMergeInheritsAppLockAndGuardsProtectionAndWorkspaceSwitch() async throws {
         let controller = makeController()
         let workspace = IPadWorkspaceCoordinator()
@@ -2064,9 +2121,9 @@ final class LeafspanIPadAppLockTests: XCTestCase {
         XCTAssertTrue(locked1)
         XCTAssertTrue(locked2)
 
-        let openDoc = try XCTUnwrap(workspace.document(at: openURL))
-        let secretDoc = try XCTUnwrap(workspace.document(at: secretURL))
-        let secondSecretDoc = try XCTUnwrap(workspace.document(at: secondSecretURL))
+        let openDoc = try await waitForDocument(at: openURL, in: workspace)
+        let secretDoc = try await waitForDocument(at: secretURL, in: workspace)
+        let secondSecretDoc = try await waitForDocument(at: secondSecretURL, in: workspace)
 
         let callsBefore1 = evaluator.evaluateCallCount
         // 1. Cancelling auth during mixed drop still moves unlocked note & reports toast.
@@ -2128,6 +2185,19 @@ final class LeafspanIPadAppLockTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: inboxA.appendingPathComponent("SecondSecret.md").path))
     }
 
+    private func waitForDocument(
+        at url: URL,
+        in workspace: IPadWorkspaceCoordinator
+    ) async throws -> LeafspanDocument {
+        for _ in 0..<200 {
+            if let doc = workspace.document(at: url) {
+                return doc
+            }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        return try XCTUnwrap(workspace.document(at: url))
+    }
+
     private func waitForAuthEvaluations(
         atLeast expectedCount: Int,
         controller: IPadAppLockController
@@ -2166,9 +2236,9 @@ final class LeafspanIPadAppLockTests: XCTestCase {
         let locked = await controller.setNoteLocked(true, for: secretURL, title: "Secret")
         XCTAssertTrue(locked)
 
-        let openMoveDoc = try XCTUnwrap(workspace.document(at: openMoveURL))
-        let openDeleteDoc = try XCTUnwrap(workspace.document(at: openDeleteURL))
-        let secretDoc = try XCTUnwrap(workspace.document(at: secretURL))
+        let openMoveDoc = try await waitForDocument(at: openMoveURL, in: workspace)
+        let openDeleteDoc = try await waitForDocument(at: openDeleteURL, in: workspace)
+        let secretDoc = try await waitForDocument(at: secretURL, in: workspace)
 
         // 1. Mixed batch move cancelled -> unlocked moves & deselects, locked remains selected & unmoved.
         var selectedIDs: Set<String> = [openMoveDoc.id, secretDoc.id]
