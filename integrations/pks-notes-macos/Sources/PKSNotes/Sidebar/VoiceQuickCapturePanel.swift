@@ -1,10 +1,17 @@
 import AppKit
 import Carbon
+import Combine
 import LeafspanShared
 import SwiftUI
 
 @MainActor
 final class LiveCursorVoiceStream {
+    enum CursorCommitOutcome: Equatable {
+        case committedStream
+        case insertedFallback
+        case failedNoCursor
+    }
+
     private weak var textView: NSTextView?
     private var anchorLocation: Int?
     private var currentInsertedLength: Int = 0
@@ -14,13 +21,18 @@ final class LiveCursorVoiceStream {
         self.textView = textView
     }
 
+    static func isUsableTextView(_ textView: NSTextView?) -> Bool {
+        guard let tv = textView else { return false }
+        return tv.isEditable && !tv.isFieldEditor && tv.window != nil && !tv.hasMarkedText()
+    }
+
     var isAvailable: Bool {
         guard let tv = textView else { return false }
         return tv.isEditable && !tv.isFieldEditor && tv.window != nil
     }
 
     func updateLiveText(_ text: String) -> Bool {
-        guard let tv = textView, tv.isEditable, !tv.isFieldEditor, !tv.hasMarkedText() else {
+        guard let tv = textView, Self.isUsableTextView(tv) else {
             return false
         }
         let nsCurrent = tv.string as NSString
@@ -49,7 +61,9 @@ final class LiveCursorVoiceStream {
     }
 
     func revertIfNeeded() {
-        guard let tv = textView, let start = anchorLocation, tv.isEditable, !tv.isFieldEditor else {
+        defer { resetAnchor() }
+        guard let tv = textView, let start = anchorLocation,
+              tv.isEditable, !tv.isFieldEditor, tv.window != nil else {
             return
         }
         let nsCurrent = tv.string as NSString
@@ -61,15 +75,37 @@ final class LiveCursorVoiceStream {
             tv.didChangeText()
             tv.setSelectedRange(NSRange(location: safeStart, length: (replacedOriginalText as NSString).length))
         }
+    }
+
+    func resetAnchor() {
         anchorLocation = nil
         currentInsertedLength = 0
         replacedOriginalText = ""
     }
 
     func commit() {
-        anchorLocation = nil
-        currentInsertedLength = 0
-        replacedOriginalText = ""
+        resetAnchor()
+    }
+
+    static func commitCursorCapture(
+        text: String,
+        didStreamToCursor: inout Bool,
+        stream: LiveCursorVoiceStream,
+        insertFallback: (String) -> Bool
+    ) -> CursorCommitOutcome {
+        if didStreamToCursor {
+            if stream.updateLiveText(text) {
+                stream.commit()
+                didStreamToCursor = false
+                return .committedStream
+            }
+            stream.resetAnchor()
+            didStreamToCursor = false
+        }
+        if insertFallback(text) {
+            return .insertedFallback
+        }
+        return .failedNoCursor
     }
 }
 
@@ -162,8 +198,17 @@ enum VoiceQuickCapturePanelPresenter {
         }
     }
 
+    static func noActiveCursorMessage(language: AppLanguage) -> String {
+        language.localized(
+            en: "No active Markdown editor cursor.",
+            zh: "当前没有激活的 Markdown 编辑器光标。",
+            ja: "アクティブな Markdown エディタのカーソルがありません。"
+        )
+    }
+
     static func toggle(
         workspaceRootProvider: @escaping () -> URL?,
+        workspaceRootUpdates: AnyPublisher<URL?, Never> = Empty().eraseToAnyPublisher(),
         language: AppLanguage,
         theme: NotesTheme,
         initialMode: QuickCaptureMode = .voice,
@@ -192,7 +237,8 @@ enum VoiceQuickCapturePanelPresenter {
 
         let content = VoiceQuickCaptureHUDView(
             voiceEngine: engine,
-            workspaceRoot: workspaceRootProvider(),
+            workspaceRootProvider: workspaceRootProvider,
+            workspaceRootUpdates: workspaceRootUpdates,
             language: language,
             theme: theme,
             initialMode: initialMode,
@@ -281,7 +327,8 @@ enum VoiceQuickCapturePanelPresenter {
 struct VoiceQuickCaptureHUDView: View {
     @ObservedObject var voiceEngine: LeafspanVoiceCaptureEngine
     @ObservedObject private var hotKeyRegistrar = VoiceGlobalHotKeyRegistrar.shared
-    let workspaceRoot: URL?
+    let workspaceRootProvider: () -> URL?
+    let workspaceRootUpdates: AnyPublisher<URL?, Never>
     let language: AppLanguage
     let theme: NotesTheme
     let liveCursorStream: LiveCursorVoiceStream
@@ -291,9 +338,11 @@ struct VoiceQuickCaptureHUDView: View {
     let onSaved: (URL?) -> Void
     let onClose: () -> Void
 
+    @State private var activeWorkspaceRoot: URL?
     @State private var captureMode: QuickCaptureMode
     @State private var draftText = ""
     @State private var destination: LeafspanVoiceCaptureDestination
+    @State private var hadInitialCursorTarget: Bool
     @State private var didStreamToCursor = false
     @State private var isSaving = false
     @State private var errorMessage: String?
@@ -305,7 +354,8 @@ struct VoiceQuickCaptureHUDView: View {
 
     init(
         voiceEngine: LeafspanVoiceCaptureEngine,
-        workspaceRoot: URL?,
+        workspaceRootProvider: @escaping () -> URL?,
+        workspaceRootUpdates: AnyPublisher<URL?, Never> = Empty().eraseToAnyPublisher(),
         language: AppLanguage,
         theme: NotesTheme,
         initialMode: QuickCaptureMode = .voice,
@@ -317,7 +367,8 @@ struct VoiceQuickCaptureHUDView: View {
         onClose: @escaping () -> Void
     ) {
         self.voiceEngine = voiceEngine
-        self.workspaceRoot = workspaceRoot
+        self.workspaceRootProvider = workspaceRootProvider
+        self.workspaceRootUpdates = workspaceRootUpdates
         self.language = language
         self.theme = theme
         self.liveCursorStream = liveCursorStream
@@ -326,8 +377,12 @@ struct VoiceQuickCaptureHUDView: View {
         self.onSaveClipboard = onSaveClipboard
         self.onSaved = onSaved
         self.onClose = onClose
+        let initialRoot = workspaceRootProvider()
+        let hasCursor = liveCursorStream.isAvailable
+        _activeWorkspaceRoot = State(initialValue: initialRoot)
         _captureMode = State(initialValue: initialMode)
-        _destination = State(initialValue: initialMode == .voice && liveCursorStream.isAvailable ? .cursorInsert : .shortNote)
+        _hadInitialCursorTarget = State(initialValue: hasCursor)
+        _destination = State(initialValue: initialMode == .voice && hasCursor ? .cursorInsert : .shortNote)
     }
 
     private var displayTags: [String] {
@@ -340,7 +395,7 @@ struct VoiceQuickCaptureHUDView: View {
     private var canSave: Bool {
         !isSaving
             && !draftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            && (destination == .cursorInsert || workspaceRoot != nil)
+            && (destination == .cursorInsert || activeWorkspaceRoot != nil)
     }
 
     private var statusBadgeTitle: String {
@@ -386,6 +441,7 @@ struct VoiceQuickCaptureHUDView: View {
                 .labelsHidden()
                 .frame(width: 170)
                 .onChange(of: captureMode) { _, nextMode in
+                    errorMessage = nil
                     if nextMode == .text {
                         voiceEngine.stopRecording()
                     } else {
@@ -405,7 +461,7 @@ struct VoiceQuickCaptureHUDView: View {
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
-                .disabled(workspaceRoot == nil || isSaving)
+                .disabled(activeWorkspaceRoot == nil || isSaving)
                 .accessibilityIdentifier("leafspan.voiceCapture.saveClipboard")
             }
 
@@ -448,7 +504,7 @@ struct VoiceQuickCaptureHUDView: View {
                 Spacer()
 
                 Picker("", selection: $destination) {
-                    if liveCursorStream.isAvailable {
+                    if hadInitialCursorTarget || liveCursorStream.isAvailable {
                         Text(language.localized(en: "At Cursor", zh: "当前光标", ja: "カーソル位置"))
                             .tag(LeafspanVoiceCaptureDestination.cursorInsert)
                     }
@@ -471,7 +527,7 @@ struct VoiceQuickCaptureHUDView: View {
                     }
                 }
 
-            if destination != .cursorInsert && workspaceRoot != nil {
+            if destination != .cursorInsert && activeWorkspaceRoot != nil {
                 shortNoteTagBar
             }
 
@@ -479,7 +535,7 @@ struct VoiceQuickCaptureHUDView: View {
                 Text(msg).font(.caption).foregroundStyle(.red)
             } else if let errorMessage {
                 Text(errorMessage).font(.caption).foregroundStyle(.red)
-            } else if workspaceRoot == nil, destination != .cursorInsert {
+            } else if activeWorkspaceRoot == nil, destination != .cursorInsert {
                 Text(VoiceQuickCapturePanelPresenter.workspaceRequiredMessage(language: language))
                     .font(.caption)
                     .foregroundStyle(.orange)
@@ -535,11 +591,24 @@ struct VoiceQuickCaptureHUDView: View {
         .padding(14)
         .frame(width: 440)
         .onChange(of: destination) { _, next in
+            errorMessage = nil
             if next != .cursorInsert && didStreamToCursor {
                 liveCursorStream.revertIfNeeded()
                 didStreamToCursor = false
             } else if next == .cursorInsert && !draftText.isEmpty && liveCursorStream.isAvailable {
                 didStreamToCursor = liveCursorStream.updateLiveText(draftText)
+            }
+        }
+        .onReceive(workspaceRootUpdates) { nextRoot in
+            activeWorkspaceRoot = nextRoot
+            if nextRoot != nil {
+                errorMessage = nil
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in
+            let liveRoot = workspaceRootProvider()
+            if liveRoot?.standardizedFileURL != activeWorkspaceRoot?.standardizedFileURL {
+                activeWorkspaceRoot = liveRoot
             }
         }
         .onAppear {
@@ -560,8 +629,8 @@ struct VoiceQuickCaptureHUDView: View {
                 applyLiveTranscript(updated)
             }
         }
-        .task(id: workspaceRoot?.standardizedFileURL.path ?? "") {
-            guard let root = workspaceRoot else {
+        .task(id: activeWorkspaceRoot?.resolvingSymlinksInPath().standardizedFileURL.path ?? "") {
+            guard let root = activeWorkspaceRoot else {
                 suggestedTags = []
                 return
             }
@@ -656,11 +725,13 @@ struct VoiceQuickCaptureHUDView: View {
 
     private func saveClipboardFromHUD() {
         guard !isSaving else { return }
+        activeWorkspaceRoot = workspaceRootProvider()
         isSaving = true
         errorMessage = nil
         Task {
             let outcome = await onSaveClipboard()
             isSaving = false
+            activeWorkspaceRoot = workspaceRootProvider()
             switch outcome {
             case .saved(let url):
                 voiceEngine.stopRecording()
@@ -691,34 +762,31 @@ struct VoiceQuickCaptureHUDView: View {
 
     private func saveCapture() {
         guard !isSaving else { return }
+        errorMessage = nil
         voiceEngine.stopRecording()
         let cleaned = LeafspanVoiceCaptureFormatting.normalizeTranscript(draftText)
         guard !cleaned.isEmpty else { return }
 
         switch destination {
         case .cursorInsert:
-            if didStreamToCursor {
-                _ = liveCursorStream.updateLiveText(cleaned)
-                liveCursorStream.commit()
-                didStreamToCursor = false
+            let outcome = LiveCursorVoiceStream.commitCursorCapture(
+                text: cleaned,
+                didStreamToCursor: &didStreamToCursor,
+                stream: liveCursorStream,
+                insertFallback: onInsertAtCursor
+            )
+            switch outcome {
+            case .committedStream, .insertedFallback:
                 onSaved(nil)
-            } else if onInsertAtCursor(cleaned) {
-                onSaved(nil)
-            } else {
-                errorMessage = language.localized(
-                    en: "No active Markdown editor cursor.",
-                    zh: "当前没有激活的 Markdown 编辑器光标。",
-                    ja: "アクティブな Markdown エディタのカーソルがありません。"
-                )
+            case .failedNoCursor:
+                errorMessage = VoiceQuickCapturePanelPresenter.noActiveCursorMessage(language: language)
             }
 
         case .shortNote, .documentSummary:
-            guard let root = workspaceRoot else {
-                errorMessage = language.localized(
-                    en: "Open a workspace first.",
-                    zh: "请先打开一个工作区。",
-                    ja: "先にワークスペースを開いてください。"
-                )
+            let liveRoot = workspaceRootProvider()
+            activeWorkspaceRoot = liveRoot
+            guard let root = liveRoot else {
+                errorMessage = VoiceQuickCapturePanelPresenter.workspaceRequiredMessage(language: language)
                 return
             }
             isSaving = true

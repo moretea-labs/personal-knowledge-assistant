@@ -439,6 +439,19 @@ struct VoiceMenuBarExtraContent: View {
 }
 
 extension VoiceQuickCapturePanelPresenter {
+    static func resolveInsertTarget(
+        capturedTextView: NSTextView?,
+        fallbackTextView: NSTextView?
+    ) -> NSTextView? {
+        if let capturedTextView, LiveCursorVoiceStream.isUsableTextView(capturedTextView) {
+            return capturedTextView
+        }
+        if let fallbackTextView, LiveCursorVoiceStream.isUsableTextView(fallbackTextView) {
+            return fallbackTextView
+        }
+        return nil
+    }
+
     static func toggle(
         model: NotesModel,
         language: AppLanguage,
@@ -447,11 +460,17 @@ extension VoiceQuickCapturePanelPresenter {
     ) {
         toggle(
             workspaceRootProvider: { model.root },
+            workspaceRootUpdates: model.$root.eraseToAnyPublisher(),
             language: language,
             theme: theme,
             initialMode: initialMode,
             onInsertAtCursor: { spoken, capturedTextView in
-                if let target = capturedTextView ?? (NSApp.mainWindow?.firstResponder as? NSTextView) {
+                let fallback = MarkdownNativeCommand.activeTextView()
+                    ?? (NSApp.mainWindow?.firstResponder as? NSTextView)
+                if let target = resolveInsertTarget(
+                    capturedTextView: capturedTextView,
+                    fallbackTextView: fallback
+                ) {
                     return MarkdownNativeCommand.replaceSelection(spoken, in: target)
                 }
                 return false
