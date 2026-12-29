@@ -373,6 +373,7 @@ struct IPadPDFReaderSurfaceView<HighlightsPopover: View>: View {
                             annotations.showStatus(message)
                         }
                     )
+                    .environmentObject(appLock)
                 }
             }
             .sheet(isPresented: $showsHighlightReview) {

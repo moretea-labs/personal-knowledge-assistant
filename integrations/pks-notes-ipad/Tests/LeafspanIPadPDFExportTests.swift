@@ -393,4 +393,121 @@ final class LeafspanIPadPDFExportTests: XCTestCase {
         let contents = try FileManager.default.contentsOfDirectory(atPath: dir.path)
         XCTAssertFalse(contents.contains(where: { $0.hasPrefix(".leafspan-export-") }))
     }
+
+    @MainActor
+    func testExportSheetControllerSurfacesPrintFeedbackAndErrorsInSheet() async throws {
+        let controller = IPadPDFExportSheetController()
+        let fakeURL = URL(fileURLWithPath: "/tmp/test-export.pdf")
+        var parentStatuses: [String] = []
+
+        controller.runPrint(
+            jobName: "Notes",
+            isProtected: { false },
+            onProtected: {},
+            export: { fakeURL },
+            presentPrint: { url, jobName, completion in
+                XCTAssertEqual(url, fakeURL)
+                XCTAssertEqual(jobName, "Notes")
+                completion(true, nil)
+                return true
+            },
+            onStatus: { parentStatuses.append($0) }
+        )
+
+        await waitUntil { !controller.isWorking && controller.statusMessage != nil }
+        XCTAssertEqual(controller.statusMessage, String(localized: "Print job sent."))
+        XCTAssertNil(controller.errorMessage)
+        XCTAssertEqual(parentStatuses, [String(localized: "Print job sent.")])
+
+        struct PrintError: LocalizedError {
+            var errorDescription: String? { "Printer offline" }
+        }
+        controller.runPrint(
+            jobName: "Notes",
+            isProtected: { false },
+            onProtected: {},
+            export: { fakeURL },
+            presentPrint: { _, _, completion in
+                completion(false, PrintError())
+                return true
+            },
+            onStatus: { parentStatuses.append($0) }
+        )
+
+        await waitUntil { !controller.isWorking && controller.errorMessage != nil }
+        XCTAssertEqual(controller.errorMessage, "Printer offline")
+        XCTAssertNil(controller.statusMessage)
+        XCTAssertEqual(parentStatuses.last, "Printer offline")
+
+        controller.runPrint(
+            jobName: "Notes",
+            isProtected: { false },
+            onProtected: {},
+            export: { fakeURL },
+            presentPrint: { _, _, _ in false },
+            onStatus: nil
+        )
+
+        await waitUntil { !controller.isWorking && controller.errorMessage != nil }
+        XCTAssertEqual(controller.errorMessage, String(localized: "Printing is unavailable on this device."))
+    }
+
+    @MainActor
+    func testExportSheetControllerCancelStopsInFlightWorkWithoutPresenting() async throws {
+        let controller = IPadPDFExportSheetController()
+        let fakeURL = URL(fileURLWithPath: "/tmp/cancelled-export.pdf")
+        var didPresentPrint = false
+
+        controller.runPrint(
+            jobName: "Cancelled",
+            isProtected: { false },
+            onProtected: {},
+            export: {
+                try await Task.sleep(for: .milliseconds(250))
+                return fakeURL
+            },
+            presentPrint: { _, _, _ in
+                didPresentPrint = true
+                return true
+            }
+        )
+
+        XCTAssertTrue(controller.isWorking)
+        controller.cancelActiveWork()
+        XCTAssertFalse(controller.isWorking)
+        try await Task.sleep(for: .milliseconds(320))
+        XCTAssertFalse(didPresentPrint)
+        XCTAssertNil(controller.shareRequest)
+        XCTAssertNil(controller.errorMessage)
+        XCTAssertNil(controller.statusMessage)
+    }
+
+    @MainActor
+    func testExportSheetControllerAbortsPresentationWhenNoteBecomesProtected() async throws {
+        let controller = IPadPDFExportSheetController()
+        let fakeURL = URL(fileURLWithPath: "/tmp/locked-export.pdf")
+        var protectedTriggered = false
+
+        controller.runShare(
+            isProtected: { true },
+            onProtected: { protectedTriggered = true },
+            export: { fakeURL }
+        )
+
+        await waitUntil { !controller.isWorking && protectedTriggered }
+        XCTAssertTrue(protectedTriggered)
+        XCTAssertNil(controller.shareRequest)
+        XCTAssertNil(controller.errorMessage)
+    }
+
+    @MainActor
+    private func waitUntil(
+        timeout: Duration = .seconds(2),
+        condition: @MainActor () -> Bool
+    ) async {
+        let deadline = ContinuousClock.now + timeout
+        while !condition() && ContinuousClock.now < deadline {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+    }
 }

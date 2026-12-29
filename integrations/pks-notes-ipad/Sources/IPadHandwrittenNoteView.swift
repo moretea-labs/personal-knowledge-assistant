@@ -16,6 +16,7 @@ struct IPadHandwrittenNoteView: View {
 
     @EnvironmentObject private var appearance: IPadAppearanceStore
     @EnvironmentObject private var purchases: LeafspanProPurchases
+    @EnvironmentObject private var appLock: IPadAppLockController
     @State private var showingProPaywall = false
     @State private var showingPDFExportSheet = false
     @EnvironmentObject private var platform: IPadPlatformServices
@@ -512,6 +513,17 @@ struct IPadHandwrittenNoteView: View {
                 audioTimelineController.refreshIfNeeded()
             }
         }
+        .onChange(of: appLock.contentProtectedNotePaths) { _, _ in
+            if appLock.isNoteContentProtected(url) {
+                showingPDFExportSheet = false
+                showsRecognizedTextSheet = false
+                showsCoverPickerSheet = false
+                showsInsertPageSheet = false
+                showsPagesPopover = false
+                editingNode = nil
+                editingConnector = nil
+            }
+        }
 
         .modifier(
             IPadHandwrittenPageConfirmationModifier(
@@ -548,9 +560,10 @@ struct IPadHandwrittenNoteView: View {
                 .environmentObject(appearance)
         }
         .sheet(isPresented: $showingPDFExportSheet) {
-            if let descriptor {
+            if let descriptor, !appLock.isNoteContentProtected(url) {
                 IPadHandwrittenPDFExportSheet(
                     descriptor: descriptor,
+                    noteURL: url,
                     baseName: url.deletingPathExtension().lastPathComponent,
                     currentPageIndex: currentPageIndex,
                     currentDrawingPayload: inkState.drawingPayload,
@@ -560,6 +573,7 @@ struct IPadHandwrittenNoteView: View {
                         showTransientStatus(message)
                     }
                 )
+                .environmentObject(appLock)
             }
         }
         .sheet(
@@ -2275,7 +2289,8 @@ struct IPadHandwrittenNoteView: View {
     }
 
     private func copyCurrentPageImage() async {
-        guard let descriptor, currentPageIndex < descriptor.pages.count else { return }
+        guard !appLock.isNoteContentProtected(url),
+              let descriptor, currentPageIndex < descriptor.pages.count else { return }
         isExporting = true
         defer { isExporting = false }
         let page = descriptor.pages[currentPageIndex]
@@ -2287,6 +2302,7 @@ struct IPadHandwrittenNoteView: View {
             nodes: pageNodes,
             connectors: pageConnectors
         )
+        guard !appLock.isNoteContentProtected(url) else { return }
         platform.copyImage(image)
         showTransientStatus(String(localized: "Copied image to clipboard"))
     }
@@ -2300,7 +2316,8 @@ struct IPadHandwrittenNoteView: View {
     }
 
     private func exportCurrentPagePNG() async {
-        guard let descriptor, currentPageIndex < descriptor.pages.count else { return }
+        guard !appLock.isNoteContentProtected(url),
+              let descriptor, currentPageIndex < descriptor.pages.count else { return }
         isExporting = true
         defer { isExporting = false }
         let page = descriptor.pages[currentPageIndex]
@@ -2314,13 +2331,18 @@ struct IPadHandwrittenNoteView: View {
                 nodes: pageNodes,
                 connectors: pageConnectors
             )
-            guard let data = image.pngData() else { return }
+            guard !appLock.isNoteContentProtected(url) else { return }
+            guard let data = image.pngData(), !data.isEmpty else {
+                showTransientStatus(String(localized: "Could not create export file."))
+                return
+            }
             let tempURL = FileManager.default.temporaryDirectory
                 .appendingPathComponent("\(url.deletingPathExtension().lastPathComponent)-p\(currentPageIndex + 1).png")
-            try data.write(to: tempURL, options: .atomic)
+            try LeafspanCoordinatedFileIO.coordinatedWrite(data, to: tempURL)
+            guard !appLock.isNoteContentProtected(url) else { return }
             platform.share(url: tempURL)
         } catch {
-            statusMessage = error.localizedDescription
+            showTransientStatus(error.localizedDescription)
         }
     }
 

@@ -3,8 +3,202 @@ import PDFKit
 import SwiftUI
 import UIKit
 
+@MainActor
+final class IPadPDFExportSheetController: ObservableObject {
+    @Published private(set) var isWorking = false
+    @Published private(set) var statusMessage: String?
+    @Published var errorMessage: String?
+    @Published var shareRequest: IPadShareRequest?
+
+    private var activeTask: Task<Void, Never>?
+    private var activeGeneration: UInt64 = 0
+
+    func clearError() {
+        errorMessage = nil
+    }
+
+    func cancelActiveWork() {
+        activeGeneration &+= 1
+        activeTask?.cancel()
+        activeTask = nil
+        isWorking = false
+    }
+
+    func runShare(
+        isProtected: @escaping @MainActor () -> Bool,
+        onProtected: @escaping @MainActor () -> Void,
+        export: @escaping @MainActor () async throws -> URL
+    ) {
+        startExport(isProtected: isProtected, onProtected: onProtected, export: export) { [weak self] outputURL in
+            self?.shareRequest = IPadShareRequest(items: [outputURL])
+        }
+    }
+
+    func runPrint(
+        jobName: String,
+        isProtected: @escaping @MainActor () -> Bool,
+        onProtected: @escaping @MainActor () -> Void,
+        export: @escaping @MainActor () async throws -> URL,
+        presentPrint: @escaping @MainActor (URL, String, @escaping (Bool, Error?) -> Void) -> Bool = {
+            IPadPDFExportService.presentPrint(url: $0, jobName: $1, completion: $2)
+        },
+        onStatus: ((String) -> Void)? = nil
+    ) {
+        startExport(isProtected: isProtected, onProtected: onProtected, export: export) { [weak self] outputURL in
+            guard let self else { return }
+            let presented = presentPrint(outputURL, jobName) { [weak self] completed, error in
+                let apply = {
+                    guard let self else { return }
+                    if let error {
+                        self.errorMessage = error.localizedDescription
+                        onStatus?(error.localizedDescription)
+                    } else if completed {
+                        let message = String(localized: "Print job sent.")
+                        self.statusMessage = message
+                        onStatus?(message)
+                    }
+                }
+                if Thread.isMainThread {
+                    MainActor.assumeIsolated(apply)
+                } else {
+                    Task { @MainActor in apply() }
+                }
+            }
+            if !presented {
+                self.errorMessage = String(localized: "Printing is unavailable on this device.")
+            }
+        }
+    }
+
+    private func startExport(
+        isProtected: @escaping @MainActor () -> Bool,
+        onProtected: @escaping @MainActor () -> Void,
+        export: @escaping @MainActor () async throws -> URL,
+        onReady: @escaping @MainActor (URL) -> Void
+    ) {
+        cancelActiveWork()
+        errorMessage = nil
+        statusMessage = nil
+        isWorking = true
+        let generation = activeGeneration
+
+        activeTask = Task { @MainActor [weak self] in
+            defer {
+                if let self, self.activeGeneration == generation {
+                    self.isWorking = false
+                    self.activeTask = nil
+                }
+            }
+            do {
+                let outputURL = try await export()
+                guard !Task.isCancelled, let self, self.activeGeneration == generation else { return }
+                guard !isProtected() else {
+                    onProtected()
+                    return
+                }
+                self.isWorking = false
+                onReady(outputURL)
+            } catch is CancellationError {
+                return
+            } catch {
+                guard !Task.isCancelled, let self, self.activeGeneration == generation else { return }
+                self.errorMessage = error.localizedDescription
+            }
+        }
+    }
+}
+
+private struct IPadPDFExportPageRangeSection: View {
+    @Binding var scope: IPadPDFExportPageScope
+    @Binding var customRangeText: String
+    let currentPage: Int
+    let pageCount: Int
+    let theme: IPadActiveTheme
+    let accessibilityPrefix: String
+    let onClearError: () -> Void
+
+    var body: some View {
+        Section {
+            Picker(String(localized: "Pages"), selection: $scope) {
+                ForEach(IPadPDFExportPageScope.allCases) { item in
+                    Text(item.title).tag(item)
+                }
+            }
+            .accessibilityIdentifier("\(accessibilityPrefix).scope")
+
+            if scope == .currentPage {
+                LabeledContent(String(localized: "Selected Page")) {
+                    Text("\(min(max(1, currentPage), max(1, pageCount))) / \(max(1, pageCount))")
+                        .foregroundStyle(theme.mutedInk)
+                }
+            } else if scope == .customRange {
+                TextField(
+                    String(localized: "e.g. 1-3, 5 or 2"),
+                    text: $customRangeText
+                )
+                .keyboardType(.numbersAndPunctuation)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .onChange(of: customRangeText) { _, _ in
+                    onClearError()
+                }
+                .accessibilityIdentifier("\(accessibilityPrefix).range")
+            }
+        } header: {
+            Text(String(localized: "Page Range"))
+        }
+    }
+}
+
+private struct IPadPDFExportActionsAndFeedbackSections: View {
+    let errorMessage: String?
+    let statusMessage: String?
+    let isWorking: Bool
+    let theme: IPadActiveTheme
+    let accessibilityPrefix: String
+    let onShare: () -> Void
+    let onPrint: () -> Void
+
+    var body: some View {
+        if let errorMessage {
+            Section {
+                Text(errorMessage)
+                    .font(.footnote)
+                    .foregroundStyle(.red)
+            }
+        } else if let statusMessage {
+            Section {
+                Text(statusMessage)
+                    .font(.footnote)
+                    .foregroundStyle(theme.mutedInk)
+            }
+        }
+
+        Section {
+            Button(action: onShare) {
+                HStack {
+                    Label(String(localized: "Export & Share PDF"), systemImage: "square.and.arrow.up")
+                    if isWorking {
+                        Spacer()
+                        ProgressView()
+                    }
+                }
+            }
+            .disabled(isWorking)
+            .accessibilityIdentifier("\(accessibilityPrefix).shareButton")
+
+            Button(action: onPrint) {
+                Label(String(localized: "Print with AirPrint"), systemImage: "printer")
+            }
+            .disabled(isWorking)
+            .accessibilityIdentifier("\(accessibilityPrefix).printButton")
+        }
+    }
+}
+
 struct IPadPDFExportSheet: View {
     @Environment(\.dismiss) private var dismiss
+    @EnvironmentObject private var appLock: IPadAppLockController
 
     let document: PDFDocument
     let pdfURL: URL
@@ -16,9 +210,7 @@ struct IPadPDFExportSheet: View {
     @State private var scope: IPadPDFExportPageScope = .allPages
     @State private var customRangeText: String = ""
     @State private var includeAnnotations = true
-    @State private var isWorking = false
-    @State private var errorMessage: String?
-    @State private var shareRequest: IPadShareRequest?
+    @StateObject private var controller = IPadPDFExportSheetController()
 
     private var baseName: String {
         pdfURL.deletingPathExtension().lastPathComponent
@@ -45,67 +237,39 @@ struct IPadPDFExportSheet: View {
                     Text(String(localized: "Export Format"))
                 }
 
-                Section {
-                    Picker(String(localized: "Pages"), selection: $scope) {
-                        ForEach(IPadPDFExportPageScope.allCases) { item in
-                            Text(item.title).tag(item)
-                        }
-                    }
-                    .accessibilityIdentifier("leafspan.pdf.export.scope")
+                IPadPDFExportPageRangeSection(
+                    scope: $scope,
+                    customRangeText: $customRangeText,
+                    currentPage: currentPage,
+                    pageCount: document.pageCount,
+                    theme: theme,
+                    accessibilityPrefix: "leafspan.pdf.export",
+                    onClearError: { controller.clearError() }
+                )
 
-                    if scope == .currentPage {
-                        LabeledContent(String(localized: "Selected Page")) {
-                            Text("\(min(max(1, currentPage), max(1, document.pageCount))) / \(max(1, document.pageCount))")
-                                .foregroundStyle(theme.mutedInk)
-                        }
-                    } else if scope == .customRange {
-                        TextField(
-                            String(localized: "e.g. 1-3, 5 or 2"),
-                            text: $customRangeText
+                IPadPDFExportActionsAndFeedbackSections(
+                    errorMessage: controller.errorMessage,
+                    statusMessage: controller.statusMessage,
+                    isWorking: controller.isWorking,
+                    theme: theme,
+                    accessibilityPrefix: "leafspan.pdf.export",
+                    onShare: {
+                        controller.runShare(
+                            isProtected: { appLock.isNoteContentProtected(pdfURL) },
+                            onProtected: { dismiss() },
+                            export: { try await buildExportURL() }
                         )
-                        .keyboardType(.numbersAndPunctuation)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .onChange(of: customRangeText) { _, _ in
-                            errorMessage = nil
-                        }
-                        .accessibilityIdentifier("leafspan.pdf.export.range")
+                    },
+                    onPrint: {
+                        controller.runPrint(
+                            jobName: baseName,
+                            isProtected: { appLock.isNoteContentProtected(pdfURL) },
+                            onProtected: { dismiss() },
+                            export: { try await buildExportURL() },
+                            onStatus: onStatus
+                        )
                     }
-                } header: {
-                    Text(String(localized: "Page Range"))
-                }
-
-                if let errorMessage {
-                    Section {
-                        Text(errorMessage)
-                            .font(.footnote)
-                            .foregroundStyle(.red)
-                    }
-                }
-
-                Section {
-                    Button {
-                        runExportAndShare()
-                    } label: {
-                        HStack {
-                            Label(String(localized: "Export & Share PDF"), systemImage: "square.and.arrow.up")
-                            if isWorking {
-                                Spacer()
-                                ProgressView()
-                            }
-                        }
-                    }
-                    .disabled(isWorking)
-                    .accessibilityIdentifier("leafspan.pdf.export.shareButton")
-
-                    Button {
-                        runPrint()
-                    } label: {
-                        Label(String(localized: "Print with AirPrint"), systemImage: "printer")
-                    }
-                    .disabled(isWorking)
-                    .accessibilityIdentifier("leafspan.pdf.export.printButton")
-                }
+                )
             }
             .navigationTitle(String(localized: "Export & Print"))
             .navigationBarTitleDisplayMode(.inline)
@@ -117,7 +281,7 @@ struct IPadPDFExportSheet: View {
                     .accessibilityIdentifier("leafspan.pdf.export.done")
                 }
             }
-            .sheet(item: $shareRequest) { request in
+            .sheet(item: $controller.shareRequest) { request in
                 IPadActivityView(items: request.items)
             }
             .onAppear {
@@ -125,6 +289,15 @@ struct IPadPDFExportSheet: View {
                     let clamped = min(max(1, currentPage), max(1, document.pageCount))
                     customRangeText = "\(clamped)"
                 }
+            }
+            .onChange(of: appLock.contentProtectedNotePaths) { _, _ in
+                if appLock.isNoteContentProtected(pdfURL) {
+                    controller.cancelActiveWork()
+                    dismiss()
+                }
+            }
+            .onDisappear {
+                controller.cancelActiveWork()
             }
         }
     }
@@ -142,6 +315,7 @@ struct IPadPDFExportSheet: View {
         let range = customRangeText
         let annotationsIncluded = includeAnnotations
         return try await Task.detached(priority: .userInitiated) {
+            try Task.checkCancellation()
             guard let snapshotDocument = PDFDocument(data: snapshotData) else {
                 throw IPadPDFExportError.invalidDocument
             }
@@ -156,54 +330,14 @@ struct IPadPDFExportSheet: View {
             )
         }.value
     }
-
-    private func runExportAndShare() {
-        errorMessage = nil
-        isWorking = true
-        Task {
-            do {
-                let outputURL = try await buildExportURL()
-                isWorking = false
-                shareRequest = IPadShareRequest(items: [outputURL])
-            } catch {
-                isWorking = false
-                errorMessage = error.localizedDescription
-            }
-        }
-    }
-
-    private func runPrint() {
-        errorMessage = nil
-        isWorking = true
-        Task {
-            do {
-                let outputURL = try await buildExportURL()
-                isWorking = false
-                let presented = IPadPDFExportService.presentPrint(
-                    url: outputURL,
-                    jobName: baseName
-                ) { completed, error in
-                    if let error {
-                        onStatus(error.localizedDescription)
-                    } else if completed {
-                        onStatus(String(localized: "Print job sent."))
-                    }
-                }
-                if !presented {
-                    errorMessage = String(localized: "Printing is unavailable on this device.")
-                }
-            } catch {
-                isWorking = false
-                errorMessage = error.localizedDescription
-            }
-        }
-    }
 }
 
 struct IPadHandwrittenPDFExportSheet: View {
     @Environment(\.dismiss) private var dismiss
+    @EnvironmentObject private var appLock: IPadAppLockController
 
     let descriptor: LeafspanInkDocumentDescriptor
+    let noteURL: URL
     let baseName: String
     let currentPageIndex: Int
     let currentDrawingPayload: Data
@@ -214,9 +348,7 @@ struct IPadHandwrittenPDFExportSheet: View {
     @State private var scope: IPadPDFExportPageScope = .allPages
     @State private var customRangeText: String = ""
     @State private var includePaperTemplate = true
-    @State private var isWorking = false
-    @State private var errorMessage: String?
-    @State private var shareRequest: IPadShareRequest?
+    @StateObject private var controller = IPadPDFExportSheetController()
 
     private var pageCount: Int {
         max(1, descriptor.pages.count)
@@ -232,67 +364,39 @@ struct IPadHandwrittenPDFExportSheet: View {
                     Text(String(localized: "Export Format"))
                 }
 
-                Section {
-                    Picker(String(localized: "Pages"), selection: $scope) {
-                        ForEach(IPadPDFExportPageScope.allCases) { item in
-                            Text(item.title).tag(item)
-                        }
-                    }
-                    .accessibilityIdentifier("leafspan.handwritten.export.scope")
+                IPadPDFExportPageRangeSection(
+                    scope: $scope,
+                    customRangeText: $customRangeText,
+                    currentPage: currentPageIndex + 1,
+                    pageCount: pageCount,
+                    theme: theme,
+                    accessibilityPrefix: "leafspan.handwritten.export",
+                    onClearError: { controller.clearError() }
+                )
 
-                    if scope == .currentPage {
-                        LabeledContent(String(localized: "Selected Page")) {
-                            Text("\(min(max(1, currentPageIndex + 1), pageCount)) / \(pageCount)")
-                                .foregroundStyle(theme.mutedInk)
-                        }
-                    } else if scope == .customRange {
-                        TextField(
-                            String(localized: "e.g. 1-3, 5 or 2"),
-                            text: $customRangeText
+                IPadPDFExportActionsAndFeedbackSections(
+                    errorMessage: controller.errorMessage,
+                    statusMessage: controller.statusMessage,
+                    isWorking: controller.isWorking,
+                    theme: theme,
+                    accessibilityPrefix: "leafspan.handwritten.export",
+                    onShare: {
+                        controller.runShare(
+                            isProtected: { appLock.isNoteContentProtected(noteURL) },
+                            onProtected: { dismiss() },
+                            export: { try await buildExportURL() }
                         )
-                        .keyboardType(.numbersAndPunctuation)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .onChange(of: customRangeText) { _, _ in
-                            errorMessage = nil
-                        }
-                        .accessibilityIdentifier("leafspan.handwritten.export.range")
+                    },
+                    onPrint: {
+                        controller.runPrint(
+                            jobName: baseName,
+                            isProtected: { appLock.isNoteContentProtected(noteURL) },
+                            onProtected: { dismiss() },
+                            export: { try await buildExportURL() },
+                            onStatus: onStatus
+                        )
                     }
-                } header: {
-                    Text(String(localized: "Page Range"))
-                }
-
-                if let errorMessage {
-                    Section {
-                        Text(errorMessage)
-                            .font(.footnote)
-                            .foregroundStyle(.red)
-                    }
-                }
-
-                Section {
-                    Button {
-                        runExportAndShare()
-                    } label: {
-                        HStack {
-                            Label(String(localized: "Export & Share PDF"), systemImage: "square.and.arrow.up")
-                            if isWorking {
-                                Spacer()
-                                ProgressView()
-                            }
-                        }
-                    }
-                    .disabled(isWorking)
-                    .accessibilityIdentifier("leafspan.handwritten.export.shareButton")
-
-                    Button {
-                        runPrint()
-                    } label: {
-                        Label(String(localized: "Print with AirPrint"), systemImage: "printer")
-                    }
-                    .disabled(isWorking)
-                    .accessibilityIdentifier("leafspan.handwritten.export.printButton")
-                }
+                )
             }
             .navigationTitle(String(localized: "Export & Print"))
             .navigationBarTitleDisplayMode(.inline)
@@ -304,7 +408,7 @@ struct IPadHandwrittenPDFExportSheet: View {
                     .accessibilityIdentifier("leafspan.handwritten.export.done")
                 }
             }
-            .sheet(item: $shareRequest) { request in
+            .sheet(item: $controller.shareRequest) { request in
                 IPadActivityView(items: request.items)
             }
             .onAppear {
@@ -312,6 +416,15 @@ struct IPadHandwrittenPDFExportSheet: View {
                     let clamped = min(max(1, currentPageIndex + 1), pageCount)
                     customRangeText = "\(clamped)"
                 }
+            }
+            .onChange(of: appLock.contentProtectedNotePaths) { _, _ in
+                if appLock.isNoteContentProtected(noteURL) {
+                    controller.cancelActiveWork()
+                    dismiss()
+                }
+            }
+            .onDisappear {
+                controller.cancelActiveWork()
             }
         }
     }
@@ -350,6 +463,7 @@ struct IPadHandwrittenPDFExportSheet: View {
         var inputs: [IPadPDFExportService.HandwrittenPageInput] = []
         inputs.reserveCapacity(selectedIndices.count)
         for idx in selectedIndices {
+            try Task.checkCancellation()
             let page = snapshot.pages[idx]
             let payload: Data
             if idx == currentIdx {
@@ -379,7 +493,8 @@ struct IPadHandwrittenPDFExportSheet: View {
 
         let exportInputs = inputs
         return try await Task.detached(priority: .userInitiated) {
-            try IPadPDFExportService.exportNotebookPDF(
+            try Task.checkCancellation()
+            return try IPadPDFExportService.exportNotebookPDF(
                 pages: exportInputs,
                 baseName: name,
                 scope: .allPages,
@@ -387,47 +502,5 @@ struct IPadHandwrittenPDFExportSheet: View {
                 includePaperTemplate: includePaper
             )
         }.value
-    }
-
-    private func runExportAndShare() {
-        errorMessage = nil
-        isWorking = true
-        Task {
-            do {
-                let outputURL = try await buildExportURL()
-                isWorking = false
-                shareRequest = IPadShareRequest(items: [outputURL])
-            } catch {
-                isWorking = false
-                errorMessage = error.localizedDescription
-            }
-        }
-    }
-
-    private func runPrint() {
-        errorMessage = nil
-        isWorking = true
-        Task {
-            do {
-                let outputURL = try await buildExportURL()
-                isWorking = false
-                let presented = IPadPDFExportService.presentPrint(
-                    url: outputURL,
-                    jobName: baseName
-                ) { completed, error in
-                    if let error {
-                        onStatus(error.localizedDescription)
-                    } else if completed {
-                        onStatus(String(localized: "Print job sent."))
-                    }
-                }
-                if !presented {
-                    errorMessage = String(localized: "Printing is unavailable on this device.")
-                }
-            } catch {
-                isWorking = false
-                errorMessage = error.localizedDescription
-            }
-        }
     }
 }
