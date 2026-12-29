@@ -47,6 +47,8 @@ final class IPadWorkspaceCoordinator: ObservableObject {
     @Published private(set) var favoriteDocuments: [LeafspanDocument] = []
     @Published private(set) var wikiLinkCandidates: [LeafspanWikiLinkCandidate] = []
     @Published private(set) var libraryRevision: Int = 0
+    @Published private(set) var trashedItemCount: Int = 0
+    @Published private(set) var trashRevision: Int = 0
     @Published private(set) var tagIndex: LeafspanTagIndex = .empty
     private var rawTagIndex: LeafspanTagIndex = .empty
     @Published private(set) var availableTemplates: [LeafspanNoteTemplate] = []
@@ -261,6 +263,8 @@ final class IPadWorkspaceCoordinator: ObservableObject {
         storageInventory = nil
         openTabs = []
         selectedDocument = nil
+        trashedItemCount = 0
+        trashRevision &+= 1
         searchQuery = ""
         isSearching = false
         searchResult = LeafspanWorkspaceSearch.Result()
@@ -297,6 +301,28 @@ final class IPadWorkspaceCoordinator: ObservableObject {
         }
 
         scheduleDeferredIndexRebuild(pruneCaches: true, validPaths: validPaths, scanConflicts: true)
+        refreshTrashedItemCountInBackground(for: currentRoot)
+    }
+
+    private func refreshTrashedItemCountInBackground(for expectedRoot: URL) {
+        Task.detached(priority: .utility) { [weak self] in
+            let count = LeafspanDocumentTrashManager.listTrashed(workspaceRoot: expectedRoot).count
+            await MainActor.run { [weak self] in
+                guard let self, self.root == expectedRoot else { return }
+                if self.trashedItemCount != count {
+                    self.trashedItemCount = count
+                    self.trashRevision &+= 1
+                }
+            }
+        }
+    }
+
+    func refreshTrashedItemCount() {
+        let count = trashedDocuments().count
+        if trashedItemCount != count {
+            trashedItemCount = count
+            trashRevision &+= 1
+        }
     }
 
     private func applySummary(_ summary: IPadWorkspaceSummary) {
@@ -905,6 +931,8 @@ final class IPadWorkspaceCoordinator: ObservableObject {
                 selectedDocument = nil
             }
             applyLocalRemove(id: document.id)
+            trashedItemCount = trashedDocuments().count
+            trashRevision &+= 1
             return true
         } catch {
             setErrorMessage(error)
@@ -918,29 +946,46 @@ final class IPadWorkspaceCoordinator: ObservableObject {
     }
 
     @discardableResult
+    func restoreTrashedDocumentOrThrow(_ entry: LeafspanTrashedDocument) throws -> LeafspanDocumentRestoreResult {
+        guard let currentRoot = root else {
+            throw LeafspanDocumentTrashError.outsideWorkspace
+        }
+        let result = try LeafspanDocumentTrashManager.restore(entry.id, workspaceRoot: currentRoot)
+        IPadWorkspaceSaveLifecycle.clearDeletionFences(at: result.restoredURL)
+        IPadWorkspaceSaveLifecycle.invalidateAllCachesSubtree(at: result.restoredURL)
+        let restoredLockedURLs = IPadLockedNotePrivacyPolicy.restoredLockedURLs(for: result)
+        if !restoredLockedURLs.isEmpty {
+            onLockedDocumentsRestored?(restoredLockedURLs)
+        }
+        trashedItemCount = trashedDocuments().count
+        trashRevision &+= 1
+        refresh(selecting: selectedDocument?.url)
+        return result
+    }
+
+    @discardableResult
     func restoreTrashedDocument(_ entry: LeafspanTrashedDocument) -> LeafspanDocumentRestoreResult? {
-        guard let currentRoot = root else { return nil }
         do {
-            let result = try LeafspanDocumentTrashManager.restore(entry.id, workspaceRoot: currentRoot)
-            IPadWorkspaceSaveLifecycle.clearDeletionFences(at: result.restoredURL)
-            IPadWorkspaceSaveLifecycle.invalidateAllCachesSubtree(at: result.restoredURL)
-            let restoredLockedURLs = IPadLockedNotePrivacyPolicy.restoredLockedURLs(for: result)
-            if !restoredLockedURLs.isEmpty {
-                onLockedDocumentsRestored?(restoredLockedURLs)
-            }
-            refresh(selecting: selectedDocument?.url)
-            return result
+            return try restoreTrashedDocumentOrThrow(entry)
         } catch {
             setErrorMessage(error)
             return nil
         }
     }
 
+    func permanentlyDeleteTrashedDocumentOrThrow(_ entry: LeafspanTrashedDocument) throws {
+        guard let currentRoot = root else {
+            throw LeafspanDocumentTrashError.outsideWorkspace
+        }
+        try LeafspanDocumentTrashManager.permanentlyDelete(entry.id, workspaceRoot: currentRoot)
+        trashedItemCount = trashedDocuments().count
+        trashRevision &+= 1
+    }
+
     @discardableResult
     func permanentlyDeleteTrashedDocument(_ entry: LeafspanTrashedDocument) -> Bool {
-        guard let currentRoot = root else { return false }
         do {
-            try LeafspanDocumentTrashManager.permanentlyDelete(entry.id, workspaceRoot: currentRoot)
+            try permanentlyDeleteTrashedDocumentOrThrow(entry)
             return true
         } catch {
             setErrorMessage(error)
@@ -949,10 +994,21 @@ final class IPadWorkspaceCoordinator: ObservableObject {
     }
 
     @discardableResult
+    func emptyRecentlyDeletedOrThrow() throws -> Int {
+        guard let currentRoot = root else {
+            throw LeafspanDocumentTrashError.outsideWorkspace
+        }
+        defer {
+            trashedItemCount = trashedDocuments().count
+            trashRevision &+= 1
+        }
+        return try LeafspanDocumentTrashManager.emptyTrash(workspaceRoot: currentRoot)
+    }
+
+    @discardableResult
     func emptyRecentlyDeleted() -> Int {
-        guard let currentRoot = root else { return 0 }
         do {
-            return try LeafspanDocumentTrashManager.emptyTrash(workspaceRoot: currentRoot)
+            return try emptyRecentlyDeletedOrThrow()
         } catch {
             setErrorMessage(error)
             return 0

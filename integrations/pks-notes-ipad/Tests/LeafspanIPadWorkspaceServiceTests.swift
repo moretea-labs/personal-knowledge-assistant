@@ -252,4 +252,78 @@ final class LeafspanIPadWorkspaceServiceTests: XCTestCase {
             "Initial disk line\nUnsaved buffered edit\n"
         )
     }
+
+    @MainActor
+    func testTrashLifecycleUpdatesTrashedItemCountAndTrashRevision() async throws {
+        let root = try makeTempWorkspace()
+        let firstURL = root.appendingPathComponent("Alpha.md")
+        let secondURL = root.appendingPathComponent("Beta.md")
+        try "alpha\n".write(to: firstURL, atomically: true, encoding: .utf8)
+        try "beta\n".write(to: secondURL, atomically: true, encoding: .utf8)
+
+        let coordinator = IPadWorkspaceCoordinator()
+        coordinator.openWorkspaceForUITest(root)
+        XCTAssertEqual(coordinator.trashedItemCount, 0)
+
+        let baselineRevision = coordinator.trashRevision
+        XCTAssertTrue(coordinator.deleteDocument(LeafspanDocument(url: firstURL, kind: .markdown)))
+        XCTAssertEqual(coordinator.trashedItemCount, 1)
+        XCTAssertGreaterThan(coordinator.trashRevision, baselineRevision)
+
+        let revAfterFirst = coordinator.trashRevision
+        XCTAssertTrue(coordinator.deleteDocument(LeafspanDocument(url: secondURL, kind: .markdown)))
+        XCTAssertEqual(coordinator.trashedItemCount, 2)
+        XCTAssertGreaterThan(coordinator.trashRevision, revAfterFirst)
+
+        let trashed = coordinator.trashedDocuments()
+        XCTAssertEqual(trashed.count, 2)
+        let alphaEntry = try XCTUnwrap(trashed.first(where: { $0.record.itemName == "Alpha.md" }))
+        let betaEntry = try XCTUnwrap(trashed.first(where: { $0.record.itemName == "Beta.md" }))
+
+        let revBeforeRestore = coordinator.trashRevision
+        let restored = try coordinator.restoreTrashedDocumentOrThrow(alphaEntry)
+        XCTAssertEqual(restored.restoredURL.standardizedFileURL, firstURL.standardizedFileURL)
+        XCTAssertEqual(coordinator.trashedItemCount, 1)
+        XCTAssertGreaterThan(coordinator.trashRevision, revBeforeRestore)
+        XCTAssertNil(coordinator.errorMessage)
+
+        let revBeforeDelete = coordinator.trashRevision
+        try coordinator.permanentlyDeleteTrashedDocumentOrThrow(betaEntry)
+        XCTAssertEqual(coordinator.trashedItemCount, 0)
+        XCTAssertGreaterThan(coordinator.trashRevision, revBeforeDelete)
+        XCTAssertNil(coordinator.errorMessage)
+    }
+
+    @MainActor
+    func testThrowingTrashOperationsSurfaceErrorsWithoutCorruptingWorkspaceErrorMessage() throws {
+        let root = try makeTempWorkspace()
+        let firstURL = root.appendingPathComponent("One.md")
+        let secondURL = root.appendingPathComponent("Two.md")
+        try "one\n".write(to: firstURL, atomically: true, encoding: .utf8)
+        try "two\n".write(to: secondURL, atomically: true, encoding: .utf8)
+
+        let coordinator = IPadWorkspaceCoordinator()
+        coordinator.openWorkspaceForUITest(root)
+        XCTAssertTrue(coordinator.deleteDocument(LeafspanDocument(url: firstURL, kind: .markdown)))
+        XCTAssertTrue(coordinator.deleteDocument(LeafspanDocument(url: secondURL, kind: .markdown)))
+        XCTAssertEqual(coordinator.trashedItemCount, 2)
+
+        let trashed = coordinator.trashedDocuments()
+        let oneEntry = try XCTUnwrap(trashed.first(where: { $0.record.itemName == "One.md" }))
+        // Remove the trashed payload on disk so restore fails with missingTrashedItem.
+        try FileManager.default.removeItem(at: oneEntry.trashedItemURL)
+
+        XCTAssertThrowsError(try coordinator.restoreTrashedDocumentOrThrow(oneEntry)) { error in
+            XCTAssertEqual(error as? LeafspanDocumentTrashError, .missingTrashedItem)
+        }
+        XCTAssertNil(coordinator.errorMessage)
+
+        // Permanently delete the broken entry explicitly, then empty remaining valid entry.
+        try coordinator.permanentlyDeleteTrashedDocumentOrThrow(oneEntry)
+        XCTAssertEqual(coordinator.trashedItemCount, 1)
+        let emptiedCount = try coordinator.emptyRecentlyDeletedOrThrow()
+        XCTAssertEqual(emptiedCount, 1)
+        XCTAssertEqual(coordinator.trashedItemCount, 0)
+        XCTAssertNil(coordinator.errorMessage)
+    }
 }

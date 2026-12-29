@@ -56,6 +56,7 @@ struct IPadSettingsView: View {
     @State private var pendingFeatureGuideFollowUp: IPadSettingsFeatureGuideFollowUp?
     @State private var exportedTemplateShare: IPadShareRequest?
     @State private var statusBanner: String?
+    @State private var errorTitle: String = String(localized: "Action Failed")
     @State private var errorMessage: String?
 
     private var isProActive: Bool {
@@ -127,10 +128,10 @@ struct IPadSettingsView: View {
                         let imported = try appearance.importCommunityTheme(from: fileURL)
                         showStatus(String(format: String(localized: "Imported theme \"%@\""), imported.name))
                     } catch {
-                        errorMessage = error.localizedDescription
+                        presentError(error.localizedDescription, title: String(localized: "Theme Error"))
                     }
                 case .failure(let error):
-                    errorMessage = error.localizedDescription
+                    presentError(error.localizedDescription, title: String(localized: "Theme Error"))
                 }
             }
             .sheet(isPresented: $showingFeatureGuide, onDismiss: {
@@ -157,14 +158,17 @@ struct IPadSettingsView: View {
                 IPadActivityView(items: request.items)
             }
             .alert(
-                String(localized: "Theme Error"),
+                errorTitle,
                 isPresented: Binding(get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } })
             ) {
                 Button(String(localized: "OK"), role: .cancel) { errorMessage = nil }
             } message: {
                 Text(errorMessage ?? "")
             }
-            .onAppear { appearance.reloadCommunityThemes() }
+            .onAppear {
+                appearance.reloadCommunityThemes()
+                workspace.refreshTrashedItemCount()
+            }
         }
     }
 
@@ -290,7 +294,7 @@ struct IPadSettingsView: View {
                     let starterURL = try appearance.exportStarterThemeTempURL()
                     exportedTemplateShare = IPadShareRequest(items: [starterURL])
                 } catch {
-                    errorMessage = error.localizedDescription
+                    presentError(error.localizedDescription, title: String(localized: "Theme Error"))
                 }
             } label: {
                 Label(String(localized: "Export Theme Template…"), systemImage: "square.and.arrow.up")
@@ -348,7 +352,7 @@ struct IPadSettingsView: View {
                     try appearance.deleteCommunityTheme(id: community.id)
                     showStatus(String(localized: "Removed theme"))
                 } catch {
-                    errorMessage = error.localizedDescription
+                    presentError(error.localizedDescription, title: String(localized: "Theme Error"))
                 }
             } label: {
                 Label(String(localized: "Delete"), systemImage: "trash")
@@ -457,7 +461,7 @@ struct IPadSettingsView: View {
                 HStack {
                     Label(String(localized: "Recently Deleted"), systemImage: "trash")
                     Spacer()
-                    let count = workspace.trashedDocuments().count
+                    let count = workspace.trashedItemCount
                     if count > 0 {
                         Text("\(count)")
                             .font(.subheadline)
@@ -478,7 +482,7 @@ struct IPadSettingsView: View {
                     Task {
                         let ok = await appLock.setAppLockEnabled(newValue)
                         if !ok, let err = appLock.lastErrorMessage, !err.isEmpty {
-                            errorMessage = err
+                            presentError(err)
                         }
                     }
                 }
@@ -631,7 +635,7 @@ struct IPadSettingsView: View {
             "Pro Active: \(isProActive)",
             "Workspaces: \(report.workspaceCount)",
             "Unresolved Conflicts: \(workspace.unresolvedCloudConflicts.count)",
-            "Recently Deleted Items: \(workspace.trashedDocuments().count)",
+            "Recently Deleted Items: \(workspace.trashedItemCount)",
             "Spotlight Enabled: \(spotlight.isIndexingEnabled && !appLock.isEnabled)",
             "Uploads Content: false",
             "Includes Document Bodies: false",
@@ -645,8 +649,13 @@ struct IPadSettingsView: View {
             try text.write(to: url, atomically: true, encoding: .utf8)
             exportedTemplateShare = IPadShareRequest(items: [url])
         } catch {
-            errorMessage = String(localized: "Diagnostics export failed")
+            presentError(String(localized: "Diagnostics export failed"))
         }
+    }
+
+    private func presentError(_ message: String, title: String = String(localized: "Action Failed")) {
+        errorTitle = title
+        errorMessage = message
     }
 
     private func showStatus(_ message: String) {

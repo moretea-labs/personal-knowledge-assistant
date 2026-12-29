@@ -9,6 +9,7 @@ struct IPadRecentlyDeletedView: View {
     @State private var items: [LeafspanTrashedDocument] = []
     @State private var showingEmptyConfirm = false
     @State private var statusBanner: String?
+    @State private var errorMessage: String?
 
     private static let byteFormatter: ByteCountFormatter = {
         let formatter = ByteCountFormatter()
@@ -91,6 +92,17 @@ struct IPadRecentlyDeletedView: View {
             }
         }
         .onAppear { reload() }
+        .onChange(of: workspace.trashRevision) { _, _ in
+            reload()
+        }
+        .alert(
+            String(localized: "Action Failed"),
+            isPresented: Binding(get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } })
+        ) {
+            Button(String(localized: "OK"), role: .cancel) { errorMessage = nil }
+        } message: {
+            Text(errorMessage ?? "")
+        }
     }
 
     @ViewBuilder
@@ -178,12 +190,16 @@ struct IPadRecentlyDeletedView: View {
                     return
                 }
             }
-            if let result = workspace.restoreTrashedDocument(entry) {
+            do {
+                let result = try workspace.restoreTrashedDocumentOrThrow(entry)
                 reload()
                 let message = result.disambiguated
                     ? String(format: String(localized: "Restored as %@"), result.restoredURL.lastPathComponent)
                     : String(localized: "Item restored")
                 showStatus(message)
+            } catch {
+                reload()
+                errorMessage = error.localizedDescription
             }
         }
     }
@@ -199,9 +215,13 @@ struct IPadRecentlyDeletedView: View {
                     return
                 }
             }
-            if workspace.permanentlyDeleteTrashedDocument(entry) {
+            do {
+                try workspace.permanentlyDeleteTrashedDocumentOrThrow(entry)
                 reload()
                 showStatus(String(localized: "Deleted permanently"))
+            } catch {
+                reload()
+                errorMessage = error.localizedDescription
             }
         }
     }
@@ -219,10 +239,15 @@ struct IPadRecentlyDeletedView: View {
                     return
                 }
             }
-            let count = workspace.emptyRecentlyDeleted()
-            reload()
-            if count > 0 {
-                showStatus(String(format: String(localized: "Permanently deleted %d items"), count))
+            do {
+                let count = try workspace.emptyRecentlyDeletedOrThrow()
+                reload()
+                if count > 0 {
+                    showStatus(String(format: String(localized: "Permanently deleted %d items"), count))
+                }
+            } catch {
+                reload()
+                errorMessage = error.localizedDescription
             }
         }
     }
