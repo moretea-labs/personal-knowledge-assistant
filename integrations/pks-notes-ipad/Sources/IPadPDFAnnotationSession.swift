@@ -24,9 +24,13 @@ final class IPadPDFPendingFlushCoordinator {
 
     func waitForPendingFlushes(at url: URL) async {
         let pathKey = url.standardizedFileURL.path
-        while let pending = tasksByPath[pathKey]?.values, !pending.isEmpty {
-            for task in Array(pending) {
+        while let pending = tasksByPath[pathKey], !pending.isEmpty {
+            for (token, task) in pending {
                 await task.value
+                tasksByPath[pathKey]?[token] = nil
+            }
+            if tasksByPath[pathKey]?.isEmpty == true {
+                tasksByPath.removeValue(forKey: pathKey)
             }
         }
     }
@@ -83,6 +87,29 @@ final class IPadPDFAnnotationSession: ObservableObject {
     func cancelTasks() {
         statusTask?.cancel()
         statusTask = nil
+    }
+
+    func discardPendingSave() {
+        saveTask?.cancel()
+        saveTask = nil
+        saveGeneration &+= 1
+        hasPendingSave = false
+        pendingSaveTargetURL = nil
+    }
+
+    @discardableResult
+    func rebasePendingSave(from oldRoot: URL, to newRoot: URL) -> URL? {
+        guard hasPendingSave,
+              let currentTarget = pendingSaveTargetURL,
+              LeafspanWorkspacePathUtilities.isSameOrDescendant(currentTarget, of: oldRoot),
+              let rebased = LeafspanWorkspacePathUtilities.rebasedURL(for: currentTarget, oldRoot: oldRoot, newRoot: newRoot) else {
+            return nil
+        }
+        saveTask?.cancel()
+        saveTask = nil
+        saveGeneration &+= 1
+        pendingSaveTargetURL = rebased
+        return rebased
     }
 
     func scheduleSave(
@@ -353,5 +380,66 @@ enum IPadPDFStudyNoteTarget: Equatable {
             return .handwritten(currentURL)
         }
         return .markdown(currentURL)
+    }
+}
+
+struct IPadPDFDocumentLocationModifier: ViewModifier {
+    let url: URL
+    let scenePhase: ScenePhase
+    @Binding var loadedDocumentURL: URL?
+    @Binding var suppressDisappearSave: Bool
+    @Binding var pagePersistTask: Task<Void, Never>?
+    let document: PDFDocument?
+    let annotations: IPadPDFAnnotationSession
+    let onFlushPagePersist: () -> Void
+    let onDidRestore: (URL) -> Void
+
+    func body(content: Content) -> some View {
+        content
+            .onDisappear {
+                if !suppressDisappearSave {
+                    onFlushPagePersist()
+                    annotations.flushPendingSave(document, to: loadedDocumentURL ?? url)
+                }
+            }
+            .onChange(of: scenePhase) { _, phase in
+                if (phase == .background || phase == .inactive), !suppressDisappearSave {
+                    onFlushPagePersist()
+                    annotations.flushPendingSave(document, to: loadedDocumentURL ?? url)
+                }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .leafspanDocumentFlushPendingEdits)) { notification in
+                let targetURL = loadedDocumentURL ?? url
+                let flush = IPadDocumentLocationChange.matchesFlushNotification(notification, documentURL: targetURL)
+                guard flush.matches, !flush.isRelocation, !suppressDisappearSave else {
+                    return
+                }
+                onFlushPagePersist()
+                annotations.flushPendingSave(document, to: targetURL)
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .leafspanDocumentLocationDidChange)) { notification in
+                let activeURL = loadedDocumentURL ?? url
+                guard let change = IPadDocumentLocationChange.match(from: notification, documentURL: activeURL) else {
+                    return
+                }
+                pagePersistTask?.cancel()
+                pagePersistTask = nil
+                if let rebased = change.rebasedURL {
+                    loadedDocumentURL = rebased
+                    _ = annotations.rebasePendingSave(from: change.oldURL, to: change.newURL ?? rebased)
+                    annotations.flushPendingSave(document, to: rebased)
+                    suppressDisappearSave = true
+                } else {
+                    suppressDisappearSave = true
+                    annotations.discardPendingSave()
+                }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .leafspanDocumentDidRestore)) { notification in
+                guard let restoredURL = notification.object as? URL,
+                      restoredURL.standardizedFileURL.path == url.standardizedFileURL.path else {
+                    return
+                }
+                onDidRestore(restoredURL)
+            }
     }
 }

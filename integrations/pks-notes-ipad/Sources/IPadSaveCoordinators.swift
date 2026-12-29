@@ -823,7 +823,16 @@ enum IPadWorkspaceSaveLifecycle {
         IPadExternalMindMapImportDraftCache.shared.invalidateSubtree(url: std)
     }
 
+    static func flushPendingEditsBeforeRelocation(inScope url: URL) {
+        NotificationCenter.default.post(
+            name: .leafspanDocumentFlushPendingEdits,
+            object: url.standardizedFileURL,
+            userInfo: ["isRelocation": true]
+        )
+    }
+
     static func performRelocation(from oldURL: URL, to newURL: URL) throws {
+        flushPendingEditsBeforeRelocation(inScope: oldURL)
         let mdRelocation = IPadMarkdownSaveCoordinator.shared.prepareRelocation(from: oldURL, to: newURL)
         let inkRelocation = IPadInkPackageSaveCoordinator.shared.prepareRelocation(from: oldURL, to: newURL)
         try LeafspanCoordinatedFileIO.coordinatedMove(from: oldURL, to: newURL)
@@ -1009,5 +1018,35 @@ enum IPadWorkspaceSaveLifecycle {
             }
         }
         LeafspanPDFBookmarkStore.shared.migrateBookmarks(fromPath: oldPath, toPath: newPath)
+    }
+}
+
+struct IPadDocumentLocationChange: Equatable, Sendable {
+    let oldURL: URL
+    let newURL: URL?
+    let rebasedURL: URL?
+
+    static func match(from notification: Notification, documentURL: URL) -> IPadDocumentLocationChange? {
+        guard let oldURL = notification.userInfo?["oldURL"] as? URL,
+              LeafspanWorkspacePathUtilities.isSameOrDescendant(documentURL, of: oldURL) else {
+            return nil
+        }
+        let newURL = notification.userInfo?["newURL"] as? URL
+        let rebasedURL = newURL.flatMap {
+            LeafspanWorkspacePathUtilities.rebasedURL(for: documentURL, oldRoot: oldURL, newRoot: $0)
+        }
+        return IPadDocumentLocationChange(oldURL: oldURL, newURL: newURL, rebasedURL: rebasedURL)
+    }
+
+    static func matchesFlushNotification(
+        _ notification: Notification,
+        documentURL: URL
+    ) -> (matches: Bool, isRelocation: Bool) {
+        guard let scopeURL = notification.object as? URL,
+              LeafspanWorkspacePathUtilities.isSameOrDescendant(documentURL, of: scopeURL) else {
+            return (false, false)
+        }
+        let isRelocation = (notification.userInfo?["isRelocation"] as? Bool) == true
+        return (true, isRelocation)
     }
 }

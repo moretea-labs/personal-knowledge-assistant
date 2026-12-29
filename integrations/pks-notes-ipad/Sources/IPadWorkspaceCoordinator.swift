@@ -910,16 +910,17 @@ final class IPadWorkspaceCoordinator: ObservableObject {
 
     @discardableResult
     private func applyRelocationState(of document: LeafspanDocument, to destination: URL, selectImmediately: Bool = false) -> LeafspanDocument {
-        let wasSelected = selectedDocument?.id == document.id
-        let selectedDescendant = LeafspanWorkspacePathUtilities.isDescendant(selectedDocument?.url, ofFolder: document.url)
-        reconcileDocumentLocationChange(from: document.url, to: destination)
-        let rebasedChildren = LeafspanWorkspacePathUtilities.rebasedSubtree(document.children, oldRoot: document.url, newRoot: destination)
-        let relocated = LeafspanDocument(url: destination, kind: document.kind, children: rebasedChildren, modifiedAt: Date())
-        applyLocalReplace(old: document, with: relocated)
+        let sourceDoc = self.document(at: document.url) ?? document
+        let wasSelected = selectedDocument?.id == sourceDoc.id
+        let selectedDescendant = LeafspanWorkspacePathUtilities.isDescendant(selectedDocument?.url, ofFolder: sourceDoc.url)
+        reconcileDocumentLocationChange(from: sourceDoc.url, to: destination)
+        let rebasedChildren = LeafspanWorkspacePathUtilities.rebasedSubtree(sourceDoc.children, oldRoot: sourceDoc.url, newRoot: destination)
+        let relocated = LeafspanDocument(url: destination, kind: sourceDoc.kind, children: rebasedChildren, modifiedAt: Date())
+        applyLocalReplace(old: sourceDoc, with: relocated)
         if wasSelected || selectImmediately {
             selectedDocument = relocated
         } else if selectedDescendant, let currentSel = selectedDocument,
-                  let migrated = LeafspanWorkspacePathUtilities.rebasedURL(for: currentSel.url, oldRoot: document.url, newRoot: destination) {
+                  let migrated = LeafspanWorkspacePathUtilities.rebasedURL(for: currentSel.url, oldRoot: sourceDoc.url, newRoot: destination) {
             selectedDocument = self.document(at: migrated) ?? LeafspanDocument(url: migrated, kind: currentSel.kind)
         }
         return relocated

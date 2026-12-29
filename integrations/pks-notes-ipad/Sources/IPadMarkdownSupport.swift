@@ -751,3 +751,52 @@ struct IPadMarkdownCompactMoreMenu<OutlinePopover: View, GraphPopover: View>: Vi
         }
     }
 }
+
+struct IPadMarkdownDocumentLocationModifier: ViewModifier {
+    let url: URL
+    let scenePhase: ScenePhase
+    let isDirty: Bool
+    let loadFailed: Bool
+    @Binding var suppressDisappearSave: Bool
+    @Binding var autosaveTask: Task<Void, Never>?
+    let onSave: () -> Void
+    let onStopLiveVoice: () -> Void
+    let onDidRestore: () -> Void
+
+    func body(content: Content) -> some View {
+        content
+            .onReceive(NotificationCenter.default.publisher(for: .leafspanDocumentFlushPendingEdits)) { notification in
+                guard IPadDocumentLocationChange.matchesFlushNotification(notification, documentURL: url).matches else {
+                    return
+                }
+                autosaveTask?.cancel()
+                autosaveTask = nil
+                if isDirty && !loadFailed && !suppressDisappearSave {
+                    onSave()
+                }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .leafspanDocumentLocationDidChange)) { notification in
+                guard IPadDocumentLocationChange.match(from: notification, documentURL: url) != nil else {
+                    return
+                }
+                suppressDisappearSave = true
+                autosaveTask?.cancel()
+                autosaveTask = nil
+                onStopLiveVoice()
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .leafspanDocumentDidRestore)) { notification in
+                guard let restoredURL = notification.object as? URL,
+                      restoredURL.standardizedFileURL.path == url.standardizedFileURL.path else {
+                    return
+                }
+                onDidRestore()
+            }
+            .onChange(of: scenePhase) { _, phase in
+                if (phase == .background || phase == .inactive),
+                   isDirty && !loadFailed && !suppressDisappearSave {
+                    autosaveTask?.cancel()
+                    onSave()
+                }
+            }
+    }
+}

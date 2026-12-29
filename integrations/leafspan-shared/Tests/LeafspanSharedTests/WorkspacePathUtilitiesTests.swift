@@ -11,6 +11,11 @@ final class WorkspacePathUtilitiesTests: XCTestCase {
         XCTAssertFalse(LeafspanWorkspacePathUtilities.isDescendant(root, ofFolder: root))
         XCTAssertFalse(LeafspanWorkspacePathUtilities.isDescendant(sibling, ofFolder: root))
 
+        XCTAssertFalse(LeafspanWorkspacePathUtilities.isSameOrDescendant(nil, of: root))
+        XCTAssertTrue(LeafspanWorkspacePathUtilities.isSameOrDescendant(root, of: root))
+        XCTAssertTrue(LeafspanWorkspacePathUtilities.isSameOrDescendant(root.appendingPathComponent("sub/note.md"), of: root))
+        XCTAssertFalse(LeafspanWorkspacePathUtilities.isSameOrDescendant(sibling, of: root))
+
         XCTAssertNil(LeafspanWorkspacePathUtilities.relativeLocator(for: root, in: nil))
         XCTAssertNil(LeafspanWorkspacePathUtilities.relativeLocator(for: root, in: root))
         XCTAssertNil(LeafspanWorkspacePathUtilities.relativeLocator(for: sibling, in: root))

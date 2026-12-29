@@ -34,6 +34,7 @@ struct PDFFilePreview: View {
     @State private var isCompactHUDVisible = false
     @State private var pagePersistTask: Task<Void, Never>?
     @State private var loadFailed = false
+    @State private var suppressDisappearSave = false
     @State private var pdfReloadToken = 0
     @State private var copiedReference = false
     @State private var pdfOutlineItems: [IPadPDFOutlineItem] = []
@@ -172,6 +173,7 @@ struct PDFFilePreview: View {
             }
         }
         .task(id: "\(url.standardizedFileURL.path)#\(pdfReloadToken)") {
+            suppressDisappearSave = false
             let targetURL = url.standardizedFileURL
             if let previousURL = loadedDocumentURL,
                previousURL.standardizedFileURL.path != targetURL.path {
@@ -203,6 +205,8 @@ struct PDFFilePreview: View {
             pendingPageReference = nil
             let prefKey = studyNotePreferenceKey
             let storedPath = UserDefaults.standard.string(forKey: prefKey)
+            await IPadPDFPendingFlushCoordinator.shared.waitForPendingFlushes(at: targetURL)
+            guard !Task.isCancelled else { return }
             let loadedResult = await Task.detached(priority: .userInitiated) {
                 IPadPDFDocumentHelpers.loadDocumentAndMetadata(
                     url: targetURL,
@@ -283,38 +287,24 @@ struct PDFFilePreview: View {
             annotations.cancelTasks()
             highlightsFollowUp.cancelPending()
             dictationFollowUp.cancelPending()
-            flushPendingPagePersistIfNeeded()
-            annotations.flushPendingSave(document, to: loadedDocumentURL ?? url)
             onStudyModeChange?(false)
             onCompactHUDVisibilityChange?(false)
         }
         .modifier(IPadPDFMindMapProjectionModifier(isPresented: $showsMindMapProjectionSheet, pdfURL: url, studyNoteURL: studyNoteURL, document: document, workspaceRoot: workspaceRoot, appLock: appLock, studyNoteError: $studyNoteError, onOpenCreated: { performCreateMindMapFromPDF(options: $0) }, onSynced: { syncedURL in foundation.updateSession(document: workspace.document(at: syncedURL) ?? LeafspanDocument(url: syncedURL, kind: .markdown)) { $0.presentationMode = .mindMap }; chooseStudyNote(syncedURL) }, onShowStatus: { annotations.showStatus($0) }))
-        .onChange(of: scenePhase) { _, phase in
-            if phase == .background || phase == .inactive {
-                flushPendingPagePersistIfNeeded()
-                annotations.flushPendingSave(document, to: loadedDocumentURL ?? url)
+        .modifier(
+            IPadPDFDocumentLocationModifier(
+                url: url, scenePhase: scenePhase, loadedDocumentURL: $loadedDocumentURL,
+                suppressDisappearSave: $suppressDisappearSave, pagePersistTask: $pagePersistTask,
+                document: document, annotations: annotations, onFlushPagePersist: flushPendingPagePersistIfNeeded
+            ) { restoredURL in
+                IPadPDFDocumentMemoryCache.shared.invalidate(url: restoredURL)
+                IPadShelfThumbnailCache.shared.invalidate(url: restoredURL)
+                annotations.reset(highlights: [])
+                document = nil
+                loadedDocumentURL = nil
+                pdfReloadToken &+= 1
             }
-        }
-        .onReceive(NotificationCenter.default.publisher(for: .leafspanDocumentFlushPendingEdits)) { notification in
-            guard let targetURL = notification.object as? URL,
-                  targetURL.standardizedFileURL.path == url.standardizedFileURL.path else {
-                return
-            }
-            flushPendingPagePersistIfNeeded()
-            annotations.flushPendingSave(document, to: loadedDocumentURL ?? url)
-        }
-        .onReceive(NotificationCenter.default.publisher(for: .leafspanDocumentDidRestore)) { notification in
-            guard let restoredURL = notification.object as? URL,
-                  restoredURL.standardizedFileURL.path == url.standardizedFileURL.path else {
-                return
-            }
-            IPadPDFDocumentMemoryCache.shared.invalidate(url: restoredURL)
-            IPadShelfThumbnailCache.shared.invalidate(url: restoredURL)
-            annotations.reset(highlights: [])
-            document = nil
-            loadedDocumentURL = nil
-            pdfReloadToken &+= 1
-        }
+        )
         .onChange(of: colorScheme) { _, _ in
             darkComfortSessionOverride = nil
         }

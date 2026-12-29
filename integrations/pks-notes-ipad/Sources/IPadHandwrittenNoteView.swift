@@ -71,6 +71,7 @@ struct IPadHandwrittenNoteView: View {
     @State private var pageLoadErrorIsCloudEvicted = false
     @State private var packageIntegrityReport: LeafspanInkPackageIntegrityReport?
     @State private var packageReloadToken = 0
+    @State private var suppressDisappearSave = false
     @State private var statusMessage: String?
     @State private var isExporting = false
     @State private var showsPagesPopover = false
@@ -455,6 +456,7 @@ struct IPadHandwrittenNoteView: View {
             }
         }
         .task(id: "\(url.standardizedFileURL.path)#\(packageReloadToken)") {
+            suppressDisappearSave = false
             inkState.inputPolicy.fingerDraws = UIDevice.current.userInterfaceIdiom == .phone ? true : fingerDrawsPreference
             inkState.usesPixelEraser = pixelEraserPreference
             inkState.autoReturnFromEraser = eraserAutoReturnPreference
@@ -490,7 +492,9 @@ struct IPadHandwrittenNoteView: View {
             programmaticInkResetTask?.cancel()
             programmaticInkResetTask = nil
             audioTimelineController.stopAll()
-            flushCurrentPageSync()
+            if !suppressDisappearSave {
+                flushCurrentPageSync()
+            }
         }
         .onChange(of: showsPagesPopover) { _, isPresented in
             if isPresented {
@@ -505,7 +509,9 @@ struct IPadHandwrittenNoteView: View {
         .onChange(of: scenePhase) { _, phase in
             if phase == .background || phase == .inactive {
                 saveTask?.cancel()
-                flushCurrentPageSync()
+                if !suppressDisappearSave {
+                    flushCurrentPageSync()
+                }
             }
             if phase == .background {
                 audioTimelineController.handleDidEnterBackground()
@@ -525,12 +531,29 @@ struct IPadHandwrittenNoteView: View {
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: .leafspanDocumentFlushPendingEdits)) { notification in
-            guard let targetURL = notification.object as? URL,
-                  targetURL.standardizedFileURL.path == url.standardizedFileURL.path else {
+            guard IPadDocumentLocationChange.matchesFlushNotification(notification, documentURL: url).matches else {
                 return
             }
             saveTask?.cancel()
-            flushCurrentPageSync()
+            saveTask = nil
+            if !suppressDisappearSave {
+                flushCurrentPageSync()
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .leafspanDocumentLocationDidChange)) { notification in
+            guard IPadDocumentLocationChange.match(from: notification, documentURL: url) != nil else {
+                return
+            }
+            suppressDisappearSave = true
+            saveTask?.cancel()
+            saveTask = nil
+            pageLoadTask?.cancel()
+            ocrTask?.cancel()
+            ocrTask = nil
+            backgroundOCRTask?.cancel()
+            backgroundOCRTask = nil
+            packageGeneration &+= 1
+            audioTimelineController.stopAll()
         }
         .onReceive(NotificationCenter.default.publisher(for: .leafspanDocumentDidRestore)) { notification in
             guard let restoredURL = notification.object as? URL,
@@ -1518,6 +1541,7 @@ struct IPadHandwrittenNoteView: View {
         invalidating targetURL: URL,
         _ write: @escaping @MainActor (LeafspanInkPackageStore) async throws -> Void
     ) {
+        guard !suppressDisappearSave else { return }
         IPadInkPackageSaveCoordinator.shared.enqueueWrite(for: targetURL) { resolvedURL in
             try await write(LeafspanInkPackageStore(rootURL: resolvedURL))
         } onError: { error in
@@ -2002,7 +2026,8 @@ struct IPadHandwrittenNoteView: View {
         saveTask?.cancel()
         // While a page is loading nothing is loaded: those strokes belong to no layer yet
         // and would otherwise be written to the page being loaded.
-        guard let layer = loadedLayer,
+        guard !suppressDisappearSave,
+              let layer = loadedLayer,
               let scheduledDoc = descriptor else { return }
         let generation = packageGeneration
         let targetURL = url

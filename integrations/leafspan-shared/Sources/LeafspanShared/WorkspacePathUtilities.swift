@@ -37,6 +37,13 @@ public enum LeafspanWorkspacePathUtilities: Sendable {
         }
     }
 
+    public static func isSameOrDescendant(_ url: URL?, of scopeURL: URL) -> Bool {
+        guard let url else { return false }
+        return pathAndPrefixCandidates(for: url, root: scopeURL).contains { candidate in
+            candidate.path == candidate.rootPath || candidate.path.hasPrefix(candidate.rootPrefix)
+        }
+    }
+
     public static func relativeLocator(for url: URL, in root: URL?) -> String? {
         guard let root else { return nil }
         for candidate in pathAndPrefixCandidates(for: url, root: root) where candidate.path.hasPrefix(candidate.rootPrefix) {

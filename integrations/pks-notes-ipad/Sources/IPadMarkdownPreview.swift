@@ -56,6 +56,7 @@ struct MarkdownFilePreview: View {
     @State private var scrollToInsertionRange: NSRange?
     @State private var findSession = IPadMarkdownFindSession()
     @State private var isFocusMode = false
+    @State private var suppressDisappearSave = false
     @AppStorage(LeafspanMarkdownEditorEngineMode.userDefaultsKey)
     private var editorEngineModeRaw = LeafspanMarkdownEditorEngineMode.livePreview.rawValue
 
@@ -369,30 +370,27 @@ struct MarkdownFilePreview: View {
                 Text(String(format: String(localized: "This file changed on disk, so your edits were saved as a conflict copy: %@."), conflictCopyURL.lastPathComponent))
             }
         }
-        .onReceive(NotificationCenter.default.publisher(for: .leafspanDocumentFlushPendingEdits)) { notification in
-            guard let targetURL = notification.object as? URL,
-                  targetURL.standardizedFileURL.path == url.standardizedFileURL.path else {
-                return
-            }
-            autosaveTask?.cancel()
-            autosaveTask = nil
-            if document.isDirty && !loadFailed {
-                save()
-            }
-        }
-        .onReceive(NotificationCenter.default.publisher(for: .leafspanDocumentDidRestore)) { notification in
-            guard let restoredURL = notification.object as? URL,
-                  restoredURL.standardizedFileURL.path == url.standardizedFileURL.path else {
-                return
-            }
-            autosaveTask?.cancel()
-            autosaveTask = nil
-            IPadMarkdownMemoryCache.shared.invalidate(url: url)
-            findSession.resetForDocumentChange()
-            loadedURL = nil
-            document = LeafspanMarkdownDocumentState()
-            reloadToken &+= 1
-        }
+        .modifier(
+            IPadMarkdownDocumentLocationModifier(
+                url: url,
+                scenePhase: scenePhase,
+                isDirty: document.isDirty,
+                loadFailed: loadFailed,
+                suppressDisappearSave: $suppressDisappearSave,
+                autosaveTask: $autosaveTask,
+                onSave: save,
+                onStopLiveVoice: stopLiveVoiceCapture,
+                onDidRestore: {
+                    autosaveTask?.cancel()
+                    autosaveTask = nil
+                    IPadMarkdownMemoryCache.shared.invalidate(url: url)
+                    findSession.resetForDocumentChange()
+                    loadedURL = nil
+                    document = LeafspanMarkdownDocumentState()
+                    reloadToken &+= 1
+                }
+            )
+        )
         .sheet(item: $presentedConflictItem) { item in
             IPadCloudConflictDetailSheet(
                 item: item,
@@ -423,13 +421,14 @@ struct MarkdownFilePreview: View {
             autosaveTask?.cancel()
             stopLiveVoiceCapture()
             modalCoordinator.clearAll()
-            if document.isDirty && !loadFailed {
+            if document.isDirty && !loadFailed && !suppressDisappearSave {
                 save()
             }
             mindMapUndoTarget.reset(undoManager: undoManager)
             commandTarget.clear()
         }
         .onChange(of: url) { _, _ in
+            suppressDisappearSave = false
             stopLiveVoiceCapture()
             findSession.resetForDocumentChange()
         }
@@ -451,12 +450,6 @@ struct MarkdownFilePreview: View {
         .onChange(of: findSession.useRegex) { _, _ in
             if let first = findSession.resetForQueryOrCaseChange(in: document.draft) {
                 scrollToInsertionRange = first
-            }
-        }
-        .onChange(of: scenePhase) { _, phase in
-            if (phase == .background || phase == .inactive), document.isDirty && !loadFailed {
-                autosaveTask?.cancel()
-                save()
             }
         }
     }
@@ -781,11 +774,11 @@ struct MarkdownFilePreview: View {
 
     private func scheduleAutosave() {
         autosaveTask?.cancel()
-        guard document.isDirty, !loadFailed else { return }
+        guard document.isDirty, !loadFailed, !suppressDisappearSave else { return }
 
         autosaveTask = Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(650))
-            guard !Task.isCancelled, document.isDirty, !loadFailed else { return }
+            guard !Task.isCancelled, document.isDirty, !loadFailed, !suppressDisappearSave else { return }
             save()
         }
     }

@@ -4554,4 +4554,249 @@ final class LeafspanIPadLifecycleTests: XCTestCase {
         IPadWorkspaceSaveLifecycle.migrateStudyNotePreferences(fromPath: renamedURL.path, toPath: nil)
         XCTAssertTrue(LeafspanPDFBookmarkStore.shared.loadBookmarks(for: renamedURL).isEmpty)
     }
+
+    func testDocumentLocationChangeMatcherHandlesExactSubtreeRelocationAndDeletion() {
+        let folderA = tempWorkspace.appendingPathComponent("FolderA", isDirectory: true)
+        let folderB = tempWorkspace.appendingPathComponent("FolderB", isDirectory: true)
+        let noteURL = folderA.appendingPathComponent("Sub/Note.md")
+        let siblingURL = tempWorkspace.appendingPathComponent("FolderA-Sibling/Note.md")
+
+        let flushRelocation = Notification(
+            name: .leafspanDocumentFlushPendingEdits,
+            object: folderA.standardizedFileURL,
+            userInfo: ["isRelocation": true]
+        )
+        let noteFlush = IPadDocumentLocationChange.matchesFlushNotification(flushRelocation, documentURL: noteURL)
+        XCTAssertTrue(noteFlush.matches)
+        XCTAssertTrue(noteFlush.isRelocation)
+        XCTAssertFalse(IPadDocumentLocationChange.matchesFlushNotification(flushRelocation, documentURL: siblingURL).matches)
+
+        let relocateNote = Notification(
+            name: .leafspanDocumentLocationDidChange,
+            object: nil,
+            userInfo: ["oldURL": folderA.standardizedFileURL, "newURL": folderB.standardizedFileURL]
+        )
+        let matchedRelocation = IPadDocumentLocationChange.match(from: relocateNote, documentURL: noteURL)
+        XCTAssertEqual(matchedRelocation?.rebasedURL, folderB.appendingPathComponent("Sub/Note.md").standardizedFileURL)
+        XCTAssertNil(IPadDocumentLocationChange.match(from: relocateNote, documentURL: siblingURL))
+
+        let deleteNote = Notification(
+            name: .leafspanDocumentLocationDidChange,
+            object: nil,
+            userInfo: ["oldURL": folderA.standardizedFileURL]
+        )
+        let matchedDeletion = IPadDocumentLocationChange.match(from: deleteNote, documentURL: noteURL)
+        XCTAssertNotNil(matchedDeletion)
+        XCTAssertNil(matchedDeletion?.newURL)
+        XCTAssertNil(matchedDeletion?.rebasedURL)
+    }
+
+    func testFolderRelocationFlushesDirtyMarkdownSubscriberBeforeMoveWithoutGhostFile() async throws {
+        IPadMarkdownMemoryCache.shared.evictAll()
+        let coordinator = IPadWorkspaceCoordinator()
+        coordinator.openWorkspaceForUITest(tempWorkspace)
+        await waitUntilScanned(coordinator)
+
+        let folderA = try XCTUnwrap(coordinator.createNewFolder(name: "FolderA"))
+        let note = try XCTUnwrap(coordinator.createNewNote(title: "Note", inDirectory: folderA.url, initialContent: "# Disk Initial"))
+        let originalURL = note.url
+        var dirtyState = try IPadCoordinatedFileReader.loadMarkdown(from: originalURL)
+        dirtyState.updateDraft("# Unsaved Editor Draft")
+        var suppressDisappearSave = false
+
+        let flushObserver = NotificationCenter.default.addObserver(
+            forName: .leafspanDocumentFlushPendingEdits,
+            object: nil,
+            queue: nil
+        ) { notification in
+            guard IPadDocumentLocationChange.matchesFlushNotification(notification, documentURL: originalURL).matches,
+                  !suppressDisappearSave else { return }
+            IPadMarkdownSaveCoordinator.shared.enqueueSave(dirtyState, for: originalURL)
+        }
+        let locationObserver = NotificationCenter.default.addObserver(
+            forName: .leafspanDocumentLocationDidChange,
+            object: nil,
+            queue: nil
+        ) { notification in
+            guard IPadDocumentLocationChange.match(from: notification, documentURL: originalURL) != nil else { return }
+            suppressDisappearSave = true
+        }
+        defer {
+            NotificationCenter.default.removeObserver(flushObserver)
+            NotificationCenter.default.removeObserver(locationObserver)
+        }
+
+        coordinator.renameDocument(folderA, to: "FolderB")
+        XCTAssertTrue(suppressDisappearSave)
+
+        // Simulate SwiftUI tearing down the stale view after relocation.
+        if !suppressDisappearSave {
+            IPadMarkdownSaveCoordinator.shared.enqueueSave(dirtyState, for: originalURL)
+        }
+
+        let finalURL = tempWorkspace.appendingPathComponent("FolderB/Note.md")
+        await IPadMarkdownSaveCoordinator.shared.waitForPendingSaves(at: originalURL)
+        await IPadMarkdownSaveCoordinator.shared.waitForPendingSaves(at: finalURL)
+        try await Task.sleep(for: .milliseconds(80))
+
+        XCTAssertFalse(FileManager.default.fileExists(atPath: originalURL.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: folderA.url.path))
+        XCTAssertEqual(try String(contentsOf: finalURL, encoding: .utf8), "# Unsaved Editor Draft")
+
+        // Now verify deleting the moved folder suppresses stale disappear save and does not resurrect.
+        suppressDisappearSave = false
+        var secondDirty = try IPadCoordinatedFileReader.loadMarkdown(from: finalURL)
+        secondDirty.updateDraft("# Should Not Resurrect")
+        let deleteLocationObserver = NotificationCenter.default.addObserver(
+            forName: .leafspanDocumentLocationDidChange,
+            object: nil,
+            queue: nil
+        ) { notification in
+            guard IPadDocumentLocationChange.match(from: notification, documentURL: finalURL) != nil else { return }
+            suppressDisappearSave = true
+        }
+        defer { NotificationCenter.default.removeObserver(deleteLocationObserver) }
+
+        let folderB = try XCTUnwrap(coordinator.document(at: tempWorkspace.appendingPathComponent("FolderB", isDirectory: true)))
+        XCTAssertTrue(coordinator.deleteDocument(folderB))
+        XCTAssertTrue(suppressDisappearSave)
+        if !suppressDisappearSave {
+            IPadMarkdownSaveCoordinator.shared.enqueueSave(secondDirty, for: finalURL)
+        }
+        try await Task.sleep(for: .milliseconds(80))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: finalURL.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: folderB.url.path))
+    }
+
+    func testHandwrittenRelocationAndDeletionGuardsPreventGhostAndResurrection() async throws {
+        let coordinator = IPadWorkspaceCoordinator()
+        coordinator.openWorkspaceForUITest(tempWorkspace)
+        await waitUntilScanned(coordinator)
+
+        let folderA = try XCTUnwrap(coordinator.createNewFolder(name: "InkFolderA"))
+        let sketchRaw = await coordinator.createNewHandwrittenNote(title: "Sketch", inDirectory: folderA.url, selectImmediately: false)
+        let sketch = try XCTUnwrap(sketchRaw)
+        let originalURL = sketch.url
+        let pageID = LeafspanInkPageID(rawValue: "page-1")
+        let layer = LeafspanInkLayerDescriptor(id: LeafspanInkLayerID(rawValue: "layer-page-1"), pageID: pageID)
+        var suppressDisappearSave = false
+
+        let flushObserver = NotificationCenter.default.addObserver(
+            forName: .leafspanDocumentFlushPendingEdits,
+            object: nil,
+            queue: nil
+        ) { notification in
+            guard IPadDocumentLocationChange.matchesFlushNotification(notification, documentURL: originalURL).matches,
+                  !suppressDisappearSave else { return }
+            IPadInkPackageSaveCoordinator.shared.enqueueWrite(for: originalURL) { resolvedURL in
+                try await LeafspanInkPackageStore(rootURL: resolvedURL).savePayload(Data("flushed-ink".utf8), for: layer)
+            }
+        }
+        let locationObserver = NotificationCenter.default.addObserver(
+            forName: .leafspanDocumentLocationDidChange,
+            object: nil,
+            queue: nil
+        ) { notification in
+            guard IPadDocumentLocationChange.match(from: notification, documentURL: originalURL) != nil else { return }
+            suppressDisappearSave = true
+        }
+        defer {
+            NotificationCenter.default.removeObserver(flushObserver)
+            NotificationCenter.default.removeObserver(locationObserver)
+        }
+
+        coordinator.renameDocument(folderA, to: "InkFolderB")
+        XCTAssertTrue(suppressDisappearSave)
+
+        let movedURL = tempWorkspace.appendingPathComponent("InkFolderB/Sketch.leafnote", isDirectory: true)
+        await IPadInkPackageSaveCoordinator.shared.waitForPendingWrites(at: originalURL)
+        await IPadInkPackageSaveCoordinator.shared.waitForPendingWrites(at: movedURL)
+        try await Task.sleep(for: .milliseconds(80))
+
+        XCTAssertFalse(FileManager.default.fileExists(atPath: originalURL.path))
+        let loaded = try await LeafspanInkPackageStore(rootURL: movedURL).loadPayload(for: layer)
+        XCTAssertEqual(String(data: try XCTUnwrap(loaded), encoding: .utf8), "flushed-ink")
+
+        // Delete the moved package and verify teardown write is suppressed.
+        suppressDisappearSave = false
+        let deleteObserver = NotificationCenter.default.addObserver(
+            forName: .leafspanDocumentLocationDidChange,
+            object: nil,
+            queue: nil
+        ) { notification in
+            guard IPadDocumentLocationChange.match(from: notification, documentURL: movedURL) != nil else { return }
+            suppressDisappearSave = true
+        }
+        defer { NotificationCenter.default.removeObserver(deleteObserver) }
+
+        let movedDoc = try XCTUnwrap(coordinator.document(at: movedURL))
+        XCTAssertTrue(coordinator.deleteDocument(movedDoc))
+        XCTAssertTrue(suppressDisappearSave)
+        if !suppressDisappearSave {
+            IPadInkPackageSaveCoordinator.shared.enqueueWrite(for: movedURL) { resolvedURL in
+                try await LeafspanInkPackageStore(rootURL: resolvedURL).savePayload(Data("resurrected".utf8), for: layer)
+            }
+        }
+        await IPadInkPackageSaveCoordinator.shared.waitForPendingWrites(at: movedURL)
+        try await Task.sleep(for: .milliseconds(80))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: movedURL.path))
+    }
+
+    @MainActor
+    func testPDFAnnotationSessionDiscardAndRebaseAcrossDeleteAndRelocation() async throws {
+        let renderer = UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 300, height: 400))
+        let pdfData = renderer.pdfData { ctx in ctx.beginPage() }
+        let doc = try XCTUnwrap(PDFDocument(data: pdfData))
+        let oldFolder = tempWorkspace.appendingPathComponent("PDFFolderA", isDirectory: true)
+        let newFolder = tempWorkspace.appendingPathComponent("PDFFolderB", isDirectory: true)
+        try FileManager.default.createDirectory(at: oldFolder, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: newFolder, withIntermediateDirectories: true)
+
+        let oldPDF = oldFolder.appendingPathComponent("Paper.pdf")
+        let newPDF = newFolder.appendingPathComponent("Paper.pdf")
+        let writtenURLsLock = NSLock()
+        var writtenURLs: [URL] = []
+        let recordWrite: @Sendable (PDFDocument, URL) async -> Bool = { _, target in
+            writtenURLsLock.lock()
+            writtenURLs.append(target)
+            writtenURLsLock.unlock()
+            return true
+        }
+
+        let session = IPadPDFAnnotationSession()
+        session.scheduleSave(
+            doc,
+            to: oldPDF,
+            debounceMilliseconds: 500,
+            persist: recordWrite,
+            onMilestone: {}
+        )
+        XCTAssertTrue(session.hasPendingSave)
+
+        session.discardPendingSave()
+        XCTAssertFalse(session.hasPendingSave)
+        session.flushPendingSave(doc, to: oldPDF, persist: recordWrite)
+        try await Task.sleep(for: .milliseconds(60))
+        writtenURLsLock.lock()
+        let writesAfterDiscard = writtenURLs
+        writtenURLsLock.unlock()
+        XCTAssertTrue(writesAfterDiscard.isEmpty)
+
+        session.scheduleSave(
+            doc,
+            to: oldPDF,
+            debounceMilliseconds: 500,
+            persist: recordWrite,
+            onMilestone: {}
+        )
+        let rebased = session.rebasePendingSave(from: oldFolder, to: newFolder)
+        XCTAssertEqual(rebased?.standardizedFileURL, newPDF.standardizedFileURL)
+        session.flushPendingSave(doc, to: try XCTUnwrap(rebased), persist: recordWrite)
+        await IPadPDFPendingFlushCoordinator.shared.waitForPendingFlushes(at: newPDF)
+        writtenURLsLock.lock()
+        let finalWrites = writtenURLs
+        writtenURLsLock.unlock()
+        XCTAssertEqual(finalWrites.map(\.standardizedFileURL), [newPDF.standardizedFileURL])
+        XCTAssertFalse(session.hasPendingSave)
+    }
 }
