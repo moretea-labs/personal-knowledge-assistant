@@ -211,6 +211,23 @@ final class ProPurchasesCoreBoundaryTests: XCTestCase {
         await store.refreshEntitlement()
         XCTAssertEqual(store.statusMessage, .productLoadFailed)
 
+        // Becoming entitled clears error statuses including .restoreCancelled.
+        let cancelledRestoreStore = LeafspanProPurchases(
+            isLocalQA: false,
+            backend: makeBackend(
+                fetchProduct: { nil },
+                checkEntitlement: { entitled.value },
+                syncAppStore: { throw StoreKitError.userCancelled }
+            )
+        )
+        await cancelledRestoreStore.restore()
+        XCTAssertEqual(cancelledRestoreStore.statusMessage, .restoreCancelled)
+        entitled.value = true
+        await cancelledRestoreStore.refreshEntitlement()
+        XCTAssertTrue(cancelledRestoreStore.unlocked)
+        XCTAssertNil(cancelledRestoreStore.statusMessage)
+
+        entitled.value = false
         // Becoming entitled clears error statuses.
         entitled.value = true
         await store.refreshEntitlement()

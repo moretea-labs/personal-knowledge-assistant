@@ -299,14 +299,17 @@ final class DataLifecycleTests: XCTestCase {
 
     @MainActor
     func testProPurchaseStatusMessagesHaveBilingualParity() {
-        XCTAssertEqual(LeafspanProPurchaseStatusMessage.allCases.count, 13)
+        XCTAssertEqual(LeafspanProPurchaseStatusMessage.allCases.count, 14)
         for status in LeafspanProPurchaseStatusMessage.allCases {
             let en = status.localized(chinese: false)
             let zh = status.localized(chinese: true)
+            let ja = status.localized(language: .japanese)
             XCTAssertEqual(en, status.rawValue)
             XCTAssertFalse(en.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             XCTAssertFalse(zh.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            XCTAssertFalse(ja.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             XCTAssertNotEqual(en, zh)
+            XCTAssertNotEqual(en, ja)
         }
 
         let purchases = LeafspanProPurchases(isLocalQA: true)

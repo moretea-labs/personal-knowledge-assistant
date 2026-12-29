@@ -560,71 +560,35 @@ public enum LeafspanProPurchaseStatusMessage: String, CaseIterable, Equatable, S
     case unexpectedPurchaseResult = "Unexpected App Store purchase result."
     case purchaseFailed = "Purchase failed. Your notes were not changed."
     case purchaseRestored = "Pro purchase restored."
+    case restoreCancelled = "Restore cancelled."
     case noPurchaseFound = "No Pro purchase found for this Apple Account."
     case restoreFailed = "Could not restore purchases. Try again when online."
+
+    private static let translations: [Self: (zh: String, ja: String)] = [
+        .transactionUnverified: ("交易无法验证。", "取引を検証できませんでした。"),
+        .productUnavailable: ("当前 App Store 商店暂未提供 Pro。", "この App Store ではまだ Pro を利用できません。"),
+        .productLoadFailed: ("无法从 App Store 加载 Pro，请稍后重试。", "App Store から Pro を読み込めませんでした。しばらくしてからもう一度お試しください。"),
+        .proUnlocked: ("Pro 已解锁。", "Pro がロック解除されました。"),
+        .purchaseProcessing: ("购买正在处理中。", "購入を処理しています。"),
+        .verificationFailed: ("购买验证失败，Pro 仍保持锁定。", "購入の検証に失敗しました。Pro はロックされたままです。"),
+        .purchasePending: ("购买正在等待批准，验证通过后将解锁 Pro。", "購入は承認待ちです。確認後に Pro がロック解除されます。"),
+        .purchaseCancelled: ("已取消购买。", "購入がキャンセルされました。"),
+        .unexpectedPurchaseResult: ("App Store 返回了未知的购买结果。", "App Store から予期しない購入結果が返されました。"),
+        .purchaseFailed: ("购买失败；你的笔记没有任何改动。", "購入に失敗しました。ノートは変更されていません。"),
+        .purchaseRestored: ("已恢复 Pro 购买。", "Pro の購入を復元しました。"),
+        .restoreCancelled: ("已取消恢复购买。", "購入の復元がキャンセルされました。"),
+        .noPurchaseFound: ("此 Apple 账户未找到 Pro 购买记录。", "この Apple Account の Pro 購入履歴が見つかりません。"),
+        .restoreFailed: ("无法恢复购买，请联网后重试。", "購入を復元できませんでした。オンラインで再試行してください。")
+    ]
 
     public func localized(language: LeafspanStudyLanguage) -> String {
         switch language {
         case .english:
             return rawValue
         case .simplifiedChinese:
-            switch self {
-            case .transactionUnverified:
-                return "交易无法验证。"
-            case .productUnavailable:
-                return "当前 App Store 商店暂未提供 Pro。"
-            case .productLoadFailed:
-                return "无法从 App Store 加载 Pro，请稍后重试。"
-            case .proUnlocked:
-                return "Pro 已解锁。"
-            case .purchaseProcessing:
-                return "购买正在处理中。"
-            case .verificationFailed:
-                return "购买验证失败，Pro 仍保持锁定。"
-            case .purchasePending:
-                return "购买正在等待批准，验证通过后将解锁 Pro。"
-            case .purchaseCancelled:
-                return "已取消购买。"
-            case .unexpectedPurchaseResult:
-                return "App Store 返回了未知的购买结果。"
-            case .purchaseFailed:
-                return "购买失败；你的笔记没有任何改动。"
-            case .purchaseRestored:
-                return "已恢复 Pro 购买。"
-            case .noPurchaseFound:
-                return "此 Apple 账户未找到 Pro 购买记录。"
-            case .restoreFailed:
-                return "无法恢复购买，请联网后重试。"
-            }
+            return Self.translations[self]?.zh ?? rawValue
         case .japanese:
-            switch self {
-            case .transactionUnverified:
-                return "取引を検証できませんでした。"
-            case .productUnavailable:
-                return "この App Store ではまだ Pro を利用できません。"
-            case .productLoadFailed:
-                return "App Store から Pro を読み込めませんでした。しばらくしてからもう一度お試しください。"
-            case .proUnlocked:
-                return "Pro がロック解除されました。"
-            case .purchaseProcessing:
-                return "購入を処理しています。"
-            case .verificationFailed:
-                return "購入の検証に失敗しました。Pro はロックされたままです。"
-            case .purchasePending:
-                return "購入は承認待ちです。確認後に Pro がロック解除されます。"
-            case .purchaseCancelled:
-                return "購入がキャンセルされました。"
-            case .unexpectedPurchaseResult:
-                return "App Store から予期しない購入結果が返されました。"
-            case .purchaseFailed:
-                return "購入に失敗しました。ノートは変更されていません。"
-            case .purchaseRestored:
-                return "Pro の購入を復元しました。"
-            case .noPurchaseFound:
-                return "この Apple Account の Pro 購入履歴が見つかりません。"
-            case .restoreFailed:
-                return "購入を復元できませんでした。オンラインで再試行してください。"
-            }
+            return Self.translations[self]?.ja ?? rawValue
         }
     }
 
@@ -658,10 +622,23 @@ public final class LeafspanProPurchases: ObservableObject {
                 Task {
                     for await result in Transaction.updates {
                         guard !Task.isCancelled else { return }
-                        if case .verified(let transaction) = result {
+                        switch result {
+                        case .verified(let transaction):
+                            guard LeafspanProPurchases.shouldHandleTransactionUpdate(
+                                productID: transaction.productID,
+                                productType: transaction.productType
+                            ) else {
+                                continue
+                            }
                             await onVerified()
                             await transaction.finish()
-                        } else {
+                        case .unverified(let transaction, _):
+                            guard LeafspanProPurchases.shouldHandleTransactionUpdate(
+                                productID: transaction.productID,
+                                productType: transaction.productType
+                            ) else {
+                                continue
+                            }
                             onUnverified()
                         }
                     }
@@ -824,8 +801,8 @@ public final class LeafspanProPurchases: ObservableObject {
             switch statusMessage {
             case .productUnavailable, .productLoadFailed, .transactionUnverified,
                  .verificationFailed, .purchasePending, .purchaseCancelled,
-                 .unexpectedPurchaseResult, .purchaseFailed, .noPurchaseFound,
-                 .restoreFailed:
+                 .unexpectedPurchaseResult, .purchaseFailed, .restoreCancelled,
+                 .noPurchaseFound, .restoreFailed:
                 statusMessage = nil
             case .proUnlocked, .purchaseRestored, .purchaseProcessing, nil:
                 break
@@ -836,11 +813,36 @@ public final class LeafspanProPurchases: ObservableObject {
                 statusMessage = nil
             case .productUnavailable, .productLoadFailed, .transactionUnverified,
                  .verificationFailed, .purchasePending, .purchaseCancelled,
-                 .unexpectedPurchaseResult, .purchaseFailed, .noPurchaseFound,
-                 .restoreFailed, nil:
+                 .unexpectedPurchaseResult, .purchaseFailed, .restoreCancelled,
+                 .noPurchaseFound, .restoreFailed, nil:
                 break
             }
         }
+    }
+
+    static func shouldHandleTransactionUpdate(
+        productID: String,
+        productType: Product.ProductType
+    ) -> Bool {
+        productID == LeafspanProAccess.productID && productType == .nonConsumable
+    }
+
+    static func isUserCancelledError(_ error: Error) -> Bool {
+        if error is CancellationError {
+            return true
+        }
+        if let storeKitError = error as? StoreKitError, case .userCancelled = storeKitError {
+            return true
+        }
+        return false
+    }
+
+    static func statusMessage(forPurchaseError error: Error) -> LeafspanProPurchaseStatusMessage {
+        isUserCancelledError(error) ? .purchaseCancelled : .purchaseFailed
+    }
+
+    static func statusMessage(forRestoreError error: Error) -> LeafspanProPurchaseStatusMessage {
+        isUserCancelledError(error) ? .restoreCancelled : .restoreFailed
     }
 
     private static func isActiveProTransaction(_ transaction: StoreKit.Transaction) -> Bool {
@@ -879,7 +881,7 @@ public final class LeafspanProPurchases: ObservableObject {
                 statusMessage = .unexpectedPurchaseResult
             }
         } catch {
-            statusMessage = .purchaseFailed
+            statusMessage = Self.statusMessage(forPurchaseError: error)
         }
     }
 
@@ -893,7 +895,7 @@ public final class LeafspanProPurchases: ObservableObject {
             await refreshEntitlement()
             statusMessage = unlocked ? .purchaseRestored : .noPurchaseFound
         } catch {
-            statusMessage = .restoreFailed
+            statusMessage = Self.statusMessage(forRestoreError: error)
         }
     }
 }

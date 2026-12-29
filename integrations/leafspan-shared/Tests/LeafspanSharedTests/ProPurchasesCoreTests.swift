@@ -308,4 +308,80 @@ final class ProPurchasesCoreTests: XCTestCase {
         XCTAssertTrue(store.hasAttemptedProductLoad)
         XCTAssertEqual(store.ctaState, .unavailable)
     }
+
+    func testTransactionUpdateFilterAcceptsOnlyLeafspanProNonConsumable() {
+        XCTAssertTrue(
+            LeafspanProPurchases.shouldHandleTransactionUpdate(
+                productID: LeafspanProAccess.productID,
+                productType: .nonConsumable
+            )
+        )
+        XCTAssertFalse(
+            LeafspanProPurchases.shouldHandleTransactionUpdate(
+                productID: "com.moretea.pks.notes.other",
+                productType: .nonConsumable
+            )
+        )
+        XCTAssertFalse(
+            LeafspanProPurchases.shouldHandleTransactionUpdate(
+                productID: LeafspanProAccess.productID,
+                productType: .consumable
+            )
+        )
+        XCTAssertFalse(
+            LeafspanProPurchases.shouldHandleTransactionUpdate(
+                productID: LeafspanProAccess.productID,
+                productType: .autoRenewable
+            )
+        )
+        XCTAssertFalse(
+            LeafspanProPurchases.shouldHandleTransactionUpdate(
+                productID: LeafspanProAccess.productID,
+                productType: .nonRenewable
+            )
+        )
+    }
+
+    func testUserCancelledErrorsClassifyDistinctlyFromNetworkOrStoreFailures() async {
+        XCTAssertTrue(LeafspanProPurchases.isUserCancelledError(CancellationError()))
+        XCTAssertTrue(LeafspanProPurchases.isUserCancelledError(StoreKitError.userCancelled))
+        XCTAssertFalse(LeafspanProPurchases.isUserCancelledError(StubError.failed))
+        XCTAssertFalse(LeafspanProPurchases.isUserCancelledError(StoreKitError.unknown))
+
+        XCTAssertEqual(
+            LeafspanProPurchases.statusMessage(forPurchaseError: StoreKitError.userCancelled),
+            .purchaseCancelled
+        )
+        XCTAssertEqual(
+            LeafspanProPurchases.statusMessage(forPurchaseError: CancellationError()),
+            .purchaseCancelled
+        )
+        XCTAssertEqual(
+            LeafspanProPurchases.statusMessage(forPurchaseError: StubError.failed),
+            .purchaseFailed
+        )
+
+        let cancelledRestore = LeafspanProPurchases(
+            isLocalQA: false,
+            backend: makeBackend(
+                checkEntitlement: { false },
+                syncAppStore: { throw StoreKitError.userCancelled }
+            )
+        )
+        await cancelledRestore.restore()
+        XCTAssertFalse(cancelledRestore.busy)
+        XCTAssertFalse(cancelledRestore.unlocked)
+        XCTAssertEqual(cancelledRestore.statusMessage, .restoreCancelled)
+
+        let taskCancelledRestore = LeafspanProPurchases(
+            isLocalQA: false,
+            backend: makeBackend(
+                checkEntitlement: { false },
+                syncAppStore: { throw CancellationError() }
+            )
+        )
+        await taskCancelledRestore.restore()
+        XCTAssertFalse(taskCancelledRestore.busy)
+        XCTAssertEqual(taskCancelledRestore.statusMessage, .restoreCancelled)
+    }
 }
