@@ -218,54 +218,63 @@ struct IPadVersionHistorySheet: View {
             clearLoadedVersionsState()
             return
         }
+        let targetDocument = document
         let docURL = document.url
         let rootURL = workspaceRoot
-        Task.detached(priority: .userInitiated) {
-            let loaded = LeafspanDocumentVersionHistory.listVersions(
-                for: docURL,
-                workspaceRoot: rootURL
-            )
-            await MainActor.run {
-                guard !isContentProtected else {
-                    clearLoadedVersionsState()
-                    return
-                }
-                versions = loaded
-                isLoading = false
+        Task { @MainActor in
+            await IPadWorkspaceSaveLifecycle.flushPendingEditsAndWait(for: targetDocument)
+            guard !isContentProtected else {
+                clearLoadedVersionsState()
+                return
             }
+            let loaded = await Task.detached(priority: .userInitiated) {
+                LeafspanDocumentVersionHistory.listVersions(
+                    for: docURL,
+                    workspaceRoot: rootURL
+                )
+            }.value
+            guard !isContentProtected else {
+                clearLoadedVersionsState()
+                return
+            }
+            versions = loaded
+            isLoading = false
         }
     }
 
     private func saveManualSnapshot() {
-        guard !isContentProtected else { return }
+        guard !isContentProtected, !isSavingSnapshot else { return }
         isSavingSnapshot = true
+        let targetDocument = document
         let docURL = document.url
         let rootURL = workspaceRoot
-        Task.detached(priority: .userInitiated) {
+        Task { @MainActor in
             do {
-                let created = try LeafspanDocumentVersionHistory.recordSnapshot(
-                    for: docURL,
-                    workspaceRoot: rootURL,
-                    label: "Manual Snapshot"
-                )
-                let loaded = LeafspanDocumentVersionHistory.listVersions(
-                    for: docURL,
+                let created = try await IPadWorkspaceSaveLifecycle.performManualVersionSnapshot(
+                    for: targetDocument,
                     workspaceRoot: rootURL
                 )
-                await MainActor.run {
-                    versions = loaded
+                let loaded = await Task.detached(priority: .userInitiated) {
+                    LeafspanDocumentVersionHistory.listVersions(
+                        for: docURL,
+                        workspaceRoot: rootURL
+                    )
+                }.value
+                guard !isContentProtected else {
+                    clearLoadedVersionsState()
                     isSavingSnapshot = false
-                    if created != nil {
-                        showStatus(String(localized: "Snapshot saved"))
-                    } else {
-                        showStatus(String(localized: "No changes since latest snapshot"))
-                    }
+                    return
+                }
+                versions = loaded
+                isSavingSnapshot = false
+                if created != nil {
+                    showStatus(String(localized: "Snapshot saved"))
+                } else {
+                    showStatus(String(localized: "No changes since latest snapshot"))
                 }
             } catch {
-                await MainActor.run {
-                    isSavingSnapshot = false
-                    errorMessage = error.localizedDescription
-                }
+                isSavingSnapshot = false
+                errorMessage = error.localizedDescription
             }
         }
     }
@@ -429,8 +438,14 @@ private struct IPadVersionHistoryDetailSheet: View {
                     clearLoadedDiffState()
                     return
                 }
+                let targetDocument = document
                 let docURL = document.url
                 let targetEntry = entry
+                await IPadWorkspaceSaveLifecycle.flushPendingEditsAndWait(for: targetDocument)
+                guard !isContentProtected else {
+                    clearLoadedDiffState()
+                    return
+                }
                 let result = await Task.detached(priority: .userInitiated) {
                     LeafspanDocumentVersionHistory.loadDiff(
                         currentURL: docURL,

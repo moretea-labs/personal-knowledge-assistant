@@ -293,6 +293,14 @@ struct PDFFilePreview: View {
                 annotations.flushPendingSave(document, to: loadedDocumentURL ?? url)
             }
         }
+        .onReceive(NotificationCenter.default.publisher(for: .leafspanDocumentFlushPendingEdits)) { notification in
+            guard let targetURL = notification.object as? URL,
+                  targetURL.standardizedFileURL.path == url.standardizedFileURL.path else {
+                return
+            }
+            flushPendingPagePersistIfNeeded()
+            annotations.flushPendingSave(document, to: loadedDocumentURL ?? url)
+        }
         .onReceive(NotificationCenter.default.publisher(for: .leafspanDocumentDidRestore)) { notification in
             guard let restoredURL = notification.object as? URL,
                   restoredURL.standardizedFileURL.path == url.standardizedFileURL.path else {

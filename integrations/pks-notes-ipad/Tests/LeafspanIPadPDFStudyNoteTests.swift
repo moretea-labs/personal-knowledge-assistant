@@ -1058,4 +1058,54 @@ final class LeafspanIPadPDFStudyNoteTests: XCTestCase {
         XCTAssertTrue(markdown.contains("Bell inequality"))
         XCTAssertTrue(markdown.contains("Important theorem"))
     }
+
+    @MainActor
+    func testPDFAnnotationFlushCoordinatorWaitsForPendingFlushBeforeManualSnapshot() async throws {
+        let dir = try makeTempDir()
+        let pdfURL = dir.appendingPathComponent("Annotated.pdf").standardizedFileURL
+        let initialDoc = PDFDocument()
+        initialDoc.insert(PDFPage(), at: 0)
+        guard let initialData = initialDoc.dataRepresentation() else {
+            return XCTFail("Expected initial PDF data")
+        }
+        try initialData.write(to: pdfURL)
+
+        let editedDoc = try XCTUnwrap(PDFDocument(url: pdfURL))
+        let page = try XCTUnwrap(editedDoc.page(at: 0))
+        let highlight = PDFAnnotation(bounds: CGRect(x: 20, y: 20, width: 120, height: 18), forType: .highlight, withProperties: nil)
+        highlight.contents = "Flushed note"
+        page.addAnnotation(highlight)
+
+        let session = IPadPDFAnnotationSession()
+        session.scheduleSave(editedDoc, to: pdfURL, debounceMilliseconds: 5000) { _, _ in
+            XCTFail("Debounced save should be cancelled by immediate flush")
+            return false
+        }
+        XCTAssertTrue(session.hasPendingSave)
+
+        let flushObserver = NotificationCenter.default.addObserver(
+            forName: .leafspanDocumentFlushPendingEdits,
+            object: nil,
+            queue: .main
+        ) { notification in
+            guard let target = notification.object as? URL,
+                  target.standardizedFileURL.path == pdfURL.path else {
+                return
+            }
+            session.flushPendingSave(editedDoc, to: pdfURL)
+        }
+        defer { NotificationCenter.default.removeObserver(flushObserver) }
+
+        let pdfDocumentItem = LeafspanDocument(url: pdfURL, kind: .pdf)
+        let entry = try await IPadWorkspaceSaveLifecycle.performManualVersionSnapshot(
+            for: pdfDocumentItem,
+            workspaceRoot: dir
+        )
+
+        XCTAssertNotNil(entry)
+        XCTAssertFalse(session.hasPendingSave)
+        let reloaded = try XCTUnwrap(PDFDocument(url: pdfURL))
+        let annotations = reloaded.page(at: 0)?.annotations ?? []
+        XCTAssertTrue(annotations.contains { $0.contents == "Flushed note" })
+    }
 }

@@ -213,4 +213,43 @@ final class LeafspanIPadWorkspaceServiceTests: XCTestCase {
         XCTAssertNil(IPadMarkdownMemoryCache.shared.cachedFast(for: noteURL))
         XCTAssertEqual(notifiedURLs, [noteURL])
     }
+
+    @MainActor
+    func testPerformManualVersionSnapshotFlushesDirtyMarkdownBeforeRecording() async throws {
+        let root = try makeTempWorkspace()
+        let noteURL = root.appendingPathComponent("ManualSnapshotNote.md").standardizedFileURL
+        let initialText = "Initial disk line\n"
+        try initialText.write(to: noteURL, atomically: true, encoding: .utf8)
+        let initialState = try IPadCoordinatedFileReader.loadMarkdown(from: noteURL)
+        var dirtyState = initialState
+        dirtyState.updateDraft("Initial disk line\nUnsaved buffered edit\n")
+        XCTAssertTrue(dirtyState.isDirty)
+
+        let flushObserver = NotificationCenter.default.addObserver(
+            forName: .leafspanDocumentFlushPendingEdits,
+            object: nil,
+            queue: .main
+        ) { notification in
+            guard let target = notification.object as? URL,
+                  target.standardizedFileURL.path == noteURL.path else {
+                return
+            }
+            IPadMarkdownSaveCoordinator.shared.enqueueSave(dirtyState, for: noteURL)
+        }
+        defer { NotificationCenter.default.removeObserver(flushObserver) }
+
+        let document = LeafspanDocument(url: noteURL, kind: .markdown)
+        let entry = try await IPadWorkspaceSaveLifecycle.performManualVersionSnapshot(
+            for: document,
+            workspaceRoot: root
+        )
+
+        let unwrapped = try XCTUnwrap(entry)
+        let snapData = try LeafspanDocumentVersionHistory.readVersionData(unwrapped, workspaceRoot: root)
+        XCTAssertEqual(String(data: snapData, encoding: .utf8), "Initial disk line\nUnsaved buffered edit\n")
+        XCTAssertEqual(
+            try String(contentsOf: noteURL, encoding: .utf8),
+            "Initial disk line\nUnsaved buffered edit\n"
+        )
+    }
 }

@@ -150,7 +150,7 @@ struct IPadDocumentInfoView: View {
                 .buttonStyle(.bordered)
                 .accessibilityIdentifier("leafspan.docInfo.copyPath")
 
-                if workspaceRoot != nil {
+                if workspaceRoot != nil, document.kind.supportsVersionHistory {
                     Button {
                         showVersionHistory = true
                     } label: {

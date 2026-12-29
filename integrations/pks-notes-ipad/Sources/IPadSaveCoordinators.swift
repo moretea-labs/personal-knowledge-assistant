@@ -493,6 +493,7 @@ final class IPadMarkdownSaveCoordinator {
 
     func performSerializedMutation<T: Sendable>(
         at url: URL,
+        mutatesDocument: Bool = true,
         operation: @escaping @Sendable (URL) throws -> T
     ) async throws -> T {
         let targetURL = url.standardizedFileURL
@@ -513,9 +514,11 @@ final class IPadMarkdownSaveCoordinator {
                     outcome = .failure(CancellationError())
                     return
                 }
-                IPadShelfThumbnailCache.shared.invalidate(url: targetURL)
-                IPadMarkdownMemoryCache.shared.invalidate(url: targetURL)
-                NotificationCenter.default.post(name: .leafspanMarkdownDidSave, object: targetURL)
+                if mutatesDocument {
+                    IPadShelfThumbnailCache.shared.invalidate(url: targetURL)
+                    IPadMarkdownMemoryCache.shared.invalidate(url: targetURL)
+                    NotificationCenter.default.post(name: .leafspanMarkdownDidSave, object: targetURL)
+                }
                 outcome = .success(value)
             } catch {
                 outcome = .failure(error)
@@ -827,6 +830,57 @@ enum IPadWorkspaceSaveLifecycle {
         await IPadMarkdownSaveCoordinator.shared.waitForPendingSaves(at: url)
     }
 
+    static func flushPendingEditsAndWait(for document: LeafspanDocument) async {
+        let docURL = document.url.standardizedFileURL
+        await MainActor.run {
+            NotificationCenter.default.post(name: .leafspanDocumentFlushPendingEdits, object: docURL)
+        }
+        if document.kind == .markdown {
+            await IPadMarkdownSaveCoordinator.shared.waitForPendingSaves(at: docURL)
+        } else if document.kind == .pdf {
+            await IPadPDFPendingFlushCoordinator.shared.waitForPendingFlushes(at: docURL)
+        }
+    }
+
+    @discardableResult
+    static func performManualVersionSnapshot(
+        for document: LeafspanDocument,
+        workspaceRoot: URL,
+        label: String = "Manual Snapshot"
+    ) async throws -> LeafspanDocumentVersionEntry? {
+        let docURL = document.url.standardizedFileURL
+        let rootURL = workspaceRoot.standardizedFileURL
+        await flushPendingEditsAndWait(for: document)
+        if document.kind == .markdown {
+            return try await IPadMarkdownSaveCoordinator.shared.performSerializedMutation(
+                at: docURL,
+                mutatesDocument: false
+            ) { targetURL in
+                try LeafspanDocumentVersionHistory.recordSnapshot(
+                    for: targetURL,
+                    workspaceRoot: rootURL,
+                    label: label
+                )
+            }
+        }
+        if document.kind == .pdf {
+            return try await IPadPDFWriteCoordinator.shared.performSerialized {
+                try LeafspanDocumentVersionHistory.recordSnapshot(
+                    for: docURL,
+                    workspaceRoot: rootURL,
+                    label: label
+                )
+            }
+        }
+        return try await Task.detached(priority: .userInitiated) {
+            try LeafspanDocumentVersionHistory.recordSnapshot(
+                for: docURL,
+                workspaceRoot: rootURL,
+                label: label
+            )
+        }.value
+    }
+
     @discardableResult
     static func performVersionRestore(
         _ entry: LeafspanDocumentVersionEntry,
@@ -836,10 +890,8 @@ enum IPadWorkspaceSaveLifecycle {
         let docURL = document.url.standardizedFileURL
         let rootURL = workspaceRoot.standardizedFileURL
         let result: LeafspanVersionRestoreResult
+        await flushPendingEditsAndWait(for: document)
         if document.kind == .markdown {
-            await MainActor.run {
-                NotificationCenter.default.post(name: .leafspanDocumentFlushPendingEdits, object: docURL)
-            }
             result = try await IPadMarkdownSaveCoordinator.shared.performSerializedMutation(at: docURL) { targetURL in
                 try LeafspanDocumentVersionHistory.restoreVersion(
                     entry,

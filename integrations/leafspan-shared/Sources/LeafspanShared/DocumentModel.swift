@@ -57,6 +57,17 @@ public enum LeafspanDocumentKind: String, Codable, Hashable, Sendable {
             false
         }
     }
+
+    /// Version history snapshots are regular-file based; `.folder` and `.handwritten`
+    /// (`.leafnote` directory packages) are not supported by `LeafspanDocumentVersionHistory`.
+    public var supportsVersionHistory: Bool {
+        switch self {
+        case .markdown, .pdf, .image, .mindMap, .other:
+            true
+        case .folder, .handwritten:
+            false
+        }
+    }
 }
 
 public struct LeafspanDocument: Identifiable, Hashable, Sendable {

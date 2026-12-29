@@ -38,6 +38,16 @@ final class DocumentInteractionModelTests: XCTestCase {
         XCTAssertEqual(LeafspanDocumentKind.handwritten.defaultPresentationMode, .write)
     }
 
+    func testDocumentKindSupportsVersionHistoryExcludesPackagesAndFolders() {
+        XCTAssertTrue(LeafspanDocumentKind.markdown.supportsVersionHistory)
+        XCTAssertTrue(LeafspanDocumentKind.pdf.supportsVersionHistory)
+        XCTAssertTrue(LeafspanDocumentKind.image.supportsVersionHistory)
+        XCTAssertTrue(LeafspanDocumentKind.mindMap.supportsVersionHistory)
+        XCTAssertTrue(LeafspanDocumentKind.other.supportsVersionHistory)
+        XCTAssertFalse(LeafspanDocumentKind.handwritten.supportsVersionHistory)
+        XCTAssertFalse(LeafspanDocumentKind.folder.supportsVersionHistory)
+    }
+
     func testInputPolicyNotebookDefaults() {
         let policy = LeafspanInputPolicy.notebookDefault
         XCTAssertEqual(policy.pencilTool, .none)

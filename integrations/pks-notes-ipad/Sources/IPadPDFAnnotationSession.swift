@@ -4,6 +4,35 @@ import SwiftUI
 import UIKit
 
 @MainActor
+final class IPadPDFPendingFlushCoordinator {
+    static let shared = IPadPDFPendingFlushCoordinator()
+
+    private var tasksByPath: [String: [UUID: Task<Void, Never>]] = [:]
+
+    func track(_ task: Task<Void, Never>, for url: URL) {
+        let pathKey = url.standardizedFileURL.path
+        let token = UUID()
+        tasksByPath[pathKey, default: [:]][token] = task
+        Task { @MainActor [weak self] in
+            await task.value
+            self?.tasksByPath[pathKey]?[token] = nil
+            if self?.tasksByPath[pathKey]?.isEmpty == true {
+                self?.tasksByPath.removeValue(forKey: pathKey)
+            }
+        }
+    }
+
+    func waitForPendingFlushes(at url: URL) async {
+        let pathKey = url.standardizedFileURL.path
+        while let pending = tasksByPath[pathKey]?.values, !pending.isEmpty {
+            for task in Array(pending) {
+                await task.value
+            }
+        }
+    }
+}
+
+@MainActor
 final class IPadPDFAnnotationSession: ObservableObject {
     @Published var highlights: [IPadPDFHighlightItem] = []
     @Published var citedRegions: [LeafspanPDFCitedRegion] = []
@@ -113,7 +142,7 @@ final class IPadPDFAnnotationSession: ObservableObject {
             hasPendingSave = true
             pendingSaveTargetURL = normalizedURL
         }
-        saveTask = Task { @MainActor [weak self] in
+        let task = Task { @MainActor [weak self] in
             if debounceMilliseconds > 0 {
                 try? await Task.sleep(for: .milliseconds(debounceMilliseconds))
                 guard !Task.isCancelled, let self, self.saveGeneration == generation else { return }
@@ -134,6 +163,10 @@ final class IPadPDFAnnotationSession: ObservableObject {
                 self.pendingSaveTargetURL = normalizedURL
                 self.saveErrorMessage = String(localized: "Could not write PDF annotations to disk.")
             }
+        }
+        saveTask = task
+        if debounceMilliseconds == 0 {
+            IPadPDFPendingFlushCoordinator.shared.track(task, for: normalizedURL)
         }
     }
 
