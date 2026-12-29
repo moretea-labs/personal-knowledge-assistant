@@ -220,6 +220,24 @@ public enum LeafspanWidgetSharedStore {
         return entries
     }
 
+    public static func loadOutboxOrThrow(from containerURL: URL? = containerURL()) throws -> [LeafspanWidgetOutboxEntry] {
+        guard let containerURL else { return [] }
+        let url = try validatedFileURL(filename: outboxFilename, in: containerURL)
+        guard FileManager.default.fileExists(atPath: url.path) else { return [] }
+        guard let data = coordinatedRead(from: url, in: containerURL) else {
+            throw CocoaError(.fileReadUnknown)
+        }
+        switch parseOutbox(data) {
+        case .empty:
+            return []
+        case .decoded(let entries):
+            return entries
+        case .corrupt(let rawData):
+            try? preserveCorruptOutbox(rawData, in: containerURL)
+            throw CocoaError(.fileReadCorruptFile)
+        }
+    }
+
     public static func appendOutbox(_ entry: LeafspanWidgetOutboxEntry, to containerURL: URL? = containerURL()) throws {
         guard let containerURL else { return }
         try ensureSafeContainerDirectory(containerURL)
@@ -414,8 +432,7 @@ public enum LeafspanWidgetSharedStore {
             baseName: baseName,
             pathExtension: "json"
         )
-        try verifySafeFileTarget(backupURL, in: containerURL)
-        try rawData.write(to: backupURL, options: .atomic)
+        try coordinatedWrite(rawData, to: backupURL, in: containerURL)
     }
 
     private static func coordinatedRead(from url: URL, in containerURL: URL) -> Data? {

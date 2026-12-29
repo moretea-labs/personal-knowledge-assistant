@@ -65,6 +65,7 @@ final class IPadWorkspaceCoordinator: ObservableObject {
     private var indexTask: Task<Void, Never>?
     private var searchTask: Task<Void, Never>?
     private var shortNoteTask: Task<Void, Never>?
+    private var widgetSnapshotSyncTask: Task<Void, Never>?
     private var shareFoldersSyncTask: Task<Void, Never>?
     private var didAttemptWorkspaceRestore = false
     var onDocumentLocationChanged: ((URL, URL?) -> Void)?
@@ -404,18 +405,21 @@ final class IPadWorkspaceCoordinator: ObservableObject {
     }
 
     func syncWidgetShortNotesSnapshot() {
+        widgetSnapshotSyncTask?.cancel()
         guard let currentRoot = root else { return }
         let notesSnapshot = shortNotes
         let lockedPaths = lockedPathsForWidget
         let appLockEnabled = isAppLockEnabledProvider?() ?? false
         let workspaceName = currentRoot.lastPathComponent
-        Task.detached(priority: .utility) {
+        widgetSnapshotSyncTask = Task.detached(priority: .utility) {
+            guard !Task.isCancelled else { return }
             let widgetNotes = IPadLockedNotePrivacyPolicy.widgetVisibleShortNotes(
                 notesSnapshot,
                 workspaceRoot: currentRoot,
                 lockedNotePaths: lockedPaths,
                 appLockEnabled: appLockEnabled
             )
+            guard !Task.isCancelled else { return }
             IPadShortNoteService.syncWidgetSnapshot(shortNotes: widgetNotes, workspaceName: workspaceName)
         }
     }
@@ -439,10 +443,11 @@ final class IPadWorkspaceCoordinator: ObservableObject {
         Task { [weak self] in
             let result = await IPadShortNoteService.drainWidgetOutboxInBackground(workspaceRoot: currentRoot)
             guard let self, !Task.isCancelled, self.root == currentRoot else { return }
-            if result.droppedCount > 0 {
+            if result.droppedCount > 0 || result.errorMessage != nil {
                 self.errorMessage = IPadShortNoteService.mergedOutboxDropWarning(
                     existingError: self.errorMessage,
-                    droppedCount: result.droppedCount
+                    droppedCount: result.droppedCount,
+                    errorMessage: result.errorMessage
                 )
             }
             if result.importedCount > 0 {
@@ -1320,6 +1325,7 @@ final class IPadWorkspaceCoordinator: ObservableObject {
         indexTask?.cancel()
         searchTask?.cancel()
         shortNoteTask?.cancel()
+        widgetSnapshotSyncTask?.cancel()
         shareFoldersSyncTask?.cancel()
         guard let accessingURL else { return }
         access.endAccess(to: accessingURL)

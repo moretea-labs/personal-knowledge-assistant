@@ -321,4 +321,23 @@ struct WidgetSharedStoreTests {
         let outboxURL = container.appendingPathComponent(LeafspanWidgetSharedStore.outboxFilename)
         #expect(!FileManager.default.fileExists(atPath: outboxURL.path))
     }
+
+    @Test("loadOutboxOrThrow throws and preserves backup when outbox JSON is corrupted")
+    func loadOutboxOrThrowPreservesCorruptBackup() throws {
+        let container = try makeTempContainer("outbox-corrupt-load")
+        defer { try? FileManager.default.removeItem(at: container) }
+        let outboxURL = container.appendingPathComponent(LeafspanWidgetSharedStore.outboxFilename)
+        let rawCorrupt = Data("{not-valid-json".utf8)
+        try rawCorrupt.write(to: outboxURL)
+
+        #expect(throws: CocoaError.self) {
+            _ = try LeafspanWidgetSharedStore.loadOutboxOrThrow(from: container)
+        }
+
+        let files = try FileManager.default.contentsOfDirectory(atPath: container.path)
+        let backups = files.filter { $0.hasPrefix("short-notes-outbox.corrupt-") && $0.hasSuffix(".json") }
+        #expect(backups.count == 1)
+        let backupData = try Data(contentsOf: container.appendingPathComponent(backups[0]))
+        #expect(backupData == rawCorrupt)
+    }
 }

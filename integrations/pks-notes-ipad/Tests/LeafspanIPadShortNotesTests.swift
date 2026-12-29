@@ -1617,4 +1617,90 @@ final class LeafspanIPadShortNotesTests: XCTestCase {
         XCTAssertEqual(redacted.workspaceName, "")
         XCTAssertTrue(redacted.folders.isEmpty)
     }
+
+    func testWidgetOutboxDrainSurfacesCorruptOutboxAndPreservesBackup() throws {
+        let container = FileManager.default.temporaryDirectory
+            .appendingPathComponent("LeafspanWidgetCorruptDrain-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: container, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: container) }
+
+        let outboxURL = container.appendingPathComponent(LeafspanWidgetSharedStore.outboxFilename)
+        try Data("{corrupt".utf8).write(to: outboxURL)
+
+        let report = IPadShortNoteService.drainWidgetOutboxReport(
+            workspaceRoot: tempWorkspace,
+            containerURL: container
+        )
+        XCTAssertEqual(report.importedCount, 0)
+        XCTAssertNotNil(report.errorMessage)
+        let files = try FileManager.default.contentsOfDirectory(atPath: container.path)
+        XCTAssertTrue(files.contains { $0.hasPrefix("short-notes-outbox.corrupt-") && $0.hasSuffix(".json") })
+    }
+
+    func testSyncWidgetSnapshotRetriesAfterFailureAndScopesSignatureToContainer() throws {
+        let workspaceName = "Vault-\(UUID().uuidString)"
+        let note = LeafspanShortNote(
+            id: "w1",
+            relativePath: "Short Notes/w1.md",
+            title: "Widget sync test",
+            body: "Widget sync test note",
+            previewText: "Widget sync test note",
+            tags: ["sync"],
+            isPinned: true,
+            createdAt: Date(timeIntervalSince1970: 1_766_000_000),
+            modifiedAt: Date(timeIntervalSince1970: 1_766_000_000),
+            source: "app"
+        )
+        let blockerContainer = tempWorkspace.appendingPathComponent("widget-retry-blocker", isDirectory: false)
+        defer { try? FileManager.default.removeItem(at: blockerContainer) }
+        try Data("blocker".utf8).write(to: blockerContainer)
+
+        var reloads = 0
+        XCTAssertFalse(
+            IPadShortNoteService.syncWidgetSnapshot(
+                shortNotes: [note],
+                workspaceName: workspaceName,
+                containerURL: blockerContainer,
+                reloadTimelines: { reloads += 1 }
+            )
+        )
+        XCTAssertEqual(reloads, 0)
+
+        try FileManager.default.removeItem(at: blockerContainer)
+        try FileManager.default.createDirectory(at: blockerContainer, withIntermediateDirectories: true)
+        XCTAssertTrue(
+            IPadShortNoteService.syncWidgetSnapshot(
+                shortNotes: [note],
+                workspaceName: workspaceName,
+                containerURL: blockerContainer,
+                reloadTimelines: { reloads += 1 }
+            )
+        )
+        XCTAssertEqual(reloads, 1)
+
+        // Identical state in same container is deduplicated.
+        XCTAssertFalse(
+            IPadShortNoteService.syncWidgetSnapshot(
+                shortNotes: [note],
+                workspaceName: workspaceName,
+                containerURL: blockerContainer,
+                reloadTimelines: { reloads += 1 }
+            )
+        )
+        XCTAssertEqual(reloads, 1)
+
+        // Different container must still write even with identical notes and workspaceName.
+        let secondContainer = tempWorkspace.appendingPathComponent("widget-second-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: secondContainer, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: secondContainer) }
+        XCTAssertTrue(
+            IPadShortNoteService.syncWidgetSnapshot(
+                shortNotes: [note],
+                workspaceName: workspaceName,
+                containerURL: secondContainer,
+                reloadTimelines: { reloads += 1 }
+            )
+        )
+        XCTAssertEqual(reloads, 2)
+    }
 }

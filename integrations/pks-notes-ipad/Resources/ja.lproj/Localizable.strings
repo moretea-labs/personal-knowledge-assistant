@@ -1029,6 +1029,10 @@
 "Some shared items could not be imported and were moved to quarantine." = "一部の共有アイテムを読み込めず、隔離領域に移動しました。";
 "Some quick notes from the widget could not be imported." = "ウィジェットからの一部のクイックノートを読み込めませんでした。";
 "%d quick notes from the widget could not be imported." = "ウィジェットからの %d 件のショートノートを読み込めませんでした。";
+"Widget quick-capture queue was corrupted and backed up for recovery." = "ウィジェットのクイック記録キューが破損していたため、復元用にバックアップしました。";
+"Widget quick-capture queue could not be read." = "ウィジェットのクイック記録キューを読み込めませんでした。";
+"Imported widget quick notes could not be cleared from the queue." = "読み込み済みのウィジェットのクイックノートをキューから削除できませんでした。";
+"Failed widget quick-note retry state could not be updated." = "失敗したウィジェットのクイックノートの再試行状態を更新できませんでした。";
 
 /* Cloud Conflict Resolver Diff & Download */
 "%lld unresolved cloud versions" = "未解決のクラウドバージョンが %lld 件あります";

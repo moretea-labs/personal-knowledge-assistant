@@ -16,6 +16,13 @@ enum IPadShortNoteService {
     struct OutboxDrainResult: Sendable {
         let importedURLs: [URL]
         let droppedCount: Int
+        let errorMessage: String?
+
+        init(importedURLs: [URL], droppedCount: Int, errorMessage: String? = nil) {
+            self.importedURLs = importedURLs
+            self.droppedCount = droppedCount
+            self.errorMessage = errorMessage
+        }
 
         var importedCount: Int { importedURLs.count }
         var lastImportedURL: URL? { importedURLs.last }
@@ -29,12 +36,14 @@ enum IPadShortNoteService {
         let workspaceName = workspaceRoot.lastPathComponent
         return await Task.detached(priority: .utility) {
             let result = collectShortNotesReport(from: markdownDocuments, workspaceRoot: workspaceRoot)
+            guard !Task.isCancelled else { return result }
             let widgetNotes = IPadLockedNotePrivacyPolicy.widgetVisibleShortNotes(
                 result.notes,
                 workspaceRoot: workspaceRoot,
                 lockedNotePaths: lockedNotePaths,
                 appLockEnabled: appLockEnabled
             )
+            guard !Task.isCancelled else { return result }
             syncWidgetSnapshot(shortNotes: widgetNotes, workspaceName: workspaceName)
             return result
         }.value
@@ -364,8 +373,10 @@ enum IPadShortNoteService {
 
     static func widgetSnapshotSignature(
         for items: [LeafspanWidgetShortNoteItem],
-        workspaceName: String
+        workspaceName: String,
+        containerURL: URL? = nil
     ) -> String {
+        let containerKey = containerURL?.standardizedFileURL.path ?? "default"
         let serializedItems = items.map { item in
             [
                 item.id,
@@ -378,7 +389,7 @@ enum IPadShortNoteService {
                 String(item.modifiedAt.timeIntervalSince1970)
             ].joined(separator: "\u{1F}")
         }.joined(separator: "\u{1E}")
-        return "\(workspaceName)\u{1D}\(serializedItems)"
+        return "\(containerKey)\u{1D}\(workspaceName)\u{1D}\(serializedItems)"
     }
 
     @discardableResult
@@ -393,41 +404,58 @@ enum IPadShortNoteService {
         }
     ) -> Bool {
         let items = Array(shortNotes.prefix(20).map { LeafspanWidgetShortNoteItem(from: $0) })
-        let signature = widgetSnapshotSignature(for: items, workspaceName: workspaceName)
-        widgetSyncLock.lock()
-        let unchanged = (signature == lastWidgetSyncSignature)
-        widgetSyncLock.unlock()
-        guard !unchanged else { return false }
-
+        let signature = widgetSnapshotSignature(
+            for: items,
+            workspaceName: workspaceName,
+            containerURL: containerURL
+        )
         let snapshot = LeafspanWidgetSnapshot(
             updatedAt: Date(),
             workspaceName: workspaceName,
             items: items
         )
-        do {
-            try LeafspanWidgetSharedStore.saveSnapshot(snapshot, to: containerURL)
-        } catch {
-            return false
-        }
-
-        widgetSyncLock.lock()
-        lastWidgetSyncSignature = signature
-        widgetSyncLock.unlock()
+        let didWrite: Bool = {
+            widgetSyncLock.lock()
+            defer { widgetSyncLock.unlock() }
+            guard signature != lastWidgetSyncSignature else { return false }
+            do {
+                try LeafspanWidgetSharedStore.saveSnapshot(snapshot, to: containerURL)
+            } catch {
+                return false
+            }
+            lastWidgetSyncSignature = signature
+            return true
+        }()
+        guard didWrite else { return false }
         reloadTimelines()
         return true
     }
 
-    static func mergedOutboxDropWarning(existingError: String?, droppedCount: Int) -> String? {
-        guard droppedCount > 0 else { return existingError }
-        let warning = String(
-            format: String(localized: "%d quick notes from the widget could not be imported."),
-            droppedCount
-        )
-        if let existing = existingError?.trimmingCharacters(in: .whitespacesAndNewlines),
-           !existing.isEmpty {
-            return existing.contains(warning) ? existing : "\(existing)\n\(warning)"
+    static func mergedOutboxDropWarning(
+        existingError: String?,
+        droppedCount: Int,
+        errorMessage: String? = nil
+    ) -> String? {
+        var combined = existingError?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if droppedCount > 0 {
+            let warning = String(
+                format: String(localized: "%d quick notes from the widget could not be imported."),
+                droppedCount
+            )
+            if let current = combined, !current.isEmpty {
+                combined = current.contains(warning) ? current : "\(current)\n\(warning)"
+            } else {
+                combined = warning
+            }
         }
-        return warning
+        if let extra = errorMessage?.trimmingCharacters(in: .whitespacesAndNewlines), !extra.isEmpty {
+            if let current = combined, !current.isEmpty {
+                combined = current.contains(extra) ? current : "\(current)\n\(extra)"
+            } else {
+                combined = extra
+            }
+        }
+        return (combined?.isEmpty == false) ? combined : nil
     }
 
     @discardableResult
@@ -444,12 +472,24 @@ enum IPadShortNoteService {
     ) -> OutboxDrainResult {
         outboxDrainLock.lock()
         defer { outboxDrainLock.unlock() }
-        let entries = LeafspanWidgetSharedStore.loadOutbox(from: containerURL)
+        let entries: [LeafspanWidgetOutboxEntry]
+        do {
+            entries = try LeafspanWidgetSharedStore.loadOutboxOrThrow(from: containerURL)
+        } catch {
+            let message: String
+            if let cocoa = error as? CocoaError, cocoa.code == .fileReadCorruptFile {
+                message = String(localized: "Widget quick-capture queue was corrupted and backed up for recovery.")
+            } else {
+                message = String(localized: "Widget quick-capture queue could not be read.")
+            }
+            return OutboxDrainResult(importedURLs: [], droppedCount: 0, errorMessage: message)
+        }
         guard !entries.isEmpty else { return OutboxDrainResult(importedURLs: [], droppedCount: 0) }
         var drainedIDs = Set<String>()
         var permanentFailedIDs = Set<String>()
         var transientFailedIDs = Set<String>()
         var importedURLs: [URL] = []
+        var syncErrors: [String] = []
 
         for entry in entries {
             let trimmedBody = entry.body.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -479,17 +519,30 @@ enum IPadShortNoteService {
 
         let removalIDs = drainedIDs.union(permanentFailedIDs)
         if !removalIDs.isEmpty {
-            try? LeafspanWidgetSharedStore.removeOutboxEntries(ids: removalIDs, in: containerURL)
+            do {
+                try LeafspanWidgetSharedStore.removeOutboxEntries(ids: removalIDs, in: containerURL)
+            } catch {
+                syncErrors.append(String(localized: "Imported widget quick notes could not be cleared from the queue."))
+            }
         }
         var droppedCount = permanentFailedIDs.count
         if !transientFailedIDs.isEmpty {
-            let outcome = try? LeafspanWidgetSharedStore.recordOutboxRetries(
-                ids: transientFailedIDs,
-                in: containerURL
-            )
-            droppedCount += outcome?.droppedIDs.count ?? 0
+            do {
+                let outcome = try LeafspanWidgetSharedStore.recordOutboxRetries(
+                    ids: transientFailedIDs,
+                    in: containerURL
+                )
+                droppedCount += outcome.droppedIDs.count
+            } catch {
+                syncErrors.append(String(localized: "Failed widget quick-note retry state could not be updated."))
+            }
         }
-        return OutboxDrainResult(importedURLs: importedURLs, droppedCount: droppedCount)
+        let errorMessage = syncErrors.isEmpty ? nil : syncErrors.joined(separator: "\n")
+        return OutboxDrainResult(
+            importedURLs: importedURLs,
+            droppedCount: droppedCount,
+            errorMessage: errorMessage
+        )
     }
 
     @MainActor

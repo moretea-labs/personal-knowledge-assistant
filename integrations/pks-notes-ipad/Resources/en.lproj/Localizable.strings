@@ -1029,6 +1029,10 @@
 "Some shared items could not be imported and were moved to quarantine." = "Some shared items could not be imported and were moved to quarantine.";
 "Some quick notes from the widget could not be imported." = "Some quick notes from the widget could not be imported.";
 "%d quick notes from the widget could not be imported." = "%d quick notes from the widget could not be imported.";
+"Widget quick-capture queue was corrupted and backed up for recovery." = "Widget quick-capture queue was corrupted and backed up for recovery.";
+"Widget quick-capture queue could not be read." = "Widget quick-capture queue could not be read.";
+"Imported widget quick notes could not be cleared from the queue." = "Imported widget quick notes could not be cleared from the queue.";
+"Failed widget quick-note retry state could not be updated." = "Failed widget quick-note retry state could not be updated.";
 
 /* Cloud Conflict Resolver Diff & Download */
 "%lld unresolved cloud versions" = "%lld unresolved cloud versions";

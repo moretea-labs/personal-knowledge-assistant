@@ -1029,6 +1029,10 @@
 "Some shared items could not be imported and were moved to quarantine." = "部分共享内容导入失败，已移至隔离区。";
 "Some quick notes from the widget could not be imported." = "部分小组件闪记内容无法导入。";
 "%d quick notes from the widget could not be imported." = "有 %d 条来自小组件的闪记无法导入。";
+"Widget quick-capture queue was corrupted and backed up for recovery." = "小组件闪记队列已损坏，已备份以便恢复。";
+"Widget quick-capture queue could not be read." = "无法读取小组件闪记队列。";
+"Imported widget quick notes could not be cleared from the queue." = "已导入的小组件闪记无法从队列中清理，请稍后检查。";
+"Failed widget quick-note retry state could not be updated." = "无法更新失败的小组件闪记重试状态。";
 
 /* Cloud Conflict Resolver Diff & Download */
 "%lld unresolved cloud versions" = "共有 %lld 个未解决的云端版本";
