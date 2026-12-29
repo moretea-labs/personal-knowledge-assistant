@@ -86,6 +86,9 @@ enum LeafnotePageOperations {
         if let text = updated.recognizedTextByPage[pageID.rawValue] {
             latest.recognizedTextByPage[pageID.rawValue] = text
         }
+        if let hash = updated.ocrSourceHashesByPage[pageID.rawValue] {
+            latest.ocrSourceHashesByPage[pageID.rawValue] = hash
+        }
         return insertIndex
     }
 

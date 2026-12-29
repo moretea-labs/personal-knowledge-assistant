@@ -62,6 +62,7 @@ final class LeafnotePageOperationsMergeTests: XCTestCase {
             LeafspanInkLayerDescriptor(id: LeafspanInkLayerID(rawValue: "layer-\(newPageID.rawValue)"), pageID: newPageID)
         )
         updated.recognizedTextByPage[newPageID.rawValue] = "notes"
+        updated.ocrSourceHashesByPage[newPageID.rawValue] = "deadbeef12345678"
 
         var latest = base
         let node = LeafspanDiagramMutator.addNode(to: &latest, pageID: p1, shape: .rectangle, title: "Edited", x: 300, y: 300)
@@ -70,6 +71,7 @@ final class LeafnotePageOperationsMergeTests: XCTestCase {
         XCTAssertEqual(latest.pages.map { $0.id }, [p1, newPageID])
         XCTAssertEqual(latest.layers.count, 2)
         XCTAssertEqual(latest.recognizedTextByPage[newPageID.rawValue], "notes")
+        XCTAssertEqual(latest.ocrSourceHashesByPage[newPageID.rawValue], "deadbeef12345678")
         XCTAssertTrue(latest.nodes.contains(where: { $0.id == node.id }))
 
         // Merging again must not duplicate the page or its layer.

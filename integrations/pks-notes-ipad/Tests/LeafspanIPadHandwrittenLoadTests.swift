@@ -434,6 +434,79 @@ final class LeafspanIPadHandwrittenLoadTests: XCTestCase {
         XCTAssertFalse(followUp.hasPendingRequest)
         XCTAssertFalse(ranFollowUp)
     }
+
+    func testBackgroundOCRCommitRejectsDeletedOrProtectedPagesAndClearsEmptyDraft() {
+        let p1 = LeafspanInkPageID(rawValue: "page-1")
+        let p2 = LeafspanInkPageID(rawValue: "page-2")
+        let pageSize = LeafspanInkCanvasSize(width: 840, height: 1188)
+        var desc = LeafspanInkDocumentDescriptor(
+            pages: [LeafspanInkPageDescriptor(id: p1, coordinateSpace: .init(canvasSize: pageSize))],
+            layers: [LeafspanInkLayerDescriptor(id: LeafspanInkLayerID(rawValue: "layer-1"), pageID: p1)]
+        )
+
+        // 1. Deleted page must never be re-populated by a late background OCR completion.
+        XCTAssertFalse(
+            IPadHandwrittenPageOCRLifecyclePolicy.commitBackgroundOCR(
+                recognized: "Stale deleted ink",
+                fingerprint: "0123",
+                for: p2,
+                in: &desc,
+                isContentProtected: false
+            )
+        )
+        XCTAssertNil(desc.recognizedTextByPage[p2.rawValue])
+        XCTAssertNil(desc.ocrSourceHashesByPage[p2.rawValue])
+
+        // 2. Protected note must never commit OCR results after mid-flight lock.
+        XCTAssertFalse(
+            IPadHandwrittenPageOCRLifecyclePolicy.commitBackgroundOCR(
+                recognized: "Secret ink",
+                fingerprint: "0123",
+                for: p1,
+                in: &desc,
+                isContentProtected: true
+            )
+        )
+        XCTAssertNil(desc.recognizedTextByPage[p1.rawValue])
+
+        // 3. Valid unlocked page commits trimmed OCR text and source hash, and empty OCR clears text.
+        XCTAssertTrue(
+            IPadHandwrittenPageOCRLifecyclePolicy.commitBackgroundOCR(
+                recognized: "  Handwritten Summary  \n",
+                fingerprint: "abcd",
+                for: p1,
+                in: &desc,
+                isContentProtected: false
+            )
+        )
+        XCTAssertEqual(desc.recognizedTextByPage[p1.rawValue], "Handwritten Summary")
+        XCTAssertEqual(desc.ocrSourceHashesByPage[p1.rawValue], "abcd")
+
+        XCTAssertTrue(
+            IPadHandwrittenPageOCRLifecyclePolicy.commitBackgroundOCR(
+                recognized: "   ",
+                fingerprint: "ef01",
+                for: p1,
+                in: &desc,
+                isContentProtected: false
+            )
+        )
+        XCTAssertNil(desc.recognizedTextByPage[p1.rawValue])
+        XCTAssertEqual(desc.ocrSourceHashesByPage[p1.rawValue], "ef01")
+
+        XCTAssertTrue(
+            IPadHandwrittenPageOCRLifecyclePolicy.shouldDiscardRecognizedSheetOnPageRemoval(
+                recognizedTextPageID: p1.rawValue,
+                removedPageID: p1
+            )
+        )
+        XCTAssertFalse(
+            IPadHandwrittenPageOCRLifecyclePolicy.shouldDiscardRecognizedSheetOnPageRemoval(
+                recognizedTextPageID: p2.rawValue,
+                removedPageID: p1
+            )
+        )
+    }
 }
 
 private final class HandwrittenOCRStubAuthEvaluator: IPadAppLockAuthEvaluating {

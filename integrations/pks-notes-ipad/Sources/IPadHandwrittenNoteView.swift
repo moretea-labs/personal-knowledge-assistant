@@ -105,6 +105,7 @@ struct IPadHandwrittenNoteView: View {
     private struct PageClearSnapshot {
         let inkPayload: Data
         let diagram: DiagramSnapshot
+        let ocrState: LeafspanDiagramMutator.PageOCRState
     }
     private enum EditHistorySource { case ink, diagram, pageClear }
     @State private var diagramUndoStack: [DiagramSnapshot] = []
@@ -658,7 +659,11 @@ struct IPadHandwrittenNoteView: View {
                     if !appLock.isNoteContentProtected(url),
                        let pageKey = recognizedTextPageID,
                        var updated = descriptor {
-                        updated.recognizedTextByPage[pageKey] = recognizedTextDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+                        LeafspanDiagramMutator.setRecognizedText(
+                            recognizedTextDraft,
+                            forPageKey: pageKey,
+                            in: &updated
+                        )
                         descriptor = updated
                         persistDescriptor(updated)
                         showTransientStatus(String(localized: "Saved to search index"))
@@ -1074,32 +1079,52 @@ struct IPadHandwrittenNoteView: View {
         editRedoOrder.removeAll()
     }
 
+    private func applyPageClearSnapshot(
+        _ snap: PageClearSnapshot,
+        pushOppositeTo oppositeStack: inout [PageClearSnapshot],
+        pushOrderTo oppositeOrder: inout [EditHistorySource]
+    ) {
+        guard var current = descriptor else { return }
+        ocrTask?.cancel()
+        ocrTask = nil
+        backgroundOCRTask?.cancel()
+        backgroundOCRTask = nil
+        let currentInk = inkState.drawingPayload
+        let currentOCR = LeafspanDiagramMutator.clearPageOCR(forPageID: currentPageID, in: &current)
+        oppositeStack.append(
+            PageClearSnapshot(
+                inkPayload: currentInk,
+                diagram: DiagramSnapshot(nodes: current.nodes, connectors: current.connectors),
+                ocrState: currentOCR
+            )
+        )
+        oppositeOrder.append(.pageClear)
+        inkState.replaceDrawingPayload(snap.inkPayload, clearsUndo: false)
+        if let layer = loadedLayer {
+            pagePayloadCache.set(snap.inkPayload, for: layer.id)
+        }
+        scheduleSave(payload: snap.inkPayload)
+        current.nodes = snap.diagram.nodes
+        current.connectors = snap.diagram.connectors
+        LeafspanDiagramMutator.restorePageOCR(snap.ocrState, forPageID: currentPageID, in: &current)
+        descriptor = current
+        selectedNodeID = nil
+        connectingFromNodeID = nil
+        persistDescriptor(current)
+    }
+
     private func performUnifiedUndo() {
         guard loadedLayer != nil else { return }
         if let last = editUndoOrder.last {
             editUndoOrder.removeLast()
             switch last {
             case .pageClear:
-                if let snap = pageClearUndoStack.popLast(), var current = descriptor {
-                    let currentInk = inkState.drawingPayload
-                    pageClearRedoStack.append(
-                        PageClearSnapshot(
-                            inkPayload: currentInk,
-                            diagram: DiagramSnapshot(nodes: current.nodes, connectors: current.connectors)
-                        )
+                if let snap = pageClearUndoStack.popLast(), descriptor != nil {
+                    applyPageClearSnapshot(
+                        snap,
+                        pushOppositeTo: &pageClearRedoStack,
+                        pushOrderTo: &editRedoOrder
                     )
-                    editRedoOrder.append(.pageClear)
-                    inkState.replaceDrawingPayload(snap.inkPayload, clearsUndo: false)
-                    if let layer = loadedLayer {
-                        pagePayloadCache.set(snap.inkPayload, for: layer.id)
-                    }
-                    scheduleSave(payload: snap.inkPayload)
-                    current.nodes = snap.diagram.nodes
-                    current.connectors = snap.diagram.connectors
-                    descriptor = current
-                    selectedNodeID = nil
-                    connectingFromNodeID = nil
-                    persistDescriptor(current)
                     IPadHandwrittenHaptics.undoRedo()
                     return
                 }
@@ -1126,23 +1151,12 @@ struct IPadHandwrittenNoteView: View {
                 }
             }
         }
-        if let snap = pageClearUndoStack.popLast(), var current = descriptor {
-            let currentInk = inkState.drawingPayload
-            pageClearRedoStack.append(
-                PageClearSnapshot(
-                    inkPayload: currentInk,
-                    diagram: DiagramSnapshot(nodes: current.nodes, connectors: current.connectors)
-                )
+        if let snap = pageClearUndoStack.popLast(), descriptor != nil {
+            applyPageClearSnapshot(
+                snap,
+                pushOppositeTo: &pageClearRedoStack,
+                pushOrderTo: &editRedoOrder
             )
-            editRedoOrder.append(.pageClear)
-            inkState.replaceDrawingPayload(snap.inkPayload, clearsUndo: false)
-            scheduleSave(payload: snap.inkPayload)
-            current.nodes = snap.diagram.nodes
-            current.connectors = snap.diagram.connectors
-            descriptor = current
-            selectedNodeID = nil
-            connectingFromNodeID = nil
-            persistDescriptor(current)
         } else if inkState.canUndo {
             editRedoOrder.append(.ink)
             beginProgrammaticInkUndoRedo()
@@ -1165,26 +1179,12 @@ struct IPadHandwrittenNoteView: View {
             editRedoOrder.removeLast()
             switch last {
             case .pageClear:
-                if let snap = pageClearRedoStack.popLast(), var current = descriptor {
-                    let currentInk = inkState.drawingPayload
-                    pageClearUndoStack.append(
-                        PageClearSnapshot(
-                            inkPayload: currentInk,
-                            diagram: DiagramSnapshot(nodes: current.nodes, connectors: current.connectors)
-                        )
+                if let snap = pageClearRedoStack.popLast(), descriptor != nil {
+                    applyPageClearSnapshot(
+                        snap,
+                        pushOppositeTo: &pageClearUndoStack,
+                        pushOrderTo: &editUndoOrder
                     )
-                    editUndoOrder.append(.pageClear)
-                    inkState.replaceDrawingPayload(snap.inkPayload, clearsUndo: false)
-                    if let layer = loadedLayer {
-                        pagePayloadCache.set(snap.inkPayload, for: layer.id)
-                    }
-                    scheduleSave(payload: snap.inkPayload)
-                    current.nodes = snap.diagram.nodes
-                    current.connectors = snap.diagram.connectors
-                    descriptor = current
-                    selectedNodeID = nil
-                    connectingFromNodeID = nil
-                    persistDescriptor(current)
                     IPadHandwrittenHaptics.undoRedo()
                     return
                 }
@@ -1210,23 +1210,12 @@ struct IPadHandwrittenNoteView: View {
                 }
             }
         }
-        if let snap = pageClearRedoStack.popLast(), var current = descriptor {
-            let currentInk = inkState.drawingPayload
-            pageClearUndoStack.append(
-                PageClearSnapshot(
-                    inkPayload: currentInk,
-                    diagram: DiagramSnapshot(nodes: current.nodes, connectors: current.connectors)
-                )
+        if let snap = pageClearRedoStack.popLast(), descriptor != nil {
+            applyPageClearSnapshot(
+                snap,
+                pushOppositeTo: &pageClearUndoStack,
+                pushOrderTo: &editUndoOrder
             )
-            editUndoOrder.append(.pageClear)
-            inkState.replaceDrawingPayload(snap.inkPayload, clearsUndo: false)
-            scheduleSave(payload: snap.inkPayload)
-            current.nodes = snap.diagram.nodes
-            current.connectors = snap.diagram.connectors
-            descriptor = current
-            selectedNodeID = nil
-            connectingFromNodeID = nil
-            persistDescriptor(current)
         } else if inkState.canRedo {
             editUndoOrder.append(.ink)
             beginProgrammaticInkUndoRedo()
@@ -2228,18 +2217,19 @@ struct IPadHandwrittenNoteView: View {
                 worker.cancel()
             }
             guard !Task.isCancelled,
-                  !appLock.isNoteContentProtected(url),
                   packageGeneration == generation,
                   var latest = descriptor,
                   let recognized else { return }
-            if recognized.isEmpty {
-                latest.recognizedTextByPage.removeValue(forKey: pageKey)
-            } else {
-                latest.recognizedTextByPage[pageKey] = recognized
+            if IPadHandwrittenPageOCRLifecyclePolicy.commitBackgroundOCR(
+                recognized: recognized,
+                fingerprint: fingerprint,
+                for: layer.pageID,
+                in: &latest,
+                isContentProtected: appLock.isNoteContentProtected(url)
+            ) {
+                descriptor = latest
+                persistDescriptor(latest)
             }
-            latest.ocrSourceHashesByPage[pageKey] = fingerprint
-            descriptor = latest
-            persistDescriptor(latest)
         }
     }
 
@@ -2519,6 +2509,20 @@ struct IPadHandwrittenNoteView: View {
     }
 
     private func clearCurrentPage() {
+        ocrTask?.cancel()
+        ocrTask = nil
+        backgroundOCRTask?.cancel()
+        backgroundOCRTask = nil
+        if IPadHandwrittenPageOCRLifecyclePolicy.shouldDiscardRecognizedSheetOnPageRemoval(
+            recognizedTextPageID: recognizedTextPageID,
+            removedPageID: currentPageID
+        ) {
+            ocrFollowUp.cancelPending()
+            showsRecognizedTextSheet = false
+            recognizedTextPageID = nil
+            recognizedTextDraft = ""
+        }
+
         let currentInk = inkState.drawingPayload
         let hasInk = !currentInk.isEmpty
         let hasDiagram = descriptor.map { current in
@@ -2526,19 +2530,29 @@ struct IPadHandwrittenNoteView: View {
                 || current.connectors.contains(where: { $0.pageID == currentPageID })
         } ?? false
 
-        if (hasInk || hasDiagram), let current = descriptor {
-            pageClearUndoStack.append(
-                PageClearSnapshot(
-                    inkPayload: currentInk,
-                    diagram: DiagramSnapshot(nodes: current.nodes, connectors: current.connectors)
+        if var current = descriptor {
+            let clearedOCR = LeafspanDiagramMutator.clearPageOCR(forPageID: currentPageID, in: &current)
+            if hasInk || hasDiagram || !clearedOCR.isEmpty {
+                pageClearUndoStack.append(
+                    PageClearSnapshot(
+                        inkPayload: currentInk,
+                        diagram: DiagramSnapshot(nodes: current.nodes, connectors: current.connectors),
+                        ocrState: clearedOCR
+                    )
                 )
-            )
-            if pageClearUndoStack.count > 20 { pageClearUndoStack.removeFirst(pageClearUndoStack.count - 20) }
-            pageClearRedoStack.removeAll()
-            diagramRedoStack.removeAll()
-            editRedoOrder.removeAll()
-            editUndoOrder.append(.pageClear)
-            if editUndoOrder.count > 80 { editUndoOrder.removeFirst(editUndoOrder.count - 80) }
+                if pageClearUndoStack.count > 20 { pageClearUndoStack.removeFirst(pageClearUndoStack.count - 20) }
+                pageClearRedoStack.removeAll()
+                diagramRedoStack.removeAll()
+                editRedoOrder.removeAll()
+                editUndoOrder.append(.pageClear)
+                if editUndoOrder.count > 80 { editUndoOrder.removeFirst(editUndoOrder.count - 80) }
+            }
+            current.nodes.removeAll { $0.pageID == currentPageID }
+            current.connectors.removeAll { $0.pageID == currentPageID }
+            descriptor = current
+            selectedNodeID = nil
+            connectingFromNodeID = nil
+            persistDescriptor(current)
         }
 
         inkState.replaceDrawingPayload(Data(), clearsUndo: false)
@@ -2547,14 +2561,6 @@ struct IPadHandwrittenNoteView: View {
         }
         IPadHandwrittenHaptics.destructiveConfirm()
         scheduleSave(payload: Data())
-        if var current = descriptor {
-            current.nodes.removeAll { $0.pageID == currentPageID }
-            current.connectors.removeAll { $0.pageID == currentPageID }
-            descriptor = current
-            selectedNodeID = nil
-            connectingFromNodeID = nil
-            persistDescriptor(current)
-        }
     }
 
     private func duplicatePage(at index: Int) {
@@ -2613,6 +2619,21 @@ struct IPadHandwrittenNoteView: View {
         // A pending debounced save must not run after the delete; the queued write below
         // saves the loaded ink instead (unless that page is the one being deleted).
         saveTask?.cancel()
+        if deletesCurrentPage {
+            ocrTask?.cancel()
+            ocrTask = nil
+            backgroundOCRTask?.cancel()
+            backgroundOCRTask = nil
+        }
+        if IPadHandwrittenPageOCRLifecyclePolicy.shouldDiscardRecognizedSheetOnPageRemoval(
+            recognizedTextPageID: recognizedTextPageID,
+            removedPageID: deletedPageID
+        ) {
+            ocrFollowUp.cancelPending()
+            showsRecognizedTextSheet = false
+            recognizedTextPageID = nil
+            recognizedTextDraft = ""
+        }
         let flushLayer: LeafspanInkLayerDescriptor? = (loadedLayer?.pageID == deletedPageID) ? nil : loadedLayer
         let flushPayload = inkState.drawingPayload
         descriptor = current

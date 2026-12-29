@@ -588,3 +588,40 @@ enum IPadHandwrittenOCRGeometry {
         )
     }
 }
+
+enum IPadHandwrittenPageOCRLifecyclePolicy {
+    static func canCommitBackgroundOCR(
+        for layerPageID: LeafspanInkPageID,
+        in descriptor: LeafspanInkDocumentDescriptor,
+        isContentProtected: Bool
+    ) -> Bool {
+        !isContentProtected && descriptor.pages.contains(where: { $0.id == layerPageID })
+    }
+
+    static func commitBackgroundOCR(
+        recognized: String,
+        fingerprint: String,
+        for layerPageID: LeafspanInkPageID,
+        in descriptor: inout LeafspanInkDocumentDescriptor,
+        isContentProtected: Bool
+    ) -> Bool {
+        guard canCommitBackgroundOCR(
+            for: layerPageID,
+            in: descriptor,
+            isContentProtected: isContentProtected
+        ) else {
+            return false
+        }
+        let pageKey = layerPageID.rawValue
+        LeafspanDiagramMutator.setRecognizedText(recognized, forPageKey: pageKey, in: &descriptor)
+        descriptor.ocrSourceHashesByPage[pageKey] = fingerprint
+        return true
+    }
+
+    static func shouldDiscardRecognizedSheetOnPageRemoval(
+        recognizedTextPageID: String?,
+        removedPageID: LeafspanInkPageID
+    ) -> Bool {
+        recognizedTextPageID == removedPageID.rawValue
+    }
+}

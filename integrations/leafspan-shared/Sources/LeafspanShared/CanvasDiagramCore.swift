@@ -999,7 +999,73 @@ public enum LeafspanDiagramMutator {
                 )
             }
         }
+        if let ocrText = descriptor.recognizedTextByPage[sourcePage.id.rawValue] {
+            descriptor.recognizedTextByPage[newPageID.rawValue] = ocrText
+        }
+        if let ocrHash = descriptor.ocrSourceHashesByPage[sourcePage.id.rawValue] {
+            descriptor.ocrSourceHashesByPage[newPageID.rawValue] = ocrHash
+        }
         return (insertAt, sourceLayer, newLayer)
+    }
+
+    public struct PageOCRState: Equatable, Sendable {
+        public let recognizedText: String?
+        public let ocrSourceHash: String?
+
+        public init(recognizedText: String?, ocrSourceHash: String?) {
+            self.recognizedText = recognizedText
+            self.ocrSourceHash = ocrSourceHash
+        }
+
+        public var isEmpty: Bool {
+            let trimmedText = recognizedText?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            return trimmedText.isEmpty && ocrSourceHash == nil
+        }
+    }
+
+    @discardableResult
+    public static func clearPageOCR(
+        forPageID pageID: LeafspanInkPageID,
+        in descriptor: inout LeafspanInkDocumentDescriptor
+    ) -> PageOCRState {
+        let key = pageID.rawValue
+        let previous = PageOCRState(
+            recognizedText: descriptor.recognizedTextByPage.removeValue(forKey: key),
+            ocrSourceHash: descriptor.ocrSourceHashesByPage.removeValue(forKey: key)
+        )
+        return previous
+    }
+
+    public static func restorePageOCR(
+        _ state: PageOCRState,
+        forPageID pageID: LeafspanInkPageID,
+        in descriptor: inout LeafspanInkDocumentDescriptor
+    ) {
+        let key = pageID.rawValue
+        if let text = state.recognizedText,
+           !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            descriptor.recognizedTextByPage[key] = text
+        } else {
+            descriptor.recognizedTextByPage.removeValue(forKey: key)
+        }
+        if let hash = state.ocrSourceHash, !hash.isEmpty {
+            descriptor.ocrSourceHashesByPage[key] = hash
+        } else {
+            descriptor.ocrSourceHashesByPage.removeValue(forKey: key)
+        }
+    }
+
+    public static func setRecognizedText(
+        _ rawText: String,
+        forPageKey pageKey: String,
+        in descriptor: inout LeafspanInkDocumentDescriptor
+    ) {
+        let trimmed = rawText.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+            descriptor.recognizedTextByPage.removeValue(forKey: pageKey)
+        } else {
+            descriptor.recognizedTextByPage[pageKey] = trimmed
+        }
     }
 
     public static func deletePage(
@@ -1012,6 +1078,8 @@ public enum LeafspanDiagramMutator {
         descriptor.layers.removeAll { $0.pageID == removedPage.id }
         descriptor.nodes.removeAll { $0.pageID == removedPage.id }
         descriptor.connectors.removeAll { $0.pageID == removedPage.id }
+        descriptor.recognizedTextByPage.removeValue(forKey: removedPage.id.rawValue)
+        descriptor.ocrSourceHashesByPage.removeValue(forKey: removedPage.id.rawValue)
         return removedLayers
     }
 }

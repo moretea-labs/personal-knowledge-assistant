@@ -1299,4 +1299,53 @@ final class InkAndHandwrittenTests: XCTestCase {
         XCTAssertEqual(normalized[0].swatchIndex, 5)
         XCTAssertEqual(normalized[0].widthTier, 0)
     }
+
+    func testPageDuplicateDeleteClearAndRestoreSynchronizeOCRAndSearchIndex() throws {
+        let p1 = LeafspanInkPageID(rawValue: "page-1")
+        let l1 = LeafspanInkLayerID(rawValue: "layer-1")
+        let pageSize = LeafspanInkCanvasSize(width: 840, height: 1188)
+        let p1Hash = LeafspanInkDocumentDescriptor.ocrPayloadFingerprint(for: Data([1, 2, 3]))
+        var desc = LeafspanInkDocumentDescriptor(
+            pages: [LeafspanInkPageDescriptor(id: p1, coordinateSpace: .init(canvasSize: pageSize))],
+            layers: [LeafspanInkLayerDescriptor(id: l1, pageID: p1)],
+            recognizedTextByPage: [p1.rawValue: "Fourier Transform Proof"],
+            ocrSourceHashesByPage: [p1.rawValue: p1Hash]
+        )
+
+        // 1. Duplicating a page carries OCR text and hash to the new page ID.
+        guard let dup = LeafspanDiagramMutator.duplicatePage(at: 0, in: &desc) else {
+            return XCTFail("Expected duplicatePage to succeed")
+        }
+        let p2 = desc.pages[dup.insertIndex].id
+        XCTAssertEqual(desc.recognizedTextByPage[p2.rawValue], "Fourier Transform Proof")
+        XCTAssertEqual(desc.ocrSourceHashesByPage[p2.rawValue], p1Hash)
+        XCTAssertTrue(desc.pageAwareSearchableText.contains("[Page 1] Fourier Transform Proof"))
+        XCTAssertTrue(desc.pageAwareSearchableText.contains("[Page 2] Fourier Transform Proof"))
+        XCTAssertFalse(desc.needsOCRUpdate(forPageID: p2.rawValue, payload: Data([1, 2, 3])))
+
+        // 2. Deleting a page purges its OCR text and hash so deleted ink cannot match search.
+        desc.recognizedTextByPage[p2.rawValue] = "DeletedSecretEquation"
+        let removedLayers = LeafspanDiagramMutator.deletePage(at: 1, in: &desc)
+        XCTAssertEqual(removedLayers.count, 1)
+        XCTAssertNil(desc.recognizedTextByPage[p2.rawValue])
+        XCTAssertNil(desc.ocrSourceHashesByPage[p2.rawValue])
+        XCTAssertFalse(desc.pageAwareSearchableText.contains("DeletedSecretEquation"))
+        XCTAssertFalse(desc.searchableText.contains("DeletedSecretEquation"))
+
+        // 3. Clearing OCR returns snapshot and restores cleanly on undo.
+        let snapshot = LeafspanDiagramMutator.clearPageOCR(forPageID: p1, in: &desc)
+        XCTAssertEqual(snapshot.recognizedText, "Fourier Transform Proof")
+        XCTAssertEqual(snapshot.ocrSourceHash, p1Hash)
+        XCTAssertTrue(desc.recognizedTextByPage.isEmpty)
+        XCTAssertTrue(desc.ocrSourceHashesByPage.isEmpty)
+        XCTAssertFalse(desc.searchableText.contains("Fourier Transform Proof"))
+
+        LeafspanDiagramMutator.restorePageOCR(snapshot, forPageID: p1, in: &desc)
+        XCTAssertEqual(desc.recognizedTextByPage[p1.rawValue], "Fourier Transform Proof")
+        XCTAssertEqual(desc.ocrSourceHashesByPage[p1.rawValue], p1Hash)
+
+        // 4. Setting blank/whitespace OCR removes the key instead of persisting empty text.
+        LeafspanDiagramMutator.setRecognizedText("  \n\t ", forPageKey: p1.rawValue, in: &desc)
+        XCTAssertNil(desc.recognizedTextByPage[p1.rawValue])
+    }
 }
