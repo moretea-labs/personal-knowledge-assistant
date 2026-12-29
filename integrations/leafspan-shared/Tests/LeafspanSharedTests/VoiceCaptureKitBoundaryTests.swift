@@ -171,19 +171,25 @@ struct VoiceCaptureKitBoundaryTests {
         ))
     }
 
-    @Test("Localized error text matches Chinese prefixes case-insensitively and defaults to English")
+    @Test("Localized error text matches English, Chinese, and Japanese prefixes case-insensitively")
     func localizedErrorTextBoundaries() {
         #expect(
-            LeafspanVoiceCaptureEngine.localizedErrorText("en", zh: "中文", preferredLanguages: ["zh-Hant-TW"]) == "中文"
+            LeafspanVoiceCaptureEngine.localizedErrorText("en", zh: "中文", ja: "日本語", preferredLanguages: ["zh-Hant-TW"]) == "中文"
         )
         #expect(
-            LeafspanVoiceCaptureEngine.localizedErrorText("en", zh: "中文", preferredLanguages: ["ZH-CN"]) == "中文"
+            LeafspanVoiceCaptureEngine.localizedErrorText("en", zh: "中文", ja: "日本語", preferredLanguages: ["ZH-CN"]) == "中文"
         )
         #expect(
-            LeafspanVoiceCaptureEngine.localizedErrorText("en", zh: "中文", preferredLanguages: ["ja-JP", "zh-Hans"]) == "en"
+            LeafspanVoiceCaptureEngine.localizedErrorText("en", zh: "中文", ja: "日本語", preferredLanguages: ["ja-JP", "zh-Hans"]) == "日本語"
         )
         #expect(
-            LeafspanVoiceCaptureEngine.localizedErrorText("en", zh: "中文", preferredLanguages: []) == "en"
+            LeafspanVoiceCaptureEngine.localizedErrorText("en", zh: "中文", ja: "日本語", preferredLanguages: ["JA"]) == "日本語"
+        )
+        #expect(
+            LeafspanVoiceCaptureEngine.localizedErrorText("en", zh: "中文", ja: "日本語", preferredLanguages: ["fr-FR", "ja-JP"]) == "日本語"
+        )
+        #expect(
+            LeafspanVoiceCaptureEngine.localizedErrorText("en", zh: "中文", ja: "日本語", preferredLanguages: []) == "en"
         )
     }
 

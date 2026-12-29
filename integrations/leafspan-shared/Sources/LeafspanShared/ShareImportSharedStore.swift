@@ -283,9 +283,9 @@ public enum LeafspanShareImportSharedStore {
             try appendManifestItem(item, to: inboxManifestFilename, preserveCorrupt: true, in: containerURL)
         } catch {
             if !itemDirExisted {
-                try? fm.removeItem(at: itemDir)
+                try? LeafspanCoordinatedFileIO.coordinatedRemove(at: itemDir, fileManager: fm)
             } else {
-                try? fm.removeItem(at: dest)
+                try? LeafspanCoordinatedFileIO.coordinatedRemove(at: dest, fileManager: fm)
             }
             throw error
         }
@@ -336,9 +336,9 @@ public enum LeafspanShareImportSharedStore {
             try appendManifestItem(item, to: inboxManifestFilename, preserveCorrupt: true, in: containerURL)
         } catch {
             if !itemDirExisted {
-                try? fm.removeItem(at: itemDir)
+                try? LeafspanCoordinatedFileIO.coordinatedRemove(at: itemDir, fileManager: fm)
             } else {
-                try? fm.removeItem(at: dest)
+                try? LeafspanCoordinatedFileIO.coordinatedRemove(at: dest, fileManager: fm)
             }
             throw error
         }
@@ -357,7 +357,7 @@ public enum LeafspanShareImportSharedStore {
             let dir = itemDirectoryURL(for: id, in: containerURL)
             if fm.fileExists(atPath: dir.path),
                (try? LeafspanPathSecurity.validateContainedURL(dir, in: containerURL.standardizedFileURL, allowSymlinks: false, fileManager: fm).get()) != nil {
-                try? fm.removeItem(at: dir)
+                try? LeafspanCoordinatedFileIO.coordinatedRemove(at: dir, fileManager: fm)
             }
         }
     }
@@ -418,10 +418,14 @@ public enum LeafspanShareImportSharedStore {
         for item in items {
             let sourceDir = itemDirectoryURL(for: item.id, in: containerURL)
             let destDir = failedDir.appendingPathComponent(sourceDir.lastPathComponent, isDirectory: true)
+            let root = containerURL.standardizedFileURL
             if fm.fileExists(atPath: sourceDir.path),
-               (try? LeafspanPathSecurity.validateContainedURL(sourceDir, in: containerURL.standardizedFileURL, allowSymlinks: false, fileManager: fm).get()) != nil {
-                try? fm.removeItem(at: destDir)
-                try? fm.moveItem(at: sourceDir, to: destDir)
+               (try? LeafspanPathSecurity.validateContainedURL(sourceDir, in: root, allowSymlinks: false, fileManager: fm).get()) != nil,
+               (try? LeafspanPathSecurity.validateContainedURL(destDir, in: root, allowSymlinks: false, fileManager: fm).get()) != nil {
+                if fm.fileExists(atPath: destDir.path) {
+                    try? LeafspanCoordinatedFileIO.coordinatedRemove(at: destDir, fileManager: fm)
+                }
+                try? LeafspanCoordinatedFileIO.coordinatedMove(from: sourceDir, to: destDir, fileManager: fm)
             }
             try? appendManifestItem(item, to: failedManifestFilename, preserveCorrupt: true, in: containerURL)
         }

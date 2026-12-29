@@ -172,4 +172,36 @@ final class SidebarShortNotesGateTests: XCTestCase {
         )
         XCTAssertEqual(model.message, "クリップボードが空です。")
     }
+
+    @MainActor
+    func testRelativeDateAndCoordinatorErrorsSupportEnglishChineseAndJapanese() {
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        let fiveMinutesAgo = now.addingTimeInterval(-300)
+
+        let en = SidebarShortNotesView.formattedRelativeDate(fiveMinutesAgo, language: .english, relativeTo: now)
+        let zh = SidebarShortNotesView.formattedRelativeDate(fiveMinutesAgo, language: .simplifiedChinese, relativeTo: now)
+        let ja = SidebarShortNotesView.formattedRelativeDate(fiveMinutesAgo, language: .japanese, relativeTo: now)
+        XCTAssertFalse(en.isEmpty)
+        XCTAssertFalse(zh.isEmpty)
+        XCTAssertFalse(ja.isEmpty)
+        XCTAssertNotEqual(ja, en)
+        XCTAssertNotEqual(ja, zh)
+
+        XCTAssertEqual(
+            WorkspaceShortNoteError.saveRequired.localizedDescription(for: .english),
+            "Save or resolve changes to the current note before continuing."
+        )
+        XCTAssertEqual(
+            WorkspaceShortNoteError.saveRequired.localizedDescription(for: .simplifiedChinese),
+            "请先保存或处理当前笔记的未保存更改，再执行此操作。"
+        )
+        XCTAssertEqual(
+            WorkspaceShortNoteError.saveRequired.localizedDescription(for: .japanese),
+            "続行する前に現在のノートの変更を保存または解決してください。"
+        )
+        XCTAssertEqual(
+            WorkspaceShortNoteError.cannotManage.localizedDescription(for: .japanese),
+            "この操作はアクティブなワークスペース内のショートノートに対してのみ利用できます。"
+        )
+    }
 }

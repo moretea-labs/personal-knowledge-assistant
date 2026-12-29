@@ -49,11 +49,19 @@ public enum LeafspanVoiceCaptureFormatting {
         _ spoken: String,
         sourceTitle: String? = nil,
         pageNumber: Int? = nil,
-        chinese: Bool = false
+        language: LeafspanStudyLanguage
     ) -> String {
         let clean = normalizeTranscript(spoken)
         guard !clean.isEmpty else { return "" }
-        let label = chinese ? "语音总结" : "Voice Summary"
+        let label: String
+        switch language {
+        case .simplifiedChinese:
+            label = "语音总结"
+        case .japanese:
+            label = "音声サマリー"
+        case .english:
+            label = "Voice Summary"
+        }
         var metaParts: [String] = []
         if let sourceTitle, !sourceTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             metaParts.append(sourceTitle.trimmingCharacters(in: .whitespacesAndNewlines))
@@ -65,6 +73,20 @@ public enum LeafspanVoiceCaptureFormatting {
             return "> **\(label)**: \(clean)"
         }
         return "> **\(label)** (\(metaParts.joined(separator: " · "))): \(clean)"
+    }
+
+    public static func formatDictationSummary(
+        _ spoken: String,
+        sourceTitle: String? = nil,
+        pageNumber: Int? = nil,
+        chinese: Bool = false
+    ) -> String {
+        formatDictationSummary(
+            spoken,
+            sourceTitle: sourceTitle,
+            pageNumber: pageNumber,
+            language: chinese ? .simplifiedChinese : .english
+        )
     }
 }
 
@@ -189,7 +211,13 @@ public final class LeafspanVoiceCaptureEngine: ObservableObject {
         let micGranted = await requestMicrophonePermission()
         guard sessionToken == activeToken else { return }
         guard micGranted else {
-            state = .error(Self.localizedErrorText("Microphone access is required for voice capture.", zh: "需要麦克风权限才能进行语音闪记。"))
+            state = .error(
+                Self.localizedErrorText(
+                    "Microphone access is required for voice capture.",
+                    zh: "需要麦克风权限才能进行语音闪记。",
+                    ja: "音声キャプチャにはマイクへのアクセス権限が必要です。"
+                )
+            )
             return
         }
 
@@ -271,7 +299,13 @@ public final class LeafspanVoiceCaptureEngine: ObservableObject {
     ) {
         guard sessionToken == activeToken else { return }
         guard let speechRecognizer = resolveAvailableRecognizer() else {
-            state = .error(Self.localizedErrorText("Speech recognition is currently unavailable.", zh: "当前语音识别服务不可用。"))
+            state = .error(
+                Self.localizedErrorText(
+                    "Speech recognition is currently unavailable.",
+                    zh: "当前语音识别服务不可用。",
+                    ja: "現在、音声認識サービスを利用できません。"
+                )
+            )
             return
         }
         recognizer = speechRecognizer
@@ -298,7 +332,13 @@ public final class LeafspanVoiceCaptureEngine: ObservableObject {
             let inputNode = engine.inputNode
             let recordingFormat = inputNode.outputFormat(forBus: 0)
             guard recordingFormat.sampleRate > 0, recordingFormat.channelCount > 0 else {
-                state = .error(Self.localizedErrorText("No valid microphone input format is available.", zh: "当前没有可用的麦克风输入格式。"))
+                state = .error(
+                    Self.localizedErrorText(
+                        "No valid microphone input format is available.",
+                        zh: "当前没有可用的麦克风输入格式。",
+                        ja: "利用可能なマイク入力フォーマットが見つかりません。"
+                    )
+                )
                 stopRecording()
                 return
             }
@@ -447,10 +487,14 @@ public final class LeafspanVoiceCaptureEngine: ObservableObject {
     nonisolated static func localizedErrorText(
         _ en: String,
         zh: String,
+        ja: String,
         preferredLanguages: [String] = Locale.preferredLanguages
     ) -> String {
-        let isChinese = preferredLanguages.first?.lowercased().hasPrefix("zh") == true
-        return isChinese ? zh : en
+        switch LeafspanStudyLanguage.resolve(preferredLanguages: preferredLanguages) {
+        case .simplifiedChinese: return zh
+        case .japanese: return ja
+        case .english: return en
+        }
     }
 
     private func permissionDeniedMessage(for status: SFSpeechRecognizerAuthorizationStatus) -> String {
@@ -458,24 +502,28 @@ public final class LeafspanVoiceCaptureEngine: ObservableObject {
         case .denied:
             return Self.localizedErrorText(
                 "Speech recognition permission was denied.",
-                zh: "语音识别权限已被拒绝。"
+                zh: "语音识别权限已被拒绝。",
+                ja: "音声認識のアクセス権限が拒否されました。"
             )
         case .restricted:
             return Self.localizedErrorText(
                 "Speech recognition is restricted on this device.",
-                zh: "此设备上的语音识别功能受限。"
+                zh: "此设备上的语音识别功能受限。",
+                ja: "このデバイスでは音声認識が制限されています。"
             )
         case .notDetermined:
             return Self.localizedErrorText(
                 "Speech recognition permission has not been granted yet.",
-                zh: "尚未授予语音识别权限。"
+                zh: "尚未授予语音识别权限。",
+                ja: "音声認識のアクセス権限がまだ許可されていません。"
             )
         case .authorized:
             return ""
         @unknown default:
             return Self.localizedErrorText(
                 "Speech recognition is unavailable.",
-                zh: "语音识别不可用。"
+                zh: "语音识别不可用。",
+                ja: "音声認識を利用できません。"
             )
         }
     }

@@ -211,4 +211,34 @@ final class ShareImportSharedStoreTests: XCTestCase {
             .appendingPathComponent("Transient.pdf")
         XCTAssertTrue(FileManager.default.fileExists(atPath: quarantinedPayload.path))
     }
+
+    func testQuarantineRefusesSymlinkedDestinationDirectory() throws {
+        let container = try makeTempContainer()
+        let externalDir = try makeTempContainer()
+        let sentinelFile = externalDir.appendingPathComponent("keep.txt")
+        try Data("do-not-delete".utf8).write(to: sentinelFile)
+
+        let item = LeafspanShareInboxItem(
+            id: "sym-dest-1",
+            kind: .markdown,
+            displayName: "Bad",
+            payloadFilename: "Bad.md"
+        )
+        try LeafspanShareImportSharedStore.enqueueItem(item, payloadData: Data("# Bad".utf8), in: container)
+
+        let failedDir = LeafspanShareImportSharedStore.failedDirectoryURL(in: container)
+        try FileManager.default.createDirectory(at: failedDir, withIntermediateDirectories: true)
+        let symlinkDest = failedDir.appendingPathComponent("sym-dest-1", isDirectory: true)
+        try FileManager.default.createSymbolicLink(at: symlinkDest, withDestinationURL: externalDir)
+
+        let result = try LeafspanShareImportSharedStore.recordFailedAttempts(
+            permanentIDs: ["sym-dest-1"],
+            transientIDs: [],
+            maxAttempts: 1,
+            in: container
+        )
+        XCTAssertEqual(result.quarantinedIDs, ["sym-dest-1"])
+        XCTAssertTrue(FileManager.default.fileExists(atPath: sentinelFile.path))
+        XCTAssertEqual(try Data(contentsOf: sentinelFile), Data("do-not-delete".utf8))
+    }
 }

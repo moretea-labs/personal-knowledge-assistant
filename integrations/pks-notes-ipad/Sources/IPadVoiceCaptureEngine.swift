@@ -225,12 +225,11 @@ struct IPadPDFDictationSheet: View {
                             text: transcript
                         ) else { return }
                         engine.stopRecording()
-                        let isChinese = Locale.preferredLanguages.first?.lowercased().hasPrefix("zh") == true
                         let formatted = LeafspanVoiceCaptureFormatting.formatDictationSummary(
                             transcript,
                             sourceTitle: sourceTitle,
                             pageNumber: pageNumber,
-                            chinese: isChinese
+                            language: LeafspanStudyLanguage.resolve()
                         )
                         if !formatted.isEmpty {
                             onInsertSummary(formatted)

@@ -8,20 +8,27 @@ enum WorkspaceShortNoteError: LocalizedError, Equatable, Sendable {
     case cannotManage
 
     var errorDescription: String? {
-        let isChinese = AppLanguage.current.resolved == .simplifiedChinese
+        localizedDescription(for: AppLanguage.current)
+    }
+
+    func localizedDescription(for language: AppLanguage) -> String {
         switch self {
         case .operationInProgress:
-            return AppLanguage.current.text("Another file operation is still in progress.")
+            return language.text("Another file operation is still in progress.")
         case .saveRequired:
-            return isChinese
-                ? "请先保存或处理当前笔记的未保存更改，再执行此操作。"
-                : "Save or resolve changes to the current note before continuing."
+            return language.localized(
+                en: "Save or resolve changes to the current note before continuing.",
+                zh: "请先保存或处理当前笔记的未保存更改，再执行此操作。",
+                ja: "続行する前に現在のノートの変更を保存または解決してください。"
+            )
         case .saveFailed(let reason):
             return reason
         case .cannotManage:
-            return isChinese
-                ? "仅支持对当前工作区内的短笔记执行此操作。"
-                : "This action is only available for short notes inside the active workspace."
+            return language.localized(
+                en: "This action is only available for short notes inside the active workspace.",
+                zh: "仅支持对当前工作区内的短笔记执行此操作。",
+                ja: "この操作はアクティブなワークスペース内のショートノートに対してのみ利用できます。"
+            )
         }
     }
 }

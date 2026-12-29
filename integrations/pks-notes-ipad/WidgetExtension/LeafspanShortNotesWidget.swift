@@ -68,8 +68,12 @@ struct LeafspanShortNotesProvider: AppIntentTimelineProvider {
                 LeafspanWidgetShortNoteItem(
                     id: "sample",
                     relativePath: "Short Notes/sample.md",
-                    title: LeafspanWidgetL10n.text("Quick Thought", zh: "灵感速记"),
-                    preview: LeafspanWidgetL10n.text("Capture ideas, quotes, or voice notes in one tap.", zh: "一键记下想法、摘录或语音短笔记。"),
+                    title: LeafspanWidgetL10n.text("Quick Thought", zh: "灵感速记", ja: "ひらめきメモ"),
+                    preview: LeafspanWidgetL10n.text(
+                        "Capture ideas, quotes, or voice notes in one tap.",
+                        zh: "一键记下想法、摘录或语音短笔记。",
+                        ja: "アイデアや引用、音声メモをワンタップで記録。"
+                    ),
                     tags: ["idea"],
                     isPinned: true,
                     createdAt: Date(),
@@ -128,8 +132,14 @@ struct LeafspanShortNotesWidget: Widget {
             LeafspanShortNotesWidgetView(entry: entry)
                 .containerBackground(.fill.tertiary, for: .widget)
         }
-        .configurationDisplayName(LeafspanWidgetL10n.text("Short Notes", zh: "短笔记"))
-        .description(LeafspanWidgetL10n.text("View recent or pinned short notes and jump straight into capture.", zh: "查看最近或置顶短笔记，并一键开始记录。"))
+        .configurationDisplayName(LeafspanWidgetL10n.text("Short Notes", zh: "短笔记", ja: "ショートノート"))
+        .description(
+            LeafspanWidgetL10n.text(
+                "View recent or pinned short notes and jump straight into capture.",
+                zh: "查看最近或置顶短笔记，并一键开始记录。",
+                ja: "最近またはピン留めされたショートノートを表示し、すぐに記録を始められます。"
+            )
+        )
         .supportedFamilies([.systemSmall, .systemMedium, .systemLarge])
     }
 }

@@ -42,6 +42,13 @@ struct SidebarShortNotesView: View {
         return f
     }()
 
+    private static let relativeDateFormatterJapanese: RelativeDateTimeFormatter = {
+        let f = RelativeDateTimeFormatter()
+        f.unitsStyle = .abbreviated
+        f.locale = Locale(identifier: "ja_JP")
+        return f
+    }()
+
     private static let relativeDateFormatterEnglish: RelativeDateTimeFormatter = {
         let f = RelativeDateTimeFormatter()
         f.unitsStyle = .abbreviated
@@ -49,13 +56,25 @@ struct SidebarShortNotesView: View {
         return f
     }()
 
-    private func formattedRelativeDate(_ date: Date) -> String {
-        let formatter = isChinese ? Self.relativeDateFormatterChinese : Self.relativeDateFormatterEnglish
-        return formatter.localizedString(for: date, relativeTo: Date())
+    static func formattedRelativeDate(
+        _ date: Date,
+        language: AppLanguage,
+        relativeTo referenceDate: Date = Date()
+    ) -> String {
+        let formatter: RelativeDateTimeFormatter
+        switch language.resolved {
+        case .simplifiedChinese:
+            formatter = relativeDateFormatterChinese
+        case .japanese:
+            formatter = relativeDateFormatterJapanese
+        case .english, .system:
+            formatter = relativeDateFormatterEnglish
+        }
+        return formatter.localizedString(for: date, relativeTo: referenceDate)
     }
 
-    private var isChinese: Bool {
-        language.resolved == .simplifiedChinese
+    private func formattedRelativeDate(_ date: Date) -> String {
+        Self.formattedRelativeDate(date, language: language)
     }
 
     private var allTags: [String] {
@@ -101,7 +120,7 @@ struct SidebarShortNotesView: View {
             if isLoading && entries.isEmpty {
                 HStack(spacing: 6) {
                     ProgressView().controlSize(.small)
-                    Text(isChinese ? "正在读取短笔记…" : "Loading short notes…")
+                    Text(language.localized(en: "Loading short notes…", zh: "正在读取短笔记…", ja: "ショートノートを読み込み中…"))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -155,7 +174,7 @@ struct SidebarShortNotesView: View {
                 )
                 .overlay(alignment: .topLeading) {
                     if composerText.isEmpty {
-                        Text(isChinese ? "随手记一条短笔记… 支持 #标签" : "Capture a short note… #tag supported")
+                        Text(language.localized(en: "Capture a short note… #tag supported", zh: "随手记一条短笔记… 支持 #标签", ja: "ショートノートを入力… #タグ対応"))
                             .font(.system(size: 12))
                             .foregroundStyle(.tertiary)
                             .padding(.horizontal, 11)
@@ -189,8 +208,8 @@ struct SidebarShortNotesView: View {
                 }
                 .buttonStyle(.plain)
                 .disabled(!isSelectingForMerge && !SidebarShortNotesFilter.canEnterMerge(itemCount: entries.count))
-                .help(isChinese ? "多选短笔记合并为长文档" : "Select multiple short notes to merge into a long note")
-                .accessibilityLabel(isChinese ? "多选短笔记合并为长文档" : "Select multiple short notes to merge")
+                .help(language.localized(en: "Select multiple short notes to merge into a long note", zh: "多选短笔记合并为长文档", ja: "複数のショートノートを選択して長いノートに統合"))
+                .accessibilityLabel(language.localized(en: "Select multiple short notes to merge", zh: "多选短笔记合并为长文档", ja: "統合するショートノートを複数選択"))
                 .accessibilityAddTraits(isSelectingForMerge ? .isSelected : [])
                 .accessibilityRemoveTraits(isSelectingForMerge ? [] : .isSelected)
                 .accessibilityIdentifier("leafspan.shortNotes.mergeMode")
@@ -204,8 +223,8 @@ struct SidebarShortNotesView: View {
                         .frame(width: 24, height: 22)
                 }
                 .buttonStyle(.plain)
-                .help(isChinese ? "语音闪记（⌃⌥Space）" : "Voice Quick Capture (⌃⌥Space)")
-                .accessibilityLabel(isChinese ? "语音闪记" : "Voice Quick Capture")
+                .help(language.localized(en: "Voice Quick Capture (⌃⌥Space)", zh: "语音闪记（⌃⌥Space）", ja: "音声クイックキャプチャ (⌃⌥Space)"))
+                .accessibilityLabel(language.localized(en: "Voice Quick Capture", zh: "语音闪记", ja: "音声クイックキャプチャ"))
                 .accessibilityIdentifier("leafspan.shortNotes.voiceCapture")
 
                 Spacer(minLength: 4)
@@ -213,7 +232,7 @@ struct SidebarShortNotesView: View {
                 Button {
                     saveInlineShortNote()
                 } label: {
-                    Text(isChinese ? "记一笔" : "Capture")
+                    Text(language.localized(en: "Capture", zh: "记一笔", ja: "記録"))
                         .font(.system(size: 11.5, weight: .semibold))
                         .padding(.horizontal, 10)
                         .padding(.vertical, 4)
@@ -240,7 +259,7 @@ struct SidebarShortNotesView: View {
 
     private var mergeActionBar: some View {
         HStack(spacing: 6) {
-            Button(isChinese ? "取消" : "Cancel") {
+            Button(language.localized(en: "Cancel", zh: "取消", ja: "キャンセル")) {
                 withAnimation(.easeInOut(duration: 0.15)) {
                     isSelectingForMerge = false
                     mergeSelection.removeAll()
@@ -250,11 +269,17 @@ struct SidebarShortNotesView: View {
             .controlSize(.mini)
             .accessibilityIdentifier("leafspan.shortNotes.mergeCancel")
 
-            Text(isChinese ? "已选 \(mergeSelection.count) 条" : "\(mergeSelection.count) selected")
+            Text(
+                language.localized(
+                    en: "\(mergeSelection.count) selected",
+                    zh: "已选 \(mergeSelection.count) 条",
+                    ja: "\(mergeSelection.count) 件選択中"
+                )
+            )
                 .font(.caption.weight(.medium))
                 .foregroundStyle(.secondary)
             Spacer(minLength: 4)
-            Button(isChinese ? "合并为长笔记" : "Merge to Note") {
+            Button(language.localized(en: "Merge to Note", zh: "合并为长笔记", ja: "ノートに統合")) {
                 mergeSelectedShortNotes()
             }
             .buttonStyle(.borderedProminent)
@@ -273,11 +298,11 @@ struct SidebarShortNotesView: View {
             Image(systemName: "arrow.triangle.2.circlepath")
                 .font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(theme.brandAccent)
-            Text(isChinese ? "发现旧版 Quick Capture.md" : "Legacy Quick Capture.md found")
+            Text(language.localized(en: "Legacy Quick Capture.md found", zh: "发现旧版 Quick Capture.md", ja: "旧形式の Quick Capture.md が見つかりました"))
                 .font(.caption)
                 .lineLimit(1)
             Spacer(minLength: 4)
-            Button(isChinese ? "迁移" : "Migrate") {
+            Button(language.localized(en: "Migrate", zh: "迁移", ja: "移行")) {
                 migrateLegacyQuickCapture()
             }
             .buttonStyle(.bordered)
@@ -336,7 +361,7 @@ struct SidebarShortNotesView: View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 5) {
                 sidebarFilterChip(
-                    title: isChinese ? "全部" : "All",
+                    title: language.localized(en: "All", zh: "全部", ja: "すべて"),
                     isSelected: activeFilter == .all,
                     accessibilityID: "leafspan.shortNotes.filter.all"
                 ) {
@@ -344,7 +369,7 @@ struct SidebarShortNotesView: View {
                 }
                 if hasPinnedEntries {
                     sidebarFilterChip(
-                        title: isChinese ? "置顶" : "Pinned",
+                        title: language.localized(en: "Pinned", zh: "置顶", ja: "ピン留め"),
                         systemImage: "pin.fill",
                         isSelected: activeFilter == .pinned,
                         accessibilityID: "leafspan.shortNotes.filter.pinned"
@@ -354,7 +379,7 @@ struct SidebarShortNotesView: View {
                 }
                 if hasVoiceEntries {
                     sidebarFilterChip(
-                        title: isChinese ? "语音" : "Voice",
+                        title: language.localized(en: "Voice", zh: "语音", ja: "音声"),
                         systemImage: "waveform",
                         isSelected: activeFilter == .voice,
                         accessibilityID: "leafspan.shortNotes.filter.voice"
@@ -418,182 +443,57 @@ struct SidebarShortNotesView: View {
     private func shortNoteRow(_ entry: LeafspanShortNoteStore.Entry) -> some View {
         let isSelected = selectedURL?.standardizedFileURL == entry.url.standardizedFileURL
         let isChecked = mergeSelection.contains(entry.url.standardizedFileURL)
-        return LeafspanHoverContainer { isHovered in
-            VStack(alignment: .leading, spacing: 5) {
-                Button {
-                    handleRowTap(entry)
-                } label: {
-                    HStack(alignment: .top, spacing: 6) {
-                        if isSelectingForMerge {
-                            Image(systemName: isChecked ? "checkmark.circle.fill" : "circle")
-                                .font(.system(size: 13))
-                                .foregroundStyle(isChecked ? theme.brandAccent : .secondary)
-                                .padding(.top, 1)
-                        }
-                        Text(entry.note.previewText.isEmpty ? entry.note.title : entry.note.previewText)
-                            .font(.system(size: 12.5))
-                            .foregroundStyle(.primary)
-                            .lineLimit(3)
-                            .multilineTextAlignment(.leading)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-
-                shortNoteRowFooter(entry, isHovered: isHovered)
-            }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 8)
-            .background(
-                isSelected || isChecked
-                    ? theme.brandAccent.opacity(colorScheme == .dark ? 0.16 : 0.10)
-                    : (isHovered ? Color.primary.opacity(colorScheme == .dark ? 0.06 : 0.04) : Color.primary.opacity(colorScheme == .dark ? 0.03 : 0.02)),
-                in: RoundedRectangle(cornerRadius: 8, style: .continuous)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .strokeBorder(
-                        entry.note.isPinned ? theme.brandAccent.opacity(0.32) : Color.primary.opacity(0.06),
-                        lineWidth: 0.5
-                    )
-            )
-            .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-            .onTapGesture {
-                handleRowTap(entry)
-            }
-            .accessibilityAddTraits(.isButton)
-            .onHover { hovering in
-                if hovering { onPrefetchFile(entry.url) }
-            }
-            .contextMenu {
-                shortNoteContextMenu(entry)
-            }
-        }
-        .pointingHandCursor()
-    }
-
-    private func shortNoteRowFooter(_ entry: LeafspanShortNoteStore.Entry, isHovered: Bool) -> some View {
-        HStack(spacing: 6) {
-            if entry.note.isPinned {
-                Image(systemName: "pin.fill")
-                    .font(.system(size: 9.5))
-                    .foregroundStyle(theme.brandAccent)
-            }
-            if entry.note.source?.hasPrefix("voice") == true {
-                Image(systemName: "waveform")
-                    .font(.system(size: 9.5))
-                    .foregroundStyle(.secondary)
-            }
-            Text(formattedRelativeDate(entry.note.createdAt))
-                .font(.system(size: 10.5))
-                .foregroundStyle(.tertiary)
-            Spacer(minLength: 4)
-            if isHovered && !isSelectingForMerge {
-                let isItemBusy = mutationGate.isItemInFlight(entry.url)
-                HStack(spacing: 2) {
-                    Button {
-                        togglePin(entry)
-                    } label: {
-                        Image(systemName: entry.note.isPinned ? "pin.fill" : "pin")
-                            .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(entry.note.isPinned ? theme.brandAccent : .secondary)
-                            .frame(width: 20, height: 18)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(isItemBusy)
-                    .help(entry.note.isPinned ? (isChinese ? "取消置顶" : "Unpin") : (isChinese ? "置顶" : "Pin"))
-                    .accessibilityLabel(entry.note.isPinned ? (isChinese ? "取消置顶" : "Unpin") : (isChinese ? "置顶" : "Pin"))
-
-                    Button {
-                        promoteToLongNote(entry)
-                    } label: {
-                        Image(systemName: "arrow.up.doc")
-                            .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(.secondary)
-                            .frame(width: 20, height: 18)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(isItemBusy)
-                    .help(isChinese ? "转为长笔记" : "Promote to Long Note")
-                    .accessibilityLabel(isChinese ? "转为长笔记" : "Promote to Long Note")
-                }
-            } else {
-                ForEach(entry.note.tags.prefix(2), id: \.self) { tag in
-                    Text("#\(tag)")
-                        .font(.system(size: 10, weight: .medium))
-                        .foregroundStyle(.secondary)
-                }
-            }
-        }
-    }
-
-    @ViewBuilder
-    private func shortNoteContextMenu(_ entry: LeafspanShortNoteStore.Entry) -> some View {
         let isItemBusy = mutationGate.isItemInFlight(entry.url)
-        Button {
-            togglePin(entry)
-        } label: {
-            Label(
-                entry.note.isPinned
-                    ? (isChinese ? "取消置顶" : "Unpin")
-                    : (isChinese ? "置顶" : "Pin"),
-                systemImage: entry.note.isPinned ? "pin.slash" : "pin"
-            )
-        }
-        .disabled(isItemBusy)
-
-        Button {
-            promoteToLongNote(entry)
-        } label: {
-            Label(isChinese ? "转为长笔记" : "Promote to Long Note", systemImage: "arrow.up.doc")
-        }
-        .disabled(isItemBusy)
-
-        if SidebarShortNotesFilter.canEnterMerge(itemCount: entries.count) {
-            Button {
+        return SidebarShortNotesRowView(
+            entry: entry,
+            isSelected: isSelected,
+            isChecked: isChecked,
+            isSelectingForMerge: isSelectingForMerge,
+            isItemBusy: isItemBusy,
+            canEnterMerge: SidebarShortNotesFilter.canEnterMerge(itemCount: entries.count),
+            theme: theme,
+            language: language,
+            colorScheme: colorScheme,
+            relativeDateText: formattedRelativeDate(entry.note.createdAt),
+            onTap: { handleRowTap(entry) },
+            onPrefetch: { onPrefetchFile(entry.url) },
+            onTogglePin: { togglePin(entry) },
+            onPromoteToLongNote: { promoteToLongNote(entry) },
+            onSelectForMerge: {
                 activeFilter = SidebarShortNotesFilter.filterForEnteringMerge(
                     current: activeFilter,
                     entries: entries
                 )
                 isSelectingForMerge = true
                 toggleMergeSelection(entry.url)
-            } label: {
-                Label(isChinese ? "加入合并" : "Select for Merge", systemImage: "doc.on.doc")
-            }
-        }
-
-        Divider()
-
-        Button(role: .destructive) {
-            deleteShortNote(entry)
-        } label: {
-            Label(isChinese ? "删除" : "Delete", systemImage: "trash")
-        }
-        .disabled(isItemBusy)
+            },
+            onDelete: { deleteShortNote(entry) }
+        )
     }
 
     private var emptyState: some View {
         VStack(alignment: .leading, spacing: 6) {
             if !entries.isEmpty && activeFilter != .all {
-                Text(isChinese ? "没有匹配的短笔记" : "No matching short notes")
+                Text(language.localized(en: "No matching short notes", zh: "没有匹配的短笔记", ja: "一致するショートノートはありません"))
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(.secondary)
-                Button(isChinese ? "清除筛选" : "Clear Filter") {
+                Button(language.localized(en: "Clear Filter", zh: "清除筛选", ja: "フィルタを解除")) {
                     activeFilter = .all
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.mini)
                 .accessibilityIdentifier("leafspan.shortNotes.clearFilter")
             } else {
-                Text(isChinese ? "暂无短笔记" : "No Short Notes Yet")
+                Text(language.localized(en: "No Short Notes Yet", zh: "暂无短笔记", ja: "ショートノートはまだありません"))
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(.secondary)
-                Text(isChinese
-                     ? "在上方输入框随手记录灵感，或由 iPhone/iPad 小组件与语音速记同步而来。支持随时置顶、转为长笔记或多选合并。"
-                     : "Capture fleeting thoughts above or sync from iPhone/iPad widgets and voice capture. Pin, promote, or merge into long notes anytime.")
+                Text(
+                    language.localized(
+                        en: "Capture fleeting thoughts above or sync from iPhone/iPad widgets and voice capture. Pin, promote, or merge into long notes anytime.",
+                        zh: "在上方输入框随手记录灵感，或由 iPhone/iPad 小组件与语音速记同步而来。支持随时置顶、转为长笔记或多选合并。",
+                        ja: "上の入力欄に思いつきをすぐ記録したり、iPhone/iPad ウィジェットや音声キャプチャから同期できます。ピン留め、長いノートへの変換、複数ノートの統合に対応しています。"
+                    )
+                )
                     .font(.caption)
                     .foregroundStyle(.tertiary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -651,7 +551,7 @@ struct SidebarShortNotesView: View {
                 }.value
                 reloadNonce &+= 1
                 onWorkspaceMutated()
-                onShowMessage(isChinese ? "已保存短笔记" : "Saved Short Note")
+                onShowMessage(language.localized(en: "Saved Short Note", zh: "已保存短笔记", ja: "ショートノートを保存しました"))
             } catch {
                 if composerText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     composerText = trimmed
@@ -676,7 +576,11 @@ struct SidebarShortNotesView: View {
                     }.value
                 }
                 reloadNonce &+= 1
-                onShowMessage(pinned ? (isChinese ? "已置顶" : "Pinned") : (isChinese ? "已取消置顶" : "Unpinned"))
+                onShowMessage(
+                    pinned
+                        ? language.localized(en: "Pinned", zh: "已置顶", ja: "ピン留めしました")
+                        : language.localized(en: "Unpinned", zh: "已取消置顶", ja: "ピン留めを解除しました")
+                )
             } catch {
                 onShowMessage(error.localizedDescription)
             }
@@ -711,7 +615,7 @@ struct SidebarShortNotesView: View {
                     onWorkspaceMutated()
                 }
                 onOpenFile(newURL)
-                onShowMessage(isChinese ? "已转为长笔记" : "Promoted to Long Note")
+                onShowMessage(language.localized(en: "Promoted to Long Note", zh: "已转为长笔记", ja: "長いノートに変換しました"))
             } catch {
                 onShowMessage(error.localizedDescription)
             }
@@ -724,7 +628,7 @@ struct SidebarShortNotesView: View {
             .map(\.url)
             .filter { mergeSelection.contains($0.standardizedFileURL) }
         guard selectedURLs.count >= 2, mutationGate.beginMerge() else { return }
-        let defaultTitle = isChinese ? "短笔记汇编" : "Short Notes Synthesis"
+        let defaultTitle = language.localized(en: "Short Notes Synthesis", zh: "短笔记汇编", ja: "ショートノートまとめ")
         Task {
             defer { mutationGate.endMerge() }
             do {
@@ -744,7 +648,7 @@ struct SidebarShortNotesView: View {
                 reloadNonce &+= 1
                 onWorkspaceMutated()
                 onOpenFile(mergedURL)
-                onShowMessage(isChinese ? "已合并为长笔记" : "Merged into Long Note")
+                onShowMessage(language.localized(en: "Merged into Long Note", zh: "已合并为长笔记", ja: "長いノートに統合しました"))
             } catch {
                 onShowMessage(error.localizedDescription)
             }
@@ -760,7 +664,7 @@ struct SidebarShortNotesView: View {
                 guard await onDeleteShortNote(url) else { return }
                 mergeSelection.remove(url.standardizedFileURL)
                 reloadNonce &+= 1
-                onShowMessage(isChinese ? "已移至废纸篓" : "Moved to Trash")
+                onShowMessage(language.localized(en: "Moved to Trash", zh: "已移至废纸篓", ja: "ゴミ箱に移動しました"))
                 return
             }
             do {
@@ -770,7 +674,7 @@ struct SidebarShortNotesView: View {
                 mergeSelection.remove(url.standardizedFileURL)
                 reloadNonce &+= 1
                 onWorkspaceMutated()
-                onShowMessage(isChinese ? "已移至废纸篓" : "Moved to Trash")
+                onShowMessage(language.localized(en: "Moved to Trash", zh: "已移至废纸篓", ja: "ゴミ箱に移動しました"))
             } catch {
                 onShowMessage(error.localizedDescription)
             }
@@ -821,7 +725,13 @@ struct SidebarShortNotesView: View {
                     showsLegacyMigrationBanner = false
                     reloadNonce &+= 1
                     onWorkspaceMutated()
-                    onShowMessage(isChinese ? "已迁移 \(count) 条短笔记" : "Migrated \(count) short notes")
+                    onShowMessage(
+                        language.localized(
+                            en: "Migrated \(count) short notes",
+                            zh: "已迁移 \(count) 条短笔记",
+                            ja: "\(count) 件のショートノートを移行しました"
+                        )
+                    )
                 }
             } catch {
                 onShowMessage(error.localizedDescription)
