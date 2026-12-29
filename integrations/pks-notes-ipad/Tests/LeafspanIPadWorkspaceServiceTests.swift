@@ -254,6 +254,48 @@ final class LeafspanIPadWorkspaceServiceTests: XCTestCase {
     }
 
     @MainActor
+    func testFlushPendingEditsAndWaitWaitsForInFlightHandwrittenWrites() async throws {
+        let root = try makeTempWorkspace()
+        let noteURL = root.appendingPathComponent("HandwrittenFlush.leafnote", isDirectory: true).standardizedFileURL
+        let store = LeafspanInkPackageStore(rootURL: noteURL)
+        let pageID = LeafspanInkPageID(rawValue: "page-1")
+        let layer = LeafspanInkLayerDescriptor(id: LeafspanInkLayerID(rawValue: "layer-page-1"), pageID: pageID)
+        let descriptor = LeafspanInkDocumentDescriptor(
+            paperPreset: .a4,
+            orientation: .portrait,
+            paperTemplate: .blank,
+            pages: [LeafspanInkPageDescriptor(id: pageID, coordinateSpace: LeafspanInkCoordinateSpace(canvasSize: LeafspanInkCanvasSize(width: 400, height: 400)))],
+            layers: [layer]
+        )
+        try await store.saveDocument(descriptor)
+
+        var flushedURLs: [URL] = []
+        let observer = NotificationCenter.default.addObserver(
+            forName: .leafspanDocumentFlushPendingEdits,
+            object: nil,
+            queue: .main
+        ) { notification in
+            guard let target = notification.object as? URL,
+                  target.standardizedFileURL.path == noteURL.path else {
+                return
+            }
+            flushedURLs.append(target.standardizedFileURL)
+            IPadInkPackageSaveCoordinator.shared.enqueueWrite(for: noteURL) { resolvedURL in
+                try await Task.sleep(for: .milliseconds(50))
+                try await LeafspanInkPackageStore(rootURL: resolvedURL).savePayload(Data("flushed-ink".utf8), for: layer)
+            }
+        }
+        defer { NotificationCenter.default.removeObserver(observer) }
+
+        let doc = LeafspanDocument(url: noteURL, kind: .handwritten)
+        await IPadWorkspaceSaveLifecycle.flushPendingEditsAndWait(for: doc)
+
+        XCTAssertEqual(flushedURLs, [noteURL])
+        let loaded = try await store.loadPayload(for: layer)
+        XCTAssertEqual(String(data: try XCTUnwrap(loaded), encoding: .utf8), "flushed-ink")
+    }
+
+    @MainActor
     func testTrashLifecycleUpdatesTrashedItemCountAndTrashRevision() async throws {
         let root = try makeTempWorkspace()
         let firstURL = root.appendingPathComponent("Alpha.md")

@@ -332,6 +332,141 @@ struct IPadPDFExportSheet: View {
     }
 }
 
+enum IPadHandwrittenPDFExportLoader {
+    static func exportPDF(
+        descriptor snapshot: LeafspanInkDocumentDescriptor,
+        noteURL: URL,
+        baseName: String,
+        scope: IPadPDFExportPageScope,
+        currentPageIndex: Int,
+        customRangeText: String,
+        includePaperTemplate: Bool,
+        currentDrawingPayload: Data,
+        backgroundColor: IPadPDFExportService.HandwrittenPageColor,
+        patternColor: IPadPDFExportService.HandwrittenPageColor,
+        store: LeafspanInkPackageStore,
+        outputDirectory: URL? = nil,
+        flushPendingEdits: @MainActor (LeafspanDocument) async -> Void = {
+            await IPadWorkspaceSaveLifecycle.flushPendingEditsAndWait(for: $0)
+        }
+    ) async throws -> URL {
+        let targetDoc = LeafspanDocument(url: noteURL, kind: .handwritten)
+        await flushPendingEdits(targetDoc)
+        try Task.checkCancellation()
+
+        let activeDescriptor = try await loadActiveDescriptor(store: store, fallback: snapshot)
+        let selectedIndices = try IPadPDFExportService.resolvePageIndices(
+            scope: scope,
+            currentPage: currentPageIndex + 1,
+            customRangeText: customRangeText,
+            pageCount: activeDescriptor.pages.count
+        )
+        let customBackgroundPDFData = try await loadCustomBackgroundPDF(
+            includePaperTemplate: includePaperTemplate,
+            descriptor: activeDescriptor,
+            store: store
+        )
+        let exportInputs = try await buildPageInputs(
+            selectedIndices: selectedIndices,
+            activeDescriptor: activeDescriptor,
+            snapshot: snapshot,
+            currentPageIndex: currentPageIndex,
+            currentDrawingPayload: currentDrawingPayload,
+            backgroundColor: backgroundColor,
+            patternColor: patternColor,
+            customBackgroundPDFData: customBackgroundPDFData,
+            store: store
+        )
+        return try await Task.detached(priority: .userInitiated) {
+            try Task.checkCancellation()
+            return try IPadPDFExportService.exportNotebookPDF(
+                pages: exportInputs,
+                baseName: baseName,
+                scope: .allPages,
+                currentPage: 1,
+                includePaperTemplate: includePaperTemplate,
+                outputDirectory: outputDirectory
+            )
+        }.value
+    }
+
+    private static func loadActiveDescriptor(
+        store: LeafspanInkPackageStore,
+        fallback: LeafspanInkDocumentDescriptor
+    ) async throws -> LeafspanInkDocumentDescriptor {
+        do {
+            return try await store.loadDocument() ?? fallback
+        } catch let failure as LeafspanInkPackageStore.Failure where failure == .cloudPlaceholderEvicted {
+            throw IPadPDFExportError.cloudUnavailable
+        }
+    }
+
+    private static func loadCustomBackgroundPDF(
+        includePaperTemplate: Bool,
+        descriptor: LeafspanInkDocumentDescriptor,
+        store: LeafspanInkPackageStore
+    ) async throws -> Data? {
+        guard includePaperTemplate && descriptor.customPaperTemplateName != nil else { return nil }
+        do {
+            return try await store.loadBackgroundTemplatePDF()
+        } catch let failure as LeafspanInkPackageStore.Failure where failure == .cloudPlaceholderEvicted {
+            throw IPadPDFExportError.cloudUnavailable
+        } catch {
+            return nil
+        }
+    }
+
+    private static func buildPageInputs(
+        selectedIndices: [Int],
+        activeDescriptor: LeafspanInkDocumentDescriptor,
+        snapshot: LeafspanInkDocumentDescriptor,
+        currentPageIndex: Int,
+        currentDrawingPayload: Data,
+        backgroundColor: IPadPDFExportService.HandwrittenPageColor,
+        patternColor: IPadPDFExportService.HandwrittenPageColor,
+        customBackgroundPDFData: Data?,
+        store: LeafspanInkPackageStore
+    ) async throws -> [IPadPDFExportService.HandwrittenPageInput] {
+        let currentPageID = snapshot.pages.indices.contains(currentPageIndex)
+            ? snapshot.pages[currentPageIndex].id
+            : nil
+        var inputs: [IPadPDFExportService.HandwrittenPageInput] = []
+        inputs.reserveCapacity(selectedIndices.count)
+        for idx in selectedIndices {
+            try Task.checkCancellation()
+            let page = activeDescriptor.pages[idx]
+            let payload: Data
+            if idx == currentPageIndex && page.id == currentPageID && !currentDrawingPayload.isEmpty {
+                payload = currentDrawingPayload
+            } else if let layer = activeDescriptor.layers.first(where: { $0.pageID == page.id }) {
+                do {
+                    payload = try await store.loadPayload(for: layer) ?? Data()
+                } catch let failure as LeafspanInkPackageStore.Failure where failure == .cloudPlaceholderEvicted {
+                    throw IPadPDFExportError.cloudUnavailable
+                }
+            } else {
+                payload = Data()
+            }
+            inputs.append(
+                IPadPDFExportService.HandwrittenPageInput(
+                    size: CGSize(
+                        width: page.coordinateSpace.canvasSize.width,
+                        height: page.coordinateSpace.canvasSize.height
+                    ),
+                    template: page.paperTemplate ?? activeDescriptor.paperTemplate,
+                    backgroundColor: backgroundColor,
+                    patternColor: patternColor,
+                    drawingPayload: payload,
+                    nodes: activeDescriptor.nodes.filter { $0.pageID == page.id },
+                    connectors: activeDescriptor.connectors.filter { $0.pageID == page.id },
+                    customBackgroundPDFData: customBackgroundPDFData
+                )
+            )
+        }
+        return inputs
+    }
+}
+
 struct IPadHandwrittenPDFExportSheet: View {
     @Environment(\.dismiss) private var dismiss
     @EnvironmentObject private var appLock: IPadAppLockController
@@ -430,77 +565,24 @@ struct IPadHandwrittenPDFExportSheet: View {
     }
 
     private func buildExportURL() async throws -> URL {
-        let selectedScope = scope
-        let currentPage = currentPageIndex + 1
-        let range = customRangeText
-        let includePaper = includePaperTemplate
-        let name = baseName
-        let snapshot = descriptor
-        let currentIdx = currentPageIndex
-        let currentPayload = currentDrawingPayload
-        let packageStore = store
-
-        let selectedIndices = try IPadPDFExportService.resolvePageIndices(
-            scope: selectedScope,
-            currentPage: currentPage,
-            customRangeText: range,
-            pageCount: snapshot.pages.count
-        )
         let bgColor = IPadPDFExportService.HandwrittenPageColor(
-            uiColor: UIColor(snapshot.paperColorStyle.canvasColor(for: theme))
+            uiColor: UIColor(descriptor.paperColorStyle.canvasColor(for: theme))
         )
         let patColor = IPadPDFExportService.HandwrittenPageColor(
-            uiColor: UIColor(snapshot.paperColorStyle.patternColor(for: theme))
+            uiColor: UIColor(descriptor.paperColorStyle.patternColor(for: theme))
         )
-
-        let customBackgroundPDFData: Data?
-        if includePaper && snapshot.customPaperTemplateName != nil {
-            customBackgroundPDFData = try? await packageStore.loadBackgroundTemplatePDF()
-        } else {
-            customBackgroundPDFData = nil
-        }
-
-        var inputs: [IPadPDFExportService.HandwrittenPageInput] = []
-        inputs.reserveCapacity(selectedIndices.count)
-        for idx in selectedIndices {
-            try Task.checkCancellation()
-            let page = snapshot.pages[idx]
-            let payload: Data
-            if idx == currentIdx {
-                payload = currentPayload
-            } else if let layer = snapshot.layers.first(where: { $0.pageID == page.id }) {
-                payload = try await packageStore.loadPayload(for: layer) ?? Data()
-            } else {
-                payload = Data()
-            }
-            let size = CGSize(
-                width: page.coordinateSpace.canvasSize.width,
-                height: page.coordinateSpace.canvasSize.height
-            )
-            inputs.append(
-                IPadPDFExportService.HandwrittenPageInput(
-                    size: size,
-                    template: page.paperTemplate ?? snapshot.paperTemplate,
-                    backgroundColor: bgColor,
-                    patternColor: patColor,
-                    drawingPayload: payload,
-                    nodes: snapshot.nodes.filter { $0.pageID == page.id },
-                    connectors: snapshot.connectors.filter { $0.pageID == page.id },
-                    customBackgroundPDFData: customBackgroundPDFData
-                )
-            )
-        }
-
-        let exportInputs = inputs
-        return try await Task.detached(priority: .userInitiated) {
-            try Task.checkCancellation()
-            return try IPadPDFExportService.exportNotebookPDF(
-                pages: exportInputs,
-                baseName: name,
-                scope: .allPages,
-                currentPage: 1,
-                includePaperTemplate: includePaper
-            )
-        }.value
+        return try await IPadHandwrittenPDFExportLoader.exportPDF(
+            descriptor: descriptor,
+            noteURL: noteURL,
+            baseName: baseName,
+            scope: scope,
+            currentPageIndex: currentPageIndex,
+            customRangeText: customRangeText,
+            includePaperTemplate: includePaperTemplate,
+            currentDrawingPayload: currentDrawingPayload,
+            backgroundColor: bgColor,
+            patternColor: patColor,
+            store: store
+        )
     }
 }

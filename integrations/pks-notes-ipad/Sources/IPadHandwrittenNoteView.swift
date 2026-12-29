@@ -524,6 +524,21 @@ struct IPadHandwrittenNoteView: View {
                 editingConnector = nil
             }
         }
+        .onReceive(NotificationCenter.default.publisher(for: .leafspanDocumentFlushPendingEdits)) { notification in
+            guard let targetURL = notification.object as? URL,
+                  targetURL.standardizedFileURL.path == url.standardizedFileURL.path else {
+                return
+            }
+            saveTask?.cancel()
+            flushCurrentPageSync()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .leafspanDocumentDidRestore)) { notification in
+            guard let restoredURL = notification.object as? URL,
+                  restoredURL.standardizedFileURL.path == url.standardizedFileURL.path else {
+                return
+            }
+            handleExternalPackageRestore()
+        }
 
         .modifier(
             IPadHandwrittenPageConfirmationModifier(
@@ -896,7 +911,8 @@ struct IPadHandwrittenNoteView: View {
         current.pages = current.pages.map { page in
             LeafspanInkPageDescriptor(
                 id: page.id,
-                coordinateSpace: LeafspanInkCoordinateSpace(canvasSize: newSize)
+                coordinateSpace: LeafspanInkCoordinateSpace(canvasSize: newSize),
+                paperTemplate: page.paperTemplate
             )
         }
         LeafspanDiagramLayoutEngine.recenterNodes(in: &current, from: oldSize, to: newSize, clampInsidePaper: true)
@@ -2065,6 +2081,33 @@ struct IPadHandwrittenNoteView: View {
         IPadHandwrittenHaptics.pageTurn()
         restorePageEditHistory(for: layerForPage(at: newIndex)?.pageID)
         pageLoadTask = Task { await loadPagePayload(at: newIndex) }
+    }
+
+    private func handleExternalPackageRestore() {
+        pagesFollowUp.cancelPending()
+        ocrFollowUp.cancelPending()
+        saveTask?.cancel()
+        pageLoadTask?.cancel()
+        ocrTask?.cancel()
+        ocrTask = nil
+        backgroundOCRTask?.cancel()
+        backgroundOCRTask = nil
+        preloadTask?.cancel()
+        preloadTask = nil
+        programmaticInkResetTask?.cancel()
+        programmaticInkResetTask = nil
+        audioTimelineController.stopAll()
+        loadedLayer = nil
+        pagePayloadCache.removeAll()
+        IPadShelfThumbnailCache.shared.invalidate(url: url)
+        showingPDFExportSheet = false
+        showsRecognizedTextSheet = false
+        showsCoverPickerSheet = false
+        showsInsertPageSheet = false
+        showsPagesPopover = false
+        editingNode = nil
+        editingConnector = nil
+        packageReloadToken &+= 1
     }
 
     private func flushCurrentPageSync() {

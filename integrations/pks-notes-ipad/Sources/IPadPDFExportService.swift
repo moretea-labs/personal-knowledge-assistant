@@ -53,6 +53,7 @@ enum IPadPDFExportError: LocalizedError, Equatable {
     case invalidDocument
     case emptyPageSelection
     case invalidPageRange
+    case cloudUnavailable
     case writeFailed
 
     var errorDescription: String? {
@@ -63,6 +64,8 @@ enum IPadPDFExportError: LocalizedError, Equatable {
             return String(localized: "No pages were selected for export.")
         case .invalidPageRange:
             return String(localized: "Enter a valid page range such as 1-3, 5 or 2.")
+        case .cloudUnavailable:
+            return String(localized: "This file is stored in iCloud and has not finished downloading.")
         case .writeFailed:
             return String(localized: "Could not create PDF export file.")
         }
@@ -157,11 +160,13 @@ enum IPadPDFExportService {
     }
 
     static func sanitizedFileName(baseName: String, mode: IPadPDFExportMode) -> String {
-        let raw = baseName
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-            .replacingOccurrences(of: "/", with: "-")
-            .replacingOccurrences(of: ":", with: "-")
-        let stem = raw.isEmpty ? "Document" : raw
+        let candidate = baseName
+            .replacingOccurrences(of: "\r", with: " ")
+            .replacingOccurrences(of: "\n", with: " ")
+        let stem = LeafspanWorkspacePathUtilities.sanitizedPathComponent(
+            candidate,
+            fallback: "Document"
+        )
         let suffix = mode == .flattened ? "-flattened" : "-export"
         return "\(stem)\(suffix).pdf"
     }

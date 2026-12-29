@@ -1,6 +1,7 @@
 import CoreGraphics
 import LeafspanShared
 import PDFKit
+import PencilKit
 import UIKit
 import XCTest
 @testable import Leafspan
@@ -95,6 +96,18 @@ final class LeafspanIPadPDFExportTests: XCTestCase {
         XCTAssertEqual(
             IPadPDFExportService.sanitizedFileName(baseName: "   ", mode: .editable),
             "Document-export.pdf"
+        )
+        XCTAssertEqual(
+            IPadPDFExportService.sanitizedFileName(baseName: ".", mode: .flattened),
+            "Document-flattened.pdf"
+        )
+        XCTAssertEqual(
+            IPadPDFExportService.sanitizedFileName(baseName: "..", mode: .editable),
+            "Document-export.pdf"
+        )
+        XCTAssertEqual(
+            IPadPDFExportService.sanitizedFileName(baseName: "Line\nBreak\0Title", mode: .flattened),
+            "Line BreakTitle-flattened.pdf"
         )
     }
 
@@ -505,6 +518,146 @@ final class LeafspanIPadPDFExportTests: XCTestCase {
         XCTAssertTrue(protectedTriggered)
         XCTAssertNil(controller.shareRequest)
         XCTAssertNil(controller.errorMessage)
+    }
+
+    @MainActor
+    func testHandwrittenExportLoaderFlushesPendingCoordinatorWritesAndRendersInk() async throws {
+        let dir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let noteURL = dir.appendingPathComponent("PendingInk.leafnote", isDirectory: true).standardizedFileURL
+        let store = LeafspanInkPackageStore(rootURL: noteURL)
+        let page1ID = LeafspanInkPageID(rawValue: "page-1")
+        let page2ID = LeafspanInkPageID(rawValue: "page-2")
+        let layer1 = LeafspanInkLayerDescriptor(id: LeafspanInkLayerID(rawValue: "layer-page-1"), pageID: page1ID)
+        let layer2 = LeafspanInkLayerDescriptor(id: LeafspanInkLayerID(rawValue: "layer-page-2"), pageID: page2ID)
+        let canvasSize = LeafspanInkCanvasSize(width: 400, height: 400)
+        let descriptor = LeafspanInkDocumentDescriptor(
+            paperPreset: .a4,
+            orientation: .portrait,
+            paperTemplate: .blank,
+            pages: [
+                LeafspanInkPageDescriptor(id: page1ID, coordinateSpace: LeafspanInkCoordinateSpace(canvasSize: canvasSize)),
+                LeafspanInkPageDescriptor(id: page2ID, coordinateSpace: LeafspanInkCoordinateSpace(canvasSize: canvasSize))
+            ],
+            layers: [layer1, layer2]
+        )
+        try await store.saveDocument(descriptor)
+        try await store.savePayload(Data(), for: layer1)
+        try await store.savePayload(Data(), for: layer2)
+
+        let points = [
+            PKStrokePoint(location: CGPoint(x: 40, y: 200), timeOffset: 0, size: CGSize(width: 24, height: 24), opacity: 1, force: 1, azimuth: 0, altitude: .pi / 2),
+            PKStrokePoint(location: CGPoint(x: 360, y: 200), timeOffset: 0.1, size: CGSize(width: 24, height: 24), opacity: 1, force: 1, azimuth: 0, altitude: .pi / 2)
+        ]
+        let path = PKStrokePath(controlPoints: points, creationDate: Date())
+        let stroke = PKStroke(ink: PKInk(.pen, color: .black), path: path)
+        let drawingData = PKDrawing(strokes: [stroke]).dataRepresentation()
+
+        IPadInkPackageSaveCoordinator.shared.enqueueWrite(for: noteURL) { resolvedURL in
+            try await Task.sleep(for: .milliseconds(80))
+            try await LeafspanInkPackageStore(rootURL: resolvedURL).savePayload(drawingData, for: layer1)
+        }
+
+        var flushedURLs: [URL] = []
+        let observer = NotificationCenter.default.addObserver(
+            forName: .leafspanDocumentFlushPendingEdits,
+            object: nil,
+            queue: .main
+        ) { notification in
+            if let target = notification.object as? URL {
+                flushedURLs.append(target.standardizedFileURL)
+            }
+        }
+        defer { NotificationCenter.default.removeObserver(observer) }
+
+        let exportDir = dir.appendingPathComponent("out", isDirectory: true)
+        try FileManager.default.createDirectory(at: exportDir, withIntermediateDirectories: true)
+
+        let exportedURL = try await IPadHandwrittenPDFExportLoader.exportPDF(
+            descriptor: descriptor,
+            noteURL: noteURL,
+            baseName: "PendingInk",
+            scope: .allPages,
+            currentPageIndex: 1,
+            customRangeText: "",
+            includePaperTemplate: false,
+            currentDrawingPayload: Data(),
+            backgroundColor: .init(red: 1, green: 1, blue: 1),
+            patternColor: .init(red: 0, green: 0, blue: 0),
+            store: store,
+            outputDirectory: exportDir
+        )
+
+        XCTAssertEqual(flushedURLs, [noteURL])
+        let pdf = try XCTUnwrap(PDFDocument(url: exportedURL))
+        XCTAssertEqual(pdf.pageCount, 2)
+        let firstPage = try XCTUnwrap(pdf.page(at: 0))
+        let thumb = firstPage.thumbnail(of: CGSize(width: 40, height: 40), for: .mediaBox)
+        let cgImage = try XCTUnwrap(thumb.cgImage)
+        var pixel = [UInt8](repeating: 255, count: 4)
+        guard let bitmap = CGContext(
+            data: &pixel,
+            width: 1,
+            height: 1,
+            bitsPerComponent: 8,
+            bytesPerRow: 4,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else {
+            XCTFail("Failed to create pixel context")
+            return
+        }
+        bitmap.draw(cgImage, in: CGRect(x: -20, y: -20, width: 40, height: 40))
+        XCTAssertLessThan(pixel[0], 200, "Expected dark ink stroke rendered on page 1, got RGBA=\(pixel)")
+    }
+
+    @MainActor
+    func testHandwrittenExportLoaderSurfacesCloudUnavailableWhenLayerEvicted() async throws {
+        let dir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let noteURL = dir.appendingPathComponent("EvictedInk.leafnote", isDirectory: true).standardizedFileURL
+        let store = LeafspanInkPackageStore(rootURL: noteURL)
+        let pageID = LeafspanInkPageID(rawValue: "page-1")
+        let layer = LeafspanInkLayerDescriptor(id: LeafspanInkLayerID(rawValue: "layer-page-1"), pageID: pageID)
+        let descriptor = LeafspanInkDocumentDescriptor(
+            paperPreset: .a4,
+            orientation: .portrait,
+            paperTemplate: .blank,
+            pages: [LeafspanInkPageDescriptor(id: pageID, coordinateSpace: LeafspanInkCoordinateSpace(canvasSize: LeafspanInkCanvasSize(width: 400, height: 400)))],
+            layers: [layer]
+        )
+        try await store.saveDocument(descriptor)
+        let layersDir = noteURL.appendingPathComponent("layers", isDirectory: true)
+        try FileManager.default.createDirectory(at: layersDir, withIntermediateDirectories: true)
+        let encodedLayerName = Data(layer.id.rawValue.utf8)
+            .base64EncodedString()
+            .replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: "+", with: "-")
+            .replacingOccurrences(of: "=", with: "")
+        let placeholder = layersDir.appendingPathComponent(".\(encodedLayerName).ink.icloud")
+        try Data("evicted".utf8).write(to: placeholder)
+
+        do {
+            _ = try await IPadHandwrittenPDFExportLoader.exportPDF(
+                descriptor: descriptor,
+                noteURL: noteURL,
+                baseName: "EvictedInk",
+                scope: .allPages,
+                currentPageIndex: 0,
+                customRangeText: "",
+                includePaperTemplate: false,
+                currentDrawingPayload: Data(),
+                backgroundColor: .init(red: 1, green: 1, blue: 1),
+                patternColor: .init(red: 0, green: 0, blue: 0),
+                store: store,
+                outputDirectory: dir
+            )
+            XCTFail("Expected cloudUnavailable error")
+        } catch let error as IPadPDFExportError {
+            XCTAssertEqual(error, .cloudUnavailable)
+        }
     }
 
     @MainActor

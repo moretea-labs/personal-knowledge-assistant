@@ -839,6 +839,8 @@ enum IPadWorkspaceSaveLifecycle {
             await IPadMarkdownSaveCoordinator.shared.waitForPendingSaves(at: docURL)
         } else if document.kind == .pdf {
             await IPadPDFPendingFlushCoordinator.shared.waitForPendingFlushes(at: docURL)
+        } else if document.kind == .handwritten {
+            await IPadInkPackageSaveCoordinator.shared.waitForPendingWrites(at: docURL)
         }
     }
 
