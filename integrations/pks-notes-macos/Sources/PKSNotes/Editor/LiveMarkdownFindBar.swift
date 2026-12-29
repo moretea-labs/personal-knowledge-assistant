@@ -231,6 +231,76 @@ enum LiveMarkdownFindMatcher {
     }
 }
 
+enum LiveMarkdownFindCopy {
+    static func toggleReplaceHelp(showsReplace: Bool, language: AppLanguage) -> String {
+        showsReplace
+            ? language.localized(en: "Hide Replace", zh: "隐藏替换", ja: "置換を隠す")
+            : language.localized(en: "Show Replace", zh: "显示替换", ja: "置換を表示")
+    }
+
+    static func recentSearchesLabel(language: AppLanguage) -> String {
+        language.localized(en: "Recent Searches", zh: "最近搜索", ja: "最近の検索")
+    }
+
+    static func clearRecentSearches(language: AppLanguage) -> String {
+        language.localized(en: "Clear Recent Searches", zh: "清除最近搜索", ja: "最近の検索を消去")
+    }
+
+    static func findPlaceholder(language: AppLanguage) -> String {
+        language.localized(en: "Find in note…", zh: "在当前笔记中查找…", ja: "ノート内を検索…")
+    }
+
+    static func invalidRegexLabel(language: AppLanguage) -> String {
+        language.localized(en: "Invalid regular expression", zh: "正则表达式无效", ja: "無効な正規表現")
+    }
+
+    static func clearQueryLabel(language: AppLanguage) -> String {
+        language.localized(en: "Clear", zh: "清空", ja: "消去")
+    }
+
+    static func matchCaseLabel(language: AppLanguage) -> String {
+        language.localized(en: "Match Case", zh: "区分大小写", ja: "大文字と小文字を区別")
+    }
+
+    static func wholeWordLabel(language: AppLanguage) -> String {
+        language.localized(en: "Whole Word", zh: "全词匹配", ja: "単語単位で検索")
+    }
+
+    static func regularExpressionLabel(language: AppLanguage) -> String {
+        language.localized(en: "Regular Expression", zh: "正则表达式", ja: "正規表現")
+    }
+
+    static func toggleValue(isOn: Bool, language: AppLanguage) -> String {
+        isOn
+            ? language.localized(en: "On", zh: "已开启", ja: "オン")
+            : language.localized(en: "Off", zh: "已关闭", ja: "オフ")
+    }
+
+    static func previousMatchLabel(language: AppLanguage) -> String {
+        language.localized(en: "Previous Match", zh: "上一个匹配", ja: "前の一致")
+    }
+
+    static func nextMatchLabel(language: AppLanguage) -> String {
+        language.localized(en: "Next Match", zh: "下一个匹配", ja: "次の一致")
+    }
+
+    static func doneButtonTitle(language: AppLanguage) -> String {
+        language.localized(en: "Done", zh: "完成", ja: "完了")
+    }
+
+    static func replacePlaceholder(language: AppLanguage) -> String {
+        language.localized(en: "Replace with…", zh: "替换为…", ja: "置換後の文字列…")
+    }
+
+    static func replaceButtonTitle(language: AppLanguage) -> String {
+        language.localized(en: "Replace", zh: "替换", ja: "置換")
+    }
+
+    static func replaceAllButtonTitle(language: AppLanguage) -> String {
+        language.localized(en: "Replace All", zh: "全部替换", ja: "すべて置換")
+    }
+}
+
 struct LiveMarkdownFindBar: View {
     @Binding var query: String
     @Binding var replacement: String
@@ -243,7 +313,7 @@ struct LiveMarkdownFindBar: View {
     let regexError: String?
     let recentQueries: [String]
     let theme: NotesTheme
-    let isChinese: Bool
+    let language: AppLanguage
     let focusTrigger: UInt64
     let onPrevious: () -> Void
     let onNext: () -> Void
@@ -280,8 +350,8 @@ struct LiveMarkdownFindBar: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .help(isChinese ? (showsReplace ? "隐藏替换" : "显示替换") : (showsReplace ? "Hide Replace" : "Show Replace"))
-                .accessibilityLabel(isChinese ? (showsReplace ? "隐藏替换" : "显示替换") : (showsReplace ? "Hide Replace" : "Show Replace"))
+                .help(LiveMarkdownFindCopy.toggleReplaceHelp(showsReplace: showsReplace, language: language))
+                .accessibilityLabel(LiveMarkdownFindCopy.toggleReplaceHelp(showsReplace: showsReplace, language: language))
                 .accessibilityIdentifier("live-markdown-find-toggle-replace")
 
                 HStack(spacing: 6) {
@@ -298,7 +368,7 @@ struct LiveMarkdownFindBar: View {
                                 }
                             }
                             Divider()
-                            Button(isChinese ? "清除最近搜索" : "Clear Recent Searches", role: .destructive) {
+                            Button(LiveMarkdownFindCopy.clearRecentSearches(language: language), role: .destructive) {
                                 onClearRecentQueries()
                             }
                         } label: {
@@ -309,12 +379,12 @@ struct LiveMarkdownFindBar: View {
                         .menuStyle(.borderlessButton)
                         .menuIndicator(.hidden)
                         .fixedSize()
-                        .help(isChinese ? "最近搜索" : "Recent Searches")
-                        .accessibilityLabel(isChinese ? "最近搜索" : "Recent Searches")
+                        .help(LiveMarkdownFindCopy.recentSearchesLabel(language: language))
+                        .accessibilityLabel(LiveMarkdownFindCopy.recentSearchesLabel(language: language))
                         .accessibilityIdentifier("live-markdown-find-history")
                     }
                     TextField(
-                        isChinese ? "在当前笔记中查找…" : "Find in note…",
+                        LiveMarkdownFindCopy.findPlaceholder(language: language),
                         text: $query
                     )
                     .textFieldStyle(.plain)
@@ -330,7 +400,7 @@ struct LiveMarkdownFindBar: View {
                             .font(.system(size: 11))
                             .foregroundStyle(Color.red.opacity(0.85))
                             .help(regexError)
-                            .accessibilityLabel(isChinese ? "正则表达式无效" : "Invalid regular expression")
+                            .accessibilityLabel(LiveMarkdownFindCopy.invalidRegexLabel(language: language))
                             .accessibilityIdentifier("live-markdown-find-regex-error")
                     } else if !counterLabel.isEmpty {
                         Text(counterLabel)
@@ -349,29 +419,29 @@ struct LiveMarkdownFindBar: View {
                                 .foregroundStyle(theme.ink.opacity(0.42))
                         }
                         .buttonStyle(.plain)
-                        .help(isChinese ? "清空" : "Clear")
-                        .accessibilityLabel(isChinese ? "清空" : "Clear")
+                        .help(LiveMarkdownFindCopy.clearQueryLabel(language: language))
+                        .accessibilityLabel(LiveMarkdownFindCopy.clearQueryLabel(language: language))
                         .accessibilityIdentifier("live-markdown-find-clear")
                     }
 
                     optionToggle(
                         label: "Aa",
                         isOn: $caseSensitive,
-                        helpText: isChinese ? "区分大小写" : "Match Case",
+                        helpText: LiveMarkdownFindCopy.matchCaseLabel(language: language),
                         identifier: "live-markdown-find-case-sensitive"
                     )
 
                     optionToggle(
                         label: "ab",
                         isOn: $wholeWord,
-                        helpText: isChinese ? "全词匹配" : "Whole Word",
+                        helpText: LiveMarkdownFindCopy.wholeWordLabel(language: language),
                         identifier: "live-markdown-find-whole-word"
                     )
 
                     optionToggle(
                         label: ".*",
                         isOn: $useRegex,
-                        helpText: isChinese ? "正则表达式" : "Regular Expression",
+                        helpText: LiveMarkdownFindCopy.regularExpressionLabel(language: language),
                         identifier: "live-markdown-find-regex"
                     )
                 }
@@ -394,8 +464,8 @@ struct LiveMarkdownFindBar: View {
                     }
                     .buttonStyle(.borderless)
                     .disabled(matchCount == 0)
-                    .help(isChinese ? "上一个匹配" : "Previous Match")
-                    .accessibilityLabel(isChinese ? "上一个匹配" : "Previous Match")
+                    .help(LiveMarkdownFindCopy.previousMatchLabel(language: language))
+                    .accessibilityLabel(LiveMarkdownFindCopy.previousMatchLabel(language: language))
 
                     Button(action: onNext) {
                         Image(systemName: "chevron.down")
@@ -404,11 +474,11 @@ struct LiveMarkdownFindBar: View {
                     }
                     .buttonStyle(.borderless)
                     .disabled(matchCount == 0)
-                    .help(isChinese ? "下一个匹配" : "Next Match")
-                    .accessibilityLabel(isChinese ? "下一个匹配" : "Next Match")
+                    .help(LiveMarkdownFindCopy.nextMatchLabel(language: language))
+                    .accessibilityLabel(LiveMarkdownFindCopy.nextMatchLabel(language: language))
                 }
 
-                Button(isChinese ? "完成" : "Done", action: onDismiss)
+                Button(LiveMarkdownFindCopy.doneButtonTitle(language: language), action: onDismiss)
                     .buttonStyle(.borderless)
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(theme.linkColor)
@@ -425,7 +495,7 @@ struct LiveMarkdownFindBar: View {
                             .font(.system(size: 11, weight: .medium))
                             .foregroundStyle(theme.ink.opacity(0.5))
                         TextField(
-                            isChinese ? "替换为…" : "Replace with…",
+                            LiveMarkdownFindCopy.replacePlaceholder(language: language),
                             text: $replacement
                         )
                         .textFieldStyle(.plain)
@@ -449,7 +519,7 @@ struct LiveMarkdownFindBar: View {
                             .strokeBorder(theme.ink.opacity(replacementFocused ? 0.25 : 0.12), lineWidth: 1)
                     )
 
-                    Button(isChinese ? "替换" : "Replace", action: onReplaceCurrent)
+                    Button(LiveMarkdownFindCopy.replaceButtonTitle(language: language), action: onReplaceCurrent)
                         .buttonStyle(.plain)
                         .font(.system(size: 11.5, weight: .medium))
                         .foregroundStyle(matchCount > 0 ? theme.ink : theme.ink.opacity(0.35))
@@ -466,7 +536,7 @@ struct LiveMarkdownFindBar: View {
                         .disabled(matchCount == 0)
                         .accessibilityIdentifier("live-markdown-find-replace-one")
 
-                    Button(isChinese ? "全部替换" : "Replace All", action: onReplaceAll)
+                    Button(LiveMarkdownFindCopy.replaceAllButtonTitle(language: language), action: onReplaceAll)
                         .buttonStyle(.plain)
                         .font(.system(size: 11.5, weight: .medium))
                         .foregroundStyle(matchCount > 0 ? theme.linkColor : theme.ink.opacity(0.35))
@@ -527,7 +597,7 @@ struct LiveMarkdownFindBar: View {
         .buttonStyle(.plain)
         .help(helpText)
         .accessibilityLabel(helpText)
-        .accessibilityValue(isOn.wrappedValue ? (isChinese ? "已开启" : "On") : (isChinese ? "已关闭" : "Off"))
+        .accessibilityValue(LiveMarkdownFindCopy.toggleValue(isOn: isOn.wrappedValue, language: language))
         .accessibilityIdentifier(identifier)
     }
 }

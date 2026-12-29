@@ -2877,4 +2877,70 @@ final class LiveMarkdownInlineAndCopyTests: XCTestCase {
         XCTAssertEqual(replacedAll.updated, "#12 #34")
         XCTAssertEqual(replacedAll.replacedCount, 2)
     }
+
+    func testFindBarCopySupportsEnglishSimplifiedChineseAndJapanese() {
+        XCTAssertEqual(LiveMarkdownFindCopy.toggleReplaceHelp(showsReplace: false, language: .english), "Show Replace")
+        XCTAssertEqual(LiveMarkdownFindCopy.toggleReplaceHelp(showsReplace: false, language: .simplifiedChinese), "显示替换")
+        XCTAssertEqual(LiveMarkdownFindCopy.toggleReplaceHelp(showsReplace: false, language: .japanese), "置換を表示")
+        XCTAssertEqual(LiveMarkdownFindCopy.toggleReplaceHelp(showsReplace: true, language: .japanese), "置換を隠す")
+
+        XCTAssertEqual(LiveMarkdownFindCopy.findPlaceholder(language: .japanese), "ノート内を検索…")
+        XCTAssertEqual(LiveMarkdownFindCopy.replacePlaceholder(language: .japanese), "置換後の文字列…")
+        XCTAssertEqual(LiveMarkdownFindCopy.replaceButtonTitle(language: .japanese), "置換")
+        XCTAssertEqual(LiveMarkdownFindCopy.replaceAllButtonTitle(language: .japanese), "すべて置換")
+        XCTAssertEqual(LiveMarkdownFindCopy.doneButtonTitle(language: .japanese), "完了")
+        XCTAssertEqual(LiveMarkdownFindCopy.recentSearchesLabel(language: .japanese), "最近の検索")
+        XCTAssertEqual(LiveMarkdownFindCopy.clearRecentSearches(language: .japanese), "最近の検索を消去")
+        XCTAssertEqual(LiveMarkdownFindCopy.invalidRegexLabel(language: .japanese), "無効な正規表現")
+        XCTAssertEqual(LiveMarkdownFindCopy.clearQueryLabel(language: .japanese), "消去")
+        XCTAssertEqual(LiveMarkdownFindCopy.matchCaseLabel(language: .japanese), "大文字と小文字を区別")
+        XCTAssertEqual(LiveMarkdownFindCopy.wholeWordLabel(language: .japanese), "単語単位で検索")
+        XCTAssertEqual(LiveMarkdownFindCopy.regularExpressionLabel(language: .japanese), "正規表現")
+        XCTAssertEqual(LiveMarkdownFindCopy.previousMatchLabel(language: .japanese), "前の一致")
+        XCTAssertEqual(LiveMarkdownFindCopy.nextMatchLabel(language: .japanese), "次の一致")
+        XCTAssertEqual(LiveMarkdownFindCopy.toggleValue(isOn: true, language: .english), "On")
+        XCTAssertEqual(LiveMarkdownFindCopy.toggleValue(isOn: false, language: .english), "Off")
+        XCTAssertEqual(LiveMarkdownFindCopy.toggleValue(isOn: true, language: .simplifiedChinese), "已开启")
+        XCTAssertEqual(LiveMarkdownFindCopy.toggleValue(isOn: false, language: .simplifiedChinese), "已关闭")
+        XCTAssertEqual(LiveMarkdownFindCopy.toggleValue(isOn: true, language: .japanese), "オン")
+        XCTAssertEqual(LiveMarkdownFindCopy.toggleValue(isOn: false, language: .japanese), "オフ")
+    }
+
+    func testFindStateSyncClearsRichBlockHighlightAndRefreshesReferenceDefinitions() {
+        XCTAssertNil(
+            LiveMarkdownTextEditor.clearedJumpHighlightAfterFindClear(
+                currentHighlightID: "mermaid-10-40",
+                hadActiveFindJump: true
+            )
+        )
+        XCTAssertEqual(
+            LiveMarkdownTextEditor.clearedJumpHighlightAfterFindClear(
+                currentHighlightID: "mermaid-10-40",
+                hadActiveFindJump: false
+            ),
+            "mermaid-10-40"
+        )
+
+        let existing = ["ref": "https://old.example.com"]
+        XCTAssertNil(
+            LiveMarkdownTextEditor.resolveReferenceDefinitionsAfterTextEdit(
+                current: [:],
+                replacement: "plain",
+                updatedText: "plain body"
+            )
+        )
+        let updated = LiveMarkdownTextEditor.resolveReferenceDefinitionsAfterTextEdit(
+            current: existing,
+            replacement: "https://new.example.com",
+            updatedText: "[ref]: https://new.example.com"
+        )
+        XCTAssertEqual(updated, ["ref": "https://new.example.com"])
+
+        let cleared = LiveMarkdownTextEditor.resolveReferenceDefinitionsAfterTextEdit(
+            current: existing,
+            replacement: "removed",
+            updatedText: "removed"
+        )
+        XCTAssertEqual(cleared, [:])
+    }
 }

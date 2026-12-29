@@ -53,8 +53,12 @@ struct LiveMarkdownTextEditor: View {
     @State private var highlightedJumpBlockID: String?
     @State private var scrollJumpGuard = LiveMarkdownScrollJumpGuard()
 
+    private var appLanguage: AppLanguage {
+        AppLanguage.restored(languageRaw)
+    }
+
     private var isChinese: Bool {
-        (AppLanguage(rawValue: languageRaw) ?? .system).resolved == .simplifiedChinese
+        appLanguage.resolved == .simplifiedChinese
     }
 
     private var effectiveDocumentIdentity: String {
@@ -253,13 +257,48 @@ struct LiveMarkdownTextEditor: View {
             let nextFM = result.updatedText.hasPrefix("---") ? LeafspanLiveMarkdownEngine.extractFrontmatter(in: result.updatedText) : nil
             if cachedFrontmatter != nextFM { cachedFrontmatter = nextFM }
         }
-        if !cachedReferenceDefinitions.isEmpty || replacement.contains("]:") {
-            let nextRefs = result.updatedText.contains("]:") ? LeafspanLiveMarkdownEngine.extractReferenceDefinitions(in: result.updatedText) : [:]
-            if cachedReferenceDefinitions != nextRefs { cachedReferenceDefinitions = nextRefs }
+        if let nextRefs = Self.resolveReferenceDefinitionsAfterTextEdit(
+            current: cachedReferenceDefinitions,
+            replacement: replacement,
+            updatedText: result.updatedText
+        ) {
+            cachedReferenceDefinitions = nextRefs
         }
         if result.shouldScheduleStructureRefresh {
             scheduleDebouncedStructureRefresh()
         }
+    }
+
+    nonisolated static func resolveReferenceDefinitionsAfterTextEdit(
+        current: [String: String],
+        replacement: String,
+        updatedText: String
+    ) -> [String: String]? {
+        guard !current.isEmpty || replacement.contains("]:") else { return nil }
+        let nextRefs = updatedText.contains("]:")
+            ? LeafspanLiveMarkdownEngine.extractReferenceDefinitions(in: updatedText)
+            : [:]
+        return nextRefs == current ? nil : nextRefs
+    }
+
+    nonisolated static func clearedJumpHighlightAfterFindClear(
+        currentHighlightID: String?,
+        hadActiveFindJump: Bool
+    ) -> String? {
+        hadActiveFindJump ? nil : currentHighlightID
+    }
+
+    private func clearActiveFindJump() {
+        highlightedJumpBlockID = Self.clearedJumpHighlightAfterFindClear(
+            currentHighlightID: highlightedJumpBlockID,
+            hadActiveFindJump: findJumpRequest != nil
+        )
+        findJumpRequest = nil
+    }
+
+    private func dismissFindBar() {
+        showingFindBar = false
+        clearActiveFindJump()
     }
 
     private func recordCurrentFindQuery() {
@@ -275,6 +314,7 @@ struct LiveMarkdownTextEditor: View {
         if findRegexError != nil {
             findMatches = []
             findMatchIndex = 0
+            clearActiveFindJump()
             return
         }
         findMatches = LiveMarkdownFindMatcher.matchRanges(
@@ -284,9 +324,40 @@ struct LiveMarkdownTextEditor: View {
             wholeWord: findWholeWord,
             useRegex: findUseRegex
         )
-        if findMatches.isEmpty { findMatchIndex = 0; return }
+        if findMatches.isEmpty {
+            findMatchIndex = 0
+            clearActiveFindJump()
+            return
+        }
         if jumpToFirst || !findMatches.indices.contains(findMatchIndex) { findMatchIndex = 0 }
         if jumpToFirst { navigateToCurrentFindMatch() }
+    }
+
+    private func applyFindReplaceResult(
+        updatedText: String,
+        remainingMatches: [NSRange],
+        nextIndex: Int,
+        replacementText: String
+    ) {
+        recordCurrentFindQuery()
+        text = updatedText
+        findMatches = remainingMatches
+        findMatchIndex = nextIndex
+        if let nextRefs = Self.resolveReferenceDefinitionsAfterTextEdit(
+            current: cachedReferenceDefinitions,
+            replacement: replacementText,
+            updatedText: updatedText
+        ) {
+            cachedReferenceDefinitions = nextRefs
+        }
+        if remainingMatches.isEmpty {
+            clearActiveFindJump()
+        } else {
+            navigateToCurrentFindMatch()
+        }
+        if !cachedRichBlocks.isEmpty || Self.mightContainRichBlock(updatedText) {
+            scheduleDebouncedStructureRefresh()
+        }
     }
 
     private func replaceCurrentFindMatch() {
@@ -300,16 +371,12 @@ struct LiveMarkdownTextEditor: View {
                   wholeWord: findWholeWord,
                   useRegex: findUseRegex
               ) else { return }
-        recordCurrentFindQuery()
-        text = result.updated
-        findMatches = result.matches
-        findMatchIndex = result.nextIndex
-        if !findMatches.isEmpty {
-            navigateToCurrentFindMatch()
-        }
-        if !cachedRichBlocks.isEmpty || Self.mightContainRichBlock(result.updated) {
-            scheduleDebouncedStructureRefresh()
-        }
+        applyFindReplaceResult(
+            updatedText: result.updated,
+            remainingMatches: result.matches,
+            nextIndex: result.nextIndex,
+            replacementText: findReplacement
+        )
     }
 
     private func replaceAllFindMatches() {
@@ -322,19 +389,19 @@ struct LiveMarkdownTextEditor: View {
                   wholeWord: findWholeWord,
                   useRegex: findUseRegex
               ) else { return }
-        recordCurrentFindQuery()
-        text = result.updated
-        findMatches = LiveMarkdownFindMatcher.matchRanges(
+        let remaining = LiveMarkdownFindMatcher.matchRanges(
             for: findQuery,
             in: result.updated,
             caseSensitive: findCaseSensitive,
             wholeWord: findWholeWord,
             useRegex: findUseRegex
         )
-        findMatchIndex = 0
-        if !cachedRichBlocks.isEmpty || Self.mightContainRichBlock(result.updated) {
-            scheduleDebouncedStructureRefresh()
-        }
+        applyFindReplaceResult(
+            updatedText: result.updated,
+            remainingMatches: remaining,
+            nextIndex: 0,
+            replacementText: findReplacement
+        )
     }
 
     private func stepFindMatch(delta: Int) {
@@ -440,7 +507,7 @@ struct LiveMarkdownTextEditor: View {
                     regexError: findRegexError,
                     recentQueries: recentFindQueries,
                     theme: theme,
-                    isChinese: isChinese,
+                    language: appLanguage,
                     focusTrigger: findRequestSequence,
                     onPrevious: { stepFindMatch(delta: -1) },
                     onNext: { stepFindMatch(delta: 1) },
@@ -453,7 +520,7 @@ struct LiveMarkdownTextEditor: View {
                     onClearRecentQueries: {
                         recentFindQueries = LiveMarkdownFindHistory.clear()
                     },
-                    onDismiss: { showingFindBar = false; findJumpRequest = nil }
+                    onDismiss: dismissFindBar
                 )
                 .padding(.horizontal, layoutInsets?.horizontalInset ?? 0)
                 .padding(.top, layoutInsets != nil ? 10 : 0)
