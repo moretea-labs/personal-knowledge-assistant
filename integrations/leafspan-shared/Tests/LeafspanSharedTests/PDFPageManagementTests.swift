@@ -109,6 +109,49 @@ final class PDFPageManagementTests: XCTestCase {
             fileExists: { _ in false }
         )
         XCTAssertEqual(range.lastPathComponent, "Lecture-p2-5.pdf")
+
+        let emptyDotStem = URL(fileURLWithPath: "/tmp/.pdf")
+        XCTAssertEqual(
+            LeafspanPDFPageOperations.uniqueExtractedURL(nextTo: emptyDotStem, pages: [1], fileExists: { _ in false }).lastPathComponent,
+            "Document-p1.pdf"
+        )
+        let dotStem = URL(fileURLWithPath: "/tmp/..pdf")
+        XCTAssertEqual(
+            LeafspanPDFPageOperations.uniqueExtractedURL(nextTo: dotStem, pages: [1], fileExists: { _ in false }).lastPathComponent,
+            "Document-p1.pdf"
+        )
+        let doubleDotStem = URL(fileURLWithPath: "/tmp/...pdf")
+        XCTAssertEqual(
+            LeafspanPDFPageOperations.uniqueExtractedURL(nextTo: doubleDotStem, pages: [1], fileExists: { _ in false }).lastPathComponent,
+            "Document-p1.pdf"
+        )
+        let controlStem = URL(fileURLWithPath: "/tmp/Slide\nDeck\t1.pdf")
+        XCTAssertEqual(
+            LeafspanPDFPageOperations.uniqueExtractedURL(nextTo: controlStem, pages: [2], fileExists: { _ in false }).lastPathComponent,
+            "Slide Deck 1-p2.pdf"
+        )
+    }
+
+    func testCurrentPageRemappingAfterMoveAndDelete() {
+        // Move forward: [1, 2, 3, 4] -> move 1 to 3 => [2, 3, 1, 4]
+        XCTAssertEqual(LeafspanPDFPageOperations.pageNumberAfterMove(1, fromOneBasedPage: 1, toOneBasedPage: 3), 3)
+        XCTAssertEqual(LeafspanPDFPageOperations.pageNumberAfterMove(2, fromOneBasedPage: 1, toOneBasedPage: 3), 1)
+        XCTAssertEqual(LeafspanPDFPageOperations.pageNumberAfterMove(3, fromOneBasedPage: 1, toOneBasedPage: 3), 2)
+        XCTAssertEqual(LeafspanPDFPageOperations.pageNumberAfterMove(4, fromOneBasedPage: 1, toOneBasedPage: 3), 4)
+
+        // Move backward: [1, 2, 3, 4] -> move 4 to 2 => [1, 4, 2, 3]
+        XCTAssertEqual(LeafspanPDFPageOperations.pageNumberAfterMove(1, fromOneBasedPage: 4, toOneBasedPage: 2), 1)
+        XCTAssertEqual(LeafspanPDFPageOperations.pageNumberAfterMove(2, fromOneBasedPage: 4, toOneBasedPage: 2), 3)
+        XCTAssertEqual(LeafspanPDFPageOperations.pageNumberAfterMove(3, fromOneBasedPage: 4, toOneBasedPage: 2), 4)
+        XCTAssertEqual(LeafspanPDFPageOperations.pageNumberAfterMove(4, fromOneBasedPage: 4, toOneBasedPage: 2), 2)
+        XCTAssertEqual(LeafspanPDFPageOperations.pageNumberAfterMove(2, fromOneBasedPage: 2, toOneBasedPage: 2), 2)
+
+        // Delete earlier, current, and later pages across a 4-page PDF (3 remaining)
+        XCTAssertEqual(LeafspanPDFPageOperations.pageNumberAfterDelete(3, deletedOneBasedPage: 1, remainingPageCount: 3), 2)
+        XCTAssertEqual(LeafspanPDFPageOperations.pageNumberAfterDelete(3, deletedOneBasedPage: 3, remainingPageCount: 3), 3)
+        XCTAssertEqual(LeafspanPDFPageOperations.pageNumberAfterDelete(4, deletedOneBasedPage: 4, remainingPageCount: 3), 3)
+        XCTAssertEqual(LeafspanPDFPageOperations.pageNumberAfterDelete(2, deletedOneBasedPage: 4, remainingPageCount: 3), 2)
+        XCTAssertEqual(LeafspanPDFPageOperations.pageNumberAfterDelete(1, deletedOneBasedPage: 1, remainingPageCount: 1), 1)
     }
 
     func testBookmarkToggleAndRebasing() {

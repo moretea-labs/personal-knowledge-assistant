@@ -148,7 +148,21 @@ public enum LeafspanPDFPageOperations {
         fileExists: (String) -> Bool = { LeafspanPDFPageOperations.destinationOccupied(atPath: $0) }
     ) -> URL {
         let sorted = Array(Set(pages.filter { $0 >= 1 })).sorted()
-        let baseName = sourceURL.deletingPathExtension().lastPathComponent
+        let fileName = sourceURL.lastPathComponent
+        let rawStem: String
+        if fileName.lowercased().hasSuffix(".pdf") {
+            rawStem = String(fileName.dropLast(4))
+        } else {
+            rawStem = sourceURL.deletingPathExtension().lastPathComponent
+        }
+        let flattened = rawStem
+            .unicodeScalars
+            .map { CharacterSet.controlCharacters.contains($0) ? " " : String($0) }
+            .joined()
+        let baseName = LeafspanWorkspacePathUtilities.sanitizedPathComponent(
+            flattened,
+            fallback: "Document"
+        )
         let suffix: String
         if sorted.count == 1 {
             suffix = "p\(sorted[0])"
@@ -232,6 +246,46 @@ public enum LeafspanPDFPageOperations {
         }.sorted { $0.pageNumber < $1.pageNumber }
     }
 
+    /// Computes the updated 1-based page number of `pageNumber` after moving a page
+    /// from `source` to `destination` (both 1-based).
+    public static func pageNumberAfterMove(
+        _ pageNumber: Int,
+        fromOneBasedPage source: Int,
+        toOneBasedPage destination: Int
+    ) -> Int {
+        guard pageNumber >= 1, source >= 1, destination >= 1, source != destination else {
+            return max(1, pageNumber)
+        }
+        if pageNumber == source {
+            return destination
+        }
+        if source < destination && pageNumber > source && pageNumber <= destination {
+            return pageNumber - 1
+        }
+        if source > destination && pageNumber >= destination && pageNumber < source {
+            return pageNumber + 1
+        }
+        return pageNumber
+    }
+
+    /// Computes the updated 1-based `currentPage` after deleting `deletedPage` (1-based)
+    /// when `remainingPageCount` pages remain.
+    public static func pageNumberAfterDelete(
+        _ currentPage: Int,
+        deletedOneBasedPage deletedPage: Int,
+        remainingPageCount: Int
+    ) -> Int {
+        let safeRemaining = max(1, remainingPageCount)
+        let clampedCurrent = min(max(1, currentPage), safeRemaining + 1)
+        guard deletedPage >= 1 else {
+            return min(clampedCurrent, safeRemaining)
+        }
+        if clampedCurrent > deletedPage {
+            return min(clampedCurrent - 1, safeRemaining)
+        }
+        return min(clampedCurrent, safeRemaining)
+    }
+
     /// Remaps bookmark page numbers when a page moves from `fromOneBasedPage` to `toOneBasedPage`.
     public static func bookmarksAfterMove(
         in bookmarks: [LeafspanPDFBookmark],
@@ -240,17 +294,11 @@ public enum LeafspanPDFPageOperations {
     ) -> [LeafspanPDFBookmark] {
         guard source != destination else { return bookmarks }
         return bookmarks.map { bookmark in
-            let p = bookmark.pageNumber
-            let next: Int
-            if p == source {
-                next = destination
-            } else if source < destination && p > source && p <= destination {
-                next = p - 1
-            } else if source > destination && p >= destination && p < source {
-                next = p + 1
-            } else {
-                next = p
-            }
+            let next = pageNumberAfterMove(
+                bookmark.pageNumber,
+                fromOneBasedPage: source,
+                toOneBasedPage: destination
+            )
             return LeafspanPDFBookmark(pageNumber: next, label: bookmark.label, createdAt: bookmark.createdAt)
         }.sorted { $0.pageNumber < $1.pageNumber }
     }

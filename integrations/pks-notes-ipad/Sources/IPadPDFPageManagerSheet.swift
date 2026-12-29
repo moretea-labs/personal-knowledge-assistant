@@ -508,7 +508,11 @@ struct IPadPDFPageManagerSheet: View {
         LeafspanPDFBookmarkStore.shared.saveBookmarks(bookmarks, for: pdfURL)
         selectedPages.removeAll()
         invalidateThumbnails()
-        let nextCurrent = currentPage == sourcePage ? targetPage : currentPage
+        let nextCurrent = LeafspanPDFPageOperations.pageNumberAfterMove(
+            currentPage,
+            fromOneBasedPage: sourcePage,
+            toOneBasedPage: targetPage
+        )
         currentPage = nextCurrent
         onDocumentMutated(nextCurrent, String(format: String(localized: "Moved page %lld to %lld"), Int64(sourcePage), Int64(targetPage)))
     }
@@ -521,7 +525,11 @@ struct IPadPDFPageManagerSheet: View {
         pageCount = max(1, document.pageCount)
         selectedPages.removeAll()
         invalidateThumbnails()
-        let nextCurrent = min(currentPage, pageCount)
+        let nextCurrent = LeafspanPDFPageOperations.pageNumberAfterDelete(
+            currentPage,
+            deletedOneBasedPage: pageNumber,
+            remainingPageCount: pageCount
+        )
         currentPage = nextCurrent
         onDocumentMutated(nextCurrent, String(format: String(localized: "Deleted page %lld"), Int64(pageNumber)))
     }

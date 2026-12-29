@@ -351,6 +351,13 @@ final class LeafspanIPadPDFExportTests: XCTestCase {
         XCTAssertEqual(candidate.lastPathComponent, "Paper-p1-2.pdf")
     }
 
+    func testPDFPageRemappingPreservesViewedPageAcrossMoveAndDelete() {
+        XCTAssertEqual(LeafspanPDFPageOperations.pageNumberAfterMove(2, fromOneBasedPage: 1, toOneBasedPage: 2), 1)
+        XCTAssertEqual(LeafspanPDFPageOperations.pageNumberAfterMove(2, fromOneBasedPage: 3, toOneBasedPage: 2), 3)
+        XCTAssertEqual(LeafspanPDFPageOperations.pageNumberAfterDelete(3, deletedOneBasedPage: 1, remainingPageCount: 3), 2)
+        XCTAssertEqual(LeafspanPDFPageOperations.pageNumberAfterDelete(4, deletedOneBasedPage: 4, remainingPageCount: 3), 3)
+    }
+
     func testExportPDFReplacesAtomicallyAndLeavesNoStagingFiles() throws {
         let dir = try makeTempDir()
         defer { try? FileManager.default.removeItem(at: dir) }
