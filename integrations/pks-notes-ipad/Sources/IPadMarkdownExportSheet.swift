@@ -19,71 +19,78 @@ struct IPadMarkdownExportSheet: View {
 
     var body: some View {
         NavigationStack {
-            Form {
-                Section {
-                    Picker(String(localized: "Format"), selection: $format) {
-                        ForEach(IPadMarkdownExportFormat.allCases) { item in
-                            Text(item.title).tag(item)
+            Group {
+                if appLock.isNoteContentProtected(document.url) {
+                    IPadLockedNoteGateView(document: document)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    Form {
+                        Section {
+                            Picker(String(localized: "Format"), selection: $format) {
+                                ForEach(IPadMarkdownExportFormat.allCases) { item in
+                                    Text(item.title).tag(item)
+                                }
+                            }
+                            .pickerStyle(.segmented)
+                            .onChange(of: format) { _, _ in
+                                controller.clearError()
+                            }
+                            .accessibilityIdentifier("leafspan.markdown.export.format")
+
+                            Text(format.subtitle)
+                                .font(.footnote)
+                                .foregroundStyle(theme.mutedInk)
+
+                            Toggle(String(localized: "Dark Appearance"), isOn: $useDarkAppearance)
+                                .onChange(of: useDarkAppearance) { _, _ in
+                                    controller.clearError()
+                                }
+                                .accessibilityIdentifier("leafspan.markdown.export.darkAppearance")
+                        } header: {
+                            Text(String(localized: "Export Format"))
                         }
-                    }
-                    .pickerStyle(.segmented)
-                    .onChange(of: format) { _, _ in
-                        controller.clearError()
-                    }
-                    .accessibilityIdentifier("leafspan.markdown.export.format")
 
-                    Text(format.subtitle)
-                        .font(.footnote)
-                        .foregroundStyle(theme.mutedInk)
-
-                    Toggle(String(localized: "Dark Appearance"), isOn: $useDarkAppearance)
-                        .onChange(of: useDarkAppearance) { _, _ in
-                            controller.clearError()
-                        }
-                        .accessibilityIdentifier("leafspan.markdown.export.darkAppearance")
-                } header: {
-                    Text(String(localized: "Export Format"))
-                }
-
-                if let errorMessage = controller.errorMessage {
-                    Section {
-                        Text(errorMessage)
-                            .font(.footnote)
-                            .foregroundStyle(.red)
-                    }
-                } else if let statusMessage = controller.statusMessage {
-                    Section {
-                        Text(statusMessage)
-                            .font(.footnote)
-                            .foregroundStyle(theme.mutedInk)
-                    }
-                }
-
-                Section {
-                    Button {
-                        runExportAndShare()
-                    } label: {
-                        HStack {
-                            Label(
-                                format.shareActionTitle,
-                                systemImage: "square.and.arrow.up"
-                            )
-                            if controller.isWorking {
-                                Spacer()
-                                ProgressView()
+                        if let errorMessage = controller.errorMessage {
+                            Section {
+                                Text(errorMessage)
+                                    .font(.footnote)
+                                    .foregroundStyle(.red)
+                            }
+                        } else if let statusMessage = controller.statusMessage {
+                            Section {
+                                Text(statusMessage)
+                                    .font(.footnote)
+                                    .foregroundStyle(theme.mutedInk)
                             }
                         }
-                    }
-                    .disabled(controller.isWorking)
-                    .accessibilityIdentifier("leafspan.markdown.export.shareButton")
 
-                    Button {
-                        runPrint()
-                    } label: {
-                        Label(String(localized: "Print with AirPrint"), systemImage: "printer")
+                        Section {
+                            Button {
+                                runExportAndShare()
+                            } label: {
+                                HStack {
+                                    Label(
+                                        format.shareActionTitle,
+                                        systemImage: "square.and.arrow.up"
+                                    )
+                                    if controller.isWorking {
+                                        Spacer()
+                                        ProgressView()
+                                    }
+                                }
+                            }
+                            .disabled(controller.isWorking)
+                            .accessibilityIdentifier("leafspan.markdown.export.shareButton")
+
+                            Button {
+                                runPrint()
+                            } label: {
+                                Label(String(localized: "Print with AirPrint"), systemImage: "printer")
+                            }
+                            .disabled(controller.isWorking)
+                            .accessibilityIdentifier("leafspan.markdown.export.printButton")
+                        }
                     }
-                    .disabled(controller.isWorking)
-                    .accessibilityIdentifier("leafspan.markdown.export.printButton")
                 }
             }
             .navigationTitle(String(localized: "Export & Print"))
@@ -114,11 +121,17 @@ struct IPadMarkdownExportSheet: View {
     private func buildExportURL(for selectedFormat: IPadMarkdownExportFormat) async throws -> URL {
         let targetDocument = document
         let sourceURL = targetDocument.url
+        guard !appLock.isNoteContentProtected(sourceURL) else {
+            throw CancellationError()
+        }
         let isDark = useDarkAppearance
         let activeCommunityTheme = communityTheme
         let title = documentTitle
         let markdown = try await IPadMarkdownExportService.loadFreshMarkdownForExport(document: targetDocument)
         try Task.checkCancellation()
+        guard !appLock.isNoteContentProtected(sourceURL) else {
+            throw CancellationError()
+        }
         switch selectedFormat {
         case .html:
             return try await Task.detached(priority: .userInitiated) {

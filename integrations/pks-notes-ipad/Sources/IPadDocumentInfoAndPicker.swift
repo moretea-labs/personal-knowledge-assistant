@@ -52,6 +52,7 @@ struct IPadDocumentInfoView: View {
                     onRestored: { message in
                         versionHistoryBanner = message
                         metadataReloadToken &+= 1
+                        guard workspace.root?.standardizedFileURL == root.standardizedFileURL else { return }
                         workspace.refresh(selecting: workspace.selectedDocument?.url)
                     }
                 )
@@ -78,14 +79,18 @@ struct IPadDocumentInfoView: View {
                 for: targetURL,
                 kind: targetKind
             )
+            guard !Task.isCancelled, !isContentProtected else { return }
             sizeText = meta.0
             modifiedText = meta.1
             extraMetrics = meta.2
             isLoadingOutlinks = true
             async let loadedBacklinks = workspace.backlinks(for: document)
             async let loadedOutlinks = workspace.outlinks(for: document)
-            backlinks = await loadedBacklinks
-            outlinks = await loadedOutlinks
+            let resolvedBacklinks = await loadedBacklinks
+            let resolvedOutlinks = await loadedOutlinks
+            guard !Task.isCancelled, !isContentProtected else { return }
+            backlinks = resolvedBacklinks
+            outlinks = resolvedOutlinks
             isLoadingBacklinks = false
             isLoadingOutlinks = false
         }

@@ -1264,7 +1264,8 @@ final class LeafspanIPadPDFStudyNoteTests: XCTestCase {
 
         let evaluator = StubStudyNoteLockEvaluator()
         let appLock = IPadAppLockController(defaults: defaults, evaluator: evaluator)
-        XCTAssertTrue(await appLock.setNoteLocked(true, for: lockedNote, title: "Paper - Notes"))
+        let didLock = await appLock.setNoteLocked(true, for: lockedNote, title: "Paper - Notes")
+        XCTAssertTrue(didLock)
         XCTAssertTrue(appLock.isNoteContentProtected(lockedNote))
 
         // 1. Denied biometric unlock must not insert into locked note, falling back to clipboard copy.
@@ -1335,9 +1336,11 @@ final class LeafspanIPadPDFStudyNoteTests: XCTestCase {
         defer { defaults.removePersistentDomain(forName: suiteName) }
 
         let evaluator = StubStudyNoteLockEvaluator()
-        evaluator.nextResult = .cancelled
         let appLock = IPadAppLockController(defaults: defaults, evaluator: evaluator)
-        XCTAssertTrue(await appLock.setNoteLocked(true, for: lockedNote, title: "Lecture - Notes"))
+        let didLock = await appLock.setNoteLocked(true, for: lockedNote, title: "Lecture - Notes")
+        XCTAssertTrue(didLock)
+        XCTAssertTrue(appLock.isNoteContentProtected(lockedNote))
+        evaluator.nextResult = .cancelled
         let attachmentsDir = dir.appendingPathComponent("Attachments", isDirectory: true)
 
         var insertedCount = 0

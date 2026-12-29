@@ -380,4 +380,91 @@ final class LeafspanIPadMarkdownExportTests: XCTestCase {
         }
         XCTAssertEqual(try String(contentsOf: target, encoding: .utf8), "secret")
     }
+
+    func testExportControllerBlocksBeforeInvokingExportWhenAlreadyProtected() {
+        let controller = IPadPDFExportSheetController()
+        var protectedTriggered = false
+        var exportInvoked = false
+
+        controller.runShare(
+            isProtected: { true },
+            onProtected: { protectedTriggered = true },
+            export: {
+                exportInvoked = true
+                return URL(fileURLWithPath: "/tmp/ShouldNotRun.pdf")
+            }
+        )
+
+        XCTAssertTrue(protectedTriggered)
+        XCTAssertFalse(exportInvoked)
+        XCTAssertNil(controller.shareRequest)
+        XCTAssertNil(controller.errorMessage)
+        XCTAssertFalse(controller.isWorking)
+    }
+
+    func testExportControllerSuppressesErrorAndCallsOnProtectedWhenLockedMidFlight() async throws {
+        let controller = IPadPDFExportSheetController()
+        var isProtected = false
+        var protectedTriggered = false
+
+        controller.runShare(
+            isProtected: { isProtected },
+            onProtected: { protectedTriggered = true },
+            export: {
+                isProtected = true
+                throw IPadMarkdownExportError.unreadableDocument
+            }
+        )
+
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertTrue(protectedTriggered)
+        XCTAssertNil(controller.errorMessage)
+        XCTAssertNil(controller.shareRequest)
+        XCTAssertFalse(controller.isWorking)
+    }
+
+    func testHandwrittenExportLoaderAbortsBeforeFlushWhenCanExportIsFalse() async throws {
+        let dir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let noteURL = dir.appendingPathComponent("Locked.leafnote", isDirectory: true)
+        let store = LeafspanInkPackageStore(rootURL: noteURL)
+        let descriptor = LeafspanInkDocumentDescriptor(
+            paperPreset: .a4,
+            orientation: .portrait,
+            paperTemplate: .blank,
+            pages: [
+                LeafspanInkPageDescriptor(
+                    id: LeafspanInkPageID(rawValue: "page-1"),
+                    coordinateSpace: LeafspanInkCoordinateSpace(
+                        canvasSize: LeafspanInkCanvasSize(width: 400, height: 400)
+                    )
+                )
+            ],
+            layers: []
+        )
+        var flushCalled = false
+
+        do {
+            _ = try await IPadHandwrittenPDFExportLoader.exportPDF(
+                descriptor: descriptor,
+                noteURL: noteURL,
+                baseName: "Locked",
+                scope: .allPages,
+                currentPageIndex: 0,
+                customRangeText: "1",
+                includePaperTemplate: false,
+                currentDrawingPayload: Data(),
+                backgroundColor: .init(red: 1, green: 1, blue: 1, alpha: 1),
+                patternColor: .init(red: 0, green: 0, blue: 0, alpha: 0.1),
+                store: store,
+                outputDirectory: dir,
+                canExport: { false },
+                flushPendingEdits: { _ in flushCalled = true }
+            )
+            XCTFail("Expected CancellationError when canExport is false")
+        } catch is CancellationError {
+            XCTAssertFalse(flushCalled)
+        }
+    }
 }

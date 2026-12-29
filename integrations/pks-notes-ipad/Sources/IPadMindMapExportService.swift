@@ -131,6 +131,7 @@ enum IPadMindMapExportService {
                     throw IPadMindMapExportError.tooDeep
                 }
             }
+            try Task.checkCancellation()
             let url = try exportDestinationURL(title: title, pathExtension: "opml", directory: directory)
             try writeData(data, to: url)
             return url
@@ -173,6 +174,7 @@ enum IPadMindMapExportService {
             guard let data = UIImage(cgImage: cgImage).pngData(), !data.isEmpty else {
                 throw IPadMindMapExportError.renderFailed
             }
+            try Task.checkCancellation()
             let url = try exportDestinationURL(title: title, pathExtension: "png", directory: directory)
             try writeData(data, to: url)
             return url
@@ -228,6 +230,7 @@ enum IPadMindMapExportService {
 
         let title = snapshot.title
         return try await Task.detached(priority: .userInitiated) {
+            try Task.checkCancellation()
             let url = try exportDestinationURL(title: title, pathExtension: "pdf", directory: directory)
             try writeData(data, to: url)
             return url

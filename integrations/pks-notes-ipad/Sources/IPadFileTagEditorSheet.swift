@@ -26,21 +26,28 @@ struct IPadFileTagEditorSheet: View {
 
     var body: some View {
         NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 18) {
-                    headerSection
-                    inputSection
-                    currentTagsSection
-                    if !availableSuggestions.isEmpty {
-                        suggestionsSection
-                    }
-                    if let errorMessage {
-                        Text(errorMessage)
-                            .font(.footnote)
-                            .foregroundStyle(.red)
+            Group {
+                if appLock.isNoteContentProtected(fileURL) {
+                    IPadLockedNoteGateView(document: LeafspanDocument(url: fileURL, kind: .markdown))
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 18) {
+                            headerSection
+                            inputSection
+                            currentTagsSection
+                            if !availableSuggestions.isEmpty {
+                                suggestionsSection
+                            }
+                            if let errorMessage {
+                                Text(errorMessage)
+                                    .font(.footnote)
+                                    .foregroundStyle(.red)
+                            }
+                        }
+                        .padding(20)
                     }
                 }
-                .padding(20)
             }
             .background(appearance.theme.canvas)
             .navigationTitle(String(localized: "Manage Tags"))
@@ -50,11 +57,13 @@ struct IPadFileTagEditorSheet: View {
                     Button(String(localized: "Cancel")) { dismiss() }
                         .accessibilityIdentifier("leafspan.tagEditor.cancel")
                 }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button(String(localized: "Save Tags")) { saveAndDismiss() }
-                        .fontWeight(.semibold)
-                        .disabled(isLoadingTags || loadFailed || isSaving)
-                        .accessibilityIdentifier("leafspan.tagEditor.save")
+                if !appLock.isNoteContentProtected(fileURL) {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button(String(localized: "Save Tags")) { saveAndDismiss() }
+                            .fontWeight(.semibold)
+                            .disabled(isLoadingTags || loadFailed || isSaving)
+                            .accessibilityIdentifier("leafspan.tagEditor.save")
+                    }
                 }
             }
         }
@@ -217,6 +226,10 @@ struct IPadFileTagEditorSheet: View {
             loadFailed = false
         } catch {
             guard !Task.isCancelled else { return }
+            guard !appLock.isNoteContentProtected(targetURL) else {
+                dismiss()
+                return
+            }
             loadFailed = true
             errorMessage = Self.localizedTagErrorMessage(for: error)
         }
@@ -248,10 +261,18 @@ struct IPadFileTagEditorSheet: View {
                 }
                 NotificationCenter.default.post(name: .leafspanDocumentDidRestore, object: targetURL)
                 isSaving = false
+                guard !Task.isCancelled, !appLock.isNoteContentProtected(targetURL) else {
+                    dismiss()
+                    return
+                }
                 onSaved(updated)
                 dismiss()
             } catch {
                 isSaving = false
+                guard !Task.isCancelled, !appLock.isNoteContentProtected(targetURL) else {
+                    dismiss()
+                    return
+                }
                 errorMessage = Self.localizedTagErrorMessage(for: error)
             }
         }

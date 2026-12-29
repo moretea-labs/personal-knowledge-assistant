@@ -79,6 +79,10 @@ final class IPadPDFExportSheetController: ObservableObject {
         cancelActiveWork()
         errorMessage = nil
         statusMessage = nil
+        guard !isProtected() else {
+            onProtected()
+            return
+        }
         isWorking = true
         let generation = activeGeneration
 
@@ -99,9 +103,16 @@ final class IPadPDFExportSheetController: ObservableObject {
                 self.isWorking = false
                 onReady(outputURL)
             } catch is CancellationError {
+                if let self, self.activeGeneration == generation, isProtected() {
+                    onProtected()
+                }
                 return
             } catch {
                 guard !Task.isCancelled, let self, self.activeGeneration == generation else { return }
+                guard !isProtected() else {
+                    onProtected()
+                    return
+                }
                 self.errorMessage = error.localizedDescription
             }
         }
@@ -218,58 +229,65 @@ struct IPadPDFExportSheet: View {
 
     var body: some View {
         NavigationStack {
-            Form {
-                Section {
-                    Picker(String(localized: "Format"), selection: $mode) {
-                        ForEach(IPadPDFExportMode.allCases) { item in
-                            Text(item.title).tag(item)
+            Group {
+                if appLock.isNoteContentProtected(pdfURL) {
+                    IPadLockedNoteGateView(document: LeafspanDocument(url: pdfURL, kind: .pdf))
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    Form {
+                        Section {
+                            Picker(String(localized: "Format"), selection: $mode) {
+                                ForEach(IPadPDFExportMode.allCases) { item in
+                                    Text(item.title).tag(item)
+                                }
+                            }
+                            .accessibilityIdentifier("leafspan.pdf.export.mode")
+
+                            Text(mode.subtitle)
+                                .font(.footnote)
+                                .foregroundStyle(theme.mutedInk)
+
+                            Toggle(String(localized: "Include Annotations"), isOn: $includeAnnotations)
+                                .accessibilityIdentifier("leafspan.pdf.export.includeAnnotations")
+                        } header: {
+                            Text(String(localized: "Export Format"))
                         }
+
+                        IPadPDFExportPageRangeSection(
+                            scope: $scope,
+                            customRangeText: $customRangeText,
+                            currentPage: currentPage,
+                            pageCount: document.pageCount,
+                            theme: theme,
+                            accessibilityPrefix: "leafspan.pdf.export",
+                            onClearError: { controller.clearError() }
+                        )
+
+                        IPadPDFExportActionsAndFeedbackSections(
+                            errorMessage: controller.errorMessage,
+                            statusMessage: controller.statusMessage,
+                            isWorking: controller.isWorking,
+                            theme: theme,
+                            accessibilityPrefix: "leafspan.pdf.export",
+                            onShare: {
+                                controller.runShare(
+                                    isProtected: { appLock.isNoteContentProtected(pdfURL) },
+                                    onProtected: { dismiss() },
+                                    export: { try await buildExportURL() }
+                                )
+                            },
+                            onPrint: {
+                                controller.runPrint(
+                                    jobName: baseName,
+                                    isProtected: { appLock.isNoteContentProtected(pdfURL) },
+                                    onProtected: { dismiss() },
+                                    export: { try await buildExportURL() },
+                                    onStatus: onStatus
+                                )
+                            }
+                        )
                     }
-                    .accessibilityIdentifier("leafspan.pdf.export.mode")
-
-                    Text(mode.subtitle)
-                        .font(.footnote)
-                        .foregroundStyle(theme.mutedInk)
-
-                    Toggle(String(localized: "Include Annotations"), isOn: $includeAnnotations)
-                        .accessibilityIdentifier("leafspan.pdf.export.includeAnnotations")
-                } header: {
-                    Text(String(localized: "Export Format"))
                 }
-
-                IPadPDFExportPageRangeSection(
-                    scope: $scope,
-                    customRangeText: $customRangeText,
-                    currentPage: currentPage,
-                    pageCount: document.pageCount,
-                    theme: theme,
-                    accessibilityPrefix: "leafspan.pdf.export",
-                    onClearError: { controller.clearError() }
-                )
-
-                IPadPDFExportActionsAndFeedbackSections(
-                    errorMessage: controller.errorMessage,
-                    statusMessage: controller.statusMessage,
-                    isWorking: controller.isWorking,
-                    theme: theme,
-                    accessibilityPrefix: "leafspan.pdf.export",
-                    onShare: {
-                        controller.runShare(
-                            isProtected: { appLock.isNoteContentProtected(pdfURL) },
-                            onProtected: { dismiss() },
-                            export: { try await buildExportURL() }
-                        )
-                    },
-                    onPrint: {
-                        controller.runPrint(
-                            jobName: baseName,
-                            isProtected: { appLock.isNoteContentProtected(pdfURL) },
-                            onProtected: { dismiss() },
-                            export: { try await buildExportURL() },
-                            onStatus: onStatus
-                        )
-                    }
-                )
             }
             .navigationTitle(String(localized: "Export & Print"))
             .navigationBarTitleDisplayMode(.inline)
@@ -303,6 +321,9 @@ struct IPadPDFExportSheet: View {
     }
 
     private func buildExportURL() async throws -> URL {
+        guard !appLock.isNoteContentProtected(pdfURL) else {
+            throw CancellationError()
+        }
         // Snapshot the document bytes on the main actor so the detached export worker
         // never reads a live PDFDocument concurrently mutated by the viewer.
         guard let snapshotData = document.dataRepresentation() else {
@@ -346,13 +367,16 @@ enum IPadHandwrittenPDFExportLoader {
         patternColor: IPadPDFExportService.HandwrittenPageColor,
         store: LeafspanInkPackageStore,
         outputDirectory: URL? = nil,
+        canExport: @MainActor () -> Bool = { true },
         flushPendingEdits: @MainActor (LeafspanDocument) async -> Void = {
             await IPadWorkspaceSaveLifecycle.flushPendingEditsAndWait(for: $0)
         }
     ) async throws -> URL {
+        guard await canExport() else { throw CancellationError() }
         let targetDoc = LeafspanDocument(url: noteURL, kind: .handwritten)
         await flushPendingEdits(targetDoc)
         try Task.checkCancellation()
+        guard await canExport() else { throw CancellationError() }
 
         let activeDescriptor = try await loadActiveDescriptor(store: store, fallback: snapshot)
         let selectedIndices = try IPadPDFExportService.resolvePageIndices(
@@ -377,6 +401,8 @@ enum IPadHandwrittenPDFExportLoader {
             customBackgroundPDFData: customBackgroundPDFData,
             store: store
         )
+        try Task.checkCancellation()
+        guard await canExport() else { throw CancellationError() }
         return try await Task.detached(priority: .userInitiated) {
             try Task.checkCancellation()
             return try IPadPDFExportService.exportNotebookPDF(
@@ -491,47 +517,54 @@ struct IPadHandwrittenPDFExportSheet: View {
 
     var body: some View {
         NavigationStack {
-            Form {
-                Section {
-                    Toggle(String(localized: "Paper Template"), isOn: $includePaperTemplate)
-                        .accessibilityIdentifier("leafspan.handwritten.export.includePaper")
-                } header: {
-                    Text(String(localized: "Export Format"))
-                }
+            Group {
+                if appLock.isNoteContentProtected(noteURL) {
+                    IPadLockedNoteGateView(document: LeafspanDocument(url: noteURL, kind: .handwritten))
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    Form {
+                        Section {
+                            Toggle(String(localized: "Paper Template"), isOn: $includePaperTemplate)
+                                .accessibilityIdentifier("leafspan.handwritten.export.includePaper")
+                        } header: {
+                            Text(String(localized: "Export Format"))
+                        }
 
-                IPadPDFExportPageRangeSection(
-                    scope: $scope,
-                    customRangeText: $customRangeText,
-                    currentPage: currentPageIndex + 1,
-                    pageCount: pageCount,
-                    theme: theme,
-                    accessibilityPrefix: "leafspan.handwritten.export",
-                    onClearError: { controller.clearError() }
-                )
-
-                IPadPDFExportActionsAndFeedbackSections(
-                    errorMessage: controller.errorMessage,
-                    statusMessage: controller.statusMessage,
-                    isWorking: controller.isWorking,
-                    theme: theme,
-                    accessibilityPrefix: "leafspan.handwritten.export",
-                    onShare: {
-                        controller.runShare(
-                            isProtected: { appLock.isNoteContentProtected(noteURL) },
-                            onProtected: { dismiss() },
-                            export: { try await buildExportURL() }
+                        IPadPDFExportPageRangeSection(
+                            scope: $scope,
+                            customRangeText: $customRangeText,
+                            currentPage: currentPageIndex + 1,
+                            pageCount: pageCount,
+                            theme: theme,
+                            accessibilityPrefix: "leafspan.handwritten.export",
+                            onClearError: { controller.clearError() }
                         )
-                    },
-                    onPrint: {
-                        controller.runPrint(
-                            jobName: baseName,
-                            isProtected: { appLock.isNoteContentProtected(noteURL) },
-                            onProtected: { dismiss() },
-                            export: { try await buildExportURL() },
-                            onStatus: onStatus
+
+                        IPadPDFExportActionsAndFeedbackSections(
+                            errorMessage: controller.errorMessage,
+                            statusMessage: controller.statusMessage,
+                            isWorking: controller.isWorking,
+                            theme: theme,
+                            accessibilityPrefix: "leafspan.handwritten.export",
+                            onShare: {
+                                controller.runShare(
+                                    isProtected: { appLock.isNoteContentProtected(noteURL) },
+                                    onProtected: { dismiss() },
+                                    export: { try await buildExportURL() }
+                                )
+                            },
+                            onPrint: {
+                                controller.runPrint(
+                                    jobName: baseName,
+                                    isProtected: { appLock.isNoteContentProtected(noteURL) },
+                                    onProtected: { dismiss() },
+                                    export: { try await buildExportURL() },
+                                    onStatus: onStatus
+                                )
+                            }
                         )
                     }
-                )
+                }
             }
             .navigationTitle(String(localized: "Export & Print"))
             .navigationBarTitleDisplayMode(.inline)
@@ -582,7 +615,8 @@ struct IPadHandwrittenPDFExportSheet: View {
             currentDrawingPayload: currentDrawingPayload,
             backgroundColor: bgColor,
             patternColor: patColor,
-            store: store
+            store: store,
+            canExport: { !appLock.isNoteContentProtected(noteURL) }
         )
     }
 }
