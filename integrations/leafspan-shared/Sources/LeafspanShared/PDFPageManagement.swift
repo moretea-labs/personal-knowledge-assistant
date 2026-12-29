@@ -96,28 +96,19 @@ public enum LeafspanPDFPageOperations {
         return true
     }
 
-    /// Extracts the specified 1-based page numbers (in order, deduplicated preserving first occurrence)
-    /// into a standalone PDF written to `destinationURL`.
-    @discardableResult
-    public static func extractPages(
+    /// Builds standalone PDF data for the specified 1-based page numbers (deduplicated, preserving order)
+    /// while stripping transient citation/sidecar overlay annotations.
+    public static func extractedPDFData(
         from document: PDFDocument,
-        oneBasedPages: [Int],
-        to destinationURL: URL,
-        fileManager: FileManager = .default
-    ) -> Bool {
-        guard !document.isLocked, document.pageCount > 0 else { return false }
-        let target = destinationURL.standardizedFileURL
-        guard !isSymbolicLink(at: target, fileManager: fileManager),
-              !isSymbolicLink(at: target.deletingLastPathComponent(), fileManager: fileManager),
-              !LeafspanCloudFileInspector.hasEvictedPlaceholder(at: target, fileManager: fileManager) else {
-            return false
-        }
+        oneBasedPages: [Int]
+    ) -> Data? {
+        guard !document.isLocked, document.pageCount > 0 else { return nil }
 
         var seen = Set<Int>()
         let validPages = oneBasedPages.filter { pageNumber in
             pageNumber >= 1 && pageNumber <= document.pageCount && seen.insert(pageNumber).inserted
         }
-        guard !validPages.isEmpty else { return false }
+        guard !validPages.isEmpty else { return nil }
 
         let output = PDFDocument()
         for (insertIdx, pageNumber) in validPages.enumerated() {
@@ -125,19 +116,80 @@ public enum LeafspanPDFPageOperations {
                   let copied = sourcePage.copy() as? PDFPage else {
                 continue
             }
+            stripTransientOverlayAnnotations(from: copied)
             output.insert(copied, at: insertIdx)
         }
         guard output.pageCount > 0,
               let pdfData = output.dataRepresentation(),
               !pdfData.isEmpty else {
+            return nil
+        }
+        return pdfData
+    }
+
+    /// Writes pre-rendered extracted PDF data exclusively to `destinationURL`, refusing symlinks,
+    /// evicted iCloud placeholders, and pre-existing destinations.
+    @discardableResult
+    public static func writeExtractedPDFData(
+        _ pdfData: Data,
+        to destinationURL: URL,
+        fileManager: FileManager = .default
+    ) -> Bool {
+        tryWriteExtractedPDFData(pdfData, to: destinationURL, fileManager: fileManager) == .created
+    }
+
+    /// Writes pre-rendered extracted PDF data to a conflict-safe sibling URL next to `sourceURL`,
+    /// retrying on atomic creation collisions.
+    public static func extractPagesToUniqueSibling(
+        pdfData: Data,
+        nextTo sourceURL: URL,
+        pages: [Int],
+        maxAttempts: Int = 64,
+        fileManager: FileManager = .default
+    ) -> URL? {
+        guard !pdfData.isEmpty else { return nil }
+        let dir = sourceURL.deletingLastPathComponent().standardizedFileURL
+        guard !isSymbolicLink(at: dir, fileManager: fileManager) else { return nil }
+        let (baseName, suffix) = extractedNameParts(nextTo: sourceURL, pages: pages)
+        let limit = max(1, maxAttempts)
+        var suffixIndex = 1
+
+        for _ in 0..<limit {
+            let candidate = extractedCandidateURL(
+                in: dir,
+                baseName: baseName,
+                suffix: suffix,
+                attempt: suffixIndex
+            )
+            suffixIndex += 1
+            if destinationOccupied(atPath: candidate.path, fileManager: fileManager) {
+                continue
+            }
+            switch tryWriteExtractedPDFData(pdfData, to: candidate, fileManager: fileManager) {
+            case .created:
+                return candidate
+            case .collision:
+                continue
+            case .failed:
+                return nil
+            }
+        }
+        return nil
+    }
+
+    /// Extracts the specified 1-based page numbers (in order, deduplicated preserving first occurrence)
+    /// into a standalone PDF written exclusively to `destinationURL`.
+    @discardableResult
+    public static func extractPages(
+        from document: PDFDocument,
+        oneBasedPages: [Int],
+        to destinationURL: URL,
+        fileManager: FileManager = .default
+    ) -> Bool {
+        guard let pdfData = extractedPDFData(from: document, oneBasedPages: oneBasedPages) else {
             return false
         }
-        do {
-            try LeafspanCoordinatedFileIO.coordinatedWrite(pdfData, to: target, fileManager: fileManager)
-            return true
-        } catch {
-            return false
-        }
+        return writeExtractedPDFData(pdfData, to: destinationURL, fileManager: fileManager)
     }
 
     /// Builds a conflict-safe sibling URL for extracted PDF pages (e.g. `Lecture-p3.pdf` or `Lecture-p3-5.pdf`),
@@ -147,6 +199,73 @@ public enum LeafspanPDFPageOperations {
         pages: [Int],
         fileExists: (String) -> Bool = { LeafspanPDFPageOperations.destinationOccupied(atPath: $0) }
     ) -> URL {
+        let dir = sourceURL.deletingLastPathComponent()
+        let (baseName, suffix) = extractedNameParts(nextTo: sourceURL, pages: pages)
+        var attempt = 1
+        var candidate = extractedCandidateURL(in: dir, baseName: baseName, suffix: suffix, attempt: attempt)
+        while fileExists(candidate.path) {
+            attempt += 1
+            candidate = extractedCandidateURL(in: dir, baseName: baseName, suffix: suffix, attempt: attempt)
+        }
+        return candidate
+    }
+
+    private enum ExclusiveWriteOutcome {
+        case created
+        case collision
+        case failed
+    }
+
+    private static func tryWriteExtractedPDFData(
+        _ pdfData: Data,
+        to destinationURL: URL,
+        fileManager: FileManager
+    ) -> ExclusiveWriteOutcome {
+        guard !pdfData.isEmpty else { return .failed }
+        let target = destinationURL.standardizedFileURL
+        let parentDir = target.deletingLastPathComponent()
+        guard !isSymbolicLink(at: target, fileManager: fileManager),
+              !isSymbolicLink(at: parentDir, fileManager: fileManager),
+              !LeafspanCloudFileInspector.hasEvictedPlaceholder(at: target, fileManager: fileManager),
+              !destinationOccupied(atPath: target.path, fileManager: fileManager) else {
+            return .collision
+        }
+        do {
+            if !fileManager.fileExists(atPath: parentDir.path) {
+                try LeafspanCoordinatedFileIO.coordinatedCreateDirectory(
+                    at: parentDir,
+                    withIntermediateDirectories: true,
+                    fileManager: fileManager
+                )
+            }
+            let outcome = try LeafspanCoordinatedFileIO.coordinatedCreateExclusive(
+                at: target,
+                fileManager: fileManager
+            ) { handle, _ in
+                try handle.write(contentsOf: pdfData)
+            }
+            switch outcome {
+            case .created: return .created
+            case .collision: return .collision
+            case .failed: return .failed
+            }
+        } catch {
+            return .failed
+        }
+    }
+
+    private static func stripTransientOverlayAnnotations(from page: PDFPage) {
+        let transient = page.annotations.filter { ann in
+            guard let userName = ann.userName else { return false }
+            return userName.hasPrefix(LeafspanPDFAnnotationInterop.citedRegionPrefix)
+                || userName.hasPrefix(LeafspanPDFAnnotationInterop.sidecarOverlayPrefix)
+        }
+        for ann in transient {
+            page.removeAnnotation(ann)
+        }
+    }
+
+    private static func extractedNameParts(nextTo sourceURL: URL, pages: [Int]) -> (baseName: String, suffix: String) {
         let sorted = Array(Set(pages.filter { $0 >= 1 })).sorted()
         let fileName = sourceURL.lastPathComponent
         let rawStem: String
@@ -171,14 +290,19 @@ public enum LeafspanPDFPageOperations {
         } else {
             suffix = "extract"
         }
-        let dir = sourceURL.deletingLastPathComponent()
-        var candidate = dir.appendingPathComponent("\(baseName)-\(suffix).pdf")
-        var counter = 2
-        while fileExists(candidate.path) {
-            candidate = dir.appendingPathComponent("\(baseName)-\(suffix)-\(counter).pdf")
-            counter += 1
-        }
-        return candidate
+        return (baseName, suffix)
+    }
+
+    private static func extractedCandidateURL(
+        in directory: URL,
+        baseName: String,
+        suffix: String,
+        attempt: Int
+    ) -> URL {
+        let filename = attempt <= 1
+            ? "\(baseName)-\(suffix).pdf"
+            : "\(baseName)-\(suffix)-\(attempt).pdf"
+        return directory.appendingPathComponent(filename, isDirectory: false)
     }
 
     // MARK: - Bookmark Rebasing

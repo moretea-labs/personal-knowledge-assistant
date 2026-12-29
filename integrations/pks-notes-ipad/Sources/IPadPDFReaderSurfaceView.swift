@@ -217,7 +217,11 @@ struct IPadPDFReaderSurfaceView<HighlightsPopover: View>: View {
                             canRedo: annotations.canRedo,
                             highlightsCount: annotations.highlights.count,
                             citedRegionsCount: annotations.citedRegions.count,
-                            onShowPageManager: { onActivatePDFPane(); showsPageManager = true },
+                            onShowPageManager: {
+                                NotificationCenter.default.post(name: .leafspanPDFInkFlushRequested, object: nil)
+                                onActivatePDFPane()
+                                showsPageManager = true
+                            },
                             onShowExport: { onActivatePDFPane(); showsExportSheet = true },
                             isPDFInkMode: isPDFInkMode,
                             isRegionExcerptMode: isRegionExcerptMode,
@@ -332,6 +336,9 @@ struct IPadPDFReaderSurfaceView<HighlightsPopover: View>: View {
                     bookmarks: $pdfBookmarks,
                     theme: theme,
                     onDocumentMutated: { newCurrentPage, status in
+                        let targetURL = loadedDocumentURL ?? url
+                        guard !appLock.isNoteContentProtected(targetURL) else { return }
+                        NotificationCenter.default.post(name: .leafspanPDFInkFlushRequested, object: nil)
                         currentPage = min(max(1, newCurrentPage), max(1, document.pageCount))
                         annotations.invalidateForPageMutation()
                         annotations.citedPageCounts = IPadPDFCitedOverlayRenderer.sync(
@@ -342,12 +349,17 @@ struct IPadPDFReaderSurfaceView<HighlightsPopover: View>: View {
                         documentMutationRevision &+= 1
                         pdfOutlineItemsForMutation(document)
                         annotations.highlights = IPadPDFHighlightItem.extract(from: document)
-                        annotations.scheduleSave(document, to: loadedDocumentURL ?? url, debounceMilliseconds: 0)
+                        annotations.scheduleSave(document, to: targetURL, debounceMilliseconds: 0)
                         annotations.showStatus(status)
                     },
                     onExtractedPDF: { extractedURL, count in
-                        workspace.registerCreatedDocument(at: extractedURL, kind: .pdf, selectImmediately: false)
-                        workspace.refresh()
+                        let sourceURL = loadedDocumentURL ?? url
+                        IPadPDFPageMutationPolicy.registerExtractedPDF(
+                            at: extractedURL,
+                            sourceURL: sourceURL,
+                            appLock: appLock,
+                            workspace: workspace
+                        )
                         annotations.showStatus(
                             String(
                                 format: String(localized: "Extracted %lld pages to %@"),
@@ -358,6 +370,9 @@ struct IPadPDFReaderSurfaceView<HighlightsPopover: View>: View {
                     },
                     onStatus: { message in
                         annotations.showStatus(message)
+                    },
+                    isContentProtected: {
+                        appLock.isNoteContentProtected(loadedDocumentURL ?? url)
                     }
                 )
                 }

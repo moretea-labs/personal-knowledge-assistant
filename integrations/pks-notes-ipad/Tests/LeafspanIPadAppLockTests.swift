@@ -1576,4 +1576,48 @@ final class LeafspanIPadAppLockTests: XCTestCase {
         XCTAssertTrue(didRunMove)
         XCTAssertEqual(evaluator.evaluateCallCount, callsBefore + 2)
     }
+
+    func testExtractedPDFInheritsSourceAppLockAndMutationPolicyRespectsProtection() async throws {
+        let controller = makeController()
+        let workspace = IPadWorkspaceCoordinator()
+        let tempRoot = FileManager.default.temporaryDirectory
+            .appendingPathComponent("leafspan-pdf-extract-lock-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempRoot, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempRoot) }
+
+        let lockedPDF = tempRoot.appendingPathComponent("Confidential.pdf")
+        let extractedFromLocked = tempRoot.appendingPathComponent("Confidential-p1.pdf")
+        let openPDF = tempRoot.appendingPathComponent("Public.pdf")
+        let extractedFromOpen = tempRoot.appendingPathComponent("Public-p1.pdf")
+        try Data("%PDF-1.4\n".utf8).write(to: lockedPDF)
+        try Data("%PDF-1.4\n".utf8).write(to: extractedFromLocked)
+        try Data("%PDF-1.4\n".utf8).write(to: openPDF)
+        try Data("%PDF-1.4\n".utf8).write(to: extractedFromOpen)
+
+        workspace.openWorkspaceForUITest(tempRoot)
+
+        XCTAssertTrue(IPadPDFPageMutationPolicy.canMutatePages(isLocked: false, pageCount: 2, isContentProtected: false, isExtracting: false))
+        XCTAssertFalse(IPadPDFPageMutationPolicy.canMutatePages(isLocked: false, pageCount: 2, isContentProtected: true, isExtracting: false))
+        XCTAssertFalse(IPadPDFPageMutationPolicy.canMutatePages(isLocked: false, pageCount: 2, isContentProtected: false, isExtracting: true))
+
+        _ = await controller.setNoteLocked(true, for: lockedPDF, title: "Confidential")
+        XCTAssertTrue(controller.isNoteLocked(lockedPDF))
+        XCTAssertFalse(controller.isNoteLocked(extractedFromLocked))
+
+        IPadPDFPageMutationPolicy.registerExtractedPDF(
+            at: extractedFromLocked,
+            sourceURL: lockedPDF,
+            appLock: controller,
+            workspace: workspace
+        )
+        XCTAssertTrue(controller.isNoteLocked(extractedFromLocked))
+
+        IPadPDFPageMutationPolicy.registerExtractedPDF(
+            at: extractedFromOpen,
+            sourceURL: openPDF,
+            appLock: controller,
+            workspace: workspace
+        )
+        XCTAssertFalse(controller.isNoteLocked(extractedFromOpen))
+    }
 }

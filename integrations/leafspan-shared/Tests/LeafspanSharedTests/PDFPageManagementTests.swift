@@ -300,4 +300,80 @@ final class PDFPageManagementTests: XCTestCase {
         XCTAssertEqual(store.loadBookmarks(for: movedFolderPDF).map(\.pageNumber), [9])
         XCTAssertEqual(store.loadBookmarks(for: otherPDF).map(\.pageNumber), [4])
     }
+
+    func testExtractPagesStripsTransientOverlaysAndPreservesUserAnnotations() throws {
+        let doc = makePDF(pageCount: 2)
+        guard let page1 = doc.page(at: 0) else {
+            return XCTFail("Missing page 1")
+        }
+
+        let userHighlight = PDFAnnotation(
+            bounds: CGRect(x: 20, y: 20, width: 100, height: 24),
+            forType: .highlight,
+            withProperties: nil
+        )
+        userHighlight.contents = "Keep me"
+        page1.addAnnotation(userHighlight)
+
+        let citedOverlay = PDFAnnotation(
+            bounds: CGRect(x: 20, y: 60, width: 100, height: 24),
+            forType: .highlight,
+            withProperties: nil
+        )
+        citedOverlay.userName = "\(LeafspanPDFAnnotationInterop.citedRegionPrefix)note:1"
+        page1.addAnnotation(citedOverlay)
+
+        let sidecarOverlay = PDFAnnotation(
+            bounds: CGRect(x: 20, y: 100, width: 100, height: 24),
+            forType: .highlight,
+            withProperties: nil
+        )
+        sidecarOverlay.userName = "\(LeafspanPDFAnnotationInterop.sidecarOverlayPrefix)overlay-1"
+        page1.addAnnotation(sidecarOverlay)
+
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("leafspan-pdf-strip-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let outURL = tempDir.appendingPathComponent("CleanExtract.pdf")
+        XCTAssertTrue(LeafspanPDFPageOperations.extractPages(from: doc, oneBasedPages: [1], to: outURL))
+
+        // Source page must keep its transient overlays intact
+        XCTAssertEqual(page1.annotations.count, 3)
+
+        let extracted = try XCTUnwrap(PDFDocument(url: outURL))
+        let extractedPage1 = try XCTUnwrap(extracted.page(at: 0))
+        let remainingNames = extractedPage1.annotations.compactMap(\.userName)
+        XCTAssertFalse(remainingNames.contains { $0.hasPrefix(LeafspanPDFAnnotationInterop.citedRegionPrefix) })
+        XCTAssertFalse(remainingNames.contains { $0.hasPrefix(LeafspanPDFAnnotationInterop.sidecarOverlayPrefix) })
+        XCTAssertTrue(extractedPage1.annotations.contains { $0.contents == "Keep me" })
+    }
+
+    func testWriteExtractedPDFDataRefusesExistingFileAndExtractToUniqueSiblingSkipsCollision() throws {
+        let doc = makePDF(pageCount: 2)
+        let pdfData = try XCTUnwrap(LeafspanPDFPageOperations.extractedPDFData(from: doc, oneBasedPages: [2]))
+
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("leafspan-pdf-excl-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let sourcePDF = tempDir.appendingPathComponent("Deck.pdf")
+        let existingExtract = tempDir.appendingPathComponent("Deck-p2.pdf")
+        let sentinel = Data("%PDF-existing-sentinel".utf8)
+        try sentinel.write(to: existingExtract)
+
+        XCTAssertFalse(LeafspanPDFPageOperations.writeExtractedPDFData(pdfData, to: existingExtract))
+        XCTAssertEqual(try Data(contentsOf: existingExtract), sentinel)
+
+        let writtenURL = try XCTUnwrap(
+            LeafspanPDFPageOperations.extractPagesToUniqueSibling(
+                pdfData: pdfData,
+                nextTo: sourcePDF,
+                pages: [2]
+            )
+        )
+        XCTAssertEqual(writtenURL.lastPathComponent, "Deck-p2-2.pdf")
+        XCTAssertEqual(PDFDocument(url: writtenURL)?.pageCount, 1)
+    }
 }

@@ -8,8 +8,29 @@ enum IPadPDFPageMutationPolicy {
         !isLocked && pageCount > 0
     }
 
+    static func canMutatePages(
+        isLocked: Bool,
+        pageCount: Int,
+        isContentProtected: Bool,
+        isExtracting: Bool
+    ) -> Bool {
+        !isLocked && pageCount > 0 && !isContentProtected && !isExtracting
+    }
+
     static func canDeletePage(isLocked: Bool, pageCount: Int) -> Bool {
         !isLocked && pageCount > 1
+    }
+
+    @MainActor
+    static func registerExtractedPDF(
+        at extractedURL: URL,
+        sourceURL: URL,
+        appLock: IPadAppLockController,
+        workspace: IPadWorkspaceCoordinator
+    ) {
+        appLock.inheritLockIfSourceLocked(sourceURL: sourceURL, destinationURL: extractedURL)
+        workspace.registerCreatedDocument(at: extractedURL, kind: .pdf, selectImmediately: false)
+        workspace.refresh()
     }
 }
 
@@ -38,6 +59,7 @@ struct IPadPDFPageManagerSheet: View {
     let onDocumentMutated: (_ newCurrentPage: Int, _ status: String) -> Void
     let onExtractedPDF: (_ extractedURL: URL, _ pageCount: Int) -> Void
     let onStatus: (String) -> Void
+    var isContentProtected: () -> Bool = { false }
 
     @State private var selectedTab: IPadPDFPageManagerTab = .pages
     @State private var pageCount: Int = 1
@@ -45,6 +67,10 @@ struct IPadPDFPageManagerSheet: View {
     @State private var thumbnailCache: [String: UIImage] = [:]
     @State private var isSelectingPages = false
     @State private var selectedPages: Set<Int> = []
+    @State private var isExtracting = false
+    @State private var statusBanner: String?
+    @State private var statusTask: Task<Void, Never>?
+    @State private var extractionErrorMessage: String?
     @State private var editingBookmark: LeafspanPDFBookmark?
     @State private var editingBookmarkLabel = ""
     @State private var pendingDeletePage: Int?
@@ -118,7 +144,7 @@ struct IPadPDFPageManagerSheet: View {
                                 if !isSelectingPages { selectedPages.removeAll() }
                             }
                         }
-                        .disabled(!canMutatePages)
+                        .disabled(!canMutatePages || isExtracting)
                         .accessibilityIdentifier("leafspan.pdf.pageManager.selectToggle")
                     }
                 }
@@ -151,14 +177,19 @@ struct IPadPDFPageManagerSheet: View {
                         Spacer()
                         Button {
                             extractPages(Array(selectedPages).sorted())
-                            isSelectingPages = false
-                            selectedPages.removeAll()
                         } label: {
-                            Label(String(localized: "Extract PDF"), systemImage: "square.and.arrow.up")
-                                .font(.subheadline.weight(.semibold))
+                            if isExtracting {
+                                ProgressView()
+                                    .controlSize(.small)
+                                    .padding(.horizontal, 12)
+                            } else {
+                                Label(String(localized: "Extract PDF"), systemImage: "square.and.arrow.up")
+                                    .font(.subheadline.weight(.semibold))
+                            }
                         }
                         .buttonStyle(.borderedProminent)
                         .tint(theme.accent)
+                        .disabled(isExtracting)
                         .accessibilityIdentifier("leafspan.pdf.pageManager.extractSelected")
                     }
                     .padding(.horizontal, 16)
@@ -210,8 +241,43 @@ struct IPadPDFPageManagerSheet: View {
             } message: {
                 Text(String(localized: "This permanently removes the page from the PDF."))
             }
+            .alert(
+                String(localized: "Action Failed"),
+                isPresented: Binding(
+                    get: { extractionErrorMessage != nil },
+                    set: { if !$0 { extractionErrorMessage = nil } }
+                )
+            ) {
+                Button(String(localized: "OK"), role: .cancel) {
+                    extractionErrorMessage = nil
+                }
+            } message: {
+                Text(extractionErrorMessage ?? "")
+            }
+            .overlay(alignment: .bottom) {
+                if let statusBanner {
+                    Text(statusBanner)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(theme.ink)
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 8)
+                        .background(Capsule(style: .continuous).fill(theme.surface))
+                        .overlay(Capsule(style: .continuous).strokeBorder(theme.hairline, lineWidth: 0.75))
+                        .shadow(color: .black.opacity(0.14), radius: 8, y: 3)
+                        .padding(.horizontal, 16)
+                        .padding(.bottom, (selectedTab == .pages && isSelectingPages && !selectedPages.isEmpty) ? 68 : 16)
+                        .allowsHitTesting(false)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                        .accessibilityIdentifier("leafspan.pdf.pageManager.statusBanner")
+                }
+            }
             .onAppear {
                 pageCount = max(1, document.pageCount)
+            }
+            .onDisappear {
+                statusTask?.cancel()
+                statusTask = nil
             }
         }
         .adaptivePopoverFrame(width: 480, height: 560)
@@ -318,7 +384,7 @@ struct IPadPDFPageManagerSheet: View {
                 systemImage: isBookmarked ? "bookmark.slash" : "bookmark"
             )
         }
-        if canMutatePages {
+        if canMutatePages && !isExtracting {
             Divider()
             Button {
                 rotatePage(pageNumber, clockwise: true)
@@ -462,27 +528,30 @@ struct IPadPDFPageManagerSheet: View {
     }
 
     private func toggleBookmark(for pageNumber: Int) {
+        guard !isContentProtected() else { return }
         bookmarks = LeafspanPDFPageOperations.toggleBookmark(bookmarks, page: pageNumber)
         LeafspanPDFBookmarkStore.shared.saveBookmarks(bookmarks, for: pdfURL)
         let added = bookmarkedSet.contains(pageNumber)
-        onStatus(added
+        let message = added
             ? String(format: String(localized: "Bookmarked page %lld"), Int64(pageNumber))
             : String(format: String(localized: "Removed bookmark on page %lld"), Int64(pageNumber))
-        )
+        showInSheetStatus(message)
+        onStatus(message)
     }
 
     private func rotatePage(_ pageNumber: Int, clockwise: Bool) {
-        guard canMutatePages,
+        guard canMutatePages, !isContentProtected(), !isExtracting,
               LeafspanPDFPageOperations.rotatePage(document, at: pageNumber - 1, clockwise: clockwise) else { return }
         invalidateThumbnails()
         let message = clockwise
             ? String(format: String(localized: "Rotated page %lld right"), Int64(pageNumber))
             : String(format: String(localized: "Rotated page %lld left"), Int64(pageNumber))
+        showInSheetStatus(message)
         onDocumentMutated(currentPage, message)
     }
 
     private func insertBlankPage(after pageNumber: Int) {
-        guard canMutatePages,
+        guard canMutatePages, !isContentProtected(), !isExtracting,
               let insertedPage = LeafspanPDFPageOperations.insertBlankPage(in: document, after: pageNumber - 1) else {
             return
         }
@@ -492,11 +561,13 @@ struct IPadPDFPageManagerSheet: View {
         selectedPages.removeAll()
         invalidateThumbnails()
         currentPage = insertedPage
-        onDocumentMutated(insertedPage, String(format: String(localized: "Inserted blank page at %lld"), Int64(insertedPage)))
+        let message = String(format: String(localized: "Inserted blank page at %lld"), Int64(insertedPage))
+        showInSheetStatus(message)
+        onDocumentMutated(insertedPage, message)
     }
 
     private func movePage(from sourcePage: Int, to targetPage: Int) {
-        guard canMutatePages,
+        guard canMutatePages, !isContentProtected(), !isExtracting,
               LeafspanPDFPageOperations.movePage(in: document, from: sourcePage - 1, to: targetPage - 1) else {
             return
         }
@@ -514,11 +585,13 @@ struct IPadPDFPageManagerSheet: View {
             toOneBasedPage: targetPage
         )
         currentPage = nextCurrent
-        onDocumentMutated(nextCurrent, String(format: String(localized: "Moved page %lld to %lld"), Int64(sourcePage), Int64(targetPage)))
+        let message = String(format: String(localized: "Moved page %lld to %lld"), Int64(sourcePage), Int64(targetPage))
+        showInSheetStatus(message)
+        onDocumentMutated(nextCurrent, message)
     }
 
     private func deletePage(_ pageNumber: Int) {
-        guard canMutatePages,
+        guard canMutatePages, !isContentProtected(), !isExtracting,
               LeafspanPDFPageOperations.deletePage(in: document, at: pageNumber - 1) else { return }
         bookmarks = LeafspanPDFPageOperations.bookmarksAfterDelete(in: bookmarks, deletedOneBasedPage: pageNumber)
         LeafspanPDFBookmarkStore.shared.saveBookmarks(bookmarks, for: pdfURL)
@@ -531,20 +604,66 @@ struct IPadPDFPageManagerSheet: View {
             remainingPageCount: pageCount
         )
         currentPage = nextCurrent
-        onDocumentMutated(nextCurrent, String(format: String(localized: "Deleted page %lld"), Int64(pageNumber)))
+        let message = String(format: String(localized: "Deleted page %lld"), Int64(pageNumber))
+        showInSheetStatus(message)
+        onDocumentMutated(nextCurrent, message)
     }
 
     private func extractPages(_ pages: [Int]) {
-        guard canMutatePages else {
-            onStatus(String(localized: "Could not extract selected pages"))
+        guard canMutatePages, !isContentProtected(), !isExtracting else {
+            extractionErrorMessage = String(localized: "Could not extract selected pages")
             return
         }
-        let targetURL = LeafspanPDFPageOperations.uniqueExtractedURL(nextTo: pdfURL, pages: pages)
-        guard LeafspanPDFPageOperations.extractPages(from: document, oneBasedPages: pages, to: targetURL) else {
-            onStatus(String(localized: "Could not extract selected pages"))
+        guard let pdfData = LeafspanPDFPageOperations.extractedPDFData(from: document, oneBasedPages: pages) else {
+            extractionErrorMessage = String(localized: "Could not extract selected pages")
             return
         }
-        onExtractedPDF(targetURL, pages.count)
+        isExtracting = true
+        let sourceURL = pdfURL
+        let extractedCount = Set(pages.filter { $0 >= 1 && $0 <= document.pageCount }).count
+        Task {
+            let targetURL = await Task.detached(priority: .userInitiated) {
+                LeafspanPDFPageOperations.extractPagesToUniqueSibling(
+                    pdfData: pdfData,
+                    nextTo: sourceURL,
+                    pages: pages
+                )
+            }.value
+            guard !Task.isCancelled else { return }
+            isExtracting = false
+            guard let targetURL else {
+                if !isContentProtected() {
+                    extractionErrorMessage = String(localized: "Could not extract selected pages")
+                }
+                return
+            }
+            onExtractedPDF(targetURL, extractedCount)
+            guard !isContentProtected() else { return }
+            isSelectingPages = false
+            selectedPages.removeAll()
+            let message = String(
+                format: String(localized: "Extracted %lld pages to %@"),
+                Int64(extractedCount),
+                targetURL.lastPathComponent
+            )
+            showInSheetStatus(message)
+        }
+    }
+
+    private func showInSheetStatus(_ message: String) {
+        statusTask?.cancel()
+        withAnimation(.easeInOut(duration: 0.16)) {
+            statusBanner = message
+        }
+        statusTask = Task { @MainActor in
+            try? await Task.sleep(for: .seconds(2.0))
+            guard !Task.isCancelled else { return }
+            withAnimation(.easeInOut(duration: 0.2)) {
+                if statusBanner == message {
+                    statusBanner = nil
+                }
+            }
+        }
     }
 
     private func invalidateThumbnails() {
