@@ -1964,7 +1964,9 @@ struct NotesWindow: View {
                 case .success(let url):
                     model.message = MarkdownExportCopy.exportedPDF(filename: url.lastPathComponent, language: language)
                 case .failure(let error):
-                    model.message = MarkdownExportCopy.pdfExportFailed(message: error.localizedDescription, language: language)
+                    if !(error is CancellationError) {
+                        model.message = MarkdownExportCopy.pdfExportFailed(message: error.localizedDescription, language: language)
+                    }
                 }
             }
         case .print:
@@ -1973,7 +1975,7 @@ struct NotesWindow: View {
                 title: title,
                 sourceURL: sourceURL
             ) { result in
-                if case .failure(let error) = result {
+                if case .failure(let error) = result, !(error is CancellationError) {
                     model.message = MarkdownExportCopy.printFailed(message: error.localizedDescription, language: language)
                 }
             }

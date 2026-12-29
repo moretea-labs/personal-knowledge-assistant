@@ -15,14 +15,20 @@ final class MarkdownDocumentExporter: NSObject, WKNavigationDelegate {
         case print(window: NSWindow?, onComplete: (Result<Void, Error>) -> Void)
     }
 
-    private var webView: WKWebView?
+    private var renderWebView: WKWebView?
+    private var printWebView: WKWebView?
     private var pendingAction: PendingAction?
+    private var renderGeneration: UInt64 = 0
     private var activePrintOperation: NSPrintOperation?
     private var activePrintCompletion: ((Result<Void, Error>) -> Void)?
     private var readyPollTask: Task<Void, Never>?
 
     var hasActivePrintSessionForTesting: Bool {
-        activePrintOperation != nil || activePrintCompletion != nil
+        activePrintOperation != nil || activePrintCompletion != nil || printWebView != nil
+    }
+
+    var hasActiveRenderWebViewForTesting: Bool {
+        renderWebView != nil || pendingAction != nil
     }
 
     func exportHTML(
@@ -74,12 +80,30 @@ final class MarkdownDocumentExporter: NSObject, WKNavigationDelegate {
             return
         }
 
+        beginPDFExport(
+            markdown: markdown,
+            title: title,
+            sourceURL: sourceURL,
+            theme: theme,
+            destinationURL: destination,
+            onComplete: onComplete
+        )
+    }
+
+    func beginPDFExport(
+        markdown: String,
+        title: String,
+        sourceURL: URL?,
+        theme: LeafspanCommunityTheme? = nil,
+        destinationURL: URL,
+        onComplete: @escaping (Result<URL, Error>) -> Void
+    ) {
         loadForWebRender(
             markdown: markdown,
             title: title,
             sourceURL: sourceURL,
             theme: theme,
-            action: .pdf(destinationURL: destination, onComplete: onComplete)
+            action: .pdf(destinationURL: destinationURL, onComplete: onComplete)
         )
     }
 
@@ -101,6 +125,18 @@ final class MarkdownDocumentExporter: NSObject, WKNavigationDelegate {
         )
     }
 
+    var activeRenderWebViewForTesting: WKWebView? {
+        renderWebView
+    }
+
+    func installActivePrintSessionForTesting(
+        webView: WKWebView? = nil,
+        onComplete: ((Result<Void, Error>) -> Void)? = nil
+    ) {
+        printWebView = webView ?? WKWebView(frame: .zero)
+        activePrintCompletion = onComplete
+    }
+
     private func loadForWebRender(
         markdown: String,
         title: String,
@@ -108,15 +144,14 @@ final class MarkdownDocumentExporter: NSObject, WKNavigationDelegate {
         theme: LeafspanCommunityTheme?,
         action: PendingAction
     ) {
-        readyPollTask?.cancel()
-        readyPollTask = nil
+        cancelActiveRender()
         pendingAction = action
 
         let config = WKWebViewConfiguration()
         config.preferences.setValue(true, forKey: "allowFileAccessFromFileURLs")
         let view = WKWebView(frame: NSRect(x: 0, y: 0, width: 794, height: 1123), configuration: config)
         view.navigationDelegate = self
-        self.webView = view
+        self.renderWebView = view
 
         let html = Self.renderWebViewHTML(
             markdown: markdown,
@@ -150,43 +185,97 @@ final class MarkdownDocumentExporter: NSObject, WKNavigationDelegate {
 
     nonisolated func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         Task { @MainActor in
-            await self.waitForExportReadyAndExecute(webView: webView)
+            await self.handleNavigationDidFinish(for: webView)
         }
     }
 
     nonisolated func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
         Task { @MainActor in
-            self.finishWithError(error)
+            self.handleNavigationDidFail(for: webView, error: error)
         }
     }
 
-    private func waitForExportReadyAndExecute(webView: WKWebView) async {
+    nonisolated func webView(
+        _ webView: WKWebView,
+        didFailProvisionalNavigation navigation: WKNavigation!,
+        withError error: Error
+    ) {
+        Task { @MainActor in
+            self.handleNavigationDidFail(for: webView, error: error)
+        }
+    }
+
+    nonisolated func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        Task { @MainActor in
+            self.handleWebContentProcessDidTerminate(for: webView)
+        }
+    }
+
+    func handleNavigationDidFinish(for sourceWebView: WKWebView) async {
+        guard renderWebView === sourceWebView else { return }
+        await waitForExportReadyAndExecute(webView: sourceWebView, generation: renderGeneration)
+    }
+
+    func handleNavigationDidFail(for sourceWebView: WKWebView, error: Error) {
+        guard renderWebView === sourceWebView else { return }
+        finishWithError(error)
+    }
+
+    func handleWebContentProcessDidTerminate(for sourceWebView: WKWebView) {
+        guard renderWebView === sourceWebView else { return }
+        let error = NSError(
+            domain: WKErrorDomain,
+            code: WKError.webContentProcessTerminated.rawValue
+        )
+        finishWithError(error)
+    }
+
+    private func waitForExportReadyAndExecute(webView: WKWebView, generation: UInt64) async {
         readyPollTask?.cancel()
-        readyPollTask = Task { @MainActor in
+        let task = Task { @MainActor in
             // Poll briefly for offline KaTeX & Mermaid rendering to finish (max ~3 seconds).
             for _ in 0..<30 {
                 if Task.isCancelled { return }
+                guard self.renderGeneration == generation, self.renderWebView === webView else { return }
                 let ready = (try? await webView.evaluateJavaScript("Boolean(window.__leafspanExportReady)")) as? Bool
                 if ready == true {
                     break
                 }
                 try? await Task.sleep(for: .milliseconds(100))
             }
-            guard !Task.isCancelled else { return }
-            executePendingAction(in: webView)
+            guard !Task.isCancelled,
+                  self.renderGeneration == generation,
+                  self.renderWebView === webView else {
+                return
+            }
+            self.executePendingAction(in: webView, generation: generation)
         }
+        readyPollTask = task
+        await task.value
     }
 
-    private func executePendingAction(in webView: WKWebView) {
-        guard let action = pendingAction else { return }
+    private func executePendingAction(in webView: WKWebView, generation: UInt64) {
+        guard renderGeneration == generation,
+              renderWebView === webView,
+              let action = pendingAction else {
+            return
+        }
         pendingAction = nil
+        readyPollTask = nil
 
         switch action {
         case .pdf(let destinationURL, let onComplete):
             let pdfConfig = WKPDFConfiguration()
             webView.createPDF(configuration: pdfConfig) { [weak self] result in
                 Task { @MainActor in
-                    self?.webView = nil
+                    guard let self,
+                          self.renderGeneration == generation,
+                          self.renderWebView === webView else {
+                        onComplete(.failure(CancellationError()))
+                        return
+                    }
+                    self.renderWebView?.navigationDelegate = nil
+                    self.renderWebView = nil
                     switch result {
                     case .success(let data):
                         do {
@@ -210,10 +299,20 @@ final class MarkdownDocumentExporter: NSObject, WKNavigationDelegate {
             let operation = webView.printOperation(with: printInfo)
             operation.showsPrintPanel = true
             operation.showsProgressPanel = true
+            renderWebView = nil
             if let window {
                 // runModal(for:delegate:didRun:contextInfo:) returns immediately while the
-                // print sheet stays open asynchronously; retain webView and operation until
-                // printOperationDidRun fires so printing never reads a deallocated WKWebView.
+                // print sheet stays open asynchronously; retain printWebView and operation
+                // independently of renderWebView until printOperationDidRun fires so printing
+                // never reads a deallocated WKWebView even if another PDF export starts.
+                if let displacedCompletion = activePrintCompletion {
+                    activePrintCompletion = nil
+                    activePrintOperation = nil
+                    printWebView?.navigationDelegate = nil
+                    printWebView = nil
+                    displacedCompletion(.failure(CancellationError()))
+                }
+                printWebView = webView
                 activePrintOperation = operation
                 activePrintCompletion = onComplete
                 operation.runModal(
@@ -223,8 +322,10 @@ final class MarkdownDocumentExporter: NSObject, WKNavigationDelegate {
                     contextInfo: nil
                 )
             } else {
+                printWebView = webView
                 operation.run()
-                self.webView = nil
+                webView.navigationDelegate = nil
+                printWebView = nil
                 onComplete(.success(()))
             }
         }
@@ -242,14 +343,30 @@ final class MarkdownDocumentExporter: NSObject, WKNavigationDelegate {
         let completion = activePrintCompletion
         activePrintCompletion = nil
         activePrintOperation = nil
-        webView = nil
+        printWebView?.navigationDelegate = nil
+        printWebView = nil
         completion?(.success(()))
     }
 
-    private func finishWithError(_ error: Error) {
-        guard let action = pendingAction else { return }
+    private func cancelActiveRender(error: Error = CancellationError()) {
+        renderGeneration &+= 1
+        readyPollTask?.cancel()
+        readyPollTask = nil
+        let supersededAction = pendingAction
         pendingAction = nil
-        webView = nil
+        renderWebView?.stopLoading()
+        renderWebView?.navigationDelegate = nil
+        renderWebView = nil
+        if let supersededAction {
+            Self.complete(supersededAction, with: error)
+        }
+    }
+
+    private func finishWithError(_ error: Error) {
+        cancelActiveRender(error: error)
+    }
+
+    private static func complete(_ action: PendingAction, with error: Error) {
         switch action {
         case .pdf(_, let onComplete):
             onComplete(.failure(error))

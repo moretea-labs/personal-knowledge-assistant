@@ -1,3 +1,4 @@
+import WebKit
 import XCTest
 @testable import PKSNotes
 
@@ -9,6 +10,106 @@ final class MarkdownDocumentExporterTests: XCTestCase {
         // Calling finishModalPrintSession when idle is a safe no-op.
         exporter.finishModalPrintSession()
         XCTAssertFalse(exporter.hasActivePrintSessionForTesting)
+    }
+
+    func testSupersedingPDFExportCancelsFirstActionAndIgnoresStaleWebViewCallbacks() async {
+        let exporter = MarkdownDocumentExporter()
+        let firstURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("leafspan-first-\(UUID().uuidString).pdf")
+        let secondURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("leafspan-second-\(UUID().uuidString).pdf")
+
+        var firstResult: Result<URL, Error>?
+        var secondResult: Result<URL, Error>?
+
+        exporter.beginPDFExport(
+            markdown: "# First",
+            title: "First",
+            sourceURL: nil,
+            destinationURL: firstURL
+        ) { firstResult = $0 }
+
+        guard let firstWebView = exporter.activeRenderWebViewForTesting else {
+            return XCTFail("Expected active render webView after starting first export")
+        }
+
+        exporter.beginPDFExport(
+            markdown: "# Second",
+            title: "Second",
+            sourceURL: nil,
+            destinationURL: secondURL
+        ) { secondResult = $0 }
+
+        guard let secondWebView = exporter.activeRenderWebViewForTesting else {
+            return XCTFail("Expected active render webView after starting second export")
+        }
+        XCTAssertFalse(firstWebView === secondWebView)
+        XCTAssertNil(firstWebView.navigationDelegate)
+
+        if case .failure(let error)? = firstResult {
+            XCTAssertTrue(error is CancellationError)
+        } else {
+            XCTFail("Expected superseded first export to fail with CancellationError")
+        }
+
+        // Stale navigation failure / termination / completion from the superseded WKWebView
+        // must be completely ignored so the second export stays healthy.
+        exporter.handleNavigationDidFail(for: firstWebView, error: CocoaError(.fileReadUnknown))
+        exporter.handleWebContentProcessDidTerminate(for: firstWebView)
+        await exporter.handleNavigationDidFinish(for: firstWebView)
+
+        XCTAssertTrue(exporter.hasActiveRenderWebViewForTesting)
+        XCTAssertTrue(exporter.activeRenderWebViewForTesting === secondWebView)
+        XCTAssertNil(secondResult)
+
+        // Active failure from the current WKWebView fails the second export once and cleans up.
+        exporter.handleNavigationDidFail(for: secondWebView, error: CocoaError(.fileReadNoSuchFile))
+        if case .failure(let error)? = secondResult {
+            XCTAssertEqual((error as NSError).code, CocoaError.fileReadNoSuchFile.rawValue)
+        } else {
+            XCTFail("Expected second export to receive active navigation failure")
+        }
+        XCTAssertFalse(exporter.hasActiveRenderWebViewForTesting)
+    }
+
+    func testActivePrintSessionSurvivesSubsequentPDFExportUntilPrintFinishes() {
+        let exporter = MarkdownDocumentExporter()
+        var printFinishedCount = 0
+        let printView = WKWebView(frame: .zero)
+        exporter.installActivePrintSessionForTesting(webView: printView) { result in
+            if case .success = result {
+                printFinishedCount += 1
+            }
+        }
+        XCTAssertTrue(exporter.hasActivePrintSessionForTesting)
+
+        let pdfURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("leafspan-concurrent-\(UUID().uuidString).pdf")
+        var pdfResult: Result<URL, Error>?
+        exporter.beginPDFExport(
+            markdown: "# Export During Print",
+            title: "Export During Print",
+            sourceURL: nil,
+            destinationURL: pdfURL
+        ) { pdfResult = $0 }
+
+        XCTAssertTrue(exporter.hasActivePrintSessionForTesting)
+        XCTAssertTrue(exporter.hasActiveRenderWebViewForTesting)
+
+        if let activeRenderView = exporter.activeRenderWebViewForTesting {
+            exporter.handleWebContentProcessDidTerminate(for: activeRenderView)
+        }
+        XCTAssertFalse(exporter.hasActiveRenderWebViewForTesting)
+        XCTAssertTrue(exporter.hasActivePrintSessionForTesting)
+        if case .failure(let error)? = pdfResult {
+            XCTAssertEqual((error as NSError).domain, WKErrorDomain)
+        } else {
+            XCTFail("Expected terminated render webView to fail PDF export")
+        }
+
+        exporter.finishModalPrintSession()
+        XCTAssertFalse(exporter.hasActivePrintSessionForTesting)
+        XCTAssertEqual(printFinishedCount, 1)
     }
 
     func testPrintLifecycleSourceRetainsWebViewUntilPrintOperationDidRun() throws {
