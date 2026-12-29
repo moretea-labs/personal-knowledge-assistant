@@ -472,14 +472,32 @@ final class IPadAppLockController: ObservableObject {
     }
 
     func inheritLockIfSourceLocked(sourceURL: URL, destinationURL: URL) {
-        guard let sourceLockedPath = resolvedLockedPath(for: sourceURL) else { return }
+        inheritLockIfAnySourceLocked(sourceURLs: [sourceURL], destinationURL: destinationURL)
+    }
+
+    /// Inherits AppLock onto a derived destination URL if any source URL is locked.
+    /// Keeps the destination content-protected unless every locked source URL is
+    /// already unlocked in the current session (e.g. one-shot protected actions
+    /// keep both sources and derived outputs content-protected).
+    func inheritLockIfAnySourceLocked(sourceURLs: [URL], destinationURL: URL) {
+        let lockedSourcePaths = sourceURLs.compactMap { resolvedLockedPath(for: $0) }
+        guard !lockedSourcePaths.isEmpty else { return }
         let destPath = destinationURL.standardizedFileURL.path
-        guard !lockedNotePaths.contains(destPath) else { return }
-        lockedNotePaths.insert(destPath)
-        if unlockedNotePaths.contains(sourceLockedPath) {
-            unlockedNotePaths.insert(destPath)
+        let allLockedSourcesUnlocked = lockedSourcePaths.allSatisfy { unlockedNotePaths.contains($0) }
+        var changed = lockedNotePaths.insert(destPath).inserted
+        if allLockedSourcesUnlocked {
+            if unlockedNotePaths.insert(destPath).inserted {
+                changed = true
+            }
+        } else if unlockedNotePaths.remove(destPath) != nil {
+            changed = true
         }
-        persistLockedNotePaths()
+        if changed {
+            persistLockedNotePaths()
+        }
+        if !allLockedSourcesUnlocked {
+            purgeCachesForProtectedNotes([destinationURL], includeDiskThumbnails: true)
+        }
     }
 
     func restoreLocks(at urls: [URL]) {

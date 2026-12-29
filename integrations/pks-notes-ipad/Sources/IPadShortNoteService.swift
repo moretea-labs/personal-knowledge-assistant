@@ -232,6 +232,31 @@ enum IPadShortNoteService {
         }.value
     }
 
+    @MainActor
+    static func performMergeToLongNote(
+        urls: [URL],
+        title: String,
+        workspaceRoot: URL,
+        workspace: IPadWorkspaceCoordinator,
+        appLock: IPadAppLockController
+    ) async throws -> (url: URL, shouldOpenImmediately: Bool) {
+        let rootStd = workspaceRoot.standardizedFileURL
+        let mergedURL = try await mergeToLongNoteSerialized(
+            urls: urls,
+            title: title,
+            workspaceRoot: rootStd,
+            removeOriginals: false
+        )
+        IPadWorkspaceSaveLifecycle.clearDeletionFences(at: mergedURL)
+        IPadWorkspaceSaveLifecycle.invalidateAllCachesSubtree(at: mergedURL)
+        appLock.inheritLockIfAnySourceLocked(sourceURLs: urls, destinationURL: mergedURL)
+        guard workspace.root?.standardizedFileURL == rootStd else {
+            throw CancellationError()
+        }
+        workspace.registerCreatedDocument(at: mergedURL, kind: .markdown, selectImmediately: false)
+        return (mergedURL, !appLock.isNoteContentProtected(mergedURL))
+    }
+
     static func togglePin(at url: URL) throws -> Bool {
         let target = url.standardizedFileURL
         if isSymbolicLink(at: target) {

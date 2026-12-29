@@ -1730,4 +1730,119 @@ final class LeafspanIPadAppLockTests: XCTestCase {
         XCTAssertEqual(openDest.lastPathComponent, "PublicPlan.md")
         XCTAssertFalse(controller.isNoteLocked(openDest))
     }
+
+    func testShortNotesMergeInheritsAppLockAndGuardsProtectionAndWorkspaceSwitch() async throws {
+        let controller = makeController()
+        let workspace = IPadWorkspaceCoordinator()
+        workspace.lockedNotePathsProvider = { [weak controller] in controller?.lockedNotePaths ?? [] }
+        workspace.contentProtectedNotePathsProvider = { [weak controller] in controller?.contentProtectedNotePaths ?? [] }
+
+        let rootA = FileManager.default.temporaryDirectory
+            .appendingPathComponent("leafspan-short-merge-a-\(UUID().uuidString)", isDirectory: true)
+        let rootB = FileManager.default.temporaryDirectory
+            .appendingPathComponent("leafspan-short-merge-b-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: rootA, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: rootB, withIntermediateDirectories: true)
+        defer {
+            try? FileManager.default.removeItem(at: rootA)
+            try? FileManager.default.removeItem(at: rootB)
+        }
+
+        let publicA = try IPadShortNoteService.createShortNote(
+            body: "Public note alpha",
+            tags: ["work"],
+            createdAt: Date(timeIntervalSince1970: 1_700_000_000),
+            workspaceRoot: rootA
+        )
+        let publicB = try IPadShortNoteService.createShortNote(
+            body: "Public note beta",
+            tags: ["work"],
+            createdAt: Date(timeIntervalSince1970: 1_700_000_100),
+            workspaceRoot: rootA
+        )
+        let secretNote = try IPadShortNoteService.createShortNote(
+            body: "Confidential salary details",
+            tags: ["private"],
+            createdAt: Date(timeIntervalSince1970: 1_700_000_200),
+            workspaceRoot: rootA
+        )
+
+        workspace.openWorkspaceForUITest(rootA)
+
+        // 1. Unlocked + Unlocked merge stays unlocked and opens immediately.
+        let unlockedOutcome = try await IPadShortNoteService.performMergeToLongNote(
+            urls: [publicA, publicB],
+            title: "Public Synthesis",
+            workspaceRoot: rootA,
+            workspace: workspace,
+            appLock: controller
+        )
+        XCTAssertFalse(controller.isNoteLocked(unlockedOutcome.url))
+        XCTAssertTrue(unlockedOutcome.shouldOpenImmediately)
+        XCTAssertNotNil(workspace.document(at: unlockedOutcome.url))
+
+        // 2. Lock one short note (stays content-protected after one-shot action auth).
+        evaluator.nextResult = .authenticated
+        _ = await controller.setNoteLocked(true, for: secretNote, title: "Secret")
+        XCTAssertTrue(controller.isNoteContentProtected(secretNote))
+
+        let protectedOutcome = try await IPadShortNoteService.performMergeToLongNote(
+            urls: [publicA, secretNote],
+            title: "Protected Synthesis",
+            workspaceRoot: rootA,
+            workspace: workspace,
+            appLock: controller
+        )
+        XCTAssertTrue(controller.isNoteLocked(protectedOutcome.url))
+        XCTAssertTrue(controller.isNoteContentProtected(protectedOutcome.url))
+        XCTAssertFalse(protectedOutcome.shouldOpenImmediately)
+        XCTAssertNotNil(workspace.document(at: protectedOutcome.url))
+
+        // 3. Session-unlocked locked source + unlocked source keeps merged note locked on disk and unlocked in session.
+        evaluator.nextResult = .authenticated
+        let didUnlock = await controller.unlockNote(at: secretNote, title: "Secret")
+        XCTAssertTrue(didUnlock)
+        let sessionUnlockedOutcome = try await IPadShortNoteService.performMergeToLongNote(
+            urls: [secretNote, publicB],
+            title: "Session Synthesis",
+            workspaceRoot: rootA,
+            workspace: workspace,
+            appLock: controller
+        )
+        XCTAssertTrue(controller.isNoteLocked(sessionUnlockedOutcome.url))
+        XCTAssertFalse(controller.isNoteContentProtected(sessionUnlockedOutcome.url))
+        XCTAssertTrue(sessionUnlockedOutcome.shouldOpenImmediately)
+
+        // Mixed protected + session-unlocked fails closed.
+        let mixedTarget = rootA.appendingPathComponent("Mixed Synthesis.md")
+        try Data("mixed".utf8).write(to: mixedTarget)
+        controller.inheritLockIfAnySourceLocked(
+            sourceURLs: [sessionUnlockedOutcome.url, protectedOutcome.url],
+            destinationURL: mixedTarget
+        )
+        XCTAssertTrue(controller.isNoteLocked(mixedTarget))
+        XCTAssertTrue(controller.isNoteContentProtected(mixedTarget))
+
+        controller.lockAllNotesNow()
+        XCTAssertTrue(controller.isNoteContentProtected(sessionUnlockedOutcome.url))
+
+        // 4. Workspace root mismatch cancels registration into the new workspace while still inheriting AppLock.
+        workspace.openWorkspaceForUITest(rootB)
+        do {
+            _ = try await IPadShortNoteService.performMergeToLongNote(
+                urls: [publicA, secretNote],
+                title: "Stale Root Synthesis",
+                workspaceRoot: rootA,
+                workspace: workspace,
+                appLock: controller
+            )
+            XCTFail("Expected CancellationError when workspace root no longer matches")
+        } catch is CancellationError {
+            let expectedStaleURL = rootA.appendingPathComponent("Stale Root Synthesis.md")
+            XCTAssertTrue(FileManager.default.fileExists(atPath: expectedStaleURL.path))
+            XCTAssertTrue(controller.isNoteLocked(expectedStaleURL))
+            XCTAssertTrue(controller.isNoteContentProtected(expectedStaleURL))
+            XCTAssertNil(workspace.document(at: expectedStaleURL))
+        }
+    }
 }

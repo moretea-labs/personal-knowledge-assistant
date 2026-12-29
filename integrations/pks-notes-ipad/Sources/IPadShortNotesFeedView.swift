@@ -782,27 +782,33 @@ struct IPadShortNotesFeedView: View {
             .filter { mergeSelection.contains($0.url.standardizedFileURL) }
         let orderedURLs = selectedDocs.map(\.url)
         guard orderedURLs.count >= 2 else { return }
+        let rootStd = root.standardizedFileURL
         appLock.performAfterUnlock(
             forDocuments: selectedDocs,
             batchReason: String(localized: "Unlock Leafspan to view your notes.")
         ) {
-            guard mutationGate.beginMerge() else { return }
+            guard workspace.root?.standardizedFileURL == rootStd,
+                  mutationGate.beginMerge() else { return }
             let title = String(localized: "Short Notes Synthesis")
             Task {
                 defer { mutationGate.endMerge() }
                 do {
-                    let mergedURL = try await IPadShortNoteService.mergeToLongNoteSerialized(
+                    let outcome = try await IPadShortNoteService.performMergeToLongNote(
                         urls: orderedURLs,
                         title: title,
-                        workspaceRoot: root,
-                        removeOriginals: false
+                        workspaceRoot: rootStd,
+                        workspace: workspace,
+                        appLock: appLock
                     )
-                    let mergedDoc = LeafspanDocument(url: mergedURL, kind: .markdown, modifiedAt: Date())
+                    let mergedDoc = LeafspanDocument(url: outcome.url, kind: .markdown, modifiedAt: Date())
                     isSelectingForMerge = false
                     mergeSelection.removeAll()
-                    workspace.registerCreatedDocument(at: mergedURL, kind: .markdown, selectImmediately: false)
                     onShowToast(String(localized: "Merged into Long Note"))
-                    onOpenDocument(workspace.document(at: mergedURL) ?? mergedDoc)
+                    if outcome.shouldOpenImmediately {
+                        onOpenDocument(workspace.document(at: outcome.url) ?? mergedDoc)
+                    }
+                } catch is CancellationError {
+                    return
                 } catch {
                     workspace.errorMessage = error.localizedDescription
                 }
