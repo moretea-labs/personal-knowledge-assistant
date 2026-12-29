@@ -1,69 +1,6 @@
 import LeafspanShared
 import SwiftUI
 
-enum IPadLibraryFeedControlsPolicy {
-    enum ShortNoteTapBehavior: Equatable {
-        case toggleBatchSelection
-        case toggleMergeSelection
-        case openDocument
-    }
-
-    static func isShortNotesFeedActive(
-        section: IPadLibrarySection,
-        selectedTag: String?,
-        currentFolder: LeafspanDocument?,
-        isSearchActive: Bool
-    ) -> Bool {
-        !isSearchActive && section == .shortNotes && selectedTag == nil && currentFolder == nil
-    }
-
-    static func showsSortAndDisplayModeControls(isShortNotesFeedActive: Bool) -> Bool {
-        !isShortNotesFeedActive
-    }
-
-    static func showsSelectModeControl(isSearchActive: Bool, displayedItemsCount: Int) -> Bool {
-        !isSearchActive && displayedItemsCount > 0
-    }
-
-    static func tapBehavior(
-        isBatchSelecting: Bool,
-        isMergeSelecting: Bool
-    ) -> ShortNoteTapBehavior {
-        if isBatchSelecting {
-            return .toggleBatchSelection
-        }
-        if isMergeSelecting {
-            return .toggleMergeSelection
-        }
-        return .openDocument
-    }
-
-    static func allowsMergeSelectionContextMenu(
-        isBatchSelecting: Bool,
-        shortNotesCount: Int
-    ) -> Bool {
-        !isBatchSelecting && LeafspanShortNotesFilter.canEnterMerge(itemCount: shortNotesCount)
-    }
-
-    static func shouldClearMergeSelection(isBatchSelecting: Bool) -> Bool {
-        isBatchSelecting
-    }
-
-    static func shouldPreserveNativeOrder(
-        section: IPadLibrarySection,
-        selectedTag: String?
-    ) -> Bool {
-        selectedTag == nil && (section == .recent || section == .shortNotes)
-    }
-
-    static func shouldExitSelectionMode(
-        isSelecting: Bool,
-        displayedItemsCount: Int
-    ) -> Bool {
-        isSelecting && displayedItemsCount == 0
-    }
-}
-
 typealias IPadShortNotesMutationGate = LeafspanShortNotesMutationGate
 
 typealias IPadShortNotesFeedFilter = LeafspanShortNotesFilter
@@ -107,12 +44,12 @@ struct IPadShortNotesFeedView: View {
     let isCompact: Bool
     var isBatchSelecting: Bool = false
     var selectedDocumentIDs: Set<String> = []
+    @Binding var activeFilter: IPadShortNotesFeedFilter
     var onToggleBatchSelection: ((LeafspanDocument) -> Void)? = nil
     let onOpenDocument: (LeafspanDocument) -> Void
     let onQuickCapture: (_ voice: Bool) -> Void
     let onShowToast: (String) -> Void
 
-    @State private var activeFilter: IPadShortNotesFeedFilter = .all
     @State private var isSelectingForMerge = false
     @State private var mergeSelection: Set<URL> = []
     @State private var showsLegacyMigrationBanner = false

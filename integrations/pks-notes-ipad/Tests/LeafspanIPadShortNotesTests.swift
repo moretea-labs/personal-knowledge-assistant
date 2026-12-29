@@ -1703,4 +1703,98 @@ final class LeafspanIPadShortNotesTests: XCTestCase {
         )
         XCTAssertEqual(reloads, 2)
     }
+
+    func testDisplayedShortNoteDocumentsScopesBatchSelectionToActiveFilterAndAppLock() throws {
+        let shortFolder = tempWorkspace.appendingPathComponent(LeafspanShortNoteParser.folderName, isDirectory: true)
+        try FileManager.default.createDirectory(at: shortFolder, withIntermediateDirectories: true)
+
+        let pinnedWorkURL = shortFolder.appendingPathComponent("pinned-work.md").standardizedFileURL
+        let voiceInboxURL = shortFolder.appendingPathComponent("voice-inbox.md").standardizedFileURL
+        let lockedPinnedWorkURL = shortFolder.appendingPathComponent("locked-pinned-work.md").standardizedFileURL
+        for url in [pinnedWorkURL, voiceInboxURL, lockedPinnedWorkURL] {
+            try Data("body".utf8).write(to: url)
+        }
+
+        let notes = [
+            LeafspanShortNote(
+                id: "n1",
+                relativePath: "\(LeafspanShortNoteParser.folderName)/pinned-work.md",
+                title: "Pinned Work",
+                body: "Pinned work note",
+                previewText: "Pinned work note",
+                tags: ["Work"],
+                isPinned: true,
+                createdAt: Date(timeIntervalSince1970: 1_766_000_003),
+                modifiedAt: Date(timeIntervalSince1970: 1_766_000_003),
+                source: "quick-capture"
+            ),
+            LeafspanShortNote(
+                id: "n2",
+                relativePath: "\(LeafspanShortNoteParser.folderName)/locked-pinned-work.md",
+                title: "Locked Pinned Work",
+                body: "Secret note",
+                previewText: "Secret note",
+                tags: ["Work"],
+                isPinned: true,
+                createdAt: Date(timeIntervalSince1970: 1_766_000_002),
+                modifiedAt: Date(timeIntervalSince1970: 1_766_000_002),
+                source: "voice"
+            ),
+            LeafspanShortNote(
+                id: "n3",
+                relativePath: "\(LeafspanShortNoteParser.folderName)/voice-inbox.md",
+                title: "Voice Inbox",
+                body: "Voice note",
+                previewText: "Voice note",
+                tags: ["Inbox"],
+                isPinned: false,
+                createdAt: Date(timeIntervalSince1970: 1_766_000_001),
+                modifiedAt: Date(timeIntervalSince1970: 1_766_000_001),
+                source: "voice-hold"
+            )
+        ]
+
+        let docs = [
+            LeafspanDocument(url: pinnedWorkURL, kind: .markdown),
+            LeafspanDocument(url: lockedPinnedWorkURL, kind: .markdown),
+            LeafspanDocument(url: voiceInboxURL, kind: .markdown)
+        ]
+        let protectedPaths: Set<String> = [lockedPinnedWorkURL.path]
+
+        let allDocs = IPadLibraryFeedControlsPolicy.displayedShortNoteDocuments(
+            notes: notes,
+            documents: docs,
+            filter: .all,
+            workspaceRoot: tempWorkspace,
+            protectedPaths: protectedPaths
+        )
+        XCTAssertEqual(allDocs.map(\.url), [pinnedWorkURL, lockedPinnedWorkURL, voiceInboxURL])
+
+        let pinnedDocs = IPadLibraryFeedControlsPolicy.displayedShortNoteDocuments(
+            notes: notes,
+            documents: docs,
+            filter: .pinned,
+            workspaceRoot: tempWorkspace,
+            protectedPaths: protectedPaths
+        )
+        XCTAssertEqual(pinnedDocs.map(\.url), [pinnedWorkURL])
+
+        let voiceDocs = IPadLibraryFeedControlsPolicy.displayedShortNoteDocuments(
+            notes: notes,
+            documents: docs,
+            filter: .voice,
+            workspaceRoot: tempWorkspace,
+            protectedPaths: protectedPaths
+        )
+        XCTAssertEqual(voiceDocs.map(\.url), [voiceInboxURL])
+
+        let tagDocs = IPadLibraryFeedControlsPolicy.displayedShortNoteDocuments(
+            notes: notes,
+            documents: docs,
+            filter: .tag("work"),
+            workspaceRoot: tempWorkspace,
+            protectedPaths: protectedPaths
+        )
+        XCTAssertEqual(tagDocs.map(\.url), [pinnedWorkURL])
+    }
 }

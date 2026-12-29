@@ -3939,4 +3939,117 @@ final class LeafspanIPadUITests: XCTestCase {
         backButton.tap()
         XCTAssertTrue(libraryItem(app, filename: "Welcome Note.md").waitForExistence(timeout: 8))
     }
+
+    @MainActor
+    func testShortNotesFilteredBatchSelectAllScopesToVisibleNotes() throws {
+        let shortNotesDir = vaultURL.appendingPathComponent("Short Notes", isDirectory: true)
+        try FileManager.default.createDirectory(at: shortNotesDir, withIntermediateDirectories: true)
+
+        let pinnedFile = "2026-12-29-100000.md"
+        let voiceFile = "2026-12-29-100100.md"
+        let plainFile = "2026-12-29-100200.md"
+
+        try """
+        ---
+        type: short-note
+        created: 2026-12-29T10:00:00Z
+        pinned: true
+        tags: ["Work"]
+        ---
+
+        Pinned work short note for batch selection scope verification.
+        """.write(to: shortNotesDir.appendingPathComponent(pinnedFile), atomically: true, encoding: .utf8)
+
+        try """
+        ---
+        type: short-note
+        created: 2026-12-29T10:01:00Z
+        pinned: false
+        source: voice-ipad
+        tags: ["Inbox"]
+        ---
+
+        Voice inbox short note that must remain untouched.
+        """.write(to: shortNotesDir.appendingPathComponent(voiceFile), atomically: true, encoding: .utf8)
+
+        try """
+        ---
+        type: short-note
+        created: 2026-12-29T10:02:00Z
+        pinned: false
+        tags: ["Work"]
+        ---
+
+        Unpinned work short note that must remain untouched.
+        """.write(to: shortNotesDir.appendingPathComponent(plainFile), atomically: true, encoding: .utf8)
+
+        let app = launchApp()
+
+        func saveShot(_ name: String) throws {
+            guard let shotDir = ProcessInfo.processInfo.environment["LEAFSPAN_UI_SHOT_DIR"], !shotDir.isEmpty else { return }
+            let dirURL = URL(fileURLWithPath: shotDir, isDirectory: true)
+            try FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
+            try XCUIScreen.main.screenshot().pngRepresentation
+                .write(to: dirURL.appendingPathComponent(name), options: .atomic)
+        }
+
+        let shortNotesSection = app.buttons.matching(
+            NSPredicate(format: "label == %@ OR label == %@", "Short Notes", "短笔记")
+        ).firstMatch
+        XCTAssertTrue(shortNotesSection.waitForExistence(timeout: 10))
+        shortNotesSection.tap()
+
+        let pinnedCard = app.buttons["leafspan.shortNotes.card.\(pinnedFile)"]
+        let voiceCard = app.buttons["leafspan.shortNotes.card.\(voiceFile)"]
+        let plainCard = app.buttons["leafspan.shortNotes.card.\(plainFile)"]
+        XCTAssertTrue(pinnedCard.waitForExistence(timeout: 8))
+        XCTAssertTrue(voiceCard.waitForExistence(timeout: 4))
+        XCTAssertTrue(plainCard.waitForExistence(timeout: 4))
+
+        // Filter to Pinned only (1 visible note out of 3)
+        let pinnedChip = app.buttons.matching(
+            NSPredicate(format: "label == %@ OR label == %@", "Pinned", "已置顶")
+        ).firstMatch
+        XCTAssertTrue(pinnedChip.waitForExistence(timeout: 4))
+        pinnedChip.tap()
+
+        XCTAssertTrue(pinnedCard.waitForExistence(timeout: 4))
+        XCTAssertFalse(voiceCard.exists)
+        XCTAssertFalse(plainCard.exists)
+        try saveShot("short_notes_filtered.png")
+
+        // Enter batch selection mode and tap Select All
+        let selectBtn = app.buttons["leafspan.library.selectMode"]
+        XCTAssertTrue(selectBtn.waitForExistence(timeout: 4))
+        selectBtn.tap()
+
+        let selectAllBtn = app.buttons["leafspan.library.batch.selectAll"]
+        XCTAssertTrue(selectAllBtn.waitForExistence(timeout: 4))
+        selectAllBtn.tap()
+
+        let countLabel = app.staticTexts["leafspan.library.batch.count"]
+        XCTAssertTrue(countLabel.waitForExistence(timeout: 4))
+        XCTAssertTrue(
+            countLabel.label.contains("1"),
+            "Select All while filtered to 1 Pinned note must select 1, got: \(countLabel.label)"
+        )
+        try saveShot("short_notes_filtered_batch_selected.png")
+
+        // Delete the 1 selected pinned note; the 2 hidden unpinned notes must remain!
+        let batchDeleteBtn = app.buttons["leafspan.library.batch.delete"]
+        XCTAssertTrue(batchDeleteBtn.waitForExistence(timeout: 4))
+        batchDeleteBtn.tap()
+
+        let confirmDeleteBtn = app.alerts.buttons.matching(
+            NSPredicate(format: "label == %@ OR label == %@", "Delete", "删除")
+        ).firstMatch
+        XCTAssertTrue(confirmDeleteBtn.waitForExistence(timeout: 4))
+        confirmDeleteBtn.tap()
+
+        // Filter automatically reconciles back to All showing the 2 remaining notes
+        XCTAssertTrue(voiceCard.waitForExistence(timeout: 8))
+        XCTAssertTrue(plainCard.waitForExistence(timeout: 4))
+        XCTAssertFalse(pinnedCard.exists)
+        try saveShot("short_notes_after_filtered_batch_delete.png")
+    }
 }

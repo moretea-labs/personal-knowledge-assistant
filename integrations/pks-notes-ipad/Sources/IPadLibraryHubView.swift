@@ -38,6 +38,8 @@ struct IPadLibraryHubView: View {
     @State private var searchVisibleLimit: Int = 20
     @State private var isSelecting = false
     @State private var selectedDocumentIDs: Set<String> = []
+    @State private var shortNotesFilter: IPadShortNotesFeedFilter = .all
+    @State private var lockPrivacyRevision: UInt64 = 0
     @State private var showsBatchDeleteAlert = false
     @State private var shelfToastMessage: String?
     @State private var shelfToastTask: Task<Void, Never>?
@@ -74,10 +76,21 @@ struct IPadLibraryHubView: View {
         )
     }
 
+    private var shortNotesFilterCacheKey: String {
+        guard isShortNotesFeedActive else { return "" }
+        switch shortNotesFilter {
+        case .all: return "all"
+        case .pinned: return "pinned"
+        case .voice: return "voice"
+        case .tag(let tag): return "tag:\(tag.lowercased())"
+        }
+    }
+
     private var listCacheKey: String {
         let folderKey = currentFolder?.id ?? ""
         let tagKey = selectedTag ?? ""
-        return "\(workspace.libraryRevision)|\(selectedSection.rawValue)|\(tagKey)|\(folderKey)|\(sortOrderRaw)"
+        let lockKey = selectedSection == .shortNotes ? String(lockPrivacyRevision) : ""
+        return "\(workspace.libraryRevision)|\(selectedSection.rawValue)|\(tagKey)|\(folderKey)|\(sortOrderRaw)|\(shortNotesFilterCacheKey)|\(lockKey)"
     }
 
     private var navigationScopeKey: String {
@@ -212,7 +225,14 @@ struct IPadLibraryHubView: View {
         case .all: return workspace.documents
         case .recent: return workspace.recentDocuments
         case .favorites: return workspace.favoriteDocuments
-        case .shortNotes: return workspace.shortNoteDocuments
+        case .shortNotes:
+            return IPadLibraryFeedControlsPolicy.displayedShortNoteDocuments(
+                notes: workspace.shortNotes,
+                documents: workspace.shortNoteDocuments,
+                filter: shortNotesFilter,
+                workspaceRoot: workspace.root,
+                protectedPaths: appLock.contentProtectedNotePaths
+            )
         case .notes: return workspace.markdownDocuments
         case .handwritten: return workspace.handwrittenDocuments
         case .pdfs: return workspace.pdfDocuments
@@ -229,6 +249,9 @@ struct IPadLibraryHubView: View {
         guard selectedSection != section || selectedTag != nil || !folderStack.isEmpty else { return }
         selectedTag = nil
         selectedSection = section
+        if section != .shortNotes {
+            shortNotesFilter = .all
+        }
         folderStack = []
         visibleLimit = initialBatchSize
         let base = baseItems(for: section, folder: nil)
@@ -365,11 +388,15 @@ struct IPadLibraryHubView: View {
         .onChange(of: workspace.root) { _, _ in
             folderStack = []
             selectedTag = nil
+            shortNotesFilter = .all
             tagEditorTarget = nil
             isCompactSearchExpanded = false
             selectedSection = isCompact ? .recent : .all
             visibleLimit = initialBatchSize
             exitSelectionMode()
+        }
+        .onChange(of: appLock.contentProtectedNotePaths) { _, _ in
+            lockPrivacyRevision &+= 1
         }
         .task(id: listCacheKey) {
             await recomputeDisplayedItems()
@@ -477,6 +504,7 @@ struct IPadLibraryHubView: View {
                     isCompact: isCompact,
                     isBatchSelecting: isSelecting,
                     selectedDocumentIDs: selectedDocumentIDs,
+                    activeFilter: $shortNotesFilter,
                     onToggleBatchSelection: { toggleSelection(for: $0) },
                     onOpenDocument: onOpenDocument,
                     onQuickCapture: { voice in

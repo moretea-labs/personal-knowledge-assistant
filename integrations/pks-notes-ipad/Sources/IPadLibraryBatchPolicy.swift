@@ -1,6 +1,118 @@
 import Foundation
 import LeafspanShared
 
+/// Pure feed-visibility and selection rules shared between `IPadLibraryHubView`,
+/// `IPadLibraryShelfHeader`, and `IPadShortNotesFeedView`.
+enum IPadLibraryFeedControlsPolicy {
+    enum ShortNoteTapBehavior: Equatable {
+        case toggleBatchSelection
+        case toggleMergeSelection
+        case openDocument
+    }
+
+    static func isShortNotesFeedActive(
+        section: IPadLibrarySection,
+        selectedTag: String?,
+        currentFolder: LeafspanDocument?,
+        isSearchActive: Bool
+    ) -> Bool {
+        !isSearchActive && section == .shortNotes && selectedTag == nil && currentFolder == nil
+    }
+
+    static func showsSortAndDisplayModeControls(isShortNotesFeedActive: Bool) -> Bool {
+        !isShortNotesFeedActive
+    }
+
+    static func showsSelectModeControl(isSearchActive: Bool, displayedItemsCount: Int) -> Bool {
+        !isSearchActive && displayedItemsCount > 0
+    }
+
+    static func tapBehavior(
+        isBatchSelecting: Bool,
+        isMergeSelecting: Bool
+    ) -> ShortNoteTapBehavior {
+        if isBatchSelecting {
+            return .toggleBatchSelection
+        }
+        if isMergeSelecting {
+            return .toggleMergeSelection
+        }
+        return .openDocument
+    }
+
+    static func allowsMergeSelectionContextMenu(
+        isBatchSelecting: Bool,
+        shortNotesCount: Int
+    ) -> Bool {
+        !isBatchSelecting && LeafspanShortNotesFilter.canEnterMerge(itemCount: shortNotesCount)
+    }
+
+    static func shouldClearMergeSelection(isBatchSelecting: Bool) -> Bool {
+        isBatchSelecting
+    }
+
+    static func shouldPreserveNativeOrder(
+        section: IPadLibrarySection,
+        selectedTag: String?
+    ) -> Bool {
+        selectedTag == nil && (section == .recent || section == .shortNotes)
+    }
+
+    static func shouldExitSelectionMode(
+        isSelecting: Bool,
+        displayedItemsCount: Int
+    ) -> Bool {
+        isSelecting && displayedItemsCount == 0
+    }
+
+    /// Resolves the ordered `LeafspanDocument` slice matching the currently visible
+    /// Short Notes feed so batch selection ("Select All", header count, delete, move,
+    /// and favorite) never targets notes hidden by an active feed filter or App Lock.
+    static func displayedShortNoteDocuments(
+        notes: [LeafspanShortNote],
+        documents: [LeafspanDocument],
+        filter: LeafspanShortNotesFilter,
+        workspaceRoot: URL?,
+        protectedPaths: Set<String>
+    ) -> [LeafspanDocument] {
+        let filteredNotes = IPadLockedNotePrivacyPolicy.filterShortNotes(
+            notes,
+            by: filter,
+            workspaceRoot: workspaceRoot,
+            protectedPaths: protectedPaths
+        )
+        guard !filteredNotes.isEmpty, !documents.isEmpty else { return [] }
+        let rootStd = workspaceRoot?.standardizedFileURL
+        var byPath: [String: LeafspanDocument] = [:]
+        var byFilename: [String: LeafspanDocument] = [:]
+        for doc in documents {
+            let path = doc.url.standardizedFileURL.path
+            if byPath[path] == nil {
+                byPath[path] = doc
+            }
+            let filename = doc.url.lastPathComponent
+            if byFilename[filename] == nil {
+                byFilename[filename] = doc
+            }
+        }
+        var resolved: [LeafspanDocument] = []
+        var seenIDs = Set<String>()
+        for note in filteredNotes {
+            let doc: LeafspanDocument?
+            if let rootStd {
+                let targetPath = rootStd.appendingPathComponent(note.relativePath).standardizedFileURL.path
+                doc = byPath[targetPath] ?? byFilename[URL(fileURLWithPath: note.relativePath).lastPathComponent]
+            } else {
+                doc = byFilename[URL(fileURLWithPath: note.relativePath).lastPathComponent]
+            }
+            if let doc, seenIDs.insert(doc.id).inserted {
+                resolved.append(doc)
+            }
+        }
+        return resolved
+    }
+}
+
 /// Pure selection and destination-filtering rules for batch operations in the iPad Library Hub.
 enum IPadLibraryBatchPolicy {
     /// Returns all selected items that can be moved between folders (openable documents and folders).
