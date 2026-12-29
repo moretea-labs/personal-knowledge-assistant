@@ -281,4 +281,163 @@ final class LeafspanIPadHandwrittenLoadTests: XCTestCase {
             XCTAssertEqual(error as? LeafspanInkPackageStore.Failure, .invalidTemplatePDF)
         }
     }
+
+    @MainActor
+    func testHandwrittenOCRLinkedNoteInheritsAppLockAndGuardsMidFlightLockAndWorkspaceSwitch() async throws {
+        let fm = FileManager.default
+        let rootA = fm.temporaryDirectory.appendingPathComponent("leafspan-ocr-a-\(UUID().uuidString)", isDirectory: true)
+        let rootB = fm.temporaryDirectory.appendingPathComponent("leafspan-ocr-b-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: rootA, withIntermediateDirectories: true)
+        try fm.createDirectory(at: rootB, withIntermediateDirectories: true)
+        let suiteName = "leafspan.tests.handwritten-ocr.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer {
+            defaults.removePersistentDomain(forName: suiteName)
+            try? fm.removeItem(at: rootA)
+            try? fm.removeItem(at: rootB)
+        }
+
+        let evaluator = HandwrittenOCRStubAuthEvaluator()
+        let controller = IPadAppLockController(defaults: defaults, evaluator: evaluator)
+        let workspace = IPadWorkspaceCoordinator()
+        let foundation = IPadWorkspaceFoundationState()
+        workspace.openWorkspaceForUITest(rootA)
+
+        guard let lockedHandwritten = await workspace.createNewHandwrittenNote(
+            title: "Private Sketch",
+            inDirectory: rootA,
+            selectImmediately: true
+        ),
+        let openHandwritten = await workspace.createNewHandwrittenNote(
+            title: "Open Sketch",
+            inDirectory: rootA,
+            selectImmediately: false
+        ) else {
+            return XCTFail("Expected handwritten note creation")
+        }
+        foundation.bindWorkspace(root: rootA, documents: workspace.documents)
+        foundation.activatePrimary(lockedHandwritten)
+
+        let didLock = await controller.setNoteLocked(true, for: lockedHandwritten.url, title: lockedHandwritten.name)
+        XCTAssertTrue(didLock)
+        let didUnlock = await controller.unlockNote(at: lockedHandwritten.url, title: lockedHandwritten.name)
+        XCTAssertTrue(didUnlock)
+        XCTAssertFalse(controller.isNoteContentProtected(lockedHandwritten.url))
+
+        // 1. Empty/whitespace OCR draft is a safe no-op.
+        let emptyOutcome = IPadHandwrittenOCRActionHelper.createLinkedMarkdownNote(
+            draft: "   \n  ",
+            pageIndex: 0,
+            sourceURL: lockedHandwritten.url,
+            expectedRoot: rootA,
+            workspace: workspace,
+            foundation: foundation,
+            appLock: controller
+        )
+        XCTAssertEqual(emptyOutcome, .skipped)
+        XCTAssertNil(foundation.interaction.companionDocumentID)
+
+        // 2. Unlocked session on locked handwritten note creates linked note inheriting AppLock.
+        let lockedOutcome = IPadHandwrittenOCRActionHelper.createLinkedMarkdownNote(
+            draft: "Recognized confidential diagram text",
+            pageIndex: 0,
+            sourceURL: lockedHandwritten.url,
+            expectedRoot: rootA,
+            workspace: workspace,
+            foundation: foundation,
+            appLock: controller
+        )
+        XCTAssertEqual(lockedOutcome, .created)
+        let expectedLockedNotesURL = rootA.appendingPathComponent("Private Sketch Notes.md")
+        XCTAssertTrue(fm.fileExists(atPath: expectedLockedNotesURL.path))
+        XCTAssertTrue(controller.isNoteLocked(expectedLockedNotesURL))
+        XCTAssertEqual(
+            foundation.interaction.companionDocumentID,
+            workspace.document(at: expectedLockedNotesURL)?.id
+        )
+        // Re-locking notes immediately protects the derived Markdown note too.
+        controller.lockAllNotesNow()
+        XCTAssertTrue(controller.isNoteContentProtected(lockedHandwritten.url))
+        XCTAssertTrue(controller.isNoteContentProtected(expectedLockedNotesURL))
+
+        // 3. Mid-flight AppLock aborts creation without touching disk or companion.
+        foundation.activateCompanion(nil)
+        let staleNotesURL = rootA.appendingPathComponent("Private Sketch Notes 2.md")
+        let protectedOutcome = IPadHandwrittenOCRActionHelper.createLinkedMarkdownNote(
+            draft: "Should not leak after lock",
+            pageIndex: 1,
+            sourceURL: lockedHandwritten.url,
+            expectedRoot: rootA,
+            workspace: workspace,
+            foundation: foundation,
+            appLock: controller
+        )
+        XCTAssertEqual(protectedOutcome, .skipped)
+        XCTAssertFalse(fm.fileExists(atPath: staleNotesURL.path))
+        XCTAssertNil(foundation.interaction.companionDocumentID)
+
+        // 4. Mid-flight workspace switch aborts without mutating the new workspace.
+        workspace.openWorkspaceForUITest(rootB)
+        foundation.bindWorkspace(root: rootB, documents: workspace.documents)
+        let switchedOutcome = IPadHandwrittenOCRActionHelper.createLinkedMarkdownNote(
+            draft: "Should not write into wrong workspace",
+            pageIndex: 0,
+            sourceURL: openHandwritten.url,
+            expectedRoot: rootA,
+            workspace: workspace,
+            foundation: foundation,
+            appLock: controller
+        )
+        XCTAssertEqual(switchedOutcome, .skipped)
+        XCTAssertFalse(fm.fileExists(atPath: rootA.appendingPathComponent("Open Sketch Notes.md").path))
+        XCTAssertFalse(fm.fileExists(atPath: rootB.appendingPathComponent("Open Sketch Notes.md").path))
+        XCTAssertNil(foundation.interaction.companionDocumentID)
+
+        // 5. Unlocked handwritten note creates an unlocked linked Markdown note.
+        workspace.openWorkspaceForUITest(rootA)
+        foundation.bindWorkspace(root: rootA, documents: workspace.documents)
+        let refreshedOpen = workspace.document(at: openHandwritten.url) ?? openHandwritten
+        workspace.selectedDocument = refreshedOpen
+        foundation.activatePrimary(refreshedOpen)
+
+        let openOutcome = IPadHandwrittenOCRActionHelper.createLinkedMarkdownNote(
+            draft: "Public lecture notes",
+            pageIndex: 0,
+            sourceURL: refreshedOpen.url,
+            expectedRoot: rootA,
+            workspace: workspace,
+            foundation: foundation,
+            appLock: controller
+        )
+        XCTAssertEqual(openOutcome, .created)
+        let openLinkedURL = rootA.appendingPathComponent("Open Sketch Notes.md")
+        XCTAssertTrue(fm.fileExists(atPath: openLinkedURL.path))
+        XCTAssertFalse(controller.isNoteLocked(openLinkedURL))
+        XCTAssertEqual(
+            foundation.interaction.companionDocumentID,
+            workspace.document(at: openLinkedURL)?.id
+        )
+
+        // 6. OCR follow-up controller captures expectedWorkspaceRoot and cancelPending clears it on lock.
+        let followUp = IPadHandwrittenOCRFollowUpController()
+        var ranFollowUp = false
+        followUp.requestCreateLinkedNote(
+            draft: "Pending OCR draft",
+            pageIndex: 0,
+            expectedWorkspaceRoot: rootA,
+            dismissSheet: {},
+            perform: { _ in ranFollowUp = true }
+        )
+        XCTAssertTrue(followUp.hasPendingRequest)
+        followUp.cancelPending()
+        followUp.handleSheetDismissed()
+        XCTAssertFalse(followUp.hasPendingRequest)
+        XCTAssertFalse(ranFollowUp)
+    }
+}
+
+private final class HandwrittenOCRStubAuthEvaluator: IPadAppLockAuthEvaluating {
+    var biometryKind: IPadBiometryKind = .faceID
+    func canAuthenticate() -> (available: Bool, errorMessage: String?) { (true, nil) }
+    func evaluate(reason: String) async -> IPadAppLockAuthResult { .authenticated }
 }

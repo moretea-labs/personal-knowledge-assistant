@@ -318,6 +318,13 @@ struct IPadHandwrittenPagesSheet<Thumb: View>: View {
 struct IPadHandwrittenOCRFollowUpRequest: Equatable {
     let draft: String
     let pageIndex: Int
+    let expectedWorkspaceRoot: URL?
+
+    init(draft: String, pageIndex: Int, expectedWorkspaceRoot: URL? = nil) {
+        self.draft = draft
+        self.pageIndex = pageIndex
+        self.expectedWorkspaceRoot = expectedWorkspaceRoot
+    }
 }
 
 /// Coordinates the OCR "Create Linked Note" follow-up so companion drawer presentation
@@ -334,6 +341,7 @@ final class IPadHandwrittenOCRFollowUpController: ObservableObject {
     func requestCreateLinkedNote(
         draft: String,
         pageIndex: Int,
+        expectedWorkspaceRoot: URL? = nil,
         dismissSheet: () -> Void,
         perform: @escaping (IPadHandwrittenOCRFollowUpRequest) -> Void
     ) {
@@ -343,7 +351,11 @@ final class IPadHandwrittenOCRFollowUpController: ObservableObject {
             dismissSheet()
             return
         }
-        pendingRequest = IPadHandwrittenOCRFollowUpRequest(draft: trimmed, pageIndex: pageIndex)
+        pendingRequest = IPadHandwrittenOCRFollowUpRequest(
+            draft: trimmed,
+            pageIndex: pageIndex,
+            expectedWorkspaceRoot: expectedWorkspaceRoot?.standardizedFileURL
+        )
         pendingPerform = perform
         dismissSheet()
     }
@@ -362,6 +374,56 @@ final class IPadHandwrittenOCRFollowUpController: ObservableObject {
     func cancelPending() {
         pendingRequest = nil
         pendingPerform = nil
+    }
+}
+
+enum IPadHandwrittenLinkedNoteOutcome: Equatable {
+    case created
+    case failed
+    case skipped
+}
+
+@MainActor
+enum IPadHandwrittenOCRActionHelper {
+    /// Creates a linked Markdown note from recognized handwriting text while preserving
+    /// source AppLock protection and aborting if the source note locks or workspace switches.
+    static func createLinkedMarkdownNote(
+        draft: String,
+        pageIndex: Int,
+        sourceURL: URL,
+        expectedRoot: URL?,
+        workspace: IPadWorkspaceCoordinator,
+        foundation: IPadWorkspaceFoundationState,
+        appLock: IPadAppLockController
+    ) -> IPadHandwrittenLinkedNoteOutcome {
+        let cleaned = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleaned.isEmpty,
+              !appLock.isNoteContentProtected(sourceURL),
+              workspace.root?.standardizedFileURL == expectedRoot?.standardizedFileURL else {
+            return .skipped
+        }
+        let baseName = sourceURL.deletingPathExtension().lastPathComponent
+        let markdown = LeafspanInkDocumentDescriptor.linkedOCRMarkdown(
+            noteTitleBase: baseName,
+            leafnoteFilename: sourceURL.lastPathComponent,
+            pageIndex: pageIndex,
+            recognizedText: cleaned
+        )
+        let isPrimary = workspace.selectedDocument?.url.standardizedFileURL == sourceURL.standardizedFileURL
+        guard let created = workspace.createNewNote(
+            title: baseName + " Notes",
+            inDirectory: sourceURL.deletingLastPathComponent(),
+            initialContent: markdown,
+            selectImmediately: !isPrimary
+        ) else {
+            return .failed
+        }
+        appLock.inheritLockIfSourceLocked(sourceURL: sourceURL, destinationURL: created.url)
+        IPadShelfThumbnailCache.shared.invalidate(url: created.url)
+        if isPrimary {
+            foundation.activateCompanion(created)
+        }
+        return .created
     }
 }
 

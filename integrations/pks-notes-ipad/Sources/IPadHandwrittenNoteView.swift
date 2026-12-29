@@ -521,6 +521,13 @@ struct IPadHandwrittenNoteView: View {
         }
         .onChange(of: appLock.contentProtectedNotePaths) { _, _ in
             if appLock.isNoteContentProtected(url) {
+                pagesFollowUp.cancelPending()
+                ocrFollowUp.cancelPending()
+                ocrTask?.cancel()
+                ocrTask = nil
+                backgroundOCRTask?.cancel()
+                backgroundOCRTask = nil
+                audioTimelineController.stopAll()
                 showingPDFExportSheet = false
                 showsRecognizedTextSheet = false
                 showsCoverPickerSheet = false
@@ -627,14 +634,17 @@ struct IPadHandwrittenNoteView: View {
                     showTransientStatus(String(localized: "Copied"))
                 },
                 onCreateLinkedNote: {
+                    let expectedRoot = workspace.root?.standardizedFileURL
                     ocrFollowUp.requestCreateLinkedNote(
                         draft: recognizedTextDraft,
                         pageIndex: currentPageIndex,
+                        expectedWorkspaceRoot: expectedRoot,
                         dismissSheet: { showsRecognizedTextSheet = false },
                         perform: { request in
                             createMarkdownNoteFromOCR(
                                 draft: request.draft,
-                                pageIndex: request.pageIndex
+                                pageIndex: request.pageIndex,
+                                expectedRoot: request.expectedWorkspaceRoot
                             )
                         }
                     )
@@ -645,7 +655,9 @@ struct IPadHandwrittenNoteView: View {
                 },
                 onSave: {
                     ocrFollowUp.cancelPending()
-                    if let pageKey = recognizedTextPageID, var updated = descriptor {
+                    if !appLock.isNoteContentProtected(url),
+                       let pageKey = recognizedTextPageID,
+                       var updated = descriptor {
                         updated.recognizedTextByPage[pageKey] = recognizedTextDraft.trimmingCharacters(in: .whitespacesAndNewlines)
                         descriptor = updated
                         persistDescriptor(updated)
@@ -2152,7 +2164,8 @@ struct IPadHandwrittenNoteView: View {
         generation: Int
     ) {
         let pageKey = layer.pageID.rawValue
-        guard let currentDesc = descriptor,
+        guard !appLock.isNoteContentProtected(url),
+              let currentDesc = descriptor,
               currentDesc.needsOCRUpdate(forPageID: pageKey, payload: payload) else {
             return
         }
@@ -2215,6 +2228,7 @@ struct IPadHandwrittenNoteView: View {
                 worker.cancel()
             }
             guard !Task.isCancelled,
+                  !appLock.isNoteContentProtected(url),
                   packageGeneration == generation,
                   var latest = descriptor,
                   let recognized else { return }
@@ -2230,7 +2244,8 @@ struct IPadHandwrittenNoteView: View {
     }
 
     private func recognizeCurrentPageHandwriting() {
-        guard let currentDesc = descriptor,
+        guard !appLock.isNoteContentProtected(url),
+              let currentDesc = descriptor,
               currentDesc.pages.indices.contains(currentPageIndex) else { return }
         let page = currentDesc.pages[currentPageIndex]
         let resolvedDrawing: PKDrawing?
@@ -2294,7 +2309,7 @@ struct IPadHandwrittenNoteView: View {
             } onCancel: {
                 worker.cancel()
             }
-            guard !Task.isCancelled, currentPageID == page.id else { return }
+            guard !Task.isCancelled, !appLock.isNoteContentProtected(url), currentPageID == page.id else { return }
             switch outcome {
             case .success(let recognized):
                 guard !recognized.isEmpty else {
@@ -2320,25 +2335,27 @@ struct IPadHandwrittenNoteView: View {
         }
     }
 
-    private func createMarkdownNoteFromOCR(draft: String, pageIndex: Int) {
-        let cleaned = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !cleaned.isEmpty else { return }
-        let baseName = url.deletingPathExtension().lastPathComponent
-        let markdown = LeafspanInkDocumentDescriptor.linkedOCRMarkdown(
-            noteTitleBase: baseName, leafnoteFilename: url.lastPathComponent,
-            pageIndex: pageIndex, recognizedText: cleaned
-        )
-        let isPrimary = workspace.selectedDocument?.url.standardizedFileURL == url.standardizedFileURL
-        guard let created = workspace.createNewNote(
-            title: baseName + " Notes", inDirectory: url.deletingLastPathComponent(),
-            initialContent: markdown, selectImmediately: !isPrimary
-        ) else {
+    private func createMarkdownNoteFromOCR(
+        draft: String,
+        pageIndex: Int,
+        expectedRoot: URL?
+    ) {
+        switch IPadHandwrittenOCRActionHelper.createLinkedMarkdownNote(
+            draft: draft,
+            pageIndex: pageIndex,
+            sourceURL: url,
+            expectedRoot: expectedRoot,
+            workspace: workspace,
+            foundation: foundation,
+            appLock: appLock
+        ) {
+        case .created:
+            showTransientStatus(String(localized: "Created linked Markdown note"))
+        case .failed:
             showTransientStatus(String(localized: "Failed to create linked Markdown note"))
-            return
+        case .skipped:
+            break
         }
-        IPadShelfThumbnailCache.shared.invalidate(url: created.url)
-        if isPrimary { foundation.activateCompanion(created) }
-        showTransientStatus(String(localized: "Created linked Markdown note"))
     }
 
     private func showTransientStatus(_ message: String) {
