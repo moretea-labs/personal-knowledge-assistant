@@ -5741,7 +5741,7 @@ struct NotesWindow: View {
                         )
                     case .tags:
                         SidebarTagsBrowserView(
-                            root: model.root, selectedURL: model.selected, theme: theme,
+                            root: model.root, selectedURL: model.selected, workspaceRevision: model.globalFileIndexRevision, theme: theme,
                             onOpenFile: { searchFieldFocused = false; openFromSidebar($0) },
                             onPrefetchFile: { model.prefetchFile($0) }
                         )

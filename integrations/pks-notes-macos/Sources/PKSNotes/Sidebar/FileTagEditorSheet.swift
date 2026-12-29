@@ -2,6 +2,73 @@ import AppKit
 import LeafspanShared
 import SwiftUI
 
+/// Coordinates primary and secondary editor sessions around out-of-band
+/// YAML frontmatter tag edits so dirty drafts are flushed before reading and
+/// open panes never retain stale content that autosave could overwrite.
+@MainActor
+enum FileTagEditorSessionCoordinator {
+    static func prepareForTagEdit(
+        at url: URL,
+        model: NotesModel,
+        language: AppLanguage
+    ) async -> String? {
+        let target = url.standardizedFileURL
+        if model.selected?.standardizedFileURL == target && model.isDirty {
+            let saved = await model.saveAsync()
+            if !saved || model.isDirty {
+                return model.message ?? saveRequiredMessage(for: language)
+            }
+        }
+
+        for session in model.secondarySessionRegistry.activeSessions() {
+            guard session.fileURL?.standardizedFileURL == target, session.isDirty else { continue }
+            switch await DocumentSessionPersistence.flush(session) {
+            case .saved, .unavailable:
+                if session.isDirty {
+                    return saveRequiredMessage(for: language)
+                }
+            case .failed(let message):
+                return message
+            }
+        }
+        return nil
+    }
+
+    static func syncAfterTagSave(at url: URL, model: NotesModel) async {
+        let target = url.standardizedFileURL
+        LeafspanWorkspaceSearchCache.shared.invalidate(path: target.path)
+        model.reloadUnmodifiedNoteIfOpen(at: target, forceIfDirty: false)
+
+        for session in model.secondarySessionRegistry.activeSessions() {
+            guard session.fileURL?.standardizedFileURL == target, !session.isDirty else { continue }
+            if case .success(let reloaded) = await DocumentSessionPersistence.openSession(
+                at: target,
+                readingMode: session.readingMode
+            ),
+               session.fileURL?.standardizedFileURL == target,
+               !session.isDirty {
+                session.reset(
+                    to: target,
+                    content: reloaded.draft,
+                    textEncoding: reloaded.textEncoding,
+                    lineEnding: reloaded.lineEnding
+                )
+            }
+        }
+
+        NotificationCenter.default.post(name: .leafspanMacMarkdownDidSave, object: target)
+        model.refresh()
+    }
+
+    static func saveRequiredMessage(for language: AppLanguage) -> String {
+        language.localized(
+            en: "Save or resolve the active note before editing its tags.",
+            zh: "请先保存或解决当前笔记的冲突，再管理标签。",
+            ja: "タグを編集する前に、開いているノートを保存するか競合を解決してください。"
+        )
+    }
+}
+
 /// Presents the macOS GUI tag editor sheet for any Markdown file without
 /// adding modal state boilerplate to `PKSNotesApp.swift`.
 @MainActor
@@ -9,7 +76,11 @@ enum FileTagEditorWindowPresenter {
     private static var activeWindow: NSWindow?
 
     static func menuTitle(for language: AppLanguage) -> String {
-        language.resolved == .simplifiedChinese ? "管理标签…" : "Manage Tags…"
+        language.localized(en: "Manage Tags…", zh: "管理标签…", ja: "タグを管理…")
+    }
+
+    static func windowTitle(for language: AppLanguage) -> String {
+        language.localized(en: "Manage Tags", zh: "管理标签", ja: "タグを管理")
     }
 
     static func present(for url: URL, model: NotesModel, language: AppLanguage) {
@@ -20,11 +91,15 @@ enum FileTagEditorWindowPresenter {
             fileURL: url,
             workspaceRoot: model.root,
             language: language,
+            onPrepareForMutation: {
+                await FileTagEditorSessionCoordinator.prepareForTagEdit(
+                    at: url,
+                    model: model,
+                    language: language
+                )
+            },
             onSaved: { _ in
-                if model.selected?.standardizedFileURL == url.standardizedFileURL {
-                    model.openFile(url)
-                }
-                model.refresh()
+                await FileTagEditorSessionCoordinator.syncAfterTagSave(at: url, model: model)
             },
             onClose: {
                 activeWindow?.close()
@@ -34,7 +109,7 @@ enum FileTagEditorWindowPresenter {
 
         let hosting = NSHostingController(rootView: view)
         let window = NSWindow(contentViewController: hosting)
-        window.title = language.resolved == .simplifiedChinese ? "管理标签" : "Manage Tags"
+        window.title = windowTitle(for: language)
         window.styleMask = NSWindow.StyleMask([.titled, .closable])
         window.isReleasedWhenClosed = false
         window.center()
@@ -54,7 +129,8 @@ struct FileTagEditorSheet: View {
     let fileURL: URL
     let workspaceRoot: URL?
     let language: AppLanguage
-    let onSaved: (String) -> Void
+    var onPrepareForMutation: (@MainActor () async -> String?)? = nil
+    let onSaved: @MainActor (String) async -> Void
     let onClose: () -> Void
 
     @State private var tags: [String] = []
@@ -65,10 +141,6 @@ struct FileTagEditorSheet: View {
     @State private var loadFailed = false
     @State private var isSaving = false
     @FocusState private var inputFocused: Bool
-
-    private var isChinese: Bool {
-        language.resolved == .simplifiedChinese
-    }
 
     private var suggestedTags: [String] {
         let activeLowered = Set(tags.map { $0.lowercased() })
@@ -82,23 +154,29 @@ struct FileTagEditorSheet: View {
                     .font(.system(size: 15, weight: .semibold))
                     .lineLimit(1)
                     .truncationMode(.middle)
-                Text(isChinese
-                     ? "标签将自动写入原 Markdown 文件顶部的 YAML Frontmatter。"
-                     : "Tags are saved directly into the Markdown file's YAML frontmatter.")
-                    .font(.system(size: 11.5))
-                    .foregroundStyle(.secondary)
+                Text(language.localized(
+                    en: "Tags are saved directly into the Markdown file's YAML frontmatter.",
+                    zh: "标签将自动写入原 Markdown 文件顶部的 YAML Frontmatter。",
+                    ja: "タグは Markdown ファイル先頭の YAML フロントマターに直接保存されます。"
+                ))
+                .font(.system(size: 11.5))
+                .foregroundStyle(.secondary)
             }
 
             HStack(spacing: 8) {
                 TextField(
-                    isChinese ? "输入标签，回车添加（支持逗号分隔）…" : "Add tag and press Return (comma-separated)…",
+                    language.localized(
+                        en: "Add tag and press Return (comma-separated)…",
+                        zh: "输入标签，回车添加（支持逗号分隔）…",
+                        ja: "タグを入力して Return で追加（カンマ区切り可）…"
+                    ),
                     text: $draftTag
                 )
                 .textFieldStyle(.roundedBorder)
                 .focused($inputFocused)
                 .onSubmit { commitDraftTag() }
 
-                Button(isChinese ? "添加" : "Add") {
+                Button(language.localized(en: "Add", zh: "添加", ja: "追加")) {
                     commitDraftTag()
                 }
                 .disabled(draftTag.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
@@ -106,7 +184,7 @@ struct FileTagEditorSheet: View {
             }
 
             VStack(alignment: .leading, spacing: 6) {
-                Text(isChinese ? "当前标签" : "Current Tags")
+                Text(language.localized(en: "Current Tags", zh: "当前标签", ja: "現在のタグ"))
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(.secondary)
 
@@ -115,7 +193,7 @@ struct FileTagEditorSheet: View {
                         .controlSize(.small)
                         .padding(.vertical, 4)
                 } else if tags.isEmpty {
-                    Text(isChinese ? "暂无标签" : "No tags yet")
+                    Text(language.localized(en: "No tags yet", zh: "暂无标签", ja: "タグはまだありません"))
                         .font(.system(size: 12))
                         .foregroundStyle(.tertiary)
                         .padding(.vertical, 4)
@@ -133,8 +211,12 @@ struct FileTagEditorSheet: View {
                                             .font(.system(size: 9, weight: .bold))
                                     }
                                     .buttonStyle(.plain)
-                                    .help(isChinese ? "移除标签" : "Remove Tag")
-                                    .accessibilityLabel(isChinese ? "移除标签 \(tag)" : "Remove tag \(tag)")
+                                    .help(language.localized(en: "Remove Tag", zh: "移除标签", ja: "タグを削除"))
+                                    .accessibilityLabel(language.localized(
+                                        en: "Remove tag \(tag)",
+                                        zh: "移除标签 \(tag)",
+                                        ja: "タグ「\(tag)」を削除"
+                                    ))
                                     .accessibilityIdentifier("leafspan.tagEditor.remove.\(tag)")
                                 }
                                 .padding(.horizontal, 9)
@@ -149,9 +231,13 @@ struct FileTagEditorSheet: View {
 
             if !suggestedTags.isEmpty {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text(isChinese ? "工作区已有标签（点击添加）" : "Workspace Tags (click to add)")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(.secondary)
+                    Text(language.localized(
+                        en: "Workspace Tags (click to add)",
+                        zh: "工作区已有标签（点击添加）",
+                        ja: "ワークスペース内のタグ（クリックで追加）"
+                    ))
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(.secondary)
 
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 6) {
@@ -180,13 +266,13 @@ struct FileTagEditorSheet: View {
 
             HStack {
                 Spacer()
-                Button(isChinese ? "取消" : "Cancel") {
+                Button(language.localized(en: "Cancel", zh: "取消", ja: "キャンセル")) {
                     dismissSheet()
                 }
                 .keyboardShortcut(.cancelAction)
                 .accessibilityIdentifier("leafspan.tagEditor.cancel")
 
-                Button(isChinese ? "保存标签" : "Save Tags") {
+                Button(language.localized(en: "Save Tags", zh: "保存标签", ja: "タグを保存")) {
                     saveAndClose()
                 }
                 .keyboardShortcut(.defaultAction)
@@ -205,12 +291,16 @@ struct FileTagEditorSheet: View {
         }
     }
 
-    private func commitDraftTag() {
-        let parts = draftTag
+    static func splitDraftTagInput(_ raw: String) -> [String] {
+        raw
             .replacingOccurrences(of: "，", with: ",")
+            .replacingOccurrences(of: "、", with: ",")
             .split(separator: ",")
             .map(String.init)
-        tags = LeafspanFrontmatterTagEditor.normalizedTags(tags + parts)
+    }
+
+    private func commitDraftTag() {
+        tags = LeafspanFrontmatterTagEditor.normalizedTags(tags + Self.splitDraftTagInput(draftTag))
         draftTag = ""
     }
 
@@ -218,6 +308,13 @@ struct FileTagEditorSheet: View {
         isLoadingTags = true
         loadFailed = false
         errorMessage = nil
+        if let onPrepareForMutation, let prepareError = await onPrepareForMutation() {
+            guard !Task.isCancelled else { return }
+            loadFailed = true
+            errorMessage = prepareError
+            isLoadingTags = false
+            return
+        }
         let targetURL = fileURL
         do {
             let loaded = try await Task.detached(priority: .userInitiated) {
@@ -255,8 +352,8 @@ struct FileTagEditorSheet: View {
                 let updated = try await Task.detached(priority: .userInitiated) {
                     try LeafspanFrontmatterTagEditor.saveTags(tagsToSave, to: targetURL)
                 }.value
+                await onSaved(updated)
                 isSaving = false
-                onSaved(updated)
                 dismissSheet()
             } catch {
                 isSaving = false

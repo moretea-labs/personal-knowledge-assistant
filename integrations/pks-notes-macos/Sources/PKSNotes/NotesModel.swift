@@ -193,7 +193,7 @@ final class NotesModel: ObservableObject {
     }
 
     let navigationHistory = DocumentNavigationHistory()
-    private let secondarySessionRegistry = SecondarySessionRegistry()
+    let secondarySessionRegistry = SecondarySessionRegistry()
     func registerSecondarySession(_ session: DocumentSession?, for ownerKey: ObjectIdentifier) {
         secondarySessionRegistry.register(session, for: ownerKey)
     }

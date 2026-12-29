@@ -9,6 +9,7 @@ struct SidebarTagsBrowserView: View {
 
     let root: URL?
     let selectedURL: URL?
+    var workspaceRevision: UInt64 = 0
     let theme: NotesTheme
     let onOpenFile: (URL) -> Void
     let onPrefetchFile: (URL) -> Void
@@ -19,8 +20,53 @@ struct SidebarTagsBrowserView: View {
     @State private var filterText = ""
     @State private var reloadNonce = 0
 
-    private var isChinese: Bool {
-        language.resolved == .simplifiedChinese
+    static func scanningLabel(for language: AppLanguage) -> String {
+        language.localized(
+            en: "Scanning local tags…",
+            zh: "正在扫描本地标签…",
+            ja: "ローカルタグをスキャン中…"
+        )
+    }
+
+    static func filterPlaceholder(for language: AppLanguage) -> String {
+        language.localized(
+            en: "Filter #tag or status:active…",
+            zh: "筛选 #标签 或 status:active…",
+            ja: "#タグ または status:active で絞り込み…"
+        )
+    }
+
+    static func matchCountLabel(_ count: Int, for language: AppLanguage) -> String {
+        language.localized(
+            en: "\(count)",
+            zh: "\(count) 篇",
+            ja: "\(count) 件"
+        )
+    }
+
+    static func keysSummaryLabel(_ keys: [String], for language: AppLanguage) -> String {
+        let joined = keys.prefix(3).joined(separator: ", ")
+        return language.localized(
+            en: "Keys: \(joined)",
+            zh: "属性: \(joined)",
+            ja: "キー: \(joined)"
+        )
+    }
+
+    static func emptyStateTitle(for language: AppLanguage) -> String {
+        language.localized(
+            en: "No #tags in this workspace yet",
+            zh: "当前工作区还没有 #标签",
+            ja: "このワークスペースにはまだ #タグ がありません"
+        )
+    }
+
+    static func emptyStateHint(for language: AppLanguage) -> String {
+        language.localized(
+            en: "Add #topic/subtopic inline or YAML frontmatter (tags: [study], status: active) at the top of any Markdown note to filter here.",
+            zh: "在 Markdown 正文中使用 #项目/计划，或在文件顶部添加 YAML frontmatter（如 tags: [study]、status: active），即可按标签和属性筛选。",
+            ja: "Markdown 本文に #テーマ/サブテーマ を書くか、ファイル先頭に YAML フロントマター（tags: [study], status: active など）を追加すると、ここで絞り込めます。"
+        )
     }
 
     private var activeFrontmatterFilter: LeafspanFrontmatterFilter? {
@@ -86,7 +132,7 @@ struct SidebarTagsBrowserView: View {
             if isLoading && index.tags.isEmpty {
                 HStack(spacing: 6) {
                     ProgressView().controlSize(.small)
-                    Text(isChinese ? "正在扫描本地标签…" : "Scanning local tags…")
+                    Text(Self.scanningLabel(for: language))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -99,13 +145,21 @@ struct SidebarTagsBrowserView: View {
             }
         }
         .padding(.top, 2)
-        .task(id: TaskKey(rootPath: root?.standardizedFileURL.path, nonce: reloadNonce)) {
+        .task(id: TaskKey(rootPath: root?.standardizedFileURL.path, workspaceRevision: workspaceRevision, nonce: reloadNonce)) {
             await rebuildIndex()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .leafspanMacMarkdownDidSave)) { notification in
+            guard MacPDFOverlaySyncPolicy.shouldRescan(
+                savedURL: notification.object as? URL,
+                workspaceRoot: root
+            ) else { return }
+            reloadNonce &+= 1
         }
     }
 
     private struct TaskKey: Equatable {
         let rootPath: String?
+        let workspaceRevision: UInt64
         let nonce: Int
     }
 
@@ -136,7 +190,7 @@ struct SidebarTagsBrowserView: View {
                     .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(.secondary)
                 TextField(
-                    isChinese ? "筛选 #标签 或 status:active…" : "Filter #tag or status:active…",
+                    Self.filterPlaceholder(for: language),
                     text: $filterText
                 )
                 .font(.system(size: 11.5))
@@ -152,7 +206,7 @@ struct SidebarTagsBrowserView: View {
                             .foregroundStyle(.secondary)
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel(isChinese ? "清除筛选" : "Clear filter")
+                    .accessibilityLabel(language.localized(en: "Clear filter", zh: "清除筛选", ja: "絞り込みをクリア"))
                 }
             }
             .padding(.horizontal, 8)
@@ -172,8 +226,16 @@ struct SidebarTagsBrowserView: View {
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .help(isChinese ? "重新扫描标签与 Frontmatter" : "Rescan tags & frontmatter")
-            .accessibilityLabel(isChinese ? "重新扫描标签与 Frontmatter" : "Rescan tags & frontmatter")
+            .help(language.localized(
+                en: "Rescan tags & frontmatter",
+                zh: "重新扫描标签与 Frontmatter",
+                ja: "タグとフロントマターを再スキャン"
+            ))
+            .accessibilityLabel(language.localized(
+                en: "Rescan tags & frontmatter",
+                zh: "重新扫描标签与 Frontmatter",
+                ja: "タグとフロントマターを再スキャン"
+            ))
             .accessibilityIdentifier("pks-tags-refresh")
         }
         .padding(.horizontal, 8)
@@ -193,7 +255,7 @@ struct SidebarTagsBrowserView: View {
                 }
             }
             Spacer(minLength: 4)
-            Text(isChinese ? "\(matchingNotes.count) 篇" : "\(matchingNotes.count)")
+            Text(Self.matchCountLabel(matchingNotes.count, for: language))
                 .font(.caption2)
                 .foregroundStyle(.secondary)
         }
@@ -226,11 +288,15 @@ struct SidebarTagsBrowserView: View {
     @ViewBuilder
     private var matchedNotesSection: some View {
         if matchingNotes.isEmpty {
-            Text(isChinese ? "没有符合当前筛选条件的笔记。" : "No notes match the active filter.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
+            Text(language.localized(
+                en: "No notes match the active filter.",
+                zh: "没有符合当前筛选条件的笔记。",
+                ja: "現在の絞り込み条件に一致するノートはありません。"
+            ))
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
         } else {
             VStack(alignment: .leading, spacing: 2) {
                 ForEach(matchingNotes, id: \.url.path) { entry in
@@ -300,12 +366,12 @@ struct SidebarTagsBrowserView: View {
         VStack(alignment: .leading, spacing: 2) {
             if !index.tags.isEmpty {
                 HStack {
-                    Text(isChinese ? "全部标签" : "All Tags")
+                    Text(language.localized(en: "All Tags", zh: "全部标签", ja: "すべてのタグ"))
                         .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(.secondary)
                     Spacer()
                     if !index.frontmatterKeys.isEmpty {
-                        Text(isChinese ? "属性: \(index.frontmatterKeys.prefix(3).joined(separator: ", "))" : "Keys: \(index.frontmatterKeys.prefix(3).joined(separator: ", "))")
+                        Text(Self.keysSummaryLabel(index.frontmatterKeys, for: language))
                             .font(.system(size: 10))
                             .foregroundStyle(.tertiary)
                             .lineLimit(1)
@@ -317,11 +383,15 @@ struct SidebarTagsBrowserView: View {
             }
 
             if visibleTags.isEmpty {
-                Text(isChinese ? "没有匹配的标签。" : "No matching tags.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 6)
+                Text(language.localized(
+                    en: "No matching tags.",
+                    zh: "没有匹配的标签。",
+                    ja: "一致するタグはありません。"
+                ))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
             } else {
                 ForEach(visibleTags) { summary in
                     let active = selectedTag?.lowercased() == summary.id
@@ -372,12 +442,10 @@ struct SidebarTagsBrowserView: View {
 
     private var emptyState: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(isChinese ? "当前工作区还没有 #标签" : "No #tags in this workspace yet")
+            Text(Self.emptyStateTitle(for: language))
                 .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(.secondary)
-            Text(isChinese
-                 ? "在 Markdown 正文中使用 #项目/计划，或在文件顶部添加 YAML frontmatter（如 tags: [study]、status: active），即可按标签和属性筛选。"
-                 : "Add #topic/subtopic inline or YAML frontmatter (tags: [study], status: active) at the top of any Markdown note to filter here.")
+            Text(Self.emptyStateHint(for: language))
                 .font(.caption)
                 .foregroundStyle(.tertiary)
                 .fixedSize(horizontal: false, vertical: true)
