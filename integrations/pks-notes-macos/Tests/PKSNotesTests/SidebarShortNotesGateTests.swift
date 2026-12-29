@@ -1,3 +1,4 @@
+import Carbon
 import LeafspanShared
 import XCTest
 @testable import PKSNotes
@@ -203,5 +204,101 @@ final class SidebarShortNotesGateTests: XCTestCase {
             WorkspaceShortNoteError.cannotManage.localizedDescription(for: .japanese),
             "この操作はアクティブなワークスペース内のショートノートに対してのみ利用できます。"
         )
+    }
+
+    @MainActor
+    func testVoiceGlobalHotKeyRegistrationStateMappingAndTrilingualCopy() {
+        XCTAssertEqual(
+            VoiceGlobalHotKeyRegistrar.resolveRegistrationState(handlerStatus: noErr, hotKeyStatus: noErr),
+            .registered
+        )
+        XCTAssertTrue(VoiceGlobalHotKeyRegistrationState.registered.isRegistered)
+        XCTAssertFalse(VoiceGlobalHotKeyRegistrationState.registered.hasConflictOrFailure)
+
+        let conflictState = VoiceGlobalHotKeyRegistrar.resolveRegistrationState(
+            handlerStatus: noErr,
+            hotKeyStatus: OSStatus(eventHotKeyExistsErr)
+        )
+        XCTAssertEqual(conflictState, .conflict(OSStatus(eventHotKeyExistsErr)))
+        XCTAssertFalse(conflictState.isRegistered)
+        XCTAssertTrue(conflictState.hasConflictOrFailure)
+
+        let handlerFailed = VoiceGlobalHotKeyRegistrar.resolveRegistrationState(handlerStatus: -50, hotKeyStatus: noErr)
+        XCTAssertEqual(handlerFailed, .failed(-50))
+        XCTAssertTrue(handlerFailed.hasConflictOrFailure)
+
+        let hotKeyFailed = VoiceGlobalHotKeyRegistrar.resolveRegistrationState(handlerStatus: noErr, hotKeyStatus: -9870)
+        XCTAssertEqual(hotKeyFailed, .failed(-9870))
+
+        XCTAssertEqual(
+            VoiceGlobalHotKeyRegistrar.menuBarVoiceTitle(for: .registered, language: .english),
+            "Voice Flash Capture (⌃⌥Space)"
+        )
+        XCTAssertEqual(
+            VoiceGlobalHotKeyRegistrar.menuBarVoiceTitle(for: conflictState, language: .english),
+            "Voice Flash Capture"
+        )
+        XCTAssertEqual(
+            VoiceGlobalHotKeyRegistrar.menuBarVoiceTitle(for: conflictState, language: .simplifiedChinese),
+            "打开悬浮语音闪记"
+        )
+        XCTAssertEqual(
+            VoiceGlobalHotKeyRegistrar.menuBarVoiceTitle(for: conflictState, language: .japanese),
+            "音声フラッシュキャプチャ"
+        )
+
+        XCTAssertNil(VoiceGlobalHotKeyRegistrar.conflictNotice(for: .registered, language: .english))
+        XCTAssertNil(VoiceGlobalHotKeyRegistrar.shortConflictSummary(for: .unregistered, language: .english))
+
+        for lang in [AppLanguage.english, .simplifiedChinese, .japanese] {
+            XCTAssertNotNil(VoiceGlobalHotKeyRegistrar.conflictNotice(for: conflictState, language: lang))
+            XCTAssertNotNil(VoiceGlobalHotKeyRegistrar.conflictNotice(for: hotKeyFailed, language: lang))
+            XCTAssertNotNil(VoiceGlobalHotKeyRegistrar.shortConflictSummary(for: conflictState, language: lang))
+            XCTAssertNotNil(VoiceGlobalHotKeyRegistrar.shortConflictSummary(for: hotKeyFailed, language: lang))
+            XCTAssertFalse(VoiceGlobalHotKeyRegistrar.sidebarTooltip(for: conflictState, language: lang).isEmpty)
+            XCTAssertFalse(VoiceGlobalHotKeyRegistrar.retryButtonLabel(language: lang).isEmpty)
+            XCTAssertFalse(VoiceGlobalHotKeyRegistrar.retryMenuItemLabel(language: lang).isEmpty)
+        }
+    }
+
+    @MainActor
+    func testSaveClipboardShortNoteResultCoversWorkspaceRequiredEmptyAndSuccess() async throws {
+        let model = NotesModel()
+        let missingWorkspace = await VoiceQuickCapturePanelPresenter.saveClipboardShortNoteResult(
+            rawText: "Clipped idea",
+            root: nil,
+            model: model,
+            language: .english
+        )
+        XCTAssertEqual(missingWorkspace, .workspaceRequired)
+
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ClipboardResult-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let emptyOutcome = await VoiceQuickCapturePanelPresenter.saveClipboardShortNoteResult(
+            rawText: "  \n\t ",
+            root: root,
+            model: model,
+            language: .english
+        )
+        XCTAssertEqual(emptyOutcome, .emptyClipboard)
+        XCTAssertEqual(model.message, "Clipboard is empty.")
+
+        let savedOutcome = await VoiceQuickCapturePanelPresenter.saveClipboardShortNoteResult(
+            rawText: "https://leafspan.app/docs",
+            root: root,
+            model: model,
+            language: .japanese
+        )
+        guard case .saved(let savedURL) = savedOutcome else {
+            return XCTFail("Expected saved URL, got \(savedOutcome)")
+        }
+        XCTAssertTrue(FileManager.default.fileExists(atPath: savedURL.path))
+        let content = try String(contentsOf: savedURL, encoding: .utf8)
+        XCTAssertTrue(content.contains("source: clipboard-mac"))
+        XCTAssertTrue(content.contains("[leafspan.app](https://leafspan.app/docs)"))
+        XCTAssertEqual(model.message, "クリップボードの内容をショートノートに保存しました。")
     }
 }

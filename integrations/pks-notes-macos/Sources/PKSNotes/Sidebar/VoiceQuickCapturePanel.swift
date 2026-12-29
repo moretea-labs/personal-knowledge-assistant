@@ -3,65 +3,6 @@ import Carbon
 import LeafspanShared
 import SwiftUI
 
-/// System-wide global hotkey (`⌃⌥Space`) for macOS Voice Flash Capture.
-/// Works even when Leafspan is in the background so users can dictate without switching apps.
-@MainActor
-final class VoiceGlobalHotKeyRegistrar {
-    static let shared = VoiceGlobalHotKeyRegistrar()
-
-    private var hotKeyRef: EventHotKeyRef?
-    private var eventHandlerRef: EventHandlerRef?
-    private let hotKeyID = EventHotKeyID(signature: OSType(0x4C535643), id: 1) // 'LSVC'
-
-    func install() {
-        guard hotKeyRef == nil else { return }
-        var eventType = EventTypeSpec(
-            eventClass: OSType(kEventClassKeyboard),
-            eventKind: UInt32(kEventHotKeyPressed)
-        )
-        let handler: EventHandlerUPP = { _, event, _ in
-            guard let event else { return OSStatus(eventNotHandledErr) }
-            var pressedID = EventHotKeyID()
-            let err = GetEventParameter(
-                event,
-                EventParamName(kEventParamDirectObject),
-                EventParamType(typeEventHotKeyID),
-                nil,
-                MemoryLayout<EventHotKeyID>.size,
-                nil,
-                &pressedID
-            )
-            guard err == noErr, pressedID.signature == OSType(0x4C535643), pressedID.id == 1 else {
-                return OSStatus(eventNotHandledErr)
-            }
-            DispatchQueue.main.async {
-                NotificationCenter.default.post(name: NotesMenuEvent.voiceQuickCapture, object: nil)
-            }
-            return noErr
-        }
-        InstallEventHandler(GetApplicationEventTarget(), handler, 1, &eventType, nil, &eventHandlerRef)
-        RegisterEventHotKey(
-            UInt32(kVK_Space),
-            UInt32(controlKey | optionKey),
-            hotKeyID,
-            GetApplicationEventTarget(),
-            0,
-            &hotKeyRef
-        )
-    }
-
-    func uninstall() {
-        if let hotKeyRef {
-            UnregisterEventHotKey(hotKeyRef)
-            self.hotKeyRef = nil
-        }
-        if let eventHandlerRef {
-            RemoveEventHandler(eventHandlerRef)
-            self.eventHandlerRef = nil
-        }
-    }
-}
-
 @MainActor
 final class LiveCursorVoiceStream {
     private weak var textView: NSTextView?
@@ -227,6 +168,7 @@ enum VoiceQuickCapturePanelPresenter {
         theme: NotesTheme,
         initialMode: QuickCaptureMode = .voice,
         onInsertAtCursor: @escaping (String, NSTextView?) -> Bool,
+        onSaveClipboard: @escaping () async -> ClipboardQuickCaptureResult,
         onSavedNote: @escaping (URL?) -> Void
     ) {
         // Deduplicate multi-window notification broadcasts within 150ms.
@@ -263,6 +205,7 @@ enum VoiceQuickCapturePanelPresenter {
             onInsertAtCursor: { [weak capturedTargetTextView] spoken in
                 onInsertAtCursor(spoken, capturedTargetTextView)
             },
+            onSaveClipboard: onSaveClipboard,
             onSaved: { url in
                 onBeforeDismissRevert = nil
                 onSavedNote(url)
@@ -275,6 +218,7 @@ enum VoiceQuickCapturePanelPresenter {
         )
 
         let hosting = NSHostingController(rootView: content)
+        hosting.sizingOptions = .preferredContentSize
         let newPanel = NSPanel(
             contentRect: NSRect(x: 0, y: 0, width: 440, height: 326),
             styleMask: [.titled, .closable, .nonactivatingPanel, .hudWindow],
@@ -306,7 +250,10 @@ enum VoiceQuickCapturePanelPresenter {
         if initialMode == .voice {
             newPanel.makeFirstResponder(nil)
         }
+        installKeyMonitor()
+    }
 
+    private static func installKeyMonitor() {
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
             guard let activePanel = panel, activePanel.isVisible, activePanel.isKeyWindow else {
                 return event
@@ -333,12 +280,14 @@ enum VoiceQuickCapturePanelPresenter {
 
 struct VoiceQuickCaptureHUDView: View {
     @ObservedObject var voiceEngine: LeafspanVoiceCaptureEngine
+    @ObservedObject private var hotKeyRegistrar = VoiceGlobalHotKeyRegistrar.shared
     let workspaceRoot: URL?
     let language: AppLanguage
     let theme: NotesTheme
     let liveCursorStream: LiveCursorVoiceStream
     let onRegisterKeyHandlers: (_ onSpace: @escaping () -> Void, _ onEscape: @escaping () -> Void, _ onRevert: @escaping () -> Void) -> Void
     let onInsertAtCursor: (String) -> Bool
+    let onSaveClipboard: () async -> ClipboardQuickCaptureResult
     let onSaved: (URL?) -> Void
     let onClose: () -> Void
 
@@ -361,6 +310,7 @@ struct VoiceQuickCaptureHUDView: View {
         liveCursorStream: LiveCursorVoiceStream,
         onRegisterKeyHandlers: @escaping (_ onSpace: @escaping () -> Void, _ onEscape: @escaping () -> Void, _ onRevert: @escaping () -> Void) -> Void,
         onInsertAtCursor: @escaping (String) -> Bool,
+        onSaveClipboard: @escaping () async -> ClipboardQuickCaptureResult,
         onSaved: @escaping (URL?) -> Void,
         onClose: @escaping () -> Void
     ) {
@@ -371,6 +321,7 @@ struct VoiceQuickCaptureHUDView: View {
         self.liveCursorStream = liveCursorStream
         self.onRegisterKeyHandlers = onRegisterKeyHandlers
         self.onInsertAtCursor = onInsertAtCursor
+        self.onSaveClipboard = onSaveClipboard
         self.onSaved = onSaved
         self.onClose = onClose
         _captureMode = State(initialValue: initialMode)
@@ -445,14 +396,15 @@ struct VoiceQuickCaptureHUDView: View {
                 }
                 Spacer()
                 Button {
-                    NotificationCenter.default.post(name: NotesMenuEvent.clipboardQuickCapture, object: nil)
+                    saveClipboardFromHUD()
                 } label: {
                     Label(language.text("Save Clipboard as Short Note"), systemImage: "doc.on.clipboard")
                         .font(.system(size: 11.5))
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
-                .disabled(workspaceRoot == nil)
+                .disabled(workspaceRoot == nil || isSaving)
+                .accessibilityIdentifier("leafspan.voiceCapture.saveClipboard")
             }
 
             HStack(spacing: 8) {
@@ -529,6 +481,27 @@ struct VoiceQuickCaptureHUDView: View {
                 Text(VoiceQuickCapturePanelPresenter.workspaceRequiredMessage(language: language))
                     .font(.caption)
                     .foregroundStyle(.orange)
+            } else if let conflictNotice = VoiceGlobalHotKeyRegistrar.conflictNotice(
+                for: hotKeyRegistrar.registrationState,
+                language: language
+            ) {
+                HStack(spacing: 8) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                    Text(conflictNotice)
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 4)
+                    Button(VoiceGlobalHotKeyRegistrar.retryButtonLabel(language: language)) {
+                        _ = hotKeyRegistrar.retryInstall()
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.mini)
+                    .accessibilityIdentifier("leafspan.voiceCapture.retryHotKey")
+                }
             } else {
                 Text(
                     destination == .cursorInsert && liveCursorStream.isAvailable
@@ -681,6 +654,32 @@ struct VoiceQuickCaptureHUDView: View {
             NSApp.keyWindow?.makeFirstResponder(nil)
             voiceEngine.togglePause(currentText: draftText) { updated in
                 applyLiveTranscript(updated)
+            }
+        }
+    }
+
+    private func saveClipboardFromHUD() {
+        guard !isSaving else { return }
+        isSaving = true
+        errorMessage = nil
+        Task {
+            let outcome = await onSaveClipboard()
+            isSaving = false
+            switch outcome {
+            case .saved(let url):
+                voiceEngine.stopRecording()
+                if didStreamToCursor {
+                    liveCursorStream.revertIfNeeded()
+                    didStreamToCursor = false
+                }
+                onSaved(url)
+            case .emptyClipboard:
+                NSSound.beep()
+                errorMessage = VoiceQuickCapturePanelPresenter.clipboardEmptyNotice(language: language)
+            case .workspaceRequired:
+                errorMessage = VoiceQuickCapturePanelPresenter.workspaceRequiredMessage(language: language)
+            case .failed(let message):
+                errorMessage = message
             }
         }
     }

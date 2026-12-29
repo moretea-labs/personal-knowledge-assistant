@@ -10,6 +10,7 @@ typealias SidebarShortNotesFilter = LeafspanShortNotesFilter
 struct SidebarShortNotesView: View {
     @Environment(\.notesLanguage) private var language
     @Environment(\.colorScheme) private var colorScheme
+    @ObservedObject private var hotKeyRegistrar = VoiceGlobalHotKeyRegistrar.shared
 
     let root: URL?
     let selectedURL: URL?
@@ -223,7 +224,12 @@ struct SidebarShortNotesView: View {
                         .frame(width: 24, height: 22)
                 }
                 .buttonStyle(.plain)
-                .help(language.localized(en: "Voice Quick Capture (⌃⌥Space)", zh: "语音闪记（⌃⌥Space）", ja: "音声クイックキャプチャ (⌃⌥Space)"))
+                .help(
+                    VoiceGlobalHotKeyRegistrar.sidebarTooltip(
+                        for: hotKeyRegistrar.registrationState,
+                        language: language
+                    )
+                )
                 .accessibilityLabel(language.localized(en: "Voice Quick Capture", zh: "语音闪记", ja: "音声クイックキャプチャ"))
                 .accessibilityIdentifier("leafspan.shortNotes.voiceCapture")
 
