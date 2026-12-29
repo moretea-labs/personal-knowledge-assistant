@@ -48,8 +48,17 @@ final class LeafspanIPadMindMapExportTests: XCTestCase {
 
         XCTAssertEqual(url.lastPathComponent, "Study- Plan-v1.opml")
         let data = try Data(contentsOf: url)
+        let xml = try XCTUnwrap(String(data: data, encoding: .utf8))
+        XCTAssertTrue(xml.contains("<title>Study: Plan/v1</title>"))
         let reimported = try LeafspanOPMLMindMapImport.markdown(from: data)
         XCTAssertEqual(reimported, snapshot.markdown)
+    }
+
+    func testSanitizedBaseNameGuardsDotSegmentsAndControlCharacters() {
+        XCTAssertEqual(IPadMindMapExportService.sanitizedBaseName(title: "."), "Mind Map")
+        XCTAssertEqual(IPadMindMapExportService.sanitizedBaseName(title: ".."), "Mind Map")
+        XCTAssertEqual(IPadMindMapExportService.sanitizedBaseName(title: " \r\n\0 "), "Mind Map")
+        XCTAssertEqual(IPadMindMapExportService.sanitizedBaseName(title: "Q1:\nRoadmap/v2"), "Q1- Roadmap-v2")
     }
 
     func testExportPNGAndPDFProduceValidNonEmptyFiles() async throws {

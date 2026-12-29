@@ -67,13 +67,10 @@ struct IPadMindMapExportSnapshot: Sendable {
 @MainActor
 enum IPadMindMapExportService {
     nonisolated static func sanitizedBaseName(title: String) -> String {
-        let cleaned = title
-            .replacingOccurrences(of: "/", with: "-")
-            .replacingOccurrences(of: ":", with: "-")
+        let flattened = title
             .replacingOccurrences(of: "\r", with: " ")
             .replacingOccurrences(of: "\n", with: " ")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        return cleaned.isEmpty ? "Mind Map" : cleaned
+        return LeafspanWorkspacePathUtilities.sanitizedPathComponent(flattened, fallback: "Mind Map")
     }
 
     nonisolated static func exportDestinationURL(
@@ -121,9 +118,10 @@ enum IPadMindMapExportService {
         try await Task.detached(priority: .userInitiated) {
             let data: Data
             do {
+                let trimmedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
                 data = try LeafspanOPMLMindMapExport.exportOPML(
                     markdown,
-                    title: sanitizedBaseName(title: title)
+                    title: trimmedTitle.isEmpty ? "Leafspan Mind Map" : trimmedTitle
                 )
             } catch let failure as LeafspanOPMLMindMapExport.Failure {
                 switch failure {

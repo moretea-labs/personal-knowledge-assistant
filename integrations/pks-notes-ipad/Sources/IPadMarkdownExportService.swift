@@ -83,13 +83,13 @@ final class IPadMarkdownExportService: NSObject, WKNavigationDelegate {
     private var activeGeneration: UInt64 = 0
 
     nonisolated static func sanitizedBaseName(title: String, sourceURL: URL?) -> String {
-        let candidate = sourceURL?.deletingPathExtension().lastPathComponent
-            ?? title.trimmingCharacters(in: .whitespacesAndNewlines)
-        let cleaned = candidate
-            .replacingOccurrences(of: "/", with: "-")
-            .replacingOccurrences(of: ":", with: "-")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        return cleaned.isEmpty ? "Leafspan-Document" : cleaned
+        let candidate = (sourceURL?.deletingPathExtension().lastPathComponent ?? title)
+            .replacingOccurrences(of: "\r", with: " ")
+            .replacingOccurrences(of: "\n", with: " ")
+        return LeafspanWorkspacePathUtilities.sanitizedPathComponent(
+            candidate,
+            fallback: "Leafspan-Document"
+        )
     }
 
     nonisolated static func readExportableMarkdown(

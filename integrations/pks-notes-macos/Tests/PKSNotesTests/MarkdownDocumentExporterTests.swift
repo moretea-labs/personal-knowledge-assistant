@@ -49,4 +49,28 @@ final class MarkdownDocumentExporterTests: XCTestCase {
         XCTAssertTrue(html.contains("data:image/png;base64,\(pngData.base64EncodedString())"))
         XCTAssertFalse(html.contains("file://"))
     }
+
+    func testSanitizedBaseNameHandlesSeparatorsDotsAndControlChars() {
+        XCTAssertEqual(
+            MarkdownDocumentExporter.sanitizedBaseName(title: "Project/Spec:v1", sourceURL: nil),
+            "Project-Spec-v1"
+        )
+        XCTAssertEqual(
+            MarkdownDocumentExporter.sanitizedBaseName(title: ".", sourceURL: nil),
+            "Leafspan-Document"
+        )
+        XCTAssertEqual(
+            MarkdownDocumentExporter.sanitizedBaseName(title: "..", sourceURL: nil),
+            "Leafspan-Document"
+        )
+        XCTAssertEqual(
+            MarkdownDocumentExporter.sanitizedBaseName(title: " \r\n\0 ", sourceURL: nil),
+            "Leafspan-Document"
+        )
+        let url = URL(fileURLWithPath: "/tmp/Research Notes.md")
+        XCTAssertEqual(
+            MarkdownDocumentExporter.sanitizedBaseName(title: "Fallback", sourceURL: url),
+            "Research Notes"
+        )
+    }
 }

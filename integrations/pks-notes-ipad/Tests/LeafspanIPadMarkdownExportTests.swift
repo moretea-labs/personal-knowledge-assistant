@@ -22,6 +22,18 @@ final class LeafspanIPadMarkdownExportTests: XCTestCase {
             IPadMarkdownExportService.sanitizedBaseName(title: "   ", sourceURL: nil),
             "Leafspan-Document"
         )
+        XCTAssertEqual(
+            IPadMarkdownExportService.sanitizedBaseName(title: ".", sourceURL: nil),
+            "Leafspan-Document"
+        )
+        XCTAssertEqual(
+            IPadMarkdownExportService.sanitizedBaseName(title: "..", sourceURL: nil),
+            "Leafspan-Document"
+        )
+        XCTAssertEqual(
+            IPadMarkdownExportService.sanitizedBaseName(title: "Plan\r\nNotes\0", sourceURL: nil),
+            "Plan  Notes"
+        )
         let url = URL(fileURLWithPath: "/tmp/Research Notes.md")
         XCTAssertEqual(
             IPadMarkdownExportService.sanitizedBaseName(title: "Fallback", sourceURL: url),

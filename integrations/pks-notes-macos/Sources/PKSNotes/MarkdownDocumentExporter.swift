@@ -34,7 +34,7 @@ final class MarkdownDocumentExporter: NSObject, WKNavigationDelegate {
     ) -> Result<URL, Error>? {
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.html]
-        panel.nameFieldStringValue = sanitizedBaseName(title: title, sourceURL: sourceURL) + ".html"
+        panel.nameFieldStringValue = Self.sanitizedBaseName(title: title, sourceURL: sourceURL) + ".html"
         panel.title = MarkdownExportCopy.exportHTMLPanelTitle(language)
         guard panel.runModal() == .OK, let destination = panel.url else {
             return nil
@@ -68,7 +68,7 @@ final class MarkdownDocumentExporter: NSObject, WKNavigationDelegate {
     ) {
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.pdf]
-        panel.nameFieldStringValue = sanitizedBaseName(title: title, sourceURL: sourceURL) + ".pdf"
+        panel.nameFieldStringValue = Self.sanitizedBaseName(title: title, sourceURL: sourceURL) + ".pdf"
         panel.title = MarkdownExportCopy.exportPDFPanelTitle(language)
         guard panel.runModal() == .OK, let destination = panel.url else {
             return
@@ -258,13 +258,13 @@ final class MarkdownDocumentExporter: NSObject, WKNavigationDelegate {
         }
     }
 
-    private func sanitizedBaseName(title: String, sourceURL: URL?) -> String {
-        let candidate = sourceURL?.deletingPathExtension().lastPathComponent
-            ?? title.trimmingCharacters(in: .whitespacesAndNewlines)
-        let cleaned = candidate
-            .replacingOccurrences(of: "/", with: "-")
-            .replacingOccurrences(of: ":", with: "-")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        return cleaned.isEmpty ? "Leafspan-Document" : cleaned
+    static func sanitizedBaseName(title: String, sourceURL: URL?) -> String {
+        let candidate = (sourceURL?.deletingPathExtension().lastPathComponent ?? title)
+            .replacingOccurrences(of: "\r", with: " ")
+            .replacingOccurrences(of: "\n", with: " ")
+        return LeafspanWorkspacePathUtilities.sanitizedPathComponent(
+            candidate,
+            fallback: "Leafspan-Document"
+        )
     }
 }
