@@ -46,17 +46,24 @@ final class EmbeddedPKSLibrarySettingsModel: ObservableObject {
 
     private let registry: EmbeddedPKSLibrarySourceRegistry
     private let userDefaults: UserDefaults
+    private let languageProvider: @MainActor () -> AppLanguage
     private var core: EmbeddedPKSCore?
     private var indexer: EmbeddedPKSLibraryIndexer?
     private(set) var lastExpiredPurgeAt: Date?
 
+    private var activeLanguage: AppLanguage {
+        languageProvider()
+    }
+
     init(
         registry: EmbeddedPKSLibrarySourceRegistry = EmbeddedPKSLibrarySourceRegistry(),
         core: EmbeddedPKSCore? = nil,
-        userDefaults: UserDefaults = .standard
+        userDefaults: UserDefaults = .standard,
+        languageProvider: @escaping @MainActor () -> AppLanguage = { AppLanguage.current }
     ) {
         self.registry = registry
         self.userDefaults = userDefaults
+        self.languageProvider = languageProvider
         let autoEnabled = userDefaults.object(forKey: Self.autoMaintenanceKey) as? Bool ?? true
         let pdfEnabled = userDefaults.object(forKey: Self.pdfContentIndexingKey) as? Bool ?? false
         self.maintenanceStatus = LeafspanMaintenanceStatus(autoMaintenanceEnabled: autoEnabled)
@@ -106,21 +113,15 @@ final class EmbeddedPKSLibrarySettingsModel: ObservableObject {
                 // Registration succeeded: keep the folder visible and preserve the
                 // more specific refresh message (for example, a cloud-only root).
                 if statusMessage == nil {
-                    statusMessage = AppLanguage.current.resolved == .simplifiedChinese
-                        ? "已添加资料库，但索引失败。请点击刷新重试。"
-                        : "Library added, but indexing failed. Use Refresh to retry."
+                    statusMessage = EmbeddedLibraryStatusCopy.addedButIndexingFailed(activeLanguage)
                 }
                 statusIsError = true
             }
             return true
         } catch EmbeddedPKSLibraryError.overlapsWorkspace {
-            statusMessage = AppLanguage.current.resolved == .simplifiedChinese
-                ? "此文件夹与当前工作区重叠，无需重复建立索引"
-                : "This folder overlaps the active workspace and does not need a duplicate index."
+            statusMessage = EmbeddedLibraryStatusCopy.overlapsWorkspace(activeLanguage)
         } catch {
-            statusMessage = AppLanguage.current.resolved == .simplifiedChinese
-                ? "无法添加资料库文件夹"
-                : "Unable to add library folder."
+            statusMessage = EmbeddedLibraryStatusCopy.unableToAddFolder(activeLanguage)
         }
         statusIsError = true
         return false
@@ -130,9 +131,7 @@ final class EmbeddedPKSLibrarySettingsModel: ObservableObject {
     func refresh(_ source: EmbeddedPKSLibrarySource) async throws -> EmbeddedPKSLibraryIndexSummary {
         guard workingSourceID == nil, Self.activeSourceOperations.insert(source.id).inserted else {
             statusIsError = true
-            statusMessage = AppLanguage.current.resolved == .simplifiedChinese
-                ? "资料库正在处理，请完成后重试。"
-                : "Library operation in progress. Try again when it finishes."
+            statusMessage = EmbeddedLibraryStatusCopy.operationInProgress(activeLanguage)
             throw EmbeddedPKSLibraryError.operationInProgress
         }
         defer { Self.activeSourceOperations.remove(source.id) }
@@ -155,24 +154,20 @@ final class EmbeddedPKSLibrarySettingsModel: ObservableObject {
             maintenanceStatus.lastSuccessAt = Date()
             maintenanceStatus.lastErrorSummary = nil
             maintenanceStatus.deferredCount = summary.deferredFiles
-            statusMessage = Self.summaryMessage(summary)
+            statusMessage = EmbeddedLibraryStatusCopy.summaryMessage(summary, language: activeLanguage)
             statusIsError = false
             await refreshStorageInventory()
             return summary
         } catch EmbeddedPKSLibraryError.datalessPlaceholder {
             maintenanceStatus.lastErrorAt = Date()
             maintenanceStatus.lastErrorSummary = "dataless_placeholder"
-            statusMessage = AppLanguage.current.resolved == .simplifiedChinese
-                ? "资料库文件夹尚未下载。请先在 Finder 中下载，再刷新索引。"
-                : "Library folder is not downloaded. Download it in Finder, then refresh."
+            statusMessage = EmbeddedLibraryStatusCopy.datalessPlaceholder(activeLanguage)
             statusIsError = true
             throw EmbeddedPKSLibraryError.datalessPlaceholder
         } catch {
             maintenanceStatus.lastErrorAt = Date()
             maintenanceStatus.lastErrorSummary = LeafspanPrivacySafeDiagnostics.sanitizeError(error)
-            statusMessage = AppLanguage.current.resolved == .simplifiedChinese
-                ? "索引刷新失败，请检查文件夹权限后重试。"
-                : "Index refresh failed. Check folder access and try again."
+            statusMessage = EmbeddedLibraryStatusCopy.refreshFailed(activeLanguage)
             statusIsError = true
             throw error
         }
@@ -201,14 +196,14 @@ final class EmbeddedPKSLibrarySettingsModel: ObservableObject {
                 totalDeferred += summary.deferredFiles
                 totalDeleted += summary.deletedDocuments
             }
-            statusMessage = Self.summaryMessage(EmbeddedPKSLibraryIndexSummary(
+            statusMessage = EmbeddedLibraryStatusCopy.summaryMessage(EmbeddedPKSLibraryIndexSummary(
                 scannedFiles: totalScanned,
                 indexedContentFiles: totalContent,
                 metadataOnlyFiles: totalMetadata,
                 deferredFiles: totalDeferred,
                 deletedDocuments: totalDeleted,
                 maintenance: lastMaintenanceReport
-            ))
+            ), language: activeLanguage)
             let now = Date()
             maintenanceStatus.lastSuccessAt = now
             maintenanceStatus.lastErrorSummary = nil
@@ -229,18 +224,14 @@ final class EmbeddedPKSLibrarySettingsModel: ObservableObject {
             maintenanceStatus.lastErrorAt = Date()
             maintenanceStatus.lastErrorSummary = LeafspanPrivacySafeDiagnostics.sanitizeError(error)
             statusIsError = true
-            statusMessage = AppLanguage.current.resolved == .simplifiedChinese
-                ? "部分资料库索引刷新失败"
-                : "Some library indexes could not be refreshed."
+            statusMessage = EmbeddedLibraryStatusCopy.partialRefreshFailed(activeLanguage)
         }
     }
 
     func remove(_ source: EmbeddedPKSLibrarySource) async {
         guard Self.activeSourceOperations.insert(source.id).inserted else {
             statusIsError = true
-            statusMessage = AppLanguage.current.resolved == .simplifiedChinese
-                ? "资料库正在处理，请完成后重试。"
-                : "Library operation in progress. Try again when it finishes."
+            statusMessage = EmbeddedLibraryStatusCopy.operationInProgress(activeLanguage)
             return
         }
         defer { Self.activeSourceOperations.remove(source.id) }
@@ -269,14 +260,10 @@ final class EmbeddedPKSLibrarySettingsModel: ObservableObject {
             await registry.clearPendingPurge(id: source.id)
             sources = await registry.sources()
             await EmbeddedPKSLibraryReconciler.shared.syncWatchers()
-            statusMessage = AppLanguage.current.resolved == .simplifiedChinese
-                ? "已移除资料库并清理索引"
-                : "Library folder removed and its index cleared."
+            statusMessage = EmbeddedLibraryStatusCopy.removedAndCleared(activeLanguage)
         } catch {
             statusIsError = true
-            statusMessage = AppLanguage.current.resolved == .simplifiedChinese
-                ? "无法移除资料库文件夹"
-                : "Unable to remove library folder."
+            statusMessage = EmbeddedLibraryStatusCopy.unableToRemoveFolder(activeLanguage)
         }
     }
 
@@ -311,16 +298,12 @@ final class EmbeddedPKSLibrarySettingsModel: ObservableObject {
                 fromByteCount: Int64(min(indexDatabaseBytes, UInt64(Int64.max))),
                 countStyle: .file
             )
-            statusMessage = AppLanguage.current.resolved == .simplifiedChinese
-                ? "索引优化完成（派生索引 \(sizeText)）"
-                : "Index optimized (derived index \(sizeText))."
+            statusMessage = EmbeddedLibraryStatusCopy.indexOptimized(sizeText, language: activeLanguage)
         } catch {
             maintenanceStatus.lastErrorAt = Date()
             maintenanceStatus.lastErrorSummary = LeafspanPrivacySafeDiagnostics.sanitizeError(error)
             statusIsError = true
-            statusMessage = AppLanguage.current.resolved == .simplifiedChinese
-                ? "索引优化失败"
-                : "Unable to optimize index."
+            statusMessage = EmbeddedLibraryStatusCopy.unableToOptimizeIndex(activeLanguage)
         }
     }
 
@@ -378,9 +361,7 @@ final class EmbeddedPKSLibrarySettingsModel: ObservableObject {
             fromByteCount: Int64(min(reclaimed, UInt64(Int64.max))),
             countStyle: .file
         )
-        statusMessage = AppLanguage.current.resolved == .simplifiedChinese
-            ? "已清理可重建缓存与临时文件（释放 \(sizeText)，原始文档未改动）"
-            : "Cleared rebuildable caches and temporary files (\(sizeText) freed; original documents untouched)."
+        statusMessage = EmbeddedLibraryStatusCopy.clearedCaches(sizeText, language: activeLanguage)
     }
 
     func rebuildIndex() async {
@@ -406,17 +387,13 @@ final class EmbeddedPKSLibrarySettingsModel: ObservableObject {
                 await refreshStorageInventory()
             }
             if !statusIsError {
-                statusMessage = AppLanguage.current.resolved == .simplifiedChinese
-                    ? "索引重建完成"
-                    : "Index rebuild completed."
+                statusMessage = EmbeddedLibraryStatusCopy.rebuildCompleted(activeLanguage)
             }
         } catch {
             maintenanceStatus.lastErrorAt = Date()
             maintenanceStatus.lastErrorSummary = LeafspanPrivacySafeDiagnostics.sanitizeError(error)
             statusIsError = true
-            statusMessage = AppLanguage.current.resolved == .simplifiedChinese
-                ? "索引重建失败"
-                : "Unable to rebuild index."
+            statusMessage = EmbeddedLibraryStatusCopy.unableToRebuildIndex(activeLanguage)
         }
     }
 
@@ -436,17 +413,13 @@ final class EmbeddedPKSLibrarySettingsModel: ObservableObject {
                 maintenanceStatus.lastSuccessAt = Date()
                 maintenanceStatus.lastErrorSummary = nil
                 statusIsError = false
-                statusMessage = AppLanguage.current.resolved == .simplifiedChinese
-                    ? "索引完整性检查通过"
-                    : "Index integrity check passed."
+                statusMessage = EmbeddedLibraryStatusCopy.integrityPassed(activeLanguage)
             } else {
                 maintenanceStatus.lastIntegrityStatus = .corrupt
                 maintenanceStatus.lastErrorAt = Date()
                 maintenanceStatus.lastErrorSummary = LeafspanPrivacySafeDiagnostics.sanitizeText(result.detail)
                 statusIsError = true
-                statusMessage = AppLanguage.current.resolved == .simplifiedChinese
-                    ? "检测到索引异常，建议执行“重建索引”。"
-                    : "Index integrity issue detected. Use Rebuild Index to repair."
+                statusMessage = EmbeddedLibraryStatusCopy.integrityCorrupt(activeLanguage)
             }
             await refreshStorageInventory()
         } catch {
@@ -455,15 +428,29 @@ final class EmbeddedPKSLibrarySettingsModel: ObservableObject {
             maintenanceStatus.lastErrorAt = Date()
             maintenanceStatus.lastErrorSummary = LeafspanPrivacySafeDiagnostics.sanitizeError(error)
             statusIsError = true
-            statusMessage = AppLanguage.current.resolved == .simplifiedChinese
-                ? "无法完成完整性检查"
-                : "Unable to complete integrity check."
+            statusMessage = EmbeddedLibraryStatusCopy.integrityUnavailable(activeLanguage)
             await refreshStorageInventory()
         }
     }
 
     func buildDiagnosticsExportText(
         chinese: Bool,
+        appVersion: String,
+        osVersion: String = ProcessInfo.processInfo.operatingSystemVersionString,
+        localeIdentifier: String = Locale.current.identifier,
+        proActive: Bool
+    ) -> String {
+        buildDiagnosticsExportText(
+            language: chinese ? .simplifiedChinese : .english,
+            appVersion: appVersion,
+            osVersion: osVersion,
+            localeIdentifier: localeIdentifier,
+            proActive: proActive
+        )
+    }
+
+    func buildDiagnosticsExportText(
+        language: AppLanguage,
         appVersion: String,
         osVersion: String = ProcessInfo.processInfo.operatingSystemVersionString,
         localeIdentifier: String = Locale.current.identifier,
@@ -494,7 +481,7 @@ final class EmbeddedPKSLibrarySettingsModel: ObservableObject {
             "Uploads Content: false",
             "Includes Document Bodies: false",
             "",
-            report.formattedSummary(chinese: chinese)
+            report.formattedSummary(language: language.studyLanguage)
         ]
         return lines.joined(separator: "\n")
     }
@@ -538,9 +525,7 @@ final class EmbeddedPKSLibrarySettingsModel: ObservableObject {
                 orphanedAttachments: []
             )
             statusIsError = false
-            statusMessage = AppLanguage.current.resolved == .simplifiedChinese
-                ? "请先添加至少一个本地资料库文件夹。"
-                : "Add at least one local library folder first."
+            statusMessage = EmbeddedLibraryStatusCopy.addLocalFolderFirst(activeLanguage)
             return
         }
 
@@ -598,7 +583,7 @@ final class EmbeddedPKSLibrarySettingsModel: ObservableObject {
         statusIsError = false
         statusMessage = Self.attachmentAuditStatusMessage(
             report: aggregated,
-            language: AppLanguage.current.resolved
+            language: activeLanguage.resolved
         )
     }
 
@@ -693,9 +678,10 @@ final class EmbeddedPKSLibrarySettingsModel: ObservableObject {
             }.value
             await auditOrphanedAttachments()
             statusIsError = false
-            statusMessage = AppLanguage.current.resolved == .simplifiedChinese
-                ? "已将 \(entry.attachment.relativePath) 移入附件回收站，可随时恢复。"
-                : "Moved \(entry.attachment.relativePath) to the attachment recycle bin (recoverable)."
+            statusMessage = EmbeddedLibraryStatusCopy.movedToRecycleBin(
+                entry.attachment.relativePath,
+                language: activeLanguage
+            )
         } catch {
             statusIsError = true
             statusMessage = error.localizedDescription
@@ -713,9 +699,10 @@ final class EmbeddedPKSLibrarySettingsModel: ObservableObject {
             }.value
             await auditOrphanedAttachments()
             statusIsError = false
-            statusMessage = AppLanguage.current.resolved == .simplifiedChinese
-                ? "已从回收站恢复附件：\(result.restoredRelativePath)"
-                : "Restored attachment from recycle bin: \(result.restoredRelativePath)"
+            statusMessage = EmbeddedLibraryStatusCopy.restoredFromRecycleBin(
+                result.restoredRelativePath,
+                language: activeLanguage
+            )
         } catch {
             statusIsError = true
             statusMessage = error.localizedDescription
@@ -762,9 +749,7 @@ final class EmbeddedPKSLibrarySettingsModel: ObservableObject {
             )
             if recovery.recovered {
                 statusIsError = false
-                statusMessage = AppLanguage.current.resolved == .simplifiedChinese
-                    ? "检测到本地索引损坏，已隔离旧索引并准备重建。"
-                    : "Corrupt local index was quarantined and reset for rebuild."
+                statusMessage = EmbeddedLibraryStatusCopy.corruptIndexQuarantined(activeLanguage)
             }
             return opened
         }
@@ -775,15 +760,5 @@ final class EmbeddedPKSLibrarySettingsModel: ObservableObject {
         _ = try ensureCore()
         guard let indexer else { throw EmbeddedPKSCoreError.unavailable }
         return indexer
-    }
-
-    private static func summaryMessage(_ summary: EmbeddedPKSLibraryIndexSummary) -> String {
-        let deferred = summary.deferredFiles > 0 ? summary.deferredFiles : nil
-        if AppLanguage.current.resolved == .simplifiedChinese {
-            let cloud = deferred.map { " · 云端待下载 \($0)" } ?? ""
-            return "已扫描 \(summary.scannedFiles) 个文件 · 正文索引 \(summary.indexedContentFiles) · 仅元数据 \(summary.metadataOnlyFiles)\(cloud) · 清理 \(summary.deletedDocuments)"
-        }
-        let cloud = deferred.map { " · \($0) cloud-only files deferred" } ?? ""
-        return "Scanned \(summary.scannedFiles) files · \(summary.indexedContentFiles) content indexed · \(summary.metadataOnlyFiles) metadata only\(cloud) · \(summary.deletedDocuments) removed"
     }
 }

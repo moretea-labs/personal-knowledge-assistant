@@ -71,6 +71,11 @@ final class MaintenanceDiagnosticsTests: XCTestCase {
         let en = report.formattedSummary(chinese: false)
         XCTAssertTrue(en.contains("Integrity: Healthy"))
         XCTAssertTrue(en.contains("Last error: Sample error"))
+
+        let ja = report.formattedSummary(language: .japanese)
+        XCTAssertTrue(ja.contains("Leafspan ローカル診断"))
+        XCTAssertTrue(ja.contains("整合性: 正常"))
+        XCTAssertTrue(ja.contains("最近のエラー: Sample error"))
     }
 
     func testPrivacySafeDiagnosticsRedactsQuotedUnquotedAndFileURLPaths() {

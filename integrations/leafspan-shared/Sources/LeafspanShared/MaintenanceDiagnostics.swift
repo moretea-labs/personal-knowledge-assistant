@@ -134,6 +134,10 @@ public struct LeafspanLocalDiagnosticsReport: Codable, Sendable, Equatable {
     }
 
     public func formattedSummary(chinese: Bool) -> String {
+        formattedSummary(language: chinese ? .simplifiedChinese : .english)
+    }
+
+    public func formattedSummary(language: LeafspanStudyLanguage) -> String {
         func fmt(_ bytes: UInt64) -> String {
             ByteCountFormatter.string(
                 fromByteCount: Int64(min(bytes, UInt64(Int64.max))),
@@ -141,18 +145,35 @@ public struct LeafspanLocalDiagnosticsReport: Codable, Sendable, Equatable {
             )
         }
         let integrityText: String
-        switch status.lastIntegrityStatus {
-        case .healthy:
-            integrityText = chinese ? "正常" : "Healthy"
-        case .corrupt:
-            integrityText = chinese ? "异常" : "Corrupt"
-        case .unavailable:
-            integrityText = chinese ? "不可用" : "Unavailable"
-        case .unknown:
-            integrityText = chinese ? "未检查" : "Not checked"
+        switch (status.lastIntegrityStatus, language) {
+        case (.healthy, .simplifiedChinese):
+            integrityText = "正常"
+        case (.healthy, .japanese):
+            integrityText = "正常"
+        case (.healthy, .english):
+            integrityText = "Healthy"
+        case (.corrupt, .simplifiedChinese):
+            integrityText = "异常"
+        case (.corrupt, .japanese):
+            integrityText = "破損"
+        case (.corrupt, .english):
+            integrityText = "Corrupt"
+        case (.unavailable, .simplifiedChinese):
+            integrityText = "不可用"
+        case (.unavailable, .japanese):
+            integrityText = "利用不可"
+        case (.unavailable, .english):
+            integrityText = "Unavailable"
+        case (.unknown, .simplifiedChinese):
+            integrityText = "未检查"
+        case (.unknown, .japanese):
+            integrityText = "未チェック"
+        case (.unknown, .english):
+            integrityText = "Not checked"
         }
 
-        if chinese {
+        switch language {
+        case .simplifiedChinese:
             var lines: [String] = [
                 "Leafspan 本地诊断（仅本地，不上传正文或路径）",
                 "原始文档（不纳入清理）: \(fmt(inventory.canonicalDocumentsBytes))（\(inventory.canonicalDocumentCount) 个文件）",
@@ -164,7 +185,19 @@ public struct LeafspanLocalDiagnosticsReport: Codable, Sendable, Equatable {
                 lines.append("最近错误: \(error)")
             }
             return lines.joined(separator: "\n")
-        } else {
+        case .japanese:
+            var lines: [String] = [
+                "Leafspan ローカル診断（ローカル専用・本文やパスは送信されません）",
+                "元のドキュメント（削除対象外）: \(fmt(inventory.canonicalDocumentsBytes))（\(inventory.canonicalDocumentCount) ファイル）",
+                "削除可能な派生データ: \(fmt(inventory.reclaimableBytes))",
+                "内訳 — インデックス: \(fmt(inventory.indexBytes)) · キャッシュ: \(fmt(inventory.cacheBytes)) · 履歴/ゴミ箱: \(fmt(inventory.historyBytes)) · 一時ファイル: \(fmt(inventory.tempFilesBytes))",
+                "自動メンテナンス: \(status.autoMaintenanceEnabled ? "オン" : "オフ") · 保留中のダウンロード: \(status.deferredCount) · 整合性: \(integrityText)"
+            ]
+            if let error = status.lastErrorSummary, !error.isEmpty {
+                lines.append("最近のエラー: \(error)")
+            }
+            return lines.joined(separator: "\n")
+        case .english:
             var lines: [String] = [
                 "Leafspan Local Diagnostics (local-only, no content or paths uploaded)",
                 "Original Documents (excluded from cleanup): \(fmt(inventory.canonicalDocumentsBytes)) (\(inventory.canonicalDocumentCount) files)",

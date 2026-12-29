@@ -171,4 +171,48 @@ final class AppLanguageLocalizationTests: XCTestCase {
         XCTAssertEqual(WorkspaceChromeCopy.pdfMindMapBaseName(pdfStem: "Paper", language: .japanese), "Paper マインドマップ")
         XCTAssertEqual(WorkspaceChromeCopy.seededStarterTemplatesMessage(.japanese), "Templates/ にサンプルテンプレートを作成しました")
     }
+
+    func testGlobalSearchSettingsAndEmbeddedLibraryCopyInAllLanguages() {
+        XCTAssertEqual(GlobalSearchSettingsCopy.globalSearchHeader(.english), "Global Search")
+        XCTAssertEqual(GlobalSearchSettingsCopy.globalSearchHeader(.simplifiedChinese), "全局搜索")
+        XCTAssertEqual(GlobalSearchSettingsCopy.globalSearchHeader(.japanese), "グローバル検索")
+
+        XCTAssertEqual(GlobalSearchSettingsCopy.enableShortcut(.japanese), "グローバル検索ショートカットを有効にする")
+        XCTAssertEqual(GlobalSearchSettingsCopy.addFolder(.japanese), "フォルダを追加…")
+        XCTAssertEqual(GlobalSearchSettingsCopy.refreshAll(.japanese), "すべて更新")
+        XCTAssertEqual(GlobalSearchSettingsCopy.checkOrphanedAttachments(.japanese), "孤立した添付ファイルを確認")
+        XCTAssertEqual(GlobalSearchSettingsCopy.exportLocalDiagnostics(.japanese), "ローカル診断を書き出す")
+        XCTAssertEqual(GlobalSearchSettingsCopy.recycleBinHeader(.japanese), "添付ファイルのゴミ箱（復元可能）")
+        XCTAssertEqual(GlobalSearchSettingsCopy.storedInCloudTitle(.japanese), "iCloud に保存されています")
+        XCTAssertEqual(GlobalSearchSettingsCopy.integrityLabel(.corrupt, language: .japanese), "破損")
+        XCTAssertEqual(GlobalSearchSettingsCopy.reclaimableBadge("12 MB", language: .japanese), "12 MB 削除可能")
+
+        XCTAssertEqual(
+            EmbeddedLibraryStatusCopy.overlapsWorkspace(.japanese),
+            "このフォルダは現在のワークスペースと重複しているため、重複インデックスは不要です。"
+        )
+        XCTAssertEqual(
+            EmbeddedLibraryStatusCopy.clearedCaches("4 MB", language: .japanese),
+            "再構築可能なキャッシュと一時ファイルを消去しました（4 MB 解放・元のドキュメントはそのまま）。"
+        )
+        let summary = EmbeddedPKSLibraryIndexSummary(
+            scannedFiles: 10,
+            indexedContentFiles: 6,
+            metadataOnlyFiles: 2,
+            deferredFiles: 1,
+            deletedDocuments: 1
+        )
+        XCTAssertEqual(
+            EmbeddedLibraryStatusCopy.summaryMessage(summary, language: .english),
+            "Scanned 10 files · 6 content indexed · 2 metadata only · 1 cloud-only files deferred · 1 removed"
+        )
+        XCTAssertEqual(
+            EmbeddedLibraryStatusCopy.summaryMessage(summary, language: .simplifiedChinese),
+            "已扫描 10 个文件 · 正文索引 6 · 仅元数据 2 · 云端待下载 1 · 清理 1"
+        )
+        XCTAssertEqual(
+            EmbeddedLibraryStatusCopy.summaryMessage(summary, language: .japanese),
+            "10 件をスキャン · 本文 6 · メタデータのみ 2 · クラウド未ダウンロード 1 · 削除 1"
+        )
+    }
 }

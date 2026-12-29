@@ -66,10 +66,6 @@ struct IPadSettingsView: View {
         LeafspanStudyLanguage.resolve(locale: locale)
     }
 
-    private var chinese: Bool {
-        studyLanguage == .simplifiedChinese
-    }
-
     private static var themeImportTypes: [UTType] {
         var types: [UTType] = [.json, .plainText, .data]
         if let custom = UTType(filenameExtension: LeafspanCommunityTheme.fileExtension) {
@@ -640,7 +636,7 @@ struct IPadSettingsView: View {
             "Uploads Content: false",
             "Includes Document Bodies: false",
             "",
-            report.formattedSummary(chinese: chinese)
+            report.formattedSummary(language: studyLanguage)
         ]
         let text = lines.joined(separator: "\n")
         let url = FileManager.default.temporaryDirectory

@@ -509,4 +509,41 @@ final class EmbeddedPKSLibrarySettingsModelTests: XCTestCase {
         context.closePDF()
     }
     #endif
+
+    @MainActor
+    func testStatusMessagesAndDiagnosticsExportFollowJapaneseLanguage() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("Leafspan-Library-JA-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let suite = "Leafspan-Library-JA-\(UUID().uuidString)"
+        defer { UserDefaults(suiteName: suite)?.removePersistentDomain(forName: suite) }
+        let registry = EmbeddedPKSLibrarySourceRegistry(suiteName: suite)
+        let model = EmbeddedPKSLibrarySettingsModel(
+            registry: registry,
+            languageProvider: { .japanese }
+        )
+
+        let overlapAdded = await model.add(folder: root, excludingWorkspace: root)
+        XCTAssertFalse(overlapAdded)
+        XCTAssertEqual(
+            model.statusMessage,
+            "このフォルダは現在のワークスペースと重複しているため、重複インデックスは不要です。"
+        )
+
+        await model.auditOrphanedAttachments()
+        XCTAssertEqual(
+            model.statusMessage,
+            "先にローカルのライブラリフォルダを1つ以上追加してください。"
+        )
+
+        let diagnostics = model.buildDiagnosticsExportText(
+            language: .japanese,
+            appVersion: "1.6 (1)",
+            proActive: true
+        )
+        XCTAssertTrue(diagnostics.contains("Leafspan ローカル診断"))
+        XCTAssertTrue(diagnostics.contains("整合性: 未チェック"))
+    }
 }
