@@ -11,10 +11,12 @@ struct IPadWikiLinkSuggestionBar: View {
     var maxColumnWidth: CGFloat? = nil
     var horizontalPadding: CGFloat = 0
     var bottomPadding: CGFloat = 0
+    var hasMarkedText: Bool = false
     let onInsertedRange: (NSRange) -> Void
+    var onCommitEdit: ((_ before: String, _ after: String, _ caretRange: NSRange) -> Void)? = nil
 
     private var activeQuery: LeafspanWikiLinkQuery? {
-        guard selection.length == 0 else { return nil }
+        guard selection.length == 0, !hasMarkedText else { return nil }
         return LeafspanWikiLinkParser.activeQuery(in: text, caretUTF16Offset: selection.location)
     }
 
@@ -85,12 +87,31 @@ struct IPadWikiLinkSuggestionBar: View {
         }
     }
 
-    private func insert(_ candidate: LeafspanWikiLinkCandidate, replacing range: NSRange) {
+    static func applying(
+        _ candidate: LeafspanWikiLinkCandidate,
+        to text: String,
+        replacing range: NSRange
+    ) -> (updated: String, nextCaretUTF16: Int)? {
         let ns = text as NSString
-        guard range.location + range.length <= ns.length else { return }
+        guard range.location >= 0, range.length >= 0, NSMaxRange(range) <= ns.length else {
+            return nil
+        }
         let replacement = candidate.insertionMarkdown
-        text = ns.replacingCharacters(in: range, with: replacement)
+        let updated = ns.replacingCharacters(in: range, with: replacement)
         let caret = range.location + (replacement as NSString).length
-        onInsertedRange(NSRange(location: caret, length: 0))
+        return (updated, caret)
+    }
+
+    private func insert(_ candidate: LeafspanWikiLinkCandidate, replacing range: NSRange) {
+        guard !hasMarkedText else { return }
+        let before = text
+        guard let result = Self.applying(candidate, to: before, replacing: range) else { return }
+        let caretRange = NSRange(location: result.nextCaretUTF16, length: 0)
+        if let onCommitEdit {
+            onCommitEdit(before, result.updated, caretRange)
+        } else {
+            text = result.updated
+            onInsertedRange(caretRange)
+        }
     }
 }

@@ -100,6 +100,30 @@ public enum LeafspanSlashCommandParser {
         return LeafspanSlashCommandMatch(command: command, tokenRangeUTF16: hit.rangeUTF16, rawToken: hit.token)
     }
 
+    /// Returns `true` when `caretUTF16Offset` falls inside YAML frontmatter,
+    /// a fenced code block, or an inline code span on the current line.
+    public static func isCursorInProtectedMarkdownContext(
+        in text: String,
+        caretUTF16Offset: Int
+    ) -> Bool {
+        let ns = text as NSString
+        guard caretUTF16Offset >= 0, caretUTF16Offset <= ns.length else { return false }
+        let lineRange = ns.lineRange(for: NSRange(location: caretUTF16Offset, length: 0))
+        let prefixLength = caretUTF16Offset - lineRange.location
+        let linePrefix = prefixLength > 0
+            ? ns.substring(with: NSRange(location: lineRange.location, length: prefixLength))
+            : ""
+        if LeafspanMarkdownCursorContext.isCaretInFrontmatterOrCodeFence(
+            in: ns,
+            caretUTF16Offset: caretUTF16Offset,
+            currentLineStartUTF16: lineRange.location,
+            currentLinePrefix: linePrefix
+        ) {
+            return true
+        }
+        return LeafspanMarkdownCursorContext.isInsideInlineCodeSpan(in: linePrefix)
+    }
+
     static func trailingSlashToken(
         in text: String,
         caretUTF16Offset: Int,

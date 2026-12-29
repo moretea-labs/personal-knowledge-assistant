@@ -211,6 +211,10 @@ final class IPadMarkdownEditorUndoBridge: ObservableObject {
         activeTextView != nil
     }
 
+    var hasActiveMarkedText: Bool {
+        activeTextView?.markedTextRange != nil
+    }
+
     private weak var activeTextView: UITextView?
     private weak var observedUndoManager: UndoManager?
     private var observers: [NSObjectProtocol] = []

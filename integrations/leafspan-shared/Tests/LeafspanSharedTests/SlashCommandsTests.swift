@@ -149,4 +149,26 @@ final class SlashCommandsTests: XCTestCase {
         XCTAssertEqual(query?.suggestions, [.flowchart])
         XCTAssertEqual((doc as NSString).substring(with: query!.tokenRangeUTF16), "/flow")
     }
+
+    func testProtectedMarkdownContextHelperDetectsFrontmatterCodeFenceAndInlineCode() {
+        let doc = """
+        ---
+        title: /flow
+        ---
+        ```swift
+        // /table
+        ```
+        Inline `/math` and normal /todo
+        """
+        let ns = doc as NSString
+        let fmRange = ns.range(of: "/flow")
+        let fenceRange = ns.range(of: "/table")
+        let inlineRange = ns.range(of: "/math")
+        let normalRange = ns.range(of: "/todo")
+
+        XCTAssertTrue(LeafspanSlashCommandParser.isCursorInProtectedMarkdownContext(in: doc, caretUTF16Offset: NSMaxRange(fmRange)))
+        XCTAssertTrue(LeafspanSlashCommandParser.isCursorInProtectedMarkdownContext(in: doc, caretUTF16Offset: NSMaxRange(fenceRange)))
+        XCTAssertTrue(LeafspanSlashCommandParser.isCursorInProtectedMarkdownContext(in: doc, caretUTF16Offset: NSMaxRange(inlineRange)))
+        XCTAssertFalse(LeafspanSlashCommandParser.isCursorInProtectedMarkdownContext(in: doc, caretUTF16Offset: NSMaxRange(normalRange)))
+    }
 }

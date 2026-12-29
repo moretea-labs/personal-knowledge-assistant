@@ -1161,6 +1161,7 @@ final class LeafspanIPadAppLockTests: XCTestCase {
         XCTAssertEqual(initialTagsByID["sharedtopic"]?.documentCount, 1)
         XCTAssertEqual(coordinator.tagIndex.frontmatterKeys, ["visibility"])
         XCTAssertNil(coordinator.tagIndex.metadata(forPath: secretURL.path))
+        XCTAssertEqual(coordinator.wikiLinkCandidates.map(\.title), ["Public"])
 
         // Unlocking and reconciling exposes the note's tags & frontmatter immediately without disk re-scan.
         let unlocked = await controller.unlockNote(at: secretURL, title: "Secret")
@@ -1171,6 +1172,7 @@ final class LeafspanIPadAppLockTests: XCTestCase {
         XCTAssertEqual(unlockedTagsByID["vaultonly"]?.documentCount, 1)
         XCTAssertEqual(unlockedTagsByID["sharedtopic"]?.documentCount, 2)
         XCTAssertEqual(coordinator.tagIndex.frontmatterKeys, ["classification", "visibility"])
+        XCTAssertEqual(Set(coordinator.wikiLinkCandidates.map(\.title)), ["Public", "Secret"])
 
         // Relocking all notes immediately purges locked tags & frontmatter from published tagIndex.
         controller.lockAllNotesNow()
@@ -1180,6 +1182,7 @@ final class LeafspanIPadAppLockTests: XCTestCase {
         XCTAssertNil(relockedTagsByID["vaultonly"])
         XCTAssertEqual(relockedTagsByID["sharedtopic"]?.documentCount, 1)
         XCTAssertEqual(coordinator.tagIndex.frontmatterKeys, ["visibility"])
+        XCTAssertEqual(coordinator.wikiLinkCandidates.map(\.title), ["Public"])
         XCTAssertTrue(coordinator.documents(matchingTag: "vaultonly").isEmpty)
         XCTAssertTrue(coordinator.metadataSearchHits(for: "classification:restricted").isEmpty)
 

@@ -8,6 +8,7 @@ struct IPadLiveMarkdownUITextViewRepresentable: UIViewRepresentable {
     @Binding var selectionRange: NSRange
     @Binding var requestedFocusRange: NSRange?
     var requestedScrollRange: Binding<NSRange?>? = nil
+    var hasMarkedText: Binding<Bool>? = nil
     let theme: IPadActiveTheme
     let fontSize: CGFloat
     let lineSpacing: CGFloat
@@ -360,8 +361,23 @@ struct IPadLiveMarkdownUITextViewRepresentable: UIViewRepresentable {
             }
         }
 
+        private func syncMarkedTextState(_ textView: UITextView) {
+            let active = textView.markedTextRange != nil
+            guard let binding = parent.hasMarkedText, binding.wrappedValue != active else { return }
+            let scheduledNoteURL = parent.currentNoteURL
+            DispatchQueue.main.async { [weak self] in
+                guard let self,
+                      IPadLiveMarkdownEditor.shouldPublishDeferredSelection(
+                          scheduledNoteURL: scheduledNoteURL,
+                          currentNoteURL: self.parent.currentNoteURL
+                      ) else { return }
+                self.parent.hasMarkedText?.wrappedValue = active
+            }
+        }
+
         func textViewDidChange(_ textView: UITextView) {
             guard !isProgrammaticUpdate, !isRestyling, let tv = textView as? LiveMarkdownUITextView else { return }
+            syncMarkedTextState(tv)
             guard !LeafspanLiveMarkdownEngine.shouldDeferStyling(
                 hasMarkedText: tv.markedTextRange != nil,
                 isScribbleActive: tv.isScribbleWriting
@@ -442,6 +458,7 @@ struct IPadLiveMarkdownUITextViewRepresentable: UIViewRepresentable {
 
         func textViewDidChangeSelection(_ textView: UITextView) {
             guard !isProgrammaticUpdate, !isRestyling, let tv = textView as? LiveMarkdownUITextView else { return }
+            syncMarkedTextState(tv)
             guard !LeafspanLiveMarkdownEngine.shouldDeferStyling(
                 hasMarkedText: tv.markedTextRange != nil,
                 isScribbleActive: tv.isScribbleWriting
@@ -493,6 +510,11 @@ struct IPadLiveMarkdownUITextViewRepresentable: UIViewRepresentable {
 
         func textViewDidEndEditing(_ textView: UITextView) {
             guard let tv = textView as? LiveMarkdownUITextView else { return }
+            if let binding = parent.hasMarkedText, binding.wrappedValue {
+                DispatchQueue.main.async { [weak self] in
+                    self?.parent.hasMarkedText?.wrappedValue = false
+                }
+            }
             restyle(tv, focusedOverride: false)
         }
 

@@ -1,4 +1,6 @@
 import Foundation
+import LeafspanShared
+import UIKit
 import XCTest
 @testable import Leafspan
 
@@ -68,5 +70,73 @@ final class LeafspanIPadMarkdownSlashCommandTests: XCTestCase {
 
     func testApplyingOutOfBoundsReturnsNil() {
         XCTAssertNil(IPadMarkdownSlashCommandEngine.applying(.todo, to: "short", replacing: NSRange(location: 10, length: 2)))
+    }
+
+    func testActiveQuerySuppressesFrontmatterCodeFencesAndInlineCode() {
+        let doc = """
+        ---
+        route: /todo
+        ---
+        ```bash
+        /code
+        ```
+        Run `/date` or insert /todo
+        """
+        let ns = doc as NSString
+        XCTAssertNil(IPadMarkdownSlashCommandEngine.activeQuery(in: doc, caretUTF16Offset: NSMaxRange(ns.range(of: "/todo"))))
+        XCTAssertNil(IPadMarkdownSlashCommandEngine.activeQuery(in: doc, caretUTF16Offset: NSMaxRange(ns.range(of: "/code"))))
+        XCTAssertNil(IPadMarkdownSlashCommandEngine.activeQuery(in: doc, caretUTF16Offset: NSMaxRange(ns.range(of: "/date"))))
+
+        let activeRange = ns.range(of: "/todo", options: .backwards)
+        let active = IPadMarkdownSlashCommandEngine.activeQuery(in: doc, caretUTF16Offset: NSMaxRange(activeRange))
+        XCTAssertEqual(active?.query, "todo")
+        XCTAssertEqual(active?.replaceRangeUTF16, activeRange)
+    }
+
+    func testWikiLinkApplyingIntegratesWithPreferredDocumentUndoAndRedo() {
+        let before = "See [[Pub"
+        let query = LeafspanWikiLinkParser.activeQuery(in: before, caretUTF16Offset: (before as NSString).length)
+        XCTAssertNotNil(query)
+        let candidate = LeafspanWikiLinkCandidate(
+            title: "Public",
+            relativePath: "Folder/Public.md",
+            linkTarget: "Folder/Public",
+            symbolName: "doc.text"
+        )
+        let applied = IPadWikiLinkSuggestionBar.applying(candidate, to: before, replacing: query!.replaceRangeUTF16)
+        XCTAssertEqual(applied?.updated, "See [[Folder/Public]]")
+
+        var history = IPadMarkdownUndoHistory()
+        history.push(before: before, after: applied!.updated, prefersDocumentUndo: true)
+
+        let undoRoute = IPadMarkdownUndoRouter.performUndo(
+            currentText: applied!.updated,
+            history: &history,
+            undoEditorBridge: { true },
+            allowsSystemUndoManager: true,
+            systemCanUndo: true
+        )
+        XCTAssertEqual(undoRoute, .applyDocumentDraft(before))
+
+        let redoRoute = IPadMarkdownUndoRouter.performRedo(
+            currentText: before,
+            history: &history,
+            redoEditorBridge: { true },
+            allowsSystemUndoManager: true,
+            systemCanRedo: true
+        )
+        XCTAssertEqual(redoRoute, .applyDocumentDraft(applied!.updated))
+    }
+
+    @MainActor
+    func testUndoBridgeDetectsActiveMarkedTextForIMEGuard() {
+        let tv = UITextView()
+        let bridge = IPadMarkdownEditorUndoBridge()
+        bridge.attach(to: tv)
+        XCTAssertFalse(bridge.hasActiveMarkedText)
+        tv.setMarkedText("nihao", selectedRange: NSRange(location: 5, length: 0))
+        XCTAssertTrue(bridge.hasActiveMarkedText)
+        tv.unmarkText()
+        XCTAssertFalse(bridge.hasActiveMarkedText)
     }
 }

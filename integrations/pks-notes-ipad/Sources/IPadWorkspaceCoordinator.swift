@@ -428,11 +428,19 @@ final class IPadWorkspaceCoordinator: ObservableObject {
         if favoriteDocuments != favs {
             favoriteDocuments = favs
         }
-        let candidates = all.map { LeafspanWikiLinkCandidate(document: $0, workspaceRoot: root) }
+        rebuildWikiLinkCandidates()
+        libraryRevision &+= 1
+    }
+
+    private func rebuildWikiLinkCandidates() {
+        let visibleDocs = IPadLockedNotePrivacyPolicy.filterDocuments(
+            flattenedOpenableDocuments,
+            protectedPaths: contentProtectedPaths
+        )
+        let candidates = visibleDocs.map { LeafspanWikiLinkCandidate(document: $0, workspaceRoot: root) }
         if wikiLinkCandidates != candidates {
             wikiLinkCandidates = candidates
         }
-        libraryRevision &+= 1
     }
 
     private func scheduleDeferredIndexRebuild(
@@ -480,6 +488,7 @@ final class IPadWorkspaceCoordinator: ObservableObject {
     }
 
     func reconcileContentProtectionChange() {
+        rebuildWikiLinkCandidates()
         let filteredTagIndex = IPadLockedNotePrivacyPolicy.filterTagIndex(
             rawTagIndex,
             protectedPaths: contentProtectedPaths

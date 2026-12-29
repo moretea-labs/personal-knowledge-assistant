@@ -355,7 +355,7 @@ final class LeafspanIPadPDFExportTests: XCTestCase {
         let dir = try makeTempDir()
         defer { try? FileManager.default.removeItem(at: dir) }
 
-        let doc = makeSamplePDF(pageCount: 2)
+        let doc = makeSyntheticPDF(pageCount: 2)
         let existingURL = try IPadPDFExportService.exportPDF(
             document: doc,
             baseName: "AtomicDoc",

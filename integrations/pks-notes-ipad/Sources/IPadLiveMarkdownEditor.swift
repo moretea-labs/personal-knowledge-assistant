@@ -25,6 +25,7 @@ struct IPadLiveMarkdownEditor: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
     @State private var selectionRange = NSRange(location: 0, length: 0)
+    @State private var hasMarkedText = false
     @State private var requestedFocusRange: NSRange?
     @State private var requestedHeadingRange: NSRange?
     @State private var cachedFrontmatter: LeafspanLiveFrontmatterSummary?
@@ -191,6 +192,23 @@ struct IPadLiveMarkdownEditor: View {
         }
     }
 
+    private func applySuggestionBarEdit(before: String, after: String, caretRange: NSRange) {
+        guard !hasMarkedText, !(undoBridge?.hasActiveMarkedText ?? false) else { return }
+        structureRefreshToken = 0
+        lastSplicedText = after
+        lastSplicedTextHash = after.hashValue
+        lastSplicedTextLength = (after as NSString).length
+        commitExternalTextEdit(before: before, after: after)
+        refreshDocumentStructure(source: after)
+        selectionRange = caretRange
+        selectionBox = IPadMarkdownSnippetHelper.selectionBox(
+            for: caretRange,
+            in: after,
+            fallback: selectionBox
+        )
+        requestedFocusRange = caretRange
+    }
+
     private var activeNonFocusingScrollBinding: Binding<NSRange?> {
         Binding(
             get: { requestedHeadingRange ?? scrollToRange?.wrappedValue },
@@ -230,6 +248,7 @@ struct IPadLiveMarkdownEditor: View {
                 IPadLiveMarkdownUITextViewRepresentable(
                     text: $text, selectionBox: $selectionBox, selectionRange: $selectionRange, requestedFocusRange: $requestedFocusRange,
                     requestedScrollRange: activeNonFocusingScrollBinding,
+                    hasMarkedText: $hasMarkedText,
                     theme: theme, fontSize: fontSize, lineSpacing: lineSpacing, useSerifFont: useSerifFont,
                     onOpenLink: onOpenLink, currentNoteURL: currentNoteURL, undoBridge: undoBridge,
                     centeredColumnMaxWidth: IPadMarkdownReadingColumnLayout.maxWidth,
@@ -253,6 +272,7 @@ struct IPadLiveMarkdownEditor: View {
                                 IPadLiveMarkdownUITextViewRepresentable(
                                     text: Binding(get: { slice }, set: { spliceSegment(range, with: $0) }),
                                     selectionBox: $selectionBox, selectionRange: $selectionRange, requestedFocusRange: $requestedFocusRange,
+                                    hasMarkedText: $hasMarkedText,
                                     theme: theme, fontSize: fontSize, lineSpacing: lineSpacing, useSerifFont: useSerifFont,
                                     onOpenLink: onOpenLink, isScrollEnabled: false, segmentOffset: range.location,
                                     resolveFullDocumentText: { text }, externalReferenceDefinitions: cachedReferenceDefinitions,
@@ -352,6 +372,7 @@ struct IPadLiveMarkdownEditor: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
+            let activeMarkedText = hasMarkedText || (undoBridge?.hasActiveMarkedText ?? false)
             IPadMarkdownSlashCommandBar(
                 text: $text,
                 selection: selectionRange,
@@ -359,7 +380,11 @@ struct IPadLiveMarkdownEditor: View {
                 maxColumnWidth: IPadMarkdownReadingColumnLayout.maxWidth,
                 horizontalPadding: horizontalPadding,
                 bottomPadding: isFocusMode ? 20 : 76,
-                onInsertedRange: { requestedFocusRange = $0 }
+                hasMarkedText: activeMarkedText,
+                onInsertedRange: { requestedFocusRange = $0 },
+                onCommitEdit: { before, after, caretRange in
+                    applySuggestionBarEdit(before: before, after: after, caretRange: caretRange)
+                }
             )
             IPadWikiLinkSuggestionBar(
                 text: $text,
@@ -371,7 +396,11 @@ struct IPadLiveMarkdownEditor: View {
                 maxColumnWidth: IPadMarkdownReadingColumnLayout.maxWidth,
                 horizontalPadding: horizontalPadding,
                 bottomPadding: isFocusMode ? 20 : 76,
-                onInsertedRange: { requestedFocusRange = $0 }
+                hasMarkedText: activeMarkedText,
+                onInsertedRange: { requestedFocusRange = $0 },
+                onCommitEdit: { before, after, caretRange in
+                    applySuggestionBarEdit(before: before, after: after, caretRange: caretRange)
+                }
             )
         }
         .sheet(isPresented: Binding(get: { editingTable != nil }, set: { if !$0 { editingTable = nil } })) {

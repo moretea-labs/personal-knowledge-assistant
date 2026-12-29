@@ -143,6 +143,12 @@ enum IPadMarkdownSlashCommandEngine {
         let queryStart = slashLoc + 1
         let queryRange = NSRange(location: queryStart, length: caretUTF16Offset - queryStart)
         let query = ns.substring(with: queryRange)
+        guard !LeafspanSlashCommandParser.isCursorInProtectedMarkdownContext(
+            in: text,
+            caretUTF16Offset: caretUTF16Offset
+        ) else {
+            return nil
+        }
         let replaceRange = NSRange(location: slashLoc, length: caretUTF16Offset - slashLoc)
         return IPadMarkdownSlashCommandQuery(query: query, replaceRangeUTF16: replaceRange)
     }
@@ -197,10 +203,12 @@ struct IPadMarkdownSlashCommandBar: View {
     var maxColumnWidth: CGFloat? = nil
     var horizontalPadding: CGFloat = 0
     var bottomPadding: CGFloat = 0
+    var hasMarkedText: Bool = false
     let onInsertedRange: (NSRange) -> Void
+    var onCommitEdit: ((_ before: String, _ after: String, _ caretRange: NSRange) -> Void)? = nil
 
     private var activeQuery: IPadMarkdownSlashCommandQuery? {
-        guard selection.length == 0 else { return nil }
+        guard selection.length == 0, !hasMarkedText else { return nil }
         return IPadMarkdownSlashCommandEngine.activeQuery(in: text, caretUTF16Offset: selection.location)
     }
 
@@ -250,10 +258,17 @@ struct IPadMarkdownSlashCommandBar: View {
     }
 
     private func insert(_ command: IPadMarkdownSlashCommandKind, replacing range: NSRange) {
-        guard let result = IPadMarkdownSlashCommandEngine.applying(command, to: text, replacing: range) else {
+        guard !hasMarkedText else { return }
+        let before = text
+        guard let result = IPadMarkdownSlashCommandEngine.applying(command, to: before, replacing: range) else {
             return
         }
-        text = result.updated
-        onInsertedRange(NSRange(location: result.nextCaretUTF16, length: 0))
+        let caretRange = NSRange(location: result.nextCaretUTF16, length: 0)
+        if let onCommitEdit {
+            onCommitEdit(before, result.updated, caretRange)
+        } else {
+            text = result.updated
+            onInsertedRange(caretRange)
+        }
     }
 }
