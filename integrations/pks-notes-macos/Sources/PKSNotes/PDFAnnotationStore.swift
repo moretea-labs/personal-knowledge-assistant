@@ -247,17 +247,9 @@ final class PDFAnnotationStore: ObservableObject {
         }
     }
 
-    /// Scans native embedded PDFKit annotations (e.g., created on iPadOS or Preview)
-    /// and merges them into the in-memory view/export model without polluting sidecar JSON.
-    func syncEmbeddedAnnotations(from document: PDFDocument?, for pdf: URL, in root: URL?) {
+    func sidecarRecords(for pdf: URL, in root: URL?) -> [LeafspanPDFStudyRecord] {
         let key = Self.pdfKey(for: pdf, in: root)
-        guard let document else {
-            if embeddedByPDF[key] != nil {
-                embeddedByPDF.removeValue(forKey: key)
-            }
-            return
-        }
-        let existingSidecar: [LeafspanPDFStudyRecord] = (annotationsByPDF[key] ?? []).map { item in
+        return (annotationsByPDF[key] ?? []).map { item in
             LeafspanPDFStudyRecord(
                 id: item.id,
                 pdfKey: item.pdfKey,
@@ -270,6 +262,19 @@ final class PDFAnnotationStore: ObservableObject {
                 kind: item.kind
             )
         }
+    }
+
+    /// Scans native embedded PDFKit annotations (e.g., created on iPadOS or Preview)
+    /// and merges them into the in-memory view/export model without polluting sidecar JSON.
+    func syncEmbeddedAnnotations(from document: PDFDocument?, for pdf: URL, in root: URL?) {
+        let key = Self.pdfKey(for: pdf, in: root)
+        guard let document else {
+            if embeddedByPDF[key] != nil {
+                embeddedByPDF.removeValue(forKey: key)
+            }
+            return
+        }
+        let existingSidecar = sidecarRecords(for: pdf, in: root)
         let extracted = LeafspanPDFAnnotationInterop.extractEmbeddedRecords(
             from: document,
             pdfKey: key,

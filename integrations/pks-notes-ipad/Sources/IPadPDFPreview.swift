@@ -647,15 +647,11 @@ struct PDFFilePreview: View {
     }
 
     @discardableResult
-    private func openStudyNote(
-        kind: LeafspanDocumentKind,
-        _ create: () async throws -> URL
-    ) async -> URL? {
+    private func openStudyNote(kind: LeafspanDocumentKind, initialMode: LeafspanDocumentPresentationMode? = nil, _ create: () async throws -> URL) async -> URL? {
         do {
             let noteURL = try await create()
-            if workspace.document(at: noteURL) == nil {
-                workspace.registerCreatedDocument(at: noteURL, kind: kind, selectImmediately: false)
-            }
+            if workspace.document(at: noteURL) == nil { workspace.registerCreatedDocument(at: noteURL, kind: kind, selectImmediately: false) }
+            if let initialMode { foundation.updateSession(document: workspace.document(at: noteURL) ?? LeafspanDocument(url: noteURL, kind: kind)) { $0.presentationMode = initialMode } }
             chooseStudyNote(noteURL)
             studyNoteError = nil
             return noteURL
@@ -670,13 +666,8 @@ struct PDFFilePreview: View {
     }
 
     private func createMindMapFromPDF() {
-        let currentDocument = document
-        let pdfURL = url, root = workspaceRoot
-        Task {
-            _ = await openStudyNote(kind: .markdown) {
-                try await IPadPDFDocumentHelpers.createMindMapFromPDFAsync(document: currentDocument, pdfURL: pdfURL, workspaceRoot: root)
-            }
-        }
+        let doc = document, pdfURL = url, root = workspaceRoot, lang = IPadPDFDocumentHelpers.resolvedDigestLanguage()
+        Task { _ = await openStudyNote(kind: .markdown, initialMode: .mindMap) { try await IPadPDFDocumentHelpers.createMindMapFromPDFAsync(document: doc, pdfURL: pdfURL, workspaceRoot: root, language: lang) } }
     }
 
     private func createHandwrittenStudyNote() {

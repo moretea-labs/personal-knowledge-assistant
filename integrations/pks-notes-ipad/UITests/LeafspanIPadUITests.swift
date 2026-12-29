@@ -1698,6 +1698,50 @@ final class LeafspanIPadUITests: XCTestCase {
     }
 
     @MainActor
+    func testPDFProjectToMindMapOpensMindMapCanvasInSplitView() throws {
+        let app = launchApp()
+        let pdfCard = libraryItem(app, filename: "Sample Paper.pdf")
+        XCTAssertTrue(pdfCard.waitForExistence(timeout: 10))
+        pdfCard.tap()
+
+        let pdfSearch = app.buttons["leafspan.pdf.search"]
+        if !pdfSearch.waitForExistence(timeout: 2) {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45)).tap()
+        }
+        XCTAssertTrue(pdfSearch.waitForExistence(timeout: 8))
+
+        let studyNoteMenuButton = app.buttons["leafspan.pdf.studyNote"]
+        let moreMenuButton = app.buttons["leafspan.pdf.more"]
+        if studyNoteMenuButton.exists {
+            studyNoteMenuButton.press(forDuration: 0.6)
+        } else {
+            XCTAssertTrue(moreMenuButton.waitForExistence(timeout: 4))
+            moreMenuButton.tap()
+        }
+
+        let projectItem = app.buttons["leafspan.pdf.projectMindMap"]
+        XCTAssertTrue(projectItem.waitForExistence(timeout: 5))
+        projectItem.tap()
+
+        let fitCanvas = app.buttons["leafspan.mindmap.canvas.fit"]
+        let compactPicker = app.descendants(matching: .any)["leafspan.mindmap.compactModePicker"]
+        let openedMindMap = fitCanvas.waitForExistence(timeout: 10) || compactPicker.waitForExistence(timeout: 2)
+        XCTAssertTrue(openedMindMap, "Project to Mind Map should open the generated Mind Map directly in Mind Map view")
+
+        if let shotDir = ProcessInfo.processInfo.environment["LEAFSPAN_UI_SHOT_DIR"], !shotDir.isEmpty {
+            let dirURL = URL(fileURLWithPath: shotDir, isDirectory: true)
+            try FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
+            try XCUIScreen.main.screenshot().pngRepresentation
+                .write(to: dirURL.appendingPathComponent("pdf_project_to_mindmap_split.png"), options: .atomic)
+        }
+
+        let backButton = app.buttons["leafspan.host.backToLibrary"]
+        XCTAssertTrue(backButton.waitForExistence(timeout: 6))
+        backButton.tap()
+        XCTAssertTrue(libraryItem(app, filename: "Sample Paper.pdf").waitForExistence(timeout: 8))
+    }
+
+    @MainActor
     func testPDFCompactHighlightsAndNoteEditorJourney() throws {
         // Seed a highlight with note on Sample Paper.pdf so Highlights has an editable row.
         let pdfURL = vaultURL.appendingPathComponent("Sample Paper.pdf")

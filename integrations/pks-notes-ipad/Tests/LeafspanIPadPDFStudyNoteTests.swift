@@ -1025,4 +1025,37 @@ final class LeafspanIPadPDFStudyNoteTests: XCTestCase {
         XCTAssertTrue(markdown.contains("# Research"))
         XCTAssertTrue(markdown.contains("Research.pdf#page=1"))
     }
+
+    @MainActor
+    func testCreateMindMapFromPDFAsyncSupportsJapaneseAndSidecarAnnotations() async throws {
+        let dir = try makeTempDir()
+        let doc = PDFDocument()
+        doc.insert(PDFPage(), at: 0)
+        let pdfURL = dir.appendingPathComponent("Quantum.pdf")
+        guard let pdfData = doc.dataRepresentation() else {
+            return XCTFail("Expected PDF data")
+        }
+        try pdfData.write(to: pdfURL)
+
+        let sidecar = [
+            LeafspanPDFStudyRecord(
+                pdfKey: "Quantum.pdf",
+                page: 1,
+                quote: "Bell inequality",
+                note: "Important theorem"
+            )
+        ]
+        let created = try await IPadPDFDocumentHelpers.createMindMapFromPDFAsync(
+            document: doc,
+            pdfURL: pdfURL,
+            workspaceRoot: dir,
+            sidecarRecords: sidecar,
+            language: .japanese
+        )
+        XCTAssertEqual(created.lastPathComponent, "Quantum マインドマップ.md")
+        let markdown = try String(contentsOf: created, encoding: .utf8)
+        XCTAssertTrue(markdown.contains("- [1 ページ](Quantum.pdf#page=1)"))
+        XCTAssertTrue(markdown.contains("Bell inequality"))
+        XCTAssertTrue(markdown.contains("Important theorem"))
+    }
 }

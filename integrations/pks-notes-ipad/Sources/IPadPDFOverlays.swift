@@ -523,6 +523,7 @@ struct IPadPDFStudyNoteSplitView<PDFSurface: View>: View {
     @ViewBuilder let pdfSurface: () -> PDFSurface
 
     @EnvironmentObject private var appLock: IPadAppLockController
+    @EnvironmentObject private var foundation: IPadWorkspaceFoundationState
 
     var body: some View {
         let isHandwrittenNote = studyNoteURL.pathExtension.lowercased() == "leafnote"
@@ -583,6 +584,10 @@ struct IPadPDFStudyNoteSplitView<PDFSurface: View>: View {
                         presentation: .studyNote,
                         insertionRequest: $pendingPageReference,
                         onOpenLink: onOpenStudyNoteLink,
+                        initialPresentationMode: foundation.session(for: studyDoc).presentationMode,
+                        onPresentationModeChange: { newMode in
+                            foundation.updateSession(document: studyDoc) { $0.presentationMode = newMode }
+                        },
                         isActive: companionActive,
                         onActivate: activateCompanion,
                         onCloseStudyNote: onCloseStudyNote

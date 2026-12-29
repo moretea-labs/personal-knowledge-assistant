@@ -8004,9 +8004,17 @@ struct NotesWindow: View {
         guard let pdf = targetPDF ?? inspectedPDFURL ?? model.previewPDF, let root = model.root else { return }
         let pdfStem = pdf.deletingPathExtension().lastPathComponent
         let baseName = WorkspaceChromeCopy.pdfMindMapBaseName(pdfStem: pdfStem, language: language)
+        let liveSidecar = pdfAnnotationStore.sidecarRecords(for: pdf, in: root)
+        let studyLanguage = language.studyLanguage
         Task {
             let result = await Task.detached(priority: .userInitiated) {
-                PDFStudyExportHelper.projectPDFToMindMap(pdfURL: pdf, workspaceRoot: root, baseName: baseName)
+                PDFStudyExportHelper.projectPDFToMindMap(
+                    pdfURL: pdf,
+                    workspaceRoot: root,
+                    baseName: baseName,
+                    sidecarRecords: liveSidecar,
+                    language: studyLanguage
+                )
             }.value
             guard case .success(let candidate) = result else {
                 if case .failure(let failure) = result {

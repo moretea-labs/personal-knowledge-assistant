@@ -112,6 +112,7 @@ struct IPadPDFStudyNoteMenuItems: View {
         Button(action: onCreateMindMapFromPDF) {
             Label(String(localized: "Project to Mind Map"), systemImage: "point.3.connected.trianglepath.dotted")
         }
+        .accessibilityIdentifier("leafspan.pdf.projectMindMap")
         Button(action: onInsertTaskExcerpt) {
             Label(String(localized: "Add as Task"), systemImage: "checklist")
         }

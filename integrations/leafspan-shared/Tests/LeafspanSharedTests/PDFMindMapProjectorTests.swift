@@ -391,4 +391,133 @@ final class PDFMindMapProjectorTests: XCTestCase {
         XCTAssertTrue(locked.isLocked)
         XCTAssertTrue(LeafspanPDFMindMapProjector.extractOutline(from: locked).isEmpty)
     }
+
+    func testRelativePDFLinkPathAcrossSubfoldersAndYAMLReservedTagQuoting() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("leafspan-mm-rel-\(UUID().uuidString)", isDirectory: true)
+        let papersDir = root.appendingPathComponent("Papers", isDirectory: true)
+        let mapsDir = root.appendingPathComponent("MindMaps", isDirectory: true)
+        try FileManager.default.createDirectory(at: papersDir, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: mapsDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+
+        let pdfURL = papersDir.appendingPathComponent("Quantum Paper.pdf")
+        let rel = LeafspanPDFMindMapProjector.relativePDFLinkPath(
+            for: pdfURL,
+            relativeTo: mapsDir,
+            workspaceRoot: root
+        )
+        XCTAssertEqual(rel, "../Papers/Quantum Paper.pdf")
+        XCTAssertEqual(
+            LeafspanPDFMindMapProjector.relativePDFLinkPath(for: pdfURL, relativeTo: papersDir, workspaceRoot: root),
+            "Quantum Paper.pdf"
+        )
+
+        let result = LeafspanPDFMindMapProjector.project(
+            title: "Quantum Paper",
+            pdfLinkPath: rel,
+            outline: [],
+            annotations: [],
+            options: LeafspanPDFMindMapProjectionOptions(tags: ["true", "null", "2026", "study"])
+        )
+        XCTAssertTrue(result.markdown.contains("source: \"../Papers/Quantum Paper.pdf\""))
+        XCTAssertTrue(result.markdown.contains("tags: [\"true\", \"null\", \"2026\", study]"))
+        XCTAssertTrue(result.markdown.contains("../Papers/Quantum%20Paper.pdf#page=1"))
+    }
+
+    func testTrilingualSkeletonAnnotationsAndSuggestedFilename() {
+        let zhEmpty = LeafspanPDFMindMapProjector.project(
+            title: "量子力学",
+            pdfLinkPath: "Quantum.pdf",
+            outline: [],
+            annotations: [],
+            language: .simplifiedChinese
+        )
+        XCTAssertEqual(zhEmpty.suggestedFilename, "量子力学 思维导图.md")
+        XCTAssertTrue(zhEmpty.markdown.contains("- 来源（[第 1 页](Quantum.pdf#page=1)）"))
+        XCTAssertTrue(zhEmpty.markdown.contains("- 核心要点"))
+        XCTAssertTrue(zhEmpty.markdown.contains("- 待思考问题"))
+
+        let jaEmpty = LeafspanPDFMindMapProjector.project(
+            title: "量子力学",
+            pdfLinkPath: "Quantum.pdf",
+            outline: [],
+            annotations: [],
+            language: .japanese
+        )
+        XCTAssertEqual(jaEmpty.suggestedFilename, "量子力学 マインドマップ.md")
+        XCTAssertTrue(jaEmpty.markdown.contains("- 出典（[1 ページ](Quantum.pdf#page=1)）"))
+        XCTAssertTrue(jaEmpty.markdown.contains("- 重要なポイント"))
+        XCTAssertTrue(jaEmpty.markdown.contains("- 疑問・論点"))
+
+        let bareHighlight = LeafspanPDFStudyRecord(pdfKey: "Quantum.pdf", page: 3, quote: "", note: "")
+        let jaGrouped = LeafspanPDFMindMapProjector.project(
+            title: "量子力学",
+            pdfLinkPath: "Quantum.pdf",
+            outline: [],
+            annotations: [bareHighlight],
+            language: .japanese
+        )
+        XCTAssertTrue(jaGrouped.markdown.contains("- [3 ページ](Quantum.pdf#page=3)"))
+        XCTAssertTrue(jaGrouped.markdown.contains("  - ハイライト ([p. 3](Quantum.pdf#page=3))"))
+    }
+
+    func testMergeIncrementalAnnotationsAppendsOnlyNewHighlightsAndIsIdempotent() throws {
+        let anchor1 = try XCTUnwrap(LeafspanPDFSourceAnchor(
+            page: 1,
+            normalizedRects: [CGRect(x: 0.1, y: 0.2, width: 0.4, height: 0.04)],
+            fingerprint: "0123456789abcdef"
+        )).fragment
+        let anchor2 = try XCTUnwrap(LeafspanPDFSourceAnchor(
+            page: 2,
+            normalizedRects: [CGRect(x: 0.1, y: 0.3, width: 0.4, height: 0.04)],
+            fingerprint: "fedcba9876543210"
+        )).fragment
+        let r1 = LeafspanPDFStudyRecord(
+            pdfKey: "Paper.pdf",
+            page: 1,
+            quote: "First quote",
+            note: "Initial note",
+            anchorFragment: anchor1
+        )
+        let r2 = LeafspanPDFStudyRecord(
+            pdfKey: "Paper.pdf",
+            page: 2,
+            quote: "Second quote",
+            note: "Follow-up",
+            anchorFragment: anchor2
+        )
+        let initial = """
+        ---
+        type: mindmap
+        source: Paper.pdf
+        ---
+
+        # Paper
+        - My Custom Outline Branch
+          - First quote ([p. 1](Paper.pdf#\(anchor1)))
+            > Initial note
+        """
+
+        let firstSync = LeafspanPDFMindMapProjector.mergeIncrementalAnnotations(
+            existingMarkdown: initial,
+            pdfLinkPath: "Paper.pdf",
+            annotations: [r1, r2],
+            language: .english
+        )
+        XCTAssertEqual(firstSync.addedCount, 1)
+        XCTAssertTrue(firstSync.markdown.contains("- My Custom Outline Branch"))
+        XCTAssertTrue(firstSync.markdown.contains("- Highlights & Notes"))
+        XCTAssertTrue(firstSync.markdown.contains("  - Second quote ([p. 2](Paper.pdf#\(anchor2)))"))
+        XCTAssertTrue(firstSync.markdown.contains("    > Follow-up"))
+
+        let secondSync = LeafspanPDFMindMapProjector.mergeIncrementalAnnotations(
+            existingMarkdown: firstSync.markdown,
+            pdfLinkPath: "Paper.pdf",
+            annotations: [r1, r2],
+            language: .english
+        )
+        XCTAssertEqual(secondSync.addedCount, 0)
+        XCTAssertEqual(secondSync.markdown, firstSync.markdown)
+    }
 }

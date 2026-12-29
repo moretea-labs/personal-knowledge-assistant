@@ -298,6 +298,9 @@ extension IPadPDFDocumentHelpers {
         document: PDFDocument?,
         pdfURL: URL,
         workspaceRoot: URL?,
+        sidecarRecords: [LeafspanPDFStudyRecord]? = nil,
+        options: LeafspanPDFMindMapProjectionOptions = .init(),
+        language: LeafspanStudyLanguage = .english,
         isEvicted: (URL) -> Bool = {
             LeafspanCloudFileInspector.hasEvictedPlaceholder(at: $0)
                 || LeafspanCloudFileInspector.isDataless($0)
@@ -315,12 +318,40 @@ extension IPadPDFDocumentHelpers {
         guard document.pageCount > 0 else {
             throw IPadPDFMindMapCreationError.unreadable
         }
-        let projected = LeafspanPDFMindMapProjector.project(
-            document: document,
+        let inputs = LeafspanPDFMindMapProjector.extractProjectionInputs(
+            from: document,
             pdfURL: pdfURL,
-            workspaceRoot: workspaceRoot
+            workspaceRoot: workspaceRoot,
+            options: options
         )
+        return try createMindMapFromPDFInputs(
+            inputs,
+            pdfURL: pdfURL,
+            workspaceRoot: workspaceRoot,
+            sidecarRecords: sidecarRecords,
+            options: options,
+            language: language
+        )
+    }
+
+    static func createMindMapFromPDFInputs(
+        _ inputs: LeafspanPDFMindMapInputs,
+        pdfURL: URL,
+        workspaceRoot: URL?,
+        sidecarRecords: [LeafspanPDFStudyRecord]? = nil,
+        options: LeafspanPDFMindMapProjectionOptions = .init(),
+        language: LeafspanStudyLanguage = .english
+    ) throws -> URL {
         let directory = pdfURL.deletingLastPathComponent()
+        let projected = LeafspanPDFMindMapProjector.project(
+            inputs: inputs,
+            pdfURL: pdfURL,
+            workspaceRoot: workspaceRoot,
+            sidecarRecords: sidecarRecords,
+            options: options,
+            outputDirectory: directory,
+            language: language
+        )
         let stem = projected.suggestedFilename.hasSuffix(".md")
             ? String(projected.suggestedFilename.dropLast(3))
             : projected.suggestedFilename
@@ -331,13 +362,48 @@ extension IPadPDFDocumentHelpers {
         )
     }
 
+    @MainActor
     static func createMindMapFromPDFAsync(
         document: PDFDocument?,
         pdfURL: URL,
-        workspaceRoot: URL?
+        workspaceRoot: URL?,
+        sidecarRecords: [LeafspanPDFStudyRecord]? = nil,
+        options: LeafspanPDFMindMapProjectionOptions = .init(),
+        language: LeafspanStudyLanguage = .english,
+        isEvicted: @escaping @Sendable (URL) -> Bool = {
+            LeafspanCloudFileInspector.hasEvictedPlaceholder(at: $0)
+                || LeafspanCloudFileInspector.isDataless($0)
+        }
     ) async throws -> URL {
-        try await Task.detached(priority: .userInitiated) {
-            try createMindMapFromPDF(document: document, pdfURL: pdfURL, workspaceRoot: workspaceRoot)
+        let isLocked = document?.isLocked == true
+        let inputs: LeafspanPDFMindMapInputs? = if let document, !document.isLocked, document.pageCount > 0 {
+            LeafspanPDFMindMapProjector.extractProjectionInputs(
+                from: document,
+                pdfURL: pdfURL,
+                workspaceRoot: workspaceRoot,
+                options: options
+            )
+        } else {
+            nil
+        }
+        return try await Task.detached(priority: .userInitiated) {
+            if isEvicted(pdfURL) {
+                throw IPadPDFMindMapCreationError.cloudUnavailable
+            }
+            if isLocked {
+                throw IPadPDFMindMapCreationError.passwordProtected
+            }
+            guard let inputs else {
+                throw IPadPDFMindMapCreationError.unreadable
+            }
+            return try createMindMapFromPDFInputs(
+                inputs,
+                pdfURL: pdfURL,
+                workspaceRoot: workspaceRoot,
+                sidecarRecords: sidecarRecords,
+                options: options,
+                language: language
+            )
         }.value
     }
 

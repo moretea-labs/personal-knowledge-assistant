@@ -1,4 +1,5 @@
 import AppKit
+import LeafspanShared
 import PDFKit
 import XCTest
 @testable import PKSNotes
@@ -217,5 +218,55 @@ final class PDFReaderOpeningTests: XCTestCase {
         XCTAssertEqual(projectedURL.lastPathComponent, "Guide - Mind Map 3.md")
         XCTAssertEqual(try String(contentsOf: evictedStub, encoding: .utf8), "cloud-stub")
         XCTAssertEqual(try String(contentsOf: symlinkTarget, encoding: .utf8), "keep-target")
+    }
+
+    func testProjectPDFToMindMapIncludesLiveSidecarRecordsAndLocalizesSkeleton() throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("Leafspan-Proj-LiveSidecar-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let doc = try makeDocument()
+        let pdfURL = dir.appendingPathComponent("Guide.pdf")
+        try XCTUnwrap(doc.dataRepresentation()).write(to: pdfURL)
+
+        let liveSidecar = [
+            LeafspanPDFStudyRecord(
+                pdfKey: "Guide.pdf",
+                page: 1,
+                quote: "Live highlight",
+                note: "Unsaved comment"
+            )
+        ]
+        let zhWithSidecar = PDFStudyExportHelper.projectPDFToMindMap(
+            pdfURL: pdfURL,
+            workspaceRoot: dir,
+            baseName: "Guide 思维导图",
+            sidecarRecords: liveSidecar,
+            language: .simplifiedChinese,
+            isEvicted: { _ in false }
+        )
+        guard case .success(let zhURL) = zhWithSidecar else {
+            return XCTFail("Expected ZH sidecar projection to succeed, got \(zhWithSidecar)")
+        }
+        let zhContent = try String(contentsOf: zhURL, encoding: .utf8)
+        XCTAssertTrue(zhContent.contains("- [第 1 页](Guide.pdf#page=1)"))
+        XCTAssertTrue(zhContent.contains("Live highlight"))
+        XCTAssertTrue(zhContent.contains("Unsaved comment"))
+
+        let jaEmpty = PDFStudyExportHelper.projectPDFToMindMap(
+            pdfURL: pdfURL,
+            workspaceRoot: dir,
+            baseName: "Guide マインドマップ",
+            sidecarRecords: [],
+            language: .japanese,
+            isEvicted: { _ in false }
+        )
+        guard case .success(let jaURL) = jaEmpty else {
+            return XCTFail("Expected JA skeleton projection to succeed, got \(jaEmpty)")
+        }
+        let jaContent = try String(contentsOf: jaURL, encoding: .utf8)
+        XCTAssertTrue(jaContent.contains("- 出典（[1 ページ](Guide.pdf#page=1)）"))
+        XCTAssertTrue(jaContent.contains("- 重要なポイント"))
     }
 }

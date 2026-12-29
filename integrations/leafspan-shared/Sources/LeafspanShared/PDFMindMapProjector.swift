@@ -37,6 +37,38 @@ public struct LeafspanPDFMindMapProjectionOptions: Equatable, Sendable {
     }
 }
 
+/// Sendable snapshot of outline and embedded annotations extracted from a `PDFDocument`
+/// so callers never pass non-Sendable `PDFDocument` instances across concurrency boundaries.
+public struct LeafspanPDFMindMapInputs: Equatable, Sendable {
+    public let title: String
+    public let pdfKey: String
+    public let outline: [LeafspanPDFOutlineItem]
+    public let embeddedAnnotations: [LeafspanPDFStudyRecord]
+
+    public init(
+        title: String,
+        pdfKey: String,
+        outline: [LeafspanPDFOutlineItem],
+        embeddedAnnotations: [LeafspanPDFStudyRecord]
+    ) {
+        self.title = title
+        self.pdfKey = pdfKey
+        self.outline = outline
+        self.embeddedAnnotations = embeddedAnnotations
+    }
+}
+
+/// Result of incrementally merging newly added PDF annotations into an existing Mind Map.
+public struct LeafspanPDFMindMapSyncResult: Equatable, Sendable {
+    public let markdown: String
+    public let addedCount: Int
+
+    public init(markdown: String, addedCount: Int) {
+        self.markdown = markdown
+        self.addedCount = addedCount
+    }
+}
+
 /// Output of projecting a PDF into Leafspan's canonical Markdown Mind Map outline.
 public struct LeafspanPDFMindMapResult: Equatable, Sendable {
     public let title: String
@@ -107,19 +139,130 @@ public enum LeafspanPDFMindMapProjector {
         return walk(root, depth: 0)
     }
 
+    /// Extracts Sendable outline and embedded annotation inputs from a live `PDFDocument`
+    /// on its owning thread/actor before any background projection or file I/O.
+    public static func extractProjectionInputs(
+        from document: PDFDocument,
+        pdfURL: URL,
+        workspaceRoot: URL?,
+        options: LeafspanPDFMindMapProjectionOptions = .init()
+    ) -> LeafspanPDFMindMapInputs {
+        let title = pdfURL.deletingPathExtension().lastPathComponent
+        let pdfKey = LeafspanPDFAnnotationInterop.pdfKey(for: pdfURL, in: workspaceRoot)
+        let outline = options.includeOutline ? extractOutline(from: document) : []
+        let embedded = options.includeAnnotations
+            ? LeafspanPDFAnnotationInterop.extractEmbeddedRecords(
+                from: document,
+                pdfKey: pdfKey,
+                excluding: []
+            )
+            : []
+        return LeafspanPDFMindMapInputs(
+            title: title,
+            pdfKey: pdfKey,
+            outline: outline,
+            embeddedAnnotations: embedded
+        )
+    }
+
+    /// Computes a stable relative Markdown link path from `outputDirectory` (defaulting to the
+    /// PDF's parent directory) to `pdfURL`, avoiding broken links when Mind Maps live in subfolders.
+    public static func relativePDFLinkPath(
+        for pdfURL: URL,
+        relativeTo outputDirectory: URL? = nil,
+        workspaceRoot: URL? = nil
+    ) -> String {
+        let baseDir = (outputDirectory ?? pdfURL.deletingLastPathComponent())
+            .standardizedFileURL
+            .resolvingSymlinksInPath()
+            .standardizedFileURL
+        let canonicalPDF = pdfURL
+            .standardizedFileURL
+            .resolvingSymlinksInPath()
+            .standardizedFileURL
+
+        if baseDir == canonicalPDF.deletingLastPathComponent() {
+            return pdfURL.lastPathComponent
+        }
+
+        if let workspaceRoot {
+            let canonicalRoot = workspaceRoot
+                .standardizedFileURL
+                .resolvingSymlinksInPath()
+                .standardizedFileURL
+            let rootPrefix = canonicalRoot.path.hasSuffix("/") ? canonicalRoot.path : canonicalRoot.path + "/"
+            let baseInRoot = baseDir.path == canonicalRoot.path || baseDir.path.hasPrefix(rootPrefix)
+            let pdfInRoot = canonicalPDF.path.hasPrefix(rootPrefix)
+            if baseInRoot != pdfInRoot {
+                return pdfURL.lastPathComponent
+            }
+        }
+
+        let baseParts = baseDir.pathComponents
+        let targetParts = canonicalPDF.pathComponents
+        var common = 0
+        while common < min(baseParts.count, targetParts.count), baseParts[common] == targetParts[common] {
+            common += 1
+        }
+        guard common > 1 else {
+            return pdfURL.lastPathComponent
+        }
+        let up = Array(repeating: "..", count: baseParts.count - common)
+        let down = Array(targetParts[common...])
+        let joined = (up + down).joined(separator: "/")
+        return joined.isEmpty ? pdfURL.lastPathComponent : joined
+    }
+
+    /// Returns a sanitized, localized Mind Map filename matching cross-platform conventions.
+    public static func suggestedFilename(
+        baseTitle: String,
+        language: LeafspanStudyLanguage = .english
+    ) -> String {
+        sanitizedFilename(baseTitle: baseTitle, language: language)
+    }
+
     /// Projects a live `PDFDocument` together with sidecar and embedded PDFKit annotations.
     public static func project(
         document: PDFDocument,
         pdfURL: URL,
         workspaceRoot: URL?,
         sidecarRecords: [LeafspanPDFStudyRecord]? = nil,
-        options: LeafspanPDFMindMapProjectionOptions = .init()
+        options: LeafspanPDFMindMapProjectionOptions = .init(),
+        outputDirectory: URL? = nil,
+        language: LeafspanStudyLanguage = .english
     ) -> LeafspanPDFMindMapResult {
-        let title = pdfURL.deletingPathExtension().lastPathComponent
-        let pdfKey = LeafspanPDFAnnotationInterop.pdfKey(for: pdfURL, in: workspaceRoot)
-        let pdfLinkPath = pdfURL.lastPathComponent
+        let inputs = extractProjectionInputs(
+            from: document,
+            pdfURL: pdfURL,
+            workspaceRoot: workspaceRoot,
+            options: options
+        )
+        return project(
+            inputs: inputs,
+            pdfURL: pdfURL,
+            workspaceRoot: workspaceRoot,
+            sidecarRecords: sidecarRecords,
+            options: options,
+            outputDirectory: outputDirectory,
+            language: language
+        )
+    }
 
-        let outline = options.includeOutline ? extractOutline(from: document) : []
+    /// Projects pre-extracted Sendable PDF inputs together with sidecar annotations.
+    public static func project(
+        inputs: LeafspanPDFMindMapInputs,
+        pdfURL: URL,
+        workspaceRoot: URL?,
+        sidecarRecords: [LeafspanPDFStudyRecord]? = nil,
+        options: LeafspanPDFMindMapProjectionOptions = .init(),
+        outputDirectory: URL? = nil,
+        language: LeafspanStudyLanguage = .english
+    ) -> LeafspanPDFMindMapResult {
+        let pdfLinkPath = relativePDFLinkPath(
+            for: pdfURL,
+            relativeTo: outputDirectory,
+            workspaceRoot: workspaceRoot
+        )
 
         var allAnnotations: [LeafspanPDFStudyRecord] = []
         if options.includeAnnotations {
@@ -127,11 +270,7 @@ public enum LeafspanPDFMindMapProjector {
                 for: pdfURL,
                 in: workspaceRoot
             )
-            let embedded = LeafspanPDFAnnotationInterop.extractEmbeddedRecords(
-                from: document,
-                pdfKey: pdfKey,
-                excluding: sidecar
-            )
+            let embedded = filterEmbedded(inputs.embeddedAnnotations, excluding: sidecar)
             allAnnotations = (sidecar + embedded).sorted { lhs, rhs in
                 if lhs.page != rhs.page { return lhs.page < rhs.page }
                 return lhs.createdAt < rhs.createdAt
@@ -139,11 +278,12 @@ public enum LeafspanPDFMindMapProjector {
         }
 
         return project(
-            title: title,
+            title: inputs.title,
             pdfLinkPath: pdfLinkPath,
-            outline: outline,
+            outline: inputs.outline,
             annotations: allAnnotations,
-            options: options
+            options: options,
+            language: language
         )
     }
 
@@ -154,10 +294,11 @@ public enum LeafspanPDFMindMapProjector {
         pdfLinkPath: String,
         outline: [LeafspanPDFOutlineItem],
         annotations: [LeafspanPDFStudyRecord],
-        options: LeafspanPDFMindMapProjectionOptions = .init()
+        options: LeafspanPDFMindMapProjectionOptions = .init(),
+        language: LeafspanStudyLanguage = .english
     ) -> LeafspanPDFMindMapResult {
         let cleanTitle = sanitizeSingleLine(title).isEmpty ? "PDF Mind Map" : sanitizeSingleLine(title)
-        let safeFilename = sanitizedFilename(baseTitle: cleanTitle)
+        let safeFilename = sanitizedFilename(baseTitle: cleanTitle, language: language)
         let encodedTarget = encodeMarkdownLinkTarget(pdfLinkPath)
 
         let activeOutline = options.includeOutline ? outline : []
@@ -183,6 +324,7 @@ public enum LeafspanPDFMindMapProjector {
                 annotations: activeAnnotations,
                 encodedTarget: encodedTarget,
                 maxQuoteLength: options.maxQuoteLength,
+                language: language,
                 into: &lines
             )
         } else if !activeAnnotations.isEmpty {
@@ -190,13 +332,12 @@ public enum LeafspanPDFMindMapProjector {
                 activeAnnotations,
                 encodedTarget: encodedTarget,
                 maxQuoteLength: options.maxQuoteLength,
+                language: language,
                 into: &lines
             )
         } else {
             // Neither outline nor annotations: emit a clean starter skeleton linked to page 1.
-            lines.append("- Source ([Page 1](\(encodedTarget)#page=1))")
-            lines.append("- Key Takeaways")
-            lines.append("- Questions")
+            appendStarterSkeleton(encodedTarget: encodedTarget, language: language, into: &lines)
         }
 
         return LeafspanPDFMindMapResult(
@@ -205,6 +346,84 @@ public enum LeafspanPDFMindMapProjector {
             markdown: lines.joined(separator: "\n") + "\n",
             outlineNodeCount: outlineCount,
             annotationCount: activeAnnotations.count
+        )
+    }
+
+    /// Incrementally appends newly added annotations into an existing Mind Map Markdown file
+    /// without duplicating existing highlights/anchors or overwriting user-edited outline nodes.
+    public static func mergeIncrementalAnnotations(
+        existingMarkdown: String,
+        pdfLinkPath: String,
+        annotations: [LeafspanPDFStudyRecord],
+        options: LeafspanPDFMindMapProjectionOptions = .init(),
+        language: LeafspanStudyLanguage = .english
+    ) -> LeafspanPDFMindMapSyncResult {
+        guard options.includeAnnotations, !annotations.isEmpty else {
+            return LeafspanPDFMindMapSyncResult(markdown: existingMarkdown, addedCount: 0)
+        }
+        let encodedTarget = encodeMarkdownLinkTarget(pdfLinkPath)
+        let sorted = annotations.sorted { lhs, rhs in
+            if lhs.page != rhs.page { return lhs.page < rhs.page }
+            return lhs.createdAt < rhs.createdAt
+        }
+        let existingFragments = extractExistingFragments(in: existingMarkdown)
+        let normalizedExistingLines = Set(
+            existingMarkdown
+                .replacingOccurrences(of: "\r\n", with: "\n")
+                .components(separatedBy: "\n")
+                .map { $0.trimmingCharacters(in: .whitespaces) }
+        )
+
+        var newRecords: [LeafspanPDFStudyRecord] = []
+        for record in sorted {
+            let fragment = resolvedFragment(for: record)
+            if fragment != "page=\(record.page)", existingFragments.contains(fragment) {
+                continue
+            }
+            var probe: [String] = []
+            emitAnnotation(
+                record,
+                depth: 1,
+                encodedTarget: encodedTarget,
+                maxQuoteLength: options.maxQuoteLength,
+                language: language,
+                into: &probe
+            )
+            let primaryLine = probe.first?.trimmingCharacters(in: .whitespaces) ?? ""
+            if !primaryLine.isEmpty && normalizedExistingLines.contains(primaryLine) {
+                continue
+            }
+            newRecords.append(record)
+        }
+
+        guard !newRecords.isEmpty else {
+            return LeafspanPDFMindMapSyncResult(markdown: existingMarkdown, addedCount: 0)
+        }
+
+        var lines = existingMarkdown
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .components(separatedBy: "\n")
+        while lines.last?.isEmpty == true {
+            lines.removeLast()
+        }
+        let knownHeadings = Set(LeafspanStudyLanguage.allCases.map { "- \(highlightsHeading(language: $0))" })
+        let lastTopLevelBullet = lines.last(where: { $0.hasPrefix("- ") })?.trimmingCharacters(in: .whitespaces)
+        if lastTopLevelBullet.map(knownHeadings.contains) != true {
+            lines.append("- \(highlightsHeading(language: language))")
+        }
+        for record in newRecords {
+            emitAnnotation(
+                record,
+                depth: 1,
+                encodedTarget: encodedTarget,
+                maxQuoteLength: options.maxQuoteLength,
+                language: language,
+                into: &lines
+            )
+        }
+        return LeafspanPDFMindMapSyncResult(
+            markdown: lines.joined(separator: "\n") + "\n",
+            addedCount: newRecords.count
         )
     }
 
@@ -232,6 +451,7 @@ public enum LeafspanPDFMindMapProjector {
         annotations: [LeafspanPDFStudyRecord],
         encodedTarget: String,
         maxQuoteLength: Int,
+        language: LeafspanStudyLanguage,
         into lines: inout [String]
     ) {
         // Assign each annotation to the deepest outline node whose page <= annotation.page.
@@ -253,14 +473,14 @@ public enum LeafspanPDFMindMapProjector {
                 let currentPath = parentPath + [index]
                 let escapedTitle = escapeInlineText(item.title)
                 if let page = item.page, page > 0 {
-                    lines.append("\(indent)- \(escapedTitle) ([p. \(page)](\(encodedTarget)#page=\(page)))")
+                    lines.append("\(indent)- \(escapedTitle) ([\(pageAnchorLabel(page: page, language: language))](\(encodedTarget)#page=\(page)))")
                 } else {
                     lines.append("\(indent)- \(escapedTitle)")
                 }
 
                 if let attached = annotationsByNodePath[currentPath], !attached.isEmpty {
                     for record in attached {
-                        emitAnnotation(record, depth: depth + 1, encodedTarget: encodedTarget, maxQuoteLength: maxQuoteLength, into: &lines)
+                        emitAnnotation(record, depth: depth + 1, encodedTarget: encodedTarget, maxQuoteLength: maxQuoteLength, language: language, into: &lines)
                     }
                 }
 
@@ -273,9 +493,9 @@ public enum LeafspanPDFMindMapProjector {
         emitOutline(outline, depth: 0, parentPath: [])
 
         if !unassignedAnnotations.isEmpty {
-            lines.append("- Highlights & Notes")
+            lines.append("- \(highlightsHeading(language: language))")
             for record in unassignedAnnotations {
-                emitAnnotation(record, depth: 1, encodedTarget: encodedTarget, maxQuoteLength: maxQuoteLength, into: &lines)
+                emitAnnotation(record, depth: 1, encodedTarget: encodedTarget, maxQuoteLength: maxQuoteLength, language: language, into: &lines)
             }
         }
     }
@@ -284,6 +504,7 @@ public enum LeafspanPDFMindMapProjector {
         _ annotations: [LeafspanPDFStudyRecord],
         encodedTarget: String,
         maxQuoteLength: Int,
+        language: LeafspanStudyLanguage,
         into lines: inout [String]
     ) {
         // No PDF outline: group valid-page annotations cleanly by page and isolate invalid pages.
@@ -301,15 +522,15 @@ public enum LeafspanPDFMindMapProjector {
             byPage[record.page, default: []].append(record)
         }
         for page in pagesOrder {
-            lines.append("- [Page \(page)](\(encodedTarget)#page=\(page))")
+            lines.append("- [\(pageSectionLabel(page: page, language: language))](\(encodedTarget)#page=\(page))")
             for record in byPage[page] ?? [] {
-                emitAnnotation(record, depth: 1, encodedTarget: encodedTarget, maxQuoteLength: maxQuoteLength, into: &lines)
+                emitAnnotation(record, depth: 1, encodedTarget: encodedTarget, maxQuoteLength: maxQuoteLength, language: language, into: &lines)
             }
         }
         if !unpagedAnnotations.isEmpty {
-            lines.append("- Highlights & Notes")
+            lines.append("- \(highlightsHeading(language: language))")
             for record in unpagedAnnotations {
-                emitAnnotation(record, depth: 1, encodedTarget: encodedTarget, maxQuoteLength: maxQuoteLength, into: &lines)
+                emitAnnotation(record, depth: 1, encodedTarget: encodedTarget, maxQuoteLength: maxQuoteLength, language: language, into: &lines)
             }
         }
     }
@@ -366,24 +587,15 @@ public enum LeafspanPDFMindMapProjector {
         depth: Int,
         encodedTarget: String,
         maxQuoteLength: Int,
+        language: LeafspanStudyLanguage,
         into lines: inout [String]
     ) {
         let indent = String(repeating: "  ", count: depth)
         let quoteText = truncate(sanitizeSingleLine(record.quote), limit: maxQuoteLength)
         let noteText = sanitizeSingleLine(record.note)
-        let fragment: String
-        if let rawFragment = record.anchorFragment?.trimmingCharacters(in: .whitespacesAndNewlines),
-           !rawFragment.isEmpty,
-           !rawFragment.contains("#"),
-           !rawFragment.contains(where: \.isWhitespace),
-           let parsedAnchor = LeafspanPDFSourceAnchor.parse(fragment: rawFragment),
-           parsedAnchor.page == record.page {
-            fragment = rawFragment
-        } else {
-            fragment = "page=\(record.page)"
-        }
+        let fragment = resolvedFragment(for: record)
         let linkSuffix = record.page > 0
-            ? " ([p. \(record.page)](\(encodedTarget)#\(fragment)))"
+            ? " ([\(pageAnchorLabel(page: record.page, language: language))](\(encodedTarget)#\(fragment)))"
             : ""
 
         if !quoteText.isEmpty {
@@ -394,7 +606,102 @@ public enum LeafspanPDFMindMapProjector {
         } else if !noteText.isEmpty {
             lines.append("\(indent)- \(escapeInlineText(noteText))\(linkSuffix)")
         } else {
-            lines.append("\(indent)- Highlight\(linkSuffix)")
+            lines.append("\(indent)- \(bareHighlightLabel(language: language))\(linkSuffix)")
+        }
+    }
+
+    private static func resolvedFragment(for record: LeafspanPDFStudyRecord) -> String {
+        if let rawFragment = record.anchorFragment?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !rawFragment.isEmpty,
+           !rawFragment.contains("#"),
+           !rawFragment.contains(where: \.isWhitespace),
+           let parsedAnchor = LeafspanPDFSourceAnchor.parse(fragment: rawFragment),
+           parsedAnchor.page == record.page {
+            return rawFragment
+        }
+        return "page=\(record.page)"
+    }
+
+    private static func filterEmbedded(
+        _ embedded: [LeafspanPDFStudyRecord],
+        excluding sidecar: [LeafspanPDFStudyRecord]
+    ) -> [LeafspanPDFStudyRecord] {
+        guard !sidecar.isEmpty else { return embedded }
+        let sidecarFragments = Set(sidecar.compactMap(\.anchorFragment))
+        let sidecarSignatures = Set(
+            sidecar.map { "\($0.page)|\($0.quote.trimmingCharacters(in: .whitespacesAndNewlines))" }
+        )
+        return embedded.filter { record in
+            if let fragment = record.anchorFragment, sidecarFragments.contains(fragment) {
+                return false
+            }
+            let sig = "\(record.page)|\(record.quote.trimmingCharacters(in: .whitespacesAndNewlines))"
+            return !sidecarSignatures.contains(sig)
+        }
+    }
+
+    private static func extractExistingFragments(in markdown: String) -> Set<String> {
+        var result: Set<String> = []
+        let pattern = ##"\#([A-Za-z0-9_=&.%+-]+)\)"##
+        guard let regex = try? NSRegularExpression(pattern: pattern) else { return result }
+        let ns = markdown as NSString
+        let matches = regex.matches(in: markdown, range: NSRange(location: 0, length: ns.length))
+        for match in matches where match.numberOfRanges > 1 {
+            result.insert(ns.substring(with: match.range(at: 1)))
+        }
+        return result
+    }
+
+    private static func appendStarterSkeleton(
+        encodedTarget: String,
+        language: LeafspanStudyLanguage,
+        into lines: inout [String]
+    ) {
+        switch language {
+        case .english:
+            lines.append("- Source ([Page 1](\(encodedTarget)#page=1))")
+            lines.append("- Key Takeaways")
+            lines.append("- Questions")
+        case .simplifiedChinese:
+            lines.append("- 来源（[第 1 页](\(encodedTarget)#page=1)）")
+            lines.append("- 核心要点")
+            lines.append("- 待思考问题")
+        case .japanese:
+            lines.append("- 出典（[1 ページ](\(encodedTarget)#page=1)）")
+            lines.append("- 重要なポイント")
+            lines.append("- 疑問・論点")
+        }
+    }
+
+    private static func highlightsHeading(language: LeafspanStudyLanguage) -> String {
+        switch language {
+        case .english: return "Highlights & Notes"
+        case .simplifiedChinese: return "高亮与批注"
+        case .japanese: return "ハイライトとメモ"
+        }
+    }
+
+    private static func pageSectionLabel(page: Int, language: LeafspanStudyLanguage) -> String {
+        switch language {
+        case .english: return "Page \(page)"
+        case .simplifiedChinese: return "第 \(page) 页"
+        case .japanese: return "\(page) ページ"
+        }
+    }
+
+    private static func pageAnchorLabel(page: Int, language: LeafspanStudyLanguage) -> String {
+        switch language {
+        case .english: return "p. \(page)"
+        case .simplifiedChinese: return "第 \(page) 页"
+        case .japanese: return "p. \(page)"
+        }
+    }
+
+    private static func bareHighlightLabel(language: LeafspanStudyLanguage) -> String {
+        switch language {
+        case .english: return "Highlight"
+        case .simplifiedChinese: return "高亮"
+        case .japanese: return "ハイライト"
         }
     }
 
@@ -431,7 +738,10 @@ public enum LeafspanPDFMindMapProjector {
         return String(text[..<idx]).trimmingCharacters(in: .whitespaces) + "…"
     }
 
-    private static func sanitizedFilename(baseTitle: String) -> String {
+    private static func sanitizedFilename(
+        baseTitle: String,
+        language: LeafspanStudyLanguage = .english
+    ) -> String {
         let invalid = CharacterSet(charactersIn: "/:\\?%*|\"<>")
         let cleaned = baseTitle
             .components(separatedBy: invalid)
@@ -440,7 +750,14 @@ public enum LeafspanPDFMindMapProjector {
             .joined(separator: " ")
             .trimmingCharacters(in: .whitespacesAndNewlines)
         let stem = cleaned.isEmpty ? "PDF" : cleaned
-        return "\(stem) - Mind Map.md"
+        switch language {
+        case .english:
+            return "\(stem) - Mind Map.md"
+        case .simplifiedChinese:
+            return "\(stem) 思维导图.md"
+        case .japanese:
+            return "\(stem) マインドマップ.md"
+        }
     }
 
     private static func encodeMarkdownLinkTarget(_ path: String) -> String {
@@ -449,10 +766,17 @@ public enum LeafspanPDFMindMapProjector {
         return path.addingPercentEncoding(withAllowedCharacters: allowed) ?? path
     }
 
+    private static let yamlReservedLiterals: Set<String> = [
+        "true", "false", "yes", "no", "on", "off", "null", "~"
+    ]
+
     private static func yamlScalar(_ value: String) -> String {
         let trimmed = sanitizeSingleLine(value)
         let specialCharacters = CharacterSet(charactersIn: ":,[]{}#\"'\\&*!|>%@` \t")
+        let isReservedOrNumeric = yamlReservedLiterals.contains(trimmed.lowercased())
+            || Double(trimmed) != nil
         let needsQuoting = trimmed.isEmpty
+            || isReservedOrNumeric
             || trimmed.hasPrefix("-")
             || trimmed.hasPrefix("?")
             || trimmed.rangeOfCharacter(from: specialCharacters) != nil

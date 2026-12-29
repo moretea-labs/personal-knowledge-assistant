@@ -123,6 +123,9 @@ enum PDFStudyExportHelper {
         pdfURL: URL,
         workspaceRoot: URL,
         baseName: String,
+        sidecarRecords: [LeafspanPDFStudyRecord]? = nil,
+        options: LeafspanPDFMindMapProjectionOptions = .init(),
+        language: LeafspanStudyLanguage = .english,
         isEvicted: (URL) -> Bool = {
             LeafspanCloudFileInspector.hasEvictedPlaceholder(at: $0) || WorkspaceFiles.isDataless($0)
         },
@@ -140,14 +143,19 @@ enum PDFStudyExportHelper {
         guard document.pageCount > 0 else {
             return .failure(.invalidPDF)
         }
+        let directory = pdfURL.deletingLastPathComponent()
         let projected = LeafspanPDFMindMapProjector.project(
             document: document,
             pdfURL: pdfURL,
-            workspaceRoot: workspaceRoot
+            workspaceRoot: workspaceRoot,
+            sidecarRecords: sidecarRecords,
+            options: options,
+            outputDirectory: directory,
+            language: language
         )
         guard let dest = writeUniqueMarkdown(
             Data(projected.markdown.utf8),
-            directory: pdfURL.deletingLastPathComponent(),
+            directory: directory,
             baseName: baseName
         ) else {
             return .failure(.unreadable)
