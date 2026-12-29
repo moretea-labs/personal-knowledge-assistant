@@ -680,11 +680,7 @@ struct IPadDocumentHost: View {
         case .quickOpen:
             platform.requestQuickOpen()
         case .documentInfo:
-            if let doc = document {
-                appLock.performAfterUnlock(for: doc) { foundation.setInspector(.properties) }
-            } else {
-                foundation.setInspector(.properties)
-            }
+            foundation.setInspector(.properties)
         case .setCompanion(let doc):
             performHostModalFollowUp(.openSplit(doc))
         case .clearCompanion:

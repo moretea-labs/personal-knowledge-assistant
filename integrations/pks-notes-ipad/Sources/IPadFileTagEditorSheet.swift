@@ -1,6 +1,68 @@
 import LeafspanShared
 import SwiftUI
 
+struct IPadLibraryTagEditorTarget: Identifiable, Equatable {
+    let document: LeafspanDocument
+    let expectedRoot: URL?
+    let oneShotAuthorizationEpoch: UInt64?
+
+    var id: String { document.id }
+}
+
+enum IPadFileTagEditorProtectionPolicy {
+    static func isContentProtected(
+        isNoteContentProtected: Bool,
+        isAppLocked: Bool,
+        authorizedOneShotEpoch: UInt64?,
+        currentProtectionEpoch: UInt64
+    ) -> Bool {
+        if isAppLocked {
+            return true
+        }
+        if let authorizedOneShotEpoch {
+            return authorizedOneShotEpoch != currentProtectionEpoch
+        }
+        return isNoteContentProtected
+    }
+}
+
+enum IPadLibraryTagEditorLaunchPolicy {
+    @MainActor
+    static func requestOpen(
+        for item: LeafspanDocument,
+        workspace: IPadWorkspaceCoordinator,
+        appLock: IPadAppLockController,
+        onAuthorized: @escaping @MainActor (IPadLibraryTagEditorTarget) -> Void
+    ) {
+        let expectedRoot = workspace.root?.standardizedFileURL
+        let wasContentProtected = appLock.isNoteContentProtected(item.url)
+        let epochBeforeAuth = appLock.protectionEpoch
+        appLock.performAfterUnlock(
+            forDocuments: [item],
+            batchReason: String(localized: "Unlock Leafspan to view your notes."),
+            onDenied: { errorMessage in
+                if let errorMessage, !errorMessage.isEmpty {
+                    workspace.errorMessage = errorMessage
+                }
+            }
+        ) {
+            guard workspace.root?.standardizedFileURL == expectedRoot,
+                  !appLock.isLocked else { return }
+            if wasContentProtected, appLock.protectionEpoch != epochBeforeAuth {
+                return
+            }
+            let oneShotEpoch = wasContentProtected ? epochBeforeAuth : nil
+            onAuthorized(
+                IPadLibraryTagEditorTarget(
+                    document: item,
+                    expectedRoot: expectedRoot,
+                    oneShotAuthorizationEpoch: oneShotEpoch
+                )
+            )
+        }
+    }
+}
+
 struct IPadFileTagEditorSheet: View {
     let fileURL: URL
     let suggestedWorkspaceTags: [String]
@@ -9,12 +71,34 @@ struct IPadFileTagEditorSheet: View {
     @Environment(\.dismiss) private var dismiss
     @EnvironmentObject private var appearance: IPadAppearanceStore
     @EnvironmentObject private var appLock: IPadAppLockController
+    @State private var activeOneShotEpoch: UInt64?
     @State private var tags: [String] = []
     @State private var draftTag = ""
     @State private var errorMessage: String?
     @State private var isLoadingTags = true
     @State private var loadFailed = false
     @State private var isSaving = false
+
+    init(
+        fileURL: URL,
+        suggestedWorkspaceTags: [String],
+        authorizedOneShotEpoch: UInt64? = nil,
+        onSaved: @escaping (String) -> Void
+    ) {
+        self.fileURL = fileURL
+        self.suggestedWorkspaceTags = suggestedWorkspaceTags
+        self.onSaved = onSaved
+        self._activeOneShotEpoch = State(initialValue: authorizedOneShotEpoch)
+    }
+
+    private var isContentProtected: Bool {
+        IPadFileTagEditorProtectionPolicy.isContentProtected(
+            isNoteContentProtected: appLock.isNoteContentProtected(fileURL),
+            isAppLocked: appLock.isLocked,
+            authorizedOneShotEpoch: activeOneShotEpoch,
+            currentProtectionEpoch: appLock.protectionEpoch
+        )
+    }
 
     private var availableSuggestions: [String] {
         let active = Set(tags.map { $0.lowercased() })
@@ -27,7 +111,7 @@ struct IPadFileTagEditorSheet: View {
     var body: some View {
         NavigationStack {
             Group {
-                if appLock.isNoteContentProtected(fileURL) {
+                if isContentProtected {
                     IPadLockedNoteGateView(document: LeafspanDocument(url: fileURL, kind: .markdown))
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
@@ -57,7 +141,7 @@ struct IPadFileTagEditorSheet: View {
                     Button(String(localized: "Cancel")) { dismiss() }
                         .accessibilityIdentifier("leafspan.tagEditor.cancel")
                 }
-                if !appLock.isNoteContentProtected(fileURL) {
+                if !isContentProtected {
                     ToolbarItem(placement: .confirmationAction) {
                         Button(String(localized: "Save Tags")) { saveAndDismiss() }
                             .fontWeight(.semibold)
@@ -69,9 +153,20 @@ struct IPadFileTagEditorSheet: View {
         }
         .task { await loadInitialTags() }
         .onChange(of: appLock.contentProtectedNotePaths) { _, _ in
-            if appLock.isNoteContentProtected(fileURL) {
-                dismiss()
-            }
+            dismissIfProtectedMidFlight()
+        }
+        .onChange(of: appLock.isLocked) { _, _ in
+            dismissIfProtectedMidFlight()
+        }
+        .onChange(of: appLock.protectionEpoch) { _, _ in
+            dismissIfProtectedMidFlight()
+        }
+    }
+
+    private func dismissIfProtectedMidFlight() {
+        if isContentProtected {
+            activeOneShotEpoch = nil
+            dismiss()
         }
     }
 
@@ -200,7 +295,8 @@ struct IPadFileTagEditorSheet: View {
 
     private func loadInitialTags() async {
         let targetURL = fileURL.standardizedFileURL
-        guard !appLock.isNoteContentProtected(targetURL) else {
+        guard !isContentProtected else {
+            activeOneShotEpoch = nil
             dismiss()
             return
         }
@@ -209,7 +305,8 @@ struct IPadFileTagEditorSheet: View {
         errorMessage = nil
         await IPadWorkspaceSaveLifecycle.flushPendingEditsAndWait(forURL: targetURL, kind: .markdown)
         guard !Task.isCancelled else { return }
-        guard !appLock.isNoteContentProtected(targetURL) else {
+        guard !isContentProtected else {
+            activeOneShotEpoch = nil
             dismiss()
             return
         }
@@ -218,7 +315,8 @@ struct IPadFileTagEditorSheet: View {
                 try LeafspanFrontmatterTagEditor.loadTags(from: targetURL)
             }.value
             guard !Task.isCancelled else { return }
-            guard !appLock.isNoteContentProtected(targetURL) else {
+            guard !isContentProtected else {
+                activeOneShotEpoch = nil
                 dismiss()
                 return
             }
@@ -226,7 +324,8 @@ struct IPadFileTagEditorSheet: View {
             loadFailed = false
         } catch {
             guard !Task.isCancelled else { return }
-            guard !appLock.isNoteContentProtected(targetURL) else {
+            guard !isContentProtected else {
+                activeOneShotEpoch = nil
                 dismiss()
                 return
             }
@@ -239,7 +338,8 @@ struct IPadFileTagEditorSheet: View {
     private func saveAndDismiss() {
         let targetURL = fileURL.standardizedFileURL
         guard !isLoadingTags, !loadFailed, !isSaving else { return }
-        guard !appLock.isNoteContentProtected(targetURL) else {
+        guard !isContentProtected else {
+            activeOneShotEpoch = nil
             dismiss()
             return
         }
@@ -250,8 +350,9 @@ struct IPadFileTagEditorSheet: View {
         let tagsToSave = tags
         Task {
             await IPadWorkspaceSaveLifecycle.flushPendingEditsAndWait(forURL: targetURL, kind: .markdown)
-            guard !appLock.isNoteContentProtected(targetURL) else {
+            guard !isContentProtected else {
                 isSaving = false
+                activeOneShotEpoch = nil
                 dismiss()
                 return
             }
@@ -261,7 +362,8 @@ struct IPadFileTagEditorSheet: View {
                 }
                 NotificationCenter.default.post(name: .leafspanDocumentDidRestore, object: targetURL)
                 isSaving = false
-                guard !Task.isCancelled, !appLock.isNoteContentProtected(targetURL) else {
+                guard !Task.isCancelled, !isContentProtected else {
+                    activeOneShotEpoch = nil
                     dismiss()
                     return
                 }
@@ -269,7 +371,8 @@ struct IPadFileTagEditorSheet: View {
                 dismiss()
             } catch {
                 isSaving = false
-                guard !Task.isCancelled, !appLock.isNoteContentProtected(targetURL) else {
+                guard !Task.isCancelled, !isContentProtected else {
+                    activeOneShotEpoch = nil
                     dismiss()
                     return
                 }

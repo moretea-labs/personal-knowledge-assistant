@@ -2405,4 +2405,158 @@ final class LeafspanIPadAppLockTests: XCTestCase {
         XCTAssertTrue(controller.isNoteLocked(keptURL))
         XCTAssertTrue(controller.contentProtectedNotePaths.contains(keptURL.standardizedFileURL.path))
     }
+
+    func testTagEditorProtectionPolicyAndOneShotLibraryLaunch() async throws {
+        // 1. Pure protection policy matrix
+        XCTAssertFalse(
+            IPadFileTagEditorProtectionPolicy.isContentProtected(
+                isNoteContentProtected: false,
+                isAppLocked: false,
+                authorizedOneShotEpoch: nil,
+                currentProtectionEpoch: 0
+            )
+        )
+        XCTAssertTrue(
+            IPadFileTagEditorProtectionPolicy.isContentProtected(
+                isNoteContentProtected: true,
+                isAppLocked: false,
+                authorizedOneShotEpoch: nil,
+                currentProtectionEpoch: 0
+            )
+        )
+        XCTAssertFalse(
+            IPadFileTagEditorProtectionPolicy.isContentProtected(
+                isNoteContentProtected: true,
+                isAppLocked: false,
+                authorizedOneShotEpoch: 3,
+                currentProtectionEpoch: 3
+            )
+        )
+        XCTAssertTrue(
+            IPadFileTagEditorProtectionPolicy.isContentProtected(
+                isNoteContentProtected: true,
+                isAppLocked: false,
+                authorizedOneShotEpoch: 3,
+                currentProtectionEpoch: 4
+            )
+        )
+        XCTAssertTrue(
+            IPadFileTagEditorProtectionPolicy.isContentProtected(
+                isNoteContentProtected: true,
+                isAppLocked: true,
+                authorizedOneShotEpoch: 3,
+                currentProtectionEpoch: 3
+            )
+        )
+
+        // 2. End-to-end one-shot library tag launch + mid-flight workspace/lock guards
+        let fm = FileManager.default
+        let rootA = fm.temporaryDirectory.appendingPathComponent("leafspan-tags-a-\(UUID().uuidString)", isDirectory: true)
+        let rootB = fm.temporaryDirectory.appendingPathComponent("leafspan-tags-b-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: rootA, withIntermediateDirectories: true)
+        try fm.createDirectory(at: rootB, withIntermediateDirectories: true)
+        defer {
+            try? fm.removeItem(at: rootA)
+            try? fm.removeItem(at: rootB)
+        }
+
+        let secretURL = rootA.appendingPathComponent("Secret.md")
+        let publicURL = rootA.appendingPathComponent("Public.md")
+        try "# Secret\n".write(to: secretURL, atomically: true, encoding: .utf8)
+        try "# Public\n".write(to: publicURL, atomically: true, encoding: .utf8)
+
+        let controller = makeController()
+        let workspace = IPadWorkspaceCoordinator()
+        workspace.openWorkspaceForUITest(rootA)
+
+        evaluator.nextResult = .authenticated
+        let locked = await controller.setNoteLocked(true, for: secretURL, title: "Secret")
+        XCTAssertTrue(locked)
+        let epochAfterLock = controller.protectionEpoch
+
+        let secretDoc = try await waitForDocument(at: secretURL, in: workspace)
+        let publicDoc = try await waitForDocument(at: publicURL, in: workspace)
+
+        // Cancelled auth does not open tag editor and keeps note protected.
+        var openedTargets: [IPadLibraryTagEditorTarget] = []
+        let callsBeforeCancel = evaluator.evaluateCallCount
+        evaluator.nextResult = .cancelled
+        IPadLibraryTagEditorLaunchPolicy.requestOpen(
+            for: secretDoc,
+            workspace: workspace,
+            appLock: controller,
+            onAuthorized: { openedTargets.append($0) }
+        )
+        await waitForAuthEvaluations(atLeast: callsBeforeCancel + 1, controller: controller)
+        XCTAssertTrue(openedTargets.isEmpty)
+        XCTAssertTrue(controller.isNoteContentProtected(secretURL))
+        XCTAssertTrue(controller.unlockedNotePaths.isEmpty)
+
+        // Authenticated one-shot launch opens tag editor WITHOUT adding secretURL to unlockedNotePaths.
+        let callsBeforeAllow = evaluator.evaluateCallCount
+        evaluator.nextResult = .authenticated
+        IPadLibraryTagEditorLaunchPolicy.requestOpen(
+            for: secretDoc,
+            workspace: workspace,
+            appLock: controller,
+            onAuthorized: { openedTargets.append($0) }
+        )
+        await waitForAuthEvaluations(atLeast: callsBeforeAllow + 1, controller: controller)
+        XCTAssertEqual(openedTargets.count, 1)
+        let target = try XCTUnwrap(openedTargets.first)
+        XCTAssertEqual(target.document.id, secretDoc.id)
+        XCTAssertEqual(target.expectedRoot, rootA.standardizedFileURL)
+        XCTAssertEqual(target.oneShotAuthorizationEpoch, epochAfterLock)
+        XCTAssertTrue(controller.isNoteContentProtected(secretURL))
+        XCTAssertTrue(controller.unlockedNotePaths.isEmpty)
+
+        // Policy allows tag editor while epoch matches, and revokes on foreground relock even when unlockedNotePaths is empty.
+        XCTAssertFalse(
+            IPadFileTagEditorProtectionPolicy.isContentProtected(
+                isNoteContentProtected: controller.isNoteContentProtected(secretURL),
+                isAppLocked: controller.isLocked,
+                authorizedOneShotEpoch: target.oneShotAuthorizationEpoch,
+                currentProtectionEpoch: controller.protectionEpoch
+            )
+        )
+        controller.setAutoLockDelay(.immediately)
+        controller.handleScenePhase(.background)
+        now = now.addingTimeInterval(5)
+        controller.handleScenePhase(.active)
+        XCTAssertGreaterThan(controller.protectionEpoch, epochAfterLock)
+        XCTAssertTrue(
+            IPadFileTagEditorProtectionPolicy.isContentProtected(
+                isNoteContentProtected: controller.isNoteContentProtected(secretURL),
+                isAppLocked: controller.isLocked,
+                authorizedOneShotEpoch: target.oneShotAuthorizationEpoch,
+                currentProtectionEpoch: controller.protectionEpoch
+            )
+        )
+
+        // Unlocked note launches without a one-shot epoch.
+        openedTargets.removeAll()
+        IPadLibraryTagEditorLaunchPolicy.requestOpen(
+            for: publicDoc,
+            workspace: workspace,
+            appLock: controller,
+            onAuthorized: { openedTargets.append($0) }
+        )
+        XCTAssertEqual(openedTargets.count, 1)
+        XCTAssertNil(openedTargets.first?.oneShotAuthorizationEpoch)
+
+        // Workspace switch during async auth aborts tag editor presentation.
+        openedTargets.removeAll()
+        let callsBeforeSwitch = evaluator.evaluateCallCount
+        evaluator.nextResult = .authenticated
+        IPadLibraryTagEditorLaunchPolicy.requestOpen(
+            for: secretDoc,
+            workspace: workspace,
+            appLock: controller,
+            onAuthorized: { openedTargets.append($0) }
+        )
+        workspace.openWorkspaceForUITest(rootB)
+        await waitForAuthEvaluations(atLeast: callsBeforeSwitch + 1, controller: controller)
+        XCTAssertTrue(openedTargets.isEmpty)
+        XCTAssertTrue(controller.unlockedNotePaths.isEmpty)
+    }
 }

@@ -28,7 +28,7 @@ struct IPadLibraryHubView: View {
         let initialVoiceMode: Bool
     }
     @State private var quickCapturePresentation: QuickCapturePresentation?
-    @State private var tagEditorTarget: LeafspanDocument? = nil
+    @State private var tagEditorTarget: IPadLibraryTagEditorTarget? = nil
     @State private var showsFeatureGuide = false
     @State private var showsCloudConflictsSheet = false
     @State private var pendingPaywallAfterFeatureGuide = false
@@ -348,10 +348,12 @@ struct IPadLibraryHubView: View {
         }
         .sheet(item: $tagEditorTarget) { target in
             IPadFileTagEditorSheet(
-                fileURL: target.url,
+                fileURL: target.document.url,
                 suggestedWorkspaceTags: workspace.tagIndex.tags.map(\.name),
+                authorizedOneShotEpoch: target.oneShotAuthorizationEpoch,
                 onSaved: { _ in
-                    IPadMarkdownMemoryCache.shared.invalidate(url: target.url)
+                    IPadMarkdownMemoryCache.shared.invalidate(url: target.document.url)
+                    guard workspace.root?.standardizedFileURL == target.expectedRoot else { return }
                     workspace.refresh()
                     showShelfToast(String(localized: "Tags updated"))
                 }
@@ -363,6 +365,7 @@ struct IPadLibraryHubView: View {
         .onChange(of: workspace.root) { _, _ in
             folderStack = []
             selectedTag = nil
+            tagEditorTarget = nil
             isCompactSearchExpanded = false
             selectedSection = isCompact ? .recent : .all
             visibleLimit = initialBatchSize

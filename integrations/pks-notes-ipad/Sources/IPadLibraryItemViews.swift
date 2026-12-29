@@ -12,7 +12,7 @@ struct IPadLibraryDocumentContextMenu: View {
     let onStartSelection: (LeafspanDocument) -> Void
     let onRenameDocument: (LeafspanDocument) -> Void
     let onDeleteDocument: (LeafspanDocument) -> Void
-    var onEditTags: ((LeafspanDocument) -> Void)? = nil
+    var onEditTags: ((IPadLibraryTagEditorTarget) -> Void)? = nil
 
     var body: some View {
         if !isSearchActive {
@@ -49,7 +49,12 @@ struct IPadLibraryDocumentContextMenu: View {
             Divider()
             if item.kind == .markdown, let onEditTags {
                 Button {
-                    appLock.performAfterUnlock(for: item) { onEditTags(item) }
+                    IPadLibraryTagEditorLaunchPolicy.requestOpen(
+                        for: item,
+                        workspace: workspace,
+                        appLock: appLock,
+                        onAuthorized: onEditTags
+                    )
                 } label: {
                     Label(String(localized: "Manage Tags…"), systemImage: "tag")
                 }

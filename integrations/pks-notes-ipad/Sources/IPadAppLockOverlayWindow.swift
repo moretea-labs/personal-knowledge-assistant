@@ -292,3 +292,133 @@ private struct IPadAppLockWindowHost: UIViewRepresentable {
         }
     }
 }
+
+struct IPadAppLockOverlayView: View {
+    @EnvironmentObject private var appLock: IPadAppLockController
+    @EnvironmentObject private var appearance: IPadAppearanceStore
+
+    var body: some View {
+        if appLock.isPrivacyShieldVisible || appLock.isLocked {
+            ZStack {
+                Rectangle()
+                    .fill(.ultraThinMaterial)
+                    .ignoresSafeArea()
+
+                appearance.theme.surface.opacity(appLock.isLocked ? 0.55 : 0.3)
+                    .ignoresSafeArea()
+
+                if appLock.isLocked {
+                    VStack(spacing: 20) {
+                        Image(systemName: appLock.biometryKind.systemImage)
+                            .font(.system(size: 46, weight: .light))
+                            .foregroundStyle(appearance.theme.accent)
+                            .padding(.bottom, 4)
+
+                        Text(String(localized: "Leafspan is Locked"))
+                            .font(.title2.weight(.semibold))
+                            .foregroundStyle(appearance.theme.ink)
+
+                        if let errorMessage = appLock.lastErrorMessage, !errorMessage.isEmpty {
+                            Text(errorMessage)
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                                .multilineTextAlignment(.center)
+                                .frame(maxWidth: 300)
+                        }
+
+                        Button {
+                            Task {
+                                await appLock.unlock()
+                            }
+                        } label: {
+                            Label(
+                                String(format: String(localized: "Unlock with %@"), appLock.biometryKind.displayName),
+                                systemImage: appLock.biometryKind.systemImage
+                            )
+                            .font(.headline)
+                            .padding(.horizontal, 22)
+                            .padding(.vertical, 12)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(appearance.theme.accent)
+                        .disabled(appLock.isAuthenticating)
+                        .accessibilityIdentifier("leafspan.appLock.unlockButton")
+                    }
+                    .padding(32)
+                } else {
+                    Image(systemName: "leaf.fill")
+                        .font(.system(size: 44, weight: .light))
+                        .foregroundStyle(appearance.theme.accent.opacity(0.65))
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .contentShape(Rectangle())
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier(appLock.isLocked ? "leafspan.appLock.lockedOverlay" : "leafspan.appLock.privacyShield")
+            .transition(.opacity)
+            .animation(.easeInOut(duration: 0.16), value: appLock.isPrivacyShieldVisible)
+            .animation(.easeInOut(duration: 0.16), value: appLock.isLocked)
+        }
+    }
+}
+
+struct IPadLockedNoteGateView: View {
+    let document: LeafspanDocument
+    @EnvironmentObject private var appLock: IPadAppLockController
+    @EnvironmentObject private var appearance: IPadAppearanceStore
+
+    var body: some View {
+        VStack(spacing: 20) {
+            ZStack {
+                Circle()
+                    .fill(appearance.theme.accent.opacity(0.12))
+                    .frame(width: 78, height: 78)
+                Image(systemName: "lock.fill")
+                    .font(.system(size: 32, weight: .medium))
+                    .foregroundStyle(appearance.theme.accent)
+            }
+
+            VStack(spacing: 6) {
+                Text(String(localized: "This Note is Locked"))
+                    .font(.title3.weight(.semibold))
+                    .foregroundStyle(appearance.theme.ink)
+                Text(document.name)
+                    .font(.subheadline)
+                    .foregroundStyle(appearance.theme.mutedInk)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: 320)
+            }
+
+            if let errorMessage = appLock.lastErrorMessage, !errorMessage.isEmpty {
+                Text(errorMessage)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: 300)
+            }
+
+            Button {
+                Task {
+                    await appLock.unlockNote(at: document.url, title: document.name)
+                }
+            } label: {
+                Label(
+                    String(format: String(localized: "Unlock with %@"), appLock.biometryKind.displayName),
+                    systemImage: appLock.biometryKind.systemImage
+                )
+                .font(.headline)
+                .padding(.horizontal, 22)
+                .padding(.vertical, 12)
+            }
+            .buttonStyle(.borderedProminent)
+            .tint(appearance.theme.accent)
+            .disabled(appLock.isAuthenticating)
+            .accessibilityIdentifier("leafspan.noteLock.unlockButton")
+        }
+        .padding(32)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(appearance.theme.canvas)
+        .accessibilityIdentifier("leafspan.noteLock.gateOverlay")
+    }
+}
