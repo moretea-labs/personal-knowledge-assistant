@@ -14,17 +14,28 @@ struct LeafspanIPadRootView: View {
     @EnvironmentObject private var purchases: LeafspanProPurchases
 
     private enum RootTextPrompt: Identifiable {
-        case newNote(parentURL: URL?)
-        case newFolder(parentURL: URL?)
-        case newMindMap(parentURL: URL?)
-        case rename(LeafspanDocument)
+        case newNote(parentURL: URL?, expectedRoot: URL?)
+        case newFolder(parentURL: URL?, expectedRoot: URL?)
+        case newMindMap(parentURL: URL?, expectedRoot: URL?)
+        case rename(IPadRootModalActionPolicy.AuthorizedDocumentRequest)
 
         var id: String {
             switch self {
             case .newNote: "newNote"
             case .newFolder: "newFolder"
             case .newMindMap: "newMindMap"
-            case .rename(let doc): "rename-\(doc.id)"
+            case .rename(let request): "rename-\(request.document.id)"
+            }
+        }
+
+        var expectedRoot: URL? {
+            switch self {
+            case .newNote(_, let root),
+                 .newFolder(_, let root),
+                 .newMindMap(_, let root):
+                return root
+            case .rename(let request):
+                return request.expectedRoot
             }
         }
 
@@ -55,8 +66,8 @@ struct LeafspanIPadRootView: View {
 
         func canConfirm(_ raw: String) -> Bool {
             switch self {
-            case .rename(let doc):
-                return IPadRootPromptValidation.canConfirmRename(raw, document: doc)
+            case .rename(let request):
+                return IPadRootPromptValidation.canConfirmRename(raw, document: request.document)
             case .newNote, .newFolder, .newMindMap:
                 return true
             }
@@ -67,11 +78,12 @@ struct LeafspanIPadRootView: View {
     @State private var textPromptInput = ""
     @State private var isCreatingHandwritten = false
     @State private var newHandwrittenTitle = ""
-    @State private var newFolderParentURL: URL?
+    @State private var handwrittenContext: IPadRootModalActionPolicy.ScopedDirectoryRequest?
+    @State private var importContext: IPadRootModalActionPolicy.ScopedDirectoryRequest?
     @State private var showsAppearancePopover = false
     @State private var showingProPaywall = false
     @State private var proPaywallFeature: LeafspanProFeature?
-    @State private var deletingDocument: LeafspanDocument?
+    @State private var deletingRequest: IPadRootModalActionPolicy.DeleteConfirmationRequest?
     @State private var pendingQuickOpenFollowUp: IPadQuickOpenFollowUp?
     @State private var pendingInitialDocumentURL: URL?
     @State private var hasSeenActiveScene = false
@@ -112,7 +124,7 @@ struct LeafspanIPadRootView: View {
                 || platform.isDocumentImporterPresented
                 || platform.isWorkspacePickerPresented
                 || platform.shareRequest != nil
-                || deletingDocument != nil
+                || deletingRequest != nil
                 || isAnyAppModalPresented
         )
     }
@@ -160,8 +172,18 @@ struct LeafspanIPadRootView: View {
                 }
         }
 
-        private var contentStack: some View {
-            ZStack {
+    private var contentStack: some View {
+        withRootSheetsAndDialogs(
+            withRootImporters(
+                withRootShortcutsAndLifecycle(
+                    withRootObservers(stageBody)
+                )
+            )
+        )
+    }
+
+    private var stageBody: some View {
+        ZStack {
             if workspace.root == nil && workspace.isRestoringWorkspace {
                 IPadWorkspaceRestoringView()
                     .transition(.opacity)
@@ -194,355 +216,71 @@ struct LeafspanIPadRootView: View {
                 }
                 .transition(.move(edge: .trailing).combined(with: .opacity))
             } else {
-                // Level 1: PDF Expert / Goodnotes-style Library & Function Hub
-                IPadLibraryHubView(
-                    onOpenDocument: { doc in
-                        withAnimation(.spring(response: 0.28, dampingFraction: 0.88)) {
-                            workspace.selectedDocument = doc
-                        }
-                    },
-                    onCreateNote: { parentURL in
-                        if let created = workspace.createNewNote(inDirectory: parentURL) {
-                            foundation.updateSession(document: created) { $0.presentationMode = .edit }
-                        }
-                    },
-                    onCreateHandwritten: { parentURL in
-                        Task {
-                            _ = await workspace.createNewHandwrittenNote(
-                                title: "",
-                                inDirectory: parentURL
-                            )
-                        }
-                    },
-                    onCreateMindMap: { parentURL in
-                        guard purchases.allows(.mindMap) else { proPaywallFeature = .mindMap; showingProPaywall = true; return }
-                        textPromptInput = ""
-                        activeTextPrompt = .newMindMap(parentURL: parentURL)
-                    },
-                    onCreateFolder: { parentURL in
-                        textPromptInput = ""
-                        activeTextPrompt = .newFolder(parentURL: parentURL)
-                    },
-                    onCreateStarterGuide: { parentURL in
-                        Task {
-                            _ = await workspace.createStarterGuide(inDirectory: parentURL)
-                        }
-                    },
-                    onImportFile: { parentURL in
-                        newFolderParentURL = parentURL
-                        platform.requestDocumentImporter()
-                    },
-                    onRenameDocument: { doc in
-                        let expectedRoot = workspace.root?.standardizedFileURL
-                        appLock.performAfterUnlock(
-                            forDocuments: [doc],
-                            batchReason: String(localized: "Unlock Leafspan to view your notes."),
-                            onDenied: { errorMessage in
-                                if let errorMessage, !errorMessage.isEmpty {
-                                    workspace.errorMessage = errorMessage
-                                }
-                            }
-                        ) {
-                            guard workspace.root?.standardizedFileURL == expectedRoot else { return }
-                            textPromptInput = doc.name
-                            activeTextPrompt = .rename(doc)
-                        }
-                    },
-                    onDeleteDocument: { doc in
-                        deletingDocument = doc
-                    },
-                    onShowProPaywall: { proPaywallFeature = nil; showingProPaywall = true }
-                )
-                .transition(.opacity)
+                libraryHubStage
+                    .transition(.opacity)
             }
         }
         .preferredColorScheme(appearance.preferredColorScheme)
-        .sheet(isPresented: $showingProPaywall, onDismiss: { proPaywallFeature = nil }) {
-            IPadProPaywallView(highlightedFeature: proPaywallFeature)
-                .environmentObject(purchases)
-                .environmentObject(appearance)
-        }
-        .sheet(isPresented: $platform.isSettingsPresented) {
-            IPadSettingsView()
-                .environmentObject(appearance)
-                .environmentObject(workspace)
-                .environmentObject(platform)
-                .environmentObject(purchases)
-                .preferredColorScheme(appearance.preferredColorScheme)
-        }
         .background(appearance.theme.canvas.ignoresSafeArea())
         .animation(.spring(response: 0.28, dampingFraction: 0.88), value: workspace.selectedDocument != nil)
         .animation(.spring(response: 0.28, dampingFraction: 0.88), value: workspace.root == nil)
-        .onChange(of: workspace.root) { _, _ in
-            syncFoundationWorkspaceBinding(clearPrimaryIfMissingRoot: true)
-        }
-        .onChange(of: workspace.documents) { _, _ in
-            syncFoundationWorkspaceBinding(clearPrimaryIfMissingRoot: false)
-            if let pendingURL = pendingInitialDocumentURL,
-               let matched = workspace.document(at: pendingURL) {
-                workspace.selectedDocument = matched
-                pendingInitialDocumentURL = nil
-            }
-        }
-        .onChange(of: workspace.hasCompletedFullScan) { _, completed in
-            if completed {
-                syncFoundationWorkspaceBinding(clearPrimaryIfMissingRoot: false)
-            }
-        }
-        .onAppear {
-            if let initialDocumentURL {
-                if let matched = workspace.document(at: initialDocumentURL) {
-                    workspace.selectedDocument = matched
-                } else {
-                    pendingInitialDocumentURL = initialDocumentURL
-                }
-            }
-        }
-        .onChange(of: workspace.selectedDocument?.id) { _, _ in
-            foundation.activatePrimary(workspace.selectedDocument)
-            if workspace.selectedDocument == nil {
-                if hasSeenActiveScene {
-                    scheduleReviewConsideration()
-                }
-            } else {
-                reviewPromptTask?.cancel()
-            }
-        }
-        .onChange(of: scenePhase) { _, newPhase in
-            if newPhase == .active {
-                if hasSeenActiveScene {
-                    scheduleReviewConsideration()
-                } else {
-                    hasSeenActiveScene = true
-                }
-            } else {
-                reviewPromptTask?.cancel()
-            }
-        }
-        .onDisappear {
-            reviewPromptTask?.cancel()
-        }
-        .onChange(of: platform.isAppearanceRequested) { _, requested in
-            guard requested else { return }
-            platform.isAppearanceRequested = false
-            showsAppearancePopover = true
-        }
-        .onChange(of: platform.shareCurrentDocumentTrigger) { _, _ in
-            if let doc = workspace.selectedDocument {
-                IPadLockedNotePrivacyPolicy.performProtectedShare(
-                    for: doc,
-                    workspace: workspace,
-                    appLock: appLock
-                ) { url in
-                    platform.share(url: url)
-                }
-            }
-        }
-        .userActivity("com.greyson.leafspan.viewDocument", element: workspace.selectedDocument?.url) { url, activity in
-            activity.title = url.deletingPathExtension().lastPathComponent
-            activity.isEligibleForHandoff = true
-            activity.userInfo = [
-                "fileName": url.lastPathComponent,
-                "path": url.standardizedFileURL.path
-            ]
-        }
-        .onContinueUserActivity("com.greyson.leafspan.viewDocument") { activity in
-            guard let fileName = activity.userInfo?["fileName"] as? String else { return }
-            if let match = workspace.flattenedOpenableDocuments.first(where: {
-                $0.url.lastPathComponent.caseInsensitiveCompare(fileName) == .orderedSame
-            }) {
-                workspace.selectDocument(at: match.url)
-            }
-        }
-        .modifier(IPadDeepLinkBridgeModifier(platform: platform, workspace: workspace))
-        .onChange(of: platform.isNewNoteRequested) { _, requested in
-            guard requested else { return }
-            platform.isNewNoteRequested = false
-            guard workspace.root != nil else {
-                platform.requestWorkspacePicker()
-                return
-            }
-            if let created = workspace.createNewNote(inDirectory: nil) {
-                foundation.updateSession(document: created) { $0.presentationMode = .edit }
-            }
-        }
-        .modifier(
-            IPadKeyboardShortcutBridge(
-                platform: platform,
-                workspace: workspace,
-                foundation: foundation,
-                onCreateHandwritten: {
-                    newFolderParentURL = nil
-                    newHandwrittenTitle = ""
-                    isCreatingHandwritten = true
-                }
-            )
-        )
-        .task { [foundation, appLock] in
-            workspace.onDocumentLocationChanged = { [weak foundation] oldURL, newURL in
-                foundation?.migrateDocumentLocation(from: oldURL, to: newURL)
-            }
-            workspace.onLockedDocumentsRestored = { [weak appLock] urls in
-                appLock?.restoreLocks(at: urls)
-            }
-            workspace.contentProtectedNotePathsProvider = { [weak appLock] in
-                appLock?.contentProtectedNotePaths ?? []
-            }
-            workspace.lockedNotePathsProvider = { [weak appLock] in
-                appLock?.lockedNotePaths ?? []
-            }
-            workspace.isAppLockEnabledProvider = { [weak appLock] in
-                appLock?.isEnabled ?? false
-            }
-            let args = ProcessInfo.processInfo.arguments
-            if let flagIndex = args.firstIndex(of: "-LEAFSPAN_UITEST_WORKSPACE"),
-               args.indices.contains(flagIndex + 1) {
-                let testPath = args[flagIndex + 1]
-                let testRoot = URL(fileURLWithPath: testPath, isDirectory: true)
-                workspace.openWorkspaceForUITest(testRoot)
-                if let mmIndex = args.firstIndex(of: "-LEAFSPAN_UITEST_MINDMAP_FILE"),
-                   args.indices.contains(mmIndex + 1) {
-                    let mmURL = testRoot.appendingPathComponent(args[mmIndex + 1])
-                    let mmDoc = LeafspanDocument(url: mmURL, kind: .markdown)
-                    foundation.updateSession(document: mmDoc) { $0.presentationMode = .mindMap }
-                }
-            } else {
-                workspace.restoreLastWorkspaceIfAvailable()
-            }
-        }
-        .background {
-            Color.clear
-                .fileImporter(
-                    isPresented: $platform.isDocumentImporterPresented,
-                    allowedContentTypes: [.item],
-                    allowsMultipleSelection: false
-                ) { result in
-                    let targetDirectory = newFolderParentURL
-                    newFolderParentURL = nil
-                    switch result {
-                    case .success(let urls):
-                        if let url = urls.first {
-                            workspace.importDocument(from: url, inDirectory: targetDirectory)
-                        }
-                    case .failure(let error):
-                        workspace.errorMessage = error.localizedDescription
-                    }
-                }
-        }
-        .background {
-            Color.clear
-                .fileImporter(
-                    isPresented: $platform.isWorkspacePickerPresented,
-                    allowedContentTypes: [.folder],
-                    allowsMultipleSelection: false
-                ) { result in
-                    switch result {
-                    case .success(let urls):
-                        if let url = urls.first {
-                            workspace.openWorkspace(url)
-                        }
-                    case .failure(let error):
-                        workspace.errorMessage = error.localizedDescription
-                    }
-                }
-        }
-        .sheet(item: $platform.shareRequest) { request in
-            IPadActivityView(items: request.items)
-        }
-        .onChange(of: platform.isQuickOpenPresented) { _, isPresented in
-            if isPresented { pendingQuickOpenFollowUp = nil }
-        }
-        .sheet(isPresented: $platform.isQuickOpenPresented, onDismiss: handleQuickOpenDismiss) {
-            quickOpenSheetContent
-        }
-        .sheet(item: $activeTextPrompt) { prompt in
-            IPadTextPromptSheet(
-                title: prompt.title,
-                placeholder: prompt.fieldPlaceholder,
-                confirmTitle: prompt.confirmTitle,
-                initialValue: textPromptInput,
-                validateInput: { prompt.canConfirm($0) },
-                onConfirm: { value in
-                    textPromptInput = ""
-                    activeTextPrompt = nil
-                    switch prompt {
-                    case .newNote(let parentURL):
-                        Task { @MainActor in
-                            await Task.yield()
-                            if let created = workspace.createNewNote(title: value, inDirectory: parentURL) {
-                                foundation.updateSession(document: created) { $0.presentationMode = .edit }
-                            }
-                        }
-                    case .newFolder(let parentURL):
-                        _ = workspace.createNewFolder(name: value, inDirectory: parentURL)
-                    case .newMindMap(let parentURL):
-                        Task { @MainActor in
-                            await Task.yield()
-                            if let created = workspace.createNewMindMap(title: value, inDirectory: parentURL) {
-                                foundation.updateSession(document: created) { $0.presentationMode = .mindMap }
-                            }
-                        }
-                    case .rename(let doc):
-                        workspace.renameDocument(doc, to: value)
-                    }
-                },
-                onCancel: {
-                    textPromptInput = ""
-                    activeTextPrompt = nil
-                }
-            )
-            .environmentObject(appearance)
-            .presentationDetents([.medium, .large])
-        }
-        .sheet(isPresented: $isCreatingHandwritten) {
-            IPadNewHandwrittenSheet(
-                initialTitle: newHandwrittenTitle,
-                onCreate: { title, mode, preset, orientation, starter in
-                    let parent = newFolderParentURL
-                    isCreatingHandwritten = false
-                    newHandwrittenTitle = ""
-                    newFolderParentURL = nil
-                    Task {
-                        _ = await workspace.createNewHandwrittenNote(
-                            title: title,
-                            canvasMode: mode,
-                            paperPreset: preset,
-                            orientation: orientation,
-                            starterTemplate: starter,
-                            inDirectory: parent
-                        )
-                    }
-                },
-                onCancel: {
-                    isCreatingHandwritten = false
-                    newHandwrittenTitle = ""
-                    newFolderParentURL = nil
-                }
-            )
-            .environmentObject(appearance)
-            .presentationDetents([.medium, .large])
-        }
-        .confirmationDialog(
-            String(localized: "Delete Document?"),
-            isPresented: isDeleteDialogPresented,
-            titleVisibility: .visible,
-            actions: deleteDialogActions,
-            message: deleteDialogMessage
-        )
     }
 
-    private var isDeleteDialogPresented: Binding<Bool> {
-        Binding(
-            get: { deletingDocument != nil },
-            set: { if !$0 { deletingDocument = nil } }
-        )
-    }
-
-    @ViewBuilder
-    private func deleteDialogActions() -> some View {
-        Button(String(localized: "Move to Trash"), role: .destructive) {
-            if let doc = deletingDocument {
-                let expectedRoot = workspace.root?.standardizedFileURL
+    private var libraryHubStage: some View {
+        IPadLibraryHubView(
+            onOpenDocument: { doc in
+                withAnimation(.spring(response: 0.28, dampingFraction: 0.88)) {
+                    workspace.selectedDocument = doc
+                }
+            },
+            onCreateNote: { parentURL in
+                guard !appLock.isLocked, workspace.root != nil else { return }
+                if let created = workspace.createNewNote(inDirectory: parentURL) {
+                    foundation.updateSession(document: created) { $0.presentationMode = .edit }
+                }
+            },
+            onCreateHandwritten: { parentURL in
+                guard !appLock.isLocked, let expectedRoot = workspace.root?.standardizedFileURL else { return }
+                Task {
+                    await IPadRootModalActionPolicy.performAsyncCreateHandwritten(
+                        title: "",
+                        canvasMode: .paged,
+                        paperPreset: .a4,
+                        orientation: .portrait,
+                        starterTemplate: .blank,
+                        parentURL: parentURL,
+                        expectedRoot: expectedRoot,
+                        workspace: workspace,
+                        appLock: appLock
+                    )
+                }
+            },
+            onCreateMindMap: { parentURL in
+                guard !appLock.isLocked, let expectedRoot = workspace.root?.standardizedFileURL else { return }
+                guard purchases.allows(.mindMap) else { proPaywallFeature = .mindMap; showingProPaywall = true; return }
+                textPromptInput = ""
+                activeTextPrompt = .newMindMap(parentURL: parentURL, expectedRoot: expectedRoot)
+            },
+            onCreateFolder: { parentURL in
+                guard !appLock.isLocked, let expectedRoot = workspace.root?.standardizedFileURL else { return }
+                textPromptInput = ""
+                activeTextPrompt = .newFolder(parentURL: parentURL, expectedRoot: expectedRoot)
+            },
+            onCreateStarterGuide: { parentURL in
+                guard !appLock.isLocked, let expectedRoot = workspace.root?.standardizedFileURL else { return }
+                Task {
+                    guard workspace.root?.standardizedFileURL == expectedRoot, !appLock.isLocked else { return }
+                    _ = await workspace.createStarterGuide(inDirectory: parentURL)
+                }
+            },
+            onImportFile: { parentURL in
+                guard !appLock.isLocked, let expectedRoot = workspace.root?.standardizedFileURL else { return }
+                importContext = .init(parentURL: parentURL, expectedRoot: expectedRoot)
+                platform.requestDocumentImporter()
+            },
+            onRenameDocument: { doc in
+                guard !appLock.isLocked, let expectedRoot = workspace.root?.standardizedFileURL else { return }
+                let wasProtected = !appLock.protectedDocumentURLs(in: [doc]).isEmpty
                 appLock.performAfterUnlock(
                     forDocuments: [doc],
                     batchReason: String(localized: "Unlock Leafspan to view your notes."),
@@ -552,21 +290,434 @@ struct LeafspanIPadRootView: View {
                         }
                     }
                 ) {
-                    guard workspace.root?.standardizedFileURL == expectedRoot else { return }
-                    workspace.deleteDocument(doc)
+                    let request = IPadRootModalActionPolicy.AuthorizedDocumentRequest(
+                        document: doc,
+                        expectedRoot: expectedRoot,
+                        authorizedEpoch: appLock.protectionEpoch,
+                        wasOneShotAuthorized: wasProtected
+                    )
+                    guard IPadRootModalActionPolicy.canCommitAuthorizedDocumentAction(
+                        request,
+                        currentRoot: workspace.root,
+                        isAppLocked: appLock.isLocked,
+                        currentProtectionEpoch: appLock.protectionEpoch,
+                        protectedDocumentURLs: appLock.protectedDocumentURLs(in: [doc])
+                    ) else { return }
+                    textPromptInput = doc.name
+                    activeTextPrompt = .rename(request)
+                }
+            },
+            onDeleteDocument: { doc in
+                guard !appLock.isLocked, let expectedRoot = workspace.root?.standardizedFileURL else { return }
+                deletingRequest = .init(document: doc, expectedRoot: expectedRoot)
+            },
+            onShowProPaywall: { proPaywallFeature = nil; showingProPaywall = true }
+        )
+    }
+
+    private func withRootObservers<Content: View>(_ content: Content) -> some View {
+        content
+            .onChange(of: workspace.root?.standardizedFileURL) { _, _ in
+                resetTransientModals(clearWorkspaceOverlays: true)
+                syncFoundationWorkspaceBinding(clearPrimaryIfMissingRoot: true)
+            }
+            .onChange(of: appLock.isLocked) { _, isLocked in
+                if isLocked {
+                    resetTransientModals(clearWorkspaceOverlays: true)
+                    platform.isQuickOpenPresented = false
+                    platform.isSettingsPresented = false
+                    platform.isDocumentImporterPresented = false
+                    platform.isWorkspacePickerPresented = false
                 }
             }
-            deletingDocument = nil
+            .onChange(of: appLock.contentProtectedNotePaths) { _, _ in
+                dismissStaleRenamePromptIfNeeded()
+            }
+            .onChange(of: appLock.protectionEpoch) { _, _ in
+                dismissStaleRenamePromptIfNeeded()
+            }
+            .onChange(of: workspace.documents) { _, _ in
+                syncFoundationWorkspaceBinding(clearPrimaryIfMissingRoot: false)
+                if let pendingURL = pendingInitialDocumentURL,
+                   let matched = workspace.document(at: pendingURL) {
+                    workspace.selectedDocument = matched
+                    pendingInitialDocumentURL = nil
+                }
+            }
+            .onChange(of: workspace.hasCompletedFullScan) { _, completed in
+                if completed {
+                    syncFoundationWorkspaceBinding(clearPrimaryIfMissingRoot: false)
+                }
+            }
+            .onAppear {
+                if let initialDocumentURL {
+                    if let matched = workspace.document(at: initialDocumentURL) {
+                        workspace.selectedDocument = matched
+                    } else {
+                        pendingInitialDocumentURL = initialDocumentURL
+                    }
+                }
+            }
+            .onChange(of: workspace.selectedDocument?.id) { _, _ in
+                foundation.activatePrimary(workspace.selectedDocument)
+                if workspace.selectedDocument == nil {
+                    if hasSeenActiveScene {
+                        scheduleReviewConsideration()
+                    }
+                } else {
+                    reviewPromptTask?.cancel()
+                }
+            }
+            .onChange(of: scenePhase) { _, newPhase in
+                if newPhase == .active {
+                    if hasSeenActiveScene {
+                        scheduleReviewConsideration()
+                    } else {
+                        hasSeenActiveScene = true
+                    }
+                } else {
+                    reviewPromptTask?.cancel()
+                }
+            }
+            .onDisappear {
+                reviewPromptTask?.cancel()
+            }
+    }
+
+    private func withRootShortcutsAndLifecycle<Content: View>(_ content: Content) -> some View {
+        content
+            .onChange(of: platform.isAppearanceRequested) { _, requested in
+                guard requested else { return }
+                platform.isAppearanceRequested = false
+                showsAppearancePopover = true
+            }
+            .onChange(of: platform.shareCurrentDocumentTrigger) { _, _ in
+                if let doc = workspace.selectedDocument {
+                    IPadLockedNotePrivacyPolicy.performProtectedShare(
+                        for: doc,
+                        workspace: workspace,
+                        appLock: appLock
+                    ) { url in
+                        platform.share(url: url)
+                    }
+                }
+            }
+            .userActivity("com.greyson.leafspan.viewDocument", element: workspace.selectedDocument?.url) { url, activity in
+                activity.title = url.deletingPathExtension().lastPathComponent
+                activity.isEligibleForHandoff = true
+                activity.userInfo = [
+                    "fileName": url.lastPathComponent,
+                    "path": url.standardizedFileURL.path
+                ]
+            }
+            .onContinueUserActivity("com.greyson.leafspan.viewDocument") { activity in
+                guard let fileName = activity.userInfo?["fileName"] as? String else { return }
+                if let match = workspace.flattenedOpenableDocuments.first(where: {
+                    $0.url.lastPathComponent.caseInsensitiveCompare(fileName) == .orderedSame
+                }) {
+                    workspace.selectDocument(at: match.url)
+                }
+            }
+            .modifier(IPadDeepLinkBridgeModifier(platform: platform, workspace: workspace))
+            .onChange(of: platform.isNewNoteRequested) { _, requested in
+                guard requested else { return }
+                platform.isNewNoteRequested = false
+                guard !appLock.isLocked else { return }
+                guard workspace.root != nil else {
+                    platform.requestWorkspacePicker()
+                    return
+                }
+                if let created = workspace.createNewNote(inDirectory: nil) {
+                    foundation.updateSession(document: created) { $0.presentationMode = .edit }
+                }
+            }
+            .modifier(
+                IPadKeyboardShortcutBridge(
+                    platform: platform,
+                    workspace: workspace,
+                    foundation: foundation,
+                    isAppLocked: appLock.isLocked,
+                    onCreateHandwritten: {
+                        guard !appLock.isLocked, let expectedRoot = workspace.root?.standardizedFileURL else { return }
+                        handwrittenContext = .init(parentURL: nil, expectedRoot: expectedRoot)
+                        newHandwrittenTitle = ""
+                        isCreatingHandwritten = true
+                    }
+                )
+            )
+            .task { [foundation, appLock] in
+                configureWorkspaceCallbacksAndRestore(foundation: foundation, appLock: appLock)
+            }
+    }
+
+    private func withRootImporters<Content: View>(_ content: Content) -> some View {
+        content
+            .background {
+                Color.clear
+                    .fileImporter(
+                        isPresented: $platform.isDocumentImporterPresented,
+                        allowedContentTypes: [.item],
+                        allowsMultipleSelection: false
+                    ) { result in
+                        let context = importContext
+                        importContext = nil
+                        guard IPadRootModalActionPolicy.isActionPermitted(
+                            expectedRoot: context?.expectedRoot ?? workspace.root?.standardizedFileURL,
+                            currentRoot: workspace.root,
+                            isAppLocked: appLock.isLocked
+                        ) else {
+                            return
+                        }
+                        switch result {
+                        case .success(let urls):
+                            if let url = urls.first {
+                                workspace.importDocument(from: url, inDirectory: context?.parentURL)
+                            }
+                        case .failure(let error):
+                            workspace.errorMessage = error.localizedDescription
+                        }
+                    }
+            }
+            .background {
+                Color.clear
+                    .fileImporter(
+                        isPresented: $platform.isWorkspacePickerPresented,
+                        allowedContentTypes: [.folder],
+                        allowsMultipleSelection: false
+                    ) { result in
+                        switch result {
+                        case .success(let urls):
+                            if let url = urls.first {
+                                workspace.openWorkspace(url)
+                            }
+                        case .failure(let error):
+                            workspace.errorMessage = error.localizedDescription
+                        }
+                    }
+            }
+    }
+
+    private func withRootSheetsAndDialogs<Content: View>(_ content: Content) -> some View {
+        content
+            .sheet(isPresented: $showingProPaywall, onDismiss: { proPaywallFeature = nil }) {
+                IPadProPaywallView(highlightedFeature: proPaywallFeature)
+                    .environmentObject(purchases)
+                    .environmentObject(appearance)
+            }
+            .sheet(isPresented: $platform.isSettingsPresented) {
+                IPadSettingsView()
+                    .environmentObject(appearance)
+                    .environmentObject(workspace)
+                    .environmentObject(platform)
+                    .environmentObject(purchases)
+                    .preferredColorScheme(appearance.preferredColorScheme)
+            }
+            .sheet(item: $platform.shareRequest) { request in
+                IPadActivityView(items: request.items)
+            }
+            .onChange(of: platform.isQuickOpenPresented) { _, isPresented in
+                if isPresented { pendingQuickOpenFollowUp = nil }
+            }
+            .sheet(isPresented: $platform.isQuickOpenPresented, onDismiss: handleQuickOpenDismiss) {
+                quickOpenSheetContent
+            }
+            .sheet(item: $activeTextPrompt) { prompt in
+                IPadTextPromptSheet(
+                    title: prompt.title,
+                    placeholder: prompt.fieldPlaceholder,
+                    confirmTitle: prompt.confirmTitle,
+                    initialValue: textPromptInput,
+                    validateInput: { prompt.canConfirm($0) },
+                    onConfirm: { value in
+                        confirmTextPrompt(prompt, value: value)
+                    },
+                    onCancel: {
+                        textPromptInput = ""
+                        activeTextPrompt = nil
+                    }
+                )
+                .environmentObject(appearance)
+                .presentationDetents([.medium, .large])
+            }
+            .sheet(isPresented: $isCreatingHandwritten) {
+                IPadNewHandwrittenSheet(
+                    initialTitle: newHandwrittenTitle,
+                    onCreate: { title, mode, preset, orientation, starter in
+                        let context = handwrittenContext
+                        isCreatingHandwritten = false
+                        newHandwrittenTitle = ""
+                        handwrittenContext = nil
+                        Task {
+                            await IPadRootModalActionPolicy.performAsyncCreateHandwritten(
+                                title: title,
+                                canvasMode: mode,
+                                paperPreset: preset,
+                                orientation: orientation,
+                                starterTemplate: starter,
+                                parentURL: context?.parentURL,
+                                expectedRoot: context?.expectedRoot,
+                                workspace: workspace,
+                                appLock: appLock
+                            )
+                        }
+                    },
+                    onCancel: {
+                        isCreatingHandwritten = false
+                        newHandwrittenTitle = ""
+                        handwrittenContext = nil
+                    }
+                )
+                .environmentObject(appearance)
+                .presentationDetents([.medium, .large])
+            }
+            .confirmationDialog(
+                String(localized: "Delete Document?"),
+                isPresented: isDeleteDialogPresented,
+                titleVisibility: .visible,
+                actions: deleteDialogActions,
+                message: deleteDialogMessage
+            )
+    }
+
+    private func configureWorkspaceCallbacksAndRestore(
+        foundation: IPadWorkspaceFoundationState,
+        appLock: IPadAppLockController
+    ) {
+        workspace.onDocumentLocationChanged = { [weak foundation] oldURL, newURL in
+            foundation?.migrateDocumentLocation(from: oldURL, to: newURL)
         }
-        Button(String(localized: "Cancel"), role: .cancel) { deletingDocument = nil }
+        workspace.onLockedDocumentsRestored = { [weak appLock] urls in
+            appLock?.restoreLocks(at: urls)
+        }
+        workspace.contentProtectedNotePathsProvider = { [weak appLock] in
+            appLock?.contentProtectedNotePaths ?? []
+        }
+        workspace.lockedNotePathsProvider = { [weak appLock] in
+            appLock?.lockedNotePaths ?? []
+        }
+        workspace.isAppLockEnabledProvider = { [weak appLock] in
+            appLock?.isEnabled ?? false
+        }
+        let args = ProcessInfo.processInfo.arguments
+        if let flagIndex = args.firstIndex(of: "-LEAFSPAN_UITEST_WORKSPACE"),
+           args.indices.contains(flagIndex + 1) {
+            let testPath = args[flagIndex + 1]
+            let testRoot = URL(fileURLWithPath: testPath, isDirectory: true)
+            workspace.openWorkspaceForUITest(testRoot)
+            if let mmIndex = args.firstIndex(of: "-LEAFSPAN_UITEST_MINDMAP_FILE"),
+               args.indices.contains(mmIndex + 1) {
+                let mmURL = testRoot.appendingPathComponent(args[mmIndex + 1])
+                let mmDoc = LeafspanDocument(url: mmURL, kind: .markdown)
+                foundation.updateSession(document: mmDoc) { $0.presentationMode = .mindMap }
+            }
+        } else {
+            workspace.restoreLastWorkspaceIfAvailable()
+        }
+    }
+
+    private var isDeleteDialogPresented: Binding<Bool> {
+        Binding(
+            get: { deletingRequest != nil },
+            set: { if !$0 { deletingRequest = nil } }
+        )
+    }
+
+    @ViewBuilder
+    private func deleteDialogActions() -> some View {
+        Button(String(localized: "Move to Trash"), role: .destructive) {
+            if let request = deletingRequest {
+                deletingRequest = nil
+                IPadRootModalActionPolicy.performProtectedDelete(
+                    request: request,
+                    workspace: workspace,
+                    appLock: appLock
+                )
+            }
+        }
+        Button(String(localized: "Cancel"), role: .cancel) { deletingRequest = nil }
     }
 
     @ViewBuilder
     private func deleteDialogMessage() -> some View {
-        if let doc = deletingDocument, doc.kind == .folder, !doc.children.isEmpty {
+        if let doc = deletingRequest?.document, doc.kind == .folder, !doc.children.isEmpty {
             Text(String(format: String(localized: "Folder \"%@\" contains %d items and will be moved to Recently Deleted."), doc.name, doc.children.count))
         } else {
-            Text(deletingDocument?.name ?? "")
+            Text(deletingRequest?.document.name ?? "")
+        }
+    }
+
+    private func resetTransientModals(clearWorkspaceOverlays: Bool) {
+        activeTextPrompt = nil
+        textPromptInput = ""
+        isCreatingHandwritten = false
+        newHandwrittenTitle = ""
+        handwrittenContext = nil
+        importContext = nil
+        deletingRequest = nil
+        pendingQuickOpenFollowUp = nil
+        if clearWorkspaceOverlays {
+            showsAppearancePopover = false
+            showingProPaywall = false
+            proPaywallFeature = nil
+        }
+    }
+
+    private func confirmTextPrompt(_ prompt: RootTextPrompt, value: String) {
+        textPromptInput = ""
+        activeTextPrompt = nil
+        guard IPadRootModalActionPolicy.isActionPermitted(
+            expectedRoot: prompt.expectedRoot,
+            currentRoot: workspace.root,
+            isAppLocked: appLock.isLocked
+        ) else {
+            return
+        }
+        switch prompt {
+        case .newNote(let parentURL, let expectedRoot):
+            Task { @MainActor in
+                await IPadRootModalActionPolicy.performAsyncCreateNote(
+                    title: value,
+                    parentURL: parentURL,
+                    expectedRoot: expectedRoot,
+                    workspace: workspace,
+                    foundation: foundation,
+                    appLock: appLock
+                )
+            }
+        case .newFolder(let parentURL, _):
+            _ = workspace.createNewFolder(name: value, inDirectory: parentURL)
+        case .newMindMap(let parentURL, let expectedRoot):
+            Task { @MainActor in
+                await IPadRootModalActionPolicy.performAsyncCreateMindMap(
+                    title: value,
+                    parentURL: parentURL,
+                    expectedRoot: expectedRoot,
+                    workspace: workspace,
+                    foundation: foundation,
+                    appLock: appLock
+                )
+            }
+        case .rename(let request):
+            IPadRootModalActionPolicy.performProtectedRename(
+                request: request,
+                newName: value,
+                workspace: workspace,
+                appLock: appLock
+            )
+        }
+    }
+
+    private func dismissStaleRenamePromptIfNeeded() {
+        if case .rename(let request) = activeTextPrompt,
+           IPadRootModalActionPolicy.shouldDismissAuthorizedDocumentModal(
+               request,
+               currentRoot: workspace.root,
+               isAppLocked: appLock.isLocked,
+               currentProtectionEpoch: appLock.protectionEpoch,
+               protectedDocumentURLs: appLock.protectedDocumentURLs(in: [request.document])
+           ) {
+            activeTextPrompt = nil
+            textPromptInput = ""
         }
     }
 
@@ -643,175 +794,5 @@ struct LeafspanIPadRootView: View {
                 .environmentObject(appearance)
                 .environmentObject(platform)
         }
-    }
-}
-
-enum IPadRootPromptValidation {
-    static func canConfirmRename(_ raw: String, document: LeafspanDocument) -> Bool {
-        LeafspanWorkspacePathUtilities.sanitizedRenameFilename(
-            raw,
-            originalFilename: document.url.lastPathComponent,
-            isFolder: document.kind == .folder
-        ) != nil
-    }
-}
-
-private struct IPadTextPromptSheet: View {
-    let title: String
-    let placeholder: String
-    let confirmTitle: String
-    let validateInput: (String) -> Bool
-    let onConfirm: (String) -> Void
-    let onCancel: () -> Void
-
-    @EnvironmentObject private var appearance: IPadAppearanceStore
-    @State private var text: String
-    @FocusState private var isFieldFocused: Bool
-
-    private var canSubmit: Bool {
-        validateInput(text)
-    }
-
-    init(
-        title: String,
-        placeholder: String,
-        confirmTitle: String,
-        initialValue: String,
-        validateInput: @escaping (String) -> Bool = { _ in true },
-        onConfirm: @escaping (String) -> Void,
-        onCancel: @escaping () -> Void
-    ) {
-        self.title = title
-        self.placeholder = placeholder
-        self.confirmTitle = confirmTitle
-        self.validateInput = validateInput
-        self.onConfirm = onConfirm
-        self.onCancel = onCancel
-        _text = State(initialValue: initialValue)
-    }
-
-    var body: some View {
-        NavigationStack {
-            Form {
-                Section {
-                    TextField(placeholder, text: $text)
-                        .focused($isFieldFocused)
-                        .accessibilityIdentifier("leafspan.prompt.textField")
-                        .submitLabel(.done)
-                        .onSubmit {
-                            if canSubmit {
-                                onConfirm(text)
-                            }
-                        }
-                }
-            }
-            .scrollContentBackground(.hidden)
-            .background(appearance.theme.canvas)
-            .navigationTitle(title)
-            .navigationBarTitleDisplayMode(.inline)
-            .onAppear {
-                isFieldFocused = true
-            }
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button(String(localized: "Cancel")) { onCancel() }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button(confirmTitle) { onConfirm(text) }
-                        .fontWeight(.semibold)
-                        .disabled(!canSubmit)
-                        .accessibilityIdentifier("leafspan.prompt.confirm")
-                }
-            }
-        }
-    }
-}
-
-private struct IPadWorkspaceRestoringView: View {
-    @EnvironmentObject private var appearance: IPadAppearanceStore
-
-    var body: some View {
-        VStack(spacing: 18) {
-            Image(systemName: "leaf.fill")
-                .font(.system(size: 34, weight: .medium))
-                .foregroundStyle(appearance.theme.accent)
-            ProgressView()
-                .controlSize(.regular)
-                .tint(appearance.theme.accent)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(appearance.theme.canvas.ignoresSafeArea())
-    }
-}
-
-private struct IPadWelcomeStudioView: View {
-    let onOpenWorkspace: () -> Void
-    @EnvironmentObject private var appearance: IPadAppearanceStore
-
-    var body: some View {
-        VStack(spacing: 28) {
-            Spacer()
-
-            ZStack {
-                RoundedRectangle(cornerRadius: 24, style: .continuous)
-                    .fill(appearance.theme.surface)
-                    .frame(width: 92, height: 92)
-                    .rotationEffect(.degrees(-7))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 24, style: .continuous)
-                            .strokeBorder(appearance.theme.hairline, lineWidth: 1)
-                    )
-
-                RoundedRectangle(cornerRadius: 24, style: .continuous)
-                    .fill(appearance.theme.canvas)
-                    .frame(width: 92, height: 92)
-                    .shadow(color: Color.black.opacity(0.07), radius: 16, y: 8)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 24, style: .continuous)
-                            .strokeBorder(appearance.theme.hairline, lineWidth: 1)
-                    )
-
-                Image(systemName: "leaf.fill")
-                    .font(.system(size: 36, weight: .medium))
-                    .foregroundStyle(appearance.theme.accent)
-            }
-
-            VStack(spacing: 10) {
-                Text("Leafspan")
-                    .font(.system(size: 34, weight: .bold, design: appearance.fontStyle.fontDesign))
-                    .tracking(-0.5)
-                    .foregroundStyle(appearance.theme.ink)
-
-                Text(String(localized: "Choose a folder from Files or iCloud Drive to start."))
-                    .font(.body)
-                    .foregroundStyle(appearance.theme.secondaryInk)
-                    .multilineTextAlignment(.center)
-                    .frame(maxWidth: 360)
-            }
-
-            Button(action: onOpenWorkspace) {
-                HStack(spacing: 8) {
-                    Image(systemName: "folder.badge.plus")
-                        .font(.system(size: 16, weight: .semibold))
-                    Text(String(localized: "Open Workspace…"))
-                        .font(.subheadline.weight(.semibold))
-                }
-                .foregroundStyle(Color.white)
-                .padding(.horizontal, 24)
-                .padding(.vertical, 13)
-                .background(
-                    Capsule(style: .continuous)
-                        .fill(appearance.theme.accent)
-                        .shadow(color: appearance.theme.accent.opacity(0.28), radius: 10, y: 4)
-                )
-            }
-            .buttonStyle(.plain)
-            .padding(.top, 4)
-
-            Spacer()
-        }
-        .padding(36)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(appearance.theme.canvas)
     }
 }

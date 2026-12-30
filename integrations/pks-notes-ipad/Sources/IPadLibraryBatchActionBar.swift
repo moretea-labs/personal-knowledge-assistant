@@ -51,19 +51,23 @@ struct IPadLibraryBatchActionBar: View {
                     .frame(width: 0.75, height: 18)
 
                 Button {
+                    guard !appLock.isLocked else { return }
                     let targets = selectedOpenableDocuments
                     guard !targets.isEmpty else { return }
                     let shouldUnfavorite = allSelectedAreFavorites
+                    var changedCount = 0
                     for doc in targets {
                         if shouldUnfavorite == workspace.isFavorite(doc) {
                             workspace.toggleFavorite(doc)
+                            changedCount += 1
                         }
                     }
-                    onShowToast(
-                        shouldUnfavorite
-                            ? String(format: String(localized: "Removed %d from Favorites"), targets.count)
-                            : String(format: String(localized: "Added %d to Favorites"), targets.count)
-                    )
+                    if let toast = IPadLibraryBatchPolicy.favoriteToast(
+                        changedCount: changedCount,
+                        unfavorited: shouldUnfavorite
+                    ) {
+                        onShowToast(toast)
+                    }
                 } label: {
                     Label(
                         allSelectedAreFavorites ? String(localized: "Unfavorite") : String(localized: "Favorite"),

@@ -167,4 +167,47 @@ final class LeafspanIPadLibraryDropTests: XCTestCase {
         )
         XCTAssertEqual(destinations.map(\.id), [siblingSimilarPrefix.id, otherFolder.id])
     }
+
+    func testBatchFavoriteToastUsesActualChangedCount() {
+        XCTAssertNil(IPadLibraryBatchPolicy.favoriteToast(changedCount: 0, unfavorited: false))
+        XCTAssertNil(IPadLibraryBatchPolicy.favoriteToast(changedCount: 0, unfavorited: true))
+        XCTAssertEqual(
+            IPadLibraryBatchPolicy.favoriteToast(changedCount: 1, unfavorited: false),
+            "Added 1 to Favorites"
+        )
+        XCTAssertEqual(
+            IPadLibraryBatchPolicy.favoriteToast(changedCount: 2, unfavorited: true),
+            "Removed 2 from Favorites"
+        )
+    }
+
+    func testDisplayedShortNoteDocumentsStrictPathMatchingWhenRootKnown() {
+        let root = URL(fileURLWithPath: "/tmp/ws")
+        let now = Date()
+        let folderANote = LeafspanShortNote(
+            id: "FolderA/note.md",
+            relativePath: "FolderA/note.md",
+            title: "note",
+            body: "A",
+            previewText: "A",
+            tags: [],
+            isPinned: false,
+            createdAt: now,
+            modifiedAt: now,
+            source: "quick-capture"
+        )
+        let folderBDoc = LeafspanDocument(
+            url: URL(fileURLWithPath: "/tmp/ws/FolderB/note.md"),
+            kind: .markdown
+        )
+
+        let resolved = IPadLibraryFeedControlsPolicy.displayedShortNoteDocuments(
+            notes: [folderANote],
+            documents: [folderBDoc],
+            filter: .all,
+            workspaceRoot: root,
+            protectedPaths: []
+        )
+        XCTAssertTrue(resolved.isEmpty)
+    }
 }

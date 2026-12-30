@@ -37,7 +37,7 @@ struct LocalImagePreview: View {
     @StateObject private var annotationSession = IPadImageAnnotationSessionState()
 
     private var isContentProtected: Bool {
-        appLock.isNoteContentProtected(url)
+        appLock.isLocked || appLock.isNoteContentProtected(url)
     }
 
     private var effectiveScale: CGFloat {
@@ -356,7 +356,7 @@ struct LocalImagePreview: View {
             (2, .blue, String(localized: "Blue")),
             (3, Color(red: 0.12, green: 0.15, blue: 0.20), String(localized: "Ink Black")),
         ]
-        let canSave = IPadImageAnnotationToolbarPolicy.canSave(
+        let canSave = !isContentProtected && IPadImageAnnotationToolbarPolicy.canSave(
             strokeCount: drawing.strokes.count,
             isSaving: isSavingAnnotation
         )
@@ -601,6 +601,11 @@ struct LocalImagePreview: View {
         let tokens = annotationSession.beginSaveGeneration()
         saveTask?.cancel()
         isSavingAnnotation = true
+        let ext = targetURL.pathExtension.lowercased()
+        let writesAnnotatedCopy = (ext != "png" && ext != "jpg" && ext != "jpeg")
+        let destinationURL = writesAnnotatedCopy
+            ? Self.availableAnnotatedPNGCopyURL(nextTo: targetURL)
+            : targetURL
         saveTask = Task { @MainActor in
             defer {
                 if annotationSession.saveGeneration == tokens.saveGeneration {
@@ -616,7 +621,7 @@ struct LocalImagePreview: View {
                     baseImage: baseImage,
                     drawing: currentDrawing,
                     overlaySize: overlaySize,
-                    pathExtension: targetURL.pathExtension
+                    pathExtension: writesAnnotatedCopy ? "png" : targetURL.pathExtension
                 )
             }.value
             let canCommit = LeafspanImageAnnotationSavePolicy.canCommitSave(
@@ -636,9 +641,13 @@ struct LocalImagePreview: View {
             }
             do {
                 try await Task.detached(priority: .userInitiated) {
-                    try Self.writeCoordinatedImageData(data, to: targetURL)
+                    try Self.writeCoordinatedImageData(
+                        data,
+                        to: destinationURL,
+                        allowCreate: writesAnnotatedCopy
+                    )
                 }.value
-                IPadShelfThumbnailCache.shared.invalidate(url: targetURL)
+                IPadShelfThumbnailCache.shared.invalidate(url: destinationURL)
                 guard LeafspanImageAnnotationSavePolicy.canCommitSave(
                     isCancelled: Task.isCancelled,
                     isSessionCurrent: annotationSession.isSaveCurrent(
@@ -649,7 +658,11 @@ struct LocalImagePreview: View {
                     expectedWorkspaceRoot: expectedRoot,
                     currentWorkspaceRoot: workspace.root
                 ) else { return }
-                loadedImage = rendered
+                if !writesAnnotatedCopy {
+                    loadedImage = rendered
+                } else {
+                    workspace.registerCreatedDocument(at: destinationURL, kind: .image, selectImmediately: false)
+                }
                 drawing = PKDrawing()
                 drawingHistory.reset()
                 withAnimation(.spring(response: 0.24, dampingFraction: 0.85)) {
@@ -702,7 +715,37 @@ struct LocalImagePreview: View {
         return (rendered, data)
     }
 
-    private nonisolated static func writeCoordinatedImageData(_ data: Data, to targetURL: URL) throws {
+    private nonisolated static func availableAnnotatedPNGCopyURL(
+        nextTo url: URL,
+        fileManager: FileManager = .default
+    ) -> URL {
+        let directory = url.deletingLastPathComponent()
+        let stem = url.deletingPathExtension().lastPathComponent
+        let base = directory.appendingPathComponent("\(stem) Annotated").appendingPathExtension("png")
+        if !fileManager.fileExists(atPath: base.path) && !LeafspanPathSecurity.isSymbolicLink(at: base, fileManager: fileManager) {
+            return base
+        }
+        var suffix = 2
+        while true {
+            let candidate = directory.appendingPathComponent("\(stem) Annotated \(suffix)").appendingPathExtension("png")
+            if !fileManager.fileExists(atPath: candidate.path) && !LeafspanPathSecurity.isSymbolicLink(at: candidate, fileManager: fileManager) {
+                return candidate
+            }
+            suffix += 1
+        }
+    }
+
+    private nonisolated static func writeCoordinatedImageData(
+        _ data: Data,
+        to targetURL: URL,
+        allowCreate: Bool = false
+    ) throws {
+        guard !LeafspanPathSecurity.isSymbolicLink(at: targetURL) else {
+            throw CocoaError(.fileWriteNoPermission)
+        }
+        if !allowCreate && !FileManager.default.fileExists(atPath: targetURL.path) {
+            throw CocoaError(.fileNoSuchFile)
+        }
         let scoped = targetURL.startAccessingSecurityScopedResource()
         defer {
             if scoped {

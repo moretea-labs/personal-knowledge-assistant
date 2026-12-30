@@ -830,15 +830,23 @@ enum IPadShortNotePromoteCoordinator {
         _ document: LeafspanDocument,
         selectImmediately: Bool = true,
         workspace: IPadWorkspaceCoordinator,
-        appLock: IPadAppLockController? = nil
+        appLock: IPadAppLockController? = nil,
+        wasOneShotAuthorized: Bool = false,
+        authorizedEpoch: UInt64? = nil
     ) async -> LeafspanDocument? {
         guard let currentRoot = workspace.root else { return nil }
         let expectedRoot = currentRoot.standardizedFileURL
         do {
             await IPadWorkspaceSaveLifecycle.flushPendingEditsAndWait(for: document)
+            let isProtectionAllowed: Bool = {
+                guard let appLock else { return true }
+                if appLock.isLocked { return false }
+                if let authorizedEpoch, appLock.protectionEpoch != authorizedEpoch { return false }
+                return wasOneShotAuthorized || !appLock.isNoteContentProtected(document.url)
+            }()
             guard !Task.isCancelled,
                   workspace.root?.standardizedFileURL == expectedRoot,
-                  !(appLock?.isNoteContentProtected(document.url) ?? false) else {
+                  isProtectionAllowed else {
                 return nil
             }
             let isSourceLocked = !IPadLockedNotePrivacyPolicy.trashedLockedRelativePaths(

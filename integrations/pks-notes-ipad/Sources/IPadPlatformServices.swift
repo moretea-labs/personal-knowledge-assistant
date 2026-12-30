@@ -443,6 +443,7 @@ struct IPadKeyboardShortcutBridge: ViewModifier {
     @ObservedObject var platform: IPadPlatformServices
     @ObservedObject var workspace: IPadWorkspaceCoordinator
     @ObservedObject var foundation: IPadWorkspaceFoundationState
+    var isAppLocked: Bool = false
     let onCreateHandwritten: () -> Void
 
     func body(content: Content) -> some View {
@@ -450,6 +451,7 @@ struct IPadKeyboardShortcutBridge: ViewModifier {
             .onChange(of: platform.isNewHandwrittenRequested) { _, requested in
                 guard requested else { return }
                 platform.isNewHandwrittenRequested = false
+                guard !isAppLocked else { return }
                 guard workspace.root != nil else {
                     platform.requestWorkspacePicker()
                     return
@@ -457,6 +459,7 @@ struct IPadKeyboardShortcutBridge: ViewModifier {
                 onCreateHandwritten()
             }
             .onChange(of: platform.closeActiveTabTrigger) { _, _ in
+                guard !isAppLocked else { return }
                 if let current = workspace.selectedDocument {
                     withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
                         if foundation.interaction.companionDocumentID == current.id {
@@ -467,6 +470,7 @@ struct IPadKeyboardShortcutBridge: ViewModifier {
                 }
             }
             .onChange(of: platform.switchTabRequest) { _, req in
+                guard !isAppLocked else { return }
                 guard let req, workspace.openTabs.count >= 2,
                       let current = workspace.selectedDocument,
                       let idx = workspace.openTabs.firstIndex(where: { $0.id == current.id }) else { return }

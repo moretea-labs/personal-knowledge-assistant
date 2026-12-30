@@ -116,7 +116,7 @@ enum IPadLibraryFeedControlsPolicy {
             let doc: LeafspanDocument?
             if let rootStd {
                 let targetPath = rootStd.appendingPathComponent(note.relativePath).standardizedFileURL.path
-                doc = byPath[targetPath] ?? byFilename[URL(fileURLWithPath: note.relativePath).lastPathComponent]
+                doc = byPath[targetPath]
             } else {
                 doc = byFilename[URL(fileURLWithPath: note.relativePath).lastPathComponent]
             }
@@ -130,6 +130,14 @@ enum IPadLibraryFeedControlsPolicy {
 
 /// Pure selection and destination-filtering rules for batch operations in the iPad Library Hub.
 enum IPadLibraryBatchPolicy {
+    /// Formats the batch favorite/unfavorite toast using the actual number of toggled items.
+    static func favoriteToast(changedCount: Int, unfavorited: Bool) -> String? {
+        guard changedCount > 0 else { return nil }
+        return unfavorited
+            ? String(format: String(localized: "Removed %d from Favorites"), changedCount)
+            : String(format: String(localized: "Added %d to Favorites"), changedCount)
+    }
+
     /// Returns all selected items that can be moved between folders (openable documents and folders).
     static func movableDocuments(from selectedDocuments: [LeafspanDocument]) -> [LeafspanDocument] {
         selectedDocuments.filter { $0.kind.opensInsideLeafspan || $0.kind == .folder }
@@ -172,6 +180,7 @@ enum IPadLibraryBatchPolicy {
         appLock: IPadAppLockController,
         onShowToast: @escaping @MainActor (String) -> Void
     ) -> Bool {
+        guard !appLock.isLocked else { return false }
         let partitioned = appLock.partitionDocumentsByProtection(moveDocs)
         var unlockedMovedCount = 0
         for doc in partitioned.unlocked where workspace.moveDocument(doc, toFolder: destination) {
@@ -200,7 +209,7 @@ enum IPadLibraryBatchPolicy {
                 }
             }
         ) {
-            guard workspace.root?.standardizedFileURL == expectedRootStd else { return }
+            guard !appLock.isLocked, workspace.root?.standardizedFileURL == expectedRootStd else { return }
             var protectedMovedCount = 0
             for doc in partitioned.protected where workspace.moveDocument(doc, toFolder: destination) {
                 protectedMovedCount += 1
@@ -270,7 +279,7 @@ enum IPadLibraryBatchPolicy {
         onExitSelectionMode: @escaping @MainActor () -> Void,
         onShowToast: @escaping @MainActor (String) -> Void
     ) {
-        guard let expectedRoot = workspace.root?.standardizedFileURL else { return }
+        guard !appLock.isLocked, let expectedRoot = workspace.root?.standardizedFileURL else { return }
         let partitioned = appLock.partitionDocumentsByProtection(items)
         var unlockedProcessedIDs = Set<String>()
         for item in partitioned.unlocked where perform(item) {
@@ -300,14 +309,24 @@ enum IPadLibraryBatchPolicy {
                 }
             }
         ) {
-            guard workspace.root?.standardizedFileURL == expectedRoot else { return }
-            var protectedProcessedCount = 0
+            guard !appLock.isLocked, workspace.root?.standardizedFileURL == expectedRoot else { return }
+            var protectedProcessedIDs = Set<String>()
             for item in partitioned.protected where perform(item) {
-                protectedProcessedCount += 1
+                protectedProcessedIDs.insert(item.id)
             }
-            onExitSelectionMode()
-            if protectedProcessedCount > 0 {
-                onShowToast(toastFormatter(protectedProcessedCount))
+            if !protectedProcessedIDs.isEmpty {
+                onProcessedDocumentIDs(protectedProcessedIDs)
+            }
+            let failedCount = partitioned.protected.count - protectedProcessedIDs.count
+            if failedCount == 0 {
+                onExitSelectionMode()
+                if !protectedProcessedIDs.isEmpty {
+                    onShowToast(toastFormatter(protectedProcessedIDs.count))
+                }
+            } else if !protectedProcessedIDs.isEmpty {
+                onShowToast(toastFormatter(protectedProcessedIDs.count))
+            } else {
+                onShowToast(CocoaError(.fileWriteUnknown).localizedDescription)
             }
         }
     }

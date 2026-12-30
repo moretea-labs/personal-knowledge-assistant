@@ -632,7 +632,7 @@ struct IPadLibraryHubView: View {
         onto targetFolderURL: URL?,
         destinationName: String
     ) -> Bool {
-        guard let root = workspace.root else { return false }
+        guard let root = workspace.root, !appLock.isLocked else { return false }
         let destination = targetFolderURL ?? root
         let uniqueURLs = IPadLibraryDropPolicy.deduplicatedURLs(urls)
         var moveDocs: [LeafspanDocument] = []

@@ -1789,7 +1789,7 @@ final class LeafspanIPadAppLockTests: XCTestCase {
         let didUnlock = await controller.unlockNote(at: opmlURL, title: "SwitchPlan")
         XCTAssertTrue(didUnlock)
         IPadExternalMindMapImportDraftCache.shared.save(
-            markdown: "# Switch\n",
+            markdown: "# Switch\n- Body\n",
             baselineMarkdown: "# Switch\n",
             images: [],
             for: opmlURL
@@ -1805,14 +1805,19 @@ final class LeafspanIPadAppLockTests: XCTestCase {
             expectedRoot: rootA
         )
         workspace.openWorkspaceForUITest(rootB)
-        let destination = try await importResult
-
-        XCTAssertTrue(fm.fileExists(atPath: destination.path))
-        XCTAssertTrue(controller.isNoteLocked(destination))
-        XCTAssertNil(IPadExternalMindMapImportDraftCache.shared.draft(for: opmlURL))
-        XCTAssertEqual(workspace.root?.standardizedFileURL, rootB.standardizedFileURL)
-        if workspace.selectedDocument?.url.standardizedFileURL == destination.standardizedFileURL {
-            XCTFail("Expected switched workspace B not to select imported note from workspace A")
+        do {
+            let destination = try await importResult
+            XCTAssertTrue(fm.fileExists(atPath: destination.path))
+            XCTAssertTrue(controller.isNoteLocked(destination))
+            XCTAssertNil(IPadExternalMindMapImportDraftCache.shared.draft(for: opmlURL))
+            XCTAssertEqual(workspace.root?.standardizedFileURL, rootB.standardizedFileURL)
+            if workspace.selectedDocument?.url.standardizedFileURL == destination.standardizedFileURL {
+                XCTFail("Expected switched workspace B not to select imported note from workspace A")
+            }
+        } catch is CancellationError {
+            XCTAssertEqual(workspace.root?.standardizedFileURL, rootB.standardizedFileURL)
+            XCTAssertTrue(controller.isNoteLocked(opmlURL))
+            XCTAssertNotNil(IPadExternalMindMapImportDraftCache.shared.draft(for: opmlURL))
         }
     }
 
@@ -2046,11 +2051,14 @@ final class LeafspanIPadAppLockTests: XCTestCase {
                 forDocuments: [docA],
                 batchReason: "Unlock Leafspan to view your notes."
             ) {
+                let authorizedEpoch = controller.protectionEpoch
                 Task { @MainActor in
                     let result = await workspace.promoteShortNote(
                         docA,
                         selectImmediately: false,
-                        appLock: controller
+                        appLock: controller,
+                        wasOneShotAuthorized: true,
+                        authorizedEpoch: authorizedEpoch
                     )
                     continuation.resume(returning: result)
                 }
@@ -3708,5 +3716,282 @@ final class LeafspanIPadAppLockTests: XCTestCase {
             setScrollToHeadingID: { _ in }
         )
         XCTAssertNil(workspace.selectedDocument)
+    }
+
+    func testRootModalActionPolicyGuardsRenameDeleteAndAsyncCreationAgainstAppLockAndWorkspaceSwitch() async throws {
+        let fm = FileManager.default
+        let rootA = fm.temporaryDirectory.appendingPathComponent("leafspan-root-modal-a-\(UUID().uuidString)", isDirectory: true)
+        let rootB = fm.temporaryDirectory.appendingPathComponent("leafspan-root-modal-b-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: rootA, withIntermediateDirectories: true)
+        try fm.createDirectory(at: rootB, withIntermediateDirectories: true)
+        defer {
+            try? fm.removeItem(at: rootA)
+            try? fm.removeItem(at: rootB)
+        }
+
+        let noteAURL = rootA.appendingPathComponent("Alpha.md")
+        let lockedNoteAURL = rootA.appendingPathComponent("Secret.md")
+        let folderAURL = rootA.appendingPathComponent("PrivateFolder", isDirectory: true)
+        let nestedLockedURL = folderAURL.appendingPathComponent("NestedSecret.md")
+        try fm.createDirectory(at: folderAURL, withIntermediateDirectories: true)
+        try Data("# Alpha\n".utf8).write(to: noteAURL)
+        try Data("# Secret\n".utf8).write(to: lockedNoteAURL)
+        try Data("# NestedSecret\n".utf8).write(to: nestedLockedURL)
+
+        let noteADoc = LeafspanDocument(url: noteAURL, kind: .markdown, modifiedAt: Date())
+        let lockedNoteDoc = LeafspanDocument(url: lockedNoteAURL, kind: .markdown, modifiedAt: Date())
+        let folderADoc = LeafspanDocument(url: folderAURL, kind: .folder, children: [
+            LeafspanDocument(url: nestedLockedURL, kind: .markdown, modifiedAt: Date())
+        ], modifiedAt: Date())
+
+        let controller = makeController()
+        evaluator.nextResult = .authenticated
+        let didLockNote = await controller.toggleNoteLock(for: lockedNoteAURL, title: "Secret")
+        let didLockNested = await controller.toggleNoteLock(for: nestedLockedURL, title: "NestedSecret")
+        XCTAssertTrue(didLockNote)
+        XCTAssertTrue(didLockNested)
+
+        let workspace = IPadWorkspaceCoordinator()
+        workspace.openWorkspaceForUITest(rootA)
+        let foundation = IPadWorkspaceFoundationState()
+
+        // 1) Locked note/folder rename fails closed without authorization, and succeeds when one-shot authorized unless protection epoch advances.
+        let unauthorizedLockedNote = IPadRootModalActionPolicy.AuthorizedDocumentRequest(
+            document: lockedNoteDoc,
+            expectedRoot: rootA,
+            authorizedEpoch: controller.protectionEpoch,
+            wasOneShotAuthorized: false
+        )
+        XCTAssertTrue(
+            IPadRootModalActionPolicy.shouldDismissAuthorizedDocumentModal(
+                unauthorizedLockedNote,
+                currentRoot: workspace.root,
+                isAppLocked: controller.isLocked,
+                currentProtectionEpoch: controller.protectionEpoch,
+                protectedDocumentURLs: controller.protectedDocumentURLs(in: [lockedNoteDoc])
+            )
+        )
+        XCTAssertFalse(
+            IPadRootModalActionPolicy.performProtectedRename(
+                request: unauthorizedLockedNote,
+                newName: "RenamedSecret",
+                workspace: workspace,
+                appLock: controller
+            )
+        )
+        XCTAssertTrue(fm.fileExists(atPath: lockedNoteAURL.path))
+
+        let unauthorizedLockedFolder = IPadRootModalActionPolicy.AuthorizedDocumentRequest(
+            document: folderADoc,
+            expectedRoot: rootA,
+            authorizedEpoch: controller.protectionEpoch,
+            wasOneShotAuthorized: false
+        )
+        XCTAssertFalse(
+            IPadRootModalActionPolicy.performProtectedRename(
+                request: unauthorizedLockedFolder,
+                newName: "RenamedFolder",
+                workspace: workspace,
+                appLock: controller
+            )
+        )
+        XCTAssertTrue(fm.fileExists(atPath: folderAURL.path))
+
+        let oneShotLockedNote = IPadRootModalActionPolicy.AuthorizedDocumentRequest(
+            document: lockedNoteDoc,
+            expectedRoot: rootA,
+            authorizedEpoch: controller.protectionEpoch,
+            wasOneShotAuthorized: true
+        )
+        XCTAssertFalse(
+            IPadRootModalActionPolicy.shouldDismissAuthorizedDocumentModal(
+                oneShotLockedNote,
+                currentRoot: workspace.root,
+                isAppLocked: controller.isLocked,
+                currentProtectionEpoch: controller.protectionEpoch,
+                protectedDocumentURLs: controller.protectedDocumentURLs(in: [lockedNoteDoc])
+            )
+        )
+        controller.lockAllNotesNow()
+        XCTAssertTrue(
+            IPadRootModalActionPolicy.shouldDismissAuthorizedDocumentModal(
+                oneShotLockedNote,
+                currentRoot: workspace.root,
+                isAppLocked: controller.isLocked,
+                currentProtectionEpoch: controller.protectionEpoch,
+                protectedDocumentURLs: controller.protectedDocumentURLs(in: [lockedNoteDoc])
+            )
+        )
+        XCTAssertFalse(
+            IPadRootModalActionPolicy.performProtectedRename(
+                request: oneShotLockedNote,
+                newName: "RenamedAfterRelock",
+                workspace: workspace,
+                appLock: controller
+            )
+        )
+
+        // 2) Workspace switch blocks rename even for an unlocked note.
+        let unlockedAlphaRequest = IPadRootModalActionPolicy.AuthorizedDocumentRequest(
+            document: noteADoc,
+            expectedRoot: rootB,
+            authorizedEpoch: controller.protectionEpoch,
+            wasOneShotAuthorized: false
+        )
+        XCTAssertFalse(
+            IPadRootModalActionPolicy.performProtectedRename(
+                request: unlockedAlphaRequest,
+                newName: "MovedAlpha",
+                workspace: workspace,
+                appLock: controller
+            )
+        )
+        XCTAssertTrue(fm.fileExists(atPath: noteAURL.path))
+
+        // 3) Global AppLock blocks rename, delete, and async creation helpers.
+        let enabledAppLock = await controller.setAppLockEnabled(true)
+        XCTAssertTrue(enabledAppLock)
+        controller.lockNow()
+
+        let unlockedRootARequest = IPadRootModalActionPolicy.AuthorizedDocumentRequest(
+            document: noteADoc,
+            expectedRoot: rootA,
+            authorizedEpoch: controller.protectionEpoch,
+            wasOneShotAuthorized: false
+        )
+        XCTAssertFalse(
+            IPadRootModalActionPolicy.performProtectedRename(
+                request: unlockedRootARequest,
+                newName: "LockedGlobalRename",
+                workspace: workspace,
+                appLock: controller
+            )
+        )
+        XCTAssertTrue(fm.fileExists(atPath: noteAURL.path))
+
+        IPadRootModalActionPolicy.performProtectedDelete(
+            request: .init(document: noteADoc, expectedRoot: rootA),
+            workspace: workspace,
+            appLock: controller
+        )
+        XCTAssertTrue(fm.fileExists(atPath: noteAURL.path))
+
+        await IPadRootModalActionPolicy.performAsyncCreateNote(
+            title: "BlockedNote",
+            parentURL: rootA,
+            expectedRoot: rootA,
+            workspace: workspace,
+            foundation: foundation,
+            appLock: controller
+        )
+        await IPadRootModalActionPolicy.performAsyncCreateMindMap(
+            title: "BlockedMap",
+            parentURL: rootA,
+            expectedRoot: rootA,
+            workspace: workspace,
+            foundation: foundation,
+            appLock: controller
+        )
+        await IPadRootModalActionPolicy.performAsyncCreateHandwritten(
+            title: "BlockedSketch",
+            canvasMode: .paged,
+            paperPreset: .a4,
+            orientation: .portrait,
+            starterTemplate: .blank,
+            parentURL: rootA,
+            expectedRoot: rootA,
+            workspace: workspace,
+            appLock: controller
+        )
+        XCTAssertFalse(fm.fileExists(atPath: rootA.appendingPathComponent("BlockedNote.md").path))
+        XCTAssertFalse(fm.fileExists(atPath: rootA.appendingPathComponent("BlockedMap.md").path))
+        XCTAssertFalse(fm.fileExists(atPath: rootA.appendingPathComponent("BlockedSketch.leafnote").path))
+
+        // 4) Stale expectedRoot blocks async creations and delete even when unlocked.
+        let unlockedApp = await controller.unlock()
+        XCTAssertTrue(unlockedApp)
+
+        IPadRootModalActionPolicy.performProtectedDelete(
+            request: .init(document: noteADoc, expectedRoot: rootB),
+            workspace: workspace,
+            appLock: controller
+        )
+        XCTAssertTrue(fm.fileExists(atPath: noteAURL.path))
+
+        await IPadRootModalActionPolicy.performAsyncCreateNote(
+            title: "WrongRootNote",
+            parentURL: rootA,
+            expectedRoot: rootB,
+            workspace: workspace,
+            foundation: foundation,
+            appLock: controller
+        )
+        XCTAssertFalse(fm.fileExists(atPath: rootA.appendingPathComponent("WrongRootNote.md").path))
+
+        // 5) Unlocked and matching expectedRoot succeeds cleanly for rename, async create, and delete (including one-shot locked delete).
+        let validAlphaRequest = IPadRootModalActionPolicy.AuthorizedDocumentRequest(
+            document: noteADoc,
+            expectedRoot: rootA,
+            authorizedEpoch: controller.protectionEpoch,
+            wasOneShotAuthorized: false
+        )
+        XCTAssertTrue(
+            IPadRootModalActionPolicy.performProtectedRename(
+                request: validAlphaRequest,
+                newName: "AlphaRenamed",
+                workspace: workspace,
+                appLock: controller
+            )
+        )
+        let renamedURL = rootA.appendingPathComponent("AlphaRenamed.md")
+        XCTAssertTrue(fm.fileExists(atPath: renamedURL.path))
+
+        let validLockedRenameRequest = IPadRootModalActionPolicy.AuthorizedDocumentRequest(
+            document: lockedNoteDoc,
+            expectedRoot: rootA,
+            authorizedEpoch: controller.protectionEpoch,
+            wasOneShotAuthorized: true
+        )
+        XCTAssertTrue(
+            IPadRootModalActionPolicy.performProtectedRename(
+                request: validLockedRenameRequest,
+                newName: "SecretRenamed",
+                workspace: workspace,
+                appLock: controller
+            )
+        )
+        let renamedSecretURL = rootA.appendingPathComponent("SecretRenamed.md")
+        XCTAssertTrue(fm.fileExists(atPath: renamedSecretURL.path))
+
+        await IPadRootModalActionPolicy.performAsyncCreateNote(
+            title: "ValidNote",
+            parentURL: rootA,
+            expectedRoot: rootA,
+            workspace: workspace,
+            foundation: foundation,
+            appLock: controller
+        )
+        let validNoteURL = rootA.appendingPathComponent("ValidNote.md")
+        XCTAssertTrue(fm.fileExists(atPath: validNoteURL.path))
+
+        let validDoc = LeafspanDocument(url: validNoteURL, kind: .markdown, modifiedAt: Date())
+        IPadRootModalActionPolicy.performProtectedDelete(
+            request: .init(document: validDoc, expectedRoot: rootA),
+            workspace: workspace,
+            appLock: controller
+        )
+        XCTAssertFalse(fm.fileExists(atPath: validNoteURL.path))
+
+        let renamedSecretDoc = LeafspanDocument(url: renamedSecretURL, kind: .markdown, modifiedAt: Date())
+        evaluator.nextResult = .authenticated
+        IPadRootModalActionPolicy.performProtectedDelete(
+            request: .init(document: renamedSecretDoc, expectedRoot: rootA),
+            workspace: workspace,
+            appLock: controller
+        )
+        for _ in 0..<20 where fm.fileExists(atPath: renamedSecretURL.path) {
+            try? await Task.sleep(for: .milliseconds(25))
+        }
+        XCTAssertFalse(fm.fileExists(atPath: renamedSecretURL.path))
     }
 }

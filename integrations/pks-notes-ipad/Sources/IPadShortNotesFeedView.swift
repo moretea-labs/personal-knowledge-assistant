@@ -498,12 +498,18 @@ struct IPadShortNotesFeedView: View {
     }
 
     private func performPromote(for doc: LeafspanDocument) {
+        let wasProtected = appLock.isNoteContentProtected(doc.url)
         performGuardedItemUnlock(for: doc) { expectedRoot in
+            let authorizedEpoch = appLock.protectionEpoch
             Task {
                 defer { mutationGate.endItemMutation(doc.url) }
                 let priorError = workspace.errorMessage
                 guard let promotedDoc = await workspace.promoteShortNote(
-                    doc, selectImmediately: false, appLock: appLock
+                    doc,
+                    selectImmediately: false,
+                    appLock: appLock,
+                    wasOneShotAuthorized: wasProtected,
+                    authorizedEpoch: authorizedEpoch
                 ), workspace.root?.standardizedFileURL == expectedRoot else { return }
                 mergeSelection.remove(doc.url.standardizedFileURL)
                 guard !appLock.isNoteContentProtected(doc.url),

@@ -932,13 +932,17 @@ final class IPadWorkspaceCoordinator: ObservableObject {
     func promoteShortNote(
         _ document: LeafspanDocument,
         selectImmediately: Bool = true,
-        appLock: IPadAppLockController? = nil
+        appLock: IPadAppLockController? = nil,
+        wasOneShotAuthorized: Bool = false,
+        authorizedEpoch: UInt64? = nil
     ) async -> LeafspanDocument? {
         await IPadShortNotePromoteCoordinator.performPromoteToLongNote(
             document,
             selectImmediately: selectImmediately,
             workspace: self,
-            appLock: appLock
+            appLock: appLock,
+            wasOneShotAuthorized: wasOneShotAuthorized,
+            authorizedEpoch: authorizedEpoch
         )
     }
 

@@ -481,3 +481,207 @@ enum IPadLockedNotePrivacyPolicy {
         return false
     }
 }
+
+enum IPadRootModalActionPolicy {
+    struct ScopedDirectoryRequest: Equatable {
+        let parentURL: URL?
+        let expectedRoot: URL?
+    }
+
+    struct DeleteConfirmationRequest: Equatable {
+        let document: LeafspanDocument
+        let expectedRoot: URL?
+    }
+
+    struct AuthorizedDocumentRequest: Equatable {
+        let document: LeafspanDocument
+        let expectedRoot: URL?
+        let authorizedEpoch: UInt64
+        let wasOneShotAuthorized: Bool
+    }
+
+    static func isActionPermitted(
+        expectedRoot: URL?,
+        currentRoot: URL?,
+        isAppLocked: Bool
+    ) -> Bool {
+        guard !isAppLocked,
+              let expected = expectedRoot?.standardizedFileURL,
+              let current = currentRoot?.standardizedFileURL else {
+            return false
+        }
+        return expected == current
+    }
+
+    static func canCommitAuthorizedDocumentAction(
+        _ request: AuthorizedDocumentRequest,
+        currentRoot: URL?,
+        isAppLocked: Bool,
+        currentProtectionEpoch: UInt64,
+        protectedDocumentURLs: [URL]
+    ) -> Bool {
+        guard isActionPermitted(
+            expectedRoot: request.expectedRoot,
+            currentRoot: currentRoot,
+            isAppLocked: isAppLocked
+        ),
+        currentProtectionEpoch == request.authorizedEpoch else {
+            return false
+        }
+        return request.wasOneShotAuthorized || protectedDocumentURLs.isEmpty
+    }
+
+    static func shouldDismissAuthorizedDocumentModal(
+        _ request: AuthorizedDocumentRequest,
+        currentRoot: URL?,
+        isAppLocked: Bool,
+        currentProtectionEpoch: UInt64,
+        protectedDocumentURLs: [URL]
+    ) -> Bool {
+        !canCommitAuthorizedDocumentAction(
+            request,
+            currentRoot: currentRoot,
+            isAppLocked: isAppLocked,
+            currentProtectionEpoch: currentProtectionEpoch,
+            protectedDocumentURLs: protectedDocumentURLs
+        )
+    }
+
+    @MainActor
+    @discardableResult
+    static func performProtectedRename(
+        request: AuthorizedDocumentRequest,
+        newName: String,
+        workspace: IPadWorkspaceCoordinator,
+        appLock: IPadAppLockController
+    ) -> Bool {
+        guard canCommitAuthorizedDocumentAction(
+            request,
+            currentRoot: workspace.root,
+            isAppLocked: appLock.isLocked,
+            currentProtectionEpoch: appLock.protectionEpoch,
+            protectedDocumentURLs: appLock.protectedDocumentURLs(in: [request.document])
+        ) else {
+            return false
+        }
+        workspace.renameDocument(request.document, to: newName)
+        return true
+    }
+
+    @MainActor
+    static func performProtectedDelete(
+        request: DeleteConfirmationRequest,
+        workspace: IPadWorkspaceCoordinator,
+        appLock: IPadAppLockController
+    ) {
+        guard isActionPermitted(
+            expectedRoot: request.expectedRoot,
+            currentRoot: workspace.root,
+            isAppLocked: appLock.isLocked
+        ) else {
+            return
+        }
+        let wasProtected = !appLock.protectedDocumentURLs(in: [request.document]).isEmpty
+        appLock.performAfterUnlock(
+            forDocuments: [request.document],
+            batchReason: String(localized: "Unlock Leafspan to view your notes."),
+            onDenied: { errorMessage in
+                if let errorMessage, !errorMessage.isEmpty {
+                    workspace.errorMessage = errorMessage
+                }
+            }
+        ) {
+            let authorized = AuthorizedDocumentRequest(
+                document: request.document,
+                expectedRoot: request.expectedRoot,
+                authorizedEpoch: appLock.protectionEpoch,
+                wasOneShotAuthorized: wasProtected
+            )
+            guard canCommitAuthorizedDocumentAction(
+                authorized,
+                currentRoot: workspace.root,
+                isAppLocked: appLock.isLocked,
+                currentProtectionEpoch: appLock.protectionEpoch,
+                protectedDocumentURLs: appLock.protectedDocumentURLs(in: [request.document])
+            ) else {
+                return
+            }
+            workspace.deleteDocument(request.document)
+        }
+    }
+
+    @MainActor
+    static func performAsyncCreateNote(
+        title: String,
+        parentURL: URL?,
+        expectedRoot: URL?,
+        workspace: IPadWorkspaceCoordinator,
+        foundation: IPadWorkspaceFoundationState,
+        appLock: IPadAppLockController
+    ) async {
+        await Task.yield()
+        guard !Task.isCancelled,
+              isActionPermitted(
+                  expectedRoot: expectedRoot,
+                  currentRoot: workspace.root,
+                  isAppLocked: appLock.isLocked
+              ) else {
+            return
+        }
+        if let created = workspace.createNewNote(title: title, inDirectory: parentURL) {
+            foundation.updateSession(document: created) { $0.presentationMode = .edit }
+        }
+    }
+
+    @MainActor
+    static func performAsyncCreateMindMap(
+        title: String,
+        parentURL: URL?,
+        expectedRoot: URL?,
+        workspace: IPadWorkspaceCoordinator,
+        foundation: IPadWorkspaceFoundationState,
+        appLock: IPadAppLockController
+    ) async {
+        await Task.yield()
+        guard !Task.isCancelled,
+              isActionPermitted(
+                  expectedRoot: expectedRoot,
+                  currentRoot: workspace.root,
+                  isAppLocked: appLock.isLocked
+              ) else {
+            return
+        }
+        if let created = workspace.createNewMindMap(title: title, inDirectory: parentURL) {
+            foundation.updateSession(document: created) { $0.presentationMode = .mindMap }
+        }
+    }
+
+    @MainActor
+    static func performAsyncCreateHandwritten(
+        title: String,
+        canvasMode: LeafspanInkCanvasMode,
+        paperPreset: LeafspanInkPaperPreset,
+        orientation: LeafspanInkPageOrientation,
+        starterTemplate: LeafspanHandwrittenStarterTemplate,
+        parentURL: URL?,
+        expectedRoot: URL?,
+        workspace: IPadWorkspaceCoordinator,
+        appLock: IPadAppLockController
+    ) async {
+        guard isActionPermitted(
+            expectedRoot: expectedRoot,
+            currentRoot: workspace.root,
+            isAppLocked: appLock.isLocked
+        ) else {
+            return
+        }
+        _ = await workspace.createNewHandwrittenNote(
+            title: title,
+            canvasMode: canvasMode,
+            paperPreset: paperPreset,
+            orientation: orientation,
+            starterTemplate: starterTemplate,
+            inDirectory: parentURL
+        )
+    }
+}

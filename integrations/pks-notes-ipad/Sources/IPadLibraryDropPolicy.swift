@@ -27,6 +27,7 @@ enum IPadLibraryDropPolicy {
         workspaceRoot: URL
     ) -> IPadLibraryDropAction {
         guard droppedURL.isFileURL else { return .ignored }
+        guard !LeafspanPathSecurity.isSymbolicLink(at: droppedURL) else { return .ignored }
 
         let srcStd = droppedURL.standardizedFileURL.resolvingSymlinksInPath()
         let dstStd = destinationFolder.standardizedFileURL.resolvingSymlinksInPath()
