@@ -4800,6 +4800,72 @@ final class LeafspanIPadLifecycleTests: XCTestCase {
         XCTAssertFalse(session.hasPendingSave)
     }
 
+    @MainActor
+    func testPDFRelocationClearsSuppressDisappearSaveWhenFlushFailsSoRetrySucceeds() async throws {
+        let renderer = UIGraphicsPDFRenderer(bounds: CGRect(x: 0, y: 0, width: 300, height: 400))
+        let pdfData = renderer.pdfData { ctx in ctx.beginPage() }
+        let doc = try XCTUnwrap(PDFDocument(data: pdfData))
+        let oldFolder = tempWorkspace.appendingPathComponent("RelocFailA", isDirectory: true)
+        let newFolder = tempWorkspace.appendingPathComponent("RelocFailB", isDirectory: true)
+        try FileManager.default.createDirectory(at: oldFolder, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: newFolder, withIntermediateDirectories: true)
+
+        let oldPDF = oldFolder.appendingPathComponent("Paper.pdf")
+        let newPDF = newFolder.appendingPathComponent("Paper.pdf")
+        let session = IPadPDFAnnotationSession()
+        session.scheduleSave(doc, to: oldPDF, debounceMilliseconds: 500, persist: { _, _ in true }, onMilestone: {})
+        XCTAssertTrue(session.hasPendingSave)
+
+        var loadedDocumentURL: URL? = oldPDF
+        var suppressDisappearSave = false
+        let relocateChange = IPadDocumentLocationChange(oldURL: oldFolder, newURL: newFolder, rebasedURL: newPDF)
+
+        IPadPDFDocumentLocationModifier.handleLocationDidChange(
+            relocateChange,
+            document: doc,
+            annotations: session,
+            persist: { _, _ in false },
+            currentLoadedDocumentURL: { loadedDocumentURL },
+            setLoadedDocumentURL: { loadedDocumentURL = $0 },
+            setSuppressDisappearSave: { suppressDisappearSave = $0 }
+        )
+
+        XCTAssertEqual(loadedDocumentURL?.standardizedFileURL, newPDF.standardizedFileURL)
+        XCTAssertTrue(suppressDisappearSave)
+
+        await IPadPDFPendingFlushCoordinator.shared.waitForPendingFlushes(at: newPDF)
+        try await Task.sleep(for: .milliseconds(30))
+
+        XCTAssertTrue(session.hasPendingSave)
+        XCTAssertNotNil(session.saveErrorMessage)
+        XCTAssertFalse(suppressDisappearSave)
+
+        var retriedTargets: [URL] = []
+        session.flushPendingSave(doc, to: try XCTUnwrap(loadedDocumentURL), persist: { _, target in
+            retriedTargets.append(target)
+            return true
+        })
+        await IPadPDFPendingFlushCoordinator.shared.waitForPendingFlushes(at: newPDF)
+        try await Task.sleep(for: .milliseconds(30))
+        XCTAssertEqual(retriedTargets.map(\.standardizedFileURL), [newPDF.standardizedFileURL])
+        XCTAssertFalse(session.hasPendingSave)
+        XCTAssertNil(session.saveErrorMessage)
+
+        // Verify deletion keeps suppressDisappearSave=true and discards pending save.
+        session.scheduleSave(doc, to: newPDF, debounceMilliseconds: 500, persist: { _, _ in true }, onMilestone: {})
+        let deleteChange = IPadDocumentLocationChange(oldURL: newFolder, newURL: nil, rebasedURL: nil)
+        IPadPDFDocumentLocationModifier.handleLocationDidChange(
+            deleteChange,
+            document: doc,
+            annotations: session,
+            currentLoadedDocumentURL: { loadedDocumentURL },
+            setLoadedDocumentURL: { loadedDocumentURL = $0 },
+            setSuppressDisappearSave: { suppressDisappearSave = $0 }
+        )
+        XCTAssertTrue(suppressDisappearSave)
+        XCTAssertFalse(session.hasPendingSave)
+    }
+
     func testLocalGraphActiveSourceAndContainmentGuards() throws {
         let root = tempWorkspace.appendingPathComponent("GraphRoot", isDirectory: true)
         let otherRoot = tempWorkspace.appendingPathComponent("OtherGraphRoot", isDirectory: true)

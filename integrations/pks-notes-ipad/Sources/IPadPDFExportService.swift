@@ -200,68 +200,112 @@ enum IPadPDFExportService {
 
         switch mode {
         case .editable:
-            let outputDocument = PDFDocument()
-            for (insertIndex, sourceIndex) in pageIndices.enumerated() {
-                guard let sourcePage = document.page(at: sourceIndex),
-                      let pageCopy = sourcePage.copy() as? PDFPage
-                else {
-                    continue
-                }
-                if !includeAnnotations {
-                    stripAnnotations(from: pageCopy)
-                }
-                outputDocument.insert(pageCopy, at: insertIndex)
-            }
-            guard outputDocument.pageCount > 0, outputDocument.write(to: stagingURL) else {
-                throw IPadPDFExportError.writeFailed
-            }
-            return try commitStagedExport(from: stagingURL, to: outputURL)
+            return try exportEditablePDF(
+                document: document,
+                pageIndices: pageIndices,
+                includeAnnotations: includeAnnotations,
+                stagingURL: stagingURL,
+                outputURL: outputURL
+            )
 
         case .flattened:
-            let auxiliaryInfo: [CFString: Any] = [
-                kCGPDFContextTitle: baseName.isEmpty ? "Document" : baseName
-            ]
-            guard let context = CGContext(stagingURL as CFURL, mediaBox: nil, auxiliaryInfo as CFDictionary) else {
-                throw IPadPDFExportError.writeFailed
-            }
-
-            var renderedCount = 0
-            for sourceIndex in pageIndices {
-                guard let sourcePage = document.page(at: sourceIndex) else { continue }
-                let pageToDraw: PDFPage
-                if includeAnnotations {
-                    pageToDraw = sourcePage
-                } else {
-                    guard let copy = sourcePage.copy() as? PDFPage else {
-                        throw IPadPDFExportError.writeFailed
-                    }
-                    stripAnnotations(from: copy)
-                    pageToDraw = copy
-                }
-
-                var outputMediaBox = flattenedPageBox(
-                    mediaBox: pageToDraw.bounds(for: .mediaBox),
-                    rotation: pageToDraw.rotation
-                )
-                let pageInfo: [CFString: Any] = [
-                    kCGPDFContextMediaBox: Data(bytes: &outputMediaBox, count: MemoryLayout<CGRect>.size)
-                ]
-                context.beginPDFPage(pageInfo as CFDictionary)
-                context.saveGState()
-                context.setFillColor(UIColor.white.cgColor)
-                context.fill(outputMediaBox)
-                pageToDraw.draw(with: .mediaBox, to: context)
-                context.restoreGState()
-                context.endPDFPage()
-                renderedCount += 1
-            }
-
-            context.closePDF()
-            guard renderedCount > 0, FileManager.default.fileExists(atPath: stagingURL.path) else {
-                throw IPadPDFExportError.writeFailed
-            }
-            return try commitStagedExport(from: stagingURL, to: outputURL)
+            return try exportFlattenedPDF(
+                document: document,
+                baseName: baseName,
+                pageIndices: pageIndices,
+                includeAnnotations: includeAnnotations,
+                stagingURL: stagingURL,
+                outputURL: outputURL
+            )
         }
+    }
+
+    private static func exportEditablePDF(
+        document: PDFDocument,
+        pageIndices: [Int],
+        includeAnnotations: Bool,
+        stagingURL: URL,
+        outputURL: URL
+    ) throws -> URL {
+        let outputDocument = PDFDocument()
+        for sourceIndex in pageIndices {
+            guard let sourcePage = document.page(at: sourceIndex),
+                  let pageCopy = sourcePage.copy() as? PDFPage
+            else {
+                throw IPadPDFExportError.invalidDocument
+            }
+            if !includeAnnotations {
+                stripAnnotations(from: pageCopy)
+            }
+            outputDocument.insert(pageCopy, at: outputDocument.pageCount)
+        }
+        guard outputDocument.pageCount == pageIndices.count, outputDocument.write(to: stagingURL) else {
+            throw IPadPDFExportError.writeFailed
+        }
+        return try commitStagedExport(from: stagingURL, to: outputURL)
+    }
+
+    private static func exportFlattenedPDF(
+        document: PDFDocument,
+        baseName: String,
+        pageIndices: [Int],
+        includeAnnotations: Bool,
+        stagingURL: URL,
+        outputURL: URL
+    ) throws -> URL {
+        let auxiliaryInfo: [CFString: Any] = [
+            kCGPDFContextTitle: baseName.isEmpty ? "Document" : baseName
+        ]
+        guard let context = CGContext(stagingURL as CFURL, mediaBox: nil, auxiliaryInfo as CFDictionary) else {
+            throw IPadPDFExportError.writeFailed
+        }
+
+        var pdfClosed = false
+        defer {
+            if !pdfClosed {
+                context.closePDF()
+            }
+        }
+
+        var renderedCount = 0
+        for sourceIndex in pageIndices {
+            guard let sourcePage = document.page(at: sourceIndex) else {
+                throw IPadPDFExportError.invalidDocument
+            }
+            let pageToDraw: PDFPage
+            if includeAnnotations {
+                pageToDraw = sourcePage
+            } else {
+                guard let copy = sourcePage.copy() as? PDFPage else {
+                    throw IPadPDFExportError.invalidDocument
+                }
+                stripAnnotations(from: copy)
+                pageToDraw = copy
+            }
+
+            var outputMediaBox = flattenedPageBox(
+                mediaBox: pageToDraw.bounds(for: .mediaBox),
+                rotation: pageToDraw.rotation
+            )
+            let pageInfo: [CFString: Any] = [
+                kCGPDFContextMediaBox: Data(bytes: &outputMediaBox, count: MemoryLayout<CGRect>.size)
+            ]
+            context.beginPDFPage(pageInfo as CFDictionary)
+            context.saveGState()
+            context.setFillColor(UIColor.white.cgColor)
+            context.fill(outputMediaBox)
+            pageToDraw.draw(with: .mediaBox, to: context)
+            context.restoreGState()
+            context.endPDFPage()
+            renderedCount += 1
+        }
+
+        context.closePDF()
+        pdfClosed = true
+        guard renderedCount == pageIndices.count, FileManager.default.fileExists(atPath: stagingURL.path) else {
+            throw IPadPDFExportError.writeFailed
+        }
+        return try commitStagedExport(from: stagingURL, to: outputURL)
     }
 
     private static func makeStagingURL(in directory: URL) -> URL {
@@ -269,15 +313,87 @@ enum IPadPDFExportService {
     }
 
     private static func commitStagedExport(from stagingURL: URL, to outputURL: URL) throws -> URL {
+        let fm = FileManager.default
+        let normalizedStaging = stagingURL.standardizedFileURL
+        let normalizedOutput = outputURL.standardizedFileURL
+        let fileSize = (try? fm.attributesOfItem(atPath: normalizedStaging.path)[.size] as? NSNumber)?.int64Value ?? 0
+        guard fileSize > 0 else {
+            throw IPadPDFExportError.writeFailed
+        }
+        if LeafspanPathSecurity.isSymbolicLink(at: normalizedOutput, fileManager: fm) {
+            throw IPadPDFExportError.writeFailed
+        }
+        if !fm.fileExists(atPath: normalizedOutput.path),
+           LeafspanCloudFileInspector.hasEvictedPlaceholder(at: normalizedOutput, fileManager: fm) {
+            throw IPadPDFExportError.cloudUnavailable
+        }
+        let parent = normalizedOutput.deletingLastPathComponent()
+        if !fm.fileExists(atPath: parent.path) {
+            try LeafspanCoordinatedFileIO.coordinatedCreateDirectory(
+                at: parent,
+                withIntermediateDirectories: true,
+                fileManager: fm
+            )
+        }
         do {
-            let data = try Data(contentsOf: stagingURL, options: .mappedIfSafe)
-            guard !data.isEmpty else {
-                throw IPadPDFExportError.writeFailed
-            }
-            try LeafspanCoordinatedFileIO.coordinatedWrite(data, to: outputURL)
+            try replaceOrMoveStagedFile(from: normalizedStaging, to: normalizedOutput, fileManager: fm)
             return outputURL
+        } catch let exportError as IPadPDFExportError {
+            throw exportError
         } catch {
             throw IPadPDFExportError.writeFailed
+        }
+    }
+
+    private static func replaceOrMoveStagedFile(
+        from stagingURL: URL,
+        to outputURL: URL,
+        fileManager: FileManager
+    ) throws {
+        let performCommit: (URL) throws -> Void = { destination in
+            if LeafspanPathSecurity.isSymbolicLink(at: destination, fileManager: fileManager) {
+                throw IPadPDFExportError.writeFailed
+            }
+            if fileManager.fileExists(atPath: destination.path) {
+                _ = try fileManager.replaceItemAt(
+                    destination,
+                    withItemAt: stagingURL,
+                    backupItemName: nil,
+                    options: .usingNewMetadataOnly
+                )
+            } else {
+                if LeafspanCloudFileInspector.hasEvictedPlaceholder(at: destination, fileManager: fileManager) {
+                    throw IPadPDFExportError.cloudUnavailable
+                }
+                try fileManager.moveItem(at: stagingURL, to: destination)
+            }
+        }
+
+        let needsCoordination = LeafspanCloudFileInspector.isCloudBackedURL(outputURL, fileManager: fileManager)
+        guard needsCoordination else {
+            try performCommit(outputURL)
+            return
+        }
+
+        var coordinationError: NSError?
+        var commitError: Error?
+        let coordinator = NSFileCoordinator(filePresenter: nil)
+        coordinator.coordinate(
+            writingItemAt: outputURL,
+            options: [.forReplacing],
+            error: &coordinationError
+        ) { coordinatedURL in
+            do {
+                try performCommit(coordinatedURL)
+            } catch {
+                commitError = error
+            }
+        }
+        if let commitError {
+            throw commitError
+        }
+        if let coordinationError {
+            throw coordinationError
         }
     }
 
@@ -531,71 +647,103 @@ enum IPadPDFExportService {
             throw IPadPDFExportError.writeFailed
         }
 
-        var renderedCount = 0
-        for sourceIndex in pageIndices {
-            let page = pages[sourceIndex]
-            let validSize = CGSize(
-                width: page.size.width > 0 ? page.size.width : 612,
-                height: page.size.height > 0 ? page.size.height : 792
-            )
-            let pageRect = CGRect(origin: .zero, size: validSize)
-
-            autoreleasepool {
-                var mediaBox = pageRect
-                let boxData = Data(bytes: &mediaBox, count: MemoryLayout<CGRect>.size)
-                pdfContext.beginPDFPage([kCGPDFContextMediaBox as String: boxData] as CFDictionary)
-                pdfContext.saveGState()
-                pdfContext.translateBy(x: 0, y: validSize.height)
-                pdfContext.scaleBy(x: 1, y: -1)
-                UIGraphicsPushContext(pdfContext)
-
-                if includePaperTemplate {
-                    pdfContext.setFillColor(page.backgroundColor.cgColor)
-                    pdfContext.fill(pageRect)
-                    let drewCustomPDF = page.customBackgroundPDFData.map {
-                        drawPDFBackground(in: pdfContext, rect: pageRect, pdfData: $0)
-                    } ?? false
-                    if !drewCustomPDF {
-                        drawPaperPattern(
-                            in: pdfContext,
-                            rect: pageRect,
-                            template: page.template,
-                            color: page.patternColor
-                        )
-                    }
-                } else {
-                    UIColor.white.setFill()
-                    pdfContext.fill(pageRect)
-                }
-
-                if !page.drawingPayload.isEmpty, let drawing = try? PKDrawing(data: page.drawingPayload) {
-                    let inkScale: CGFloat = validSize.width > 2000 ? 1.0 : 2.0
-                    let inkImage = drawing.image(from: pageRect, scale: inkScale)
-                    inkImage.draw(in: pageRect)
-                }
-
-                if !page.nodes.isEmpty || !page.connectors.isEmpty {
-                    LeafspanSketchCGContextRenderer.drawDiagram(
-                        nodes: page.nodes,
-                        connectors: page.connectors,
-                        in: pdfContext,
-                        scale: 1.0,
-                        originOffset: .zero,
-                        compactThumbnail: false
-                    )
-                }
-
-                UIGraphicsPopContext()
-                pdfContext.restoreGState()
-                pdfContext.endPDFPage()
-                renderedCount += 1
+        var pdfClosed = false
+        defer {
+            if !pdfClosed {
+                pdfContext.closePDF()
             }
         }
 
+        var renderedCount = 0
+        for sourceIndex in pageIndices {
+            let page = pages[sourceIndex]
+            let drawing: PKDrawing?
+            if page.drawingPayload.isEmpty {
+                drawing = nil
+            } else {
+                do {
+                    drawing = try PKDrawing(data: page.drawingPayload)
+                } catch {
+                    throw IPadPDFExportError.invalidDocument
+                }
+            }
+            renderNotebookPage(
+                page,
+                drawing: drawing,
+                in: pdfContext,
+                includePaperTemplate: includePaperTemplate
+            )
+            renderedCount += 1
+        }
+
         pdfContext.closePDF()
-        guard renderedCount > 0, FileManager.default.fileExists(atPath: stagingURL.path) else {
+        pdfClosed = true
+        guard renderedCount == pageIndices.count, FileManager.default.fileExists(atPath: stagingURL.path) else {
             throw IPadPDFExportError.writeFailed
         }
         return try commitStagedExport(from: stagingURL, to: outputURL)
+    }
+
+    private static func renderNotebookPage(
+        _ page: HandwrittenPageInput,
+        drawing: PKDrawing?,
+        in pdfContext: CGContext,
+        includePaperTemplate: Bool
+    ) {
+        let validSize = CGSize(
+            width: page.size.width > 0 ? page.size.width : 612,
+            height: page.size.height > 0 ? page.size.height : 792
+        )
+        let pageRect = CGRect(origin: .zero, size: validSize)
+
+        autoreleasepool {
+            var mediaBox = pageRect
+            let boxData = Data(bytes: &mediaBox, count: MemoryLayout<CGRect>.size)
+            pdfContext.beginPDFPage([kCGPDFContextMediaBox as String: boxData] as CFDictionary)
+            pdfContext.saveGState()
+            pdfContext.translateBy(x: 0, y: validSize.height)
+            pdfContext.scaleBy(x: 1, y: -1)
+            UIGraphicsPushContext(pdfContext)
+
+            if includePaperTemplate {
+                pdfContext.setFillColor(page.backgroundColor.cgColor)
+                pdfContext.fill(pageRect)
+                let drewCustomPDF = page.customBackgroundPDFData.map {
+                    drawPDFBackground(in: pdfContext, rect: pageRect, pdfData: $0)
+                } ?? false
+                if !drewCustomPDF {
+                    drawPaperPattern(
+                        in: pdfContext,
+                        rect: pageRect,
+                        template: page.template,
+                        color: page.patternColor
+                    )
+                }
+            } else {
+                UIColor.white.setFill()
+                pdfContext.fill(pageRect)
+            }
+
+            if let drawing {
+                let inkScale: CGFloat = validSize.width > 2000 ? 1.0 : 2.0
+                let inkImage = drawing.image(from: pageRect, scale: inkScale)
+                inkImage.draw(in: pageRect)
+            }
+
+            if !page.nodes.isEmpty || !page.connectors.isEmpty {
+                LeafspanSketchCGContextRenderer.drawDiagram(
+                    nodes: page.nodes,
+                    connectors: page.connectors,
+                    in: pdfContext,
+                    scale: 1.0,
+                    originOffset: .zero,
+                    compactThumbnail: false
+                )
+            }
+
+            UIGraphicsPopContext()
+            pdfContext.restoreGState()
+            pdfContext.endPDFPage()
+        }
     }
 }

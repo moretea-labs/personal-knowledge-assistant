@@ -414,6 +414,141 @@ final class LeafspanIPadPDFExportTests: XCTestCase {
         XCTAssertFalse(contents.contains(where: { $0.hasPrefix(".leafspan-export-") }))
     }
 
+    func testExportPDFThrowsOnMissingOrUncopyablePageWithoutPartialOutput() throws {
+        final class MissingSecondPagePDFDocument: PDFDocument {
+            private let backing: PDFDocument
+
+            init(backing: PDFDocument) {
+                self.backing = backing
+                super.init()
+            }
+
+            override var pageCount: Int { 2 }
+
+            override func page(at index: Int) -> PDFPage? {
+                index == 0 ? backing.page(at: 0) : nil
+            }
+        }
+
+        final class UncopyablePDFPage: PDFPage {
+            override func copy(with zone: NSZone? = nil) -> Any {
+                NSObject()
+            }
+        }
+
+        final class UncopyablePagePDFDocument: PDFDocument {
+            private let fakePage = UncopyablePDFPage()
+            override var pageCount: Int { 1 }
+            override func page(at index: Int) -> PDFPage? {
+                index == 0 ? fakePage : nil
+            }
+        }
+
+        let dir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let backing = makeSyntheticPDF(pageCount: 2)
+        let missingPageDoc = MissingSecondPagePDFDocument(backing: backing)
+
+        for mode in [IPadPDFExportMode.editable, IPadPDFExportMode.flattened] {
+            XCTAssertThrowsError(
+                try IPadPDFExportService.exportPDF(
+                    document: missingPageDoc,
+                    baseName: "MissingPage-\(mode.rawValue)",
+                    mode: mode,
+                    scope: .allPages,
+                    currentPage: 1,
+                    outputDirectory: dir
+                )
+            ) { error in
+                XCTAssertEqual(error as? IPadPDFExportError, .invalidDocument)
+            }
+            let expectedURL = dir.appendingPathComponent(
+                IPadPDFExportService.sanitizedFileName(baseName: "MissingPage-\(mode.rawValue)", mode: mode)
+            )
+            XCTAssertFalse(FileManager.default.fileExists(atPath: expectedURL.path))
+        }
+
+        let uncopyableDoc = UncopyablePagePDFDocument()
+        for mode in [IPadPDFExportMode.editable, IPadPDFExportMode.flattened] {
+            XCTAssertThrowsError(
+                try IPadPDFExportService.exportPDF(
+                    document: uncopyableDoc,
+                    baseName: "Uncopyable-\(mode.rawValue)",
+                    mode: mode,
+                    scope: .allPages,
+                    currentPage: 1,
+                    includeAnnotations: false,
+                    outputDirectory: dir
+                )
+            ) { error in
+                XCTAssertEqual(error as? IPadPDFExportError, .invalidDocument)
+            }
+        }
+
+        let contents = try FileManager.default.contentsOfDirectory(atPath: dir.path)
+        XCTAssertFalse(contents.contains(where: { $0.hasPrefix(".leafspan-export-") }))
+    }
+
+    func testExportNotebookPDFThrowsOnCorruptDrawingPayloadAndKeepsContextBalanced() throws {
+        let dir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let pages: [IPadPDFExportService.HandwrittenPageInput] = [
+            .init(
+                size: CGSize(width: 400, height: 600),
+                template: .blank,
+                backgroundColor: .init(red: 1, green: 1, blue: 1),
+                patternColor: .init(red: 0, green: 0, blue: 0),
+                drawingPayload: Data("corrupt-ink-payload".utf8),
+                nodes: [],
+                connectors: []
+            )
+        ]
+
+        XCTAssertThrowsError(
+            try IPadPDFExportService.exportNotebookPDF(
+                pages: pages,
+                baseName: "CorruptNotebook",
+                scope: .allPages,
+                currentPage: 1,
+                includePaperTemplate: true,
+                outputDirectory: dir
+            )
+        ) { error in
+            XCTAssertEqual(error as? IPadPDFExportError, .invalidDocument)
+        }
+        XCTAssertNil(UIGraphicsGetCurrentContext())
+        let expectedURL = dir.appendingPathComponent("CorruptNotebook-flattened.pdf")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: expectedURL.path))
+        let contents = try FileManager.default.contentsOfDirectory(atPath: dir.path)
+        XCTAssertFalse(contents.contains(where: { $0.hasPrefix(".leafspan-export-") }))
+    }
+
+    func testExportPDFRejectsEvictedCloudPlaceholderAtDestination() throws {
+        let dir = try makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let placeholder = dir.appendingPathComponent(".CloudPaper-export.pdf.icloud")
+        try Data("evicted".utf8).write(to: placeholder)
+        let doc = makeSyntheticPDF(pageCount: 1)
+
+        XCTAssertThrowsError(
+            try IPadPDFExportService.exportPDF(
+                document: doc,
+                baseName: "CloudPaper",
+                mode: .editable,
+                scope: .allPages,
+                currentPage: 1,
+                outputDirectory: dir
+            )
+        ) { error in
+            XCTAssertEqual(error as? IPadPDFExportError, .cloudUnavailable)
+        }
+        let contents = try FileManager.default.contentsOfDirectory(atPath: dir.path)
+        XCTAssertFalse(contents.contains(where: { $0.hasPrefix(".leafspan-export-") }))
+    }
+
     @MainActor
     func testExportSheetControllerSurfacesPrintFeedbackAndErrorsInSheet() async throws {
         let controller = IPadPDFExportSheetController()

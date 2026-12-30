@@ -131,7 +131,8 @@ final class IPadPDFAnnotationSession: ObservableObject {
     func flushPendingSave(
         _ doc: PDFDocument?,
         to targetURL: URL,
-        persist: @escaping @Sendable (PDFDocument, URL) async -> Bool = { await IPadPDFDocumentHelpers.persistPDFDocument($0, to: $1) }
+        persist: @escaping @Sendable (PDFDocument, URL) async -> Bool = { await IPadPDFDocumentHelpers.persistPDFDocument($0, to: $1) },
+        onCompletion: (@MainActor (Bool) -> Void)? = nil
     ) {
         guard hasPendingSave, let doc else { return }
         if let pendingSaveTargetURL,
@@ -144,7 +145,8 @@ final class IPadPDFAnnotationSession: ObservableObject {
             debounceMilliseconds: 0,
             persistOnDeallocation: true,
             persist: persist,
-            onMilestone: nil
+            onMilestone: nil,
+            onCompletion: onCompletion
         )
     }
 
@@ -154,7 +156,8 @@ final class IPadPDFAnnotationSession: ObservableObject {
         debounceMilliseconds: Int,
         persistOnDeallocation: Bool = false,
         persist: @escaping @Sendable (PDFDocument, URL) async -> Bool,
-        onMilestone: (@MainActor () -> Void)?
+        onMilestone: (@MainActor () -> Void)?,
+        onCompletion: (@MainActor (Bool) -> Void)? = nil
     ) {
         saveTask?.cancel()
         saveGeneration &+= 1
@@ -190,6 +193,7 @@ final class IPadPDFAnnotationSession: ObservableObject {
                 self.pendingSaveTargetURL = normalizedURL
                 self.saveErrorMessage = String(localized: "Could not write PDF annotations to disk.")
             }
+            onCompletion?(ok)
         }
         saveTask = task
         if debounceMilliseconds == 0 {
@@ -424,15 +428,14 @@ struct IPadPDFDocumentLocationModifier: ViewModifier {
                 }
                 pagePersistTask?.cancel()
                 pagePersistTask = nil
-                if let rebased = change.rebasedURL {
-                    loadedDocumentURL = rebased
-                    _ = annotations.rebasePendingSave(from: change.oldURL, to: change.newURL ?? rebased)
-                    annotations.flushPendingSave(document, to: rebased)
-                    suppressDisappearSave = true
-                } else {
-                    suppressDisappearSave = true
-                    annotations.discardPendingSave()
-                }
+                Self.handleLocationDidChange(
+                    change,
+                    document: document,
+                    annotations: annotations,
+                    currentLoadedDocumentURL: { loadedDocumentURL },
+                    setLoadedDocumentURL: { loadedDocumentURL = $0 },
+                    setSuppressDisappearSave: { suppressDisappearSave = $0 }
+                )
             }
             .onReceive(NotificationCenter.default.publisher(for: .leafspanDocumentDidRestore)) { notification in
                 guard let restoredURL = notification.object as? URL,
@@ -441,5 +444,31 @@ struct IPadPDFDocumentLocationModifier: ViewModifier {
                 }
                 onDidRestore(restoredURL)
             }
+    }
+
+    @MainActor
+    static func handleLocationDidChange(
+        _ change: IPadDocumentLocationChange,
+        document: PDFDocument?,
+        annotations: IPadPDFAnnotationSession,
+        persist: @escaping @Sendable (PDFDocument, URL) async -> Bool = { await IPadPDFDocumentHelpers.persistPDFDocument($0, to: $1) },
+        currentLoadedDocumentURL: @escaping @MainActor () -> URL?,
+        setLoadedDocumentURL: @MainActor (URL?) -> Void,
+        setSuppressDisappearSave: @escaping @MainActor (Bool) -> Void
+    ) {
+        if let rebased = change.rebasedURL {
+            setLoadedDocumentURL(rebased)
+            _ = annotations.rebasePendingSave(from: change.oldURL, to: change.newURL ?? rebased)
+            setSuppressDisappearSave(true)
+            annotations.flushPendingSave(document, to: rebased, persist: persist) { succeeded in
+                if !succeeded,
+                   currentLoadedDocumentURL()?.standardizedFileURL.path == rebased.standardizedFileURL.path {
+                    setSuppressDisappearSave(false)
+                }
+            }
+        } else {
+            setSuppressDisappearSave(true)
+            annotations.discardPendingSave()
+        }
     }
 }
