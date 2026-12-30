@@ -306,6 +306,11 @@ private struct LeafspanMathExpandedView: View {
             }
 
             HStack(spacing: 5) {
+                LeafspanExportFeedbackPill(
+                    isExporting: rendererController.isExporting,
+                    statusMessage: rendererController.statusMessage,
+                    language: language
+                )
                 if !showingSource {
                     HStack(spacing: 2) {
                         Button { rendererController.zoomOut() } label: {
@@ -390,14 +395,6 @@ private struct LeafspanMathExpandedView: View {
                 .buttonStyle(.plain)
                 .keyboardShortcut(.cancelAction)
                 .help(language.localized(en: "Close", zh: "关闭", ja: "閉じる"))
-            }
-            .overlay(alignment: .leading) {
-                LeafspanExportFeedbackPill(
-                    isExporting: rendererController.isExporting,
-                    statusMessage: rendererController.statusMessage,
-                    language: language
-                )
-                .offset(x: -132)
             }
             .padding(.top, 12)
             .padding(.trailing, 12)

@@ -287,6 +287,11 @@ struct LeafspanDiagramExpandedView: View {
             }
 
             HStack(spacing: 5) {
+                LeafspanExportFeedbackPill(
+                    isExporting: rendererController.isExporting,
+                    statusMessage: rendererController.statusMessage,
+                    language: language
+                )
                 if !showingSource {
                     HStack(spacing: 2) {
                         Button {
